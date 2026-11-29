@@ -1541,8 +1541,8 @@ class HarnessService:
         if event.get("type") == "subtask_started":
             content = str(event.get("description") or "")
             engine_meta: dict[str, Any] = {}
-            # Older adapters use description as the prompt; an explicit null
-            # instead means upstream did not expose the delegated instructions.
+            # Without a prompt the description is the task; an explicit null
+            # means upstream did not expose the delegated instructions.
             if "prompt" in event:
                 prompt = event["prompt"]
                 available = isinstance(prompt, str) and bool(prompt.strip())
@@ -1875,7 +1875,7 @@ class HarnessService:
           runs have their own ``_execute_run`` frame and clean their own
           session scope). ``delete_session``/edit reruns inherit it via
           ``abort_run`` + this finally.
-        - Shielded + best-effort (Agent-S ``_run_cleanup_rpc`` pattern):
+        - Shielded + best-effort:
           a cancellation arriving during cleanup is remembered and
           re-raised afterwards instead of aborting the stops mid-way;
           per-process stop failures are logged and skipped, never

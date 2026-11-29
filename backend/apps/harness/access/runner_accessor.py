@@ -500,7 +500,7 @@ class RunnerWorkspaceAccessor(WorkspaceAccessor):
         chunk is buffered, whichever arrives last.
         """
         if data.get("error") or not data.get("chunked"):
-            # Runner failure or backward-compatible small inline payload.
+            # Runner failure or a small payload sent inline.
             _resolve_future(future, data)
             return
         try:
@@ -762,9 +762,8 @@ class RunnerWorkspaceAccessor(WorkspaceAccessor):
         The public contract is unchanged: returns complete bytes up to
         *max_size*. The runner sends large payloads as ordered
         ``harness:read_file_chunk`` slices plus a metadata-only final
-        result; small payloads still arrive inline for backward
-        compatibility. Incomplete or invalid chunk streams fail closed
-        and clean up routing state.
+        result; small payloads arrive inline. Incomplete or invalid chunk
+        streams fail closed and clean up routing state.
         """
         safe_path = sanitize_harness_path(path, self.guest)
         request_id = uuid.uuid4().hex
@@ -839,11 +838,7 @@ class RunnerWorkspaceAccessor(WorkspaceAccessor):
             raise RunnerAccessorError(
                 "harness:read_file failed: size mismatch"
             )
-        mime = str(
-            result.get("mime") or result.get("mime_type") or guess_mime_type(
-                safe_path
-            )
-        )
+        mime = str(result.get("mime_type") or guess_mime_type(safe_path))
         return FileContent(
             content=content,
             size=reported_size,
@@ -863,7 +858,7 @@ class RunnerWorkspaceAccessor(WorkspaceAccessor):
         final ``harness:read_file_result`` and every announced chunk have
         arrived (in any order), then joins ``total_chunks`` slices in order
         (or uses the inline ``content`` when the runner sent a small
-        backward-compatible payload). Chunks still missing when the read
+        payload). Chunks still missing when the read
         times out after the final fail as an incomplete transfer.
         """
         timeout_s = self._resolve_timeout(timeout)
@@ -921,7 +916,7 @@ class RunnerWorkspaceAccessor(WorkspaceAccessor):
                 merged["content"] = joined
                 # The runner announces total_chunks with metadata; keep it.
                 return merged
-            # Backward-compatible small inline payload.
+            # Small payload sent inline.
             return result
         except TimeoutError as exc:
             if state.get("final") is not None:

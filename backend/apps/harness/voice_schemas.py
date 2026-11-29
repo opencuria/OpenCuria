@@ -64,8 +64,6 @@ class VoiceTranscribeIn(Schema):
 
     audio_base64: str = Field(min_length=1, max_length=MAX_AUDIO_BASE64_LENGTH)
     mime_type: str = Field(max_length=100)
-    # Accepted for older clients; model selection is resolved from saved settings.
-    model: str = Field(default="", max_length=255)
     duration_ms: int = Field(ge=1, le=MAX_DURATION_MS)
 
 

@@ -5,8 +5,7 @@ writing the full overflow to disk. Applied as a safety net after every
 tool execution so match-count caps (grep/glob) cannot leak huge lines.
 
 ``direction="tail"`` keeps the *last* lines/bytes because build-log
-errors surface at the end; ``"head"`` keeps the first lines/bytes
-(default, backwards compatible).
+errors surface at the end; ``"head"`` (default) keeps the first ones.
 """
 
 from __future__ import annotations

@@ -12,12 +12,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import structlog
 from asgiref.sync import sync_to_async
 
 from .media.attachments import select_persisted_tool_attachments
 from .media.tool_media import ToolMediaStore
 from .models import HarnessMessage, HarnessPart, HarnessSession
 from .repositories import HarnessPartRepository
+
+log = structlog.get_logger(__name__)
 
 
 def _event_tool_attachments(event: dict[str, Any]) -> list[dict[str, Any]]:
@@ -51,7 +54,6 @@ class ToolCallParts:
         Some engines announce a call once with a provisional empty payload and
         again after arguments are available. The later event enriches the same
         pending card; it never creates an orphan card or reopens a terminal one.
-        Calls with no ID retain the legacy create-per-event behavior.
         """
         call_id = str(event.get("call_id", "") or "")
         run_ctx = self._run_context(str(session.id))
@@ -118,15 +120,14 @@ class ToolCallParts:
 
     async def record_started(
         self, session: HarnessSession, assistant: HarnessMessage, event: dict[str, Any]
-    ) -> HarnessPart:
-        """Update-or-create the tool part for ``tool_started`` (running).
+    ) -> HarnessPart | None:
+        """Mark the queued tool part of ``tool_started`` as running.
 
-        The normal path updates the ``tool_queued`` row for the same
-        ``call_id`` to running and re-emits ``delta.tool_started`` with the
-        *same* ``part_id`` (frontend dedupes). When the queued ``call_id``
-        was provisional, ``queued_id`` identifies the part to rebind to the
-        final ``call_id``. Without any queued row this falls back to
-        creating the part here (legacy runner path).
+        Updates the ``tool_queued`` row for the same ``call_id`` so the
+        frontend receives ``delta.tool_started`` with the *same* ``part_id``.
+        When the queued ``call_id`` was provisional, ``queued_id`` identifies
+        the part to rebind to the final ``call_id``. Returns None for a call
+        that was never queued.
         """
         call_id = str(event.get("call_id", ""))
         step = event.get("step")
@@ -136,20 +137,8 @@ class ToolCallParts:
         if part is None and queued_id:
             part = await self._lookup_tool_part(run_ctx, assistant, queued_id)
         if part is None:
-            part = await sync_to_async(self.parts.create)(
-                message_id=assistant.id,
-                type="tool",
-                state="running",
-                call_id=call_id,
-                title=str(event.get("title", "")),
-                input={
-                    "tool": event.get("tool", ""),
-                    "arguments": event.get("arguments", ""),
-                },
-                meta={"step": step},
-            )
-            run_ctx.get("tool_parts", {})[call_id] = str(part.id)
-            return part
+            log.warning("tool_started_without_queued_part", call_id=call_id)
+            return None
         if call_id and part.call_id != call_id:
             rebased_meta = dict(part.meta or {})
             rebased_meta["step"] = step
@@ -203,7 +192,7 @@ class ToolCallParts:
         *,
         state: str,
         workspace_id: str,
-    ) -> HarnessPart:
+    ) -> HarnessPart | None:
         """Transition the matching tool part to completed/error.
 
         ``tool_completed`` attachments are written once into the workspace;
@@ -212,8 +201,8 @@ class ToolCallParts:
         deltas.
         ``mark_state`` merges ``meta`` (existing keys like ``step`` from
         the ``tool_started`` part are preserved). Tool *results* never
-        create a new part: completion only updates the queued/started row;
-        the no-queued fallback creates the row here for legacy runners.
+        create a part: completion only updates the queued/started row and
+        returns None for a call that was never queued.
         """
         call_id = str(event.get("call_id", ""))
         output = str(event.get("output", "") or event.get("error", "") or "")
@@ -240,13 +229,8 @@ class ToolCallParts:
                     call_id
                 ] = str(part.id)
         if part is None:
-            part = await sync_to_async(self.parts.create)(
-                message_id=assistant.id,
-                type="tool",
-                state="pending",
-                call_id=call_id,
-                title=str(event.get("tool", "")),
-            )
+            log.warning("tool_result_without_queued_part", call_id=call_id)
+            return None
         meta: dict[str, Any] | None = None
         if state == "completed":
             attachments = select_persisted_tool_attachments(

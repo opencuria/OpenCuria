@@ -24,11 +24,13 @@ def test_provider_resolver_openrouter_adapter(
     )
     service = ProviderConfigService()
     resolver = service.build_resolver(organization.id, user_id=provider_account_user.id)
-    resolved = resolver.resolve("openai/gpt-5")
+    resolved = resolver.resolve("openrouter/openai/gpt-5")
     assert isinstance(resolved.adapter, OpenRouterAdapter)
     assert resolved.model_id == "openai/gpt-5"
     assert resolved.provider == "openrouter"
     assert resolved.adapter._base_url == "https://example.com/v1"
+    with pytest.raises(ValueError, match="no provider prefix"):
+        resolver.resolve("openai/gpt-5")
 
 
 @pytest.mark.django_db

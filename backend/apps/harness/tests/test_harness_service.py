@@ -1041,7 +1041,7 @@ async def test_execute_run_loads_selected_provider_without_sync_orm(
         title="orm-safe run",
         agent_name="build",
         mode="build",
-        model="fake-model",
+        model="openrouter/fake-model",
     )
 
     async def _scripted_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
@@ -1055,7 +1055,7 @@ async def test_execute_run_loads_selected_provider_without_sync_orm(
         assert organization_id == org_id
         return [
             ProviderModel(
-                id="fake-model",
+                id="openrouter/fake-model",
                 name="Fake",
                 reasoning_efforts=("high",),
                 default_effort="high",
@@ -1118,7 +1118,7 @@ async def test_execute_run_passes_catalog_limits_and_last_step_tokens(
         title="limits run",
         agent_name="build",
         mode="build",
-        model="fake-model",
+        model="openrouter/fake-model",
     )
     prev_assistant = await sync_to_async(HarnessMessageRepository.create)(
         session_id=session.id,
@@ -1143,7 +1143,7 @@ async def test_execute_run_passes_catalog_limits_and_last_step_tokens(
         assert account_ids == {"openrouter": str(account.id)}
         return [
             ProviderModel(
-                id="fake-model",
+                id="openrouter/fake-model",
                 name="Fake",
                 reasoning_efforts=("high",),
                 default_effort="high",
@@ -1342,7 +1342,7 @@ async def test_generate_title_loads_selected_provider_without_sync_orm(
     prompt = "Please help me build a feature"
     ProviderConfigService().save_config(
         organization_id=org_id,
-        small_model="small-model",
+        small_model="openrouter/small-model",
     )
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
@@ -1350,7 +1350,7 @@ async def test_generate_title_loads_selected_provider_without_sync_orm(
         title=title_from_prompt(prompt),
         agent_name="build",
         mode="build",
-        model="big-model",
+        model="openrouter/big-model",
     )
 
     async def _scripted_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
@@ -1490,54 +1490,6 @@ async def test_build_history_truncates_huge_tool_output(harness_workspace) -> No
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_build_history_rebuilds_tool_images_from_meta(
-    harness_workspace,
-) -> None:
-    """Persisted meta attachments rebuild multimodal tool messages."""
-    service, _, _ = _service()
-    session = await _db_create_session(harness_workspace)
-    HarnessMessageRepository.create(
-        session_id=session.id, role="user", content="look at cat"
-    )
-    assistant = HarnessMessageRepository.create(
-        session_id=session.id,
-        role="assistant",
-        content="seen",
-    )
-    part = HarnessPartRepository.create(
-        message_id=assistant.id,
-        type="tool",
-        state="completed",
-        call_id="call-img",
-        title="Read cat.png",
-        input={"tool": "read", "arguments": '{"path":"cat.png"}'},
-        output="Image read successfully",
-        meta={
-            "attachments": [
-                {
-                    "type": "file",
-                    "mime": "image/png",
-                    "url": "data:image/png;base64,AAAA",
-                    "filename": "cat.png",
-                }
-            ]
-        },
-    )
-    history = await service.history.build(session)
-    tool_msg = next(message for message in history if message.role == "tool")
-    assert isinstance(tool_msg.content, list)
-    assert tool_msg.content[0] == {
-        "type": "text",
-        "text": "Image read successfully",
-    }
-    assert {
-        "type": "image_url",
-        "image_url": {"url": "data:image/png;base64,AAAA"},
-    } in tool_msg.content
-    assert part.meta.get("attachments")
-
-
-@pytest.mark.django_db(transaction=True)
 async def test_tool_completed_event_persists_attachments_in_meta(
     harness_workspace,
 ) -> None:
@@ -1557,7 +1509,7 @@ async def test_tool_completed_event_persists_attachments_in_meta(
         session,
         assistant,
         {
-            "type": "tool_started",
+            "type": "tool_queued",
             "step": 1,
             "call_id": "call-img",
             "tool": "read",
@@ -1629,6 +1581,11 @@ async def test_tool_media_write_failure_never_persists_bytes(
         session_id=session.id, role="assistant", content=""
     )
     attach_run_context(service, session, assistant)
+    await service._on_runner_event(
+        session,
+        assistant,
+        {"type": "tool_queued", "step": 1, "call_id": "call-img", "tool": "read"},
+    )
     await service._on_runner_event(
         session,
         assistant,
@@ -1801,7 +1758,7 @@ async def test_tool_error_socket_payload_is_bounded_and_sanitized(
         session,
         assistant,
         {
-            "type": "tool_started",
+            "type": "tool_queued",
             "step": 1,
             "call_id": "failed-call",
             "tool": "bash",
@@ -2152,7 +2109,13 @@ async def test_start_run_snapshots_agent_defaults_without_persisting_overrides(
     account = provider_account_factory("openrouter")
     AgentConfigService().save_configs(
         org_id,
-        [{"agent": "build", "model": "agent-default-model", "effort": "high"}],
+        [
+            {
+                "agent": "build",
+                "model": "openrouter/agent-default-model",
+                "effort": "high",
+            }
+        ],
     )
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
@@ -2174,7 +2137,7 @@ async def test_start_run_snapshots_agent_defaults_without_persisting_overrides(
         assert account_ids == {"openrouter": str(account.id)}
         return [
             ProviderModel(
-                id="agent-default-model",
+                id="openrouter/agent-default-model",
                 name="Agent Default",
                 reasoning_efforts=("medium",),
                 default_effort="medium",
@@ -2204,7 +2167,7 @@ async def test_start_run_snapshots_agent_defaults_without_persisting_overrides(
         workspace_id=str(harness_workspace.id),
         user_id=harness_workspace.created_by_id,
     )
-    assert assistant.model == "agent-default-model"
+    assert assistant.model == "openrouter/agent-default-model"
     assert assistant.reasoning_effort == expected_effort
     refreshed = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
     assert refreshed is not None
@@ -2214,7 +2177,7 @@ async def test_start_run_snapshots_agent_defaults_without_persisting_overrides(
         for item in collected
         if item.get("event") == FRONTEND_EVENT_STATUS and item.get("status") == "busy"
     )
-    assert busy["model"] == "agent-default-model"
+    assert busy["model"] == "openrouter/agent-default-model"
     assert busy["reasoning_effort"] == expected_effort
     await service.run_registry.get_task(str(session.id))
     refreshed = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
@@ -2392,18 +2355,19 @@ async def test_parallel_tool_events_persist_distinct_parts_by_call_id(
     attach_run_context(service, session, assistant)
 
     async def start(call_id: str, title: str) -> None:
-        await service._on_runner_event(
-            session,
-            assistant,
-            {
-                "type": "tool_started",
-                "step": 1,
-                "call_id": call_id,
-                "tool": "read",
-                "title": title,
-                "arguments": "{}",
-            },
-        )
+        for kind in ("tool_queued", "tool_started"):
+            await service._on_runner_event(
+                session,
+                assistant,
+                {
+                    "type": kind,
+                    "step": 1,
+                    "call_id": call_id,
+                    "tool": "read",
+                    "title": title,
+                    "arguments": "{}",
+                },
+            )
 
     await asyncio.gather(start("c1", "read a"), start("c2", "read b"))
     await service._on_runner_event(
@@ -2770,7 +2734,7 @@ async def test_text_part_is_per_step_so_final_answer_stays_after_tools(
         session,
         assistant,
         {
-            "type": "tool_started",
+            "type": "tool_queued",
             "step": 1,
             "call_id": "c1",
             "tool": "read",

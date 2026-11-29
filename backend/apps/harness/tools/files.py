@@ -149,9 +149,8 @@ async def _sibling_suggestions_async(safe_path: str, ctx: ToolContext) -> list[s
 class ReadArgs(BaseModel):
     """Arguments for the read tool.
 
-    Phase 3 decision: ``offset`` stays 0-based (backwards compatible);
-    displayed line numbers are 0-based too (``f"{lineno}: {line}"``
-    with ``lineno = offset + index``).
+    ``offset`` and displayed line numbers are 0-based
+    (``f"{lineno}: {line}"`` with ``lineno = offset + index``).
     """
 
     path: str = Field(
@@ -195,11 +194,9 @@ class EditArgs(BaseModel):
 class ReadTool(Tool):
     """Read a text file with an optional line range.
 
-    Phase 3 decision: 0-based ``offset`` is kept (backwards
-    compatible); output lines carry a ``"{lineno}: "`` prefix with
-    0-based numbers so the pagination footer (``lines X-Y``) stays
-    consistent. On a miss, up to 3 same-directory basenames are
-    suggested (OpenCode parity, best effort).
+    Output lines carry a ``"{lineno}: "`` prefix with 0-based numbers so
+    the pagination footer (``lines X-Y``) stays consistent with ``offset``.
+    On a miss, up to 3 same-directory basenames are suggested (best effort).
     """
 
     name = "read"

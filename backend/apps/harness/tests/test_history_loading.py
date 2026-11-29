@@ -16,6 +16,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.harness.compaction import CHECKPOINT_PREFIX
+from apps.harness.media.tool_media import tool_media_notice, tool_media_path
 from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.provider_history_service import (
     HISTORY_PART_BATCH_SIZE,
@@ -69,13 +70,13 @@ def test_history_ignores_malformed_tool_attachment_metadata(
 def test_history_restores_pdf_attachment_among_invalid_entries(
     harness_workspace: Any,
 ) -> None:
-    """PDF bytes and filenames survive persisted tool replay without extra keys."""
+    """PDF references survive persisted tool replay as a path notice."""
     session = _session(harness_workspace)
     assistant = _message(session, 0, role="assistant")
     pdf = {
         "type": "file",
         "mime": "application/pdf",
-        "url": "data:application/pdf;base64,AAAA",
+        "path": tool_media_path("application/pdf", b"%PDF-1.4"),
         "filename": "report.pdf",
     }
     _part(
@@ -88,7 +89,7 @@ def test_history_restores_pdf_attachment_among_invalid_entries(
         meta={"attachments": [None, "invalid", {**pdf, "extra": "discard"}]},
     )
     history = async_to_sync(ProviderHistoryService().build)(session)
-    assert history[-1].content == [{"type": "text", "text": "PDF result"}, pdf]
+    assert history[-1].content == "PDF result" + tool_media_notice(pdf)
 
 
 @pytest.mark.django_db

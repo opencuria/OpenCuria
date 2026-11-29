@@ -91,10 +91,11 @@ def test_references_must_point_into_the_tool_media_directory() -> None:
     assert stored_tool_attachments([*forged, valid]) == [{**valid, "filename": ""}]
 
 
-def test_stored_attachments_keep_legacy_data_urls_for_replay() -> None:
-    """Parts written before references keep replaying their inline image."""
-    legacy = _attachment("image/png", PNG, "old.png")
+def test_stored_attachments_never_replay_inline_data_urls() -> None:
+    """Persisted parts replay only workspace references, never stored bytes."""
+    inline = _attachment("image/png", PNG, "inline.png")
 
-    content = build_tool_message_content("seen", stored_tool_attachments([legacy]))
-
-    assert content[1] == {"type": "image_url", "image_url": {"url": legacy["url"]}}
+    assert stored_tool_attachments([inline]) == []
+    assert build_tool_message_content("seen", stored_tool_attachments([inline])) == (
+        "seen"
+    )

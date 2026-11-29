@@ -2,10 +2,9 @@
 OpenAI-compatible provider adapter (non-streaming chat completions).
 
 Small generic adapter for self-hosted / HuggingFace UI-TARS style
-endpoints: ``POST {base_url}/chat/completions`` with ``stream: False``,
-like the Agent-S SDK. Primary use: Agent-S no-tools calls (worker,
-reflection, grounding, text spans). Multimodal ``LLMMessage`` payloads
-(incl. PNG data URLs) and optional ``temperature`` are forwarded;
+endpoints: ``POST {base_url}/chat/completions`` with ``stream: False``.
+Multimodal ``LLMMessage`` payloads (incl. PNG data URLs) and optional
+``temperature`` are forwarded;
 standard OpenAI function schemas are sent when *tools* are given but
 manually configured models are catalogued with ``supports_tools=False``.
 """
@@ -59,7 +58,7 @@ def _message_to_dict(message: LLMMessage) -> dict[str, Any]:
     """Lower an LLMMessage to the OpenAI chat wire format.
 
     String content passes through; list content keeps text and
-    ``image_url`` parts verbatim (Agent-S PNG data URLs included).
+    ``image_url`` parts (PNG data URLs included) verbatim.
     Tool-role messages keep ``tool_call_id``; assistant tool calls
     replay in OpenAI shape.
     """

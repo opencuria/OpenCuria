@@ -428,21 +428,9 @@ class ProviderAccountService:
             )
             if not isinstance(config.get("models", []), list):
                 raise ValueError("models must be a list")
-            try:
-                config["models"] = _normalize_openai_compatible_models(
-                    config.get("models", [])
-                )
-            except ValueError:
-                if existing is None or "models" in payload:
-                    raise
-                seen: set[str] = set()
-                config["models"] = [
-                    model
-                    for item in config.get("models", [])
-                    if (model := str(item or "").strip())
-                    and model not in seen
-                    and not seen.add(model)
-                ]
+            config["models"] = _normalize_openai_compatible_models(
+                config.get("models", [])
+            )
         if provider in ("openrouter", "openai-compatible") and existing is not None:
             # Stored keys are write-only: never send one to a new destination
             # unless the caller enters it again.

@@ -24,7 +24,7 @@ import uuid
 from datetime import datetime
 
 from django.http import HttpRequest
-from ninja import Query, Router
+from ninja import Query, Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
@@ -116,9 +116,7 @@ def _owned_workspace(request: HttpRequest, org_id: uuid.UUID, workspace_id: uuid
         raise NotFoundError("Workspace", str(workspace_id))
 
 
-def _org_admin_denied(
-    request: HttpRequest, org_id: uuid.UUID
-) -> tuple[int, dict] | None:
+def _org_admin_denied(request: HttpRequest, org_id: uuid.UUID) -> Status[dict] | None:
     """Return a 403 response unless the user administers the organization.
 
     Organization-wide harness settings apply to every member's runs, so only
@@ -127,7 +125,7 @@ def _org_admin_denied(
     organizations = OrganizationService()
     organizations.require_membership(request.user, org_id)
     if organizations.get_user_role(request.user, org_id) != "admin":
-        return 403, {"detail": "Admin role required", "code": "forbidden"}
+        return Status(403, {"detail": "Admin role required", "code": "forbidden"})
     return None
 
 
@@ -176,22 +174,25 @@ def list_harness_sessions(request: HttpRequest, workspace_id: uuid.UUID):
         sessions = conversations.list_sessions(workspace_id)
         unread_map = conversations.unread_for_sessions(sessions)
         attention_map = conversations.attention_for_sessions(sessions)
-        return 200, [
-            session_to_out(
-                session,
-                unread=unread_map.get(session.id, False),
-                manual_unread=session.manual_unread_at is not None,
-                needs_attention=attention_map.get(session.id, {}).get(
-                    "needs_attention", False
-                ),
-                attention_kind=attention_map.get(session.id, {}).get(
-                    "attention_kind", ""
-                ),
-            )
-            for session in sessions
-        ]
+        return Status(
+            200,
+            [
+                session_to_out(
+                    session,
+                    unread=unread_map.get(session.id, False),
+                    manual_unread=session.manual_unread_at is not None,
+                    needs_attention=attention_map.get(session.id, {}).get(
+                        "needs_attention", False
+                    ),
+                    attention_kind=attention_map.get(session.id, {}).get(
+                        "attention_kind", ""
+                    ),
+                )
+                for session in sessions
+            ],
+        )
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.post(
@@ -246,18 +247,21 @@ async def create_harness_session(
             )
             raise
         fresh = await sync_to_async(ConversationService().get_session)(session.id)
-        return 201, await sync_to_async(session_to_out_with_unread)(
-            ConversationService(), fresh
+        return Status(
+            201,
+            await sync_to_async(session_to_out_with_unread)(
+                ConversationService(), fresh
+            ),
         )
     except AuthenticationError as exc:
         status = 403 if exc.code == "authentication_error" else 401
-        return status, {"detail": exc.message, "code": exc.code}
+        return Status(status, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.post(
@@ -294,7 +298,7 @@ async def send_harness_message(
                 user_id=request.user.id,
             )
         except AuthenticationError as exc:
-            return 403, {"detail": exc.message, "code": "permission_denied"}
+            return Status(403, {"detail": exc.message, "code": "permission_denied"})
         SessionAccessService.require_user_promptable(session.parent_id)
         if not await sync_to_async(service.is_running)(session.id):
             settings = SessionSettingsService()
@@ -319,17 +323,20 @@ async def send_harness_message(
             skill_ids=payload.skill_ids if payload.skill_ids else None,
         )
         fresh = await sync_to_async(ConversationService().get_session)(session.id)
-        return 202, await sync_to_async(session_to_out_with_unread)(
-            ConversationService(), fresh
+        return Status(
+            202,
+            await sync_to_async(session_to_out_with_unread)(
+                ConversationService(), fresh
+            ),
         )
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 def _steer_to_out(entry) -> HarnessSteerOut:  # type: ignore[no-untyped-def]
@@ -371,15 +378,15 @@ async def steer_harness_session(
         entry = await service.steer_run(
             session, payload.prompt, user_id=request.user.id
         )
-        return 202, _steer_to_out(entry)
+        return Status(202, _steer_to_out(entry))
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.delete(
@@ -407,11 +414,11 @@ async def withdraw_harness_steer(
             user_id=request.user.id,
         )
         entry = await service.withdraw_steer(session, str(steer_id))
-        return 200, _steer_to_out(entry)
+        return Status(200, _steer_to_out(entry))
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 async def _scheduling_session(request: HttpRequest, session_id: uuid.UUID):  # type: ignore[no-untyped-def]
@@ -469,15 +476,15 @@ async def schedule_harness_message(
             skill_ids=payload.skill_ids,
         )
         await service.publish(session.id)
-        return 201, scheduled_message_payload(row)
+        return Status(201, scheduled_message_payload(row))
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.patch(
@@ -511,15 +518,15 @@ async def reschedule_harness_message(
             session, message_id, send_at=payload.send_at
         )
         await service.publish(session.id)
-        return 200, scheduled_message_payload(row)
+        return Status(200, scheduled_message_payload(row))
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.delete(
@@ -542,13 +549,13 @@ async def withdraw_harness_scheduled_message(
         service = _scheduled_messages()
         row = await sync_to_async(service.withdraw)(session, message_id)
         await service.publish(session.id)
-        return 200, scheduled_message_payload(row)
+        return Status(200, scheduled_message_payload(row))
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.post(
@@ -580,17 +587,20 @@ async def send_harness_scheduled_message(
             session, message_id, harness=_resolve_harness_service()
         )
         fresh = await sync_to_async(ConversationService().get_session)(session.id)
-        return 202, await sync_to_async(session_to_out_with_unread)(
-            ConversationService(), fresh
+        return Status(
+            202,
+            await sync_to_async(session_to_out_with_unread)(
+                ConversationService(), fresh
+            ),
         )
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.post(
@@ -615,11 +625,11 @@ async def fork_harness_session(
         await sync_to_async(_owned_workspace)(request, org_id, session.workspace_id)
         forked = await service.fork_session(session.id, payload.message_id)
         out = await sync_to_async(session_to_out_with_unread)(service, forked)
-        return 201, out
+        return Status(201, out)
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.post(
@@ -659,7 +669,7 @@ async def edit_harness_message(
                 user_id=request.user.id,
             )
         except AuthenticationError as exc:
-            return 403, {"detail": exc.message, "code": "permission_denied"}
+            return Status(403, {"detail": exc.message, "code": "permission_denied"})
         await service.edit_user_message(
             session.id,
             message_id=message_id,
@@ -673,17 +683,20 @@ async def edit_harness_message(
             user_id=request.user.id,
         )
         fresh = await sync_to_async(ConversationService().get_session)(session.id)
-        return 202, await sync_to_async(session_to_out_with_unread)(
-            ConversationService(), fresh
+        return Status(
+            202,
+            await sync_to_async(session_to_out_with_unread)(
+                ConversationService(), fresh
+            ),
         )
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.patch(
@@ -710,13 +723,16 @@ async def patch_harness_session(
         updated = await sync_to_async(SessionSettingsService().update_title)(
             session.id, payload.title
         )
-        return 200, await sync_to_async(session_to_out_with_unread)(
-            ConversationService(), updated
+        return Status(
+            200,
+            await sync_to_async(session_to_out_with_unread)(
+                ConversationService(), updated
+            ),
         )
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.delete(
@@ -738,11 +754,11 @@ async def delete_harness_session(request: HttpRequest, session_id: uuid.UUID):
         session = await sync_to_async(ConversationService().get_session)(session_id)
         await sync_to_async(_owned_workspace)(request, org_id, session.workspace_id)
         await service.delete_session(session.id)
-        return 204, None
+        return Status(204, None)
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.get(
@@ -767,27 +783,30 @@ def list_harness_conversations(request: HttpRequest):
         organization_id=org_id,
         workspace_ids=workspace_ids,
     )
-    return 200, [
-        HarnessConversationOut(
-            session_id=uuid.UUID(row["session_id"]),
-            workspace_id=uuid.UUID(row["workspace_id"]),
-            workspace_name=row["workspace_name"],
-            title=row["title"],
-            status=row["status"],
-            mode=row["mode"],
-            agent_name=row["agent_name"],
-            harness_id=row["harness_id"],
-            model=row.get("model") or "",
-            reasoning_effort=row.get("reasoning_effort") or "",
-            unread=row["unread"],
-            manual_unread=bool(row.get("manual_unread")),
-            needs_attention=bool(row.get("needs_attention")),
-            attention_kind=row.get("attention_kind") or "",
-            updated_at=datetime.fromisoformat(row["updated_at"]),
-            last_message_at=datetime.fromisoformat(row["last_message_at"]),
-        )
-        for row in rows
-    ]
+    return Status(
+        200,
+        [
+            HarnessConversationOut(
+                session_id=uuid.UUID(row["session_id"]),
+                workspace_id=uuid.UUID(row["workspace_id"]),
+                workspace_name=row["workspace_name"],
+                title=row["title"],
+                status=row["status"],
+                mode=row["mode"],
+                agent_name=row["agent_name"],
+                harness_id=row["harness_id"],
+                model=row.get("model") or "",
+                reasoning_effort=row.get("reasoning_effort") or "",
+                unread=row["unread"],
+                manual_unread=bool(row.get("manual_unread")),
+                needs_attention=bool(row.get("needs_attention")),
+                attention_kind=row.get("attention_kind") or "",
+                updated_at=datetime.fromisoformat(row["updated_at"]),
+                last_message_at=datetime.fromisoformat(row["last_message_at"]),
+            )
+            for row in rows
+        ],
+    )
 
 
 @harness_router.post(
@@ -806,9 +825,9 @@ def mark_harness_session_read(request: HttpRequest, session_id: uuid.UUID):
         session = service.get_session(session_id)
         _owned_workspace(request, org_id, session.workspace_id)
         service.mark_session_read(session.id)
-        return 204, None
+        return Status(204, None)
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.post(
@@ -827,9 +846,9 @@ def mark_harness_session_unread(request: HttpRequest, session_id: uuid.UUID):
         session = service.get_session(session_id)
         _owned_workspace(request, org_id, session.workspace_id)
         service.mark_session_unread(session.id)
-        return 204, None
+        return Status(204, None)
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.post(
@@ -850,9 +869,9 @@ def dismiss_harness_notice(
         session = service.get_session(session_id)
         _owned_workspace(request, org_id, session.workspace_id)
         service.dismiss_notice(session.id, message_id)
-        return 204, None
+        return Status(204, None)
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.patch(
@@ -882,15 +901,18 @@ async def set_harness_session_mode(
         updated = await sync_to_async(SessionSettingsService().set_mode)(
             session.id, payload.mode
         )
-        return 200, await sync_to_async(session_to_out_with_unread)(
-            ConversationService(), updated
+        return Status(
+            200,
+            await sync_to_async(session_to_out_with_unread)(
+                ConversationService(), updated
+            ),
         )
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.post(
@@ -912,13 +934,16 @@ async def abort_harness_session(request: HttpRequest, session_id: uuid.UUID):
         session = await sync_to_async(ConversationService().get_session)(session_id)
         await sync_to_async(_owned_workspace)(request, org_id, session.workspace_id)
         aborted = await service.abort_run(session.id)
-        return 200, await sync_to_async(session_to_out_with_unread)(
-            ConversationService(), aborted
+        return Status(
+            200,
+            await sync_to_async(session_to_out_with_unread)(
+                ConversationService(), aborted
+            ),
         )
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ConflictError as exc:
-        return 409, {"detail": exc.message, "code": exc.code}
+        return Status(409, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.get(
@@ -946,18 +971,21 @@ def get_harness_timeline(
         session = conversations.get_session(session_id)
         _owned_workspace(request, org_id, session.workspace_id)
         service = _resolve_harness_service()
-        return 200, timeline_to_out(
-            conversations,
-            session,
-            interactions=service.interactions,
-            pending_steers=service.list_pending_steers,
-            scheduled_messages=_scheduled_messages().snapshot,
-            limit=window.limit,
-            before=window.before,
-            since=window.since,
+        return Status(
+            200,
+            timeline_to_out(
+                conversations,
+                session,
+                interactions=service.interactions,
+                pending_steers=service.list_pending_steers,
+                scheduled_messages=_scheduled_messages().snapshot,
+                limit=window.limit,
+                before=window.before,
+                since=window.since,
+            ),
         )
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.get(
@@ -976,9 +1004,9 @@ def get_harness_part(request: HttpRequest, session_id: uuid.UUID, part_id: uuid.
         session = service.get_session(session_id)
         _owned_workspace(request, org_id, session.workspace_id)
         part = service.get_part(session.id, part_id)
-        return 200, part_to_out(part)
+        return Status(200, part_to_out(part))
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.get(
@@ -997,18 +1025,21 @@ def list_harness_todos(request: HttpRequest, session_id: uuid.UUID):
         session = service.get_session(session_id)
         _owned_workspace(request, org_id, session.workspace_id)
         rows = service.list_todos(session.id)
-        return 200, [
-            HarnessTodoOut(
-                id=row["id"],
-                content=row["content"],
-                status=row["status"],
-                priority=row["priority"],
-                order=row["order"],
-            )
-            for row in rows
-        ]
+        return Status(
+            200,
+            [
+                HarnessTodoOut(
+                    id=row["id"],
+                    content=row["content"],
+                    status=row["status"],
+                    priority=row["priority"],
+                    order=row["order"],
+                )
+                for row in rows
+            ],
+        )
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.post(
@@ -1041,23 +1072,26 @@ async def resolve_harness_permission(
                 user_id=request.user.id,
             )
         except AuthenticationError as exc:
-            return 403, {"detail": exc.message, "code": "permission_denied"}
+            return Status(403, {"detail": exc.message, "code": "permission_denied"})
         outcome = await service.interactions.resolve_permission(
             session=session,
             request_id=request_id,
             response=payload.response,
         )
-        return 200, HarnessPermissionOut(
-            request_id=request_id,
-            decision=outcome["decision"],
-            remember=outcome["remember"],
+        return Status(
+            200,
+            HarnessPermissionOut(
+                request_id=request_id,
+                decision=outcome["decision"],
+                remember=outcome["remember"],
+            ),
         )
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, LookupError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.post(
@@ -1090,24 +1124,27 @@ async def resolve_harness_question(
                 user_id=request.user.id,
             )
         except AuthenticationError as exc:
-            return 403, {"detail": exc.message, "code": "permission_denied"}
+            return Status(403, {"detail": exc.message, "code": "permission_denied"})
         outcome = await service.interactions.resolve_question(
             session=session,
             question_id=question_id,
             answers=payload.answers,
             reject=payload.reject,
         )
-        return 200, HarnessQuestionOut(
-            request_id=question_id,
-            status=outcome["status"],
-            resumed=bool(outcome.get("resumed", True)),
+        return Status(
+            200,
+            HarnessQuestionOut(
+                request_id=question_id,
+                status=outcome["status"],
+                resumed=bool(outcome.get("resumed", True)),
+            ),
         )
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, LookupError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 # ---------------------------------------------------------------------------
@@ -1130,11 +1167,11 @@ def list_recent_models(request: HttpRequest):
         from apps.harness.services import RecentModelService
 
         rows = RecentModelService().list_for_user(org_id, request.user.id)
-        return 200, [_recent_model_to_out(row) for row in rows]
+        return Status(200, [_recent_model_to_out(row) for row in rows])
     except AuthenticationError as exc:
-        return 401, {"detail": exc.message, "code": exc.code}
+        return Status(401, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.put(
@@ -1153,7 +1190,9 @@ def save_recent_model(request: HttpRequest, payload: RecentModelSaveIn):
 
         model_id = (payload.model or "").strip()
         if not model_id:
-            return 400, {"detail": "model is required", "code": "validation_error"}
+            return Status(
+                400, {"detail": "model is required", "code": "validation_error"}
+            )
         row = RecentModelService().record_usage(
             org_id,
             request.user,
@@ -1163,14 +1202,16 @@ def save_recent_model(request: HttpRequest, payload: RecentModelSaveIn):
             mode=payload.mode,
         )
         if row is None:
-            return 400, {"detail": "model is required", "code": "validation_error"}
-        return 200, _recent_model_to_out(row)
+            return Status(
+                400, {"detail": "model is required", "code": "validation_error"}
+            )
+        return Status(200, _recent_model_to_out(row))
     except AuthenticationError as exc:
-        return 401, {"detail": exc.message, "code": exc.code}
+        return Status(401, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.get(
@@ -1188,11 +1229,11 @@ def list_org_agent_configs(request: HttpRequest):
         from apps.harness.services import AgentConfigService
 
         rows = AgentConfigService().list_configs(org_id)
-        return 200, [_agent_config_to_out(row) for row in rows]
+        return Status(200, [_agent_config_to_out(row) for row in rows])
     except AuthenticationError as exc:
-        return 401, {"detail": exc.message, "code": exc.code}
+        return Status(401, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.put(
@@ -1214,13 +1255,13 @@ def save_org_agent_configs(request: HttpRequest, payload: AgentConfigSaveIn):
             org_id,
             [item.model_dump() for item in payload.configs],
         )
-        return 200, [_agent_config_to_out(row) for row in rows]
+        return Status(200, [_agent_config_to_out(row) for row in rows])
     except AuthenticationError as exc:
-        return 401, {"detail": exc.message, "code": exc.code}
+        return Status(401, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.get(
@@ -1237,11 +1278,13 @@ def get_org_subagent_config(request: HttpRequest):
         OrganizationService().require_membership(request.user, org_id)
         from apps.harness.services import SubagentConfigService
 
-        return 200, SubagentConfigOut(**SubagentConfigService().get_or_default(org_id))
+        return Status(
+            200, SubagentConfigOut(**SubagentConfigService().get_or_default(org_id))
+        )
     except AuthenticationError as exc:
-        return 401, {"detail": exc.message, "code": exc.code}
+        return Status(401, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.put(
@@ -1259,15 +1302,18 @@ def save_org_subagent_config(request: HttpRequest, payload: SubagentConfigIn):
             return denied
         from apps.harness.services import SubagentConfigService
 
-        return 200, SubagentConfigOut(
-            **SubagentConfigService().save_config(org_id, payload.max_depth)
+        return Status(
+            200,
+            SubagentConfigOut(
+                **SubagentConfigService().save_config(org_id, payload.max_depth)
+            ),
         )
     except AuthenticationError as exc:
-        return 401, {"detail": exc.message, "code": exc.code}
+        return Status(401, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.get(
@@ -1284,13 +1330,16 @@ def get_org_computer_use_config(request: HttpRequest):
         OrganizationService().require_membership(request.user, org_id)
         from apps.harness.services import ComputerUseConfigService
 
-        return 200, computer_use_config_to_out(
-            ComputerUseConfigService().get_or_default(org_id)
+        return Status(
+            200,
+            computer_use_config_to_out(
+                ComputerUseConfigService().get_or_default(org_id)
+            ),
         )
     except AuthenticationError as exc:
-        return 401, {"detail": exc.message, "code": exc.code}
+        return Status(401, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.put(
@@ -1312,13 +1361,13 @@ def save_org_computer_use_config(request: HttpRequest, payload: ComputerUseConfi
         row = ComputerUseConfigService().save_config(
             org_id, payload.model_dump(exclude_unset=True)
         )
-        return 200, computer_use_config_to_out(row)
+        return Status(200, computer_use_config_to_out(row))
     except AuthenticationError as exc:
-        return 401, {"detail": exc.message, "code": exc.code}
+        return Status(401, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @harness_router.get(
@@ -1335,11 +1384,13 @@ def get_org_provider_config(request: HttpRequest):
         OrganizationService().require_membership(request.user, org_id)
         from apps.harness.services import ProviderConfigService
 
-        return 200, provider_config_to_out(ProviderConfigService().find_config(org_id))
+        return Status(
+            200, provider_config_to_out(ProviderConfigService().find_config(org_id))
+        )
     except AuthenticationError as exc:
-        return 401, {"detail": exc.message, "code": exc.code}
+        return Status(401, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @harness_router.put(
@@ -1363,10 +1414,10 @@ def save_org_provider_config(request: HttpRequest, payload: ProviderConfigIn):
         config = ProviderConfigService().save_config(
             organization_id=org_id, **payload.model_dump()
         )
-        return 200, provider_config_to_out(config)
+        return Status(200, provider_config_to_out(config))
     except AuthenticationError as exc:
-        return 401, {"detail": exc.message, "code": exc.code}
+        return Status(401, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})

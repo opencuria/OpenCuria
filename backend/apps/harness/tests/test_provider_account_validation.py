@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
-from apps.harness.models import ProviderConnection
 from apps.harness.provider_accounts import ProviderAccountService
 
 
@@ -43,25 +40,4 @@ def test_account_rejects_invalid_configuration(config: dict, error: str) -> None
     with pytest.raises(ValueError, match=error):
         ProviderAccountService.validate_credentials(
             "openai-compatible", config, None, values, {}
-        )
-
-
-def test_partial_account_update_tolerates_legacy_empty_models() -> None:
-    """An unrelated edit can normalize old stored IDs without supplying new IDs."""
-    existing = ProviderConnection(
-        config={"base_url": "http://localhost:8080/v1/", "models": ["a", "", " a "]}
-    )
-    config: dict[str, Any] = {"base_url": "", "models": existing.config["models"]}
-    ProviderAccountService.validate_credentials(
-        "openai-compatible", {"label": "Renamed"}, existing, config, {}
-    )
-    assert config == {"base_url": "http://localhost:8080/v1", "models": ["a"]}
-
-    with pytest.raises(ValueError, match="models must not contain empty entries"):
-        ProviderAccountService.validate_credentials(
-            "openai-compatible",
-            {"models": [""]},
-            existing,
-            {"base_url": existing.config["base_url"], "models": [""]},
-            {},
         )

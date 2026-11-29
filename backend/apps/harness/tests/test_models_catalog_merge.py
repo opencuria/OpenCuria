@@ -17,8 +17,8 @@ from apps.harness.providers.models_catalog import (
 )
 
 
-def test_parse_model_ref_namespaced_and_legacy() -> None:
-    """Namespaced refs split on the first slash; legacy ids stay OpenRouter."""
+def test_parse_model_ref_requires_a_known_provider_prefix() -> None:
+    """Namespaced refs split on the first slash; others have no provider."""
     assert parse_model_ref("openrouter/openai/gpt-5") == (
         "openrouter",
         "openai/gpt-5",
@@ -28,8 +28,10 @@ def test_parse_model_ref_namespaced_and_legacy() -> None:
         "amazon-bedrock",
         "us.anthropic.claude-sonnet-4-5",
     )
-    assert parse_model_ref("openai/gpt-5") == ("openrouter", "openai/gpt-5")
-    assert namespaced_model_id("openai/gpt-5") == "openrouter/openai/gpt-5"
+    assert parse_model_ref("openai/gpt-5") == ("", "")
+    assert parse_model_ref("openrouter/") == ("", "")
+    assert namespaced_model_id("openai/gpt-5") == ""
+    assert namespaced_model_id(" openrouter/openai/gpt-5 ") == "openrouter/openai/gpt-5"
 
 
 def test_chatgpt_models_static_catalog() -> None:

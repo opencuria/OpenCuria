@@ -10,7 +10,7 @@ import uuid
 
 from asgiref.sync import sync_to_async
 from django.http import HttpRequest
-from ninja import Router
+from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
@@ -42,7 +42,6 @@ provider_accounts_router = Router(tags=["harness"])
     "/provider-config/accounts/",
     response={200: list[ProviderAccountOut], 401: dict, 403: dict, 404: dict},
     summary="List visible connected provider accounts",
-    operation_id="apps_harness_api_list_provider_accounts",
 )
 def list_provider_accounts(request: HttpRequest):
     """List connected private/shared accounts visible to the current user."""
@@ -54,18 +53,17 @@ def list_provider_accounts(request: HttpRequest):
         rows = ProviderAccountManagementService().list_connected_accounts(
             org_id, int(request.user.id)
         )
-        return 200, [ProviderAccountOut(**row) for row in rows]
+        return Status(200, [ProviderAccountOut(**row) for row in rows])
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
 
 
 @provider_accounts_router.post(
     "/provider-config/accounts/{provider}/",
     response={201: ProviderAccountOut, 400: dict, 401: dict, 403: dict, 404: dict},
     summary="Create a named provider account",
-    operation_id="apps_harness_api_create_provider_account",
 )
 def create_provider_account(
     request: HttpRequest, provider: str, payload: ProviderAccountIn
@@ -82,20 +80,19 @@ def create_provider_account(
             provider=provider,
             payload=payload.model_dump(exclude_unset=True),
         )
-        return 201, ProviderAccountOut(**row)
+        return Status(201, ProviderAccountOut(**row))
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, TypeError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @provider_accounts_router.put(
     "/provider-config/accounts/{provider}/{account_id}/",
     response={200: ProviderAccountOut, 400: dict, 401: dict, 403: dict, 404: dict},
     summary="Update a named provider account",
-    operation_id="apps_harness_api_update_provider_account",
 )
 def update_provider_account(
     request: HttpRequest,
@@ -116,20 +113,19 @@ def update_provider_account(
             payload=payload.model_dump(exclude_unset=True),
             account_id=account_id,
         )
-        return 200, ProviderAccountOut(**row)
+        return Status(200, ProviderAccountOut(**row))
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, TypeError, KeyError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @provider_accounts_router.delete(
     "/provider-config/accounts/{provider}/{account_id}/",
     response={204: None, 400: dict, 401: dict, 403: dict, 404: dict},
     summary="Delete a named provider account",
-    operation_id="apps_harness_api_delete_provider_account",
 )
 def delete_provider_account(request: HttpRequest, provider: str, account_id: uuid.UUID):
     """Delete only the exact account when visible and manageable."""
@@ -141,20 +137,19 @@ def delete_provider_account(request: HttpRequest, provider: str, account_id: uui
         ProviderAccountManagementService().delete_account(
             org_id, int(request.user.id), provider, account_id
         )
-        return 204, None
+        return Status(204, None)
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ValueError as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @provider_accounts_router.put(
     "/provider-config/selection/{provider}/",
     response={204: None, 400: dict, 401: dict, 403: dict, 404: dict},
     summary="Select the active provider account for this user and organization",
-    operation_id="apps_harness_api_select_provider_account",
 )
 def select_provider_account(
     request: HttpRequest, provider: str, payload: ProviderSelectionIn
@@ -168,13 +163,13 @@ def select_provider_account(
         ProviderAccountService().select_account(
             org_id, int(request.user.id), provider, payload.account_id
         )
-        return 204, None
+        return Status(204, None)
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ValueError as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @provider_accounts_router.post(
@@ -188,7 +183,6 @@ def select_provider_account(
         502: dict,
     },
     summary="Start ChatGPT device OAuth flow",
-    operation_id="apps_harness_api_start_chatgpt_oauth",
 )
 async def start_chatgpt_oauth(request: HttpRequest, payload: ChatGPTOAuthStartIn):
     """Start an isolated durable ChatGPT flow for the current user."""
@@ -204,18 +198,21 @@ async def start_chatgpt_oauth(request: HttpRequest, payload: ChatGPTOAuthStartIn
             shared=payload.shared,
             account_id=payload.account_id,
         )
-        return 200, ChatGPTOAuthStartOut(**result)
+        return Status(200, ChatGPTOAuthStartOut(**result))
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, TypeError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
     except ProviderError:
-        return 502, {
-            "detail": "ChatGPT OAuth provider request failed",
-            "code": "provider_error",
-        }
+        return Status(
+            502,
+            {
+                "detail": "ChatGPT OAuth provider request failed",
+                "code": "provider_error",
+            },
+        )
 
 
 @provider_accounts_router.get(
@@ -230,7 +227,6 @@ async def start_chatgpt_oauth(request: HttpRequest, payload: ChatGPTOAuthStartIn
         502: dict,
     },
     summary="Poll ChatGPT device OAuth status (single attempt)",
-    operation_id="apps_harness_api_poll_chatgpt_oauth_status",
 )
 async def poll_chatgpt_oauth_status(request: HttpRequest, flow_id: uuid.UUID):
     """Poll one user's flow once; flow IDs are private to their creator."""
@@ -244,32 +240,37 @@ async def poll_chatgpt_oauth_status(request: HttpRequest, flow_id: uuid.UUID):
             flow_id=flow_id,
         )
         if result["status"] == "no_flow":
-            return 404, {
-                **result,
-                "detail": "No pending ChatGPT OAuth flow",
-                "code": "no_flow",
-            }
+            return Status(
+                404,
+                {
+                    **result,
+                    "detail": "No pending ChatGPT OAuth flow",
+                    "code": "no_flow",
+                },
+            )
         if result["status"] == "expired":
-            return 410, result
-        return 200, ChatGPTOAuthStatusOut(**result)
+            return Status(410, result)
+        return Status(200, ChatGPTOAuthStatusOut(**result))
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except (ValueError, TypeError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
     except ProviderError:
-        return 502, {
-            "detail": "ChatGPT OAuth provider request failed",
-            "code": "provider_error",
-        }
+        return Status(
+            502,
+            {
+                "detail": "ChatGPT OAuth provider request failed",
+                "code": "provider_error",
+            },
+        )
 
 
 @provider_accounts_router.post(
     "/provider-config/providers/chatgpt/oauth/cancel/",
     response={204: None, 400: dict, 401: dict, 403: dict, 404: dict},
     summary="Cancel one pending ChatGPT OAuth flow",
-    operation_id="apps_harness_api_cancel_chatgpt_oauth",
 )
 async def cancel_chatgpt_oauth(request: HttpRequest, payload: ChatGPTOAuthCancelIn):
     """Cancel the caller's explicitly identified OAuth flow."""
@@ -283,11 +284,11 @@ async def cancel_chatgpt_oauth(request: HttpRequest, payload: ChatGPTOAuthCancel
             flow_id=payload.flow_id,
         )
         if not cancelled:
-            return 404, {"detail": "No pending OAuth flow", "code": "no_flow"}
-        return 204, None
+            return Status(404, {"detail": "No pending OAuth flow", "code": "no_flow"})
+        return Status(204, None)
     except (ValueError, TypeError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
     except AuthenticationError as exc:
-        return 403, {"detail": exc.message, "code": exc.code}
+        return Status(403, {"detail": exc.message, "code": exc.code})
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})

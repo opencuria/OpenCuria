@@ -96,7 +96,6 @@ def tool_message_file_parts(
 def build_tool_message_content(
     output: str,
     attachments: list[dict[str, Any]] | None,
-    filename: str = "",
 ) -> str | list[dict[str, Any]]:
     """Build tool-role content from text plus image/PDF attachments.
 
@@ -105,10 +104,8 @@ def build_tool_message_content(
     {"type": "image_url", ...}, {"type": "file", ...}]`` so the LLM
     receives images and PDFs (OpenCode parity: PDFs travel as file
     parts, not text-only). Workspace media references from earlier
-    turns become path notices the model can read again. *filename* is
-    kept for backwards compatibility and currently unused (PDF
-    attachments carry their own ``filename``). Callers truncating long
-    tool output must only clip the text part, never base64.
+    turns become path notices the model can read again. Callers truncating
+    long tool output must only clip the text part, never base64.
     """
     text = output or ""
     text += "".join(
@@ -171,24 +168,18 @@ def select_persisted_tool_attachments(
 def stored_tool_attachments(
     attachments: list[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    """Return persisted part attachments: workspace references or legacy data URLs.
+    """Return the workspace media references of a persisted tool part.
 
-    Keeps at most ``TOOL_ATTACHMENT_MAX_COUNT`` entries. References must point
-    at a content-addressed tool media file; legacy entries are re-sanitized.
+    Keeps at most ``TOOL_ATTACHMENT_MAX_COUNT`` entries; each must point at a
+    content-addressed tool media file.
     """
-    kept: list[dict[str, Any]] = []
-    for attachment in attachments or []:
-        if len(kept) >= TOOL_ATTACHMENT_MAX_COUNT:
-            break
-        if is_tool_media_reference(attachment):
-            kept.append(
-                {
-                    "type": "file",
-                    "mime": attachment["mime"],
-                    "path": attachment["path"],
-                    "filename": _attachment_filename(attachment),
-                }
-            )
-        else:
-            kept.extend(select_persisted_tool_attachments([attachment]))
-    return kept
+    return [
+        {
+            "type": "file",
+            "mime": attachment["mime"],
+            "path": attachment["path"],
+            "filename": _attachment_filename(attachment),
+        }
+        for attachment in attachments or []
+        if is_tool_media_reference(attachment)
+    ][:TOOL_ATTACHMENT_MAX_COUNT]

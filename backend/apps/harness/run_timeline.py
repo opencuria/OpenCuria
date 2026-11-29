@@ -209,9 +209,8 @@ class RunTimeline:
                 total_tokens=usage.total_tokens,
                 cost=float(event.get("cost", 0.0) or 0.0),
             )
-            # Close the matching step-start part (DB-side; it stayed
-            # ``running`` because steps used to be frontend-only). A
-            # missing step part (e.g. legacy rows) is not an error.
+            # Close the matching step-start part; a step without one is
+            # not an error.
             step_part_id = (
                 self._run_context(session_id)
                 .get("step_parts", {})
@@ -272,6 +271,8 @@ class RunTimeline:
         elif etype == "tool_started":
             await self.close_stream_parts(session)
             part = await self.tool_calls.record_started(session, assistant, event)
+            if part is None:
+                return
             identity = _tool_socket_identity(event, part, state="running")
             await self._emit(
                 FRONTEND_EVENT_PART,

@@ -120,8 +120,7 @@ class CodexSessionStore:
         if entry["uuid"] != entry["generation"]:
             raise ValueError("Invalid Codex checkpoint generation")
         validate_snapshot(entry["snapshot"], home)
-        # Checkpoints stored before media stripping restore without image bytes.
-        return {**entry, "snapshot": strip_snapshot_media(entry["snapshot"])}
+        return entry
 
     async def save(
         self, external_id: str, generation: str, snapshot: dict[str, Any]

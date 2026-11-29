@@ -100,7 +100,7 @@ def test_strip_replaces_images_with_same_schema_text_and_fresh_digests() -> None
 
 @pytest.mark.django_db(transaction=True)
 def test_checkpoints_are_stored_and_restored_without_images(harness_workspace):
-    """New saves strip media; legacy rows are stripped before any restore."""
+    """Checkpoints are saved without media and restore exactly as stored."""
     from apps.harness.models import HarnessMessage, HarnessRun
     from apps.harness.repositories import HarnessSessionRepository
 
@@ -127,17 +127,6 @@ def test_checkpoints_are_stored_and_restored_without_images(harness_workspace):
     )
     assert "data:image/" not in json.dumps(_rollout(saved["snapshot"]))
 
-    legacy = str(uuid.uuid4())
-    HarnessEngineRepository.replace_owned_checkpoint(
-        session.id,
-        run_id=run.id,
-        owner_token=run.owner_token,
-        external_session_id=external,
-        subpath=SUBPATH,
-        generation=legacy,
-        snapshot=_record(session.id),
-    )
     loaded = async_to_sync(store.load)(external, home)
-    assert loaded["generation"] == legacy
     assert "data:image/" not in json.dumps(_rollout(loaded["snapshot"]))
     validate_snapshot(loaded["snapshot"], home)

@@ -96,7 +96,7 @@ def _metadata_service(
 def _configure_small_model(workspace) -> None:
     ProviderConfigService().save_config(
         organization_id=workspace.runner.organization_id,
-        small_model="small-model",
+        small_model="openrouter/small-model",
     )
 
 

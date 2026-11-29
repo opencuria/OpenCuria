@@ -141,7 +141,7 @@ async def test_read_write_list_roundtrip() -> None:
                     "content": base64.b64encode(b"hi").decode(),
                     "size": 2,
                     "truncated": False,
-                    "mime": "text/plain",
+                    "mime_type": "text/plain",
                 }
             )
         elif event == "harness:write_file_finish":
@@ -604,7 +604,7 @@ async def test_chunked_read_reassembles_out_of_order() -> None:
                 "chunked": True,
                 "total_chunks": 3,
                 "size": len(raw),
-                "mime": "application/octet-stream",
+                "mime_type": "application/octet-stream",
             }
         )
 
@@ -682,7 +682,7 @@ def _chunked_final(rid: str, raw: bytes, total: int, **overrides) -> dict:
         "chunked": True,
         "total_chunks": total,
         "size": len(raw),
-        "mime": "application/octet-stream",
+        "mime_type": "application/octet-stream",
         **overrides,
     }
 
@@ -882,7 +882,7 @@ async def test_read_file_small_inline_payload_needs_no_chunks() -> None:
                 "content": base64.b64encode(b"hi").decode(),
                 "size": 2,
                 "truncated": False,
-                "mime": "text/plain",
+                "mime_type": "text/plain",
             }
         )
 

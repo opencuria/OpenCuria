@@ -580,12 +580,8 @@ class BedrockAdapter(ProviderAdapter):
                 continue
 
             if message.role == "assistant":
-                # Provider order: assistant text precedes the toolUse
-                # block(s) in the streamed turn, so text comes before
-                # toolUse (previously it was appended after, inverting
-                # the observed order for text-before-tool turns).
-                # Reasoning stays first (Converse thinking order and
-                # the previous non-tool order); toolUse comes last.
+                # Provider order: reasoning first (Converse thinking
+                # order), then assistant text, then the toolUse block(s).
                 text_blocks: list[dict[str, Any]] = []
                 tool_blocks: list[dict[str, Any]] = []
                 reasoning_blocks: list[dict[str, Any]] = []

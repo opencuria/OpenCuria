@@ -319,8 +319,8 @@ def timeline_part_payload(
     # Internal incremental reasoning state is persisted only to update summaries.
     display.pop("_reasoning_line", None)
     if not display:
-        # A safe fallback for rows created by older/custom repositories: only
-        # selected lightweight columns are read on the timeline query.
+        # Parts created without a stored projection (e.g. engine tail text)
+        # get one from the lightweight columns the timeline query reads.
         display = build_part_display(
             part_type=part_type,
             title=str(getattr(part, "title", "") or ""),

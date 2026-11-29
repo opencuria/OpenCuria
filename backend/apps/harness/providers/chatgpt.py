@@ -165,10 +165,8 @@ class ChatGPTAdapter(ProviderAdapter):
         """Build the Responses API request payload.
 
         Note: the Codex Responses API exposes no ``temperature`` knob —
-        only ``reasoning.effort``. Agent-S ``temperature`` values
-        (worker ``None``, grounding ``0.0``, code ``1.0``) are therefore
-        no-ops on ``chatgpt/*``; temperature-sensitive runs should use
-        OpenRouter/Bedrock/OpenAI-compatible models instead.
+        only ``reasoning.effort``, so ``temperature`` is a no-op on
+        ``chatgpt/*``.
         """
         instructions, input_items = self._convert_messages(messages)
         payload: dict[str, Any] = {
@@ -215,28 +213,15 @@ class ChatGPTAdapter(ProviderAdapter):
         return "\n".join(parts)
 
     @staticmethod
-    def _user_content(
+    def _message_content_block(
         content: str | list[dict[str, Any]] | None,
     ) -> list[dict[str, Any]]:
-        """Lower user content via :meth:`_message_content_block`.
+        """Convert harness content (text, images, PDF files) to input items.
 
-        Kept as a thin alias (the feature branch called this
-        ``_user_content`` while ``HEAD`` calls it
-        ``_message_content_block``): both lower text plus images/PDFs to
-        Responses content — text parts become ``input_text``,
-        ``image_url`` (and ``input_image``) parts become ``input_image``
-        items so hydrated workspace images and tool images reach the
-        model (openai-responses.ts parity). Canonical PDF ``file`` parts
-        become ``input_file`` items (OpenCode parity); unknown file MIMEs
-        are dropped without crashing.
+        Text becomes ``input_text``, ``image_url`` parts ``input_image`` and
+        canonical PDF ``file`` parts (see :mod:`apps.harness.media.attachments`)
+        ``input_file`` items; unknown file MIMEs are dropped.
         """
-        return ChatGPTAdapter._message_content_block_static(content)
-
-    @staticmethod
-    def _message_content_block_static(
-        content: str | list[dict[str, Any]] | None,
-    ) -> list[dict[str, Any]]:
-        """Static lowering core shared by :meth:`_message_content_block`."""
         if content is None:
             return [{"type": "input_text", "text": ""}]
         if isinstance(content, str):
@@ -275,8 +260,7 @@ class ChatGPTAdapter(ProviderAdapter):
         """Return the data URL of an image part, or None.
 
         Handles canonical ``image_url`` parts as well as already-lowered
-        ``input_image`` items (``image_url``/``url``/``data`` refs, the
-        latter kept for the Agent-S ``data`` shape).
+        ``input_image`` items (``image_url`` or ``url`` refs).
         """
         part_type = part.get("type")
         if part_type == "image_url":
@@ -284,7 +268,7 @@ class ChatGPTAdapter(ProviderAdapter):
             url = ref.get("url") if isinstance(ref, dict) else ref
             return url if isinstance(url, str) and url else None
         if part_type == "input_image":
-            ref = part.get("image_url", part.get("url", part.get("data")))
+            ref = part.get("image_url", part.get("url"))
             url = ref.get("url") if isinstance(ref, dict) else ref
             return url if isinstance(url, str) and url else None
         return None
@@ -318,7 +302,7 @@ class ChatGPTAdapter(ProviderAdapter):
     ) -> str | list[dict[str, Any]]:
         """Lower tool output to a Responses ``function_call_output`` value.
 
-        Plain string output stays a string (backwards compatible).
+        Plain string output stays a string.
         List content with images/PDFs becomes
         ``[{"type": "input_text", ...}, {"type": "input_image", ...},
         {"type": "input_file", ...}]`` so tool media reaches the model;
@@ -370,19 +354,6 @@ class ChatGPTAdapter(ProviderAdapter):
             return json.dumps(arguments)
         return str(arguments if isinstance(arguments, str) else "")
 
-    def _message_content_block(self, content: Any) -> list[dict[str, Any]]:
-        """Convert harness content (text + images + PDF files) to input items.
-
-        Agent-S wire messages carry PNG ``image_url`` data URLs (see
-        ``HarnessCompletionAdapter._wire_to_harness``); without this the
-        run would go blind on ``chatgpt/*``. Canonical PDF ``file`` parts
-        (see :mod:`apps.harness.media.attachments`) also lower to ``input_file``
-        items so read-tool PDF attachments reach the model. Keeps the
-        OpenAI-Responses shapes (``openai-responses.ts`` parity:
-        ``{type: "input_image", image_url}`` / ``input_file``).
-        """
-        return self._message_content_block_static(content)
-
     def _convert_messages(
         self,
         messages: list[LLMMessage],
@@ -412,9 +383,7 @@ class ChatGPTAdapter(ProviderAdapter):
                 if message.tool_calls:
                     # Replay assistant text *before* the function_call
                     # items (provider order: text precedes the tool call
-                    # in the streamed turn). Previously the text was
-                    # dropped whenever tool_calls were present, so the
-                    # model lost the pre-tool narrative on replay.
+                    # in the streamed turn).
                     text = self._message_text(message.content)
                     if text:
                         input_items.append(

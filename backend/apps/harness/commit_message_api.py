@@ -11,12 +11,13 @@ import uuid
 
 from asgiref.sync import sync_to_async
 from django.http import HttpRequest
-from ninja import Router
+from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.runners.git_presenters import git_error_to_response
 from apps.runners.services import get_runner_service
+from common.api_errors import api_key_permission_denied
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
@@ -37,14 +38,13 @@ commit_message_router = Router(tags=["workspaces-git"])
         502: ErrorOut,
         504: ErrorOut,
     },
-    operation_id="apps_runners_api_git_commit_message",
     summary="Suggest a commit subject with the small model",
 )
 async def git_commit_message(
     request: HttpRequest,
     workspace_id: uuid.UUID,
     payload: GitCommitMessageIn,
-) -> tuple[int, GitCommitMessageOut | ErrorOut]:
+) -> Status[GitCommitMessageOut | ErrorOut]:
     """Suggest a commit subject for the staged (else all) changes of one repo.
 
     Requires ``workspaces:git_read`` (reads the diff) and ``harness:run``
@@ -55,10 +55,7 @@ async def git_commit_message(
         APIKeyPermission.HARNESS_RUN,
     ):
         if not check_api_key_permission(request, permission):
-            return 403, ErrorOut(
-                detail=f"API key lacks permission: {permission.value}",
-                code="permission_denied",
-            )
+            return api_key_permission_denied(permission.value)
     org_id = get_organization_id(request)
     try:
         await sync_to_async(
@@ -70,6 +67,6 @@ async def git_commit_message(
             organization_id=org_id,
             user_id=request.user.id,
         )
-        return 200, GitCommitMessageOut(message=message)
+        return Status(200, GitCommitMessageOut(message=message))
     except Exception as exc:
         return git_error_to_response(exc)

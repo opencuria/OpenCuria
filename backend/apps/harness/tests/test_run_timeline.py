@@ -145,7 +145,7 @@ async def test_tool_start_does_not_rebind_an_unrelated_queued_call(
     )
 
     queued.refresh_from_db()
-    assert started.id != queued.id
+    assert started is None
     assert queued.call_id == "queued"
     assert queued.state == "pending"
 
