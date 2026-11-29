@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from common.exceptions import ConflictError
 
-from ..models import HarnessRun, HarnessRunStatus
+from .models import HarnessRun, HarnessRunStatus
 from .run_repository import HarnessRunRepository
 
 RUN_HEARTBEAT_SECONDS = 30

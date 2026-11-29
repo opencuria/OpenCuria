@@ -6,9 +6,8 @@ import base64
 
 from pydantic import BaseModel, Field
 
-from ..access.base import sanitize_harness_path
+from ..access.base import RunnerAccessorError, sanitize_harness_path
 from ..access.guest import guest_of
-from ..access.base import RunnerAccessorError
 from ..media.formats import (
     SUPPORTED_IMAGE_MIMES,
     is_pdf_attachment,

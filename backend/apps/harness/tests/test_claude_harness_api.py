@@ -16,15 +16,11 @@ from django.test import AsyncClient
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.engines.connections import EngineConnectionService
+from apps.harness.engines.models import HarnessRunStatus
 from apps.harness.engines.run_repository import HarnessRunRepository
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import (
-    HarnessMessage,
-    HarnessRunStatus,
-    HarnessSession,
-    HarnessSessionStatus,
-)
+from apps.harness.models import HarnessMessage, HarnessSession, HarnessSessionStatus
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Usage
 from apps.harness.sessions.message_repository import HarnessMessageRepository

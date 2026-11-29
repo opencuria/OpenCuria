@@ -15,13 +15,12 @@ from ..models import (
     HarnessMessage,
     HarnessMessageRole,
     HarnessPart,
-    HarnessRun,
-    HarnessRunStatus,
     HarnessSession,
     HarnessSessionStatus,
 )
 from ..provider_turns.models import ProviderTurn
 from ..runs.recovery_repository import RunRecoveryRepository
+from .models import HarnessRun, HarnessRunStatus
 
 LIVE_STATUSES = (
     HarnessRunStatus.STARTING,

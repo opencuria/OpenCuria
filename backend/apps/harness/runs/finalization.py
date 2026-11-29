@@ -17,12 +17,8 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..models import (
-    HarnessMessage,
-    HarnessRunStatus,
-    HarnessSession,
-    HarnessSessionStatus,
-)
+from ..engines.models import HarnessRunStatus
+from ..models import HarnessMessage, HarnessSession, HarnessSessionStatus
 from ..sessions.events import ConversationEvents
 from ..sessions.message_repository import HarnessMessageRepository
 from ..sessions.metadata import SessionMetadataService

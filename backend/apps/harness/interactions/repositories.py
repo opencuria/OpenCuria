@@ -6,10 +6,7 @@ import uuid
 
 from django.utils import timezone
 
-from ..models import (
-    QuestionRequest,
-    QuestionRequestStatus,
-)
+from .models import QuestionRequest, QuestionRequestStatus
 
 
 class QuestionRequestRepository:

@@ -26,13 +26,10 @@ from common import realtime
 from common.exceptions import ConflictError
 
 from .computer_use.session_host import session_hosts
+from .engines.models import HarnessRunStatus
 from .interactions.service import InteractionService
 from .media.tool_media import ToolMediaStore
-from .models import (
-    HarnessMessage,
-    HarnessRunStatus,
-    HarnessSession,
-)
+from .models import HarnessMessage, HarnessSession
 from .permissions.service import PermissionService
 from .providers.base import LLMMessage, ProviderAdapter
 from .runner import HarnessRunner

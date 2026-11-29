@@ -167,8 +167,8 @@ async def test_local_agent_task_type_preserves_hook_identity_for_child_read(
         child_events.append((parent, event))
 
     async def read_file(path: str, max_size: int | None = None):
-        from apps.harness.access.file_types import FileContent
         from apps.harness.access.base import RunnerAccessorError
+        from apps.harness.access.file_types import FileContent
 
         if path != fixture_path:
             raise RunnerAccessorError(f"not found: {path}")
@@ -226,9 +226,7 @@ async def test_local_agent_task_type_preserves_hook_identity_for_child_read(
         event.get("type") == "tool_error" and event.get("call_id") == "child-read-call"
         for event in events
     )
-    starts = [
-        event for event in events if event.get("type") == "subtask_started"
-    ]
+    starts = [event for event in events if event.get("type") == "subtask_started"]
     assert len(starts) == 1
     assert starts[0].get("subtask_id")
     assert starts[0].get("agent") == subagent_type

@@ -20,7 +20,7 @@ from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import NotFoundError
 
 from ..agents.definitions import get_agent
-from ..models import HarnessMessage, HarnessSession, QuestionRequest
+from ..models import HarnessMessage, HarnessSession
 from ..permissions.evaluator import ASK, DENY
 from ..permissions.models import PermissionRequest
 from ..permissions.scopes import (
@@ -31,6 +31,7 @@ from ..permissions.scopes import (
 from ..permissions.service import PermissionService
 from ..redaction import redact_action, redact_title
 from ..sessions.session_repository import HarnessSessionRepository
+from .models import QuestionRequest
 from .repositories import QuestionRequestRepository
 
 log = structlog.get_logger(__name__)

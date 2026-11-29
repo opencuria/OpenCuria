@@ -14,12 +14,8 @@ from asgiref.sync import sync_to_async
 
 from common.exceptions import ConflictError, NotFoundError
 
-from ..models import (
-    HarnessMessage,
-    HarnessRunStatus,
-    HarnessSession,
-    HarnessSessionStatus,
-)
+from ..engines.models import HarnessRunStatus
+from ..models import HarnessMessage, HarnessSession, HarnessSessionStatus
 from ..provider_accounts.events import (
     register_revocation_listener,
     unregister_revocation_listener,
@@ -38,8 +34,6 @@ log = structlog.get_logger(__name__)
 
 EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 CommitResult = TypeVar("CommitResult")
-
-
 
 
 @dataclass(frozen=True)

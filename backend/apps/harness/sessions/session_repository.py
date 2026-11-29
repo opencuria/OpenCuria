@@ -16,13 +16,13 @@ from django.db.models import (
 )
 from django.utils import timezone
 
+from ..interactions.models import QuestionRequest
 from ..models import (
     HarnessMessage,
     HarnessMessageRole,
     HarnessPart,
     HarnessSession,
     HarnessSessionStatus,
-    QuestionRequest,
 )
 
 

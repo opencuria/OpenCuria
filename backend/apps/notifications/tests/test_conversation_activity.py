@@ -9,7 +9,8 @@ from unittest.mock import AsyncMock
 import pytest
 from django.utils import timezone
 
-from apps.harness.models import HarnessMessage, HarnessSession, QuestionRequest
+from apps.harness.interactions.models import QuestionRequest
+from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.sessions.activity import ConversationActivityService
 

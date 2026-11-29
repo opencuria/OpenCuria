@@ -13,8 +13,9 @@ from django.db import IntegrityError, close_old_connections, connection
 from django.test.utils import CaptureQueriesContext
 
 from apps.harness.engines import repositories
+from apps.harness.engines.models import HarnessTranscriptBatch
 from apps.harness.engines.repositories import HarnessEngineRepository
-from apps.harness.models import HarnessSession, HarnessTranscriptBatch
+from apps.harness.models import HarnessSession
 from common.utils import decrypt_value
 
 

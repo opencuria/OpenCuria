@@ -14,13 +14,14 @@ from asgiref.sync import sync_to_async
 from django.core.exceptions import SynchronousOnlyOperation
 
 from apps.harness.harness_service import HarnessService
+from apps.harness.interactions.models import QuestionRequest
 from apps.harness.interactions.repositories import QuestionRequestRepository
 from apps.harness.interactions.service import (
     FRONTEND_EVENT_PERMISSION,
     FRONTEND_EVENT_QUESTION,
 )
 from apps.harness.media.tool_media import tool_media_path
-from apps.harness.models import HarnessSession, QuestionRequest, Todo
+from apps.harness.models import HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionAllowlist, PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
@@ -46,6 +47,7 @@ from apps.harness.tests.helpers import (
     parts_for_message,
     parts_for_session,
 )
+from apps.harness.todos.models import Todo
 from apps.harness.tools.truncate import MAX_BYTES
 from common.exceptions import ConflictError
 
@@ -1500,9 +1502,7 @@ async def test_tool_completed_event_persists_attachments_in_meta(
     accessor = FakeAccessor()
     service, _, events = _service(accessor=accessor)
     session = await _db_create_session(harness_workspace)
-    assistant = HarnessMessageRepository.create(
-        session_id=session.id, role="assistant"
-    )
+    assistant = HarnessMessageRepository.create(session_id=session.id, role="assistant")
     big = "A" * 100
     await service._on_runner_event(
         session,
@@ -1536,11 +1536,7 @@ async def test_tool_completed_event_persists_attachments_in_meta(
             ],
         },
     )
-    parts = [
-        part
-        for part in parts_for_session(session.id)
-        if part.type == "tool"
-    ]
+    parts = [part for part in parts_for_session(session.id) if part.type == "tool"]
     assert len(parts) == 1
     assert parts[0].state == "completed"
     assert parts[0].output == "Image read successfully"
@@ -1726,8 +1722,7 @@ async def test_large_tool_payloads_are_not_emitted(
         for item in events
         if item.get("event") == FRONTEND_EVENT_PART
         and any(
-            key in item.get("delta", {})
-            for key in ("tool_started", "tool_completed")
+            key in item.get("delta", {}) for key in ("tool_started", "tool_completed")
         )
     ]
     assert [delta["state"] for delta in tool_deltas] == [
@@ -1811,9 +1806,7 @@ async def test_compaction_event_persists_output(harness_workspace) -> None:
         },
     )
     parts = [
-        part
-        for part in parts_for_session(session.id)
-        if part.type == "compaction"
+        part for part in parts_for_session(session.id) if part.type == "compaction"
     ]
     assert len(parts) == 1
     assert parts[0].output == "## Objective\n- recovered"
@@ -1844,11 +1837,7 @@ async def test_patch_event_persists_unified_diff(harness_workspace) -> None:
             "step": 1,
         },
     )
-    parts = [
-        part
-        for part in parts_for_session(session.id)
-        if part.type == "patch"
-    ]
+    parts = [part for part in parts_for_session(session.id) if part.type == "patch"]
     assert len(parts) == 1
     assert parts[0].output == "--- a\n+++ b\n"
 
@@ -2227,9 +2216,7 @@ async def _wait_for_part(
     """Poll until a part of *part_type* exists for *session_id*."""
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:
-        parts = await sync_to_async(parts_for_session)(
-            session_id
-        )
+        parts = await sync_to_async(parts_for_session)(session_id)
         match = [part for part in parts if part.type == part_type]
         if match:
             return match[0]
@@ -2391,11 +2378,7 @@ async def test_parallel_tool_events_persist_distinct_parts_by_call_id(
             "output": "a-content",
         },
     )
-    parts = [
-        part
-        for part in parts_for_session(session.id)
-        if part.type == "tool"
-    ]
+    parts = [part for part in parts_for_session(session.id) if part.type == "tool"]
     by_call = {part.call_id: part for part in parts}
     assert set(by_call) == {"c1", "c2"}
     assert by_call["c1"].state == "completed"
@@ -2794,7 +2777,6 @@ async def test_reasoning_without_step_still_persists(harness_workspace) -> None:
 # ---------------------------------------------------------------------------
 
 
-
 @pytest.mark.django_db(transaction=True)
 def test_message_positions_sequential_with_tied_timestamps(harness_workspace) -> None:
     """Messages allocate 0..n positions in creation order (ties stable)."""
@@ -2820,9 +2802,7 @@ def test_message_positions_sequential_with_tied_timestamps(harness_workspace) ->
     stamp = timezone.now()
     from apps.harness.models import HarnessMessage as _Msg
 
-    _Msg.objects.filter(id__in=[first.id, second.id, third.id]).update(
-        created_at=stamp
-    )
+    _Msg.objects.filter(id__in=[first.id, second.id, third.id]).update(created_at=stamp)
     ordered = HarnessMessageRepository.list_for_session(session.id)
     assert [m.id for m in ordered] == [first.id, second.id, third.id]
     assert [m.position for m in ordered] == [0, 1, 2]
@@ -2873,8 +2853,9 @@ async def test_text_tool_text_observed_order_and_live_ids(harness_workspace) -> 
     attach_run_context(service, session, assistant)
 
     await service._on_runner_event(
-        session, assistant,
-        {"type": "part_updated", "delta": {"text": "before "}, "step": 1}
+        session,
+        assistant,
+        {"type": "part_updated", "delta": {"text": "before "}, "step": 1},
     )
     await service._on_runner_event(
         session,
@@ -2912,8 +2893,9 @@ async def test_text_tool_text_observed_order_and_live_ids(harness_workspace) -> 
         },
     )
     await service._on_runner_event(
-        session, assistant,
-        {"type": "part_updated", "delta": {"text": "after"}, "step": 1}
+        session,
+        assistant,
+        {"type": "part_updated", "delta": {"text": "after"}, "step": 1},
     )
 
     parts = parts_for_message(assistant.id)
@@ -3118,11 +3100,13 @@ async def test_status_busy_and_idle_carry_current_assistant_message_id(
     )
     await service.run_registry.get_task(str(session.id))
     busy_first = [
-        e for e in events
+        e
+        for e in events
         if e.get("event") == FRONTEND_EVENT_STATUS and e.get("status") == "busy"
     ]
     idle_first = [
-        e for e in events
+        e
+        for e in events
         if e.get("event") == FRONTEND_EVENT_STATUS and e.get("status") == "idle"
     ]
     assert busy_first and busy_first[-1]["message_id"] == str(first.id)
@@ -3138,11 +3122,13 @@ async def test_status_busy_and_idle_carry_current_assistant_message_id(
     await service.run_registry.get_task(str(session.id))
     assert str(second.id) != str(first.id)
     busy_second = [
-        e for e in events
+        e
+        for e in events
         if e.get("event") == FRONTEND_EVENT_STATUS and e.get("status") == "busy"
     ]
     idle_second = [
-        e for e in events
+        e
+        for e in events
         if e.get("event") == FRONTEND_EVENT_STATUS and e.get("status") == "idle"
     ]
     assert busy_second and busy_second[-1]["message_id"] == str(second.id)
@@ -3258,7 +3244,8 @@ async def test_build_history_keeps_text_between_tool_calls(harness_workspace) ->
         ("assistant", "after", None),
     ]
     assert [m.tool_calls[0]["id"] for m in history if m.tool_calls] == [
-        "first", "second"
+        "first",
+        "second",
     ]
 
 
@@ -3274,25 +3261,50 @@ async def test_parallel_same_tool_provisional_ids_rebind_by_queued_id(
     )
     attach_run_context(service, session, assistant)
     for queued_id, path in [("temp-1", "a.txt"), ("temp-2", "b.txt")]:
-        await service._on_runner_event(session, assistant, {
-            "type": "tool_queued", "step": 1, "call_id": queued_id,
-            "tool": "read", "title": "Read", "arguments": json.dumps({"path": path}),
-        })
+        await service._on_runner_event(
+            session,
+            assistant,
+            {
+                "type": "tool_queued",
+                "step": 1,
+                "call_id": queued_id,
+                "tool": "read",
+                "title": "Read",
+                "arguments": json.dumps({"path": path}),
+            },
+        )
     initial = parts_for_message(assistant.id)
     assert [part.call_id for part in initial] == ["temp-1", "temp-2"]
     # Dispatch in reverse order to stress the correlation (not newest-match).
     for queued_id, real_id, path in [
-        ("temp-2", "real-b", "b.txt"), ("temp-1", "real-a", "a.txt")
+        ("temp-2", "real-b", "b.txt"),
+        ("temp-1", "real-a", "a.txt"),
     ]:
-        await service._on_runner_event(session, assistant, {
-            "type": "tool_started", "step": 1, "call_id": real_id,
-            "queued_id": queued_id, "tool": "read", "title": "Read",
-            "arguments": json.dumps({"path": path}),
-        })
-        await service._on_runner_event(session, assistant, {
-            "type": "tool_completed", "step": 1, "call_id": real_id,
-            "queued_id": queued_id, "tool": "read", "output": path,
-        })
+        await service._on_runner_event(
+            session,
+            assistant,
+            {
+                "type": "tool_started",
+                "step": 1,
+                "call_id": real_id,
+                "queued_id": queued_id,
+                "tool": "read",
+                "title": "Read",
+                "arguments": json.dumps({"path": path}),
+            },
+        )
+        await service._on_runner_event(
+            session,
+            assistant,
+            {
+                "type": "tool_completed",
+                "step": 1,
+                "call_id": real_id,
+                "queued_id": queued_id,
+                "tool": "read",
+                "output": path,
+            },
+        )
     result = parts_for_message(assistant.id)
     assert [part.id for part in result] == [part.id for part in initial]
     observed = [(part.call_id, part.input["arguments"], part.output) for part in result]
@@ -3302,8 +3314,14 @@ async def test_parallel_same_tool_provisional_ids_rebind_by_queued_id(
     ]
     started = [e for e in events if (e.get("delta") or {}).get("tool_started")]
     assert [e["delta"]["state"] for e in started] == [
-        "pending", "pending", "running", "running"
+        "pending",
+        "pending",
+        "running",
+        "running",
     ]
     assert [e["part_id"] for e in started] == [
-        str(initial[0].id), str(initial[1].id), str(initial[1].id), str(initial[0].id)
+        str(initial[0].id),
+        str(initial[1].id),
+        str(initial[1].id),
+        str(initial[0].id),
     ]

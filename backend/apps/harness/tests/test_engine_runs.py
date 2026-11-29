@@ -10,16 +10,16 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from apps.harness.engines.models import HarnessRunStatus
 from apps.harness.engines.repositories import HarnessEngineRepository
 from apps.harness.engines.run_repository import HarnessRunRepository
 from apps.harness.engines.runs import HarnessRunService
+from apps.harness.interactions.models import QuestionRequest
 from apps.harness.models import (
     HarnessMessage,
     HarnessMessageRole,
     HarnessPart,
-    HarnessRunStatus,
     HarnessSessionStatus,
-    QuestionRequest,
 )
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.provider_turns.models import ProviderTurn

@@ -13,7 +13,8 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from apps.harness.models import HarnessMessage, HarnessSession, QuestionRequest
+from apps.harness.interactions.models import QuestionRequest
+from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.sessions.activity import ConversationActivityService
 from apps.runners.models import Workspace

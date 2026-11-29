@@ -4,17 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from apps.harness.models import (
-    HarnessMessage,
-    HarnessPart,
-    HarnessSession,
-    Todo,
-)
+from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.part_repository import HarnessPartRepository
 from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.helpers import parts_for_message
 from apps.harness.todos.domain import TodoItem
+from apps.harness.todos.models import Todo
 from apps.harness.todos.repositories import TodoRepository
 
 

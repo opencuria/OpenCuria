@@ -6,13 +6,8 @@ import uuid
 
 from django.utils import timezone
 
-from .models import (
-    AgentConfig,
-    ComputerUseConfig,
-    ProviderConfig,
-    RecentModel,
-    SubagentConfig,
-)
+from .models import AgentConfig, ComputerUseConfig, RecentModel, SubagentConfig
+from .provider_accounts.models import ProviderConfig
 
 
 class ProviderConfigRepository:
@@ -111,6 +106,7 @@ class AgentConfigRepository:
             },
         )
         return config
+
 
 class ComputerUseConfigRepository:
     """Data access for ComputerUseConfig records."""

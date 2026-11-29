@@ -7,7 +7,8 @@ from datetime import datetime
 
 from django.db.models import F, OuterRef, Subquery
 
-from ..models import HarnessMessage, HarnessSession, QuestionRequest
+from ..interactions.models import QuestionRequest
+from ..models import HarnessMessage, HarnessSession
 from ..permissions.models import PermissionRequest
 
 # Match the activity service's immutable DTOs, excluding answer/runtime payloads.

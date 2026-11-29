@@ -9,13 +9,12 @@ import pytest
 from django.db import connection
 
 from apps.credentials.models import Credential
-from apps.harness.models import (
-    HarnessMessage,
+from apps.harness.models import HarnessMessage, ProviderTurn
+from apps.harness.provider_accounts.models import (
     ProviderConnection,
+    ProviderOAuthFlow,
     ProviderSelection,
-    ProviderTurn,
 )
-from apps.harness.provider_accounts.models import ProviderOAuthFlow
 from apps.harness.provider_accounts.oauth import ProviderOAuthService
 from apps.harness.provider_accounts.oauth_repository import ProviderOAuthRepository
 from apps.harness.provider_accounts.service import ProviderAccountService

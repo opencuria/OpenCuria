@@ -74,7 +74,7 @@ class ProviderOAuthRepository:
         organization_id: uuid.UUID, user_id: int, shared: bool
     ) -> list[str]:
         """List labels reserved by live accounts and pending flows in one scope."""
-        from ..models import ProviderConnection
+        from .models import ProviderConnection
 
         account_rows = ProviderConnection.objects.filter(
             organization_id=organization_id,

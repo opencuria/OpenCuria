@@ -10,7 +10,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from ..models import ProviderConnection
+from ..provider_accounts.models import ProviderConnection
 from .models import ProviderTurn, ProviderTurnMutex
 
 

@@ -12,12 +12,12 @@ from ..access.base import (
     BLOCKED_ENV_EXACT,
     BLOCKED_ENV_PREFIXES,
     HARNESS_WORKSPACE_ROOT,
+    RunnerAccessorError,
     sanitize_exec_workdir,
     sanitize_harness_path,
     validate_harness_env,
 )
 from ..access.guest import LINUX_GUEST, GuestPlatform, guest_of
-from ..access.base import RunnerAccessorError
 from .base import Tool, ToolContext, ToolError, ToolResult
 from .truncate import MAX_BYTES, MAX_LINES
 
@@ -93,9 +93,7 @@ SAFE_DEVICE_PATHS = frozenset(
 _EXTERNAL_PATH_RE = re.compile(r"(?<![\w.~-])/[\w.~-]+(?:/[\w.~-]+)*")
 
 #: Windows drive (``C:\x``, ``C:/x``) and UNC (``\\host\share``) path tokens.
-_WINDOWS_PATH_RE = re.compile(
-    r"(?<![\w\\])(?:[A-Za-z]:[\\/]|\\\\)[^\s'\"`;|&<>()]*"
-)
+_WINDOWS_PATH_RE = re.compile(r"(?<![\w\\])(?:[A-Za-z]:[\\/]|\\\\)[^\s'\"`;|&<>()]*")
 
 
 def _is_external_path(path: str, guest: GuestPlatform = LINUX_GUEST) -> bool:
@@ -108,9 +106,7 @@ def _is_external_path(path: str, guest: GuestPlatform = LINUX_GUEST) -> bool:
     if mapped is None:
         return True
     path = mapped
-    if path == HARNESS_WORKSPACE_ROOT or path.startswith(
-        HARNESS_WORKSPACE_ROOT + "/"
-    ):
+    if path == HARNESS_WORKSPACE_ROOT or path.startswith(HARNESS_WORKSPACE_ROOT + "/"):
         normalized = os.path.normpath(path)
         return not (
             normalized == HARNESS_WORKSPACE_ROOT
@@ -119,9 +115,7 @@ def _is_external_path(path: str, guest: GuestPlatform = LINUX_GUEST) -> bool:
     return True
 
 
-def detect_external_directory(
-    command: str, guest: GuestPlatform = LINUX_GUEST
-) -> bool:
+def detect_external_directory(command: str, guest: GuestPlatform = LINUX_GUEST) -> bool:
     """Return True when *command* references paths outside /workspace.
 
     Conservative: any absolute path outside ``/workspace`` counts,
@@ -329,9 +323,7 @@ class GlobTool(Tool):
         validated = self.coerce_args(args)
         assert isinstance(validated, GlobArgs)
         args = validated
-        base = sanitize_harness_path(
-            args.path or ctx.directory, guest_of(ctx.accessor)
-        )
+        base = sanitize_harness_path(args.path or ctx.directory, guest_of(ctx.accessor))
         command = (
             "(command -v rg >/dev/null 2>&1 && "
             f"rg --files {shlex.quote(base)} "
@@ -384,9 +376,7 @@ class GrepTool(Tool):
         validated = self.coerce_args(args)
         assert isinstance(validated, GrepArgs)
         args = validated
-        base = sanitize_harness_path(
-            args.path or ctx.directory, guest_of(ctx.accessor)
-        )
+        base = sanitize_harness_path(args.path or ctx.directory, guest_of(ctx.accessor))
         include_glob = f" --glob {shlex.quote(args.include)}" if args.include else ""
         command = (
             "(command -v rg >/dev/null 2>&1 && "

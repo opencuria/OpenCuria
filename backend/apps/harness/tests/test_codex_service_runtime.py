@@ -16,13 +16,13 @@ from aiohttp import web
 
 from apps.harness import tools as harness_tools
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
+from apps.harness.engines.models import HarnessTranscriptBatch
 from apps.harness.engines.run_repository import HarnessRunRepository
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import (
     HarnessMessage,
     HarnessPart,
     HarnessSession,
-    HarnessTranscriptBatch,
     ProviderTurn,
 )
 from apps.harness.permissions.models import PermissionRequest

@@ -12,15 +12,8 @@ from django.db.models import F, Max
 
 from common.utils import decrypt_value, encrypt_value
 
-from ..models import (
-    HarnessMessage,
-    HarnessPart,
-    HarnessRun,
-    HarnessRunStatus,
-    HarnessSession,
-    HarnessSessionStatus,
-    HarnessTranscriptBatch,
-)
+from ..models import HarnessMessage, HarnessPart, HarnessSession, HarnessSessionStatus
+from .models import HarnessRun, HarnessRunStatus, HarnessTranscriptBatch
 
 _TRANSCRIPT_LOOKUP_BATCH_SIZE = 500
 # Limit PostgreSQL's transient SQL buffers for encrypted payloads.
@@ -418,7 +411,9 @@ class HarnessEngineRepository:
         uuid.UUID(str(external_session_id))
         with transaction.atomic():
             live_owner = HarnessRun.objects.filter(
-                id=run_id, owner_token=owner_token, session_id=session_id,
+                id=run_id,
+                owner_token=owner_token,
+                session_id=session_id,
                 status__in=(
                     HarnessRunStatus.STARTING,
                     HarnessRunStatus.RUNNING,
@@ -465,9 +460,11 @@ class HarnessEngineRepository:
     @staticmethod
     def get_session_engine_record(session_id: uuid.UUID) -> dict[str, Any]:
         """Return only the internal session identifier and current engine binding."""
-        row = HarnessSession.objects.filter(id=session_id).values(
-            "id", "external_session_id", "updated_at"
-        ).first()
+        row = (
+            HarnessSession.objects.filter(id=session_id)
+            .values("id", "external_session_id", "updated_at")
+            .first()
+        )
         if row is None:
             raise HarnessSession.DoesNotExist
         return row

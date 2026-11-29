@@ -18,9 +18,9 @@ from apps.credentials.services import CredentialSvc
 from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError, NotFoundError
 
-from ..models import ProviderConnection
 from ..provider_turns.repositories import ProviderTurnRepository
 from .events import notify_account_revoked
+from .models import ProviderConnection
 from .repositories import ProviderAccountRepository
 from .validation import (
     CLAUDE_AGENT,

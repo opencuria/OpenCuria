@@ -11,16 +11,17 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from apps.harness.access.base import ExecResult, WorkspaceAccessor
+from apps.harness.access.base import ExecResult, RunnerAccessorError, WorkspaceAccessor
 from apps.harness.access.file_types import DirEntry, FileContent
-from apps.harness.access.base import RunnerAccessorError
-from apps.harness.models import HarnessSession, ProviderConnection
+from apps.harness.models import HarnessSession
+from apps.harness.provider_accounts.models import ProviderConnection
 from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.organizations.models import Organization
 from apps.runners.tests.factories import create_workspace
 
 # Allow sync ORM calls from async test functions (Django safety check).
 os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = "true"
+
 
 def make_image(size: tuple[int, int] = (1, 1), *, format: str = "PNG") -> bytes:
     """Return a complete decodable image instead of a magic-byte stub."""
@@ -67,9 +68,7 @@ def provider_account_factory(
 
     service = ProviderAccountService()
 
-    def create(
-        provider: str = "openrouter", **payload: Any
-    ) -> ProviderConnection:
+    def create(provider: str = "openrouter", **payload: Any) -> ProviderConnection:
         defaults = {"api_key": "sk-test"} if provider == "openrouter" else {}
         return service.save_account(
             organization_id=organization.id,
@@ -286,9 +285,10 @@ class FakeAccessor(WorkspaceAccessor):
             return dict(record)
         if cleaned_name:
             for record in self.processes.values():
-                if record.get("name") == cleaned_name and record.get(
-                    "kind", "persistent"
-                ) == "persistent":
+                if (
+                    record.get("name") == cleaned_name
+                    and record.get("kind", "persistent") == "persistent"
+                ):
                     run_count = int(record.get("run_count") or 1) + 1
                     record.update(
                         {
@@ -352,9 +352,7 @@ class FakeAccessor(WorkspaceAccessor):
                     )
             return record
         cands = [
-            record
-            for record in self.processes.values()
-            if record.get("name") == key
+            record for record in self.processes.values() if record.get("name") == key
         ]
         if session_id is not None:
             for record in cands:

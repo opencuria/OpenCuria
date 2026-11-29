@@ -6,7 +6,8 @@ from unittest.mock import Mock
 import pytest
 from asgiref.sync import async_to_sync
 
-from apps.harness.models import HarnessSession, QuestionRequest
+from apps.harness.interactions.models import QuestionRequest
+from apps.harness.models import HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.runners.models import CaptureRequest, ImageInstance, LifecycleCommand, Task
 from apps.runners.operations import OperationRepository
@@ -137,7 +138,7 @@ def test_foreign_callback_does_not_release_capture_or_emit_events(
         row.attempt + 1 if foreign_field == "attempt" else str(uuid.uuid4())
     )
     frontend = Mock()
-    monkeypatch.setattr(service.frontend_bus, 'forward_to_frontend', frontend)
+    monkeypatch.setattr(service.frontend_bus, "forward_to_frontend", frontend)
     with django_capture_on_commit_callbacks(execute=True):
         assert not apply_result(service, str(runner.id), "workspace:stopped", data)
     frontend.assert_not_called()

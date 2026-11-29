@@ -17,10 +17,11 @@ from apps.plugins.skills import PluginSkillService
 from common.exceptions import ConflictError
 
 from ..mcp_client.reload import PluginReloader
-from ..models import HarnessRunStatus, HarnessSessionStatus
+from ..models import HarnessSessionStatus
 from ..providers.base import LLMMessage
 from ..runs.timeline import tail_remainder
 from .base import RunOptions
+from .models import HarnessRunStatus
 
 if TYPE_CHECKING:
     from ..models import HarnessMessage, HarnessSession

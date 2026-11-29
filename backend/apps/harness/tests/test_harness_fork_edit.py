@@ -18,7 +18,6 @@ from asgiref.sync import sync_to_async
 
 from apps.harness.harness_service import HarnessService
 from apps.harness.interactions.repositories import QuestionRequestRepository
-from apps.harness.models import Todo
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
@@ -36,6 +35,7 @@ from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.part_repository import HarnessPartRepository
 from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.helpers import parts_for_session
+from apps.harness.todos.models import Todo
 from apps.harness.todos.repositories import TodoRepository
 from common.exceptions import ConflictError
 
@@ -367,11 +367,7 @@ async def test_fork_remaps_compaction_tail_start_id(harness_workspace) -> None:
         meta={"tail_start_id": str(tail_msg.id)},
     )
     forked = await ConversationService().fork_session(session.id, assistant.id)
-    forked_parts = [
-        p
-        for p in parts_for_session(forked.id)
-        if p.type == "compaction"
-    ]
+    forked_parts = [p for p in parts_for_session(forked.id) if p.type == "compaction"]
     assert len(forked_parts) == 1
     tail_raw = str(forked_parts[0].meta.get("tail_start_id", ""))
     mapped = uuid.UUID(tail_raw)
@@ -416,11 +412,7 @@ async def test_fork_drops_compaction_tail_start_id_outside_prefix(
     assert "tail_start_id" not in checkpoint.meta
 
     full = await ConversationService().fork_session(session.id)
-    compactions = [
-        p
-        for p in parts_for_session(full.id)
-        if p.type == "compaction"
-    ]
+    compactions = [p for p in parts_for_session(full.id) if p.type == "compaction"]
     assert len(compactions) == 1
     # Outside message was copied in the full fork, so the id is remapped.
     assert str(compactions[0].meta.get("tail_start_id", "") or "").strip() != ""
@@ -794,7 +786,7 @@ async def test_edit_rejects_suffix_permission_and_question(harness_workspace) ->
     assert (
         await sync_to_async(PermissionRequest.objects.get)(id=unscoped_perm.id)
     ).status == "rejected"
-    from apps.harness.models import QuestionRequest
+    from apps.harness.interactions.models import QuestionRequest
 
     assert (
         await sync_to_async(QuestionRequest.objects.get)(id=suffix_question.id)

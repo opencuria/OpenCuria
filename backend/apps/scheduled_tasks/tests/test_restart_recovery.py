@@ -4,12 +4,8 @@ from datetime import datetime, timezone
 import pytest
 
 from apps.accounts.models import User
-from apps.harness.models import (
-    HarnessMessage,
-    HarnessPart,
-    HarnessSession,
-    QuestionRequest,
-)
+from apps.harness.interactions.models import QuestionRequest
+from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
@@ -186,7 +182,11 @@ def test_restart_finds_first_assistant_and_preserves_followup_inputs(recovery_sc
     assert run.status == "interrupted"
     assert run.reason == "backend_restart"
     assert run.finished_at == assistant.completed_at
-    assert run.error == assistant.error == "Execution worker restarted before the run completed"
+    assert (
+        run.error
+        == assistant.error
+        == "Execution worker restarted before the run completed"
+    )
     assert session.status == "busy"
     assert followup.completed_at is None
     for pair, expected in zip(requests, ("rejected", "pending"), strict=True):

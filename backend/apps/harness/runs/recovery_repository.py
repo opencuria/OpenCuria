@@ -7,14 +7,9 @@ from datetime import datetime
 
 from django.db import transaction
 
-from ..models import (
-    HarnessMessage,
-    HarnessPart,
-    HarnessRun,
-    HarnessRunStatus,
-    HarnessSession,
-    QuestionRequest,
-)
+from ..engines.models import HarnessRun, HarnessRunStatus
+from ..interactions.models import QuestionRequest
+from ..models import HarnessMessage, HarnessPart, HarnessSession
 from ..permissions.models import PermissionRequest
 from ..provider_turns.models import ProviderTurn
 

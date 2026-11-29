@@ -14,7 +14,8 @@ from django.utils import timezone
 from apps.harness.engines.run_repository import HarnessRunRepository
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
-from apps.harness.models import HarnessPart, QuestionRequest
+from apps.harness.interactions.models import QuestionRequest
+from apps.harness.models import HarnessPart
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.provider_turns.models import ProviderTurn
 from apps.harness.runs.recovery import RunRecoveryService

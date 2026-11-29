@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from django.db import IntegrityError
 
-from apps.harness.models import ProviderConfig
+from apps.harness.provider_accounts.models import ProviderConfig
 from apps.harness.services import ProviderConfigService
 from common.exceptions import NotFoundError
 

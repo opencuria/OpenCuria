@@ -6,10 +6,10 @@ import uuid
 
 import pytest
 
-from apps.harness.models import ProviderConnection
 from apps.harness.provider_accounts.management import (
     ProviderAccountManagementService,
 )
+from apps.harness.provider_accounts.models import ProviderConnection
 from apps.harness.provider_accounts.service import ProviderAccountService
 from common.exceptions import NotFoundError
 
@@ -55,9 +55,9 @@ def test_account_management_returns_safe_metadata_through_the_lifecycle(
     service.delete_account(
         organization.id, provider_account_user.id, values["provider"], account_id
     )
-    assert service.list_connected_accounts(
-        organization.id, provider_account_user.id
-    ) == []
+    assert (
+        service.list_connected_accounts(organization.id, provider_account_user.id) == []
+    )
 
 
 @pytest.mark.django_db

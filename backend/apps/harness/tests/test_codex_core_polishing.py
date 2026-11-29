@@ -279,7 +279,8 @@ def test_repository_checkpoint_rollback_closing_and_missing_generation(
     """Atomic repository writes preserve the last generation on encryption failure."""
     from asgiref.sync import async_to_sync
 
-    from apps.harness.models import HarnessMessage, HarnessRun, HarnessRunStatus
+    from apps.harness.engines.models import HarnessRun, HarnessRunStatus
+    from apps.harness.models import HarnessMessage
     from apps.harness.sessions.session_repository import HarnessSessionRepository
 
     session = HarnessSessionRepository.create(

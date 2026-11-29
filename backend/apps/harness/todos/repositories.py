@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import uuid
 
-from ..models import Todo
 from .domain import TodoItem, TodoList
+from .models import Todo
 
 
 class TodoRepository:

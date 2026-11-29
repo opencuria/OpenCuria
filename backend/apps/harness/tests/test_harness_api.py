@@ -13,13 +13,14 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.harness_service import HarnessService
 from apps.harness.interactions.repositories import QuestionRequestRepository
-from apps.harness.models import HarnessMessage, HarnessSession, Todo
+from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.todos.models import Todo
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models import Runner
@@ -518,7 +519,9 @@ def test_timeline_requires_harness_read_permission(harness_setup, fake_harness_s
         == 403
     )
     assert (
-        no_read.get(f"/api/v1/harness/sessions/{session.id}/parts/{uuid.uuid4()}").status_code
+        no_read.get(
+            f"/api/v1/harness/sessions/{session.id}/parts/{uuid.uuid4()}"
+        ).status_code
         == 403
     )
 
@@ -627,9 +630,7 @@ def test_timeline_omits_heavy_details_and_part_detail_fetches_them(
     assert tool_timeline["detail_loaded"] is False
     assert tool_timeline["display"]["tool"] == "write"
 
-    detail = client.get(
-        f"/api/v1/harness/sessions/{session.id}/parts/{tool.id}"
-    )
+    detail = client.get(f"/api/v1/harness/sessions/{session.id}/parts/{tool.id}")
     assert detail.status_code == 200, detail.content[:500]
     detail_json = detail.json()
     assert detail_json["detail_loaded"] is True
@@ -923,9 +924,7 @@ def test_missing_model_is_explained_and_leaves_no_chat(harness_setup, monkeypatc
     assert body["detail"].startswith("No model selected.")
     assert str(harness_setup["org"].id) not in body["detail"]
     # The refused first prompt does not leave an empty chat in the sidebar.
-    assert not HarnessSession.objects.filter(
-        workspace=harness_setup["owned"]
-    ).exists()
+    assert not HarnessSession.objects.filter(workspace=harness_setup["owned"]).exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -943,9 +942,7 @@ def test_unconnected_provider_model_leaves_no_chat(harness_setup, monkeypatch):
     )
     assert response.status_code == 400
     assert response.json()["detail"] == "Provider 'openrouter' is not connected"
-    assert not HarnessSession.objects.filter(
-        workspace=harness_setup["owned"]
-    ).exists()
+    assert not HarnessSession.objects.filter(workspace=harness_setup["owned"]).exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1365,9 +1362,10 @@ def test_saved_history_endpoints_work_without_live_harness(
         "todos": f"/api/v1/harness/sessions/{session_id}/todos",
     }
     response = client.get(paths[endpoint])
-    assert response.status_code == {
-        "owner": 200, "foreign": 404, "missing": 404, "no_read": 403
-    }[access]
+    assert (
+        response.status_code
+        == {"owner": 200, "foreign": 404, "missing": 404, "no_read": 403}[access]
+    )
     if access == "owner":
         body = response.json()
         if endpoint == "part":

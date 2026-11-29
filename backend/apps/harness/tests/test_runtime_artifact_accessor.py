@@ -7,12 +7,12 @@ import re
 
 import pytest
 
+from apps.harness.access.base import RunnerAccessorError
 from apps.harness.access.runner_accessor import (
     _ACCESSORS_BY_REQUEST,
     RunnerWorkspaceAccessor,
     route_harness_result,
 )
-from apps.harness.access.base import RunnerAccessorError
 
 
 class _ArtifactTransport:
