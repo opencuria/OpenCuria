@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 
 from src.config import RunnerSettings
-from tests.command_support import make_interface as WebSocketInterface
+from tests.support.interface import make_interface as WebSocketInterface
 
 
 @pytest.fixture

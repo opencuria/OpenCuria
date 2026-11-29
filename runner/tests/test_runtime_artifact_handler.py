@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from src.config import RunnerSettings
-from tests.command_support import make_interface as WebSocketInterface
+from tests.support.interface import make_interface as WebSocketInterface
 
 
 class DummyService:

@@ -1,4 +1,4 @@
-from tests.command_support import make_executor
+from tests.support.interface import make_executor
 
 """Automatic interruption recovery without recipe replay or operator approval."""
 

@@ -14,7 +14,7 @@ from src.runtime.base import PtyHandle
 from src.service import WorkspaceService
 from src.services.sessions import terminals as terminals_module
 from src.services.sessions.terminals import TerminalManager
-from tests.command_support import make_interface
+from tests.support.interface import make_interface
 
 
 class _Clock:

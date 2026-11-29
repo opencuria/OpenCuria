@@ -1,4 +1,4 @@
-from tests.command_support import make_executor
+from tests.support.interface import make_executor
 
 """Guest lifecycle isolation and durable publication failure regressions."""
 

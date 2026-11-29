@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
-from tests.command_support import make_interface as WebSocketInterface
+from tests.support.interface import make_interface as WebSocketInterface
 
 
 class FakeStreamRuntime:

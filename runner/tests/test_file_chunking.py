@@ -16,7 +16,7 @@ from src.interfaces.file_transfers import (
     normalize_base64,
     split_base64_chunks,
 )
-from tests.command_support import make_interface as WebSocketInterface
+from tests.support.interface import make_interface as WebSocketInterface
 
 _SMALL_JSON = 64 * 1024
 _HALF_MIB_JSON = 512 * 1024

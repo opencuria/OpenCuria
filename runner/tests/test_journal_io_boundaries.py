@@ -1,5 +1,5 @@
 from src.operations.commands import CommandResult
-from tests.command_support import make_executor
+from tests.support.interface import make_executor
 
 """Lifecycle admission and durable publication under delayed or failed storage."""
 

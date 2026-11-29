@@ -12,7 +12,7 @@ from src.models import WorkspaceInfo
 from src.runtime.base import RuntimeInventory, RuntimeWorkspaceInfo, StorageResource
 from src.runtime.diagnostics import OperationRejectedError
 from src.service import WorkspaceService
-from tests.command_support import make_interface as WebSocketInterface
+from tests.support.interface import make_interface as WebSocketInterface
 
 
 class BarrierRuntime:

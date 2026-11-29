@@ -19,7 +19,7 @@ from src.runtime.diagnostics import (
     failure_code,
 )
 from src.service import WorkspaceService
-from tests.command_support import make_interface
+from tests.support.interface import make_interface
 
 INCARNATION = {"runtime": "qemu", "resource_id": "guest"}
 SECRET_PATH = "/var/lib/opencuria/secret-token"

@@ -1,4 +1,4 @@
-from tests.command_support import make_executor
+from tests.support.interface import make_executor
 
 """Resume failure evidence must never infer stopped/clean from cached state."""
 
@@ -13,7 +13,7 @@ from src.models import WorkspaceInfo
 from src.operations.executor import COMMANDS
 from src.operations.journal import Journal
 from src.service import WorkspaceService
-from tests.command_support import make_interface as WebSocketInterface
+from tests.support.interface import make_interface as WebSocketInterface
 
 
 @pytest.fixture
