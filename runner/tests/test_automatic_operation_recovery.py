@@ -1,4 +1,5 @@
 from tests.command_support import make_executor
+
 """Automatic interruption recovery without recipe replay or operator approval."""
 
 import asyncio
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
 from src.config import RunnerSettings
 from src.journal import Journal
 from src.operation_executor import COMMANDS

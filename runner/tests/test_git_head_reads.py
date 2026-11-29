@@ -12,9 +12,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from src import git as git_ops
-from src.git_reads import head_read_argv, parse_git_reads
 
+from src.services.git import commands as git_commands
+from src.services.git.commands import (
+    GIT_SOURCE_ENV_SCRIPT,
+    head_read_argv,
+    parse_git_reads,
+)
+from src.services.git.protocol import GitError
 from tests.test_git_operations import FakeGitRuntime, _make_repo
 from tests.test_git_operations import setup_module as isolate_git
 from tests.test_git_operations import teardown_module as restore_git
@@ -62,7 +67,7 @@ def test_head_batch_matches_both_actual_commands(tmp_path: Path, state: str) -> 
         return result.returncode, result.stdout.decode()
 
     argv = head_read_argv(MARKER)
-    argv[2] = argv[2].removeprefix(git_ops.GIT_SOURCE_ENV_SCRIPT)
+    argv[2] = argv[2].removeprefix(GIT_SOURCE_ENV_SCRIPT)
     code, output = run(argv)
     assert code == 0
     assert parse_git_reads(output, MARKER, count=2) == [
@@ -83,7 +88,7 @@ def test_head_credentials_and_marker_are_literal(tmp_path: Path) -> None:
     executable.chmod(0o755)
     marker = "$(touch INJECTED); ' \""
     with patch.object(
-        git_ops, "GIT_SOURCE_ENV_SCRIPT", f". {shlex.quote(str(source))}; "
+        git_commands, "GIT_SOURCE_ENV_SCRIPT", f". {shlex.quote(str(source))}; "
     ):
         argv = head_read_argv(marker)
     result = subprocess.run(
@@ -121,7 +126,7 @@ async def test_list_entry_keeps_optional_read_results(
     service, _ = _service(None)
     service._git_exec = AsyncMock(return_value=(0, _frame(reads)))
     with patch(
-        "src.services.git_service.uuid.uuid4", return_value=SimpleNamespace(hex=MARKER)
+        "src.services.git.snapshots.uuid.uuid4", return_value=SimpleNamespace(hex=MARKER)
     ):
         result = await service._git_list_entry(None, "instance", "/workspace/repo", {})
     assert result == {
@@ -145,9 +150,9 @@ async def test_missing_binary_preserves_structured_error(
     service, _ = _service(None)
     service._git_exec = AsyncMock(return_value=(0, _frame(reads)))
     with patch(
-        "src.services.git_service.uuid.uuid4", return_value=SimpleNamespace(hex=MARKER)
+        "src.services.git.snapshots.uuid.uuid4", return_value=SimpleNamespace(hex=MARKER)
     ):
-        with pytest.raises(git_ops.GitError) as error:
+        with pytest.raises(GitError) as error:
             await service._git_list_entry(None, "instance", "/workspace/repo", {})
     assert error.value.code == "missing_git"
     assert error.value.exit_code == code
@@ -168,7 +173,7 @@ async def test_missing_binary_preserves_structured_error(
     ],
 )
 def test_head_frame_count_is_exact_even_after_first_read_fails(output: str) -> None:
-    with pytest.raises(git_ops.GitError, match="Invalid Git snapshot"):
+    with pytest.raises(GitError, match="Invalid Git snapshot"):
         parse_git_reads(output, MARKER, count=2)
 
 
@@ -195,7 +200,7 @@ async def test_list_rechecks_head_after_checkout(tmp_path: Path) -> None:
 async def test_failed_batch_command_preserves_diagnostics() -> None:
     service, _ = _service(None)
     service._git_exec = AsyncMock(return_value=(2, "shell failed"))
-    with pytest.raises(git_ops.GitError) as error:
+    with pytest.raises(GitError) as error:
         await service._git_list_entry(None, "instance", "/workspace/repo", {})
     assert error.value.code == "git_failed"
     assert error.value.exit_code == 2
@@ -206,7 +211,7 @@ async def test_failed_batch_command_preserves_diagnostics() -> None:
 async def test_head_timeout_has_no_retry() -> None:
     runtime = SimpleNamespace(exec_command_wait=AsyncMock(side_effect=TimeoutError()))
     service, _ = _service(runtime)
-    with pytest.raises(git_ops.GitError) as error:
+    with pytest.raises(GitError) as error:
         await service._git_list_entry(runtime, "instance", "/workspace/repo", {})
     assert error.value.code == "timeout"
     runtime.exec_command_wait.assert_awaited_once()

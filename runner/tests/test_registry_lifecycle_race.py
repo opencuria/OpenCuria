@@ -6,13 +6,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
 from src.config import RunnerSettings
-from tests.command_support import make_interface as WebSocketInterface
 from src.models import WorkspaceInfo
 from src.runtime.base import RuntimeWorkspaceInfo
 from src.runtime.diagnostics import OperationRejectedError
 from src.runtime.inventory import RuntimeInventory, StorageResource
 from src.service import WorkspaceService
+from tests.command_support import make_interface as WebSocketInterface
 
 
 class BarrierRuntime:

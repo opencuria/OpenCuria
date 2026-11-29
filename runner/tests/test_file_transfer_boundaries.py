@@ -39,10 +39,20 @@ def test_file_transfers_never_import_control_or_workspace_execution() -> None:
 
 def test_control_adapter_never_owns_file_buffers_or_chunk_framing() -> None:
     """Only the protocol component assembles buffers and frames base64 chunks."""
-    path = RUNNER_ROOT / "src/interfaces/websocket.py"
-    assert "src.chunking" not in _imports(path), (
-        "Delegate file framing and upload limits to interfaces.file_transfers"
+    violations = []
+    for path in sorted((RUNNER_ROOT / "src/interfaces/websocket").glob("*.py")):
+        assert "src.chunking" not in _imports(path), (
+            "Delegate file framing and upload limits to interfaces.file_transfers"
+        )
+        violations.extend(_upload_buffer_access(path))
+    assert not violations, (
+        "WebSocketInterface routes file requests through UploadTransfers; "
+        "buffer storage is private: " + ", ".join(violations)
     )
+
+
+def _upload_buffer_access(path: Path) -> list[str]:
+    """Return direct upload buffer accesses in one adapter module."""
     violations = []
     for node in ast.walk(ast.parse(path.read_text())):
         if isinstance(node, ast.Constant) and node.value in (
@@ -50,7 +60,7 @@ def test_control_adapter_never_owns_file_buffers_or_chunk_framing() -> None:
             "buffered_chars",
             "max_chars",
         ):
-            violations.append(f"{node.lineno}: buffer field {node.value}")
+            violations.append(f"{path.name}:{node.lineno}: buffer field {node.value}")
         if (
             isinstance(node, (ast.Attribute, ast.Subscript))
             and isinstance(node.value, ast.Attribute)
@@ -61,8 +71,5 @@ def test_control_adapter_never_owns_file_buffers_or_chunk_framing() -> None:
                 or node.attr in {"get", "pop", "items", "values"}
             )
         ):
-            violations.append(f"{node.lineno}: direct upload buffer access")
-    assert not violations, (
-        "WebSocketInterface routes file requests through UploadTransfers; "
-        "buffer storage is private: " + ", ".join(violations)
-    )
+            violations.append(f"{path.name}:{node.lineno}: direct upload buffer access")
+    return violations

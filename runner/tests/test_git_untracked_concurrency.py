@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from src import git as git_ops
-from src.models import WorkspaceInfo
-from src.services.git_service import GitService
 
+from src.models import WorkspaceInfo
+from src.services.git import diffs as git_diffs
+from src.services.git.commands import unwrap_git_exec_argv
+from src.services.git.protocol import GitError
+from src.services.git.service import GitService
 from tests.test_git_operations import FakeGitRuntime, _make_repo
 
 
@@ -39,7 +41,7 @@ class ControlledRuntime(FakeGitRuntime):
         *,
         max_output: int,
     ) -> tuple[int, str]:
-        inner = git_ops.unwrap_git_exec_argv(command) or command
+        inner = unwrap_git_exec_argv(command) or command
         if inner[:3] != ["git", "diff", "--no-index"]:
             return await super().exec_command_wait(
                 instance_id, command, workdir, env, max_output=max_output
@@ -55,7 +57,7 @@ class ControlledRuntime(FakeGitRuntime):
             if path == "00 slow.txt":
                 await self.first_finished.wait()
             if self.fail and path in {"00 slow.txt", "01.txt"}:
-                raise git_ops.GitError("git_failed", f"failed {path}")
+                raise GitError("git_failed", f"failed {path}")
             if path == "08 unreadable.txt":
                 return 2, "unreadable file"
             return await super().exec_command_wait(
@@ -154,7 +156,7 @@ async def test_terminated_batch_releases_tasks_slots_and_repo_lock(
     runtime, workspace_id, info = setup_git
     service = GitService(lambda _: info, lambda _: runtime)
     if termination == "timeout":
-        monkeypatch.setattr(git_ops, "GIT_READ_TIMEOUT_S", 0.5)
+        monkeypatch.setattr(git_diffs, "GIT_READ_TIMEOUT_S", 0.5)
     task = asyncio.create_task(operation(service, workspace_id))
     try:
         await asyncio.wait_for(runtime.four_active.wait(), 5)

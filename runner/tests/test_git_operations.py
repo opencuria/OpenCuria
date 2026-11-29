@@ -31,11 +31,40 @@ import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-from src import git as git_ops
 from src.config import RunnerSettings
-from tests.command_support import make_interface as WebSocketInterface
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
+from src.services.git.commands import (
+    GIT_ASKPASS_SCRIPT_BODY,
+    GIT_SOURCE_ENV_SCRIPT,
+    build_git_env,
+    discovery_find_args,
+    git_exec_wrapper_argv,
+    unwrap_git_exec_argv,
+)
+from src.services.git.parsing import changes_from_status_v2, discovery_repo_roots
+from src.services.git.protocol import (
+    GIT_ALLOWED_ARGS,
+    GIT_HISTORY_PAGE_SIZE,
+    GIT_OPERATIONS,
+    GitError,
+    check_git_args_allowed,
+    git_error_payload,
+    git_timeout_for,
+)
+from src.services.git.validation import (
+    is_workspace_path,
+    normalize_relative_path,
+    normalize_repo_arg,
+    parse_single_path_output,
+    validate_author_email,
+    validate_author_name,
+    validate_branch_name,
+    validate_commit_hash,
+    validate_optional_branch,
+    validate_remote_ref,
+)
+from tests.command_support import make_interface as WebSocketInterface
 
 # ---------------------------------------------------------------------------
 # Host git-environment isolation (module setup/teardown).
@@ -150,7 +179,7 @@ class FakeGitRuntime:
         argv = [str(c) for c in command]
         # The service wraps git argv in a fixed sourcing wrapper; unwrap
         # for local emulation (env already arrives as the mapping arg).
-        inner = git_ops.unwrap_git_exec_argv(argv)
+        inner = unwrap_git_exec_argv(argv)
         probe_argv = inner if inner is not None else argv
         self.calls.append((argv, workdir, dict(env or {})))
         cwd = self._resolve_cwd(workdir)
@@ -249,7 +278,7 @@ class FakeGitRuntime:
         ):
             # Run the production batch, without sourcing host credentials.
             mapped = list(probe_argv)
-            mapped[2] = mapped[2].removeprefix(git_ops.GIT_SOURCE_ENV_SCRIPT)
+            mapped[2] = mapped[2].removeprefix(GIT_SOURCE_ENV_SCRIPT)
             return await asyncio.to_thread(_run_git, mapped, cwd)
         if probe_argv[:1] == ["rm"]:
             return 0, ""
@@ -405,7 +434,7 @@ def _no_external_leak(payload: object, *external_markers: str) -> bool:
 def _inner_argv(call: tuple) -> list[str]:
     """Unwrap one recorded runtime call to its inner git argv (or argv)."""
     argv = call[0]
-    return git_ops.unwrap_git_exec_argv(argv) or argv
+    return unwrap_git_exec_argv(argv) or argv
 
 
 def _had_data_command(
@@ -457,7 +486,7 @@ class _ScriptedMetadataRuntime(FakeGitRuntime):
         max_output: int,
     ) -> tuple[int, str]:
         argv = [str(c) for c in command]
-        inner = git_ops.unwrap_git_exec_argv(argv) or argv
+        inner = unwrap_git_exec_argv(argv) or argv
         if inner == [
             "git", "rev-parse", "--path-format=absolute", "--show-toplevel",
             "--absolute-git-dir", "--git-common-dir",
@@ -490,44 +519,44 @@ class _ScriptedMetadataRuntime(FakeGitRuntime):
 
 class GitHelperUnitTests(unittest.TestCase):
     def test_normalize_repo_arg_rejects_escape(self) -> None:
-        self.assertEqual(git_ops.normalize_repo_arg(None), "/workspace")
-        self.assertEqual(git_ops.normalize_repo_arg("/workspace/a"), "/workspace/a")
+        self.assertEqual(normalize_repo_arg(None), "/workspace")
+        self.assertEqual(normalize_repo_arg("/workspace/a"), "/workspace/a")
         with self.assertRaises(ValueError):
-            git_ops.normalize_repo_arg("/etc/passwd")
+            normalize_repo_arg("/etc/passwd")
         with self.assertRaises(ValueError):
-            git_ops.normalize_repo_arg("/workspace/../etc")
+            normalize_repo_arg("/workspace/../etc")
         with self.assertRaises(ValueError):
-            git_ops.normalize_repo_arg("/workspace\x00evil")
+            normalize_repo_arg("/workspace\x00evil")
 
     def test_normalize_relative_path(self) -> None:
-        self.assertEqual(git_ops.normalize_relative_path("a/b.txt"), "a/b.txt")
+        self.assertEqual(normalize_relative_path("a/b.txt"), "a/b.txt")
         with self.assertRaises(ValueError):
-            git_ops.normalize_relative_path("/abs/path")
+            normalize_relative_path("/abs/path")
         with self.assertRaises(ValueError):
-            git_ops.normalize_relative_path("../escape")
+            normalize_relative_path("../escape")
         with self.assertRaises(ValueError):
-            git_ops.normalize_relative_path("")
+            normalize_relative_path("")
 
     def test_validate_branch_name(self) -> None:
-        self.assertEqual(git_ops.validate_branch_name("feature/x"), "feature/x")
+        self.assertEqual(validate_branch_name("feature/x"), "feature/x")
         for bad in ["-foo", "..", "a..b", "a b", "a~b", "a:b", "@{1}", "", "a//b"]:
             with self.assertRaises(ValueError, msg=bad):
-                git_ops.validate_branch_name(bad)
+                validate_branch_name(bad)
 
     def test_validate_commit_hash(self) -> None:
-        self.assertEqual(git_ops.validate_commit_hash("AbC123"), "abc123")
+        self.assertEqual(validate_commit_hash("AbC123"), "abc123")
         with self.assertRaises(ValueError):
-            git_ops.validate_commit_hash("xyz")
+            validate_commit_hash("xyz")
         with self.assertRaises(ValueError):
-            git_ops.validate_commit_hash("")
+            validate_commit_hash("")
 
     def test_build_git_env_non_interactive(self) -> None:
-        env = git_ops.build_git_env()
+        env = build_git_env()
         self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
         self.assertEqual(env["GIT_PAGER"], "cat")
         self.assertIn("BatchMode=yes", env["GIT_SSH_COMMAND"])
         self.assertIn("accept-new", env["GIT_SSH_COMMAND"])
-        env2 = git_ops.build_git_env(askpass_script="/tmp/x.sh")
+        env2 = build_git_env(askpass_script="/tmp/x.sh")
         self.assertEqual(env2["GIT_ASKPASS"], "/tmp/x.sh")
         # SSH never gets an askpass pointer: BatchMode key auth only, the
         # PAT must never answer an SSH/host-key/passphrase prompt.
@@ -539,14 +568,14 @@ class GitHelperUnitTests(unittest.TestCase):
         # GIT_CONFIG_*/PATH/tokens via args must be impossible, so the
         # builder takes no free env at all.
         with self.assertRaises(TypeError):
-            git_ops.build_git_env({"GITHUB_TOKEN": "ghp_secret"})  # type: ignore[call-arg]
+            build_git_env({"GITHUB_TOKEN": "ghp_secret"})  # type: ignore[call-arg]
 
     def test_git_exec_wrapper_sources_persistent_env(self) -> None:
-        from src.git import (
+        from src.services.git.commands import (
             _GIT_EXEC_WRAPPER_SCRIPT,  # noqa: PLC2701 - fixed script under test
         )
 
-        argv = git_ops.git_exec_wrapper_argv(["git", "status"])
+        argv = git_exec_wrapper_argv(["git", "status"])
         self.assertEqual(argv[:3], ["sh", "-c", _GIT_EXEC_WRAPPER_SCRIPT])
         self.assertEqual(argv[3], "opencuria-git-exec")
         self.assertEqual(argv[4:], ["git", "status"])
@@ -602,52 +631,52 @@ class GitHelperUnitTests(unittest.TestCase):
         self.assertEqual(git_probe.returncode, 0)
         self.assertIn("git version", git_probe.stdout + git_probe.stderr)
         # User input stays separate argv elements behind exec "$@".
-        evil = git_ops.git_exec_wrapper_argv(
+        evil = git_exec_wrapper_argv(
             ["git", "commit", "-m", "x'; rm -rf /; echo '"]
         )
         self.assertIn("x'; rm -rf /; echo '", evil)
         self.assertNotIn("rm -rf", evil[2])
-        self.assertEqual(git_ops.unwrap_git_exec_argv(argv), ["git", "status"])
-        self.assertIsNone(git_ops.unwrap_git_exec_argv(["git", "status"]))
+        self.assertEqual(unwrap_git_exec_argv(argv), ["git", "status"])
+        self.assertIsNone(unwrap_git_exec_argv(["git", "status"]))
 
     def test_git_allowed_args_map(self) -> None:
         # Runner allow-list mirrors the backend map (defense-in-depth at
         # the trust boundary); commit carries backend-injected identity.
-        self.assertEqual(git_ops.GIT_ALLOWED_ARGS["list_repos"], frozenset())
-        self.assertEqual(git_ops.GIT_ALLOWED_ARGS["repo_snapshot"], frozenset())
+        self.assertEqual(GIT_ALLOWED_ARGS["list_repos"], frozenset())
+        self.assertEqual(GIT_ALLOWED_ARGS["repo_snapshot"], frozenset())
         self.assertEqual(
-            git_ops.GIT_ALLOWED_ARGS["repo_history"],
+            GIT_ALLOWED_ARGS["repo_history"],
             frozenset({"history_limit", "history_skip", "branch"}),
         )
         self.assertEqual(
-            git_ops.GIT_ALLOWED_ARGS["checkout_remote_branch"],
+            GIT_ALLOWED_ARGS["checkout_remote_branch"],
             frozenset({"remote_ref", "local_name"}),
         )
-        self.assertNotIn("snapshot", git_ops.GIT_ALLOWED_ARGS)
-        self.assertEqual(git_ops.GIT_HISTORY_DEFAULT_LIMIT, 50)
-        self.assertEqual(git_ops.GIT_HISTORY_PAGE_SIZE, 50)
-        self.assertEqual(git_ops.GIT_ALLOWED_ARGS["working_diff"], frozenset())
+        self.assertNotIn("snapshot", GIT_ALLOWED_ARGS)
+        self.assertEqual(GIT_HISTORY_PAGE_SIZE, 50)
+        self.assertEqual(GIT_ALLOWED_ARGS["working_diff"], frozenset())
         self.assertEqual(
-            git_ops.GIT_ALLOWED_ARGS["commit"],
+            GIT_ALLOWED_ARGS["commit"],
             frozenset({"message", "author_name", "author_email"}),
         )
-        self.assertIn("message", git_ops.GIT_ALLOWED_ARGS["commit"])
-        self.assertNotIn("message_b64", git_ops.GIT_ALLOWED_ARGS["commit"])
-        self.assertNotIn("env", git_ops.GIT_ALLOWED_ARGS["commit"])
+        self.assertIn("message", GIT_ALLOWED_ARGS["commit"])
+        self.assertNotIn("message_b64", GIT_ALLOWED_ARGS["commit"])
+        self.assertNotIn("env", GIT_ALLOWED_ARGS["commit"])
         with self.assertRaises(ValueError):
-            git_ops.check_git_args_allowed("commit", {"message_b64": "eA=="})
+            check_git_args_allowed("commit", {"message_b64": "eA=="})
         with self.assertRaises(ValueError):
-            git_ops.check_git_args_allowed("repo_snapshot", {"env": {}})
+            check_git_args_allowed("repo_snapshot", {"env": {}})
         with self.assertRaises(ValueError):
-            git_ops.check_git_args_allowed("working_diff", {"paths": ["a"]})
+            check_git_args_allowed("working_diff", {"paths": ["a"]})
         # Valid keys pass.
-        git_ops.check_git_args_allowed("repo_history", {"history_limit": 2})
-        git_ops.check_git_args_allowed(
+        check_git_args_allowed("repo_history", {"history_limit": 2})
+        check_git_args_allowed(
             "commit", {"message": "m", "author_name": "T", "author_email": "t@e.c"}
         )
 
     def test_validate_author_identity(self) -> None:
-        name, email = git_ops.validate_author_identity(" T ", " t@example.com ")
+        name = validate_author_name(" T ")
+        email = validate_author_email(" t@example.com ")
         self.assertEqual((name, email), ("T", "t@example.com"))
         for bad_name, bad_email in [
             ("", "t@example.com"),
@@ -660,10 +689,11 @@ class GitHelperUnitTests(unittest.TestCase):
             ("T", "no-at-sign"),
         ]:
             with self.assertRaises(ValueError, msg=f"{bad_name!r}/{bad_email!r}"):
-                git_ops.validate_author_identity(bad_name, bad_email)
+                validate_author_name(bad_name)
+                validate_author_email(bad_email)
 
     def test_askpass_script_body_strict(self) -> None:
-        body = git_ops.GIT_ASKPASS_SCRIPT_BODY
+        body = GIT_ASKPASS_SCRIPT_BODY
         self.assertIn("x-access-token", body)
         self.assertIn("GITHUB_TOKEN", body)
         # Unknown prompts must not yield the token: nonzero exit, no echo.
@@ -716,8 +746,8 @@ class GitHelperUnitTests(unittest.TestCase):
             os.unlink(path)
 
     def test_redaction(self) -> None:
-        payload = git_ops.git_error_payload(
-            git_ops.GitError(
+        payload = git_error_payload(
+            GitError(
                 "network_failed",
                 "fetch failed",
                 exit_code=1,
@@ -727,8 +757,8 @@ class GitHelperUnitTests(unittest.TestCase):
         self.assertNotIn("ghp_abc123", payload["stderr"])
         self.assertIn("***", payload["stderr"])
         # Generic user:secret@ URLs are redacted even without PAT prefixes.
-        generic = git_ops.git_error_payload(
-            git_ops.GitError(
+        generic = git_error_payload(
+            GitError(
                 "network_failed",
                 "fetch failed",
                 exit_code=1,
@@ -739,17 +769,17 @@ class GitHelperUnitTests(unittest.TestCase):
         self.assertIn("https://***@git.example.com/o/r.git", generic["stderr"])
 
     def test_discovery_helpers(self) -> None:
-        argv = git_ops.discovery_find_args()
+        argv = discovery_find_args()
         self.assertEqual(argv[:2], ["find", "/workspace"])
         self.assertIn("-prune", argv)
         self.assertIn("-print0", argv)
         out = "/workspace/a/.git\x00/workspace/b/.git\x00"
         self.assertEqual(
-            git_ops.discovery_repo_roots(out),
+            discovery_repo_roots(out),
             ["/workspace/a", "/workspace/b"],
         )
         evil = "/workspace/a/.git\x00/etc/x/.git\x00"
-        self.assertEqual(git_ops.discovery_repo_roots(evil), ["/workspace/a"])
+        self.assertEqual(discovery_repo_roots(evil), ["/workspace/a"])
 
     def test_status_v2_parsing_staged_unstaged_untracked(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -773,7 +803,7 @@ class GitHelperUnitTests(unittest.TestCase):
                 text=True,
                 check=True,
             ).stdout
-            changes, branch = git_ops.changes_from_status_v2(out)
+            changes, branch = changes_from_status_v2(out)
             by_path = {c["path"]: c for c in changes}
             self.assertEqual(by_path["staged.txt"]["staged"], "A")
             self.assertIsNone(by_path["staged.txt"]["unstaged"])
@@ -808,7 +838,7 @@ class GitHelperUnitTests(unittest.TestCase):
                 text=True,
                 check=True,
             ).stdout
-            changes, _ = git_ops.changes_from_status_v2(out)
+            changes, _ = changes_from_status_v2(out)
             renamed = next(c for c in changes if c["path"] == "new.txt")
             self.assertEqual(renamed["staged"], "R")
             self.assertEqual(renamed["old_path"], "old.txt")
@@ -857,14 +887,14 @@ class GitHelperUnitTests(unittest.TestCase):
                 text=True,
                 check=True,
             ).stdout
-            changes2, _ = git_ops.changes_from_status_v2(out2)
+            changes2, _ = changes_from_status_v2(out2)
             conflicted = next(c for c in changes2 if c["path"] == "README.md")
             self.assertEqual(conflicted["conflict"], "UU")
 
     def test_operation_whitelist(self) -> None:
         for op in ("list_repos", "repo_snapshot", "repo_history", "checkout_remote_branch", "stage", "merge_abort", "sync", "commit_details"):
-            self.assertIn(op, git_ops.GIT_OPERATIONS)
-        self.assertNotIn("exec", git_ops.GIT_OPERATIONS)
+            self.assertIn(op, GIT_OPERATIONS)
+        self.assertNotIn("exec", GIT_OPERATIONS)
 
 
 # ---------------------------------------------------------------------------
@@ -897,7 +927,7 @@ class GitDiscoverySecurityTests(unittest.IsolatedAsyncioTestCase):
                 [
                     c
                     for c in _runtime.calls
-                    if "rev-parse" in (git_ops.unwrap_git_exec_argv(c[0]) or c[0])
+                    if "rev-parse" in (unwrap_git_exec_argv(c[0]) or c[0])
                 ],
                 [],
             )
@@ -1263,11 +1293,11 @@ class GitMetadataHelperTests(unittest.TestCase):
 
     def test_parse_single_path_output(self) -> None:
         self.assertEqual(
-            git_ops.parse_single_path_output("/workspace/a/.git\n"),
+            parse_single_path_output("/workspace/a/.git\n"),
             "/workspace/a/.git",
         )
         self.assertEqual(
-            git_ops.parse_single_path_output("  /workspace/a  \n"),
+            parse_single_path_output("  /workspace/a  \n"),
             "/workspace/a",
         )
         for bad in (
@@ -1277,25 +1307,25 @@ class GitMetadataHelperTests(unittest.TestCase):
             "/workspace/a\x00",
         ):
             with self.subTest(bad=repr(bad)):
-                self.assertIsNone(git_ops.parse_single_path_output(bad))
-        self.assertIsNone(git_ops.parse_single_path_output("/a\n/b\n"))
-        self.assertIsNone(git_ops.parse_single_path_output("line1\r\nline2"))
-        self.assertIsNone(git_ops.parse_single_path_output(123))  # type: ignore[arg-type]
+                self.assertIsNone(parse_single_path_output(bad))
+        self.assertIsNone(parse_single_path_output("/a\n/b\n"))
+        self.assertIsNone(parse_single_path_output("line1\r\nline2"))
+        self.assertIsNone(parse_single_path_output(123))  # type: ignore[arg-type]
 
     def test_is_workspace_path(self) -> None:
-        self.assertTrue(git_ops.is_workspace_path("/workspace"))
-        self.assertTrue(git_ops.is_workspace_path("/workspace/a"))
-        self.assertTrue(git_ops.is_workspace_path("/workspace/a/../b"))
-        self.assertFalse(git_ops.is_workspace_path("/workspace/../etc"))
-        self.assertFalse(git_ops.is_workspace_path("/workspace/.."))
-        self.assertFalse(git_ops.is_workspace_path("/etc/passwd"))
-        self.assertFalse(git_ops.is_workspace_path("/workspace\x00evil"))
-        self.assertFalse(git_ops.is_workspace_path("/workspace/a\nb"))
-        self.assertFalse(git_ops.is_workspace_path("/workspace/a\rb"))
-        self.assertFalse(git_ops.is_workspace_path(""))
-        self.assertFalse(git_ops.is_workspace_path(None))  # type: ignore[arg-type]
-        self.assertFalse(git_ops.is_workspace_path("/workspacespoof"))
-        self.assertFalse(git_ops.is_workspace_path("/workspace-link"))
+        self.assertTrue(is_workspace_path("/workspace"))
+        self.assertTrue(is_workspace_path("/workspace/a"))
+        self.assertTrue(is_workspace_path("/workspace/a/../b"))
+        self.assertFalse(is_workspace_path("/workspace/../etc"))
+        self.assertFalse(is_workspace_path("/workspace/.."))
+        self.assertFalse(is_workspace_path("/etc/passwd"))
+        self.assertFalse(is_workspace_path("/workspace\x00evil"))
+        self.assertFalse(is_workspace_path("/workspace/a\nb"))
+        self.assertFalse(is_workspace_path("/workspace/a\rb"))
+        self.assertFalse(is_workspace_path(""))
+        self.assertFalse(is_workspace_path(None))  # type: ignore[arg-type]
+        self.assertFalse(is_workspace_path("/workspacespoof"))
+        self.assertFalse(is_workspace_path("/workspace-link"))
 
 
 class GitSnapshotTests(unittest.IsolatedAsyncioTestCase):
@@ -1336,7 +1366,7 @@ class GitSnapshotTests(unittest.IsolatedAsyncioTestCase):
             # No status/log/for-each-ref argv for the list path.
             heavies = []
             for call in runtime.calls[before:]:
-                inner = git_ops.unwrap_git_exec_argv(call[0]) or call[0]
+                inner = unwrap_git_exec_argv(call[0]) or call[0]
                 if inner[:1] == ["git"] and len(inner) > 1:
                     if inner[1] in {"status", "log", "for-each-ref"}:
                         heavies.append(inner)
@@ -1397,7 +1427,7 @@ class GitSnapshotTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             service, runtime, _ws_id = _service_for(tmp)
             service.git._git_exec = AsyncMock(return_value=(129, "status failed"))
-            with self.assertRaises(git_ops.GitError) as raised:
+            with self.assertRaises(GitError) as raised:
                 await service.git._git_repo_snapshot_no_log(
                     runtime, "instance-1", "/workspace/repo", {}
                 )
@@ -2042,7 +2072,7 @@ class GitDiffTests(unittest.IsolatedAsyncioTestCase):
                 # itself is constant and user input stays separate argv
                 # elements behind exec "$@".  Non-git probes may use fixed
                 # ["sh", ...] scripts — those never carry user input.
-                inner = git_ops.unwrap_git_exec_argv(argv)
+                inner = unwrap_git_exec_argv(argv)
                 if inner is not None:
                     self.assertEqual(inner[:1], ["git"])
                     for token in inner:
@@ -2151,7 +2181,7 @@ class GitMutationTests(unittest.IsolatedAsyncioTestCase):
             cleans = [
                 inner
                 for argv, _workdir, _env in runtime.calls
-                if (inner := git_ops.unwrap_git_exec_argv(argv)) is not None
+                if (inner := unwrap_git_exec_argv(argv)) is not None
                 and inner[:2] == ["git", "clean"]
             ]
             self.assertEqual(
@@ -2170,9 +2200,9 @@ class GitMutationTests(unittest.IsolatedAsyncioTestCase):
                 ws_id, "commit", _ws_repo(tmp, "repo"), {"message": "m1"}
             )
             commit_argv = next(
-                git_ops.unwrap_git_exec_argv(c[0]) or c[0]
+                unwrap_git_exec_argv(c[0]) or c[0]
                 for c in runtime.calls
-                if (git_ops.unwrap_git_exec_argv(c[0]) or c[0])[:2] == ["git", "commit"]
+                if (unwrap_git_exec_argv(c[0]) or c[0])[:2] == ["git", "commit"]
             )
             self.assertNotIn("user.name=opencuria", " ".join(commit_argv))
 
@@ -2248,10 +2278,10 @@ class GitMutationTests(unittest.IsolatedAsyncioTestCase):
             check=True,
         ).stdout.strip()
         commit_argv = next(
-            git_ops.unwrap_git_exec_argv(c[0]) or c[0]
+            unwrap_git_exec_argv(c[0]) or c[0]
             for c in runtime.calls
-            if (git_ops.unwrap_git_exec_argv(c[0]) or c[0])[:1] == ["git"]
-            and "commit" in (git_ops.unwrap_git_exec_argv(c[0]) or c[0])
+            if (unwrap_git_exec_argv(c[0]) or c[0])[:1] == ["git"]
+            and "commit" in (unwrap_git_exec_argv(c[0]) or c[0])
         )
         return author, commit_argv
 
@@ -2348,7 +2378,7 @@ class GitMutationTests(unittest.IsolatedAsyncioTestCase):
             original_exec = _runtime.exec_command_wait
 
             async def changed_diagnostic(instance_id, command, **kwargs):
-                inner = git_ops.unwrap_git_exec_argv(command) or command
+                inner = unwrap_git_exec_argv(command) or command
                 if inner[:3] == ["git", "restore", "--staged"]:
                     return 128, "fatal: invalid reference: HEAD"
                 return await original_exec(instance_id, command, **kwargs)
@@ -2415,8 +2445,8 @@ class GitMutationTests(unittest.IsolatedAsyncioTestCase):
             branch_calls = [
                 c
                 for c in runtime.calls[before:]
-                if (git_ops.unwrap_git_exec_argv(c[0]) or c[0])[:2] == ["git", "branch"]
-                and "-evil" in (git_ops.unwrap_git_exec_argv(c[0]) or c[0])
+                if (unwrap_git_exec_argv(c[0]) or c[0])[:2] == ["git", "branch"]
+                and "-evil" in (unwrap_git_exec_argv(c[0]) or c[0])
             ]
             self.assertEqual(branch_calls, [])
 
@@ -2649,7 +2679,7 @@ class GitMutationTests(unittest.IsolatedAsyncioTestCase):
         """Return unwrapped ``git push`` argv in call order."""
         calls: list[list[str]] = []
         for argv, _workdir, _env in runtime.calls:
-            inner = git_ops.unwrap_git_exec_argv(argv) or argv
+            inner = unwrap_git_exec_argv(argv) or argv
             if inner[:2] == ["git", "push"]:
                 calls.append(inner)
         return calls
@@ -2973,7 +3003,7 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
                 commit_calls = [
                     c
                     for c in runtime.calls[before:]
-                    if (git_ops.unwrap_git_exec_argv(c[0]) or c[0])[:2]
+                    if (unwrap_git_exec_argv(c[0]) or c[0])[:2]
                     == ["git", "commit"]
                 ]
                 self.assertEqual(commit_calls, [], msg=str(args))
@@ -3016,7 +3046,7 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
             ):
                 argv = [str(c) for c in command]
                 self.calls.append((argv, workdir, dict(env or {})))
-                inner = git_ops.unwrap_git_exec_argv(argv) or argv
+                inner = unwrap_git_exec_argv(argv) or argv
                 if inner[:3] == ["sh", "-c", "test -s /root/.opencuria-env.sh"]:
                     return 0, ""
                 if inner[:2] == ["sh", "-lc"] and "mktemp" in inner[2]:
@@ -3085,7 +3115,7 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(created_bodies)
             for body in created_bodies:
                 self.assertIn("exit 1", body)
-                self.assertIn(git_ops.GIT_ASKPASS_SCRIPT_BODY.split(";;")[0][:40], body)
+                self.assertIn(GIT_ASKPASS_SCRIPT_BODY.split(";;")[0][:40], body)
 
     async def test_missing_git_structured(self) -> None:
         class NoGitRuntime:
@@ -3099,7 +3129,7 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
             ):
                 argv = [str(c) for c in command]
                 self.calls.append((argv, workdir, dict(env or {})))
-                inner = git_ops.unwrap_git_exec_argv(argv) or argv
+                inner = unwrap_git_exec_argv(argv) or argv
                 if inner[:1] == ["git"]:
                     return 127, "git: command not found\n"
                 if inner[:2] == ["realpath", "-m"]:
@@ -3150,7 +3180,7 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
             ):
                 argv = [str(c) for c in command]
                 self.calls.append((argv, workdir, dict(env or {})))
-                inner = git_ops.unwrap_git_exec_argv(argv) or argv
+                inner = unwrap_git_exec_argv(argv) or argv
                 if inner[:1] == ["git"]:
                     # Successful git output mentioning "not found" plus a
                     # real repo file literally named with that phrase must
@@ -3191,7 +3221,7 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
             ):
                 argv = [str(c) for c in command]
                 self.calls.append((argv, workdir, dict(env or {})))
-                inner = git_ops.unwrap_git_exec_argv(argv) or argv
+                inner = unwrap_git_exec_argv(argv) or argv
                 if inner[:1] == ["git"]:
                     return 1, "error: path 'not found notes.txt' did not match\n"
                 if inner[:2] == ["realpath", "-m"]:
@@ -3227,7 +3257,7 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
             ):
                 argv = [str(c) for c in command]
                 self.calls.append((argv, workdir, dict(env or {})))
-                inner = git_ops.unwrap_git_exec_argv(argv) or argv
+                inner = unwrap_git_exec_argv(argv) or argv
                 if inner[:1] == ["git"]:
                     return 127, "git: command not found\n"
                 if inner[:2] == ["realpath", "-m"]:
@@ -3392,13 +3422,11 @@ class GitWebsocketTests(unittest.IsolatedAsyncioTestCase):
             # Handler exists and routes network ops through the service with
             # the extended timeout budget.
             self.assertIn("git:operation", interface._sio.handlers["/"])
-            self.assertGreaterEqual(git_ops.git_timeout_for("fetch"), 60.0)
-            self.assertLessEqual(git_ops.git_timeout_for("repo_snapshot"), 60.0)
+            self.assertGreaterEqual(git_timeout_for("fetch"), 60.0)
+            self.assertLessEqual(git_timeout_for("repo_snapshot"), 60.0)
             self.assertGreaterEqual(
-                git_ops.git_timeout_for("checkout_remote_branch"), 60.0
+                git_timeout_for("checkout_remote_branch"), 60.0
             )
-            self.assertTrue(git_ops.is_network_operation("checkout_remote_branch"))
-            self.assertFalse(git_ops.is_network_operation("repo_snapshot"))
 
 
 class GitCheckoutRemoteBranchTests(unittest.IsolatedAsyncioTestCase):
@@ -3570,7 +3598,7 @@ class GitCheckoutRemoteBranchTests(unittest.IsolatedAsyncioTestCase):
                 fetch_calls = [
                     c
                     for c in runtime.calls[before:]
-                    if (git_ops.unwrap_git_exec_argv(c[0]) or c[0])[:2]
+                    if (unwrap_git_exec_argv(c[0]) or c[0])[:2]
                     == ["git", "fetch"]
                 ]
                 self.assertEqual(fetch_calls, [], msg=bad)
@@ -3620,19 +3648,19 @@ class GitCheckoutRemoteBranchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["code"], "dirty_worktree")
 
     async def test_remote_ref_validators(self) -> None:
-        self.assertEqual(git_ops.validate_remote_ref("origin/foo"), "origin/foo")
-        self.assertEqual(git_ops.validate_remote_ref("  origin/foo  "), "origin/foo")
+        self.assertEqual(validate_remote_ref("origin/foo"), "origin/foo")
+        self.assertEqual(validate_remote_ref("  origin/foo  "), "origin/foo")
         self.assertEqual(
-            git_ops.validate_remote_ref("origin/feat/harness-bestof-hardening"),
+            validate_remote_ref("origin/feat/harness-bestof-hardening"),
             "origin/feat/harness-bestof-hardening",
         )
         for bad in ("noslash", "-origin/x", "", "origin/", "/x", "x" * 256):
             with self.assertRaises(ValueError, msg=bad):
-                git_ops.validate_remote_ref(bad)
-        self.assertIsNone(git_ops.validate_optional_branch(None))
-        self.assertEqual(git_ops.validate_optional_branch("main"), "main")
+                validate_remote_ref(bad)
+        self.assertIsNone(validate_optional_branch(None))
+        self.assertEqual(validate_optional_branch("main"), "main")
         with self.assertRaises(ValueError):
-            git_ops.validate_optional_branch("-bad")
+            validate_optional_branch("-bad")
 
 
 class GitWebsocketValidationTests(unittest.IsolatedAsyncioTestCase):
@@ -3893,24 +3921,24 @@ class GitWebsocketValidationTests(unittest.IsolatedAsyncioTestCase):
 
 class GitOutputRedactionTests(unittest.TestCase):
     def test_error_payload_never_leaks_token(self) -> None:
-        err = git_ops.GitError(
+        err = GitError(
             "network_failed",
             "push failed",
             exit_code=1,
             stderr="remote: https://oauth2:ghp_leaked@github.com/x.git denied",
         )
-        payload = git_ops.git_error_payload(err)
+        payload = git_error_payload(err)
         blob = str(payload)
         self.assertNotIn("ghp_leaked", blob)
 
     def test_error_payload_redacts_generic_userinfo_url(self) -> None:
-        err = git_ops.GitError(
+        err = GitError(
             "network_failed",
             "fetch failed",
             exit_code=1,
             stderr="fatal: https://ci-user:random-secret-987@git.example.com/o/r.git denied",
         )
-        payload = git_ops.git_error_payload(err)
+        payload = git_error_payload(err)
         self.assertNotIn("random-secret-987", payload["stderr"])
         self.assertIn("https://***@git.example.com/o/r.git", payload["stderr"])
 

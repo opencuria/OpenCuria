@@ -9,10 +9,10 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from src import git as git_ops
-from src.models import WorkspaceInfo
-from src.services.git_service import GitService
 
+from src.models import WorkspaceInfo
+from src.services.git.protocol import GitError
+from src.services.git.service import GitService
 from tests.test_git_operations import (
     FakeGitRuntime,
     _inner_argv,
@@ -137,7 +137,7 @@ async def test_malformed_combined_probe_rejected_before_metadata(output: str) ->
     runtime.exec_command_wait.return_value = (0, output)
     service, _ = _service(runtime)
 
-    with pytest.raises(git_ops.GitError) as error:
+    with pytest.raises(GitError) as error:
         await service._git_verify_repo_root(
             runtime, "instance-1", "/workspace/repo", {}
         )
@@ -156,7 +156,7 @@ async def test_distinct_common_dir_escape_rejected() -> None:
     ]
     service, _ = _service(runtime)
 
-    with pytest.raises(git_ops.GitError) as error:
+    with pytest.raises(GitError) as error:
         await service._git_verify_repo_root(
             runtime, "instance-1", "/workspace/repo", {}
         )
@@ -172,7 +172,7 @@ async def test_probe_timeout_retains_structured_error() -> None:
     runtime.exec_command_wait.side_effect = TimeoutError
     service, _ = _service(runtime)
 
-    with pytest.raises(git_ops.GitError) as error:
+    with pytest.raises(GitError) as error:
         await service._git_verify_repo_root(
             runtime, "instance-1", "/workspace/repo", {}
         )

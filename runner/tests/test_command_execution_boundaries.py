@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
 from src.application import RunnerApplication
 from src.commands import CommandResult, LifecycleCommands
 from src.config import RunnerSettings

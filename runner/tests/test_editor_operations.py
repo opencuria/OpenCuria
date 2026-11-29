@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from src import git as git_ops
 from src.models import WorkspaceInfo
 from src.services.files import FileManager
-from src.services.git_service import GitService
+from src.services.git.commands import unwrap_git_exec_argv
+from src.services.git.service import GitService
 from tests.test_git_operations import FakeGitRuntime, _make_repo
 from tests.test_git_operations import setup_module as isolate_git
 from tests.test_git_operations import teardown_module as restore_git
@@ -43,7 +43,7 @@ class EditorRuntime(FakeGitRuntime):
         *,
         max_output: int,
     ):
-        inner = git_ops.unwrap_git_exec_argv(command) or command
+        inner = unwrap_git_exec_argv(command) or command
         if inner[:2] == ["python3", "-c"]:
             script = inner[2].replace(
                 'root="/workspace"', f"root={self.workspace_root!r}"

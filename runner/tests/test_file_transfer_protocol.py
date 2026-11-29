@@ -93,7 +93,7 @@ async def test_buffer_budget_counts_normalized_chunks(
     transfer: Transfer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The encoded budget includes slack and is shared by both upload kinds."""
-    monkeypatch.setattr("src.services.files.FILE_UPLOAD_MAX_SIZE", 3)
+    monkeypatch.setattr("src.interfaces.websocket.files.FILE_UPLOAD_MAX_SIZE", 3)
     service, interface, prefix, payload = transfer
     handlers = interface._sio.handlers["/"]
     await handlers[f"{prefix}_start"]({**payload, "total_chunks": 3})

@@ -34,7 +34,8 @@ def qemu_modules():
 
         libvirt.libvirtError = LibvirtError
         sys.modules["libvirt"] = libvirt
-    from src.runtime.qemu_runtime import QemuRuntime, libvirt as runtime_libvirt
+    from src.runtime.qemu_runtime import QemuRuntime
+    from src.runtime.qemu_runtime import libvirt as runtime_libvirt
 
     return QemuRuntime, runtime_libvirt
 

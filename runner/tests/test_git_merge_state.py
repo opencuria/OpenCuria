@@ -10,10 +10,10 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from src import git as git_ops
-from src.models import WorkspaceInfo
-from src.services.git_service import GitService
 
+from src.models import WorkspaceInfo
+from src.services.git.protocol import GitError
+from src.services.git.service import GitService
 from tests.test_git_operations import FakeGitRuntime, _make_repo, _run_git
 from tests.test_git_operations import setup_module as isolate_git
 from tests.test_git_operations import teardown_module as restore_git
@@ -206,7 +206,7 @@ async def test_probe_timeout_and_cancellation_propagate(
     service, _ = _service(runtime)
 
     if failure is TimeoutError:
-        with pytest.raises(git_ops.GitError) as error:
+        with pytest.raises(GitError) as error:
             await service._git_merge_state(runtime, "instance-1", "/workspace/repo", {})
         assert error.value.code == "timeout"
     else:

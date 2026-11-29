@@ -21,7 +21,7 @@ from .runtime.recovery import disk_helpers_active
 from .services.capture_fence import CaptureFence
 from .services.credentials import WORKSPACE_CREDENTIAL_ENV_FILE, CredentialManager
 from .services.files import FileManager
-from .services.git_service import GitService
+from .services.git.service import GitService
 from .services.harness_exec import HarnessExecService
 from .services.images import ImageManager
 from .services.sessions.background import BackgroundProcessManager

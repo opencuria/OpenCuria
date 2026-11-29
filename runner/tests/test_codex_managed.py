@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
 from src.runtime.managed_process import (
     ISOLATED_CODEX_CONFIG_ROOT,
     ISOLATED_CODEX_PATH,
@@ -20,7 +21,6 @@ from src.runtime.managed_process import (
     managed_isolated_argv,
 )
 from src.services.sessions.streams import StreamManager
-
 from tests.test_managed_streams import LocalRuntime, current_token
 
 

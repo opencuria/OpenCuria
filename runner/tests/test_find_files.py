@@ -6,6 +6,7 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
+
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService

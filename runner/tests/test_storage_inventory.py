@@ -1,5 +1,6 @@
 from src.commands import CommandResult
 from tests.command_support import make_executor
+
 """Real qcow2 publication and backing graph tests; mocked hypervisor only."""
 
 import asyncio

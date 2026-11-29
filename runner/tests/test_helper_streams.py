@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
 from src.runtime.base import ProcessHandle
 from src.runtime.managed_process import (
     ISOLATED_AGENT_PATH,
@@ -22,7 +23,6 @@ from src.runtime.managed_process import (
 )
 from src.services.sessions.desktop_leases import DesktopLeaseStore
 from src.services.sessions.streams import StreamManager
-
 from tests.test_managed_streams import LocalRuntime, current_token
 
 

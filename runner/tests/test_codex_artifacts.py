@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
 from src.runtime import artifacts
 from src.runtime import codex_artifact as codex
 from src.runtime.artifacts import ArtifactProvisionError, RuntimeArtifactManager
@@ -420,7 +421,6 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
     # The installed standalone package also speaks the official protocol under
     # the same managed isolation used by QEMU, with no auth env.
     from src.runtime.managed_process import isolated_agent_env_preamble, managed_argv
-
     from tests.test_managed_streams import current_token
 
     config_root = str(tmp_path / "codex-config")

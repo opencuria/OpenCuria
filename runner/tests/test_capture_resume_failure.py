@@ -1,4 +1,5 @@
 from tests.command_support import make_executor
+
 """Resume failure evidence must never infer stopped/clean from cached state."""
 
 import uuid
@@ -6,12 +7,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
 from src.config import RunnerSettings
-from tests.command_support import make_interface as WebSocketInterface
 from src.journal import Journal
-from src.operation_executor import COMMANDS
 from src.models import WorkspaceInfo
+from src.operation_executor import COMMANDS
 from src.service import WorkspaceService
+from tests.command_support import make_interface as WebSocketInterface
 
 
 @pytest.fixture

@@ -44,7 +44,17 @@ def test_desktop_proxy_imports_only_its_runtime_and_admission_contracts() -> Non
 
 def test_control_adapter_delegates_desktop_connections_and_frame_forwarding() -> None:
     """The control adapter cannot own proxy resources or reach private tunnels."""
-    path = RUNNER_ROOT / "src/interfaces/websocket.py"
+    violations = []
+    for path in sorted((RUNNER_ROOT / "src/interfaces/websocket").glob("*.py")):
+        violations.extend(_desktop_proxy_internals(path))
+    assert not violations, (
+        "DesktopProxy owns HTTP/WS connections, readers and tunnel state; "
+        "WebSocketInterface only routes control requests: " + ", ".join(violations)
+    )
+
+
+def _desktop_proxy_internals(path: Path) -> list[str]:
+    """Return proxy connection internals referenced by one adapter module."""
     violations = []
     for node in ast.walk(ast.parse(path.read_text())):
         if isinstance(node, ast.Attribute) and node.attr in {
@@ -53,16 +63,13 @@ def test_control_adapter_delegates_desktop_connections_and_frame_forwarding() ->
             "ws_connect",
             "_tunnels",
         }:
-            violations.append(f"{node.lineno}: {node.attr}")
+            violations.append(f"{path.name}:{node.lineno}: {node.attr}")
         if isinstance(node, ast.Constant) and node.value in (
             "desktop:proxy_ws_frame",
             "desktop:proxy_ws_closed",
         ):
-            violations.append(f"{node.lineno}: {node.value}")
-    assert not violations, (
-        "DesktopProxy owns HTTP/WS connections, readers and tunnel state; "
-        "WebSocketInterface only routes control requests: " + ", ".join(violations)
-    )
+            violations.append(f"{path.name}:{node.lineno}: {node.value}")
+    return violations
 
 
 def test_capture_admission_has_no_knowledge_of_desktop_tunnel_storage() -> None:

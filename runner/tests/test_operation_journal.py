@@ -1,11 +1,13 @@
 from src.commands import CommandResult
 from tests.command_support import make_executor
+
 """Durable runner lifecycle delivery and interruption contracts."""
 
 import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
+
 from src.journal import Journal
 
 

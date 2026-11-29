@@ -18,7 +18,6 @@ from src.runtime.qemu_runtime import (
     _enable_free_page_reporting,
 )
 
-
 _WORKSPACE_ID = "memory-reclaim-test"
 _DOMAIN_XML = """\
 <domain type='kvm'>

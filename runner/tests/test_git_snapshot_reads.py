@@ -13,11 +13,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from src import git as git_ops
-from src.git_reads import parse_git_reads, snapshot_read_argv
-from src.models import WorkspaceInfo
-from src.services.git_service import GitService
 
+from src.models import WorkspaceInfo
+from src.services.git import commands as git_commands
+from src.services.git.commands import (
+    GIT_SOURCE_ENV_SCRIPT,
+    parse_git_reads,
+    snapshot_read_argv,
+)
+from src.services.git.protocol import FIELD_SEP, RECORD_SEP, GitError
+from src.services.git.service import GitService
 from tests.test_git_operations import FakeGitRuntime, _make_repo
 from tests.test_git_operations import setup_module as isolate_git
 from tests.test_git_operations import teardown_module as restore_git
@@ -60,7 +65,7 @@ def test_actual_batch_matches_separate_commands_byte_for_byte(tmp_path: Path) ->
     for name in names:
         (tmp_path / name).write_text("untracked\n")
     argv = snapshot_read_argv(MARKER)
-    argv[2] = argv[2].removeprefix(git_ops.GIT_SOURCE_ENV_SCRIPT)
+    argv[2] = argv[2].removeprefix(GIT_SOURCE_ENV_SCRIPT)
     code, output = _run(argv, tmp_path)
     expected = [
         _run(
@@ -98,7 +103,7 @@ def test_actual_batch_matches_separate_commands_byte_for_byte(tmp_path: Path) ->
 def test_failed_status_stops_actual_batch(tmp_path: Path) -> None:
     """No optional reads run after status fails, and its diagnostics survive."""
     argv = snapshot_read_argv(MARKER)
-    argv[2] = argv[2].removeprefix(git_ops.GIT_SOURCE_ENV_SCRIPT)
+    argv[2] = argv[2].removeprefix(GIT_SOURCE_ENV_SCRIPT)
     code, output = _run(argv, tmp_path)
     reads = parse_git_reads(output, MARKER, count=4, stop_on_first_error=True)
     assert code == 0
@@ -119,7 +124,7 @@ def test_credentials_sourced_and_marker_stays_literal(tmp_path: Path) -> None:
     executable.chmod(0o755)
     marker = "$(touch INJECTED); ' \""
     with patch.object(
-        git_ops, "GIT_SOURCE_ENV_SCRIPT", f". {shlex.quote(str(source))}; "
+        git_commands, "GIT_SOURCE_ENV_SCRIPT", f". {shlex.quote(str(source))}; "
     ):
         argv = snapshot_read_argv(marker)
     code, output = _run(
@@ -152,23 +157,23 @@ def test_credentials_sourced_and_marker_stays_literal(tmp_path: Path) -> None:
 )
 def test_malformed_output_fails_closed(output: str) -> None:
     """Do not accept truncation, extra frames or an injected boundary."""
-    with pytest.raises(git_ops.GitError, match="Invalid Git snapshot"):
+    with pytest.raises(GitError, match="Invalid Git snapshot"):
         parse_git_reads(output, MARKER, count=4, stop_on_first_error=True)
 
 
 @pytest.mark.parametrize("failed_read", [1, 2, 3])
 async def test_optional_read_failure_preserves_other_fields(failed_read: int) -> None:
     """Optional failures keep their old empty-field behavior without a retry."""
-    refs = git_ops._GIT_US.join(
+    refs = FIELD_SEP.join(
         ["refs/heads/main", "main", "b" * 40, "commit", "", "", "*"]
-    ) + git_ops._GIT_RS
+    ) + RECORD_SEP
     reads = [(0, STATUS), (0, refs), (0, "origin\n"), (0, "refs/remotes/origin/main\n")]
     reads[failed_read] = (1, "optional failure")
     service, _ = _service(None)
     service._git_exec = AsyncMock(return_value=(0, _frame(reads)))
     service._git_merge_state = AsyncMock(return_value={})
     with patch(
-        "src.services.git_service.uuid.uuid4", return_value=SimpleNamespace(hex=MARKER)
+        "src.services.git.snapshots.uuid.uuid4", return_value=SimpleNamespace(hex=MARKER)
     ):
         snapshot = await service._git_repo_snapshot_no_log(
             None, "instance", "/workspace/repo", {}
@@ -199,9 +204,9 @@ async def test_primary_error_keeps_code_and_diagnostics(
     service, _ = _service(None)
     service._git_exec = AsyncMock(return_value=(0, _frame([(exit_code, output)])))
     with patch(
-        "src.services.git_service.uuid.uuid4", return_value=SimpleNamespace(hex=MARKER)
+        "src.services.git.snapshots.uuid.uuid4", return_value=SimpleNamespace(hex=MARKER)
     ):
-        with pytest.raises(git_ops.GitError) as error:
+        with pytest.raises(GitError) as error:
             await service._git_repo_snapshot_no_log(
                 None, "instance", "/workspace/repo", {}
             )
@@ -274,7 +279,7 @@ async def test_batch_timeout_keeps_structured_error() -> None:
     """No fallback/retry may hide a timed-out transport or leave a task running."""
     runtime = SimpleNamespace(exec_command_wait=AsyncMock(side_effect=TimeoutError()))
     service, _ = _service(runtime)
-    with pytest.raises(git_ops.GitError) as error:
+    with pytest.raises(GitError) as error:
         await service._git_repo_snapshot_no_log(
             runtime, "instance", "/workspace/repo", {}
         )

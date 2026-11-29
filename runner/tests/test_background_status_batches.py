@@ -10,11 +10,11 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
 from src.services.sessions.background import BackgroundProcess
-
 from tests.background_status_runtime import LocalRuntime
 
 

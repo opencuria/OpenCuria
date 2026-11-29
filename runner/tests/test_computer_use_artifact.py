@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
 from src.runtime import computer_use_artifact as package
 from src.runtime.artifacts import (
     ArtifactProvisionError,

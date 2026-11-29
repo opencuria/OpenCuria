@@ -7,12 +7,12 @@ from collections.abc import Awaitable, Callable
 
 from .commands import LifecycleCommands
 from .config import RunnerSettings
-from .interfaces.websocket import (
+from .interfaces.websocket.connection import (
     SOCKETIO_MAX_FRAME_BYTES,
     BoundedPacket,
-    WebSocketInterface,
-    _ReconnectingAsyncClient,
+    ReconnectingAsyncClient,
 )
+from .interfaces.websocket.interface import WebSocketInterface
 from .journal import Journal
 from .operation_executor import OperationExecutor
 from .service import WorkspaceService
@@ -29,7 +29,7 @@ class RunnerApplication:
         *,
         publish: Callable[[str, dict], Awaitable[None]] | None = None,
     ) -> None:
-        sio = _ReconnectingAsyncClient(
+        sio = ReconnectingAsyncClient(
             reconnection=True,
             reconnection_attempts=0,
             reconnection_delay=2,

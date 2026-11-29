@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from src.git import _redact
 from src.redaction import redact_credentials
+from src.services.git.protocol import redact_git_output
 
 
 @pytest.mark.parametrize(
@@ -28,7 +28,7 @@ def test_redact_credentials(text: str, expected: str) -> None:
 
 def test_git_redaction_uses_the_shared_helper_and_stays_bounded() -> None:
     text = "fatal: https://ci:secret@git.example.com/r.git " + "x" * 20_000
-    redacted = _redact(text)
+    redacted = redact_git_output(text)
     assert "secret" not in redacted
     assert redacted.startswith("fatal: https://***@git.example.com/r.git")
     assert redacted.endswith("…[truncated]")

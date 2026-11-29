@@ -9,9 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from src import git as git_ops
 from src.models import WorkspaceInfo
-from src.services.git_service import GitService
+from src.services.git import patches as git_patches
+from src.services.git.commands import unwrap_git_exec_argv
+from src.services.git.patches import parse_diff_z
+from src.services.git.protocol import (
+    GIT_MAX_DIFF_BYTES,
+    GIT_MAX_DIFF_FILES_WITH_PATCH,
+)
+from src.services.git.service import GitService
 from tests.test_git_operations import FakeGitRuntime, _inner_argv, _make_repo, _run_git
 from tests.test_git_operations import setup_module as isolate_git
 from tests.test_git_operations import teardown_module as restore_git
@@ -86,7 +92,7 @@ def test_combined_diff_preserves_paths_and_metadata(
     args = (["--cached"] if cached else []) + (["--patch"] if include_patch else [])
     output = _git(repo, "diff", "--raw", "--numstat", "-z", *args)
 
-    actual = git_ops.parse_diff_z(output)
+    actual = parse_diff_z(output)
 
     by_path = {row["new_path"]: row for row in actual}
     assert by_path[names[1]]["status"] == "D"
@@ -133,7 +139,7 @@ def test_combined_diff_renames_and_copies(service, copy: bool, changed: bool) ->
         (repo / old).unlink()
     _git(repo, "add", "-A")
 
-    rows = git_ops.parse_diff_z(
+    rows = parse_diff_z(
         _git(
             repo,
             "diff",
@@ -167,7 +173,7 @@ def test_combined_diff_renames_and_copies(service, copy: bool, changed: bool) ->
 )
 def test_malformed_statistics_do_not_replace_raw_metadata(malformed: str) -> None:
     """Incomplete or invalid statistics never create a file or lose raw status."""
-    rows = git_ops.parse_diff_z(":100644 100644 a b M\x00real.txt\x00" + malformed)
+    rows = parse_diff_z(":100644 100644 a b M\x00real.txt\x00" + malformed)
     assert rows == [
         {
             "old_path": "real.txt",
@@ -190,7 +196,7 @@ def test_malformed_statistics_do_not_replace_raw_metadata(malformed: str) -> Non
 )
 def test_ambiguous_patch_paths_keep_metadata_without_misattribution(patch: str) -> None:
     """Unparseable patches cannot invent paths or hide valid file statistics."""
-    rows = git_ops.parse_diff_z(
+    rows = parse_diff_z(
         ":100644 100644 a b M\x00real.txt\x001\t1\treal.txt\x00\x00" + patch
     )
     assert rows == [
@@ -208,18 +214,18 @@ def test_ambiguous_patch_paths_keep_metadata_without_misattribution(patch: str) 
 def test_combined_diff_preserves_limits(service) -> None:
     """Combining streams retains the per-file byte and per-response patch caps."""
     repo, _, _, _ = service
-    for index in range(git_ops.GIT_MAX_DIFF_FILES_WITH_PATCH + 2):
+    for index in range(GIT_MAX_DIFF_FILES_WITH_PATCH + 2):
         (repo / f"file-{index:03}.txt").write_text("new\n")
-    (repo / "000-large.txt").write_text("large\n" * git_ops.GIT_MAX_DIFF_BYTES)
+    (repo / "000-large.txt").write_text("large\n" * GIT_MAX_DIFF_BYTES)
     _git(repo, "add", ".")
     output = _git(repo, "diff", "--cached", "--raw", "--numstat", "--patch", "-z")
 
-    actual = git_ops.parse_diff_z(output)
+    actual = parse_diff_z(output)
 
     assert actual[0]["patch"].endswith("…[truncated]")
-    assert len(actual[0]["patch"].encode()) < git_ops.GIT_MAX_DIFF_BYTES + 32
+    assert len(actual[0]["patch"].encode()) < GIT_MAX_DIFF_BYTES + 32
     assert (
-        sum("patch" in row for row in actual) == git_ops.GIT_MAX_DIFF_FILES_WITH_PATCH
+        sum("patch" in row for row in actual) == GIT_MAX_DIFF_FILES_WITH_PATCH
     )
     assert "patch" not in actual[-1]
     assert actual[-1]["additions"] == 1
@@ -227,7 +233,7 @@ def test_combined_diff_preserves_limits(service) -> None:
 
 def test_empty_combined_diff() -> None:
     """An unchanged tree has no metadata or patch separator."""
-    assert git_ops.parse_diff_z("") == []
+    assert parse_diff_z("") == []
 
 
 @pytest.mark.parametrize("files", [1, 20, 101])
@@ -251,7 +257,7 @@ async def test_working_diff_guest_exec_budget(service, files: int) -> None:
         assert all(row["additions"] == 1 for row in rows)
         assert all(row["deletions"] == (side == "unstaged") for row in rows)
         assert sum("patch" in row for row in rows) == min(
-            files, git_ops.GIT_MAX_DIFF_FILES_WITH_PATCH
+            files, GIT_MAX_DIFF_FILES_WITH_PATCH
         )
         assert all(f"+{side}" in row["patch"] for row in rows if "patch" in row)
     diffs = [
@@ -345,7 +351,7 @@ async def test_combined_diff_failure_contract(service, monkeypatch) -> None:
 
     async def fail_diff(*args: object, **kwargs: object) -> tuple[int, str]:
         command = kwargs["command"]
-        inner = git_ops.unwrap_git_exec_argv(command) or command
+        inner = unwrap_git_exec_argv(command) or command
         if "--raw" in inner:
             return 128, "failed https://user:secret@example.test/repo"
         return await original_exec(*args, **kwargs)
@@ -378,7 +384,7 @@ async def test_combined_diff_cancellation_releases_repo_lock(
 
     async def hold_diff(*args: object, **kwargs: object) -> tuple[int, str]:
         command = kwargs["command"]
-        inner = git_ops.unwrap_git_exec_argv(command) or command
+        inner = unwrap_git_exec_argv(command) or command
         if inner[:2] == ["git", "diff"]:
             entered.set()
             try:
@@ -411,20 +417,20 @@ def test_inline_patches_share_one_reply_budget(service) -> None:
         (repo / f"big-{index}.txt").write_text(line * 180)  # ~180 KiB each
     _git(repo, "add", ".")
 
-    rows = git_ops.parse_diff_z(
+    rows = parse_diff_z(
         _git(repo, "diff", "--cached", "--raw", "--numstat", "--patch", "-z")
     )
 
     assert [row["new_path"] for row in rows] == [f"big-{i}.txt" for i in range(4)]
     assert all(row["additions"] == 180 for row in rows)
-    budget = git_ops.GIT_MAX_DIFF_TOTAL_BYTES
+    budget = git_patches.GIT_MAX_DIFF_TOTAL_BYTES
     try:
-        git_ops.GIT_MAX_DIFF_TOTAL_BYTES = 400 * 1024
-        limited = git_ops.parse_diff_z(
+        git_patches.GIT_MAX_DIFF_TOTAL_BYTES = 400 * 1024
+        limited = parse_diff_z(
             _git(repo, "diff", "--cached", "--raw", "--numstat", "--patch", "-z")
         )
     finally:
-        git_ops.GIT_MAX_DIFF_TOTAL_BYTES = budget
+        git_patches.GIT_MAX_DIFF_TOTAL_BYTES = budget
     assert ["patch" in row for row in limited] == [True, True, False, False]
     assert sum(len(row.get("patch", "")) for row in limited) <= 400 * 1024
     assert all(row["additions"] == 180 for row in limited)

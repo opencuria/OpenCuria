@@ -156,6 +156,7 @@ async def test_hanging_recipe_fails_cleans_guest_and_releases_build_slot(
 @pytest.mark.parametrize("value", [0, -1])
 def test_build_script_timeout_rejects_nonpositive_values(value):
     from pydantic import ValidationError
+
     from src.config import RunnerSettings
 
     with pytest.raises(ValidationError):

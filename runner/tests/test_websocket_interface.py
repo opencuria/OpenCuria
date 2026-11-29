@@ -11,13 +11,14 @@ from unittest.mock import AsyncMock, Mock
 import aiohttp
 import pytest
 import socketio
+
 from src.config import RunnerSettings
-from tests.command_support import make_interface as WebSocketInterface
-from src.interfaces.websocket import SOCKETIO_MAX_FRAME_BYTES
+from src.interfaces.websocket.connection import SOCKETIO_MAX_FRAME_BYTES
 from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import RuntimeStatus, RuntimeWorkspaceInfo
 from src.service import WorkspaceService
 from src.services.sessions.desktop import DESKTOP_STOP_COMMAND
+from tests.command_support import make_interface as WebSocketInterface
 
 
 class DummyService:
@@ -399,7 +400,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
 
         # Replace only this module's clock reference, not asyncio's clock.
         fresh_host_clock = patch(
-            "src.interfaces.websocket.time", SimpleNamespace(monotonic=lambda: 1.0)
+            "src.interfaces.websocket.interface.time", SimpleNamespace(monotonic=lambda: 1.0)
         )
         fresh_host_clock.start()
         self.addCleanup(fresh_host_clock.stop)

@@ -8,6 +8,7 @@ import re
 import sys
 
 import pytest
+
 from src.chunking import (
     CHUNK_B64_SIZE,
     normalize_base64,

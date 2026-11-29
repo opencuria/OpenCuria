@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
+
 from src.config import RunnerSettings
 from tests.command_support import make_interface as WebSocketInterface
 
@@ -44,7 +45,7 @@ async def test_metrics_loop_preserves_wire_payload_and_cpu_warmup(
     disk = Mock(return_value=SimpleNamespace(used=8192, total=16384))
     monkeypatch.setattr("src.services.system_metrics.psutil.disk_usage", disk)
     sleep = AsyncMock(side_effect=[None, asyncio.CancelledError()])
-    monkeypatch.setattr("src.interfaces.websocket.asyncio.sleep", sleep)
+    monkeypatch.setattr("src.interfaces.websocket.interface.asyncio.sleep", sleep)
     interface._sio.connected = True
     interface._service.registry.get_vm_metrics.return_value = {
         "ws": {
@@ -98,7 +99,7 @@ async def test_metrics_loop_skips_disconnected_samples(
     """An offline connection neither samples VMs nor publishes observations."""
     monkeypatch.setattr("src.services.system_metrics.psutil.cpu_percent", Mock())
     monkeypatch.setattr(
-        "src.interfaces.websocket.asyncio.sleep",
+        "src.interfaces.websocket.interface.asyncio.sleep",
         AsyncMock(side_effect=[None, asyncio.CancelledError()]),
     )
     await interface._metrics_loop()
@@ -121,7 +122,7 @@ async def test_metrics_loop_recovers_after_collection_failure(
         "src.services.system_metrics.psutil.disk_usage", lambda _: memory
     )
     monkeypatch.setattr(
-        "src.interfaces.websocket.asyncio.sleep",
+        "src.interfaces.websocket.interface.asyncio.sleep",
         AsyncMock(side_effect=[None, None, asyncio.CancelledError()]),
     )
     interface._sio.connected = True

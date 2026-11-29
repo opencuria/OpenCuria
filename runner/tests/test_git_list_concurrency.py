@@ -8,11 +8,13 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from src import git as git_ops
+
 from src.models import WorkspaceInfo
 from src.services.capture_fence import CaptureFence
-from src.services.git_service import GitService
-
+from src.services.git import executor as git_executor
+from src.services.git import snapshots as git_snapshots
+from src.services.git.protocol import GitError
+from src.services.git.service import GitService
 from tests.test_git_operations import FakeGitRuntime, _make_repo
 from tests.test_git_operations import setup_module as isolate_git
 from tests.test_git_operations import teardown_module as restore_git
@@ -74,7 +76,7 @@ class ControlledRuntime(FakeGitRuntime):
                 # covered by the existing discovery/sandbox integration tests.
                 if self.phase == "discovery":
                     raise RuntimeError(f"failed {path}")
-                raise git_ops.GitError("git_failed", f"failed {path}")
+                raise GitError("git_failed", f"failed {path}")
             return await super().exec_command_wait(
                 instance_id, command, workdir, env, max_output=max_output
             )
@@ -156,7 +158,8 @@ async def test_terminated_list_releases_children_slots_and_locks(
     """An aborted read leaves no children running and the next list can finish."""
     runtime, service, workspace_id = setup_git
     if termination == "timeout":
-        monkeypatch.setattr(git_ops, "GIT_READ_TIMEOUT_S", 0.5)
+        for module in (git_executor, git_snapshots):
+            monkeypatch.setattr(module, "GIT_READ_TIMEOUT_S", 0.5)
     task = asyncio.create_task(
         service.execute_git_operation(workspace_id, "list_repos")
     )
@@ -233,7 +236,7 @@ async def test_cap_counts_verified_roots_and_skips_unsafe_metadata(
     external = tmp_path.parent / f"outside-{uuid.uuid4().hex}.git"
     metadata.rename(external)
     metadata.symlink_to(external, target_is_directory=True)
-    monkeypatch.setattr(git_ops, "GIT_DISCOVERY_MAX_REPOS", 3)
+    monkeypatch.setattr(git_executor, "GIT_DISCOVERY_MAX_REPOS", 3)
     runtime.release.set()
     try:
         result = await asyncio.wait_for(

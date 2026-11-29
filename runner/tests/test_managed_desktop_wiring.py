@@ -7,9 +7,9 @@ import uuid
 from unittest.mock import AsyncMock
 
 from src.config import RunnerSettings
-from tests.command_support import make_interface as WebSocketInterface
 from src.models import DesktopSession, WorkspaceInfo
 from src.service import WorkspaceService
+from tests.command_support import make_interface as WebSocketInterface
 
 
 class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
