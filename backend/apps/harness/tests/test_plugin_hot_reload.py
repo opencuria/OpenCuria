@@ -12,7 +12,8 @@ from uuid import uuid4
 import anyio
 import pytest
 
-from apps.harness.mcp_client.connection import DiscoveredMcpTool, McpServerConnection
+from apps.harness.mcp_client.connection import McpServerConnection
+from apps.harness.mcp_client.discovery import DiscoveredMcpTool
 from apps.harness.mcp_client.reload import PluginChange, PluginReloader
 from apps.harness.mcp_client.runtime import McpRuntime, RuntimeChange
 from apps.harness.prompts.composer import render_skill_catalog

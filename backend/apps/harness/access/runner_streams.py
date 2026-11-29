@@ -37,8 +37,8 @@ CallFn = Callable[[str, dict[str, Any], float | None], Awaitable[dict[str, Any]]
 STREAM_CALL_TIMEOUT = 15.0
 
 
-def _validate_tcp_host(host: str) -> str:
-    """Validate a workspace-local TCP host (fail-closed, no shell use)."""
+def validate_workspace_host(host: str) -> str:
+    """Validate a workspace-local DNS host, IP literal or localhost (fail-closed)."""
     import ipaddress as _ip
     import re as _re
 
@@ -708,7 +708,7 @@ class RunnerStreamMux:
         timeout: float | None = None,
     ) -> WorkspaceByteStream:
         """Open a workspace-local TCP stream (DNS+connect in workspace)."""
-        clean_host = _validate_tcp_host(host)
+        clean_host = validate_workspace_host(host)
         clean_port = _validate_tcp_port(port)
         connection_id = uuid.uuid4().hex
         return await self._open(

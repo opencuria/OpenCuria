@@ -19,7 +19,8 @@ import pytest
 from apps.harness.agents.definitions import get_agent
 from apps.harness.engines.base import RunOptions
 from apps.harness.harness_service import HarnessService
-from apps.harness.mcp_client.connection import McpTool, normalize_call_result
+from apps.harness.mcp_client.discovery import McpTool
+from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import (
     Delta,

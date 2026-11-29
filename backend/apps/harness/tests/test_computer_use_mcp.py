@@ -7,11 +7,8 @@ import anyio
 import pytest
 from mcp.types import CallToolResult, TextContent
 
-from apps.harness.mcp_client.connection import (
-    DiscoveredMcpTool,
-    McpServerConnection,
-    McpServerHealthError,
-)
+from apps.harness.mcp_client.connection import McpServerConnection
+from apps.harness.mcp_client.discovery import DiscoveredMcpTool, McpServerHealthError
 from apps.harness.tools.base import ToolError
 from apps.plugins.bundled.computer_use import TOOL_POLICY
 

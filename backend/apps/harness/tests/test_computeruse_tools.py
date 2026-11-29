@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from apps.harness.agents.definitions import get_agent, subagent_descriptions
-from apps.harness.mcp_client.connection import McpTool
+from apps.harness.mcp_client.discovery import McpTool
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolError

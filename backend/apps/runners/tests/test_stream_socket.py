@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 import socketio
 
-from apps.harness.access import runner_accessor
+from apps.harness.access import runner_streams
 from apps.runners import sio_server
 from apps.runners.services import RunnerService
 
@@ -27,10 +27,10 @@ async def test_stream_service_validation(runner, workspace, monkeypatch):
 
     routed = []
     monkeypatch.setattr(
-        runner_accessor, "route_stream_output", lambda data: routed.append(data) or True
+        runner_streams, "route_stream_output", lambda data: routed.append(data) or True
     )
     monkeypatch.setattr(
-        runner_accessor, "route_stream_closed", lambda data: routed.append(data) or True
+        runner_streams, "route_stream_closed", lambda data: routed.append(data) or True
     )
     for event in ("workspace:stream_output", "workspace:stream_closed"):
         assert service.stream_transport.handle_stream_reply(

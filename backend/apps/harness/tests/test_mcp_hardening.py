@@ -36,15 +36,16 @@ from mcp.client.session import ClientSession
 from mcp.shared.message import SessionMessage
 
 from apps.harness.mcp_client import connection as conn_module
-from apps.harness.mcp_client.connection import (
-    McpServerConnection,
+from apps.harness.mcp_client.connection import McpServerConnection
+from apps.harness.mcp_client.discovery import (
     McpServerHealthError,
     McpTool,
     build_mcp_tool_title,
-    normalize_call_result,
+    check_input_schema,
     validate_mcp_args,
 )
 from apps.harness.mcp_client.naming import mcp_tool_name
+from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.mcp_client.stdio import (
     MAX_STDIO_LINE_BYTES,
@@ -111,11 +112,11 @@ def _mcp_tool(namespaced: str, original: str = "echo", connection=None) -> McpTo
 def test_invalid_input_schema_raises_health_error():
     bad = {"type": "object", "properties": {"x": {"type": "nope"}}}
     with pytest.raises(McpServerHealthError):
-        conn_module._check_input_schema(bad)
+        check_input_schema(bad)
     with pytest.raises(McpServerHealthError):
-        conn_module._check_input_schema({"type": "array"})
+        check_input_schema({"type": "array"})
     # Valid object schemas pass.
-    conn_module._check_input_schema({"type": "object"})
+    check_input_schema({"type": "object"})
 
 
 def test_validate_mcp_args_sets_tool_name():
@@ -224,7 +225,7 @@ class _FakeConn:
 
 
 def _discovered(name: str, namespaced: str) -> object:
-    from apps.harness.mcp_client.connection import DiscoveredMcpTool
+    from apps.harness.mcp_client.discovery import DiscoveredMcpTool
 
     return DiscoveredMcpTool(
         name=name,

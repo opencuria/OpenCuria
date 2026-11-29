@@ -14,12 +14,9 @@ from contextlib import AsyncExitStack
 import httpx
 import pytest
 
-from apps.harness.mcp_client import connection as conn_module
-from apps.harness.mcp_client import public_http
-from apps.harness.mcp_client.connection import (
-    McpServerConnection,
-    McpServerHealthError,
-)
+from apps.harness.mcp_client import public_http, transports
+from apps.harness.mcp_client.connection import McpServerConnection
+from apps.harness.mcp_client.discovery import McpServerHealthError
 from apps.harness.mcp_client.public_http import (
     PublicOrigin,
     build_public_http_client,
@@ -204,7 +201,7 @@ async def test_servers_without_oauth_still_use_the_workspace(monkeypatch):
         seen.append(url)
         raise RuntimeError("workspace transport selected")
 
-    monkeypatch.setattr(conn_module, "build_workspace_http_client", workspace_client)
+    monkeypatch.setattr(transports, "build_workspace_http_client", workspace_client)
     connection = _oauth_connection("streamable_http", "http://localhost:8123/mcp")
     connection.oauth_credential_id = None
     with pytest.raises(RuntimeError, match="workspace transport selected"):

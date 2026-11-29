@@ -15,7 +15,6 @@ import structlog
 
 from apps.plugins import runtime as plugin_runtime
 from apps.plugins.runtime_snapshot import (
-    McpServerUnavailableError,
     PreparedPluginRuntime,
 )
 
@@ -29,44 +28,20 @@ from ..computer_use.session_host import (
 )
 from ..tools.base import ToolRegistry
 from ..tools.desktop import DesktopTool
-from .connection import (
-    McpServerConnection,
-    McpServerHealthError,
-    McpTool,
-    check_name_collisions,
-)
+from .connection import McpServerConnection
+from .discovery import McpServerHealthError, McpTool, check_name_collisions
 from .scopes import DesktopAgentScopes, DesktopScopeResources, ScopedDesktopTool
+from .server_entries import (
+    ServerEntry,
+    is_computer_use,
+    new_connection,
+    open_server_connection,
+    record_skip,
+    resolve_server_entries,
+)
+from .stdio import accessor_diagnostics
 
 log = structlog.get_logger(__name__)
-
-
-def _record_skip(
-    skipped: list[dict[str, str]], *, plugin: str, server: str, error: Exception
-) -> None:
-    """Record a server skip with a bounded, secret-free error note.
-
-    The note keeps the exception *type* plus a short sanitized hint so
-    operators can tell a runner timeout from a bad binary path without
-    leaking payloads (stdout/stderr may carry secrets). The chained
-    traceback stays attached via ``exc_info`` for debugging.
-    """
-    detail = str(error).strip().splitlines()[0][:200] if str(error).strip() else ""
-    note = f"{type(error).__name__}: skipped" + (f" ({detail})" if detail else "")
-    skipped.append({"plugin": plugin, "server": server, "error": note})
-    log.warning(
-        "mcp_server_skipped",
-        plugin=plugin,
-        server=server,
-        error=note,
-        exc_info=error,
-    )
-
-
-def _is_computer_use(plugin: Any, server: Any) -> bool:
-    """Whether *server* is the Computer Use REPL (managed desktop kind)."""
-    return server.tool_policy.get("desktop_kind") == "computeruse" or (
-        plugin.slug == "computer-use" and server.slug == "cua_repl"
-    )
 
 
 def _discard(callbacks: list[Any], callback: Any) -> None:
@@ -75,17 +50,6 @@ def _discard(callbacks: list[Any], callback: Any) -> None:
         if item is callback:
             del callbacks[index]
             return
-
-
-@dataclass
-class _ServerEntry:
-    """A guest-resolved server with its rendered configuration for one run."""
-
-    plugin: Any
-    server: Any
-    env: dict[str, str] = field(repr=False)
-    headers: dict[str, str] = field(repr=False)
-    oauth_credential_id: Any = field(default=None, repr=False)
 
 
 @dataclass
@@ -181,7 +145,7 @@ class McpRuntime:
             }
         )
         computer_use_declared = any(
-            _is_computer_use(plugin, server)
+            is_computer_use(plugin, server)
             for plugin in snapshot.plugins
             for server in plugin.mcp_servers
             if server.resources.desktop is not None and server.runs_on(guest.name)
@@ -217,14 +181,14 @@ class McpRuntime:
         }
         await self._stack.__aenter__()
         try:
-            entries = self._resolve_servers(prepared, guest.name)
+            entries = resolve_server_entries(prepared, guest.name, self.skipped)
             kept_entry = (
                 next(
                     (
                         entry
                         for entry in entries
                         if entry.server.resources.desktop is not None
-                        and _is_computer_use(entry.plugin, entry.server)
+                        and is_computer_use(entry.plugin, entry.server)
                     ),
                     None,
                 )
@@ -245,7 +209,7 @@ class McpRuntime:
                         run_context=run_context,
                     )
                 except Exception as exc:
-                    _record_skip(
+                    record_skip(
                         self.skipped,
                         plugin=kept_entry.plugin.slug,
                         server=kept_entry.server.slug,
@@ -268,7 +232,7 @@ class McpRuntime:
                     assert attachment is not None
                     connection = attachment.host.connection
                 else:
-                    connection = self._new_connection(
+                    connection = new_connection(
                         entry,
                         workspace_id=snapshot.workspace_id,
                         organization_id=snapshot.organization_id,
@@ -297,28 +261,11 @@ class McpRuntime:
                         connection.desktop_lease = self.desktop.lease
                         connection.desktop_activation = desktop.activation
                     try:
-                        if server.runtime_artifact:
-                            artifact = await accessor.ensure_runtime_artifact(
-                                server.runtime_artifact["id"],
-                                server.runtime_artifact["version"],
-                            )
-                            connection.command = [artifact["path"], *list(server.args)]
-                        await connection.open(accessor)
+                        await open_server_connection(connection, server, accessor)
                     except plugin_runtime.PluginCredentialConfigError:
                         raise
                     except Exception as exc:
                         connection.healthy = False
-                        diagnostics: dict[str, Any] = {}
-                        get_diagnostics = getattr(
-                            accessor, "get_stream_diagnostics", None
-                        )
-                        if callable(get_diagnostics):
-                            try:
-                                result = get_diagnostics()
-                                if isinstance(result, dict):
-                                    diagnostics = result
-                            except Exception:  # pragma: no cover - logs only
-                                diagnostics = {}
                         log.warning(
                             "mcp_server_setup_skipped",
                             plugin=plugin.slug,
@@ -326,9 +273,9 @@ class McpRuntime:
                             transport=(server.transport or "").strip().lower(),
                             error=f"{type(exc).__name__}: "
                             f"{str(exc).strip().splitlines()[0][:200]}".strip(),
-                            diagnostics=diagnostics,
+                            diagnostics=accessor_diagnostics(accessor),
                         )
-                        _record_skip(
+                        record_skip(
                             self.skipped,
                             plugin=plugin.slug,
                             server=server.slug,
@@ -352,7 +299,7 @@ class McpRuntime:
                     # rejects aliases created by name normalization within
                     # one server, without dropping any other connection.
                     # A kept connection stays open for the chat's next run.
-                    _record_skip(
+                    record_skip(
                         self.skipped,
                         plugin=plugin.slug,
                         server=server.slug,
@@ -394,97 +341,9 @@ class McpRuntime:
             self.connections = []
             raise
 
-    def _resolve_servers(
-        self, prepared: PreparedPluginRuntime, guest_name: str
-    ) -> list[_ServerEntry]:
-        """Resolve guest overrides and credentials; record unusable servers."""
-        entries: list[_ServerEntry] = []
-        for plugin in prepared.snapshot.plugins:
-            plaintexts = prepared.plaintexts_for(plugin.id)
-            for configured in plugin.mcp_servers:
-                try:
-                    server = configured.for_guest(guest_name)
-                except McpServerUnavailableError as exc:
-                    _record_skip(
-                        self.skipped,
-                        plugin=plugin.slug,
-                        server=configured.slug,
-                        error=exc,
-                    )
-                    continue
-                try:
-                    rendered_env, rendered_headers = (
-                        plugin_runtime.render_server_config(plugin, server, plaintexts)
-                    )
-                except plugin_runtime.PluginCredentialConfigError:
-                    raise
-                except Exception as exc:
-                    _record_skip(
-                        self.skipped, plugin=plugin.slug, server=server.slug, error=exc
-                    )
-                    continue
-                oauth_credential_id = prepared.oauth_credentials.get(server.id)
-                if server.auth_type == "oauth" and not oauth_credential_id:
-                    _record_skip(
-                        self.skipped,
-                        plugin=plugin.slug,
-                        server=server.slug,
-                        error=McpServerHealthError(
-                            "MCP OAuth credential is disconnected"
-                        ),
-                    )
-                    continue
-                entries.append(
-                    _ServerEntry(
-                        plugin=plugin,
-                        server=server,
-                        env=rendered_env,
-                        headers=rendered_headers,
-                        oauth_credential_id=oauth_credential_id,
-                    )
-                )
-        return entries
-
-    @staticmethod
-    def _new_connection(
-        entry: _ServerEntry,
-        *,
-        workspace_id: Any,
-        organization_id: Any,
-        run_context: dict[str, Any],
-    ) -> McpServerConnection:
-        """Build an unopened connection for *entry*."""
-        plugin, server = entry.plugin, entry.server
-        return McpServerConnection(
-            plugin_id=plugin.id,
-            plugin_slug=plugin.slug,
-            plugin_name=plugin.name,
-            server_id=server.id,
-            server_slug=server.slug,
-            server_name=server.name,
-            transport=server.transport,
-            tool_policy=dict(server.tool_policy),
-            run_context=dict(run_context),
-            command=(
-                [server.command, *list(server.args)]
-                if (server.transport or "").lower() == "stdio"
-                else []
-            ),
-            cwd=server.cwd or "/workspace",
-            env=dict(entry.env),
-            url=server.url or "",
-            headers=dict(entry.headers),
-            oauth_credential_id=entry.oauth_credential_id,
-            oauth_service_id=server.oauth_service_id,
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            startup_timeout_seconds=float(server.startup_timeout_seconds or 30),
-            request_timeout_seconds=float(server.request_timeout_seconds or 60),
-        )
-
     async def _attach_host(
         self,
-        entry: _ServerEntry,
+        entry: ServerEntry,
         *,
         accessor: Any,
         workspace_id: Any,
@@ -496,7 +355,7 @@ class McpRuntime:
     ) -> HostAttachment | None:
         """Borrow the chat's kept Computer Use host, starting one if needed."""
         server = entry.server
-        connection = self._new_connection(
+        connection = new_connection(
             entry,
             workspace_id=workspace_id,
             organization_id=organization_id,
@@ -510,13 +369,7 @@ class McpRuntime:
         )
 
         async def open_connection(kept: McpServerConnection) -> None:
-            if server.runtime_artifact:
-                artifact = await accessor.ensure_runtime_artifact(
-                    server.runtime_artifact["id"],
-                    server.runtime_artifact["version"],
-                )
-                kept.command = [artifact["path"], *list(server.args)]
-            await kept.open(accessor)
+            await open_server_connection(kept, server, accessor)
             # A broken tool contract must not be kept for later runs.
             kept.model_tools()
 
@@ -609,7 +462,7 @@ class McpRuntime:
                     mode=self._mode,
                 )
             except Exception as exc:
-                _record_skip(
+                record_skip(
                     change.failed, plugin=plugin.slug, server=server.slug, error=exc
                 )
                 await child.aclose()

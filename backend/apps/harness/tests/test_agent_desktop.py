@@ -568,7 +568,7 @@ def scoped_desktop_prepared(desktop_workspace):
 async def scoped_desktop_runtime(
     desktop_workspace, scoped_desktop_prepared, monkeypatch
 ):
-    from apps.harness.mcp_client.connection import DiscoveredMcpTool
+    from apps.harness.mcp_client.discovery import DiscoveredMcpTool
     from apps.harness.mcp_client.naming import mcp_tool_name
 
     world = desktop_workspace

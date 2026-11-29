@@ -162,7 +162,7 @@ async def test_managed_spawn_reserved_and_bound(activation, monkeypatch):
         yield None, None
 
     monkeypatch.setattr(
-        "apps.harness.mcp_client.connection.workspace_stdio_client", transport
+        "apps.harness.mcp_client.transports.workspace_stdio_client", transport
     )
     conn._open_session = AsyncMock()
     conn._discover = AsyncMock()

@@ -8,13 +8,12 @@ import json
 import mcp.types as types
 import pytest
 
-from apps.harness.mcp_client.connection import (
+from apps.harness.mcp_client.discovery import (
     MAX_SCHEMA_SERIALIZED_BYTES,
     McpServerHealthError,
     McpTool,
     build_mcp_tool_title,
     check_name_collisions,
-    normalize_call_result,
     validate_mcp_args,
 )
 from apps.harness.mcp_client.naming import (
@@ -22,6 +21,7 @@ from apps.harness.mcp_client.naming import (
     TOOL_NAME_RE,
     mcp_tool_name,
 )
+from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.tools.base import ToolError, ToolRegistry
 
 
@@ -169,7 +169,7 @@ def test_normalize_image_attachment_reaches_model_and_persistence(mime):
 
 @pytest.mark.parametrize("data", [base64.b64encode(b"a" * 16).decode(), "A" * 64])
 def test_normalize_oversize_image_is_descriptor(monkeypatch, data):
-    monkeypatch.setattr("apps.harness.mcp_client.connection.MAX_MCP_IMAGE_BYTES", 8)
+    monkeypatch.setattr("apps.harness.mcp_client.results.MAX_MCP_IMAGE_BYTES", 8)
 
     result = types.CallToolResult(
         content=[
@@ -200,7 +200,7 @@ def test_normalize_mcp_image_rejects_unsupported_and_caps_count(mime):
 
 
 def test_discovery_caps_constants_sane():
-    from apps.harness.mcp_client import connection as conn
+    from apps.harness.mcp_client import discovery as conn
 
     assert conn.MAX_DISCOVERY_PAGES == 1000
     assert conn.MAX_TOOLS_PER_SERVER == 256

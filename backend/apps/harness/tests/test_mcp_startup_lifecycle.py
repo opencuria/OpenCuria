@@ -15,7 +15,8 @@ import anyio
 import pytest
 from mcp.client.session import ClientSession
 
-from apps.harness.mcp_client.connection import McpServerConnection, McpServerHealthError
+from apps.harness.mcp_client.connection import McpServerConnection
+from apps.harness.mcp_client.discovery import McpServerHealthError
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.tools.base import ToolRegistry
 from apps.plugins.runtime_snapshot import (

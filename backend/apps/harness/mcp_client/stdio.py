@@ -49,10 +49,22 @@ MAX_STDIO_LINE_BYTES = 8 * 1024 * 1024
 _STDIO_TRANSPORT_ERROR = "MCP stdio transport error (8MiB limit)"
 
 
-def _accessor_stderr_excerpt(accessor: Any) -> str:
-    """Best-effort sanitized stderr excerpt from the accessor (if any)."""
+def accessor_diagnostics(accessor: Any) -> dict[str, Any]:
+    """Best-effort secret-free stream diagnostics (never raises)."""
+    get_diagnostics = getattr(accessor, "get_stream_diagnostics", None)
+    if not callable(get_diagnostics):
+        return {}
+    try:
+        result = get_diagnostics()
+    except Exception:  # pragma: no cover - logs must never break
+        return {}
+    return dict(result) if isinstance(result, dict) else {}
+
+
+def accessor_stderr_excerpt(accessor: Any) -> str:
+    """Best-effort sanitized stderr excerpt (never raises, never secrets)."""
     get_excerpt = getattr(accessor, "get_stream_stderr_excerpt", None)
-    if not callable(get_excerpt):  # pragma: no cover - accessor w/o stderr sink
+    if not callable(get_excerpt):
         return ""
     try:
         raw = get_excerpt()
@@ -60,7 +72,10 @@ def _accessor_stderr_excerpt(accessor: Any) -> str:
         return ""
     if isinstance(raw, str):
         return raw[: stream_diagnostics.MAX_STDERR_EXCERPT_CHARS]
-    return stream_diagnostics.sanitize_stderr_excerpt(raw)
+    try:
+        return stream_diagnostics.sanitize_stderr_excerpt(raw)
+    except Exception:  # pragma: no cover - defensive
+        return ""
 
 
 async def _fail(
@@ -370,7 +385,7 @@ async def workspace_stdio_client(
             # answers "why did the server die" (e.g. missing binary,
             # bad flag, chrome crash). Secrets never appear verbatim.
             try:
-                excerpt = _accessor_stderr_excerpt(accessor)
+                excerpt = accessor_stderr_excerpt(accessor)
             except Exception:  # pragma: no cover - never break teardown
                 excerpt = ""
             logger.bind(

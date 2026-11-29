@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock
 import pytest
 from mcp.types import CallToolResult, ImageContent, TextContent
 
-from apps.harness.mcp_client.connection import McpTool, normalize_call_result
+from apps.harness.mcp_client.discovery import McpTool
+from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.test_codex_core import extension_registry, fixture_run
 from apps.harness.tools.base import ToolError
