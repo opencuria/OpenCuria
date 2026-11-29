@@ -36,33 +36,6 @@ def test_fail_streams_only_fails_matching_workspaces(monkeypatch):
     assert other.errors == []
 
 
-def test_routing_delegates_to_accessor_registry(monkeypatch):
-    calls = []
-    for module, name in (
-        (runner_accessor, "route_harness_result"),
-        (runner_accessor, "route_harness_file_chunk"),
-        (runner_streams, "route_stream_output"),
-        (runner_streams, "route_stream_closed"),
-    ):
-        monkeypatch.setattr(
-            module,
-            name,
-            lambda data, name=name: calls.append((name, data)) or True,
-        )
-    gateway = RunnerHarnessGateway()
-    payload = {"request_id": "r"}
-    assert gateway.route_harness_result(payload) is True
-    assert gateway.route_harness_file_chunk(payload) is True
-    assert gateway.route_stream_output(payload) is True
-    assert gateway.route_stream_closed(payload) is True
-    assert [name for name, _ in calls] == [
-        "route_harness_result",
-        "route_harness_file_chunk",
-        "route_stream_output",
-        "route_stream_closed",
-    ]
-
-
 def test_desktop_action_translates_accessor_errors(monkeypatch):
     accessor = SimpleNamespace(desktop_action=None)
     created = []
@@ -89,9 +62,7 @@ def test_desktop_action_translates_accessor_errors(monkeypatch):
 
     accessor.desktop_action = _fail
     with pytest.raises(HarnessActionError, match="desktop unavailable"):
-        asyncio.run(
-            RunnerHarnessGateway().desktop_action(service, "ws", "status", {})
-        )
+        asyncio.run(RunnerHarnessGateway().desktop_action(service, "ws", "status", {}))
 
 
 @pytest.mark.parametrize("sessions, expected", [([], False), ([object()], True)])

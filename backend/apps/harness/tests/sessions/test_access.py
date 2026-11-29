@@ -1,0 +1,89 @@
+"""Characterize access rejection before orchestration can mutate a conversation."""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from apps.harness.harness_service import HarnessService
+from apps.harness.sessions.access import SessionAccessService
+from common.exceptions import AuthenticationError
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize(("owner_id", "user_id"), [(1, 2), (None, 1), (1, None)])
+@pytest.mark.parametrize("action", ["start", "edit"])
+async def test_external_session_rejects_nonowner_before_writing(
+    engine: str, owner_id: int | None, user_id: int | None, action: str
+) -> None:
+    """Direct service callers must obey the same rule as REST and MCP callers."""
+    session = SimpleNamespace(
+        id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        parent_id=None,
+        harness_id=engine,
+        created_by_id=owner_id,
+    )
+    sessions = Mock(get_by_id=Mock(return_value=session))
+    messages = Mock()
+    service = HarnessService(
+        sessions=sessions, messages=messages, workspace_admission=Mock()
+    )
+    expected = (
+        "Only the session owner may use its external engine connection"
+        if action == "start"
+        else "Only the session owner may edit an external conversation"
+    )
+
+    with pytest.raises(AuthenticationError) as caught:
+        if action == "start":
+            await service.start_run(session, "hello", user_id=user_id)
+        else:
+            await service.edit_user_message(
+                session.id, message_id=uuid.uuid4(), prompt="edit", user_id=user_id
+            )
+
+    assert caught.value.message == expected
+    assert caught.value.code == "authentication_error"
+    assert messages.mock_calls == []
+    assert not service.run_registry.records
+
+
+@pytest.mark.parametrize("engine", ["native", "claude", "codex", "future-engine"])
+@pytest.mark.parametrize(
+    ("owner_id", "user_id", "matches"),
+    [
+        (1, 1, True),
+        (1, "1", True),
+        (1, 2, False),
+        (None, 1, False),
+        (1, None, False),
+        (None, None, False),
+    ],
+)
+def test_external_engine_requires_a_known_matching_owner(
+    engine: str, owner_id: object | None, user_id: object | None, matches: bool
+) -> None:
+    """Native sessions remain usable without a personal account owner."""
+    if engine == "native" or matches:
+        SessionAccessService.require_external_owner(
+            engine_id=engine, owner_id=owner_id, user_id=user_id
+        )
+    else:
+        with pytest.raises(AuthenticationError) as caught:
+            SessionAccessService.require_external_owner(
+                engine_id=engine, owner_id=owner_id, user_id=user_id
+            )
+        assert caught.value.code == "authentication_error"
+
+
+def test_user_promptability_depends_only_on_parentage() -> None:
+    """Root conversations are user-addressable; subagents are internally driven."""
+    SessionAccessService.require_user_promptable(None)
+    with pytest.raises(
+        ValueError, match="^Cannot send messages to a subagent session$"
+    ):
+        SessionAccessService.require_user_promptable(uuid.uuid4())

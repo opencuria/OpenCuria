@@ -29,7 +29,7 @@ Optional tests against the pinned runtime, from the repository root on Linux:
 
 ```bash
 python3 scripts/fetch-codex-test-runtime.py
-(cd backend && .venv/bin/pytest -q apps/harness/tests/test_codex_core*.py)
+(cd backend && .venv/bin/pytest -q apps/harness/tests/engines/codex/test_core*.py)
 (cd runner && .venv/bin/pytest -q tests/test_codex_artifacts.py)
 ```
 
