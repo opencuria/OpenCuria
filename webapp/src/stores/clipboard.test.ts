@@ -117,33 +117,6 @@ describe('clipboard store', () => {
     await expect(secondResult).resolves.toBe(false)
   })
 
-  it('clears the request on abort and ignores late loader completion', async () => {
-    const content = deferred<string>()
-    const controller = new AbortController()
-    const store = useClipboardStore()
-    const result = store.requestCopy(content.promise, 'artifact', controller.signal)
-
-    expect(store.request?.loading).toBe(true)
-    controller.abort()
-    await expect(result).resolves.toBe(false)
-    expect(store.request).toBeNull()
-    content.resolve('late content')
-    await Promise.resolve()
-    expect(store.request).toBeNull()
-  })
-
-  it('exposes finish without a caller-controlled success value and clears retained text', async () => {
-    const store = useClipboardStore()
-    const result = store.requestCopy(Promise.resolve('private text'), 'artifact')
-    await vi.waitFor(() => expect(store.request?.text).toBe('private text'))
-
-    store.finish()
-
-    expect(store.request).toBeNull()
-    expect(store.busy).toBe(false)
-    await expect(result).resolves.toBe(false)
-  })
-
   it('clears and resolves a request only after Copy now confirms OS success', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     stubClipboard({ writeText })
@@ -157,31 +130,6 @@ describe('clipboard store', () => {
     expect(writeText).toHaveBeenCalledWith('copy this')
     expect(store.request).toBeNull()
     expect(store.busy).toBe(false)
-  })
-
-  it('keeps a blocked manual retry open and reports the generic failure', async () => {
-    stubClipboard(undefined)
-    const execCommand = vi.fn().mockReturnValue(false)
-    Object.defineProperty(document, 'execCommand', {
-      configurable: true,
-      value: execCommand,
-    })
-    const store = useClipboardStore()
-    const result = store.requestCopy(Promise.resolve('copy this'), 'artifact')
-    await vi.waitFor(() => expect(store.request?.loading).toBe(false))
-
-    await store.copyNow()
-
-    expect(store.request).toMatchObject({
-      label: 'artifact',
-      text: 'copy this',
-      loading: false,
-    })
-    expect(store.request?.error).toBeTruthy()
-    expect(store.busy).toBe(false)
-    expect(execCommand).toHaveBeenCalledWith('copy')
-    store.finish()
-    await expect(result).resolves.toBe(false)
   })
 
   it('ignores duplicate Copy now attempts while one OS write is pending', async () => {

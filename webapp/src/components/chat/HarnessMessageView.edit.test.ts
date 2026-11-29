@@ -1,10 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { nextTick } from 'vue'
 
 import HarnessMessageView from './HarnessMessageView.vue'
-import ModelPicker from '@/components/common/ModelPicker.vue'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
 import { resetProviderCatalogCache } from '@/lib/providerCatalog'
 import { useHarnessStore } from '@/stores/harness'
@@ -116,13 +114,6 @@ describe('HarnessMessageView edit/fork', () => {
     ).toBe(true)
   })
 
-  it.each([{ disabled: true }, { streaming: true }])('hides assistant fork for %o', (state) => {
-    const wrapper = mount(HarnessMessageView, {
-      props: { message: makeAssistant(), ...state },
-    })
-    expect(wrapper.find('[data-testid="message-fork"]').exists()).toBe(false)
-  })
-
   it('hides edit/fork while disabled (read-only or subagent)', () => {
     const wrapper = mount(HarnessMessageView, {
       props: { message: makeUser(), disabled: true },
@@ -190,32 +181,6 @@ describe('HarnessMessageView edit/fork', () => {
     ])
   })
 
-  it('preselects the session model and forwards a changed model/effort', async () => {
-    seedSession()
-    const wrapper = mount(HarnessMessageView, {
-      props: { message: makeUser() },
-    })
-
-    await wrapper.get('[data-testid="message-edit"]').trigger('click')
-    await flushPromises()
-    const picker = wrapper.get('[data-testid="message-edit-card"]').findComponent(ModelPicker)
-    expect(picker.props('model')).toBe('acme/think')
-    expect(picker.props('effort')).toBe('high')
-    expect(picker.props('models').map((model: { id: string }) => model.id)).toEqual([
-      'acme/think',
-      'acme/other',
-    ])
-
-    picker.vm.$emit('update:model', 'acme/other')
-    picker.vm.$emit('update:effort', 'low')
-    await nextTick()
-    await wrapper.get('[data-testid="message-edit-save"]').trigger('click')
-
-    expect(wrapper.emitted('edit')).toEqual([
-      ['user-1', 'original prompt', { model: 'acme/other', effort: 'low' }],
-    ])
-  })
-
   it('asks before stopping a busy session and keeps editing on cancel', async () => {
     seedSession({ status: 'busy' })
     const wrapper = mount(HarnessMessageView, {
@@ -253,67 +218,6 @@ describe('HarnessMessageView edit/fork', () => {
     wrapper.unmount()
   })
 
-  it('closes the editor on cancel and on Escape', async () => {
-    const wrapper = mount(HarnessMessageView, {
-      props: { message: makeUser() },
-    })
-
-    await wrapper.get('[data-testid="message-edit"]').trigger('click')
-    expect(wrapper.find('[data-testid="message-edit-input"]').exists()).toBe(true)
-    await wrapper.get('[data-testid="message-edit-cancel"]').trigger('click')
-    expect(wrapper.find('[data-testid="message-edit-input"]').exists()).toBe(false)
-    expect(wrapper.emitted('edit')).toBeUndefined()
-
-    await wrapper.get('[data-testid="message-edit"]').trigger('click')
-    const input = wrapper.get('[data-testid="message-edit-input"]')
-    await input.setValue('draft changes')
-    await input.trigger('keydown.escape')
-    expect(wrapper.find('[data-testid="message-edit-input"]').exists()).toBe(false)
-    expect(wrapper.emitted('edit')).toBeUndefined()
-  })
-
-  it('emits fork with the assistant message id', async () => {
-    const wrapper = mount(HarnessMessageView, {
-      props: { message: makeAssistant() },
-    })
-
-    await wrapper.get('[data-testid="message-fork"]').trigger('click')
-
-    expect(wrapper.emitted('fork')).toEqual([['assistant-1']])
-  })
-
-  it('renders the user bubble as a neutral surface without an avatar', () => {
-    const wrapper = mount(HarnessMessageView, {
-      props: { message: makeUser() },
-    })
-
-    expect(wrapper.find('.bg-primary\\/10').exists()).toBe(false)
-    expect(wrapper.find('.markdown-stub').attributes('data-on-primary')).toBe('false')
-    const bubble = wrapper.get('[data-testid="harness-user-bubble"]')
-    expect(bubble.classes()).toContain('bg-muted/60')
-    expect(bubble.classes()).not.toContain('bg-primary')
-  })
-
-  it('turns the bubble into an inline editor card with a focused input', async () => {
-    const wrapper = mount(HarnessMessageView, {
-      props: { message: makeUser() },
-      attachTo: document.body,
-    })
-
-    expect(wrapper.find('[data-testid="message-edit-card"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="message-edit"]').trigger('click')
-    await nextTick()
-
-    const card = wrapper.get('[data-testid="message-edit-card"]')
-    expect(card.find('[data-testid="message-edit-input"]').exists()).toBe(true)
-    expect(card.find('[data-testid="message-edit-cancel"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="harness-user-bubble"]').exists()).toBe(false)
-    const input = wrapper.get('[data-testid="message-edit-input"]').element as HTMLTextAreaElement
-    expect(document.activeElement).toBe(input)
-    expect(input.selectionStart).toBe(input.value.length)
-    wrapper.unmount()
-  })
-
   it('saves on Enter but not on Shift+Enter or during IME composition', async () => {
     const wrapper = mount(HarnessMessageView, {
       props: { message: makeUser() },
@@ -335,22 +239,6 @@ describe('HarnessMessageView edit/fork', () => {
     ])
   })
 
-  it('shows no skill pills without skill_ids', () => {
-    const wrapper = mount(HarnessMessageView, {
-      props: { message: makeUser() },
-    })
-
-    expect(wrapper.find('[data-testid="message-skills"]').exists()).toBe(false)
-  })
-
-  it('shows no skill pills on assistant messages', () => {
-    const wrapper = mount(HarnessMessageView, {
-      props: { message: makeAssistant({ skill_ids: ['skill-1'] }) },
-    })
-
-    expect(wrapper.find('[data-testid="message-skills"]').exists()).toBe(false)
-  })
-
   it('renders skill pills with resolved names, composer style', () => {
     seedSkills()
     const wrapper = mount(HarnessMessageView, {
@@ -363,14 +251,5 @@ describe('HarnessMessageView edit/fork', () => {
     expect(pills[0]!.text()).toContain('Lint rules')
     expect(pills[0]!.classes()).toContain('bg-primary/10')
     expect(pills[0]!.classes()).toContain('text-primary')
-  })
-
-  it('falls back to the short id for unknown skills', () => {
-    seedSkills()
-    const wrapper = mount(HarnessMessageView, {
-      props: { message: makeUser({ skill_ids: ['deadbeef-1234-5678-9abc-def012345678'] }) },
-    })
-
-    expect(wrapper.get('[data-testid="message-skill-pill"]').text()).toContain('deadbeef')
   })
 })

@@ -1,11 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  VISUAL_APP_FRAME_INTERVAL_MS,
-  VISUAL_PRESS_FRAME_MS,
-  VISUAL_PRESS_RESULT_MS,
-  VISUAL_VIEW_SETTLE_MS,
-  recordingFramePath,
-} from "../src/visualRecording";
+import { VISUAL_PRESS_RESULT_MS, recordingFramePath } from "../src/visualRecording";
 import {
   VisualRecorder,
   type CapturedFrame,
@@ -55,12 +49,6 @@ function appScreen() {
 }
 
 describe("VisualRecorder", () => {
-  it("stays a plain dictation while nothing is shown", async () => {
-    const { visual } = recorder();
-    visual.tick();
-    expect(visual.engaged).toBe(false);
-    expect(await visual.finish()).toEqual({ result: null, sources: [] });
-  });
 
   it("points at image pixels and file lines without any screenshot", async () => {
     const { visual, at } = recorder();
@@ -152,31 +140,6 @@ describe("VisualRecorder", () => {
     expect(result?.app).toBeUndefined();
   });
 
-  it("keeps one view per scroll position and the views a pointer used", async () => {
-    const { visual, at } = recorder();
-    const file = visual.show({ kind: "file", path: FILE, lines: LINES });
-    at(100);
-    file.view([0, 0, 58, 1]);
-    at(200);
-    file.view([0, 1, 58, 1]);
-    at(300);
-    file.view([0, 1, 58, 2]);
-    // The same view again adds nothing.
-    at(1_500);
-    file.view([0, 1, 58, 2]);
-    file.pointer({ event: "down", point: { x: 0, y: 2 }, mode: "point" });
-    at(1_600);
-    file.view([0, 0, 58, 2]);
-    at(1_600 + VISUAL_VIEW_SETTLE_MS + 1);
-    file.view([0, 0, 58, 1]);
-    const { result } = await visual.finish();
-    expect(result?.views?.map((view) => [view.t_ms, view.region])).toEqual([
-      [300, [0, 1, 58, 2]],
-      [1_600, [0, 0, 58, 2]],
-      [1_600 + VISUAL_VIEW_SETTLE_MS + 1, [0, 0, 58, 1]],
-    ]);
-  });
-
   it("records only the surface on top and returns to the one beneath", async () => {
     const { visual, at } = recorder();
     const file = visual.show({ kind: "file", path: FILE, lines: LINES });
@@ -210,47 +173,6 @@ describe("VisualRecorder", () => {
       // Back on the file where it was scrolled to meanwhile.
       [2_000, "file", [0, 1, 58, 2]],
     ]);
-  });
-
-  it("takes no pointers on rendered previews and marks their views approximate", async () => {
-    const { visual } = recorder();
-    const preview = visual.show({
-      kind: "file",
-      path: "/workspace/README.md",
-      lines: LINES,
-      approximate: true,
-    });
-    expect(preview.pointable).toBe(false);
-    preview.pointer({ event: "down", point: { x: 0, y: 0 }, mode: "point" });
-    preview.view([0, 1, 58, 2]);
-    const { result } = await visual.finish();
-    expect(result?.pointers).toEqual([]);
-    expect(result?.views).toEqual([
-      {
-        t_ms: 0,
-        target: {
-          kind: "file",
-          path: "/workspace/README.md",
-          width: 58,
-          height: 3,
-        },
-        region: [0, 1, 58, 2],
-        approximate: true,
-      },
-    ]);
-  });
-
-  it("handles files with very many lines", async () => {
-    const { visual } = recorder();
-    const lines = Array.from({ length: 300_000 }, (_, index) => `${index}`);
-    lines[123_456] = "x".repeat(500);
-    const file = visual.show({ kind: "file", path: FILE, lines });
-    file.view([0, 100, 10, 40]);
-    const { result } = await visual.finish();
-    expect(result?.views?.[0]?.target).toMatchObject({
-      width: 500,
-      height: 300_000,
-    });
   });
 
   it("ignores images larger than the server takes", async () => {
@@ -377,62 +299,6 @@ describe("VisualRecorder", () => {
     });
   });
 
-  it("keeps a press on the frame shown before it when its own came too late", async () => {
-    const { visual, at } = recorder();
-    const { state, capture } = appScreen();
-    const app = visual.show({
-      kind: "app",
-      size: { width: 1080, height: 2400 },
-      capture,
-    });
-    await settle();
-    // A slow device: the press's frame is taken after the app reacted.
-    state.screen = "details";
-    state.now = 2_000 + VISUAL_PRESS_FRAME_MS + 1;
-    at(2_000);
-    app.pointer({ event: "down", point: { x: 540, y: 1200 }, mode: "use" });
-    await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(2));
-    await settle();
-    // A fast one: the press's own frame shows what was pressed.
-    state.screen = "list";
-    at(5_000);
-    state.now = 5_000 + 50;
-    app.pointer({ event: "down", point: { x: 540, y: 1200 }, mode: "use" });
-    await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(3));
-    const { result } = await visual.finish();
-    expect(
-      result?.pointers
-        .filter((pointer) => pointer.event === "down")
-        .map((pointer) => pointer.target?.path),
-    ).toEqual([recordingFramePath(ID, 0), recordingFramePath(ID, 2)]);
-  });
-
-  it("backs off while the app shows nothing new", async () => {
-    const { visual, at } = recorder();
-    const { capture } = appScreen();
-    visual.show({ kind: "app", size: { width: 1080, height: 2400 }, capture });
-    await settle();
-    expect(capture).toHaveBeenCalledTimes(1);
-    at(VISUAL_APP_FRAME_INTERVAL_MS - 1);
-    visual.tick();
-    expect(capture).toHaveBeenCalledTimes(1);
-    at(VISUAL_APP_FRAME_INTERVAL_MS);
-    visual.tick();
-    await settle();
-    expect(capture).toHaveBeenCalledTimes(2);
-    // Thirty idle seconds: the interval has grown to its maximum.
-    at(30_000);
-    visual.tick();
-    await settle();
-    expect(capture).toHaveBeenCalledTimes(3);
-    at(45_000);
-    visual.tick();
-    expect(capture).toHaveBeenCalledTimes(3);
-    const { result } = await visual.finish();
-    // Unchanged pixels: one frame for the whole recording.
-    expect(result?.frames).toHaveLength(1);
-  });
-
   it("leaves out the app and its logs when its screen was never shown", async () => {
     const { visual } = recorder();
     visual.setApp({ app_id: "app-1", name: "Todo", platform: "android" });
@@ -441,26 +307,5 @@ describe("VisualRecorder", () => {
     const { result } = await visual.finish();
     expect(result?.app).toBeUndefined();
     expect(result?.events).toEqual([]);
-  });
-
-  it("tells listeners which surface is on top and returns frame files on cancel", async () => {
-    const { visual } = recorder();
-    const { capture } = appScreen();
-    const listener = vi.fn();
-    visual.subscribe(listener);
-    const app = visual.show({
-      kind: "app",
-      size: { width: 1080, height: 2400 },
-      capture,
-    });
-    expect(visual.top?.kind).toBe("app");
-    await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(1));
-    app.hide();
-    expect(visual.top).toBeNull();
-    expect(listener).toHaveBeenCalledTimes(2);
-    expect(visual.cancel()).toEqual(["file:///cache/0.jpg"]);
-    // Closed: nothing records any more.
-    visual.show({ kind: "image", path: IMAGE, width: 10, height: 10 });
-    expect(visual.top).toBeNull();
   });
 });

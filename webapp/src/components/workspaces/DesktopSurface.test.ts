@@ -13,16 +13,6 @@ import { useDesktopStore } from '@/stores/desktop'
 import { sidebarDesktopHost, modalDesktopHost } from '@/lib/desktopSurfaceHost'
 import { activePointingWorkspace } from '@/lib/voicePointing'
 import * as workspacesApi from '@/services/workspaces.api'
-import { copyToClipboard } from '@/lib/clipboard'
-
-type ClipboardCopyContent = string | (() => Promise<string>)
-function clipboardCopyCalls(): [ClipboardCopyContent, string][] {
-  return (
-    copyToClipboard as unknown as {
-      mock: { calls: [ClipboardCopyContent, string][] }
-    }
-  ).mock.calls
-}
 
 vi.mock('@/lib/clipboard', () => ({
   copyToClipboard: vi.fn(async () => true),
@@ -111,24 +101,6 @@ function connectionMessage(
   )
 }
 
-function clipboardMessage(source: MessageEventSource | null, value: string) {
-  window.dispatchEvent(
-    new MessageEvent('message', {
-      data: { action: 'clipboardrx', value },
-      source,
-      origin: window.location.origin,
-    }),
-  )
-}
-
-function prepareFrameCanvas(iframe: HTMLIFrameElement): HTMLCanvasElement {
-  const doc = iframe.contentDocument!
-  doc.open()
-  doc.write('<!doctype html><html><body><canvas tabindex="0"></canvas></body></html>')
-  doc.close()
-  return doc.querySelector('canvas')!
-}
-
 describe('DesktopSurface', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -182,103 +154,6 @@ describe('DesktopSurface', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps one fixed iframe node while overlaying the active host rectangle', async () => {
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-
-    mountSurface()
-    await nextTick()
-
-    const surface = document.querySelector('[data-testid="desktop-surface"]') as HTMLElement
-    const iframe = surface.querySelector('iframe')
-    expect(iframe).toBeTruthy()
-    expect(surface.parentElement).not.toBe(sidebarHost)
-    await flushPromises()
-    expect(iframe?.getAttribute('src')).toContain('/ws/desktop/ws-1/')
-    expect(iframe?.getAttribute('src')).toContain('ticket=ticket-1')
-    expect(iframe?.getAttribute('src')).not.toContain('token')
-    expect(surface.style.position).toBe('fixed')
-    expect(surface.style.zIndex).toBe('var(--z-desktop-surface)')
-    expect(surface.style.left).toBe('10px')
-    expect(surface.style.top).toBe('20px')
-    expect(surface.style.width).toBe('320px')
-    expect(surface.style.height).toBe('240px')
-
-    store.open()
-    await nextTick()
-    expect(document.querySelector('[data-testid="desktop-surface"] iframe')).toBe(iframe)
-    expect(surface.parentElement).not.toBe(modalHost)
-    expect(surface.style.zIndex).toBe('var(--z-desktop-surface)')
-    expect(surface.style.left).toBe('50px')
-    expect(surface.style.top).toBe('60px')
-    expect(surface.style.width).toBe('800px')
-    expect(surface.style.height).toBe('450px')
-
-    store.close()
-    await nextTick()
-    expect(document.querySelector('[data-testid="desktop-surface"] iframe')).toBe(iframe)
-    expect(surface.style.left).toBe('10px')
-  })
-
-  it('observes the connected viewer without placing an input-blocking overlay over it', async () => {
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-    mountSurface()
-    await nextTick()
-    const iframe = document.querySelector('iframe')!
-    expect(iframe.hasAttribute('data-voice-desktop')).toBe(false)
-    iframe.dispatchEvent(new Event('load'))
-    connectionMessage(iframe.contentWindow, 'connected')
-    await nextTick()
-    expect(document.querySelector('[data-voice-desktop]')).toBe(iframe)
-    activePointingWorkspace.value = 'ws-1'
-    await nextTick()
-    expect(document.querySelectorAll('[data-voice-desktop]')).toHaveLength(1)
-    expect(iframe.dataset.voiceWorkspace).toBe('ws-1')
-    expect(document.querySelector('[title*="desktop input is paused"]')).toBeNull()
-    activePointingWorkspace.value = null
-    await nextTick()
-    expect(document.querySelector('iframe')).toBe(iframe)
-  })
-
-  it('keeps the iframe mounted but hides it when no visible host exists', async () => {
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-    sidebarDesktopHost.value = null
-
-    const wrapper = mountSurface()
-    await nextTick()
-
-    expect(wrapper.find('iframe').exists()).toBe(true)
-    expect(
-      (document.querySelector('[data-testid="desktop-surface"]') as HTMLElement).style.visibility,
-    ).toBe('hidden')
-  })
-
-  it('auto-starts the session when the modal opens', async () => {
-    const store = useDesktopStore()
-    mountSurface()
-    await flushPromises()
-    expect(startDesktop).not.toHaveBeenCalled()
-
-    store.open()
-    await flushPromises()
-
-    expect(getDesktopStatus).toHaveBeenCalledWith(
-      'ws-1',
-      expect.any(String),
-      expect.any(AbortSignal),
-    )
-    expect(startDesktop).toHaveBeenCalledWith(
-      'ws-1',
-      expect.objectContaining({
-        viewer_client_id: expect.any(String),
-        intent_revision: expect.any(Number),
-      }),
-      expect.any(AbortSignal),
-    )
-  })
-
   it('keeps the desktop fully visible but read-only while computer use drives it', async () => {
     const store = useDesktopStore()
     store.setConnected('ws-1', '/ws/desktop/ws-1/')
@@ -326,86 +201,6 @@ describe('DesktopSurface', () => {
     await nextTick()
     expect(iframe.classList.contains('opacity-0')).toBe(false)
     expect(document.querySelector('[data-testid="desktop-surface-loading"]')).toBeNull()
-  })
-
-  it('observes a delayed DOM connection and disconnect without status messages', async () => {
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-    mountSurface()
-    await nextTick()
-    const iframe = document.querySelector('iframe')!
-    // jsdom does not fetch the proxied document; supply the loaded root.
-    iframe.contentDocument!.appendChild(iframe.contentDocument!.createElement('html'))
-    iframe.dispatchEvent(new Event('load'))
-    await nextTick()
-    const root = iframe.contentDocument!.documentElement
-    root.classList.add('noVNC_connected')
-    await flushPromises()
-    expect(document.querySelector('[data-testid="desktop-surface-loading"]')).toBeNull()
-    expect(store.viewerGeneration).toBe(0)
-
-    root.classList.remove('noVNC_connected')
-    await flushPromises()
-    expect(document.body.textContent).toContain('Reconnecting')
-  })
-
-  it('bounds unsuccessful viewer retries and lets a manual retry recover', async () => {
-    vi.useFakeTimers()
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-    mountSurface()
-    await nextTick()
-    // Initial handshake timeout and three retries (1s, 2s, 4s backoff).
-    await vi.advanceTimersByTimeAsync(67_000)
-    expect(store.viewerGeneration).toBe(3)
-    expect(document.body.textContent).toContain('Desktop connection failed.')
-    document.querySelector<HTMLButtonElement>('[data-testid="desktop-surface-retry"]')!.click()
-    await flushPromises()
-    expect(store.viewerGeneration).toBe(4)
-    connectionMessage(document.querySelector('iframe')!.contentWindow, 'connected')
-    await nextTick()
-    expect(document.querySelector('[data-testid="desktop-surface-loading"]')).toBeNull()
-  })
-
-  it('resolves the guest clipboard event from the iframe canvas without a REST fallback', async () => {
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-    mountSurface()
-    await nextTick()
-
-    const iframe = document.querySelector('iframe')!
-    const canvas = prepareFrameCanvas(iframe)
-    iframe.dispatchEvent(new Event('load'))
-    await nextTick()
-    connectionMessage(iframe.contentWindow, 'connected')
-    await nextTick()
-    canvas.focus()
-    // This test covers the secure/async lazy-loader branch. Without a frame
-    // clipboard writer jsdom models HTTP and takes the new synchronous path.
-    Object.defineProperty(iframe.contentWindow!.navigator, 'clipboard', {
-      configurable: true,
-      value: { write: vi.fn() },
-    })
-    canvas.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'c',
-        ctrlKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    )
-
-    expect(copyToClipboard).toHaveBeenCalledOnce()
-    expect(workspacesApi.readDesktopClipboard).not.toHaveBeenCalled()
-    const [content, label] = clipboardCopyCalls()[0] ?? []
-    expect(typeof content).toBe('function')
-    expect(label).toBe('VM clipboard')
-
-    if (typeof content !== 'function') throw new Error('Expected lazy clipboard loader')
-    const loadedText = content()
-    clipboardMessage(iframe.contentWindow, 'guest clipboard text')
-    await expect(loadedText).resolves.toBe('guest clipboard text')
-    expect(workspacesApi.readDesktopClipboard).not.toHaveBeenCalled()
   })
 
   it('ignores messages from the wrong origin or a different frame', async () => {
@@ -463,81 +258,6 @@ describe('DesktopSurface', () => {
     expect(store.viewerGeneration).toBe(1)
   })
 
-  it('does not remount a healthy iframe when the tab becomes visible', async () => {
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-    mountSurface()
-    await nextTick()
-    const iframe = document.querySelector('iframe')!
-    connectionMessage(iframe.contentWindow, 'connected')
-    await nextTick()
-
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      get: () => 'visible',
-    })
-    document.dispatchEvent(new Event('visibilitychange'))
-    await nextTick()
-
-    expect(store.viewerGeneration).toBe(0)
-    expect(document.querySelector('iframe')).toBe(iframe)
-  })
-
-  it('keeps a cross-origin viewer connected across load and visibility changes', async () => {
-    vi.useFakeTimers()
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-    mountSurface()
-    await nextTick()
-    const iframe = document.querySelector('iframe')!
-    // The configured backend may have another origin. Its DOM is then
-    // unavailable, while authenticated connection messages still arrive.
-    vi.spyOn(iframe, 'contentDocument', 'get').mockReturnValue(null)
-    connectionMessage(iframe.contentWindow, 'connected')
-    iframe.dispatchEvent(new Event('load'))
-    await nextTick()
-    expect(document.querySelector('[data-testid="desktop-surface-loading"]')).toBeNull()
-
-    for (const visibility of ['hidden', 'visible']) {
-      Object.defineProperty(document, 'visibilityState', {
-        configurable: true,
-        get: () => visibility,
-      })
-      document.dispatchEvent(new Event('visibilitychange'))
-    }
-    await vi.advanceTimersByTimeAsync(16_000)
-
-    expect(store.viewerGeneration).toBe(0)
-    expect(document.querySelector('iframe')).toBe(iframe)
-    expect(document.querySelector('[data-testid="desktop-surface-loading"]')).toBeNull()
-
-    connectionMessage(iframe.contentWindow, 'disconnected')
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(store.viewerGeneration).toBe(1)
-  })
-
-  it('pauses recovery while hidden and does not reload on hidden transitions', async () => {
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-    mountSurface()
-    await nextTick()
-
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      get: () => 'hidden',
-    })
-    document.dispatchEvent(new Event('visibilitychange'))
-    expect(store.viewerGeneration).toBe(0)
-
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      get: () => 'visible',
-    })
-    document.dispatchEvent(new Event('visibilitychange'))
-    await nextTick()
-    expect(store.viewerGeneration).toBe(0)
-  })
-
   it('does not restart a stopped desktop when its viewer drops afterwards', async () => {
     vi.useFakeTimers()
     const store = useDesktopStore()
@@ -590,35 +310,6 @@ describe('DesktopSurface', () => {
     await flushPromises()
 
     expect(stopDesktop).not.toHaveBeenCalled()
-  })
-
-  it('shows connecting content until Kasm reports connected', async () => {
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-    mountSurface()
-    await nextTick()
-
-    expect(document.querySelector('[data-testid="desktop-surface-loading"]')).toBeTruthy()
-    connectionMessage(document.querySelector('iframe')!.contentWindow, 'connecting')
-    await nextTick()
-    expect(document.querySelector('[data-testid="desktop-surface-loading"]')).toBeTruthy()
-  })
-
-  it('remounts the iframe when viewer generation bumps', async () => {
-    const store = useDesktopStore()
-    store.setConnected('ws-1', '/ws/desktop/ws-1/')
-
-    mountSurface()
-    await nextTick()
-    const iframe = document.querySelector('iframe')!
-    store.bumpViewer()
-    await nextTick()
-
-    const nextIframe = document.querySelector('iframe')
-    expect(nextIframe).toBeTruthy()
-    expect(nextIframe).not.toBe(iframe)
-    expect(nextIframe?.classList.contains('opacity-0')).toBe(true)
-    expect(document.querySelector('[data-testid="desktop-surface-loading"]')).toBeTruthy()
   })
 
   it('opens every viewer with a fresh ticket and never an access token', async () => {

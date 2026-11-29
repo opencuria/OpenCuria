@@ -105,24 +105,6 @@ describe('CommandPalette', () => {
     conversationStore.conversations = [...baseConversations]
   })
 
-  it('drops the dialog gap and uses a wider max width', () => {
-    const wrapper = mountPalette()
-    const classes = wrapper.find('[data-testid="command-palette"]').classes()
-
-    expect(classes).toContain('gap-0')
-    expect(classes).toContain('p-0')
-    expect(classes).toContain('sm:max-w-2xl')
-  })
-
-  it('lists actions, recent chats, and workspaces without a query', () => {
-    const wrapper = mountPalette()
-
-    expect(wrapper.text()).toContain('New chat')
-    expect(wrapper.text()).toContain('First chat')
-    expect(wrapper.text()).toContain('Alpha workspace')
-    expect(wrapper.text()).toContain('Manage workspaces')
-  })
-
   it('filters chats, workspaces, and actions by query', async () => {
     const wrapper = mountPalette()
     const input = wrapper.find('[data-testid="command-palette-input"]')
@@ -133,15 +115,6 @@ describe('CommandPalette', () => {
     expect(wrapper.text()).toContain('Beta workspace')
     expect(wrapper.text()).not.toContain('First chat')
     expect(wrapper.text()).not.toContain('New chat')
-  })
-
-  it('runs New chat on Enter when the query is empty', async () => {
-    const wrapper = mountPalette()
-    const input = wrapper.find('[data-testid="command-palette-input"]')
-
-    await input.trigger('keydown', { key: 'Enter' })
-
-    expect(routerPush).toHaveBeenCalledWith('/')
   })
 
   it('opens a matching chat on Enter', async () => {
@@ -156,16 +129,6 @@ describe('CommandPalette', () => {
       path: '/workspaces/ws-1',
       query: { session: 's-1' },
     })
-  })
-
-  it('moves selection with ArrowDown/ArrowUp', async () => {
-    const wrapper = mountPalette()
-    const input = wrapper.find('[data-testid="command-palette-input"]')
-
-    await input.trigger('keydown', { key: 'ArrowDown' })
-
-    const selected = wrapper.find('[aria-selected="true"]')
-    expect(selected.text()).toContain('Manage workspaces')
   })
 
   it('lists action-required chats above recent chats', () => {

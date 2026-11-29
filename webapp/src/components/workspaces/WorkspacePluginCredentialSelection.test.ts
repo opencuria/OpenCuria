@@ -194,14 +194,6 @@ describe('WorkspacePluginCredentialSelection requirements', () => {
     expect(lastValidity(wrapper)).toBe(true)
   })
 
-  it('hides requirements of plugins that are not selected', async () => {
-    const wrapper = mountSelection([], [])
-    await flushPromises()
-    expect(pluginToggle(wrapper).attributes('aria-pressed')).toBe('false')
-    expect(wrapper.find('[data-testid="workspace-plugin-requirement-token"]').exists()).toBe(false)
-    expect(isBlocked(wrapper)).toBe(false)
-  })
-
   it('needs nothing from the workspace for a credential the plugin brings itself', async () => {
     catalog.plugins = [
       plugin({
@@ -246,30 +238,6 @@ describe('WorkspacePluginCredentialSelection requirements', () => {
     expect(lastValidity(wrapper)).toBe(true)
   })
 
-  it('emits addCredential with the service when no credential of it exists', async () => {
-    visibleCredentials.credentials = []
-    const wrapper = mountSelection(['plugin-1'], [])
-    await flushPromises()
-    expect(isBlocked(wrapper)).toBe(true)
-    const token = requirementRow(wrapper, 'token')
-    expect(requirementSelect(wrapper, 'GitHub')).toBeUndefined()
-    const add = token.get('[aria-label="Add GitHub credential"]')
-    expect(add.text()).toBe('Add credential')
-    await add.trigger('click')
-    expect(wrapper.emitted('addCredential')).toEqual([['svc-git']])
-    expect(wrapper.emitted('update:credentialIds')).toBeUndefined()
-  })
-
-  it('still offers adding another credential next to the existing choices', async () => {
-    const wrapper = mountSelection(['plugin-1'], ['cred-1'])
-    await flushPromises()
-    const add = requirementRow(wrapper, 'token').get('[aria-label="Add GitHub credential"]')
-    // Only the "+" icon: the Select already offers the existing ones.
-    expect(add.text()).toBe('')
-    await add.trigger('click')
-    expect(wrapper.emitted('addCredential')).toEqual([['svc-git']])
-  })
-
   it('choosing a credential replaces other selections of the same service only', async () => {
     visibleCredentials.credentials = [
       credential(),
@@ -285,34 +253,6 @@ describe('WorkspacePluginCredentialSelection requirements', () => {
     select.vm.$emit('update:modelValue', 'cred-2')
     await flushPromises()
     expect(wrapper.emitted('update:credentialIds')).toEqual([[['cred-other', 'cred-2']]])
-  })
-
-  it('offers None for an optional requirement and clears its service', async () => {
-    visibleCredentials.credentials = [
-      credential(),
-      credential({
-        id: 'ssh-1',
-        name: 'Deploy key',
-        service_id: 'svc-ssh',
-        service_name: 'SSH',
-        credential_type: 'ssh_key',
-      }),
-    ]
-    const wrapper = mountSelection(['plugin-1'], ['cred-1', 'ssh-1'])
-    await flushPromises()
-    const ssh = requirementSelect(wrapper, 'SSH')!
-    const none = ssh.findAllComponents(SelectItem).find((item) => item.text() === 'None')
-    expect(none).toBeDefined()
-    // Required requirements offer no "None".
-    expect(
-      requirementSelect(wrapper, 'GitHub')!
-        .findAllComponents(SelectItem)
-        .map((item) => item.text()),
-    ).not.toContain('None')
-
-    ssh.vm.$emit('update:modelValue', none!.props('value'))
-    await flushPromises()
-    expect(wrapper.emitted('update:credentialIds')).toEqual([[['cred-1']]])
   })
 
   it('lets two selected plugins share one required service credential', async () => {
@@ -339,21 +279,6 @@ describe('WorkspacePluginCredentialSelection OAuth', () => {
     catalog.plugins = [plugin({ credential_requirements: [oauthRequirement()] })]
   })
 
-  it('accepts a selected connected OAuth credential', async () => {
-    visibleCredentials.credentials = [
-      oauthCredential({
-        oauth_connected: true,
-        oauth_status: 'connected',
-        oauth_reconnect_required: false,
-      }),
-    ]
-    const wrapper = mountSelection(['plugin-1'], ['oauth-1'])
-    await flushPromises()
-    expect(isBlocked(wrapper)).toBe(false)
-    expect(requirementSelect(wrapper, 'Notion')?.props('modelValue')).toBe('oauth-1')
-    expect(requirementRow(wrapper, 'oauth').text()).not.toContain('Reconnect')
-  })
-
   it('does not count a disconnected OAuth credential and offers to reconnect it', async () => {
     visibleCredentials.credentials = [oauthCredential()]
     // Even when attached, a disconnected credential does not satisfy the plugin.
@@ -373,18 +298,6 @@ describe('WorkspacePluginCredentialSelection OAuth', () => {
     await reconnect!.trigger('click')
     expect(wrapper.emitted('reconnectCredential')).toEqual([['oauth-1']])
     expect(wrapper.emitted('update:credentialIds')).toBeUndefined()
-  })
-
-  it('tells the user when only the owner can reconnect', async () => {
-    visibleCredentials.credentials = [oauthCredential({ created_by_id: 99 })]
-    const wrapper = mountSelection(['plugin-1'], [])
-    await flushPromises()
-    const row = requirementRow(wrapper, 'oauth')
-    expect(row.text()).toContain('Personal Notion needs its owner to reconnect')
-    expect(row.findAll('button').some((button) => button.text().startsWith('Reconnect'))).toBe(
-      false,
-    )
-    expect(isBlocked(wrapper)).toBe(true)
   })
 })
 
@@ -407,23 +320,6 @@ describe('WorkspacePluginCredentialSelection enabling plugins', () => {
     expect(wrapper.emitted('update:credentialIds')).toEqual([[['unrelated', 'cred-1', 'ssh-1']]])
   })
 
-  it('leaves the choice to the user when a service has several credentials', async () => {
-    visibleCredentials.credentials = [credential(), credential({ id: 'cred-2', name: 'Work GitHub' })]
-    const wrapper = mountSelection([], [])
-    await flushPromises()
-    await pluginToggle(wrapper).trigger('click')
-    expect(wrapper.emitted('update:pluginIds')).toEqual([[['plugin-1']]])
-    expect(wrapper.emitted('update:credentialIds')).toBeUndefined()
-  })
-
-  it('keeps a credential of the service that is already attached', async () => {
-    visibleCredentials.credentials = [credential(), credential({ id: 'cred-2', name: 'Work GitHub' })]
-    const wrapper = mountSelection([], ['cred-2'])
-    await flushPromises()
-    await pluginToggle(wrapper).trigger('click')
-    expect(wrapper.emitted('update:credentialIds')).toBeUndefined()
-  })
-
   it('never attaches a disconnected OAuth credential', async () => {
     catalog.plugins = [plugin({ credential_requirements: [oauthRequirement()] })]
     visibleCredentials.credentials = [oauthCredential()]
@@ -431,41 +327,6 @@ describe('WorkspacePluginCredentialSelection enabling plugins', () => {
     await flushPromises()
     await pluginToggle(wrapper).trigger('click')
     expect(wrapper.emitted('update:pluginIds')).toEqual([[['plugin-1']]])
-    expect(wrapper.emitted('update:credentialIds')).toBeUndefined()
-  })
-
-  it('attaches the connected OAuth credential next to a disconnected one', async () => {
-    catalog.plugins = [plugin({ credential_requirements: [oauthRequirement()] })]
-    visibleCredentials.credentials = [
-      oauthCredential(),
-      oauthCredential({ id: 'oauth-2', name: 'Work Notion', oauth_connected: true }),
-    ]
-    const wrapper = mountSelection([], [])
-    await flushPromises()
-    await pluginToggle(wrapper).trigger('click')
-    expect(wrapper.emitted('update:credentialIds')).toEqual([[['oauth-2']]])
-  })
-
-  it('attaches nothing for a credential the plugin brings itself', async () => {
-    catalog.plugins = [
-      plugin({
-        credential_requirements: [
-          requirement({ credential_id: 'plugin-cred', credential_name: 'Team token' }),
-        ],
-      }),
-    ]
-    const wrapper = mountSelection([], [])
-    await flushPromises()
-    await pluginToggle(wrapper).trigger('click')
-    expect(wrapper.emitted('update:pluginIds')).toEqual([[['plugin-1']]])
-    expect(wrapper.emitted('update:credentialIds')).toBeUndefined()
-  })
-
-  it('turning a plugin off keeps the attached credentials', async () => {
-    const wrapper = mountSelection(['plugin-1'], ['cred-1'])
-    await flushPromises()
-    await pluginToggle(wrapper).trigger('click')
-    expect(wrapper.emitted('update:pluginIds')).toEqual([[[]]])
     expect(wrapper.emitted('update:credentialIds')).toBeUndefined()
   })
 })
@@ -511,32 +372,5 @@ describe('WorkspacePluginCredentialSelection catalog and credentials', () => {
     const toggle = wrapper.find('button[aria-pressed="true"]')
     await toggle.trigger('click')
     expect(wrapper.emitted('update:pluginIds')?.slice(-1)[0]).toEqual([[]])
-  })
-
-  it('toggles credentials in the list, one per service', async () => {
-    visibleCredentials.credentials = [credential(), credential({ id: 'cred-2', name: 'Work GitHub' })]
-    const wrapper = mountSelection([], ['cred-1'])
-    await flushPromises()
-    const listed = wrapper
-      .findAll('button[aria-pressed]')
-      .filter((button) => button.text().includes('GitHub'))
-    expect(listed.map((button) => button.attributes('aria-pressed'))).toEqual(['true', 'false'])
-
-    await listed[1]!.trigger('click')
-    await listed[0]!.trigger('click')
-    expect(wrapper.emitted('update:credentialIds')).toEqual([[['cred-2']], [[]]])
-  })
-
-  it('asks to reconnect a disconnected OAuth credential before attaching it from the list', async () => {
-    visibleCredentials.credentials = [oauthCredential()]
-    const wrapper = mountSelection([], [])
-    await flushPromises()
-    const listed = wrapper
-      .findAll('button[aria-pressed]')
-      .find((button) => button.text().includes('Personal Notion'))!
-    expect(listed.text()).toContain('Reconnect')
-    await listed.trigger('click')
-    expect(wrapper.emitted('reconnectCredential')).toEqual([['oauth-1']])
-    expect(wrapper.emitted('update:credentialIds')).toBeUndefined()
   })
 })

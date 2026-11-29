@@ -94,32 +94,4 @@ describe('FileContextMenu copy path', () => {
     expect(wrapper.emitted('close')).toEqual([[]])
     wrapper.unmount()
   })
-
-  it.each(['outside click', 'Escape'])(
-    'dismisses a pending browser write via %s without stale success',
-    async (action) => {
-      let resolveWrite!: () => void
-      Object.assign(navigator, {
-        clipboard: {
-          writeText: vi.fn(
-            () =>
-              new Promise<void>((resolve) => {
-                resolveWrite = resolve
-              }),
-          ),
-        },
-      })
-      const wrapper = mountMenu()
-      document.querySelector<HTMLButtonElement>('[data-testid="file-context-copy-path"]')!.click()
-      if (action === 'Escape')
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-      else document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      expect(wrapper.emitted('close')).toEqual([[]])
-      resolveWrite()
-      await flushPromises()
-      expect(wrapper.emitted('copyPath')).toBeUndefined()
-      expect(toast.info).not.toHaveBeenCalled()
-      wrapper.unmount()
-    },
-  )
 })

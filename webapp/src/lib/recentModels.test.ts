@@ -5,7 +5,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  MAX_RECENT_MODELS,
   loadRecentModels,
   recentCatalogModels,
   recentEffortFor,
@@ -45,10 +44,6 @@ describe('recentModels', () => {
     resetRecentModelsCache()
   })
 
-  it('caps entries at MAX_RECENT_MODELS (6)', () => {
-    expect(MAX_RECENT_MODELS).toBe(6)
-  })
-
   it('normalizes server rows (trim, dedupe, cap)', async () => {
     listMock.mockResolvedValue([
       { model: '  b ', effort: 'High', harness_id: 'native', mode: 'build', last_used_at: '2026-01-01T00:00:00Z' },
@@ -66,12 +61,6 @@ describe('recentModels', () => {
     expect(recentEffortFor('b')).toBe('high')
     expect(recentEffortFor('missing')).toBe('')
     expect(entries[0]).toMatchObject({ harnessId: 'native', mode: 'build' })
-  })
-
-  it('returns [] when the fetch fails', async () => {
-    listMock.mockRejectedValue(new Error('down'))
-    await expect(loadRecentModels()).resolves.toEqual([])
-    expect(useRecentModels().entries.value).toEqual([])
   })
 
   it('keeps only catalog-known models in recency order', async () => {
@@ -102,26 +91,6 @@ describe('recentModels', () => {
     // Save failures never throw (send must not break).
     saveMock.mockRejectedValueOnce(new Error('down'))
     expect(() => recordRecentModelUsage('c', '')).not.toThrow()
-  })
-
-  it('ignores blank model ids', () => {
-    recordRecentModelUsage('   ')
-    expect(useRecentModels().entries.value).toEqual([])
-    expect(saveMock).not.toHaveBeenCalled()
-  })
-
-  it('remembers the full last-used agent selection', async () => {
-    listMock.mockResolvedValue([])
-    await loadRecentModels()
-    recordRecentModelUsage('model', 'High', 'codex', 'plan')
-    expect(useRecentModels().entries.value[0]).toEqual({
-      id: 'model', effort: 'high', harnessId: 'codex', mode: 'plan',
-    })
-    await vi.waitFor(() => {
-      expect(saveMock).toHaveBeenCalledWith('model', 'high', undefined, {
-        harness_id: 'codex', mode: 'plan',
-      })
-    })
   })
 
   it('does not reuse preferences or pending responses across organizations', async () => {

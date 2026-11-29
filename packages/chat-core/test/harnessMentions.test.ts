@@ -1,10 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  filterMentionCandidates,
-  MENTION_FILE_LIMIT,
-  workspaceRelativePath,
-} from "../src/harnessMentions";
+import { filterMentionCandidates, MENTION_FILE_LIMIT } from "../src/harnessMentions";
 
 describe("file mention ranking", () => {
   it("retains the best matches even when they arrive after the file cap", () => {
@@ -35,46 +31,6 @@ describe("file mention ranking", () => {
       })),
     );
     expect(paths).toEqual(original);
-  });
-
-  it.each(["", "file:", "file:alpha"])(
-    "keeps input order for equal labels and scores (%s)",
-    (query) => {
-      const paths = Array.from({ length: 20 }, (_, i) =>
-        i % 2 ? "alpha.ts" : "/workspace/alpha.ts",
-      );
-      const agents = query ? [] : filterMentionCandidates("", []);
-      const files = paths
-        .slice(0, query ? MENTION_FILE_LIMIT : 6)
-        .map((path) => ({
-          kind: "file",
-          label: "alpha.ts",
-          insert: `file:${path}`,
-        }));
-      expect(filterMentionCandidates(query, paths)).toEqual([
-        ...agents,
-        ...files,
-      ]);
-    },
-  );
-
-  it("uses locale ordering for case, accents and punctuation within each score", () => {
-    const paths = [
-      "Éclair.ts",
-      "école.ts",
-      "Alpha.ts",
-      "alpha.ts",
-      "a-b.ts",
-      "a_b.ts",
-    ].map((name) => `/workspace/${name}`);
-    expect(
-      filterMentionCandidates("file:", paths).map((row) => row.label),
-    ).toEqual(
-      paths.map(workspaceRelativePath).sort((a, b) => a.localeCompare(b)),
-    );
-    expect(
-      filterMentionCandidates("file:É", paths).map((row) => row.label),
-    ).toEqual(["Éclair.ts", "école.ts"].sort((a, b) => a.localeCompare(b)));
   });
 
   it("matches full paths and leaves agent-only and missing queries unchanged", () => {

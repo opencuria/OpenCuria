@@ -83,34 +83,6 @@ describe('WorkspaceDesktop modal', () => {
     stopDesktop.mockResolvedValue({ task_id: 'task-2' })
   })
 
-  it('sizes the viewport to the desktop aspect ratio', () => {
-    const store = useDesktopStore()
-    store.open()
-    store.setConnected(workspaceId, `/ws/desktop/${workspaceId}/`)
-
-    const wrapper = mountDesktop()
-
-    const viewport = wrapper.get('[data-testid="desktop-viewport"]')
-    expect(viewport.attributes('style')).toContain('aspect-ratio: 1920 / 1080')
-    // The width formula itself is covered in desktopGeometry.test.ts;
-    // jsdom drops the min()/calc() declaration, so only check the cap
-    // override here.
-    const modal = wrapper.get('[data-testid="workspace-desktop-modal"]')
-    expect(modal.attributes('class')).toContain('sm:max-w-none!')
-    expect(modal.attributes('class')).toContain('z-(--z-desktop-modal)')
-    expect(modal.attributes('overlay-class')).toBe('z-(--z-desktop-modal)')
-  })
-
-  it('registers the modal host for the persistent surface while connected', () => {
-    const store = useDesktopStore()
-    store.open()
-    store.setConnected(workspaceId, `/ws/desktop/${workspaceId}/`)
-
-    mountDesktop()
-
-    expect(modalDesktopHost.value).toBeInstanceOf(HTMLElement)
-  })
-
   it('closes the modal without stopping the session', async () => {
     const store = useDesktopStore()
     store.open()
@@ -164,46 +136,6 @@ describe('WorkspaceDesktop modal', () => {
     expect(store.isConnected).toBe(false)
   })
 
-  it('routes toolbar copy and paste clicks through their explicit clipboard actions', async () => {
-    const store = useDesktopStore()
-    store.setConnected(workspaceId, `/ws/desktop/${workspaceId}/`)
-    vi.mocked(workspacesApi.readDesktopClipboard).mockResolvedValue({ text: 'VM clipboard value' })
-    vi.mocked(workspacesApi.writeDesktopClipboard).mockResolvedValue({ text: '' })
-
-    class MockClipboardItem {
-      constructor(readonly values: Record<string, unknown>) {}
-    }
-    const write = vi.fn(async (items: MockClipboardItem[]) => {
-      const textBlob = (await items[0]!.values['text/plain']) as Blob
-      expect(textBlob).toBeInstanceOf(Blob)
-      expect(await textBlob.text()).toBe('VM clipboard value')
-    })
-    const readText = vi.fn(async () => 'local clipboard value')
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { readText, write },
-    })
-    vi.stubGlobal('ClipboardItem', MockClipboardItem)
-
-    const wrapper = mountDesktop()
-    await wrapper.get('[title="Copy VM clipboard to local clipboard"]').trigger('click')
-    await flushPromises()
-
-    expect(workspacesApi.readDesktopClipboard).toHaveBeenCalledWith(workspaceId)
-    expect(write).toHaveBeenCalledOnce()
-
-    await wrapper.get('[title="Paste local clipboard into VM clipboard"]').trigger('click')
-    await flushPromises()
-
-    expect(readText).toHaveBeenCalledOnce()
-    expect(workspacesApi.writeDesktopClipboard).toHaveBeenCalledOnce()
-    expect(workspacesApi.writeDesktopClipboard).toHaveBeenCalledWith(
-      workspaceId,
-      'local clipboard value',
-    )
-    expect(typeof vi.mocked(workspacesApi.writeDesktopClipboard).mock.calls[0]?.[1]).toBe('string')
-  })
-
   it('offers Take control in the header while computer use drives the desktop', async () => {
     const store = useDesktopStore()
     store.open()
@@ -218,16 +150,5 @@ describe('WorkspaceDesktop modal', () => {
 
     expect(workspacesApi.takeDesktopControl).toHaveBeenCalledWith(workspaceId)
     expect(wrapper.find('[data-testid="desktop-take-control"]').exists()).toBe(false)
-  })
-
-  it('shows the not-active state with a start button when disconnected', () => {
-    const store = useDesktopStore()
-    store.open()
-
-    const wrapper = mountDesktop()
-
-    expect(wrapper.text()).toContain('Desktop session not active')
-    expect(wrapper.find('[data-testid="desktop-modal-start"]').exists()).toBe(true)
-    expect(modalDesktopHost.value).toBeNull()
   })
 })

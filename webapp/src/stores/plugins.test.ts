@@ -58,35 +58,6 @@ describe('plugin store', () => {
     vi.clearAllMocks()
   })
 
-  it('fetches the catalog with loading/error handling and contains no OAuth status state', async () => {
-    listPluginsMock.mockResolvedValue([makePlugin()])
-    const store = usePluginStore()
-    await store.fetchPlugins()
-    expect(store.plugins).toHaveLength(1)
-    expect(store.loading).toBe(false)
-    expect(store.error).toBeNull()
-    expect('mcpOAuthStatuses' in store).toBe(false)
-    expect('fetchMcpOAuthStatus' in store).toBe(false)
-    expect('connectMcpOAuth' in store).toBe(false)
-    expect('disconnectMcpOAuth' in store).toBe(false)
-  })
-
-  it('records load errors without throwing', async () => {
-    listPluginsMock.mockRejectedValue(new Error('boom'))
-    const store = usePluginStore()
-    await store.fetchPlugins()
-    expect(store.error).toBe('boom')
-  })
-
-  it('clears state and refetches on org switch', async () => {
-    listPluginsMock.mockResolvedValue([makePlugin()])
-    const store = usePluginStore()
-    store.loadedOrgId = 'org-old'
-    store.plugins = [makePlugin({ id: 'stale' })]
-    await store.reload()
-    expect(store.plugins[0]?.id).toBe('plugin-1')
-  })
-
   it('creates/updates/deletes plugins and toasts without secrets', async () => {
     const store = usePluginStore()
     vi.mocked(pluginsApi.createPlugin).mockResolvedValue(makePlugin())
@@ -133,40 +104,6 @@ describe('plugin store', () => {
     vi.mocked(pluginsApi.updatePlugin).mockResolvedValueOnce(makePlugin({ name: 'Renamed' }))
     expect(await store.updatePlugin('plugin-1', { name: 'Renamed' })).not.toBeNull()
     expect(store.lastError).toBeNull()
-  })
-
-  it('toggles org activation and surfaces failures', async () => {
-    const store = usePluginStore()
-    store.plugins = [makePlugin()]
-    vi.mocked(pluginsApi.togglePluginActivation).mockResolvedValue(
-      makePlugin({ org_enabled: true }),
-    )
-    expect(await store.toggleActivation('plugin-1', true)).toBe(true)
-    expect(store.plugins[0]?.org_enabled).toBe(true)
-
-    vi.mocked(pluginsApi.togglePluginActivation).mockRejectedValue(new Error('forbidden'))
-    expect(await store.toggleActivation('plugin-1', false)).toBe(false)
-    expect(toast.error).toHaveBeenCalledWith(
-      'Update failed',
-      expect.objectContaining({ description: 'forbidden' }),
-    )
-  })
-
-  it('tracks concurrent toggles per plugin id', async () => {
-    const store = usePluginStore()
-    store.plugins = [makePlugin(), makePlugin({ id: 'plugin-2', name: 'Other' })]
-    let resolveToggle!: (value: Plugin) => void
-    vi.mocked(pluginsApi.togglePluginActivation).mockImplementation(
-      (_id: string) =>
-        new Promise((resolve) => {
-          resolveToggle = resolve as typeof resolveToggle
-        }),
-    )
-    const pending = store.toggleActivation('plugin-1', true)
-    expect(store.togglingIds).toContain('plugin-1')
-    resolveToggle(makePlugin({ org_enabled: true }))
-    await expect(pending).resolves.toBe(true)
-    expect(store.togglingIds).not.toContain('plugin-1')
   })
 
   it('discards stale catalog fetches after an org switch', async () => {

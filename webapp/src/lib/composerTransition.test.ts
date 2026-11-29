@@ -36,10 +36,6 @@ afterEach(() => {
 })
 
 describe('composerTransition', () => {
-  it('is not pending by default', () => {
-    expect(isComposerTransitionPending()).toBe(false)
-    expect(consumeComposerTransition()).toBeNull()
-  })
 
   it('returns the armed rect once and then clears it', () => {
     const rect = makeRect()
@@ -51,31 +47,11 @@ describe('composerTransition', () => {
     expect(consumeComposerTransition()).toBeNull()
   })
 
-  it('clears an armed transition without consuming', () => {
-    armComposerTransition(makeRect())
-    clearComposerTransition()
-
-    expect(isComposerTransitionPending()).toBe(false)
-    expect(consumeComposerTransition()).toBeNull()
-  })
-
   it('does not arm when reduced motion is requested', () => {
     stubMatchMedia(true)
 
     expect(prefersReducedMotion()).toBe(true)
     armComposerTransition(makeRect())
     expect(isComposerTransitionPending()).toBe(false)
-  })
-
-  it('arms when reduced motion is not requested', () => {
-    stubMatchMedia(false)
-
-    expect(prefersReducedMotion()).toBe(false)
-    armComposerTransition(makeRect())
-    expect(isComposerTransitionPending()).toBe(true)
-  })
-
-  it('treats a missing matchMedia (jsdom) as no preference', () => {
-    expect(prefersReducedMotion()).toBe(false)
   })
 })

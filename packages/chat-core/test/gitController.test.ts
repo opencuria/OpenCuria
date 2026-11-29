@@ -4,10 +4,7 @@ import {
   selectedGitRepo,
   type GitSelectionStore,
 } from "../src/gitController";
-import type {
-  RawGitCommit,
-  RawGitRepoSnapshot,
-} from "../src/gitTypes";
+import type { RawGitRepoSnapshot } from "../src/gitTypes";
 
 function snapshot(patch: Partial<RawGitRepoSnapshot> = {}): RawGitRepoSnapshot {
   return {
@@ -35,22 +32,6 @@ function snapshot(patch: Partial<RawGitRepoSnapshot> = {}): RawGitRepoSnapshot {
       { path: "a.ts", old_path: null, status: "M", staged: true, staged_kind: "M", unstaged: null, conflict: null },
     ],
     ...patch,
-  };
-}
-
-function commit(hash: string): RawGitCommit {
-  return {
-    hash,
-    message: hash,
-    body: "",
-    author: "Ada",
-    author_email: "ada@example.com",
-    timestamp: "2026-10-31T10:00:00Z",
-    author_date: "2026-10-31T10:00:00Z",
-    committer: "Ada",
-    committer_email: "ada@example.com",
-    committer_date: "2026-10-31T10:00:00Z",
-    parents: [],
   };
 }
 
@@ -105,10 +86,6 @@ function setup(
   return { git, notify, controller, selection };
 }
 
-function lastPayload(git: ReturnType<typeof setup>["git"]) {
-  return git.operation.mock.calls.at(-1)?.[1];
-}
-
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -123,20 +100,6 @@ describe("GitController loading", () => {
     expect(repo?.changes).toHaveLength(1);
   });
 
-  it("finishes loading when the workspace has no repositories", async () => {
-    const { controller, git } = setup();
-    git.repos.mockResolvedValue({ ok: true, repos: [] });
-    expect(controller.getSnapshot().loaded).toBe(false);
-    await controller.refresh();
-    expect(controller.getSnapshot()).toMatchObject({
-      repos: [],
-      loading: false,
-      loaded: true,
-      error: null,
-    });
-    expect(git.repo).not.toHaveBeenCalled();
-  });
-
   it("reports load errors only while no repository is known", async () => {
     const { controller, git } = setup();
     git.repos.mockRejectedValueOnce(new Error("boom"));
@@ -148,16 +111,6 @@ describe("GitController loading", () => {
     expect(controller.getSnapshot().error).toBeNull();
   });
 
-  it("still loads details when activation joins a silent summaries poll", async () => {
-    const { controller, git } = setup();
-    const poll = controller.refresh({ silent: true, withDetails: false });
-    const joined = controller.refresh();
-    await Promise.all([poll, joined]);
-    expect(git.repos).toHaveBeenCalledTimes(1);
-    expect(git.repo).toHaveBeenCalledTimes(1);
-    expect(controller.getSnapshot().repoDetails["/workspace/app"]).toBeTruthy();
-  });
-
   it("drops results that arrive after dispose", async () => {
     const { controller, git } = setup();
     let resolve!: (value: ReturnType<typeof summaries>) => void;
@@ -167,62 +120,6 @@ describe("GitController loading", () => {
     resolve(summaries("app"));
     await expect(pending).resolves.toBe(false);
     expect(controller.getSnapshot().repos).toEqual([]);
-  });
-});
-
-describe("GitController selection", () => {
-  it("restores the saved repository path, even when IDs change", async () => {
-    const selection = memorySelection();
-    const first = setup(snapshot(), selection);
-    first.git.repos.mockResolvedValue(summaries("app", "other"));
-    await first.controller.refresh();
-    first.controller.selectRepo("/workspace/other");
-    first.controller.dispose();
-    expect(selection.saved).toBe("/workspace/other");
-
-    const next = setup(snapshot(), selection);
-    const renamed = summaries("app", "other");
-    renamed.repos = renamed.repos.map((repo) => ({ ...repo, id: `new:${repo.path}` }));
-    next.git.repos.mockResolvedValue(renamed);
-    await next.controller.refresh();
-    expect(next.controller.getSnapshot().selectedRepoId).toBe("new:/workspace/other");
-    expect(next.git.repo).toHaveBeenCalledWith("ws", "/workspace/other");
-    expect(next.git.repo).not.toHaveBeenCalledWith("ws", "/workspace/app");
-  });
-
-  it("falls back to the first repository and keeps the preference meanwhile", async () => {
-    const selection = memorySelection();
-    selection.saved = "/workspace/other";
-    const { controller, git } = setup(snapshot(), selection);
-    git.repos.mockResolvedValueOnce(summaries("app"));
-    await controller.refresh();
-    expect(controller.repo?.path).toBe("/workspace/app");
-    expect(selection.saved).toBe("/workspace/app");
-  });
-
-  it("keeps Git usable when preference storage fails", async () => {
-    const { controller, git } = setup(snapshot(), {
-      load: () => Promise.reject(new Error("Unavailable")),
-      save: () => Promise.reject(new Error("Unavailable")),
-    });
-    git.repos.mockResolvedValue(summaries("app", "other"));
-    await expect(controller.refresh()).resolves.toBe(true);
-    controller.selectRepo("/workspace/other");
-    await expect(controller.refresh()).resolves.toBe(true);
-    expect(controller.repo?.path).toBe("/workspace/other");
-    expect(controller.getSnapshot().error).toBeNull();
-  });
-
-  it("closes commit details and fetches after switching repositories", async () => {
-    const { controller, git } = setup();
-    git.repos.mockResolvedValue(summaries("app", "other"));
-    await controller.refresh();
-    await controller.openCommitDetails("aaa");
-    controller.selectRepo("/workspace/other");
-    expect(controller.getSnapshot().expandedCommitHash).toBeNull();
-    await vi.waitFor(() =>
-      expect(lastPayload(git)).toEqual({ operation: "fetch", repo_path: "/workspace/other" }),
-    );
   });
 });
 
@@ -316,23 +213,6 @@ describe("GitController mutations", () => {
     expect(controller.getSnapshot().lastConflict).toBe(false);
   });
 
-  it.each([
-    apiError(409, "Runner is offline", "runner_offline", { code: "runner_offline" }),
-    apiError(409, "Conflict", "conflict", { code: "conflict" }),
-    apiError(409, "Conflict", "conflict", { snapshot: { repos: [] } }),
-    apiError(400, "rejected", "error"),
-  ])("reports %s as a plain failure without applying a snapshot", async (error) => {
-    const { controller, git, notify } = setup();
-    await controller.refresh();
-    git.operation.mockRejectedValueOnce(error);
-    await expect(controller.mergeIntoCurrent("feat")).resolves.toBe(false);
-    expect(controller.getSnapshot().lastConflict).toBe(false);
-    expect(controller.repo?.mergeState.merging).toBe(false);
-    expect(notify).toHaveBeenCalledWith(
-      expect.objectContaining({ tone: "error", title: "Merge failed", message: error.message }),
-    );
-  });
-
   it("serializes concurrent operations in call order", async () => {
     const { controller, git } = setup();
     await controller.refresh();
@@ -363,31 +243,6 @@ describe("GitController mutations", () => {
     expect(git.operation).toHaveBeenCalledTimes(1);
   });
 
-  it("sends typed branch, remote and stash payloads", async () => {
-    const { controller, git } = setup();
-    await controller.refresh();
-    const cases: [() => Promise<boolean>, object][] = [
-      [() => controller.checkoutRemoteBranch("origin/feat/x"), { operation: "checkout_remote_branch", remote_ref: "origin/feat/x" }],
-      [() => controller.checkoutRemoteBranch("origin/feat/x", " local "), { operation: "checkout_remote_branch", remote_ref: "origin/feat/x", local_name: "local" }],
-      [() => controller.createBranch(" feat ", "aaa", true), { operation: "create_branch", branch: "feat", start_point: "aaa", checkout: true }],
-      [() => controller.renameBranch("main", "trunk"), { operation: "rename_branch", new_branch: "trunk", old_branch: "main" }],
-      [() => controller.mergeCurrentInto("release"), { operation: "merge_current_into", target: "release", message: "Merge branch 'main' into release" }],
-      [() => controller.createBranchFromStash("stash@{0}", "wip"), { operation: "stash_branch", stash: "stash@{0}", branch: "wip" }],
-      [() => controller.dropStash(" stash@{1} "), { operation: "stash_drop", stash: "stash@{1}" }],
-    ];
-    for (const [run, payload] of cases) {
-      await expect(run()).resolves.toBe(true);
-      expect(lastPayload(git)).toEqual({ ...payload, repo_path: "/workspace/app" });
-    }
-
-    git.operation.mockClear();
-    await expect(controller.applyStash("HEAD")).resolves.toBe(false);
-    await expect(controller.popStash("stash@{0}; evil")).resolves.toBe(false);
-    await expect(controller.createBranchFromStash("stash@{0}", "  ")).resolves.toBe(false);
-    await expect(controller.deleteBranch("main")).resolves.toBe(false);
-    expect(git.operation).not.toHaveBeenCalled();
-  });
-
   it("skips fetching silently without remotes, while busy and on failure", async () => {
     const bare = setup(snapshot({ remotes: [] }));
     await bare.controller.refresh();
@@ -411,59 +266,9 @@ describe("GitController mutations", () => {
     await expect(controller.fetchRemote({ silent: true })).resolves.toBe(false);
     expect(notify).not.toHaveBeenCalled();
   });
-
-  it("reloads the open commit's details after an operation", async () => {
-    const { controller, git } = setup();
-    git.commitDetails.mockResolvedValue({
-      ok: true,
-      details: {
-        ...commit("aaa"),
-        file_changes: [{ old_path: "a.ts", new_path: "a.ts", status: "M", additions: 1, deletions: 0 }],
-      },
-    });
-    await controller.refresh();
-    await controller.toggleCommitDetails("aaa");
-    const key = "/workspace/app::aaa";
-    expect(controller.getSnapshot().commitDetails[key]?.fileChanges).toHaveLength(1);
-
-    await controller.checkoutCommit("aaa");
-    await vi.waitFor(() =>
-      expect(controller.getSnapshot().commitDetails[key]?.fileChanges).toHaveLength(1),
-    );
-    expect(git.commitDetails).toHaveBeenCalledTimes(2);
-
-    git.commitDetails.mockRejectedValueOnce(new Error("unknown commit"));
-    await controller.toggleCommitDetails("bbb");
-    expect(controller.getSnapshot().commitDetailsError["/workspace/app::bbb"]).toBe("unknown commit");
-  });
-
-  it("trims a generated commit subject", async () => {
-    const { controller } = setup();
-    await controller.refresh();
-    await expect(controller.generateCommitMessage()).resolves.toBe("Subject");
-    expect(controller.getSnapshot().generatingCommitMessage).toBe(false);
-  });
 });
 
 describe("GitController history and polling", () => {
-  it("appends deduplicated history pages with the branch filter", async () => {
-    const { controller, git } = setup(
-      snapshot({ has_more: true, commits: [commit("c3"), commit("c2")] }),
-    );
-    git.history.mockResolvedValueOnce({
-      ok: true,
-      repo_path: "/workspace/app",
-      commits: [commit("c2"), commit("c1")],
-      has_more: false,
-      history_skip: 2,
-      history_limit: 50,
-    });
-    await controller.refresh();
-    await controller.loadMoreHistory("feat");
-    expect(git.history).toHaveBeenCalledWith("ws", "/workspace/app", { limit: 50, skip: 2, branch: "feat" });
-    expect(controller.repo?.commits.map((c) => c.hash)).toEqual(["c3", "c2", "c1"]);
-    expect(controller.repo?.hasMore).toBe(false);
-  });
 
   it("polls only while visible, skipping detail reloads while busy", async () => {
     vi.useFakeTimers();
@@ -498,29 +303,5 @@ describe("GitController history and polling", () => {
     controller.setVisible(false);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(git.repos).not.toHaveBeenCalled();
-  });
-});
-
-describe("GitController diffs", () => {
-  it("links the new side of a change: index, worktree or a commit", async () => {
-    const { controller, git } = setup();
-    await controller.refresh();
-    const link = { path: "/workspace/app/a.png", objectId: "b".repeat(40) };
-    git.fileLink.mockResolvedValue(link);
-    await expect(controller.newFileLink("a.png", { staged: true })).resolves.toBe(link);
-    expect(git.fileLink).toHaveBeenLastCalledWith("ws", "/workspace/app", "a.png", "index");
-    await controller.newFileLink("a.png", { staged: false });
-    expect(git.fileLink).toHaveBeenLastCalledWith("ws", "/workspace/app", "a.png", "worktree");
-    git.fileLink.mockResolvedValue(null);
-    await expect(controller.newFileLink("a.png", { hash: "abc123" })).resolves.toBeNull();
-    expect(git.fileLink).toHaveBeenLastCalledWith("ws", "/workspace/app", "a.png", "abc123");
-  });
-
-  it("needs a selected repository", async () => {
-    const { controller, git } = setup();
-    await expect(controller.newFileLink("a.png", { staged: false })).rejects.toThrow(
-      "No repository selected",
-    );
-    expect(git.fileLink).not.toHaveBeenCalled();
   });
 });

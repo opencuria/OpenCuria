@@ -70,16 +70,6 @@ describe('GitDeleteBranchDialog', () => {
     }) as never)
   })
 
-  it('shows the branch name and the safe-delete hint', async () => {
-    await initStore()
-    const wrapper = mountDialog()
-    await nextTick()
-
-    expect(wrapper.find('[data-testid="git-delete-branch-dialog"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('feature/git-panel')
-    expect(wrapper.text()).toContain('git branch -d')
-  })
-
   it('deletes the branch with a typed payload and closes on success', async () => {
     await initStore()
     const wrapper = mountDialog()

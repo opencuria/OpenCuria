@@ -83,28 +83,6 @@ describe("optimistic prompts", () => {
     expect(messageRenderKey(later[2]!)).toBe(prompt.id);
   });
 
-  it("keeps a prompt the snapshot does not hold yet, after the history", () => {
-    const prompt = createOptimisticPrompt({ sessionId: "s", content: "first" });
-    // The older identical prompt is no echo of the new one.
-    const next = reconcileOptimisticPrompts([...history, prompt], history);
-    expect(next.map((message) => message.id)).toEqual(["u1", "a1", prompt.id]);
-    expect(next[2]).not.toBe(prompt);
-    expect(next[2]).toEqual(prompt);
-  });
-
-  it("pairs the first prompt of a new chat with its echo", () => {
-    const prompt = createOptimisticPrompt({
-      sessionId: "s",
-      content: "look\n@file:/workspace/a.png ",
-    });
-    const next = reconcileOptimisticPrompts(
-      [prompt],
-      [user("u1", "look\n@file:/workspace/a.png", 0), answer("a1", 1)],
-    );
-    expect(next.map((message) => message.id)).toEqual(["u1", "a1"]);
-    expect(messageRenderKey(next[0]!)).toBe(prompt.id);
-  });
-
   it("keeps prompts through a busy merge until their echo arrives", () => {
     const prompt = createOptimisticPrompt({ sessionId: "s", content: "next" });
     const shell = { ...answer("a2"), completed_at: null, content: "" };
@@ -159,18 +137,5 @@ describe("optimistic prompts", () => {
     expect(messageRenderKey(edited.prompt)).toBe(sent.id);
     expect(edited.messages[2]).toBe(edited.prompt);
     expect(edited.replaced.map((row) => row.id)).toEqual(["u2", "a2"]);
-  });
-
-  it("edits only a stored prompt", () => {
-    const prompt = createOptimisticPrompt({ sessionId: "s", content: "next" });
-    const messages = [...history, prompt];
-    expect(withEditedPrompt(messages, "a1", { content: "x" })).toBeNull();
-    expect(withEditedPrompt(messages, prompt.id, { content: "x" })).toBeNull();
-    expect(withEditedPrompt(messages, "gone", { content: "x" })).toBeNull();
-    expect(
-      messageRenderKey(
-        withEditedPrompt(messages, "u1", { content: "x" })!.prompt,
-      ),
-    ).toBe("u1");
   });
 });

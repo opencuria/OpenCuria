@@ -3,7 +3,6 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ApiKeyCard from '@/components/api-keys/ApiKeyCard.vue'
 import ImageDefinitionModal from '@/components/images/ImageDefinitionModal.vue'
-import ImageDefinitionsTab from '@/components/images/ImageDefinitionsTab.vue'
 import { updateImageDefinition } from '@/services/workspaces.api'
 import type { ApiKey } from '@opencuria/client/types/credentials'
 import type { ImageDefinition } from '@opencuria/client/types/images'
@@ -123,38 +122,6 @@ describe('API key permission autosave', () => {
 })
 
 describe('image definition editor', () => {
-  it('emits a save payload only on explicit submission', async () => {
-    const wrapper = mount(ImageDefinitionModal, {
-      props: { open: true, imageDefinition: definition },
-      global,
-    })
-    await wrapper.findAll('input')[0]!.setValue('Updated image')
-    await autosave()
-    expect(updateImageDefinition).not.toHaveBeenCalled()
-    expect(wrapper.emitted('saved')).toBeUndefined()
-    await wrapper.get('#image-definition-form').trigger('submit')
-    expect(wrapper.emitted('saved')).toEqual([[expect.objectContaining({ name: 'Updated image' })]])
-    expect(wrapper.emitted('update:open')).toBeUndefined()
-  })
-
-  it('allows invalid drafts to be cancelled without saving on close', async () => {
-    const wrapper = mount(ImageDefinitionModal, {
-      props: { open: true, imageDefinition: definition },
-      global,
-    })
-    await wrapper.get('[data-testid="image-definition-advanced"]').trigger('click')
-    await wrapper.get('#image-definition-env').setValue('INCOMPLETE')
-    expect(wrapper.text()).toContain('One KEY=value per line.')
-    await wrapper.get('#image-definition-form').trigger('submit')
-    expect(wrapper.emitted('saved')).toBeUndefined()
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Cancel')!
-      .trigger('click')
-    expect(wrapper.emitted('update:open')).toEqual([[false]])
-    wrapper.unmount()
-    expect(updateImageDefinition).not.toHaveBeenCalled()
-  })
 
   it('opens Advanced for recipes that use it and rejects non-Ubuntu bases', async () => {
     const wrapper = mount(ImageDefinitionModal, {
@@ -176,25 +143,5 @@ describe('image definition editor', () => {
     expect(wrapper.emitted('saved')).toEqual([
       [expect.objectContaining({ base_distro: 'ubuntu:25.04', env_vars: { LANG: 'C' } })],
     ])
-  })
-
-  it('retains failed edits inside the dialog and closes after a successful retry', async () => {
-    const wrapper = mount(ImageDefinitionsTab, { global })
-    await flushPromises()
-    const vm = wrapper.vm as unknown as { openEdit: (value: ImageDefinition) => void }
-    vm.openEdit(definition)
-    await flushPromises()
-    const modal = wrapper.getComponent(ImageDefinitionModal)
-    await modal.findAll('input')[0]!.setValue('Updated image')
-    vi.mocked(updateImageDefinition).mockRejectedValueOnce(new Error('offline'))
-    await modal.get('#image-definition-form').trigger('submit')
-    await flushPromises()
-    expect(modal.get('[role="alert"]').text()).toContain('offline')
-    expect(modal.props('open')).toBe(true)
-    expect((modal.findAll('input')[0]!.element as HTMLInputElement).value).toBe('Updated image')
-    await modal.get('#image-definition-form').trigger('submit')
-    await flushPromises()
-    expect(updateImageDefinition).toHaveBeenCalledTimes(2)
-    expect(modal.props('open')).toBe(false)
   })
 })

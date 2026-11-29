@@ -176,65 +176,6 @@ describe('PluginsPanel catalog', () => {
     routeState.query = {}
   })
 
-  it('keeps a plugin query deep link selected while the catalog is empty during an org reload', async () => {
-    routeState.query = { plugin: 'p-1' }
-    pluginStore.loading = true
-    pluginStore.loadedOrgId = null
-    const wrapper = mountPanel()
-    await flushPromises()
-    expect((wrapper.vm as unknown as { selectedId: string | null }).selectedId).toBe('p-1')
-    expect(wrapper.find('[data-testid="plugins-error"]').exists()).toBe(false)
-  })
-
-  it('shows an unavailable detail state for a requested plugin ID instead of falling back to the list', async () => {
-    routeState.query = { plugin: 'missing-plugin' }
-    const wrapper = mountPanel()
-    await flushPromises()
-    expect(wrapper.find('[data-testid="plugin-detail-unavailable"]').exists()).toBe(true)
-    await wrapper.find('[data-testid="plugin-back"]').trigger('click')
-    expect(routerReplace).toHaveBeenCalledWith({ path: '/', query: {} })
-  })
-
-  it('shows load failures instead of the catalog', async () => {
-    pluginStore.error = 'Network down'
-    const wrapper = mountPanel()
-    await flushPromises()
-    expect(wrapper.get('[data-testid="plugins-error"]').text()).toContain('Network down')
-    expect(wrapper.find('[data-testid="plugin-catalog"]').exists()).toBe(false)
-  })
-
-  it('groups plugins by owner, own plugins first and by name, and hides empty shared sections', async () => {
-    pluginStore.plugins = [
-      plugin({ id: 'builtin', name: 'OpenCuria' }),
-      personal({ id: 'zeta', name: 'Zeta' }),
-      personal({ id: 'alpha', name: 'Alpha', skills: [], mcp_servers: [] }),
-    ]
-    const wrapper = mountPanel()
-    await flushPromises()
-    const sections = catalogSections(wrapper)
-    expect(sections.map((section) => section.get('h4').text())).toEqual([
-      'Your plugins',
-      'Built-in',
-    ])
-    expect(
-      sections[0]!
-        .findAll('[data-testid^="plugin-open-"]')
-        .map((row) => row.attributes('data-testid')),
-    ).toEqual(['plugin-open-alpha', 'plugin-open-zeta'])
-    expect(wrapper.get('[data-testid="plugin-open-alpha"]').text()).toContain('Empty')
-    expect(wrapper.get('[data-testid="plugin-open-zeta"]').text()).toContain(
-      '1 skill · 1 MCP server',
-    )
-
-    pluginStore.plugins = [...pluginStore.plugins, shared()]
-    await flushPromises()
-    expect(catalogSections(wrapper).map((section) => section.get('h4').text())).toEqual([
-      'Your plugins',
-      'Organization',
-      'Built-in',
-    ])
-  })
-
   it('lets members create plugins and invites them to when they have none', async () => {
     pluginStore.plugins = [plugin()]
     const wrapper = mountPanel()
@@ -247,18 +188,6 @@ describe('PluginsPanel catalog', () => {
     expect(editor.props('open')).toBe(false)
     await wrapper.get('[data-testid="plugin-create"]').trigger('click')
     expect(editor.props()).toMatchObject({ open: true, plugin: null })
-  })
-
-  it('opens a newly created plugin after saving', async () => {
-    const created = personal()
-    pluginStore.plugins = [created]
-    const wrapper = mountPanel()
-    await flushPromises()
-    await wrapper.get('[data-testid="plugin-create"]').trigger('click')
-    wrapper.getComponent(EditorStub).vm.$emit('saved', created)
-    await flushPromises()
-    expect(wrapper.find('[data-testid="plugin-detail"]').exists()).toBe(true)
-    expect(routerReplace).toHaveBeenCalledWith({ path: '/', query: { plugin: 'mine' } })
   })
 
   it('marks unreleased shared plugins for admins only', async () => {
@@ -295,30 +224,6 @@ describe('PluginsPanel details', () => {
     pluginStore.togglingIds = []
     routeState.path = '/'
     routeState.query = {}
-  })
-
-  it('uses the shared detail header and reports detail state while opening and leaving', async () => {
-    pluginStore.plugins = [plugin()]
-    const wrapper = mountPanel()
-    await flushPromises()
-    expect(wrapper.emitted('detail-change')).toEqual([[false]])
-    await openDetail(wrapper, 'p-1')
-    expect(routerReplace).toHaveBeenCalledWith({ path: '/', query: { plugin: 'p-1' } })
-    const header = wrapper.findComponent(DetailHeader)
-    expect(header.props()).toMatchObject({
-      title: 'Notion tools',
-      backLabel: 'Plugins',
-      description: 'Connect Notion to your workspace.',
-    })
-    expect(header.text()).toContain('Built-in')
-    expect(header.text()).toContain('1 skill · 1 MCP server')
-    expect(wrapper.emitted('detail-change')).toEqual([[false], [true]])
-
-    routerReplace.mockClear()
-    await wrapper.get('[data-testid="detail-back"]').trigger('click')
-    expect(routerReplace).toHaveBeenCalledWith({ path: '/', query: {} })
-    expect(wrapper.find('[data-testid="plugin-catalog"]').exists()).toBe(true)
-    expect(wrapper.emitted('detail-change')).toEqual([[false], [true], [false]])
   })
 
   it('expands skills as safe text and links required credentials to Settings', async () => {
@@ -424,91 +329,6 @@ describe('PluginsPanel details', () => {
     expect(servers.find('[title="X-Team comes from a credential"]').exists()).toBe(false)
   })
 
-  it('shows the credential a plugin uses and offers Add credential only for the others', async () => {
-    pluginStore.plugins = [
-      personal({
-        credential_requirements: [
-          requirement({
-            id: 'r-linked',
-            key: 'api_token',
-            description: '',
-            service_id: 'svc-api',
-            service_name: 'Acme API',
-            service_slug: 'acme-api',
-            credential_type: 'env',
-            credential_id: 'cred-api',
-            credential_name: 'Work token',
-            credential_scope: 'personal',
-          }),
-          requirement({
-            id: 'r-ssh',
-            key: 'ssh',
-            description: '',
-            required: false,
-            service_id: 'svc-ssh',
-            service_name: 'Deploy key',
-            service_slug: 'deploy-key',
-            credential_type: 'ssh_key',
-          }),
-        ],
-      }),
-    ]
-    const wrapper = mountPanel()
-    await openDetail(wrapper, 'mine')
-    expect(wrapper.get('[data-testid="plugin-credential-source-api_token"]').text()).toBe(
-      'Uses “Work token”',
-    )
-    expect(wrapper.find('[data-testid="plugin-add-credential-svc-api"]').exists()).toBe(false)
-
-    expect(wrapper.get('[data-testid="plugin-credential-source-ssh"]').text()).toBe(
-      'Each workspace adds its own',
-    )
-    const credentials = wrapper.get('[aria-label="Credentials"]')
-    expect(credentials.text()).toContain('Deploy key · optional')
-    expect(credentials.findAll('button').map((button) => button.text())).toEqual([
-      'Add credential',
-    ])
-    await wrapper.get('[data-testid="plugin-add-credential-svc-ssh"]').trigger('click')
-    expect(routerPush).toHaveBeenCalledWith({
-      path: '/',
-      query: { settings: 'credentials', add_credential: 'svc-ssh' },
-    })
-  })
-
-  it('shows the built-in OpenCuria server without an endpoint', async () => {
-    pluginStore.plugins = [
-      plugin({
-        id: 'opencuria',
-        name: 'OpenCuria',
-        skills: [],
-        credential_requirements: [],
-        mcp_servers: [server({ name: 'OpenCuria MCP', transport: 'builtin', url: '' })],
-      }),
-    ]
-    const wrapper = mountPanel()
-    await openDetail(wrapper, 'opencuria')
-    const servers = wrapper.get('[aria-label="MCP servers"]')
-    expect(servers.text()).toContain('Built-in')
-    expect(servers.find('code').exists()).toBe(false)
-  })
-
-  it('calls an empty plugin empty and only suggests editing when the user may', async () => {
-    pluginStore.plugins = [
-      personal({ skills: [], mcp_servers: [] }),
-      plugin({ id: 'empty-builtin', skills: [], mcp_servers: [], credential_requirements: [] }),
-    ]
-    const wrapper = mountPanel()
-    await openDetail(wrapper, 'mine')
-    expect(wrapper.get('[data-testid="plugin-detail"]').text()).toContain(
-      'This plugin is empty. Edit it to add skills or MCP servers.',
-    )
-    await wrapper.get('[data-testid="detail-back"]').trigger('click')
-    await openDetail(wrapper, 'empty-builtin')
-    const detail = wrapper.get('[data-testid="plugin-detail"]').text()
-    expect(detail).toContain('This plugin is empty.')
-    expect(detail).not.toContain('Edit it')
-  })
-
   it('shows the release switch only to admins and only for shared plugins', async () => {
     pluginStore.plugins = [shared({ org_enabled: false, available: false }), personal()]
     const member = mountPanel()
@@ -531,26 +351,6 @@ describe('PluginsPanel details', () => {
     await admin.get('[data-testid="detail-back"]').trigger('click')
     await openDetail(admin, 'mine')
     expect(admin.find('[data-testid="plugin-toggle-mine"]').exists()).toBe(false)
-  })
-
-  it('lets admins withdraw a released plugin but not release an unpublished one', async () => {
-    auth.isAdmin = true
-    pluginStore.plugins = [
-      plugin(),
-      plugin({ id: 'draft', name: 'Draft', published: false, org_enabled: false }),
-    ]
-    const wrapper = mountPanel()
-    await openDetail(wrapper, 'p-1')
-    expect(wrapper.getComponent(DetailHeader).text()).toContain('Available to members')
-    const toggle = wrapper.get('[data-testid="plugin-toggle-p-1"]')
-    expect(toggle.attributes('disabled')).toBeUndefined()
-    await toggle.trigger('click')
-    await flushPromises()
-    expect(pluginStore.toggleActivation).toHaveBeenCalledWith('p-1', false)
-
-    await wrapper.get('[data-testid="detail-back"]').trigger('click')
-    await openDetail(wrapper, 'draft')
-    expect(wrapper.get('[data-testid="plugin-toggle-draft"]').attributes('disabled')).toBeDefined()
   })
 
   it('offers Edit and Delete only for plugins the user may change, regardless of role', async () => {

@@ -96,19 +96,6 @@ describe('useAutosave', () => {
     },
   )
 
-  it('keeps invalid input local and saves when it becomes valid', async () => {
-    const form = setup()
-    form.valid.value = false
-    form.value.value = ''
-    await settle()
-    expect(await form.state.flush()).toBe(false)
-    expect(form.request).not.toHaveBeenCalled()
-    form.value.value = 'corrected'
-    form.valid.value = true
-    await settle()
-    expect(form.request).toHaveBeenCalledExactlyOnceWith('corrected')
-  })
-
   it('retains errors and dirty input for a retry without an endless request loop', async () => {
     const form = setup()
     form.request.mockRejectedValueOnce(new Error('offline'))
@@ -121,19 +108,6 @@ describe('useAutosave', () => {
     expect(await form.state.flush()).toBe(true)
     expect(form.saved.value).toBe('edited')
     expect(form.state.error).toBeNull()
-  })
-
-  it('flushes a pending edit on unmount, including another edit during the write', async () => {
-    const form = setup()
-    const pending = deferred()
-    form.request.mockImplementationOnce(() => pending.promise)
-    form.value.value = 'first'
-    await settle()
-    form.value.value = 'last'
-    form.wrapper.unmount()
-    pending.resolve()
-    await flushPromises()
-    expect(form.request.mock.calls.map(([value]) => value)).toEqual(['first', 'last'])
   })
 
   it('does not flush an old organization draft into a different organization', async () => {

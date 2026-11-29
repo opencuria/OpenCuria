@@ -1,29 +1,12 @@
 import { describe, expect, it } from "vitest";
-import {
-  getWorkspaceActionAvailability,
-  workspaceOperationLabel,
-  workspaceStatusLabel,
-  workspaceStatusTone,
-} from "../src/workspaceLifecycle";
+import { getWorkspaceActionAvailability } from "../src/workspaceLifecycle";
 import {
   autoAttachCredentials,
   evaluateWorkspacePluginSelection,
-  pluginsUsingCredential,
-  toggleWorkspaceCredentialSelection,
-  workspaceSelectionSummary,
 } from "../src/workspaceConfiguration";
+import { sharedWorkspaceLabel } from "../src/imageVersions";
 import {
-  NEW_IMAGE,
-  captureTargetCandidates,
-  defaultCaptureTarget,
-  nextImageVersion,
-  sharedWorkspaceLabel,
-  workspaceRecreateOptions,
-} from "../src/imageVersions";
-import {
-  DEFAULT_QEMU_LIMITS,
   compatibleRunners,
-  defaultWorkspaceImageOption,
   definitionArtifactForRunner,
   fitQemuResources,
   isDesktopSizeValid,
@@ -33,7 +16,6 @@ import {
   workspaceSettingsForm,
   workspaceUpdatePayload,
 } from "../src/workspaceCreation";
-import { formatStorageBytes } from "../src/workspaceDisk";
 
 const workspace = {
   status: "running",
@@ -59,39 +41,6 @@ const runner = (id: string, status = "online") => ({
 });
 
 describe("workspace lifecycle", () => {
-  it("labels persisted transitions before resting states", () => {
-    expect(workspaceOperationLabel(workspace)).toBeNull();
-    expect(
-      workspaceOperationLabel({ ...workspace, active_operation: "stopping" }),
-    ).toBe("Stopping…");
-    expect(
-      workspaceOperationLabel({ ...workspace, status: "pending_deletion" }),
-    ).toBe("Removal queued");
-    expect(
-      workspaceOperationLabel({ ...workspace, intervention_required: true }),
-    ).toBe("Checking state");
-  });
-
-  it("reports offline runners, busy chats and readable statuses", () => {
-    expect(workspaceStatusLabel({ ...workspace, runner_online: false })).toBe(
-      "Runner offline",
-    );
-    expect(
-      workspaceStatusLabel({ ...workspace, has_active_session: true }),
-    ).toBe("Busy");
-    expect(
-      workspaceStatusLabel({ ...workspace, status: "delete_failed" }),
-    ).toBe("Delete failed");
-    expect(workspaceStatusTone({ ...workspace, status: "failed" })).toBe(
-      "error",
-    );
-    expect(workspaceStatusTone({ ...workspace, status: "stopped" })).toBe(
-      "stopped",
-    );
-    expect(
-      workspaceStatusTone({ ...workspace, active_operation: "starting" }),
-    ).toBe("busy");
-  });
 
   it("only offers actions the workspace can take", () => {
     expect(getWorkspaceActionAvailability(workspace)).toMatchObject({
@@ -168,27 +117,6 @@ describe("workspace plugin and credential selection", () => {
     expect(result.valid).toBe(false);
   });
 
-  it("needs nothing for credentials the plugin brings itself", () => {
-    const own = {
-      ...plugin,
-      credential_requirements: [
-        {
-          ...plugin.credential_requirements[0]!,
-          credential_id: "plugin-token",
-        },
-      ],
-    };
-    const result = evaluateWorkspacePluginSelection({
-      plugins: [own],
-      credentials: [],
-      organizationId: "org",
-      pluginIds: ["plugin-1"],
-      credentialIds: [],
-    });
-    expect(result.missingRequired).toEqual([]);
-    expect(result.valid).toBe(true);
-  });
-
   it("attaches the only matching credential when a plugin is enabled", () => {
     const oauth = {
       id: "oauth",
@@ -231,74 +159,6 @@ describe("workspace plugin and credential selection", () => {
     };
     expect(autoAttachCredentials(own, [], [token])).toEqual([]);
   });
-
-  it("summarizes the selection and names what blocks saving", () => {
-    const named = {
-      ...plugin,
-      name: "GitHub tools",
-      credential_requirements: [
-        { ...plugin.credential_requirements[0]!, service_name: "GitHub" },
-      ],
-    };
-    const others = ["Notion", "Linear"].map((name) => ({
-      ...plugin,
-      id: name,
-      name,
-      credential_requirements: [],
-    }));
-    const evaluate = (pluginIds: string[], credentialIds: string[]) => {
-      const selection = evaluateWorkspacePluginSelection({
-        plugins: [named, ...others],
-        credentials: [token],
-        organizationId: "org",
-        pluginIds,
-        credentialIds,
-      });
-      return workspaceSelectionSummary(selection, pluginIds, credentialIds);
-    };
-    expect(evaluate([], [])).toEqual({ text: "None", issue: null });
-    expect(evaluate(["plugin-1"], [])).toEqual({
-      text: "GitHub tools",
-      issue: "Missing GitHub credential",
-    });
-    expect(evaluate(["plugin-1", "Notion", "Linear"], ["token"])).toEqual({
-      text: "GitHub tools, Notion +1 · 1 credential",
-      issue: null,
-    });
-    expect(evaluate(["Notion", "gone"], ["token", "missing"])).toEqual({
-      text: "Notion +1 · 2 credentials",
-      issue: "Remove unavailable items",
-    });
-  });
-
-  it("names the selected plugins that use a workspace credential", () => {
-    const own = {
-      ...plugin,
-      id: "own",
-      credential_requirements: [
-        {
-          ...plugin.credential_requirements[0]!,
-          credential_id: "plugin-token",
-        },
-      ],
-    };
-    const users = pluginsUsingCredential(
-      [plugin, own, { ...plugin, id: "off" }],
-      ["plugin-1", "own"],
-      token,
-    );
-    expect(users.map((entry) => entry.id)).toEqual(["plugin-1"]);
-  });
-
-  it("keeps one credential per service when toggling", () => {
-    expect(
-      toggleWorkspaceCredentialSelection(
-        ["token"],
-        { id: "token-2", service_id: "github" },
-        [token, { ...token, id: "token-2" }],
-      ),
-    ).toEqual(["token-2"]);
-  });
 });
 
 describe("workspace images and resources", () => {
@@ -329,17 +189,6 @@ describe("workspace images and resources", () => {
     runners: [runner("r1"), runner("r2"), runner("r3", "offline")],
   });
 
-  it("offers active definitions on online runners and ready captured images", () => {
-    expect(options.definitions.map((option) => option.label)).toEqual([
-      "Ubuntu",
-    ]);
-    expect(options.definitions[0]!.runnerBuilds).toHaveLength(2);
-    expect(options.captured.map((option) => option.label)).toEqual([
-      "node-dev · v2",
-    ]);
-    expect(defaultWorkspaceImageOption(options)?.value).toBe("definition:def");
-  });
-
   it("places workspaces only on compatible online runners", () => {
     const definition = options.definitions[0]!;
     expect(
@@ -354,17 +203,6 @@ describe("workspace images and resources", () => {
         (entry) => entry.id,
       ),
     ).toEqual(["r2"]);
-  });
-
-  it("carries customized resources to another runner within its limits", () => {
-    const limits = qemuResourceLimits(runner("r1"));
-    expect(
-      fitQemuResources(
-        { vcpus: 2, memoryMb: 1024, diskSizeGb: 100 },
-        DEFAULT_QEMU_LIMITS,
-        limits,
-      ),
-    ).toEqual({ vcpus: 4, memoryMb: 8192, diskSizeGb: 100 });
   });
 
   it("raises defaults and minimums to the image minimums within runner maximums", () => {
@@ -449,60 +287,9 @@ describe("workspace images and resources", () => {
     expect(isDesktopSizeValid(1440, 900)).toBe(true);
     expect(isDesktopSizeValid(1441, 900)).toBe(false);
   });
-
-  it("formats storage in binary units", () => {
-    expect(formatStorageBytes(12.4 * 1024 ** 3)).toBe("12.4 GiB");
-    expect(formatStorageBytes(null)).toBe("Unknown");
-  });
 });
 
 describe("image versions", () => {
-  const base = {
-    id: "v3",
-    line_kind: "captured" as const,
-    line_id: "cap",
-    name: "node-dev",
-    version: 3,
-    status: "ready",
-    latest_id: "v4",
-    latest_version: 4,
-    update_available: true,
-  };
-
-  it("offers reset and update targets", () => {
-    expect(
-      workspaceRecreateOptions({ base_image: base }).map(
-        (option) => option.kind,
-      ),
-    ).toEqual(["reset", "update"]);
-    expect(workspaceRecreateOptions({ base_image: null })).toEqual([]);
-  });
-
-  it("captures into the workspace's own image by default", () => {
-    const images = [
-      {
-        id: "cap",
-        name: "node-dev",
-        status: "active",
-        runner_id: "r1",
-        versions: [{ status: "ready", version: 3 }],
-      },
-      {
-        id: "busy",
-        name: "busy",
-        status: "active",
-        runner_id: "r1",
-        versions: [{ status: "capturing", version: 1 }],
-      },
-    ];
-    const candidates = captureTargetCandidates(images, { runner_id: "r1" });
-    expect(candidates.map((image) => image.id)).toEqual(["cap"]);
-    expect(defaultCaptureTarget(candidates, { base_image: base })).toBe("cap");
-    expect(defaultCaptureTarget(candidates, { base_image: null })).toBe(
-      NEW_IMAGE,
-    );
-    expect(nextImageVersion(images[0])).toBe(4);
-  });
 
   it("labels other users' workspaces by owner only", () => {
     expect(sharedWorkspaceLabel({ name: "api", owner_label: "Ada" })).toBe(

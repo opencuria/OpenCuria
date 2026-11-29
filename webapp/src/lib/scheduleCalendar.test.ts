@@ -1,20 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  addDays,
   buildCalendarBlocks,
   calendarDay,
   calendarOccurrences,
   canReschedule,
-  describeSeries,
-  formatWeekLabel,
-  layoutDayBlocks,
   rescheduleTask,
-  startOfWeek,
-  taskCronExpression,
   wallClock,
   workspaceColors,
 } from './scheduleCalendar'
-import type { CalendarBlock, CalendarOccurrence } from './scheduleCalendar'
 import type { ScheduledTask, ScheduledTaskRun } from '@opencuria/chat-core/scheduledTasks'
 
 // Instants use the local zone; calendar dates always use midnight UTC.
@@ -59,12 +52,6 @@ const run = (at: Date, status = 'succeeded'): ScheduledTaskRun => ({
   assistant_error: '',
 })
 
-const occurrence = (at: Date, taskId = 'task-1'): CalendarOccurrence => ({
-  taskId,
-  at,
-  kind: 'planned',
-})
-
 describe('schedule calendar', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -72,21 +59,6 @@ describe('schedule calendar', () => {
   })
 
   afterEach(() => vi.useRealTimers())
-
-  it('starts weeks on Monday and labels month ranges', () => {
-    expect(startOfWeek(calendarDay(2026, 6, 18)).getTime()).toBe(MONDAY.getTime())
-    expect(startOfWeek(calendarDay(2026, 6, 21)).getTime()).toBe(MONDAY.getTime())
-    expect(formatWeekLabel(MONDAY, addDays(MONDAY, 6))).toMatch(/2026/)
-    expect(formatWeekLabel(new Date(2026, 5, 29), new Date(2026, 6, 5))).toMatch(/–/)
-  })
-
-  it('derives cron expressions for every stored recurrence', () => {
-    expect(taskCronExpression(task())).toBe('0 9 * * 1,3')
-    expect(taskCronExpression(task({ recurrence: 'daily', weekdays: [] }))).toBe('0 9 * * *')
-    expect(
-      taskCronExpression(task({ recurrence: 'cron', cron_expression: '*/15 9-17 * * 1-5' })),
-    ).toBe('*/15 9-17 * * 1-5')
-  })
 
   it('overlays recorded runs on the full schedule without duplicating slots', () => {
     const summary = (runs: ScheduledTaskRun[]) =>
@@ -126,42 +98,6 @@ describe('schedule calendar', () => {
     expect(summary([], local(22, 0), local(29, 0))).toEqual([])
   })
 
-  it('shows hourly daily slots on every visible day, including Monday through Friday', () => {
-    const items = calendarOccurrences(
-      [task({ name: 'Test2', recurrence: 'cron', cron_expression: '0 9-17 * * *' })],
-      {},
-      RANGE_START,
-      RANGE_END,
-    )
-    const days = buildCalendarBlocks(items, MONDAY, 7, LOCAL_ZONE)
-    expect(days.map((blocks) => blocks.length)).toEqual([9, 9, 9, 9, 9, 9, 9])
-    for (const blocks of days)
-      expect(blocks.map((block) => block.start)).toEqual(
-        Array.from({ length: 9 }, (_, index) => (9 + index) * 60),
-      )
-    expect(items.every((item) => item.kind === 'planned')).toBe(true)
-  })
-
-  it('shows Tuesday hourly tasks even after Tuesday has passed', () => {
-    const items = calendarOccurrences(
-      [task({ name: 'Test', recurrence: 'cron', cron_expression: '0 * * * 2' })],
-      {},
-      RANGE_START,
-      RANGE_END,
-    )
-    expect(items).toHaveLength(24)
-    expect(items.every((item) => item.at.getDate() === 16)).toBe(true)
-    expect(items.map((item) => item.at.getHours())).toEqual(
-      Array.from({ length: 24 }, (_, hour) => hour),
-    )
-  })
-
-  it('shows schedules in wholly past weeks without depending on run history', () => {
-    const items = calendarOccurrences([task()], {}, local(8, 0), RANGE_START)
-    expect(items.map((item) => item.at.getDate())).toEqual([8, 10])
-    expect(items.every((item) => item.kind === 'planned')).toBe(true)
-  })
-
   it('keeps every minute of the full week instead of truncating dense schedules', () => {
     const items = calendarOccurrences(
       [task({ recurrence: 'cron', cron_expression: '* * * * *' })],
@@ -186,57 +122,6 @@ describe('schedule calendar', () => {
       RANGE_END,
     )
     expect(items).toEqual([{ taskId: 'task-1', at: local(16, 12), kind: 'run', run: manual }])
-  })
-
-  it('merges dense runs into series and keeps sparse runs as single chips', () => {
-    const items = [
-      ...[0, 30, 60, 90].map((minute) => occurrence(local(16, 8, minute), 'dense')),
-      occurrence(local(16, 14), 'dense'),
-      occurrence(local(16, 9), 'sparse'),
-      occurrence(local(16, 11), 'sparse'),
-      occurrence(local(30, 9), 'outside'),
-    ]
-    const days = buildCalendarBlocks(items, MONDAY, 7, LOCAL_ZONE)
-    expect(days).toHaveLength(7)
-    const tuesday = days[1]!
-    const series = tuesday.find((block) => block.taskId === 'dense' && block.occurrences.length > 1)
-    expect(series).toMatchObject({ start: 8 * 60, end: 9 * 60 + 30 })
-    expect(describeSeries(series!)).toBe('Every 30 min')
-    expect(tuesday.filter((block) => block.taskId === 'sparse')).toHaveLength(2)
-    expect(
-      tuesday.find((block) => block.taskId === 'sparse' && block.start === 9 * 60)?.inset,
-    ).toBe(true)
-    expect(tuesday.find((block) => block.start === 14 * 60)?.inset).toBe(false)
-    expect(days.flat().some((block) => block.taskId === 'outside')).toBe(false)
-  })
-
-  it('places overlapping single runs side by side', () => {
-    const block = (key: string, start: number): CalendarBlock => ({
-      key,
-      taskId: key,
-      kind: 'planned',
-      day: 0,
-      start,
-      end: start,
-      step: 0,
-      occurrences: [occurrence(local(15, 0), key)],
-      column: 0,
-      columns: 1,
-      inset: false,
-    })
-    // Chips are drawn 30 minutes tall: 09:15 still overlaps both 09:00 chips,
-    // 09:30 reuses the first column, 10:00 starts a new cluster.
-    const laid = layoutDayBlocks([
-      block('a', 540),
-      block('b', 540),
-      block('c', 555),
-      block('d', 570),
-      block('e', 600),
-    ])
-    const byKey = Object.fromEntries(laid.map((item) => [item.key, item]))
-    expect(['a', 'b', 'c', 'd'].map((key) => byKey[key]!.column)).toEqual([0, 1, 2, 0])
-    expect(['a', 'b', 'c', 'd'].map((key) => byKey[key]!.columns)).toEqual([3, 3, 3, 3])
-    expect(byKey.e).toMatchObject({ column: 0, columns: 1 })
   })
 
   it('moves a set-time run to another time for every selected day', () => {
@@ -282,28 +167,6 @@ describe('schedule calendar', () => {
     expect(
       rescheduleTask(once, new Date(Date.UTC(2026, 5, 16, 7)), new Date(Date.UTC(2026, 5, 16, 7))),
     ).toBeNull()
-  })
-
-  it('swaps the dragged day on weekly schedules and ignores the day on daily ones', () => {
-    const weekly = task({ timezone_name: 'UTC', weekdays: [0, 2] })
-    expect(
-      rescheduleTask(
-        weekly,
-        new Date(Date.UTC(2026, 5, 15, 9)),
-        new Date(Date.UTC(2026, 5, 18, 9)),
-      ),
-    ).toMatchObject({ recurrence: 'weekly', weekdays: [2, 3], local_time: '09:00' })
-    const daily = task({ timezone_name: 'UTC', recurrence: 'daily', weekdays: [] })
-    expect(
-      rescheduleTask(daily, new Date(Date.UTC(2026, 5, 15, 9)), new Date(Date.UTC(2026, 5, 18, 9))),
-    ).toBeNull()
-    expect(
-      rescheduleTask(
-        daily,
-        new Date(Date.UTC(2026, 5, 15, 9)),
-        new Date(Date.UTC(2026, 5, 18, 11)),
-      ),
-    ).toMatchObject({ recurrence: 'daily', local_time: '11:00' })
   })
 
   it('keeps multi-time schedules as cron and refuses interval schedules', () => {

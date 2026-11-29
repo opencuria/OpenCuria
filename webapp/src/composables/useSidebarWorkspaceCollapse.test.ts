@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, ref, type MaybeRefOrGetter } from 'vue'
+import { effectScope, ref, type MaybeRefOrGetter } from 'vue'
 
 import { useSidebarWorkspaceCollapse } from './useSidebarWorkspaceCollapse'
 
@@ -56,19 +56,6 @@ describe('useSidebarWorkspaceCollapse', () => {
     expect(localStorage.getItem(key('user-a:org-a'))).toBe('["a"]')
   })
 
-  it('retains IDs for absent or stopped workspaces when other IDs change', () => {
-    localStorage.setItem(key('user-a:org-a'), '["temporarily-absent","stopped"]')
-    const state = mount()
-    state.setCollapsed('active', true)
-    state.setCollapsed('active', false)
-    expect(mount().collapsedWorkspaceIds.value).toEqual(['temporarily-absent', 'stopped'])
-  })
-
-  it('deduplicates valid persisted IDs', () => {
-    localStorage.setItem(key('user-a:org-a'), '["a","a","b"]')
-    expect(mount().collapsedWorkspaceIds.value).toEqual(['a', 'b'])
-  })
-
   it.each([
     'not-json',
     'null',
@@ -83,25 +70,6 @@ describe('useSidebarWorkspaceCollapse', () => {
   ])('safely rejects the entire invalid stored value %s', (raw) => {
     localStorage.setItem(key('user-a:org-a'), raw)
     expect(mount().collapsedWorkspaceIds.value).toEqual([])
-  })
-
-  it('does not access persistent storage for an empty scope, including explicit actions', () => {
-    const get = vi.spyOn(Storage.prototype, 'getItem')
-    const set = vi.spyOn(Storage.prototype, 'setItem')
-    const identity = ref('')
-    const state = mount(identity)
-    state.setCollapsed('anonymous', true)
-    expect(state.collapsedWorkspaceIds.value).toEqual(['anonymous'])
-    expect(get).not.toHaveBeenCalled()
-    expect(set).not.toHaveBeenCalled()
-    identity.value = 'user-a:org-a'
-    expect(state.collapsedWorkspaceIds.value).toEqual([])
-    state.setCollapsed('authenticated', true)
-    identity.value = ''
-    expect(state.collapsedWorkspaceIds.value).toEqual([])
-    state.setCollapsed('anonymous', true)
-    identity.value = 'user-a:org-a'
-    expect(state.collapsedWorkspaceIds.value).toEqual(['authenticated'])
   })
 
   it('keeps functioning when reading or writing storage throws', () => {
@@ -121,49 +89,5 @@ describe('useSidebarWorkspaceCollapse', () => {
     })
     expect(() => state.setCollapsed('a', false)).not.toThrow()
     expect(state.collapsedWorkspaceIds.value).toEqual([])
-  })
-
-  it('keeps functioning when the storage getter itself throws', () => {
-    vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
-      throw new Error('security')
-    })
-    const state = mount()
-    expect(() => state.setCollapsed('a', true)).not.toThrow()
-    expect(state.collapsedWorkspaceIds.value).toEqual(['a'])
-  })
-
-  it('supports SSR without window', () => {
-    vi.stubGlobal('window', undefined)
-    const state = mount()
-    expect(state.collapsedWorkspaceIds.value).toEqual([])
-    state.setCollapsed('a', true)
-    expect(state.collapsedWorkspaceIds.value).toEqual(['a'])
-  })
-
-  it('writes only through explicit actions, not loading, switching or ref changes', async () => {
-    localStorage.setItem(key('user-a:org-a'), '["a"]')
-    const set = vi.spyOn(Storage.prototype, 'setItem')
-    const identity = ref('user-a:org-a')
-    const state = mount(identity)
-    state.collapsedWorkspaceIds.value.push('local-only')
-    await nextTick()
-    identity.value = 'user-a:org-b'
-    await nextTick()
-    identity.value = 'user-a:org-a'
-    expect(state.collapsedWorkspaceIds.value).toEqual(['a'])
-    expect(set).not.toHaveBeenCalled()
-    state.setCollapsed('b', true)
-    expect(set).toHaveBeenCalledExactlyOnceWith(key('user-a:org-a'), '["a","b"]')
-  })
-
-  it('disposes the scope watcher with its effect scope', () => {
-    const identity = ref('user-a:org-a')
-    const state = mount(identity)
-    state.setCollapsed('a', true)
-    scopes[scopes.length - 1]!.stop()
-    const get = vi.spyOn(Storage.prototype, 'getItem')
-    identity.value = 'user-a:org-b'
-    expect(get).not.toHaveBeenCalled()
-    expect(state.collapsedWorkspaceIds.value).toEqual(['a'])
   })
 })

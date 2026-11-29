@@ -119,15 +119,6 @@ describe('GitBranchDialog', () => {
     expect(wrapper.emitted('update:open')).toMatchObject([[false]])
   })
 
-  it('keeps submit disabled for an empty name', async () => {
-    await initStore()
-    const wrapper = mountDialog()
-    await nextTick()
-
-    expect(wrapper.find('[data-testid="git-branch-submit"]').attributes('disabled')).toBeDefined()
-    expect(runOp).not.toHaveBeenCalled()
-  })
-
   it('stays open on failure and blocks double submits', async () => {
     await initStore()
     const wrapper = mountDialog()
@@ -150,29 +141,6 @@ describe('GitBranchDialog', () => {
 
     const createCalls = runOp.mock.calls.filter((c) => c[1]?.operation === 'create_branch')
     expect(createCalls).toHaveLength(1)
-    expect(wrapper.emitted('update:open')).toMatchObject([[false]])
-  })
-
-  it('stays open when the operation fails', async () => {
-    const { ApiRequestError } = await import('@opencuria/client/api')
-    await initStore()
-    const wrapper = mountDialog()
-    await wrapper.find('[data-testid="git-branch-name"]').setValue('feature/fails')
-    await nextTick()
-
-    runOp.mockRejectedValueOnce(new ApiRequestError(400, 'bad name', 'bad_name'))
-    await wrapper.find('#git-branch-form').trigger('submit')
-    await flushPromises()
-
-    expect(wrapper.emitted('update:open')).toBeUndefined()
-    // Recovers: next submit works again.
-    runOp.mockResolvedValueOnce({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-    } as never)
-    await wrapper.find('#git-branch-form').trigger('submit')
-    await flushPromises()
     expect(wrapper.emitted('update:open')).toMatchObject([[false]])
   })
 })

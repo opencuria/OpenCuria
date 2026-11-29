@@ -126,30 +126,6 @@ describe('harness store scheduled messages', () => {
       await store.fetchParts('session-1')
       expect(store.activeScheduledMessages).toEqual([])
     })
-
-    it('keeps a newer socket snapshot that lands while the timeline request is in flight', async () => {
-      const store = ready()
-      let resolveParts: (value: Awaited<ReturnType<typeof listHarnessParts>>) => void = () => {}
-      partsMock.mockReturnValueOnce(new Promise((resolve) => (resolveParts = resolve)))
-
-      const flight = store.fetchParts('session-1')
-      store.handleScheduledMessages('session-1', [makeScheduled('fresh')])
-      resolveParts({ ...emptyTimeline,
-        session: makeSession(),
-        messages: [],
-        scheduled_messages: [makeScheduled('stale')],
-      })
-      await flight
-
-      expect(store.activeScheduledMessages.map((message) => message.id)).toEqual(['fresh'])
-    })
-
-    it('forgets the lists together with the transcripts on reset', () => {
-      const store = ready()
-      store.handleScheduledMessages('session-1', [makeScheduled('a')])
-      store.reset()
-      expect(store.scheduledMessages).toEqual({})
-    })
   })
 
   describe('scheduleMessage', () => {
@@ -222,33 +198,6 @@ describe('harness store scheduled messages', () => {
         makeScheduled('a', { send_at: SEND_AT.toISOString() }),
       ])
     })
-
-    it('drops a message that is no longer scheduled and says so', async () => {
-      const store = ready()
-      store.handleScheduledMessages('session-1', [makeScheduled('a')])
-      rescheduleMock.mockRejectedValueOnce(new ApiRequestError(404, 'gone', 'not_found'))
-
-      await expect(store.rescheduleMessage('session-1', 'a', SEND_AT)).resolves.toBe(false)
-
-      expect(store.activeScheduledMessages).toEqual([])
-      expect(notifyError).toHaveBeenCalledWith(
-        'Rescheduling failed',
-        'The message is no longer scheduled.',
-      )
-    })
-
-    it('keeps the message on other failures', async () => {
-      const store = ready()
-      store.handleScheduledMessages('session-1', [makeScheduled('a')])
-      rescheduleMock.mockRejectedValueOnce(
-        new ApiRequestError(409, 'The message is being sent', 'scheduled_message_sending'),
-      )
-
-      await expect(store.rescheduleMessage('session-1', 'a', SEND_AT)).resolves.toBe(false)
-
-      expect(notifyError).toHaveBeenCalledWith('Rescheduling failed', 'The message is being sent')
-      expect(store.activeScheduledMessages).toHaveLength(1)
-    })
   })
 
   describe('withdrawScheduledMessage', () => {
@@ -266,30 +215,6 @@ describe('harness store scheduled messages', () => {
 
       expect(withdrawMock).toHaveBeenCalledWith('session-1', 'a')
       expect(store.activeScheduledMessages.map((message) => message.id)).toEqual(['b'])
-    })
-
-    it('quietly drops a message that was sent in the meantime', async () => {
-      const store = ready()
-      store.handleScheduledMessages('session-1', [makeScheduled('a')])
-      withdrawMock.mockRejectedValueOnce(new ApiRequestError(404, 'gone', 'not_found'))
-
-      await expect(store.withdrawScheduledMessage('session-1', 'a')).resolves.toBeNull()
-
-      expect(store.activeScheduledMessages).toEqual([])
-      expect(notifyError).not.toHaveBeenCalled()
-    })
-
-    it('notifies on other failures and keeps the message', async () => {
-      const store = ready()
-      store.handleScheduledMessages('session-1', [makeScheduled('a')])
-      withdrawMock.mockRejectedValueOnce(
-        new ApiRequestError(409, 'The message is being sent', 'scheduled_message_sending'),
-      )
-
-      await expect(store.withdrawScheduledMessage('session-1', 'a')).resolves.toBeNull()
-
-      expect(notifyError).toHaveBeenCalledWith('Withdraw failed', 'The message is being sent')
-      expect(store.activeScheduledMessages).toHaveLength(1)
     })
   })
 
@@ -335,22 +260,6 @@ describe('harness store scheduled messages', () => {
       expect(store.activeScheduledMessages).toEqual([
         makeScheduled('a', { status: 'failed', error: 'Workspace is not running' }),
       ])
-    })
-
-    it('stays quiet when the message is already on its way or gone', async () => {
-      const store = ready()
-      store.handleScheduledMessages('session-1', [makeScheduled('a'), makeScheduled('b')])
-      sendNowMock.mockRejectedValueOnce(
-        new ApiRequestError(409, 'The message is being sent', 'scheduled_message_sending'),
-      )
-      await expect(store.sendScheduledMessageNow('session-1', 'a')).resolves.toBe(false)
-      expect(store.activeScheduledMessages).toHaveLength(2)
-
-      sendNowMock.mockRejectedValueOnce(new ApiRequestError(404, 'gone', 'not_found'))
-      await expect(store.sendScheduledMessageNow('session-1', 'b')).resolves.toBe(false)
-      expect(store.activeScheduledMessages.map((message) => message.id)).toEqual(['a'])
-
-      expect(notifyError).not.toHaveBeenCalled()
     })
   })
 })

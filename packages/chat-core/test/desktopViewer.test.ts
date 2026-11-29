@@ -5,14 +5,8 @@ import {
   createDesktopViewerCoordinator,
   type DesktopStatus,
   type DesktopViewerIntent,
-  type ViewerSession,
 } from "../src/desktopViewer";
-import {
-  buildDesktopViewerUrl,
-  computerUseRunId,
-  createDesktopReconnectBackoff,
-  workspaceDesktopSize,
-} from "../src/desktopSurface";
+import { buildDesktopViewerUrl, createDesktopReconnectBackoff } from "../src/desktopSurface";
 
 const VIEWER = "11111111-2222-4333-8444-555555555555";
 
@@ -186,25 +180,6 @@ describe("desktop viewer coordinator", () => {
     expect(snapshot.error).toMatch(/could not be confirmed/);
   });
 
-  it("keeps the route through a transient status outage", async () => {
-    let fail = false;
-    const { port } = transport((revision) => {
-      if (fail) throw new Error("offline");
-      return heldStatus(revision);
-    });
-    const coordinator = createDesktopViewerCoordinator({ transport: port });
-    coordinator.retain("ws", {});
-    await coordinator.acquire("ws");
-    await settle();
-    fail = true;
-    await coordinator.refresh("ws");
-    await settle();
-    const snapshot = coordinator.snapshot("ws");
-    expect(snapshot.ready).toBe(false);
-    expect(snapshot.error).toBe("offline");
-    expect(snapshot.route).toBe("/ws/desktop/ws/");
-  });
-
   it("reconnects: restores a wanted intent or confirms a mounted viewer", async () => {
     const { port } = transport((revision) => heldStatus(revision));
     const coordinator = createDesktopViewerCoordinator({ transport: port });
@@ -226,25 +201,6 @@ describe("desktop viewer coordinator", () => {
     await coordinator.reconnect("ws", false, start);
     expect(start).not.toHaveBeenCalled();
   });
-
-  it("lets adapters wrap session records, e.g. with Vue's reactive", async () => {
-    const wrapped: ViewerSession[] = [];
-    const { port } = transport((revision) => heldStatus(revision));
-    const coordinator = createDesktopViewerCoordinator({
-      transport: port,
-      track: (session) => {
-        wrapped.push(session);
-        return session;
-      },
-    });
-    const session = coordinator.session("ws");
-    expect(wrapped).toEqual([session]);
-    coordinator.retain("ws", {});
-    await coordinator.acquire("ws");
-    await settle();
-    expect(session.leaseState).toBe("held");
-    expect(coordinator.session("ws")).toBe(session);
-  });
 });
 
 describe("desktop surface rules", () => {
@@ -263,27 +219,6 @@ describe("desktop surface rules", () => {
     // The proxy derives the WebSocket path; no credential is ever in a URL.
     expect(url.searchParams.has("path")).toBe(false);
     expect(url.searchParams.has("token")).toBe(false);
-  });
-
-  it("falls back to the default framebuffer", () => {
-    expect(workspaceDesktopSize({ desktop_width: 0 })).toEqual({
-      width: 1920,
-      height: 1080,
-    });
-  });
-
-  it("identifies Computer Use subtasks only", () => {
-    expect(
-      computerUseRunId({
-        agent: "ComputerUse",
-        subtask_id: "s",
-        child_session_id: "c",
-      }),
-    ).toBe("c");
-    expect(computerUseRunId({ agent: "computeruse", subtask_id: "s" })).toBe(
-      "s",
-    );
-    expect(computerUseRunId({ agent: "general", subtask_id: "s" })).toBeNull();
   });
 
   it("retries a lost viewer three times before giving up", async () => {

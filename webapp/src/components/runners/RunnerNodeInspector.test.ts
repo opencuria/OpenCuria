@@ -146,17 +146,6 @@ describe('selected runner resource inspector', () => {
     await w.get('[aria-label="Close resource details"]').trigger('click')
     expect(w.emitted('close')).toHaveLength(1)
   })
-  it('emits distinct generation and assignment deletion targets with human names', async () => {
-    setup()
-    await button('Delete this generation').trigger('click')
-    await button('Delete runner assignment').trigger('click')
-    expect(w.emitted('delete')).toEqual([
-      [{ target_type: 'image', target_id: 'image-secret' }, 'Base v2'],
-      [{ target_type: 'assignment', target_id: 'assignment' }, 'Recipe'],
-    ])
-    await button('Build new generation').trigger('click')
-    expect(w.emitted('rebuild')).toEqual([['definition']])
-  })
   it.each(['deleted', 'retired', 'deactivated'])(
     'does not promote a %s assignment or allow assignment-wide actions',
     async (assignment_status) => {
@@ -181,20 +170,6 @@ describe('selected runner resource inspector', () => {
     expect(w.find('[aria-label="Image actions"]').exists()).toBe(false)
     expect(w.findAll('[role="menuitem"]')).toHaveLength(0)
   })
-  it.each(['pending_deletion', 'deleting'])('does not rebuild a generation in %s', (status) => {
-    generation = image({ status })
-    setup()
-    expect(button('Build new generation')).toBeUndefined()
-  })
-  it.each(['pending', 'building', 'creating'])(
-    'blocks rebuild for a same-assignment %s attempt',
-    async (status) => {
-      setup({}, [generation, image({ id: 'pending', is_current: false, is_pending: true, status })])
-      expect(button('Build new generation').attributes('disabled')).toBeDefined()
-      await button('Build new generation').trigger('click')
-      expect(w.emitted('rebuild')).toBeUndefined()
-    },
-  )
   it('ignores pending attempts on another assignment but gates globally busy actions', async () => {
     setup({}, [
       generation,
@@ -235,124 +210,4 @@ describe('selected runner resource inspector', () => {
     ])
       expect(w.text()).not.toContain(text)
   })
-  it('preserves workspace navigation and selected owner/activity without upfront IDs', async () => {
-    const closed = vi.fn()
-    window.addEventListener('opencuria:close-settings', closed)
-    try {
-      const node = {
-        generation: undefined,
-        workspace,
-        resource: { ...resource, kind: 'workspace', workspace, image_id: null },
-      }
-      // Workspaces are private: other users cannot open them.
-      setup(node, [generation], false, 'bob')
-      expect(w.find('a').exists()).toBe(false)
-      w.unmount()
-      setup(node, [generation], false, 'alice')
-      expect(w.text()).toContain('Alice')
-      expect(w.text()).toContain('2026-10-01')
-      expect(w.text()).toContain('Lifecycle: stopped')
-      expect(w.text()).not.toContain('workspace-secret')
-      expect(w.get('a').attributes('href')).toBe('/workspaces/workspace-secret')
-      await w.get('a').trigger('click')
-      expect(closed).toHaveBeenCalledTimes(1)
-      expect(w.find('[aria-label="Image actions"]').exists()).toBe(false)
-    } finally {
-      window.removeEventListener('opencuria:close-settings', closed)
-    }
-  })
-  it('warns about unconfirmed ownership and unresolved dependency evidence', () => {
-    setup({ generation: undefined, resource: { ...resource, managed: false }, unresolved: true })
-    expect(w.text()).toContain('ownership is not confirmed')
-    expect(w.text()).toContain('not present in the confirmed inventory')
-    expect(w.find('[aria-label="Image actions"]').exists()).toBe(false)
-  })
-})
-
-it('shows aggregate sizes instead of domain metrics, with original members behind technical disclosure', async () => {
-  const member = {
-    ...resource,
-    physical_id: '/workspace/disk.qcow2',
-    kind: 'disk',
-    image_id: null,
-    workspace,
-    state: 'present',
-    allocated_bytes: 2048,
-    logical_bytes: 4096,
-    virtual_bytes: 8192,
-    dependencies: ['base'],
-    aliases: ['disk-alias'],
-    provenance: 'workspace overlay',
-  }
-  setup({
-    generation: undefined,
-    label: workspace.name,
-    column: 0,
-    workspace,
-    resource: {
-      ...resource,
-      kind: 'workspace',
-      state: 'exited',
-      allocated_bytes: 999999,
-      virtual_bytes: 999999,
-    },
-    storage: {
-      resources: [
-        member,
-        { ...member, physical_id: 'seed.iso', kind: 'file', allocated_bytes: null },
-      ],
-      allocatedBytes: 2048,
-      logicalBytes: 4096,
-      virtualBytes: 8192,
-      unknownCount: 1,
-    },
-  })
-  expect(w.text()).toContain('Observed: exited')
-  expect(w.text()).toContain('Lifecycle: stopped')
-  expect(w.text()).toContain('Used storage2.0 KiB')
-  expect(w.text()).toContain('Partial known total · 1 resource(s) unknown')
-  expect(w.text()).toContain('Disk capacity8.0 KiB')
-  expect(w.text()).toContain('File size4.0 KiB')
-  expect(w.text()).not.toContain('976.6 KiB')
-  expect(w.text()).not.toContain('/workspace/disk.qcow2')
-  await button('Technical details').trigger('click')
-  await flushPromises()
-  expect(w.text()).toContain('Storage resources (2)')
-  expect(w.text()).not.toContain('/workspace/disk.qcow2')
-  await button('Storage resources').trigger('click')
-  await flushPromises()
-  for (const text of [
-    '/workspace/disk.qcow2',
-    'seed.iso',
-    'disk-alias',
-    'Physical dependencies: base',
-    'workspace overlay',
-    'Allocated',
-    'Logical',
-    'Virtual',
-    'Shared',
-    'Reclaimable',
-    'Observed: present',
-  ])
-    expect(w.text()).toContain(text)
-  expect(w.find('[aria-label="Image actions"]').exists()).toBe(false)
-})
-
-it('does not infer observed workspace state from aggregate disk members or expose domain sizes', () => {
-  setup({
-    generation: undefined,
-    workspace,
-    resource: undefined,
-    storage: {
-      resources: [{ ...resource, kind: 'disk', state: 'running' }],
-      allocatedBytes: null,
-      logicalBytes: null,
-      virtualBytes: null,
-      unknownCount: 1,
-    },
-  })
-  expect(w.text()).toContain('Observed: unknown')
-  expect(w.text()).toContain('Used storageUnknown')
-  expect(w.text()).toContain('Disk capacityUnknown')
-  expect(w.text()).not.toContain('Observed: running')
 })

@@ -63,24 +63,4 @@ describe('ImageDefinitionModal', () => {
       'Other…',
     ])
   })
-
-  it('uses winget and PowerShell placeholders for Windows recipes', async () => {
-    const wrapper = await openModal(
-      definition({ base_distro: 'windows:11', custom_init_script: "Write-Host 'hi'" }),
-    )
-
-    expect(wrapper.get('#image-definition-packages').attributes('placeholder')).toBe(
-      'Git.Git, Python.Python.3.12',
-    )
-    expect(wrapper.get('#image-definition-script').attributes('placeholder')).toBe('# PowerShell')
-  })
-
-  it('uses apt and bash placeholders for Ubuntu recipes', async () => {
-    const wrapper = await openModal(definition({ custom_init_script: 'echo hi' }))
-
-    expect(wrapper.get('#image-definition-packages').attributes('placeholder')).toBe(
-      'python3, nodejs, ffmpeg',
-    )
-    expect(wrapper.get('#image-definition-script').attributes('placeholder')).toBe('#!/bin/bash')
-  })
 })

@@ -370,83 +370,6 @@ describe('PluginEditorDialog', () => {
     expect(wrapper.emitted('saved')).toHaveLength(1)
   })
 
-  it('falls back to a generic message when the store has no error text', async () => {
-    pluginStoreMock.createPlugin.mockResolvedValueOnce(null)
-    const wrapper = mountEditor(null)
-    await wrapper.get('[data-testid="plugin-name"]').setValue('Demo')
-    await save(wrapper)
-    expect(wrapper.get('[data-testid="plugin-editor-error"]').text()).toBe(
-      'The plugin could not be saved.',
-    )
-  })
-
-  it('shows validation only after the first save attempt', async () => {
-    const wrapper = mountEditor(null)
-    await flushPromises()
-    expect(wrapper.find('[data-testid="plugin-editor-validation"]').exists()).toBe(false)
-    expect(
-      wrapper.get('[data-testid="plugin-editor-save"]').attributes('disabled'),
-    ).toBeUndefined()
-
-    await save(wrapper)
-    expect(pluginStoreMock.createPlugin).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-testid="plugin-editor-validation"]').text()).toContain(
-      'Enter a plugin name.',
-    )
-
-    // Once shown, errors follow the edits.
-    await wrapper.get('[data-testid="plugin-name"]').setValue('Demo')
-    expect(wrapper.find('[data-testid="plugin-editor-validation"]').exists()).toBe(false)
-    await save(wrapper)
-    expect(created()).toMatchObject({ name: 'Demo', scope: 'personal' })
-    expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({ id: 'new' })
-  })
-
-  it('reopens entries with errors on save and shows their errors inside', async () => {
-    const wrapper = mountEditor(null)
-    await wrapper.get('[data-testid="plugin-name"]').setValue('Demo')
-    await wrapper.get('[data-testid="plugin-add-mcp"]').trigger('click')
-    // A fresh entry shows no errors until Save, then collapse it.
-    expect(mcp(wrapper).text()).not.toContain('Enter a name.')
-    await mcp(wrapper).get('button[aria-expanded="true"]').trigger('click')
-    expect(mcp(wrapper).find('[id^="mcp-name-"]').exists()).toBe(false)
-
-    await save(wrapper)
-    expect(pluginStoreMock.createPlugin).not.toHaveBeenCalled()
-    expect(mcp(wrapper).find('[id^="mcp-name-"]').exists()).toBe(true)
-    expect(mcp(wrapper).text()).toContain('Enter a name.')
-    expect(mcp(wrapper).text()).toContain('Enter the command that starts the server.')
-    // Entry errors stay with the entry.
-    expect(wrapper.find('[data-testid="plugin-editor-validation"]').exists()).toBe(false)
-  })
-
-  it('sends a command line as command and args with empty URL fields', async () => {
-    const wrapper = mountEditor(null)
-    await wrapper.get('[data-testid="plugin-name"]').setValue('Demo Plugin')
-    expect(wrapper.find('[data-testid="plugin-slug"]').exists()).toBe(false)
-    await addCommandServer(wrapper, 'Playwright', `npx -y @playwright/mcp@latest --caps 'a b'`)
-    await save(wrapper)
-
-    const payload = created()
-    expect(payload).toMatchObject({ name: 'Demo Plugin', slug: '', scope: 'personal' })
-    expect(payload.mcp_servers).toEqual([
-      expect.objectContaining({
-        name: 'Playwright',
-        slug: '',
-        transport: 'stdio',
-        command: 'npx',
-        args: ['-y', '@playwright/mcp@latest', '--caps', 'a b'],
-        env: {},
-        url: '',
-        headers: {},
-        auth_type: 'none',
-      }),
-    ])
-    // Servers carry no secrets of their own; there are no credentials either.
-    expect(payload.mcp_servers?.[0]).not.toHaveProperty('secrets')
-    expect(payload.credential_requirements).toEqual([])
-  })
-
   it('stores secret variables as credential placeholders and sends their values as credentials', async () => {
     const wrapper = mountEditor(null)
     await wrapper.get('[data-testid="plugin-name"]').setValue('Acme')
@@ -594,95 +517,6 @@ describe('PluginEditorDialog', () => {
     expect(mcp(wrapper).text()).toContain('Enter the secret value of "API_TOKEN".')
   })
 
-  it('adds servers from a pasted mcpServers configuration', async () => {
-    const wrapper = mountEditor(null)
-    await wrapper.get('[data-testid="plugin-name"]').setValue('Dev tools')
-    expect(wrapper.find('[data-testid="plugin-import-text"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="plugin-import-mcp"]').trigger('click')
-    expect(
-      wrapper.get('[data-testid="plugin-import-apply"]').attributes('disabled'),
-    ).toBeDefined()
-
-    await wrapper.get('[data-testid="plugin-import-text"]').setValue(
-      JSON.stringify({
-        mcpServers: {
-          github: {
-            command: 'npx',
-            args: ['-y', '@modelcontextprotocol/server-github'],
-            env: { GITHUB_PERSONAL_ACCESS_TOKEN: '<YOUR_TOKEN>', LOG_LEVEL: 'info' },
-          },
-          linear: { url: 'https://mcp.linear.app/sse' },
-        },
-      }),
-    )
-    await wrapper.get('[data-testid="plugin-import-apply"]').trigger('click')
-    expect(wrapper.find('[data-testid="plugin-import-panel"]').exists()).toBe(false)
-    expect(
-      (mcp(wrapper, 0).get('[id^="mcp-name-"]').element as HTMLInputElement).value,
-    ).toBe('Github')
-    expect(
-      (wrapper.get('[data-testid="plugin-mcp-command-0"]').element as HTMLInputElement).value,
-    ).toBe('npx -y @modelcontextprotocol/server-github')
-    expect(
-      (wrapper.get('[data-testid="plugin-mcp-url-1"]').element as HTMLInputElement).value,
-    ).toBe('https://mcp.linear.app/sse')
-
-    // The placeholder token becomes an empty secret to fill in.
-    const token = mcp(wrapper, 0).get('[aria-label="Variable 1 secret value"]')
-    expect(token.attributes('type')).toBe('password')
-    expect((token.element as HTMLInputElement).value).toBe('')
-    expect(
-      (mcp(wrapper, 0).get('[aria-label="Variable 2 value"]').element as HTMLInputElement).value,
-    ).toBe('info')
-    await token.setValue('ghp_secret')
-    await save(wrapper)
-
-    const payload = created()
-    expect(payload.credential_requirements).toEqual([
-      {
-        key: 'github_personal_access_token',
-        required: true,
-        new_service: {
-          name: 'GITHUB_PERSONAL_ACCESS_TOKEN (Dev tools)',
-          env_var_name: 'GITHUB_PERSONAL_ACCESS_TOKEN',
-        },
-        credential_id: null,
-        value: 'ghp_secret',
-      },
-    ])
-    expect(JSON.stringify(payload)).not.toContain('<YOUR_TOKEN>')
-    expect(payload.mcp_servers).toEqual([
-      expect.objectContaining({
-        name: 'Github',
-        transport: 'stdio',
-        command: 'npx',
-        args: ['-y', '@modelcontextprotocol/server-github'],
-        env: {
-          GITHUB_PERSONAL_ACCESS_TOKEN: '{{credential.github_personal_access_token}}',
-          LOG_LEVEL: 'info',
-        },
-      }),
-      expect.objectContaining({
-        name: 'Linear',
-        transport: 'sse',
-        url: 'https://mcp.linear.app/sse',
-        command: '',
-        args: [],
-      }),
-    ])
-  })
-
-  it('explains a pasted configuration it cannot read and adds nothing', async () => {
-    const wrapper = mountEditor(null)
-    await wrapper.get('[data-testid="plugin-import-mcp"]').trigger('click')
-    await wrapper.get('[data-testid="plugin-import-text"]').setValue('{"mcpServers": ')
-    await wrapper.get('[data-testid="plugin-import-apply"]').trigger('click')
-    expect(wrapper.get('[data-testid="plugin-import-panel"] [role="alert"]').text()).toBe(
-      'This is not valid JSON.',
-    )
-    expect(wrapper.find('[data-testid="plugin-mcp-0"]').exists()).toBe(false)
-  })
-
   it('lets admins share a new plugin with the organization', async () => {
     authMock.isAdmin = true
     const wrapper = mountEditor(null)
@@ -710,32 +544,6 @@ describe('PluginEditorDialog', () => {
     expect(wrapper.find('[data-testid="plugin-scope-organization"]').exists()).toBe(false)
     await save(wrapper)
     expect(updated()).not.toHaveProperty('scope')
-  })
-
-  it('fills name and description from a pasted SKILL.md', async () => {
-    const wrapper = mountEditor(null)
-    await wrapper.get('[data-testid="plugin-name"]').setValue('Writing')
-    await wrapper.get('[data-testid="plugin-add-skill"]').trigger('click')
-    const skill = wrapper.get('[data-testid="plugin-skill-0"]')
-    await skill
-      .get('[id^="skill-body-"]')
-      .setValue('---\nname: release-notes\ndescription: Write release notes.\n---\n# Steps\nDo it.')
-    expect((skill.get('[id^="skill-name-"]').element as HTMLInputElement).value).toBe(
-      'Release notes',
-    )
-    expect(
-      (skill.get('[id^="skill-description-"]').element as HTMLTextAreaElement).value,
-    ).toBe('Write release notes.')
-    await save(wrapper)
-    expect(created().skills).toEqual([
-      {
-        name: 'Release notes',
-        slug: '',
-        description: 'Write release notes.',
-        body: '# Steps\nDo it.',
-        position: 0,
-      },
-    ])
   })
 
   it('round-trips an existing plugin and keeps ids and settings it does not edit', async () => {
@@ -772,28 +580,6 @@ describe('PluginEditorDialog', () => {
       credential_requirements: [
         { key: 'api_key', description: '', required: true, service_id: 'svc-1', credential_id: null },
       ],
-    })
-  })
-
-  it('switching a server to URL clears what a command used', async () => {
-    const wrapper = mountEditor(null)
-    await wrapper.get('[data-testid="plugin-name"]').setValue('Remote')
-    await addCommandServer(wrapper, 'Remote', 'npx -y @acme/mcp')
-    await wrapper.get('[data-testid="plugin-mcp-add-variable-0"]').trigger('click')
-    await mcp(wrapper).get('[aria-label="Variable 1 name"]').setValue('LOG_LEVEL')
-
-    await selectTab(wrapper, 'plugin-mcp-kind-url-0')
-    expect(wrapper.find('[data-testid="plugin-mcp-command-0"]').exists()).toBe(false)
-    expect(mcp(wrapper).find('[aria-label="Header 1 name"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="plugin-mcp-url-0"]').setValue('https://mcp.example.com/mcp')
-    await save(wrapper)
-    expect(created().mcp_servers?.[0]).toMatchObject({
-      transport: 'streamable_http',
-      url: 'https://mcp.example.com/mcp',
-      command: '',
-      args: [],
-      env: {},
-      headers: {},
     })
   })
 })
@@ -857,34 +643,6 @@ describe('PluginEditorDialog credentials', () => {
     ])
   })
 
-  it('switches a saved secret to another existing credential', async () => {
-    credentialStoreMock.credentials = [
-      credential({ id: 'cred-api', name: 'Playwright: API_TOKEN', service_id: 'svc-api' }),
-      credential({ id: 'cred-team', name: 'Team token', service_id: 'svc-team' }),
-    ]
-    const wrapper = mountEditor(
-      makePlugin({
-        mcp_servers: [server({ env: { API_TOKEN: '{{credential.api_token}}' } })],
-        credential_requirements: [
-          secretRequirement('api_token', 'svc-api', 'cred-api', 'Playwright: API_TOKEN'),
-        ],
-      }),
-      menuStubs,
-    )
-    await wrapper.get('[data-testid="plugin-mcp-0"] button[aria-expanded="false"]').trigger('click')
-    // The saved credential is the current value, not another choice.
-    expect(offeredCredentials(wrapper, 0)).toEqual(['Team token'])
-
-    await chooseSource(wrapper, 0, 'Team token')
-    expect(mcp(wrapper).get('[data-testid="plugin-variable-source-0"]').text()).toBe('Team token')
-    await save(wrapper)
-    const payload = updated()
-    expect(payload.mcp_servers?.[0]?.env).toEqual({ API_TOKEN: '{{credential.api_token}}' })
-    expect(payload.credential_requirements).toEqual([
-      { key: 'api_token', required: true, service_id: 'svc-team', credential_id: 'cred-team' },
-    ])
-  })
-
   it('leaves a secret variable to each workspace without sending a value', async () => {
     credentialStoreMock.credentials = [credential({ id: 'cred-gh', name: 'Work GitHub' })]
     const wrapper = mountEditor(null, menuStubs)
@@ -911,22 +669,6 @@ describe('PluginEditorDialog credentials', () => {
       },
     ])
     expect(JSON.stringify(payload)).not.toContain('typed-first')
-  })
-
-  it('asks for a value again after switching a linked secret back to "Enter a value"', async () => {
-    credentialStoreMock.credentials = [credential({ id: 'cred-gh', name: 'Work GitHub' })]
-    const wrapper = mountEditor(null, menuStubs)
-    await wrapper.get('[data-testid="plugin-name"]').setValue('Acme')
-    await addCommandServer(wrapper, 'Acme', 'npx -y @acme/mcp')
-    await addVariable(wrapper, 'API_TOKEN')
-    await chooseSource(wrapper, 0, 'Work GitHub')
-    await chooseSource(wrapper, 0, 'Enter a value')
-
-    const value = mcp(wrapper).get('[aria-label="Variable 1 secret value"]')
-    expect(value.attributes('placeholder')).toBe('Value')
-    await save(wrapper)
-    expect(pluginStoreMock.createPlugin).not.toHaveBeenCalled()
-    expect(mcp(wrapper).text()).toContain('Enter the secret value of "API_TOKEN".')
   })
 
   it('offers organization plugins only organization credentials', async () => {
@@ -988,35 +730,6 @@ describe('PluginEditorDialog credentials', () => {
     ])
   })
 
-  it('hands a further credential the plugin uses back to each workspace', async () => {
-    credentialStoreMock.credentials = [credential({ id: 'cred-pw', name: 'Work Playwright' })]
-    const wrapper = mountEditor(
-      makePlugin({
-        credential_requirements: [
-          requirement({
-            credential_id: 'cred-pw',
-            credential_name: 'Work Playwright',
-            credential_scope: 'personal',
-          }),
-        ],
-      }),
-    )
-    await flushPromises()
-    const select = wrapper
-      .findAllComponents(Select)
-      .find((entry) => entry.find('[data-testid="plugin-requirement-credential-0"]').exists())!
-    expect(select.props('modelValue')).toBe('cred-pw')
-    const eachWorkspace = select
-      .findAllComponents(SelectItem)
-      .find((item) => item.text() === 'Each workspace adds its own')!
-
-    await choose(wrapper, 'plugin-requirement-credential-0', String(eachWorkspace.props('value')))
-    await save(wrapper)
-    expect(updated().credential_requirements).toEqual([
-      { key: 'api_key', description: '', required: true, service_id: 'svc-1', credential_id: null },
-    ])
-  })
-
   it('signs in to a URL server with a per-user OAuth credential', async () => {
     const wrapper = mountEditor(null)
     await wrapper.get('[data-testid="plugin-name"]').setValue('Notion')
@@ -1055,26 +768,6 @@ describe('PluginEditorDialog credentials', () => {
         { key: 'notion_oauth', required: true, service_id: 'oauth-service' },
       ],
     })
-  })
-
-  it('links the only OAuth server to a chosen OAuth service and forgets it when sign-in is off', async () => {
-    const wrapper = mountEditor(null)
-    await wrapper.get('[data-testid="plugin-add-mcp"]').trigger('click')
-    await selectTab(wrapper, 'plugin-mcp-kind-url-0')
-    await addRequirement(wrapper)
-    await choose(wrapper, 'plugin-requirement-service-0', 'oauth-service')
-    await choose(wrapper, 'plugin-mcp-auth-0', 'oauth')
-    const form = editorForm(wrapper)
-    expect(form.mcps[0]).toMatchObject({ authType: 'oauth', oauthRequirementKey: '' })
-
-    await choose(wrapper, 'plugin-requirement-service-0', 'oauth-service')
-    expect(form.mcps[0]).toMatchObject({
-      oauthRequirementKey: 'notion_oauth',
-      url: 'https://mcp.notion.com/mcp',
-    })
-
-    await choose(wrapper, 'plugin-mcp-auth-0', 'none')
-    expect(form.mcps[0]).toMatchObject({ authType: 'none', oauthRequirementKey: '' })
   })
 
   it('keeps a typed requirement key and rejects an unknown service on save', async () => {

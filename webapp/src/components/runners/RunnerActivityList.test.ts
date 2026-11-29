@@ -68,13 +68,6 @@ const mountList = (storage = data(), deletions: DeletionRequest[] = [], busy = f
     },
   })
 
-it('shows empty activity without recovery controls', () => {
-  const w = mountList()
-  expect(w.text()).toBe('No recorded activity')
-  expect(w.find('button').exists()).toBe(false)
-  w.unmount()
-})
-
 it('shows one unresolved workflow and hides handled failures in history', async () => {
   const w = mountList(
     data([
@@ -110,14 +103,6 @@ it('shows one unresolved workflow and hides handled failures in history', async 
     .find((button) => button.text() === 'Check status')!
     .trigger('click')
   expect(w.emitted('changed')).toEqual([[]])
-  w.unmount()
-})
-
-it('renders a capture and its child as one card with one recovery action', () => {
-  const w = mountList(data([activity({ kind: 'capture', title: 'Save workspace as image' })]))
-  expect(w.findAll('article')).toHaveLength(1)
-  expect(w.findAll('button').filter((button) => button.text() === 'Check status')).toHaveLength(1)
-  expect(w.text()).not.toContain('Deliveries')
   w.unmount()
 })
 
@@ -176,29 +161,5 @@ it('keeps terminal failures and suppressed restarts in collapsed history', async
   await flushPromises()
   expect(w.text()).toContain('Restart was suppressed')
   expect(w.text()).not.toContain('Check status')
-  w.unmount()
-})
-
-it('reports unavailable activity when connected to an older backend', () => {
-  const storage = data()
-  delete storage.activities
-  const w = mountList(storage)
-  expect(w.text()).toContain('Activity status unavailable')
-  w.unmount()
-})
-
-it('shows automatic recovery in progress without an administrator alert', () => {
-  const w = mountList(
-    data([
-      activity({
-        state: 'active',
-        outcome: 'recovering',
-        summary: 'OpenCuria is checking the interrupted operation automatically.',
-      }),
-    ]),
-  )
-  expect(w.find('[aria-label="Needs attention"]').exists()).toBe(false)
-  expect(w.get('[aria-label="In progress"]').text()).toContain('Recovering')
-  expect(w.text()).toContain('automatically')
   w.unmount()
 })

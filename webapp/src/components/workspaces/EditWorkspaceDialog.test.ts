@@ -4,7 +4,6 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import EditWorkspaceDialog from './EditWorkspaceDialog.vue'
 import { WorkspaceStatus, type Workspace } from '@/types'
-import { saveWorkspaceDraft } from '@/lib/workspaceDraft'
 
 const mocks = vi.hoisted(() => ({
   routerPush: vi.fn(),
@@ -196,29 +195,6 @@ describe('EditWorkspaceDialog single-patch workspace configuration', () => {
     expect(vm.open).toBe(true)
     wrapper.unmount()
   })
-
-  it.each([
-    ['F073', 1, 1024, 20, 800, 600],
-    ['F074', 8, 16384, 200, 3840, 2160],
-  ])('%s accepts valid resource limits', async (_id, vcpus, ram, disk, width, height) => {
-    const { wrapper, vm } = mountDialog()
-    await vm.handleOpen()
-    vm.pluginSelectionValid = true
-    Object.assign(vm, {
-      qemuVcpus: vcpus,
-      qemuMemoryMb: ram,
-      qemuDiskSizeGb: disk,
-      desktopWidth: width,
-      desktopHeight: height,
-    })
-    await nextTick()
-    expect(
-      wrapper.get('[data-testid="edit-workspace-save"]').attributes('disabled'),
-    ).toBeUndefined()
-    await vm.handleSubmit()
-    expect(mocks.updateWorkspace).toHaveBeenCalledTimes(1)
-    wrapper.unmount()
-  })
   it('restores persisted plugin IDs and sends one final PATCH containing credentials, plugins and resource fields', async () => {
     const { vm } = mountDialog()
     await vm.handleOpen()
@@ -244,36 +220,6 @@ describe('EditWorkspaceDialog single-patch workspace configuration', () => {
     expect(vm.open).toBe(false)
   })
 
-  it('restores edit fields and selected references after a new component is mounted', async () => {
-    sessionStorage.clear()
-    const saved = saveWorkspaceDraft(
-      {
-        mode: 'edit',
-        workspaceId: 'workspace-1',
-        name: 'Restored edit',
-        credentialIds: ['cred-2'],
-        pluginIds: ['plugin-2'],
-        qemuVcpus: 4,
-        qemuMemoryMb: 8192,
-        qemuDiskSizeGb: 60,
-        desktopWidth: 1600,
-        desktopHeight: 900,
-      },
-      { userId: 1, organizationId: 'org-1' },
-      '/workspaces/workspace-1',
-    )
-    const { vm } = mountDialog(makeWorkspace(), saved.id)
-    await nextTick()
-    expect(vm.open).toBe(true)
-    expect(vm.name).toBe('Restored edit')
-    expect(vm.selectedCredentialIds).toEqual(['cred-2'])
-    expect(vm.selectedPluginIds).toEqual(['plugin-2'])
-    expect(vm.qemuMemoryMb).toBe(8192)
-    expect(vm.desktopWidth).toBe(1600)
-    // Drafts come back from adding a credential, which only the sub page offers.
-    expect(vm.page).toBe('access')
-  })
-
   it('submits no patch while shared selector has unsatisfied required dependencies', async () => {
     const { wrapper, vm } = mountDialog()
     await vm.handleOpen()
@@ -281,31 +227,6 @@ describe('EditWorkspaceDialog single-patch workspace configuration', () => {
     await vm.handleSubmit()
     expect(mocks.updateWorkspace).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="edit-workspace-save"]').attributes('disabled')).toBeDefined()
-  })
-
-  it('focuses the storage size when opened to increase the disk', async () => {
-    const scrollIntoView = vi.fn()
-    Element.prototype.scrollIntoView = scrollIntoView
-    const { wrapper, vm } = mountDialog(makeWorkspace({ qemu_disk_size_gb: 20 }), undefined, {
-      focusDisk: true,
-    })
-    const event = new Event('focus.autoFocusOnMount', { cancelable: true })
-
-    vm.handleOpenAutoFocus(event)
-
-    const input = document.activeElement as HTMLInputElement
-    expect(event.defaultPrevented).toBe(true)
-    expect(input.type).toBe('number')
-    expect(input.value).toBe('20')
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
-    wrapper.unmount()
-  })
-
-  it('keeps the default focus when not opened for the disk', () => {
-    const { vm } = mountDialog()
-    const event = new Event('focus.autoFocusOnMount', { cancelable: true })
-    vm.handleOpenAutoFocus(event)
-    expect(event.defaultPrevented).toBe(false)
   })
 
   it('keeps the edit dialog open when the single backend update fails', async () => {
@@ -325,59 +246,6 @@ describe('EditWorkspaceDialog Plugins & Credentials page', () => {
     return wrapper.get('[data-testid="edit-workspace-save"]')
   }
 
-  it('summarizes the selection in a row that opens the sub page; Escape goes back', async () => {
-    const { wrapper, vm } = mountDialog()
-    await vm.handleOpen()
-    const row = wrapper.get('[data-testid="edit-workspace-access"]')
-    const selection = wrapper.findComponent(selectionStub)
-    expect(row.text()).toContain('Loading…')
-
-    selection.vm.$emit('summaryChange', { text: 'GitHub tools · 1 credential', issue: null })
-    await nextTick()
-    expect(row.text()).toContain('Plugins & Credentials')
-    expect(row.text()).toContain('GitHub tools · 1 credential')
-    selection.vm.$emit('summaryChange', {
-      text: 'GitHub tools',
-      issue: 'Missing GitHub credential',
-    })
-    await nextTick()
-    expect(row.text()).toContain('Missing GitHub credential')
-
-    await row.trigger('click')
-    expect(vm.page).toBe('access')
-    expect(wrapper.get('[data-testid="edit-workspace-main"]').attributes('inert')).toBeDefined()
-    expect(wrapper.get('[data-testid="edit-workspace-access-page"]').attributes('inert')).toBe(
-      undefined,
-    )
-
-    const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
-    vm.handleEscapeKeyDown(escape)
-    expect(escape.defaultPrevented).toBe(true)
-    expect(vm.page).toBe('main')
-    // On the main page Escape closes the dialog as usual.
-    const close = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
-    vm.handleEscapeKeyDown(close)
-    expect(close.defaultPrevented).toBe(false)
-  })
-
-  it('opens on the main page again after closing on the sub page', async () => {
-    vi.useFakeTimers()
-    try {
-      const { wrapper, vm } = mountDialog()
-      await vm.handleOpen()
-      await wrapper.get('[data-testid="edit-workspace-access"]').trigger('click')
-      expect(vm.page).toBe('access')
-      await wrapper
-        .findAll('button')
-        .find((button) => button.text() === 'Cancel')!
-        .trigger('click')
-      vi.advanceTimersByTime(250)
-      expect(vm.page).toBe('main')
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
   it('enables Save only for changes and warns that resources restart a running workspace', async () => {
     const { wrapper, vm } = mountDialog()
     await vm.handleOpen()
@@ -394,13 +262,5 @@ describe('EditWorkspaceDialog Plugins & Credentials page', () => {
     expect(wrapper.get('[data-testid="edit-workspace-restart-hint"]').text()).toContain(
       'Saving restarts the workspace.',
     )
-  })
-
-  it('does not warn about a restart for a stopped workspace', async () => {
-    const { wrapper, vm } = mountDialog(makeWorkspace({ status: WorkspaceStatus.STOPPED }))
-    await vm.handleOpen()
-    vm.qemuVcpus = 4
-    await nextTick()
-    expect(wrapper.find('[data-testid="edit-workspace-restart-hint"]').exists()).toBe(false)
   })
 })

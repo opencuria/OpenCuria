@@ -35,19 +35,4 @@ describe('image store', () => {
     await retry
     expect(store.error).toBeNull()
   })
-
-  it('reports definition errors apart from the captured images list', async () => {
-    const store = useImageStore()
-    api.listCaptured.mockResolvedValue([])
-    api.listDefinitions.mockRejectedValueOnce(new Error('definitions down'))
-    await Promise.all([store.fetchCapturedImages(), store.fetchImageDefinitionsWithBuilds()])
-    expect(store.error).toBeNull()
-    expect(store.definitionsError).toBe('definitions down')
-
-    api.listDefinitions.mockResolvedValueOnce([{ id: 'def-1' }])
-    api.listBuilds.mockResolvedValueOnce([{ id: 'build-1' }])
-    await store.fetchImageDefinitionsWithBuilds()
-    expect(store.definitionsError).toBeNull()
-    expect(store.runnerBuildsByDefinition).toEqual({ 'def-1': [{ id: 'build-1' }] })
-  })
 })

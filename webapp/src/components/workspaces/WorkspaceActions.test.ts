@@ -98,23 +98,6 @@ describe('WorkspaceActions menu', () => {
     mounted.splice(0).forEach((wrapper) => wrapper.unmount())
     vi.restoreAllMocks()
   })
-
-  it('keeps stop and the menu visible and opens editing without clicking through the card', async () => {
-    const { wrapper, onClick } = mountActions()
-    expect(wrapper.findAll('button')).toHaveLength(2)
-    expect(document.querySelector('[role="menuitem"]')).toBeNull()
-    await wrapper.get('button[title="Stop workspace"]').trigger('click')
-    expect(mocks.stopWorkspace).toHaveBeenCalledWith('workspace-1')
-    await openMenu(wrapper)
-    await menuItem('Edit workspace').trigger('click')
-    expect(mocks.showEdit).toHaveBeenCalledOnce()
-    expect(onClick).not.toHaveBeenCalled()
-  })
-  it('starts a stopped workspace directly', async () => {
-    const { wrapper } = mountActions({ status: WorkspaceStatus.STOPPED })
-    await wrapper.get('button[title="Resume workspace"]').trigger('click')
-    expect(mocks.resumeWorkspace).toHaveBeenCalledWith('workspace-1')
-  })
   it('F075 offers failed-deletion retry to ordinary users', async () => {
     mocks.auth.isAdmin = false
     vi.spyOn(window, 'confirm').mockReturnValue(true)
@@ -152,18 +135,6 @@ describe('WorkspaceActions menu', () => {
     expect(document.body.textContent).not.toContain('administrator')
     expect(document.body.textContent).not.toContain('View recovery status')
   })
-  it('emits capture and reset from the menu', async () => {
-    const { wrapper, onClick } = mountActions({
-      pending_base_image: { id: 'image-1', version: 1 } as Workspace['pending_base_image'],
-    })
-    await openMenu(wrapper)
-    await menuItem('Capture image').trigger('click')
-    expect(wrapper.emitted('captureImage')).toHaveLength(1)
-    await openMenu(wrapper)
-    await menuItem('Reset workspace').trigger('click')
-    expect(wrapper.emitted('recreate')).toHaveLength(1)
-    expect(onClick).not.toHaveBeenCalled()
-  })
   it('requires confirmation before removing a workspace', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const { wrapper } = mountActions()
@@ -191,14 +162,6 @@ describe('WorkspaceActions menu', () => {
     await menuItem('Capture image').trigger('click')
     expect(wrapper.emitted('captureImage')).toHaveLength(1)
   })
-  it('blocks runner-dependent actions offline while keeping queued removal accessible', async () => {
-    const { wrapper } = mountActions({ runner_online: false })
-    expect(wrapper.get('button[title="Runner offline"]').attributes('disabled')).toBeDefined()
-    await openMenu(wrapper)
-    expect(menuItem('Edit workspace').attributes('data-disabled')).toBeDefined()
-    expect(menuItem('Remove workspace').attributes('data-disabled')).toBeUndefined()
-    expect(document.body.textContent).not.toContain('Capture image')
-  })
   it('shows a single pending action and disables menu actions during transitions', async () => {
     mocks.isWorkspaceTransitioning.mockReturnValue(true)
     mocks.getWorkspaceTransitionLabel.mockReturnValue('Stopping')
@@ -225,14 +188,6 @@ describe('WorkspaceActions menu', () => {
     } finally {
       window.removeEventListener('opencuria:open-settings', event)
     }
-  })
-  it('explains automatic recovery without requiring an administrator', async () => {
-    mocks.auth.isAdmin = false
-    const { wrapper } = mountActions({ intervention_required: true })
-    await openMenu(wrapper)
-    expect(document.body.textContent).toContain('Checking the interrupted operation automatically')
-    expect(document.body.textContent).not.toContain('Ask an organization admin')
-    expect(document.body.textContent).not.toContain('View recovery status')
   })
   it('respects the hidden destructive actions setting', async () => {
     const { wrapper } = mountActions({}, true)

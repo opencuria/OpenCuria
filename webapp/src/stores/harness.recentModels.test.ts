@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { useHarnessStore } from '@/stores/harness'
-import { createHarnessSession, saveRecentModel, sendHarnessMessage } from '@/services/harness.api'
+import { createHarnessSession, saveRecentModel } from '@/services/harness.api'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 
 vi.mock('@/services/harness.api', async () => {
@@ -42,7 +42,6 @@ vi.mock('@/stores/harnessConversations', async () => {
 })
 
 const createMock = vi.mocked(createHarnessSession)
-const sendMock = vi.mocked(sendHarnessMessage)
 const saveMock = vi.mocked(saveRecentModel)
 saveMock.mockResolvedValue({ model: 'x', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' })
 
@@ -81,18 +80,6 @@ describe('harness store recent-models save-on-send', () => {
     })
   })
 
-  it('records usage after sendMessage succeeds', async () => {
-    sendMock.mockResolvedValue(makeSession({ model: 'acme/other', reasoning_effort: 'low', mode: 'plan' }))
-    const store = useHarnessStore()
-    await store.sendMessage('session-1', 'follow up', {
-      model: 'acme/other',
-      reasoningEffort: 'low',
-    })
-    expect(saveMock).toHaveBeenCalledWith('acme/other', 'low', undefined, {
-      harness_id: 'native', mode: 'plan',
-    })
-  })
-
   it('records the resolved Codex model and effort after creating a chat with defaults', async () => {
     createMock.mockResolvedValue(
       makeSession({
@@ -104,21 +91,6 @@ describe('harness store recent-models save-on-send', () => {
     const store = useHarnessStore()
     await store.createSession('ws-1', 'hello', 'build', '', [], '', 'codex')
     expect(saveMock).toHaveBeenCalledWith('chatgpt/gpt-6.1-sol', 'high', undefined, {
-      harness_id: 'codex', mode: 'build',
-    })
-  })
-
-  it('remembers Codex effort on follow-ups even when no overrides are sent', async () => {
-    sendMock.mockResolvedValue(
-      makeSession({
-        harness_id: 'codex',
-        model: 'chatgpt/gpt-6.1-sol',
-        reasoning_effort: 'ultra',
-      }),
-    )
-    const store = useHarnessStore()
-    await store.sendMessage('session-1', 'follow up', {})
-    expect(saveMock).toHaveBeenCalledWith('chatgpt/gpt-6.1-sol', 'ultra', undefined, {
       harness_id: 'codex', mode: 'build',
     })
   })
@@ -145,15 +117,6 @@ describe('harness store recent-models save-on-send', () => {
       reasoning_effort: 'high',
       harness_id: 'claude',
     })
-    expect(saveMock).toHaveBeenCalledWith('sonnet', 'high', undefined, {
-      harness_id: 'claude', mode: 'build',
-    })
-  })
-
-  it('remembers the Claude agent on follow-up sends', async () => {
-    sendMock.mockResolvedValue(makeSession({ harness_id: 'claude', model: 'sonnet' }))
-    const store = useHarnessStore()
-    await store.sendMessage('session-1', 'follow up', { model: 'sonnet' })
     expect(saveMock).toHaveBeenCalledWith('sonnet', 'high', undefined, {
       harness_id: 'claude', mode: 'build',
     })

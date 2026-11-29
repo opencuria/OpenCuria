@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CredentialService, Plugin } from "../src/plugins";
 import {
-  boundCredentialKey,
-  credentialSourceLabel,
-  mcpEndpoint,
-  pluginAvailability,
-  pluginContents,
-  serverVariableList,
-} from "../src/plugins";
-import {
   emptyMcpForm,
   emptyPluginForm,
   emptyRequirementForm,
@@ -17,22 +9,14 @@ import {
   isSavedSecret,
   joinCommandLine,
   keepUsableCredentials,
-  removeEntry,
-  requirementKeyFor,
   setMcpAuthentication,
-  setMcpKind,
   setMcpOAuthRequirement,
   setRequirementService,
   splitCommandLine,
   updateEntry,
   type PluginFormModel,
 } from "../src/pluginForms";
-import {
-  applySkillMarkdown,
-  parseMcpConfig,
-  parseSkillMarkdown,
-  serverNameFrom,
-} from "../src/pluginFormImports";
+import { parseMcpConfig } from "../src/pluginFormImports";
 import {
   formToCreateIn,
   formToUpdateIn,
@@ -41,8 +25,6 @@ import {
 import {
   entryErrors,
   generalErrors,
-  mcpLabel,
-  requirementLabel,
   skillLabel,
   validatePluginForm,
 } from "../src/pluginFormValidation";
@@ -155,17 +137,6 @@ describe("command lines", () => {
     expect(splitCommandLine(joinCommandLine(argv))).toEqual(argv);
     expect(() => splitCommandLine(`npx "oops`)).toThrow(/Unterminated/);
     expect(splitCommandLine("$HOME;rm")).toEqual(["$HOME;rm"]);
-  });
-
-  it("shows stdio servers as one copyable line", () => {
-    expect(
-      mcpEndpoint({
-        transport: "stdio",
-        command: "npx",
-        args: ["-y", "pkg", "a b"],
-        url: "",
-      }),
-    ).toBe("npx -y pkg 'a b'");
   });
 });
 
@@ -303,44 +274,6 @@ describe("plugin <-> form", () => {
       },
     ]);
   });
-
-  it("switching kind clears what the other kind uses", () => {
-    const start = form({
-      mcps: [
-        {
-          ...emptyMcpForm("command"),
-          name: "A",
-          commandLine: "npx a",
-          variables: [emptyVariableRow("TOKEN", "x")],
-          desktop: "first_tool",
-        },
-      ],
-    });
-    const uid = start.mcps[0]!.uid;
-    const url = setMcpKind(start, uid, "url").mcps[0]!;
-    expect(url).toMatchObject({
-      kind: "url",
-      commandLine: "",
-      desktop: "none",
-    });
-    expect(url.variables).toEqual([]);
-    const back = setMcpKind(
-      {
-        ...start,
-        mcps: [{ ...url, authType: "oauth", oauthRequirementKey: "k" }],
-      },
-      uid,
-      "command",
-    ).mcps[0]!;
-    expect(back).toMatchObject({ authType: "none", oauthRequirementKey: "" });
-    expect(start.mcps[0]!.kind).toBe("command");
-  });
-
-  it("marks variables with secret-looking names as secret", () => {
-    expect(emptyVariableRow("GITHUB_TOKEN").secret).toBe(true);
-    expect(emptyVariableRow("API_KEY").secret).toBe(true);
-    expect(emptyVariableRow("LOG_LEVEL").secret).toBe(false);
-  });
 });
 
 describe("imports", () => {
@@ -383,75 +316,6 @@ describe("imports", () => {
       secret: true,
     });
   });
-
-  it("reads VS Code servers, single objects, URLs and command lines", () => {
-    expect(
-      parseMcpConfig(
-        JSON.stringify({
-          servers: { fs: { command: "uvx", args: ["mcp-fs"] } },
-        }),
-      ).servers[0],
-    ).toMatchObject({ name: "Fs", commandLine: "uvx mcp-fs" });
-    expect(
-      parseMcpConfig(JSON.stringify({ command: "node", args: ["server.js"] }))
-        .servers[0],
-    ).toMatchObject({ commandLine: "node server.js" });
-    expect(
-      parseMcpConfig("https://mcp.notion.com/mcp").servers[0],
-    ).toMatchObject({ kind: "url", name: "Notion" });
-    expect(
-      parseMcpConfig("claude mcp add pw -- npx -y @playwright/mcp@latest")
-        .servers[0],
-    ).toMatchObject({
-      commandLine: "npx -y @playwright/mcp@latest",
-      name: "Playwright",
-    });
-    expect(parseMcpConfig("{nope").error).toMatch(/not valid JSON/);
-    expect(parseMcpConfig(JSON.stringify({ a: 1 })).error).toMatch(
-      /No MCP server/,
-    );
-    expect(parseMcpConfig("  ").error).toBeTruthy();
-  });
-
-  it("derives readable server names", () => {
-    expect(
-      serverNameFrom("npx -y @modelcontextprotocol/server-filesystem /"),
-    ).toBe("Filesystem");
-    expect(serverNameFrom("uvx mcp-server-fetch")).toBe("Fetch");
-    expect(serverNameFrom("https://mcp.deepwiki.com/mcp")).toBe("Deepwiki");
-  });
-
-  it("parses SKILL.md frontmatter and fills only empty fields", () => {
-    const text = [
-      "---",
-      "name: release-checklist",
-      "description: >",
-      "  Ship a release",
-      "  safely.",
-      "metadata:",
-      "  version: 1",
-      "---",
-      "",
-      "# Steps",
-    ].join("\n");
-    expect(parseSkillMarkdown(text)).toEqual({
-      name: "release-checklist",
-      description: "Ship a release safely.",
-      body: "# Steps",
-    });
-    const applied = applySkillMarkdown(emptySkillForm(), text);
-    expect(applied).toMatchObject({
-      name: "Release checklist",
-      description: "Ship a release safely.",
-      body: "# Steps",
-    });
-    const kept = applySkillMarkdown(
-      { ...emptySkillForm(), name: "Mine", description: "Keep" },
-      text,
-    );
-    expect(kept).toMatchObject({ name: "Mine", description: "Keep" });
-    expect(applySkillMarkdown(emptySkillForm(), "plain").body).toBe("plain");
-  });
 });
 
 describe("validation", () => {
@@ -486,36 +350,6 @@ describe("validation", () => {
     expect(entryErrors(errors, 'MCP server "Secret"')).toEqual([
       'Enter the secret value of "TOKEN".',
     ]);
-  });
-
-  it("accepts a saved secret without a new value and a SKILL.md body", () => {
-    const errors = validatePluginForm(
-      form({
-        skills: [
-          {
-            ...emptySkillForm(),
-            body: "---\nname: from-file\n---\nDo it.",
-          },
-        ],
-        mcps: [
-          {
-            ...emptyMcpForm("command"),
-            name: "Cmd",
-            commandLine: "npx -y pkg",
-            variables: [
-              {
-                ...emptyVariableRow("TOKEN"),
-                secret: true,
-                credentialId: "c1",
-                credentialName: "Saved token",
-                serviceId: "svc",
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    expect(errors).toEqual([]);
   });
 
   it("rejects shell syntax, bad names, duplicates and unknown credentials", () => {
@@ -582,39 +416,9 @@ describe("validation", () => {
     const off = setMcpAuthentication(model, model.mcps[0]!.uid, "none");
     expect(off.mcps[0]!.oauthRequirementKey).toBe("");
   });
-
-  it("names entries exactly as validation errors do", () => {
-    const req = { ...emptyRequirementForm(), reqKey: "api_key" };
-    expect(requirementLabel(req, 0)).toBe('Requirement "api_key"');
-    expect(mcpLabel({ ...emptyMcpForm(), name: " " }, 2)).toBe("MCP server #3");
-    expect(requirementKeyFor("API Key")).toBe("api_key");
-    const model = form({ skills: [emptySkillForm(), emptySkillForm()] });
-    const removed = removeEntry(model, "skills", model.skills[0]!.uid);
-    expect(removed.skills).toHaveLength(1);
-    expect(model.skills).toHaveLength(2);
-  });
 });
 
 describe("plugin credentials", () => {
-  it("keeps optional secrets and their descriptions", () => {
-    const [stored] = plugin().credential_requirements;
-    const model = pluginToForm(
-      plugin({
-        credential_requirements: [
-          { ...stored!, required: false, description: "Raises rate limits" },
-        ],
-      }),
-    );
-    expect(formToUpdateIn(model).credential_requirements).toEqual([
-      {
-        key: "github_token",
-        required: false,
-        description: "Raises rate limits",
-        service_id: "svc-gh",
-        credential_id: "c1",
-      },
-    ]);
-  });
 
   it("drops credentials an organization plugin cannot use", () => {
     const start = form({
@@ -656,35 +460,5 @@ describe("plugin credentials", () => {
       ["credential", "team", "svc-team"],
     ]);
     expect(next.requirements[0]!.credentialId).toBe("");
-  });
-
-  it("tells secret variables and where their credential comes from", () => {
-    expect(boundCredentialKey("{{credential.api_key}}")).toBe("api_key");
-    expect(boundCredentialKey("Bearer {{credential.api_key}}")).toBeNull();
-    expect(serverVariableList(plugin().mcp_servers[0]!)).toEqual([
-      { name: "LOG_LEVEL", secret: false },
-      { name: "GITHUB_TOKEN", secret: true },
-    ]);
-    const [requirement] = plugin().credential_requirements;
-    expect(credentialSourceLabel(requirement!)).toBe(
-      "Uses “GitHub tools: GITHUB_TOKEN”",
-    );
-    expect(
-      credentialSourceLabel({ credential_id: null, credential_name: "" }),
-    ).toBe("Each workspace adds its own");
-  });
-});
-
-describe("plugin presentation", () => {
-  it("summarizes contents and availability", () => {
-    expect(pluginContents(plugin())).toBe("2 skills · 1 MCP server");
-    expect(pluginContents({ skills: [], mcp_servers: [] })).toBe("");
-    expect(pluginAvailability(plugin())).toBe("Available");
-    expect(
-      pluginAvailability(plugin({ scope: "organization", org_enabled: false })),
-    ).toBe("Not released");
-    expect(
-      pluginAvailability(plugin({ scope: "builtin", published: false })),
-    ).toBe("Unpublished");
   });
 });

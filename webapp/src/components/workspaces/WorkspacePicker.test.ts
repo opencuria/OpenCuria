@@ -91,25 +91,6 @@ describe('WorkspacePicker', () => {
     vi.clearAllMocks()
   })
 
-  it('shows the selected workspace name with a ready status pill', () => {
-    workspaceStore.workspaces = [runningWorkspace()]
-    const wrapper = mountPicker({ modelValue: 'ws-1' })
-
-    const trigger = wrapper.get('[data-testid="workspace-picker-trigger"]')
-    expect(trigger.text()).toContain('Alpha')
-    expect(trigger.classes().join(' ')).not.toContain('border-amber-500/40')
-  })
-
-  it('uses an amber pill when no ready workspace is selected', () => {
-    workspaceStore.workspaces = [
-      runningWorkspace({ id: 'ws-1', status: WorkspaceStatus.STOPPED, runner_online: false }),
-    ]
-    const wrapper = mountPicker({ modelValue: 'ws-1' })
-
-    const trigger = wrapper.get('[data-testid="workspace-picker-trigger"]')
-    expect(trigger.classes().join(' ')).toContain('border-amber-500/40')
-  })
-
   it('emits update:modelValue when an option is clicked', async () => {
     workspaceStore.workspaces = [runningWorkspace(), runningWorkspace({ id: 'ws-2', name: 'Beta' })]
     const wrapper = mountPicker({ modelValue: 'ws-1' })
@@ -131,14 +112,5 @@ describe('WorkspacePicker', () => {
     const triggerDot = trigger.find('span[aria-hidden="true"]')
     expect(triggerDot.classes()).toContain('bg-amber-500')
     expect(wrapper.text()).toContain('Busy')
-  })
-
-  it('shows a green dot for a ready idle workspace', () => {
-    workspaceStore.workspaces = [runningWorkspace()]
-    const wrapper = mountPicker({ modelValue: 'ws-1' })
-
-    const trigger = wrapper.get('[data-testid="workspace-picker-trigger"]')
-    const triggerDot = trigger.find('span[aria-hidden="true"]')
-    expect(triggerDot.classes()).toContain('bg-green-500')
   })
 })

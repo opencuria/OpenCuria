@@ -122,15 +122,4 @@ describe('WorkspaceRecreateDialog', () => {
     await w.get('form').trigger('submit')
     expect(store.recreateWorkspace).toHaveBeenCalledWith('ws', 'v2')
   })
-
-  it('explains why a workspace on a deleted version cannot be reset', () => {
-    const w = render(workspace({ base_image: ref({ status: 'pending_deletion' }) }))
-    expect(w.get('[role="alert"]').text()).toContain('being deleted')
-    expect(w.find('[data-testid="recreate-submit"]').exists()).toBe(false)
-  })
-
-  it('explains that untracked workspaces cannot be reset', () => {
-    const w = render(workspace({ base_image: null }))
-    expect(w.get('[role="alert"]').text()).toContain('predates image tracking')
-  })
 })

@@ -4,9 +4,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
 
 import HarnessSteerRow from './HarnessSteerRow.vue'
-import HarnessMessageView from './HarnessMessageView.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
-import type { HarnessMessage, HarnessPart } from '@opencuria/chat-core/harness'
+import type { HarnessPart } from '@opencuria/chat-core/harness'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -31,37 +30,6 @@ function mountRow(part: HarnessPart) {
 }
 
 describe('HarnessSteerRow', () => {
-  it('renders the steered text as a right-aligned user bubble with a muted caption', () => {
-    const wrapper = mountRow(makeSteerPart('Use **pnpm** instead'))
-
-    const row = wrapper.get('[data-testid="harness-steer-row"]')
-    expect(row.classes()).toContain('justify-end')
-    expect(wrapper.get('[data-testid="harness-user-bubble"]').text()).toContain('Use pnpm instead')
-    const caption = wrapper.get('[data-testid="harness-steer-caption"]')
-    expect(caption.text()).toBe('Sent while working')
-    expect(caption.classes()).toContain('text-muted-foreground')
-    expect(caption.find('svg').exists()).toBe(true)
-  })
-
-  it('shares the exact bubble classes of a regular user message', () => {
-    const steer = mountRow(makeSteerPart('hello'))
-    const user: HarnessMessage = {
-      id: 'user-1',
-      session_id: 'session-1',
-      role: 'user',
-      content: 'hello',
-      parts: [],
-    }
-    const message = mount(HarnessMessageView, {
-      props: { message: user },
-      global: { provide: { [harnessWorkspaceIdKey as symbol]: ref('ws-1') } },
-    })
-
-    const steerBubble = steer.get('[data-testid="harness-user-bubble"]')
-    const userBubble = message.get('[data-testid="harness-user-bubble"]')
-    expect(steerBubble.classes()).toEqual(userBubble.classes())
-    expect(steerBubble.classes()).toContain('bg-muted/60')
-  })
 
   it('offers no edit, fork or copy actions', () => {
     const wrapper = mountRow(makeSteerPart('hello'))

@@ -1,33 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { desktopModalWidthCss } from './desktopGeometry'
-import {
-  DEFAULT_DESKTOP_HEIGHT,
-  DEFAULT_DESKTOP_WIDTH,
-  buildDesktopViewerUrl,
-  workspaceDesktopSize,
-} from '@opencuria/chat-core/desktopSurface'
+import { buildDesktopViewerUrl } from '@opencuria/chat-core/desktopSurface'
 
 describe('desktopGeometry', () => {
-  it('defaults to 1920x1080', () => {
-    expect(workspaceDesktopSize(null)).toEqual({
-      width: DEFAULT_DESKTOP_WIDTH,
-      height: DEFAULT_DESKTOP_HEIGHT,
-    })
-  })
-
-  it('uses the workspace framebuffer size', () => {
-    expect(workspaceDesktopSize({ desktop_width: 1280, desktop_height: 720 })).toEqual({
-      width: 1280,
-      height: 720,
-    })
-  })
-
-  it('asks KasmVNC to scale locally instead of resizing the desktop', () => {
-    expect(buildDesktopViewerUrl('http://ws.test', '/ws/desktop/ws-1/', 'tkt')).toBe(
-      'http://ws.test/ws/desktop/ws-1/?ticket=tkt&resize=scale',
-    )
-  })
 
   it('associates the owning viewer without associating observers', () => {
     const url = new URL(

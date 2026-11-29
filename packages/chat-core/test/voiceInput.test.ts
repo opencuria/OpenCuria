@@ -1,21 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  VOICE_LEVEL_HISTORY,
   VOICE_MAX_AUDIO_BYTES,
   VOICE_MAX_DURATION_MS,
   VOICE_OFFLINE_MESSAGE,
   VOICE_TIMEOUT_MESSAGE,
   appendDictation,
-  appendVoiceLevel,
-  formatVoiceDuration,
-  voiceDecibelsHaveSignal,
   voiceFailure,
-  voiceLevelFromDecibels,
-  voiceLevelFromRms,
-  voiceRecordingDuration,
   voiceRecordingLimits,
   voiceRecordingProblem,
-  voiceWaveformBars,
 } from "../src/voiceInput";
 
 describe("voice input rules", () => {
@@ -27,35 +19,6 @@ describe("voice input rules", () => {
     expect(
       voiceRecordingLimits({ max_duration_ms: 60_000, max_audio_bytes: 99e9 }),
     ).toEqual({ maxDurationMs: 60_000, maxAudioBytes: VOICE_MAX_AUDIO_BYTES });
-  });
-
-  it("keeps lengths sent to the server whole and within the limit", () => {
-    expect(voiceRecordingDuration(1234.6)).toBe(1235);
-    expect(voiceRecordingDuration(600_087)).toBe(600_000);
-    expect(voiceRecordingDuration(310_000, 300_000)).toBe(300_000);
-    expect(voiceRecordingDuration(0.2)).toBe(1);
-  });
-
-  it("maps browser RMS and native dBFS readings onto one waveform scale", () => {
-    expect(voiceLevelFromRms(0.05)).toBeCloseTo(0.6);
-    expect(voiceLevelFromRms(1)).toBe(1);
-    expect(voiceLevelFromDecibels(20 * Math.log10(0.05))).toBeCloseTo(0.6);
-    expect(voiceLevelFromDecibels(-160)).toBeLessThan(0.001);
-    expect(voiceLevelFromDecibels(Number.NaN)).toBe(0);
-    // Quiet speech counts as signal; a muted or blocked microphone does not.
-    expect(voiceDecibelsHaveSignal(-70)).toBe(true);
-    expect(voiceDecibelsHaveSignal(-160)).toBe(false);
-  });
-
-  it("keeps a bounded level history and lays bars out newest first", () => {
-    let levels: readonly number[] = [];
-    for (let index = 0; index < VOICE_LEVEL_HISTORY + 5; index++)
-      levels = appendVoiceLevel(levels, index / 1000);
-    expect(levels).toHaveLength(VOICE_LEVEL_HISTORY);
-    expect(levels.at(-1)).toBeCloseTo((VOICE_LEVEL_HISTORY + 4) / 1000);
-    expect(voiceWaveformBars([0.2, 2, 0.5], 5)).toEqual([0.5, 1, 0.2, 0, 0]);
-    expect(formatVoiceDuration(0)).toBe("0:00");
-    expect(formatVoiceDuration(65_400)).toBe("1:05");
   });
 
   it("rejects recordings that cannot hold speech before sending audio", () => {

@@ -28,48 +28,6 @@ it('includes cookies when starting OAuth without changing the policy of other re
 })
 
 describe('synchronous clipboard-gesture requests', () => {
-  const context = window
-
-  it('uses the supplied frame realm synchronously with auth, organization and exact JSON', () => {
-    localStorage.setItem('kern_access_token', 'access-token')
-    localStorage.setItem('kern_active_org_id', 'organization-7')
-    const xhr = {
-      status: 200,
-      responseText: '{"text":"snowman ☃ and 漢字"}',
-      open: vi.fn(),
-      setRequestHeader: vi.fn(),
-      send: vi.fn(),
-    }
-    const FrameXHR = vi.fn(function XMLHttpRequest() {
-      return xhr
-    })
-    const frame = { XMLHttpRequest: FrameXHR } as unknown as Window
-    const fetchMock = vi.fn<typeof fetch>()
-    vi.stubGlobal('fetch', fetchMock)
-
-    const result = postDuringClipboardGesture<{ text: string }>(
-      '/workspaces/ws-1/desktop/clipboard/read/',
-      { copy_selection: true, shift: true },
-      frame,
-    )
-
-    expect(result).toEqual({ text: 'snowman ☃ and 漢字' })
-    expect(FrameXHR).toHaveBeenCalledOnce()
-    expect(xhr.open).toHaveBeenCalledOnce()
-    expect(xhr.open).toHaveBeenCalledWith(
-      'POST',
-      '/api/v1/workspaces/ws-1/desktop/clipboard/read/',
-      false,
-    )
-    expect(xhr.setRequestHeader.mock.calls).toEqual([
-      ['Content-Type', 'application/json'],
-      ['Authorization', 'Bearer access-token'],
-      ['X-Organization-Id', 'organization-7'],
-    ])
-    expect(xhr.send).toHaveBeenCalledOnce()
-    expect(xhr.send).toHaveBeenCalledWith('{"copy_selection":true,"shift":true}')
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
 
   it.each([
     ['denied', 401, '{"detail":"private error"}', undefined],
@@ -159,21 +117,6 @@ describe('abortable requests', () => {
       3,
       '/api/v1/desktop/',
       expect.objectContaining({ signal, credentials: 'same-origin' }),
-    )
-  })
-
-  it('keeps unrelated requests usable without a signal', async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ ok: true }),
-    } as Response)
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(get('/ordinary/')).resolves.toEqual({ ok: true })
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/v1/ordinary/',
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
   })
 })

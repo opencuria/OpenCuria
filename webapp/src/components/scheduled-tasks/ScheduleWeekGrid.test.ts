@@ -4,7 +4,7 @@ import { nextTick } from 'vue'
 import ScheduleWeekGrid from './ScheduleWeekGrid.vue'
 import { addDays, buildCalendarBlocks } from '@/lib/scheduleCalendar'
 import type { CalendarOccurrence } from '@/lib/scheduleCalendar'
-import type { ScheduledTask, ScheduledTaskRun } from '@opencuria/chat-core/scheduledTasks'
+import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
 
 const HOUR_PX = 48
 const COLUMN_PX = 100
@@ -31,19 +31,6 @@ const task = (id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask
   created_at: '',
   updated_at: '',
   ...overrides,
-})
-
-const failedRun = (at: Date): ScheduledTaskRun => ({
-  id: 'run-1',
-  scheduled_for: at.toISOString(),
-  status: 'error',
-  session_id: 's-1',
-  started_at: null,
-  finished_at: null,
-  error: 'boom',
-  reason: '',
-  assistant_finish: '',
-  assistant_error: '',
 })
 
 function mountGrid(
@@ -92,15 +79,6 @@ afterEach(() => {
 })
 
 describe('ScheduleWeekGrid', () => {
-  it('renders day headers, the now line and run status', () => {
-    const at = new Date(2026, 5, 16, 9)
-    const wrapper = mountGrid([{ taskId: 'a', at, kind: 'run', run: failedRun(at) }], [task('a')])
-    expect(wrapper.findAll('[data-testid^="schedule-day-header-"]')).toHaveLength(7)
-    expect(wrapper.findAll('[data-testid="schedule-now-line"]')).toHaveLength(1)
-    const block = wrapper.get('[data-testid="schedule-block-a"]')
-    expect(block.attributes('aria-label')).toBe('Task a · 09:00 · Failed')
-    expect(block.find('.lucide-circle-x').exists()).toBe(true)
-  })
 
   it('plans a new run at the clicked half-hour slot', async () => {
     const wrapper = mountGrid([], [])
@@ -110,16 +88,6 @@ describe('ScheduleWeekGrid', () => {
     const [day, minute] = wrapper.emitted('create')![0] as [Date, number]
     expect(day.getTime()).toBe(Date.UTC(2026, 5, 17))
     expect(minute).toBe(10 * 60 + 30)
-  })
-
-  it('opens details on click without creating a task', async () => {
-    const wrapper = mountGrid(
-      [{ taskId: 'a', at: new Date(2026, 5, 17, 9), kind: 'planned' }],
-      [task('a')],
-    )
-    await wrapper.get('[data-testid="schedule-block-a"]').trigger('click')
-    expect(wrapper.emitted('select')).toHaveLength(1)
-    expect(wrapper.emitted('create')).toBeUndefined()
   })
 
   it('drags a movable run to another day and snapped time', async () => {

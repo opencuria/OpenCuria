@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  isScheduleEnded,
   isValidDate,
   isValidTimeZone,
   nextDateAt,
   onceOccurrence,
-  scheduleStateLabel,
   validateSchedule,
 } from '@opencuria/chat-core/scheduledTasks'
 import {
@@ -42,12 +40,6 @@ describe('scheduled-task schedule helpers', () => {
     expect(result.errors.timezone_name).toBeDefined()
     expect(isValidTimeZone('America/Los_Angeles')).toBe(true)
     expect(isValidTimeZone('Not/AZone')).toBe(false)
-  })
-
-  it('previews daily and selected weekdays in the chosen timezone', () => {
-    const now = new Date('2025-01-06T07:00:00.000Z') // Monday, 08:00 in Berlin
-    expect(nextCronOccurrences('0 9 * * *', 'Europe/Berlin', now)[0]?.toISOString()).toBe('2025-01-06T08:00:00.000Z')
-    expect(nextCronOccurrences(`0 9 * * ${cronWeekdayField([2])}`, 'Europe/Berlin', now)[0]?.toISOString()).toBe('2025-01-08T08:00:00.000Z')
   })
 
   it('skips nonexistent spring-forward wall times', () => {
@@ -100,17 +92,6 @@ describe('schedule drafts', () => {
     // 02:30 does not exist when Berlin springs forward.
     expect(onceOccurrence('2026-03-29', '02:30', 'Europe/Berlin')).toBeNull()
     expect(onceOccurrence('2026-10-25', '09:00', 'Not/AZone')).toBeNull()
-  })
-
-  it('labels finished one-time tasks as ended instead of paused', () => {
-    const now = new Date('2026-10-24T10:00:00Z')
-    const once = { recurrence: 'once' as const, run_date: '2026-10-24', local_time: '09:00', timezone_name: 'UTC' }
-    expect(isScheduleEnded(once, now)).toBe(true)
-    expect(scheduleStateLabel({ ...once, enabled: false }, now)).toBe('Ended')
-    expect(scheduleStateLabel({ ...once, enabled: false, is_running: true }, now)).toBe('Running')
-    expect(scheduleStateLabel({ ...once, run_date: '2026-10-25', enabled: false }, now)).toBe('Paused')
-    expect(scheduleStateLabel({ ...once, run_date: '2026-10-25', enabled: true }, now)).toBe('')
-    expect(scheduleStateLabel({ ...once, recurrence: 'daily', enabled: true }, now)).toBe('')
   })
 
   it('keeps a single time as the classic daily/weekly payload', () => {

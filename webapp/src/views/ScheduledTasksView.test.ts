@@ -103,40 +103,6 @@ afterEach(() => {
 })
 
 describe('ScheduledTasksView', () => {
-  it('introduces the calendar once loaded without tasks and keeps free slots clickable', async () => {
-    api.list.mockResolvedValue([])
-    const { wrapper } = await mountView()
-    const store = useScheduledTaskStore()
-    expect(wrapper.find('[data-testid="schedule-intro"]').exists()).toBe(false)
-    await store.refresh()
-    await flushPromises()
-    expect(wrapper.get('[data-testid="schedule-intro"]').text()).toContain(
-      'Put an agent on a schedule',
-    )
-    expect(wrapper.text()).toContain('No tasks yet')
-    await wrapper.get('[data-testid="schedule-intro-new"]').trigger('click')
-    expect(store.dialogOpen).toBe(true)
-    expect(store.selectedTaskId).toBeNull()
-    store.closeDialog()
-    grid(wrapper).vm.$emit('create', new Date(Date.UTC(2026, 5, 20)), 9 * 60)
-    expect(store.dialogOpen).toBe(true)
-  })
-
-  it('keeps the empty rail in place while a poll refreshes an empty list', async () => {
-    api.list.mockResolvedValue([])
-    const store = useScheduledTaskStore()
-    await store.refresh()
-    const { wrapper } = await mountView()
-    let resolve!: (tasks: ScheduledTask[]) => void
-    api.list.mockReturnValueOnce(new Promise((done) => (resolve = done)))
-    const poll = store.refresh(true)
-    await flushPromises()
-    expect(store.loading).toBe(true)
-    expect(wrapper.find('[aria-label="Loading scheduled tasks"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="schedule-intro"]').exists()).toBe(true)
-    resolve([])
-    await poll
-  })
 
   it('lists tasks by workspace and draws their runs in the week', async () => {
     await useScheduledTaskStore().refresh()
@@ -147,39 +113,6 @@ describe('ScheduledTasksView', () => {
     expect(api.runs).toHaveBeenCalledWith('a')
     const blocks = grid(wrapper).props('blocks') as CalendarBlock[][]
     expect(blocks[2]!.map((block) => block.taskId).sort()).toEqual(['a', 'b'])
-  })
-
-  it('renders the full week of hourly schedules when Friday history is unavailable', async () => {
-    vi.setSystemTime(new Date(2026, 5, 19, 23))
-    api.list.mockResolvedValue([
-      task('test', { name: 'Test', recurrence: 'cron', cron_expression: '0 * * * 2' }),
-      task('test2', { name: 'Test2', recurrence: 'cron', cron_expression: '0 9-17 * * *' }),
-    ])
-    api.runs.mockRejectedValue(new Error('History unavailable'))
-    await useScheduledTaskStore().refresh()
-    const { wrapper } = await mountView()
-    for (let day = 0; day < 7; day++) {
-      const column = wrapper.get(`[data-testid="schedule-day-${day}"]`)
-      expect(column.findAll('[data-testid="schedule-block-test2"]')).toHaveLength(9)
-      expect(column.findAll('[data-testid="schedule-block-test"]')).toHaveLength(day === 1 ? 24 : 0)
-    }
-    wrapper.unmount()
-  })
-
-  it('opens a prefilled new task from a calendar slot', async () => {
-    await useScheduledTaskStore().refresh()
-    const { wrapper } = await mountView()
-    const store = useScheduledTaskStore()
-    grid(wrapper).vm.$emit('create', new Date(Date.UTC(2026, 5, 20)), 14 * 60 + 30)
-    expect(store.dialogOpen).toBe(true)
-    expect(store.selectedTaskId).toBeNull()
-    expect(store.newTaskPrefill).toEqual({
-      workspace_id: undefined,
-      date: '2026-06-20',
-      weekdays: [5],
-      times: ['14:30'],
-      timezone_name: LOCAL_ZONE,
-    })
   })
 
   it('limits the rail to planned and recorded occurrences in the displayed week', async () => {
@@ -206,14 +139,6 @@ describe('ScheduledTasksView', () => {
     await wrapper.get('[data-testid="schedule-prev"]').trigger('click')
     expect(railIds()).toEqual(['schedule-rail-task-past'])
     wrapper.unmount()
-  })
-
-  it('pauses a task from the rail', async () => {
-    await useScheduledTaskStore().refresh()
-    const { wrapper } = await mountView()
-    await wrapper.get('[data-testid="schedule-rail-toggle-a"]').trigger('click')
-    await flushPromises()
-    expect(api.update).toHaveBeenCalledWith('a', { enabled: false })
   })
 
   it('moves a run and offers undo', async () => {

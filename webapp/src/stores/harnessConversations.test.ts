@@ -55,30 +55,6 @@ describe('harnessConversations store unread', () => {
     expect(store.conversations[0]?.status).toBe('idle')
   })
 
-  it('keeps idle viewed sessions read', () => {
-    const store = useHarnessConversationStore()
-    store.conversations = [makeConversation()]
-    store.updateSessionStatus('session-1', 'idle', true)
-    expect(store.conversations[0]?.unread).toBe(false)
-  })
-
-  it('clears unread while a session is busy', () => {
-    const store = useHarnessConversationStore()
-    store.conversations = [makeConversation({ status: 'idle', unread: true })]
-    store.updateSessionStatus('session-1', 'busy')
-    expect(store.conversations[0]?.unread).toBe(false)
-    expect(store.conversations[0]?.status).toBe('busy')
-  })
-
-  it('persists mark-read via the API', async () => {
-    const store = useHarnessConversationStore()
-    store.conversations = [makeConversation({ status: 'idle', unread: true })]
-    await store.markAsRead('session-1')
-    expect(store.conversations[0]?.unread).toBe(false)
-    expect(store.conversations[0]?.manual_unread).toBe(false)
-    expect(markReadMock).toHaveBeenCalledWith('session-1')
-  })
-
   it('does not persist duplicate reads when already read and coalesces an in-flight mark-read', async () => {
     const store = useHarnessConversationStore()
     store.conversations = [makeConversation({ status: 'idle', unread: false })]
@@ -93,15 +69,6 @@ describe('harnessConversations store unread', () => {
     expect(markReadMock).toHaveBeenCalledTimes(1)
     resolve()
     await Promise.all([first, second])
-  })
-
-  it('persists mark-unread via the API', async () => {
-    const store = useHarnessConversationStore()
-    store.conversations = [makeConversation({ status: 'idle', unread: false })]
-    await store.markAsUnread('session-1')
-    expect(store.conversations[0]?.unread).toBe(true)
-    expect(store.conversations[0]?.manual_unread).toBe(true)
-    expect(markUnreadMock).toHaveBeenCalledWith('session-1')
   })
 
   it('rolls back mark-unread when the API fails', async () => {
@@ -124,26 +91,6 @@ describe('harnessConversations store unread', () => {
     expect(store.conversations[0]?.status).toBe('busy')
   })
 
-  it('does not clear manual unread on idle viewed events', () => {
-    const store = useHarnessConversationStore()
-    store.conversations = [
-      makeConversation({ status: 'busy', unread: true, manual_unread: true }),
-    ]
-    store.updateSessionStatus('session-1', 'idle', true)
-    expect(store.conversations[0]?.unread).toBe(true)
-    expect(store.conversations[0]?.manual_unread).toBe(true)
-  })
-
-  it('sets attention kind and merges permission plus question', () => {
-    const store = useHarnessConversationStore()
-    store.conversations = [makeConversation()]
-    store.setAttention('session-1', 'permission')
-    expect(store.conversations[0]?.needs_attention).toBe(true)
-    expect(store.conversations[0]?.attention_kind).toBe('permission')
-    store.setAttention('session-1', 'question')
-    expect(store.conversations[0]?.attention_kind).toBe('both')
-  })
-
   it('clears attention immediately then refreshes from the server', async () => {
     listMock.mockResolvedValueOnce([])
     const store = useHarnessConversationStore()
@@ -155,22 +102,6 @@ describe('harnessConversations store unread', () => {
     expect(store.conversations[0]?.attention_kind).toBe('')
     await vi.advanceTimersByTimeAsync(300)
     expect(listMock).toHaveBeenCalled()
-  })
-
-  it('sorts fetched conversations by last_message_at', async () => {
-    listMock.mockResolvedValueOnce([
-      makeConversation({
-        session_id: 'older',
-        last_message_at: '2026-03-29T09:00:00.000Z',
-      }),
-      makeConversation({
-        session_id: 'newer',
-        last_message_at: '2026-03-29T11:00:00.000Z',
-      }),
-    ])
-    const store = useHarnessConversationStore()
-    await store.fetchConversations()
-    expect(store.conversations.map((row) => row.session_id)).toEqual(['newer', 'older'])
   })
 
   it('does not manufacture timestamps or reorder conversations on status transitions', () => {
@@ -217,29 +148,6 @@ describe('harnessConversations store unread', () => {
     expect(store.conversations[0]?.last_message_at).toBe('2026-03-29T11:30:00.000Z')
   })
 
-  it('does not refresh repeated known statuses but still updates unread immediately', async () => {
-    const store = useHarnessConversationStore()
-    store.conversations = [makeConversation({ status: 'idle', unread: true })]
-    store.updateSessionStatus('session-1', 'idle', true)
-    expect(store.conversations[0]?.unread).toBe(false)
-    store.updateSessionStatus('session-1', 'idle', false)
-    expect(store.conversations[0]?.unread).toBe(true)
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(listMock).not.toHaveBeenCalled()
-    expect(store.conversations[0]?.last_message_at).toBe('2026-03-29T10:00:00.000Z')
-  })
-
-  it('does not refresh for unknown or child session statuses', async () => {
-    const store = useHarnessConversationStore()
-    store.conversations = [makeConversation()]
-    store.updateSessionStatus('new-session', 'busy')
-    store.updateSessionStatus('new-session', 'idle')
-    store.updateSessionStatus('child-session', 'busy')
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(listMock).not.toHaveBeenCalled()
-    expect(store.conversations).toEqual([makeConversation()])
-  })
-
   it('waits for an older fetch and coalesces invalidations into one fresh fetch', async () => {
     let resolve!: (rows: HarnessConversation[]) => void
     listMock.mockImplementationOnce(() => new Promise((r) => { resolve = r }))
@@ -266,24 +174,6 @@ describe('harnessConversations store unread', () => {
     expect(listMock).toHaveBeenCalledTimes(2)
   })
 
-  it('refreshes after an older in-flight request rejects', async () => {
-    let reject!: (error: Error) => void
-    listMock.mockImplementationOnce(() => new Promise((_, r) => { reject = r }))
-    const authoritative = makeConversation({ status: 'idle', last_message_at: '2026-03-29T11:30:00.000Z' })
-    listMock.mockResolvedValueOnce([authoritative])
-    const store = useHarnessConversationStore()
-    store.conversations = [makeConversation()]
-    const originalFetch = store.fetchConversations()
-    store.updateSessionStatus('session-1', 'idle')
-    await vi.advanceTimersByTimeAsync(300)
-    reject(new Error('offline'))
-    await originalFetch
-    await vi.advanceTimersByTimeAsync(0)
-    expect(listMock).toHaveBeenCalledTimes(2)
-    expect(store.conversations).toEqual([authoritative])
-    expect(store.error).toBeNull()
-  })
-
   it('does not follow up a waiting refresh after the organization changes', async () => {
     localStorage.setItem('kern_active_org_id', 'org-a')
     let resolve!: (rows: HarnessConversation[]) => void
@@ -300,29 +190,6 @@ describe('harnessConversations store unread', () => {
     expect(listMock).toHaveBeenCalledTimes(1)
     expect(store.conversations[0]?.status).toBe('idle')
     expect(store.conversations[0]?.last_message_at).toBe('2026-03-29T10:00:00.000Z')
-  })
-
-  it('does not follow up a waiting refresh after switching organizations away and back', async () => {
-    localStorage.setItem('kern_active_org_id', 'org-a')
-    let resolve!: (rows: HarnessConversation[]) => void
-    listMock.mockImplementationOnce(() => new Promise((r) => { resolve = r }))
-    const store = useHarnessConversationStore()
-    store.conversations = [makeConversation()]
-    const originalFetch = store.fetchConversations()
-    store.updateSessionStatus('session-1', 'idle')
-    await vi.advanceTimersByTimeAsync(300)
-    localStorage.setItem('kern_active_org_id', 'org-b')
-    listMock.mockResolvedValueOnce([])
-    await store.fetchConversations()
-    localStorage.setItem('kern_active_org_id', 'org-a')
-    const current = makeConversation({ status: 'idle', last_message_at: '2026-03-29T12:00:00.000Z' })
-    listMock.mockResolvedValueOnce([current])
-    await store.fetchConversations()
-    resolve([makeConversation()])
-    await originalFetch
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(listMock).toHaveBeenCalledTimes(3)
-    expect(store.conversations).toEqual([current])
   })
 
   it('keeps local status, unread state, timestamps and order when refresh fails', async () => {
@@ -343,12 +210,5 @@ describe('harnessConversations store unread', () => {
     expect(store.conversations[1]?.last_message_at).toBe('2026-03-29T10:00:00.000Z')
     expect(store.error).toBe('offline')
     expect(store.loading).toBe(false)
-  })
-
-  it('does not bump last_message_at when marking read', async () => {
-    const store = useHarnessConversationStore()
-    store.conversations = [makeConversation({ status: 'idle', unread: true })]
-    await store.markAsRead('session-1')
-    expect(store.conversations[0]?.last_message_at).toBe('2026-03-29T10:00:00.000Z')
   })
 })

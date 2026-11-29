@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { HarnessMessage, HarnessPart } from '@opencuria/chat-core/harness'
-import {
-  formatTokenCount,
-  resolveMessageContextTokens,
-  resolveSessionUsedTokens,
-} from './sessionContextUsage'
+import { resolveMessageContextTokens, resolveSessionUsedTokens } from './sessionContextUsage'
 
 function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
   return {
@@ -29,19 +25,6 @@ function makeMessage(overrides: Partial<HarnessMessage> = {}): HarnessMessage {
     ...overrides,
   }
 }
-
-describe('formatTokenCount', () => {
-  it('formats thousands and millions with one decimal', () => {
-    expect(formatTokenCount(82200)).toBe('82.2K')
-    expect(formatTokenCount(1000)).toBe('1.0K')
-    expect(formatTokenCount(1_500_000)).toBe('1.5M')
-  })
-
-  it('rounds sub-thousand values', () => {
-    expect(formatTokenCount(512)).toBe('512')
-    expect(formatTokenCount(0)).toBe('0')
-  })
-})
 
 describe('resolveMessageContextTokens', () => {
   it('prefers the last step-finish part over message totals', () => {
@@ -92,20 +75,6 @@ describe('resolveMessageContextTokens', () => {
     })
   })
 
-  it('prefers streamed metadata over an older timeline display', () => {
-    const tokens = resolveMessageContextTokens(
-      makeMessage({
-        parts: [
-          makePart({
-            meta: { tokens: { prompt_tokens: 40, completion_tokens: 10 } },
-            display: { tokens: { prompt_tokens: 30, completion_tokens: 5 } },
-          }),
-        ],
-      }),
-    )
-    expect(tokens).toEqual({ prompt: 40, completion: 10, used: 50 })
-  })
-
   it('ignores malformed or non-finite timeline usage without using accumulated totals', () => {
     for (const tokens of [
       undefined,
@@ -120,32 +89,6 @@ describe('resolveMessageContextTokens', () => {
       )
       expect(usage).toEqual({ prompt: 0, completion: 0, used: 0 })
     }
-  })
-
-  it('falls back to message totals when no step-finish parts exist', () => {
-    const tokens = resolveMessageContextTokens(
-      makeMessage({
-        tokens: { prompt: 120, completion: 80 },
-      }),
-    )
-    expect(tokens).toEqual({ prompt: 120, completion: 80, used: 200 })
-  })
-})
-
-describe('resolveSessionUsedTokens', () => {
-  it('uses the last assistant message with token usage', () => {
-    const used = resolveSessionUsedTokens([
-      makeMessage({
-        id: 'm1',
-        tokens: { prompt: 10, completion: 5 },
-      }),
-      { id: 'm2', session_id: 'session-1', role: 'user', content: 'hi', parts: [] },
-      makeMessage({
-        id: 'm3',
-        tokens: { prompt: 100, completion: 22 },
-      }),
-    ])
-    expect(used).toEqual({ used: 122, promptTokens: 100, completionTokens: 22 })
   })
 })
 

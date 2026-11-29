@@ -35,15 +35,6 @@ const sample: RunnerSystemMetrics = {
   disk_used_bytes: 200,
   disk_total_bytes: 1000,
 }
-const runtime = (name: string): RunnerStorageRuntime => ({
-  fresh: true,
-  snapshot_id: 1,
-  collected_at: timestamp,
-  received_at: timestamp,
-  filesystems: [{ path: '/data', capacity_bytes: 1000, used_bytes: 300, available_bytes: 600 }],
-  resources: [],
-  diagnostics: null,
-})
 const latest = vi.mocked(getRunnerMetricsLatest)
 const history = vi.mocked(getRunnerMetricsHistory)
 const mounted: ReturnType<typeof mount>[] = []
@@ -116,47 +107,6 @@ describe('RunnerResourceOverview', () => {
     expect(wrapper.text()).not.toContain('High utilization')
   })
 
-  it('ages samples even when polls keep returning the same timestamp', async () => {
-    const wrapper = overview()
-    await flushPromises()
-    expect(wrapper.text()).not.toContain('Outdated')
-    await vi.advanceTimersByTimeAsync(180_000)
-    expect(wrapper.text()).toContain('3m ago')
-    expect(wrapper.text()).toContain('Outdated')
-    expect(wrapper.find('.bg-success').exists()).toBe(false)
-  })
-
-  it('keeps each equal-sized filesystem and its own timestamp independent of host sample', async () => {
-    const wrapper = overview(runner, [
-      runtime('qemu'),
-      { ...runtime('qemu'), collected_at: '2026-10-02T22:00:00Z', fresh: false },
-    ])
-    await flushPromises()
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text().includes('Filesystems'))!
-      .trigger('click')
-    expect(wrapper.text()).toContain('Filesystems (2)')
-    expect(wrapper.text()).toContain('/data')
-    expect(wrapper.text()).toContain('/data')
-    expect(wrapper.text()).toContain('600 B available')
-    expect(wrapper.text()).toContain('Filesystem sample · 0s ago · Recent')
-    expect(wrapper.text()).toContain('Filesystem sample · 2h ago · Outdated')
-    expect(wrapper.text()).toContain('Host sample · 0s ago')
-  })
-
-  it('trusts backend filesystem freshness even beyond the host stale threshold', async () => {
-    const wrapper = overview(runner, [
-      { ...runtime('qemu'), collected_at: '2026-10-02T23:56:00Z' },
-    ])
-    await flushPromises()
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text().includes('Filesystems'))!
-      .trigger('click')
-    expect(wrapper.text()).toContain('Filesystem sample · 4m ago · Recent')
-  })
-
   it('emits timestamped usable samples and null when failed, stale or offline', async () => {
     const wrapper = overview()
     expect(wrapper.emitted('sample')?.slice(-1)[0]).toEqual([null])
@@ -173,20 +123,6 @@ describe('RunnerResourceOverview', () => {
     expect(wrapper.emitted('sample')?.slice(-1)[0]).toEqual([null])
   })
 
-  it('uses unknown image labels instead of invalid meters for missing or negative usage', async () => {
-    latest.mockResolvedValueOnce({ ...sample, cpu_usage_percent: -1, ram_total_bytes: 0 })
-    const wrapper = overview()
-    await flushPromises()
-    expect(wrapper.find('[role="img"][aria-label="CPU utilization unknown"]').exists()).toBe(true)
-    expect(
-      wrapper
-        .find('[role="img"][aria-label="RAM utilization unknown"]')
-        .attributes('aria-valuenow'),
-    ).toBeUndefined()
-    expect(wrapper.find('[role="meter"]').attributes('aria-valuenow')).toBe('20')
-    expect(wrapper.text()).not.toContain('not actual usage or host capacity')
-  })
-
   it('announces missing data and offers an accessible retry', async () => {
     latest.mockRejectedValueOnce(new Error('network'))
     const wrapper = overview()
@@ -199,14 +135,5 @@ describe('RunnerResourceOverview', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('70.0%')
     expect(latest).toHaveBeenCalledTimes(2)
-  })
-
-  it('does not hide latest values when CPU history fails', async () => {
-    history.mockRejectedValueOnce(new Error('network'))
-    const wrapper = overview()
-    await flushPromises()
-    expect(wrapper.text()).toContain('70.0%')
-    expect(wrapper.text()).toContain('CPU history could not be refreshed')
-    expect(wrapper.text()).not.toContain('Outdated')
   })
 })

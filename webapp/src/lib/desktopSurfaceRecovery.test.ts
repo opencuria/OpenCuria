@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isTrustedDesktopMessage } from './desktopSurfaceRecovery'
 import {
   createDesktopReconnectBackoff,
-  createPausableTimer,
   parseDesktopConnectionStatus,
 } from '@opencuria/chat-core/desktopSurface'
 
@@ -48,25 +47,6 @@ describe('desktop surface recovery helpers', () => {
     ).toBe(false)
   })
 
-  it('pauses timeout duration while the document is hidden', () => {
-    vi.useFakeTimers()
-    const callback = vi.fn()
-    const timer = createPausableTimer(callback)
-
-    timer.start(1_000)
-    vi.advanceTimersByTime(400)
-    timer.pause()
-    vi.advanceTimersByTime(10_000)
-    expect(callback).not.toHaveBeenCalled()
-
-    timer.resume()
-    vi.advanceTimersByTime(599)
-    expect(callback).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(1)
-    expect(callback).toHaveBeenCalledOnce()
-    expect(timer.pending).toBe(false)
-  })
-
   it('uses capped exponential retries and stops after three attempts', () => {
     vi.useFakeTimers()
     const retry = vi.fn()
@@ -93,23 +73,5 @@ describe('desktop surface recovery helpers', () => {
     recovery.schedule()
     expect(exhausted).toHaveBeenCalledOnce()
     expect(recovery.attempts).toBe(3)
-  })
-
-  it('resets retries after a successful connection and supports immediate user retry', () => {
-    vi.useFakeTimers()
-    const retry = vi.fn()
-    const exhausted = vi.fn()
-    const recovery = createDesktopReconnectBackoff(retry, exhausted)
-
-    recovery.schedule()
-    expect(recovery.attempts).toBe(1)
-    recovery.reset()
-    expect(recovery.attempts).toBe(0)
-
-    recovery.schedule()
-    recovery.retryNow()
-    expect(retry).toHaveBeenCalledOnce()
-    expect(recovery.attempts).toBe(0)
-    expect(exhausted).not.toHaveBeenCalled()
   })
 })

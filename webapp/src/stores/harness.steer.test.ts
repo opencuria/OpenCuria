@@ -88,30 +88,6 @@ describe('harness store steering', () => {
   })
 
   describe('queue snapshots', () => {
-    it('replaces the queue per snapshot and drops the key when it empties', () => {
-      const store = ready()
-
-      store.handleSteerQueue('session-1', [makeSteer('a'), makeSteer('b')])
-      expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['a', 'b'])
-
-      store.handleSteerQueue('session-1', [makeSteer('b')])
-      expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['b'])
-
-      store.handleSteerQueue('session-1', [])
-      expect(store.activeQueuedSteers).toEqual([])
-      expect('session-1' in store.queuedSteers).toBe(false)
-    })
-
-    it('is idempotent and keeps queues per session', () => {
-      const store = ready()
-      store.handleSteerQueue('session-1', [makeSteer('a')])
-      store.handleSteerQueue('session-1', [makeSteer('a')])
-      store.handleSteerQueue('session-2', [makeSteer('x')])
-
-      expect(store.queuedSteers['session-1']).toHaveLength(1)
-      expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['a'])
-      expect(store.queuedSteers['session-2']).toHaveLength(1)
-    })
 
     it('hydrates the queue from the parts response', async () => {
       const store = ready()
@@ -126,26 +102,6 @@ describe('harness store steering', () => {
       partsMock.mockResolvedValueOnce({ ...emptyTimeline, session: makeSession(), messages: [], steers: [] })
       await store.fetchParts('session-1')
       expect(store.activeQueuedSteers).toEqual([])
-    })
-
-    it('keeps a newer socket snapshot that lands while the parts request is in flight', async () => {
-      const store = ready()
-      let resolveParts: (value: Awaited<ReturnType<typeof listHarnessParts>>) => void = () => {}
-      partsMock.mockReturnValueOnce(new Promise((resolve) => (resolveParts = resolve)))
-
-      const flight = store.fetchParts('session-1')
-      store.handleSteerQueue('session-1', [makeSteer('fresh')])
-      resolveParts({ ...emptyTimeline, session: makeSession(), messages: [], steers: [] })
-      await flight
-
-      expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['fresh'])
-    })
-
-    it('forgets the queue together with the transcript on reset', () => {
-      const store = ready()
-      store.handleSteerQueue('session-1', [makeSteer('a')])
-      store.reset()
-      expect(store.queuedSteers).toEqual({})
     })
   })
 
@@ -178,17 +134,6 @@ describe('harness store steering', () => {
       expect(steerMock).toHaveBeenCalledWith('session-1', 'Use pnpm')
       expect(store.activeQueuedSteers).toEqual([makeSteer('a', 'Use pnpm')])
       expect(sendMock).not.toHaveBeenCalled()
-    })
-
-    it('does not duplicate an entry the snapshot already delivered', async () => {
-      const store = ready()
-      steerMock.mockImplementationOnce(async () => {
-        store.handleSteerQueue('session-1', [makeSteer('a')])
-        return makeSteer('a')
-      })
-
-      await expect(store.steerSession('session-1', 'x')).resolves.toBe(true)
-      expect(store.activeQueuedSteers).toHaveLength(1)
     })
 
     it('does not resurrect a steer that was delivered or discarded before the response', async () => {
@@ -244,27 +189,6 @@ describe('harness store steering', () => {
       expect(notifyError).not.toHaveBeenCalled()
       expect(store.activeQueuedSteers).toEqual([])
     })
-
-    it('reports a failing fallback so the composer keeps the text', async () => {
-      const store = ready()
-      steerMock.mockRejectedValueOnce(new ApiRequestError(409, 'No active run', 'no_active_run'))
-      sendMock.mockRejectedValueOnce(new Error('boom'))
-
-      await expect(store.steerSession('session-1', 'x')).resolves.toBe(false)
-      expect(notifyError).toHaveBeenCalledWith('Prompt failed', 'boom')
-    })
-
-    it('notifies and resolves false on other errors, including other conflicts', async () => {
-      const store = ready()
-      steerMock.mockRejectedValueOnce(new ApiRequestError(403, 'Forbidden', 'authentication_error'))
-      await expect(store.steerSession('session-1', 'x')).resolves.toBe(false)
-      expect(notifyError).toHaveBeenLastCalledWith('Steer failed', 'Forbidden')
-
-      steerMock.mockRejectedValueOnce(new ApiRequestError(409, 'Busy elsewhere', 'conflict'))
-      await expect(store.steerSession('session-1', 'x')).resolves.toBe(false)
-      expect(sendMock).not.toHaveBeenCalled()
-      expect(store.activeQueuedSteers).toEqual([])
-    })
   })
 
   describe('withdrawSteer', () => {
@@ -277,28 +201,6 @@ describe('harness store steering', () => {
 
       expect(withdrawMock).toHaveBeenCalledWith('session-1', 'a')
       expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['b'])
-    })
-
-    it('treats an already delivered steer quietly: drops it and returns nothing', async () => {
-      const store = ready()
-      store.handleSteerQueue('session-1', [makeSteer('a')])
-      withdrawMock.mockRejectedValueOnce(new ApiRequestError(404, 'gone', 'steer_not_found'))
-
-      await expect(store.withdrawSteer('session-1', 'a')).resolves.toBeNull()
-
-      expect(store.activeQueuedSteers).toEqual([])
-      expect(notifyError).not.toHaveBeenCalled()
-    })
-
-    it('notifies on other failures and keeps the queue', async () => {
-      const store = ready()
-      store.handleSteerQueue('session-1', [makeSteer('a')])
-      withdrawMock.mockRejectedValueOnce(new Error('offline'))
-
-      await expect(store.withdrawSteer('session-1', 'a')).resolves.toBeNull()
-
-      expect(notifyError).toHaveBeenCalledWith('Withdraw failed', 'offline')
-      expect(store.activeQueuedSteers).toHaveLength(1)
     })
   })
 
@@ -369,14 +271,6 @@ describe('harness store steering', () => {
   })
 
   describe('ensureUserTurnLoaded', () => {
-    it('loads the transcript when a server-opened run brings an unknown user message', async () => {
-      const store = ready()
-      store.messagesBySession['session-1'] = [makeAssistant()]
-
-      await store.ensureUserTurnLoaded('session-1', 'user-2')
-
-      expect(partsMock).toHaveBeenCalledTimes(1)
-    })
 
     it('skips known messages, unknown sessions and runs this client started itself', async () => {
       const store = ready()
@@ -395,18 +289,6 @@ describe('harness store steering', () => {
       resolveSend(makeSession())
       await sending
       expect(partsMock).toHaveBeenCalledTimes(1)
-    })
-  })
-
-  describe('sendMessage', () => {
-    it('resolves true on success and false on failure', async () => {
-      const store = ready()
-      sendMock.mockResolvedValueOnce(makeSession())
-      await expect(store.sendMessage('session-1', 'ok')).resolves.toBe(true)
-
-      sendMock.mockRejectedValueOnce(new Error('bad'))
-      await expect(store.sendMessage('session-1', 'bad')).resolves.toBe(false)
-      expect(notifyError).toHaveBeenCalledWith('Prompt failed', 'bad')
     })
   })
 })

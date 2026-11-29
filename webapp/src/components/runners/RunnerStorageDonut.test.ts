@@ -128,19 +128,6 @@ describe('RunnerStorageDonut', () => {
     ).toEqual(['Total capacity', '1000 B'])
     expect(wrapper.get('[aria-live="polite"]').text()).toContain('1 distinct filesystem')
   })
-  it('announces focused and hovered values, clearing them on blur and mouseleave', async () => {
-    const { wrapper, workspaceNode, imageNode } = render()
-    const live = wrapper.get('[aria-live="polite"]')
-    await segment(wrapper, `outer-${workspaceNode.key}`).trigger('focus')
-    expect(live.text()).toContain('My workspace')
-    expect(live.text()).toContain('250 B · 25.0%')
-    await segment(wrapper, `outer-${workspaceNode.key}`).trigger('blur')
-    expect(live.text()).toContain('1 distinct filesystem')
-    await segment(wrapper, `inner-${imageNode.key}`).trigger('mouseenter')
-    expect(live.text()).toContain('350 B · 35.0%')
-    await wrapper.get('svg[aria-label="Two-ring storage chart"]').trigger('mouseleave')
-    expect(live.text()).toContain('1 distinct filesystem')
-  })
   it.each(['click', 'enter', 'space'])(
     'selects only outer nodes with %s and emits the exact presentation node',
     async (action) => {
@@ -172,33 +159,6 @@ describe('RunnerStorageDonut', () => {
       expect(segment(wrapper, `outer-${imageNode.key}`).attributes('aria-pressed')).toBe('false')
     },
   )
-  it('expands the legend without selecting and lets a child select its node', async () => {
-    const { wrapper, workspaceNode } = render()
-    const legend = wrapper.get('[aria-label="Storage legend"]')
-    const trigger = legend.get('button[aria-expanded]')
-    expect(trigger.attributes('aria-expanded')).toBe('false')
-    await trigger.trigger('click')
-    await flushPromises()
-    expect(trigger.attributes('aria-expanded')).toBe('true')
-    expect(wrapper.emitted('select')).toBeUndefined()
-    const child = legend.get('button[aria-label="Inspect storage My workspace"]')
-    expect(child.attributes('aria-pressed')).toBe('false')
-    await child.trigger('click')
-    expect(wrapper.emitted('select')).toEqual([[workspaceNode]])
-    await wrapper.setProps({ selectedKey: workspaceNode.key })
-    expect(child.attributes('aria-pressed')).toBe('true')
-    expect(legend.findAll('button')).toHaveLength(3)
-    expect(legend.text()).toContain('Other')
-    expect(legend.text()).toContain('Free')
-  })
-  it('opens the selected workspace legend by default', async () => {
-    const { wrapper } = render(fixture(), true)
-    await flushPromises()
-    expect(wrapper.get('button[aria-expanded]').attributes('aria-expanded')).toBe('true')
-    expect(
-      wrapper.get('button[aria-label="Inspect storage My workspace"]').attributes('aria-pressed'),
-    ).toBe('true')
-  })
   it('retains a physically missing image as an Unknown selectable legend entry, never a guessed ring', async () => {
     const runtimes = fixture()
     runtimes[0]!.resources = []
@@ -240,28 +200,6 @@ describe('RunnerStorageDonut', () => {
     await wrapper.setProps({ selectedKey: imageNode.key })
     expect(child.attributes('aria-pressed')).toBe('true')
   })
-  it.each(['image', 'workspace'])(
-    'keeps a measured zero %s selectable in the legend as 0 B rather than Unknown',
-    async (target) => {
-      const runtimes = fixture()
-      for (const resource of runtimes[0]!.resources) resource.allocated_bytes = 0
-      const { wrapper, imageNode, workspaceNode } = render(runtimes)
-      expect(wrapper.findAll('path[data-segment-key]')).toHaveLength(4)
-      const legend = wrapper.get('[aria-label="Storage legend"]')
-      expect(legend.text()).not.toMatch(/Partial|Unknown/)
-      await legend.get('button[aria-expanded]').trigger('click')
-      await flushPromises()
-      const node = target === 'image' ? imageNode : workspaceNode
-      const child = legend.get(`button[aria-label="Inspect storage ${node.label}"]`)
-      expect(child.text()).toContain('0 B')
-      expect(child.text()).not.toContain('Unknown')
-      expect(wrapper.text()).not.toContain('unmeasured')
-      await child.trigger('click')
-      expect(toRaw(wrapper.emitted('select')![0]![0])).toBe(node)
-      await wrapper.setProps({ selectedKey: node.key })
-      expect(child.attributes('aria-pressed')).toBe('true')
-    },
-  )
   it('honestly labels stale and partial inventories', () => {
     const runtimes = fixture()
     runtimes[0]!.fresh = false

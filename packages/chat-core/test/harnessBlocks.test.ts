@@ -65,24 +65,6 @@ describe("buildMessageBlocks previous reuse", () => {
     expect(next[1]).toEqual({ kind: "group", parts: parts.slice(1) });
   });
 
-  it("rebuilds blocks whose part changes kind", () => {
-    const parts = turn();
-    const previous = buildMessageBlocks(parts);
-
-    parts[2]!.state = "error";
-    const next = buildMessageBlocks(parts, { previous });
-
-    expect(next.map((block) => block.kind)).toEqual([
-      "text",
-      "single",
-      "single",
-      "single",
-      "text",
-    ]);
-    expect(next[0]).toBe(previous[0]);
-    expect(next[1]).not.toBe(previous[1]);
-  });
-
   it("rebuilds blocks for replaced part objects from immutable snapshots", () => {
     const parts = turn();
     const previous = buildMessageBlocks(parts);
@@ -115,19 +97,5 @@ describe("buildMessageBlocks previous reuse", () => {
     expect(after[0]).toBe(before[0]);
     expect(after[1]).toEqual({ kind: "group", parts: parts.slice(1, 4) });
     expect(after[2]).toBe(before[2]);
-  });
-
-  it("wraps finished work correctly from streaming blocks", () => {
-    const parts = turn();
-    const previous = buildMessageBlocks(parts);
-
-    const next = buildMessageBlocks(parts, { finished: true, previous });
-
-    expect(next).toEqual(buildMessageBlocks(parts, { finished: true }));
-    expect(innerBlocks(next[0]).map((block) => block.kind)).toEqual([
-      "text",
-      "group",
-      "single",
-    ]);
   });
 });

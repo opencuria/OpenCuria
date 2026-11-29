@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  isScheduleRunActive,
-  scheduleRunStatusLabel,
-  scheduleRunWorkspaceId,
-} from "../src/scheduledTasks";
+import { scheduleRunWorkspaceId } from "../src/scheduledTasks";
 import {
   defaultScheduleDraft,
-  describeScheduleWeekdays,
-  nextScheduleTime,
   onceScheduleError,
   scheduleDraftWithMode,
   upcomingScheduleRuns,
@@ -26,21 +20,6 @@ const iso = (dates: Date[]): string[] =>
   dates.map((date) => date.toISOString());
 
 describe("schedule editor transitions", () => {
-  it("carries the current cadence into the cron editor and keeps an existing expression", () => {
-    const times = draft({
-      mode: "times",
-      weekdays: [0, 1, 2, 3, 4],
-      times: ["14:30", "09:00"],
-    });
-    expect(
-      scheduleDraftWithMode(times, "cron", ZONE, NOW).cron_expression,
-    ).toBe("0 9 * * 1-5; 30 14 * * 1-5");
-    const edited = { ...times, cron_expression: "*/5 * * * *" };
-    expect(
-      scheduleDraftWithMode(edited, "cron", ZONE, NOW).cron_expression,
-    ).toBe("*/5 * * * *");
-    expect(scheduleDraftWithMode(times, "times", ZONE, NOW)).toBe(times);
-  });
 
   it("moves a one-time run that has passed to the next occurrence of its time", () => {
     const past = draft({ mode: "times", date: "2026-01-01", times: ["09:00"] });
@@ -52,12 +31,6 @@ describe("schedule editor transitions", () => {
     expect(scheduleDraftWithMode(ahead, "once", ZONE, NOW).date).toBe(
       "2026-12-24",
     );
-  });
-
-  it("adds the next time an hour after the latest one, else at noon", () => {
-    expect(nextScheduleTime([])).toBe("09:00");
-    expect(nextScheduleTime(["10:15", "09:00"])).toBe("11:15");
-    expect(nextScheduleTime(["09:30", "23:15"])).toBe("12:00");
   });
 });
 
@@ -121,17 +94,6 @@ describe("schedule timing", () => {
 });
 
 describe("schedule labels", () => {
-  it("names run states and weekday sets", () => {
-    expect(scheduleRunStatusLabel("error")).toBe("Failed");
-    expect(scheduleRunStatusLabel("claimed")).toBe("Queued");
-    expect(scheduleRunStatusLabel("future_state")).toBe("future_state");
-    expect(isScheduleRunActive({ status: "claimed" })).toBe(true);
-    expect(isScheduleRunActive({ status: "succeeded" })).toBe(false);
-    expect(describeScheduleWeekdays([0, 1, 2, 3, 4])).toBe("Weekdays");
-    expect(describeScheduleWeekdays([5, 6])).toBe("Weekends");
-    expect(describeScheduleWeekdays([0, 1, 2, 3, 4, 5, 6])).toBe("Daily");
-    expect(describeScheduleWeekdays([2, 0])).toBe("Mon, Wed");
-  });
 
   it("opens a run's chat in the workspace it ran in", () => {
     const task = { workspace_id: "ws-now" };

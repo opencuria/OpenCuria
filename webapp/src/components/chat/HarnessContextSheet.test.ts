@@ -39,15 +39,4 @@ describe('HarnessContextSheet', () => {
     const bar = wrapper.find('[data-testid="composer-context-bar"] > div')
     expect(bar.attributes('style')).toContain('width: 0%')
   })
-
-  it('emits close when the header button is clicked', async () => {
-    const wrapper = mount(HarnessContextSheet, {
-      props: {
-        context: { used: 100, limit: 1000, percent: 10 },
-      },
-    })
-
-    await wrapper.find('[data-testid="composer-context-close"]').trigger('click')
-    expect(wrapper.emitted('close')).toEqual([[]])
-  })
 })

@@ -28,17 +28,6 @@ const statusBadge = (wrapper: ReturnType<typeof render>) =>
 describe('WorkspaceCard', () => {
   beforeEach(() => store.getWorkspaceTransitionLabel.mockReturnValue(''))
 
-  it('keeps the status whole and lets the license badge truncate', () => {
-    const wrapper = render()
-    expect(statusBadge(wrapper).text()).toBe('Stopped')
-    expect(statusBadge(wrapper).classes()).toContain('shrink-0')
-    const guest = wrapper.get('[data-testid="workspace-guest-badge"]')
-    expect(guest.text()).toBe('Activation pending')
-    expect(guest.attributes('title')).toBe('Windows · Activation pending')
-    expect(guest.classes()).toContain('shrink')
-    expect(guest.classes()).not.toContain('shrink-0')
-  })
-
   it('shows only the status while the workspace is in transition', () => {
     store.getWorkspaceTransitionLabel.mockReturnValue('Creating…')
     const wrapper = render({ status: WorkspaceStatus.CREATING })

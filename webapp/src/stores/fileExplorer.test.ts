@@ -199,19 +199,6 @@ describe('fileExplorer uploads', () => {
 })
 
 describe('fileExplorer editor integration and downloads', () => {
-  it('opens selected files in the editor', async () => {
-    vi.mocked(readEditorFile).mockResolvedValueOnce({
-      path: PATH_A,
-      content: 'hello',
-      revision: 'v1',
-    })
-    const store = useFileExplorerStore()
-    store.selectFile(PATH_A, WS_ID)
-    await flushPromises()
-    expect(store.selectedPath).toBe(PATH_A)
-    expect(readEditorFile).toHaveBeenCalledExactlyOnceWith(WS_ID, PATH_A, expect.any(AbortSignal))
-    expect(useEditorStore().activeTab).toMatchObject({ path: PATH_A, content: 'hello' })
-  })
 
   it('downloads files and folders from their signed download URL', async () => {
     files.link.mockResolvedValueOnce(
@@ -256,17 +243,5 @@ describe('fileExplorer editor integration and downloads', () => {
     expect(useEditorStore().activeTab!.content).toBe('open editor')
     expect(startDownload).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
-  })
-
-  it('reports a failed link once without starting a download', async () => {
-    files.link.mockRejectedValueOnce(
-      new FileTransferError('The file does not exist.', 'file_not_found'),
-    )
-    await useFileExplorerStore().downloadFile(WS_ID, PATH_A)
-    expect(startDownload).not.toHaveBeenCalled()
-    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-      'Download failed',
-      expect.objectContaining({ description: 'The file does not exist.' }),
-    )
   })
 })

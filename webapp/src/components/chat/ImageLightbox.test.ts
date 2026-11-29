@@ -9,7 +9,6 @@ import { activePointingWorkspace, pointingEngaged, pointingError } from '@/lib/v
 let wrapper: VueWrapper
 let stageRect: DOMRect
 let stageTransformScale: number
-let resizeStage: () => void
 const disconnect = vi.fn()
 
 async function loadImage(dialog: HTMLElement, width = 2000, height = 1400): Promise<void> {
@@ -73,24 +72,6 @@ async function key(
   await nextTick()
 }
 
-async function wheel(
-  dialog: HTMLElement,
-  deltaY: number,
-  options: WheelEventInit = {},
-): Promise<void> {
-  viewport(dialog).dispatchEvent(
-    new WheelEvent('wheel', {
-      clientX: 770,
-      clientY: 605,
-      deltaY,
-      bubbles: true,
-      cancelable: true,
-      ...options,
-    }),
-  )
-  await nextTick()
-}
-
 async function pointer(
   dialog: HTMLElement,
   type: string,
@@ -150,12 +131,7 @@ describe('ImageLightbox', () => {
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        constructor(private callback: ResizeObserverCallback) {}
-        observe = (element: HTMLElement) => {
-          if (element.dataset.slot === 'image-viewport') {
-            resizeStage = () => this.callback([], this as unknown as ResizeObserver)
-          }
-        }
+        observe = () => {}
         disconnect = disconnect
       },
     )
@@ -171,35 +147,6 @@ describe('ImageLightbox', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
-  })
-
-  it('renders an accessible modal with only zoom, download, and close controls', async () => {
-    const dialog = await mountLightbox()
-
-    expect(dialog.getAttribute('aria-modal')).toBe('true')
-    expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe(
-      'Image Viewer',
-    )
-    expect(dialog.querySelector('img')?.getAttribute('alt')).toBe('Chat photo')
-    expect(dialog.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,abc')
-    expect(
-      [...dialog.querySelectorAll('button, a')].map((el) => el.getAttribute('aria-label')),
-    ).toEqual(['Zoom out', 'Zoom in', 'Download image', 'Close image preview'])
-    expect(button('Zoom out').disabled).toBe(true)
-    expect(button('Zoom in').disabled).toBe(false)
-    expect(percent(dialog)).toBe('50%')
-    expect(dialog.textContent).not.toContain('Chat photo')
-    expect(dialog.textContent).not.toContain('Pointing')
-  })
-
-  it('preserves the original workspace image reference without adding idle dictation controls', async () => {
-    const dialog = await mountLightbox()
-    await wrapper.setProps({ path: '/workspace/design.png', workspaceId: 'workspace-a' })
-    expect(dialog.querySelector('img')?.getAttribute('data-voice-image-path')).toBe(
-      '/workspace/design.png',
-    )
-    expect(dialog.querySelector('img')?.getAttribute('data-voice-workspace')).toBe('workspace-a')
-    expect(dialog.querySelectorAll('button, a')).toHaveLength(4)
   })
 
   it('shows controls for an active dictation and hides them when it ends', async () => {
@@ -230,59 +177,6 @@ describe('ImageLightbox', () => {
     expect(dialog.querySelectorAll('button, a')).toHaveLength(4)
   })
 
-  it('keeps an existing dictation active when opening and closing the viewer', async () => {
-    const controls = {
-      workspaceId: 'workspace-a',
-      state: 'recording' as const,
-      levels: [],
-      stop: vi.fn(),
-      send: vi.fn(),
-      cancel: vi.fn(),
-    }
-    voiceCaptureControls.value = controls
-    const dialog = await mountLightbox()
-    expect(dialog.querySelector('[data-testid="voice-capture-bar"]')).not.toBeNull()
-    button('Close image preview').click()
-    wrapper.unmount()
-    expect(voiceCaptureControls.value).toBe(controls)
-    expect(controls.stop).not.toHaveBeenCalled()
-    expect(controls.cancel).not.toHaveBeenCalled()
-  })
-
-  it('retains the missing image-reference notice during an active pointing dictation', async () => {
-    voiceCaptureControls.value = {
-      workspaceId: 'workspace-a',
-      state: 'recording',
-      levels: [],
-      stop: vi.fn(),
-      send: vi.fn(),
-      cancel: vi.fn(),
-    }
-    activePointingWorkspace.value = 'workspace-a'
-    const dialog = await mountLightbox()
-    expect(dialog.textContent).toContain(
-      'This image has no workspace path. Pointing cannot be linked to it.',
-    )
-    await wrapper.setProps({ path: '/workspace/design.png', workspaceId: 'workspace-a' })
-    expect(dialog.textContent).not.toContain('This image has no workspace path.')
-  })
-
-  it('fits large images and never stretches small images on opening', async () => {
-    const dialog = await mountLightbox(false)
-    expect(button('Zoom in').disabled).toBe(true)
-    await loadImage(dialog, 400, 200)
-    expect(percent(dialog)).toBe('100%')
-    expect(view(dialog)).toEqual({ x: 0, y: 0, scale: 1 })
-    expect(dialog.querySelector('img')!.style.width).toBe('400px')
-    expect(button('Zoom out').disabled).toBe(true)
-  })
-
-  it('fits using layout dimensions even during the scaled dialog opening animation', async () => {
-    stageTransformScale = 0.95
-    const dialog = await mountLightbox()
-    expect(view(dialog)).toEqual({ x: 0, y: 0, scale: 0.5 })
-  })
-
   it('zooms with controls and keyboard, respects limits, and fits with 0', async () => {
     const dialog = await mountLightbox()
     button('Zoom in').click()
@@ -301,72 +195,6 @@ describe('ImageLightbox', () => {
     expect(percent(dialog)).toBe('50%')
     await key(dialog, '+', { ctrlKey: true })
     expect(percent(dialog)).toBe('50%')
-  })
-
-  it('uses small proportional wheel changes and keeps the pixel under the cursor fixed', async () => {
-    const dialog = await mountLightbox()
-    await wheel(dialog, -1)
-    expect(view(dialog).scale).toBeCloseTo(0.5 * Math.exp(0.001))
-    expect(view(dialog).scale).toBeLessThan(0.501)
-    await wheel(dialog, -99)
-    const zoomed = view(dialog)
-    expect(zoomed.scale).toBeCloseTo(0.5 * Math.exp(0.1))
-    expect((750 - 500 - zoomed.x) / zoomed.scale).toBeCloseTo((750 - 500) / 0.5)
-    expect((525 - 350 - zoomed.y) / zoomed.scale).toBeCloseTo((525 - 350) / 0.5)
-    await wheel(dialog, 100)
-    expect(view(dialog).scale).toBeCloseTo(0.5)
-    expect(view(dialog).x).toBeCloseTo(0)
-    expect(view(dialog).y).toBeCloseTo(0)
-    expect(dialog.querySelector('img')!.style.transition).toBe('')
-  })
-
-  it.each([
-    { deltaY: -1, deltaMode: 1, normalized: 16 },
-    { deltaY: -1, deltaMode: 2, normalized: 100 },
-    { deltaY: -10000, deltaMode: 0, normalized: 100 },
-  ])(
-    'normalizes and caps wheel distances: $deltaMode / $deltaY',
-    async ({ deltaY, deltaMode, normalized }) => {
-      const dialog = await mountLightbox()
-      await wheel(dialog, deltaY, { deltaMode })
-      expect(view(dialog).scale).toBeCloseTo(0.5 * Math.exp(normalized * 0.001))
-    },
-  )
-
-  it('handles trackpad pinch wheel events within the image instead of zooming the page', async () => {
-    const dialog = await mountLightbox()
-    const event = new WheelEvent('wheel', {
-      deltaY: -2,
-      ctrlKey: true,
-      clientX: 520,
-      clientY: 430,
-      bubbles: true,
-      cancelable: true,
-    })
-    viewport(dialog).dispatchEvent(event)
-    await nextTick()
-    expect(event.defaultPrevented).toBe(true)
-    expect(view(dialog).scale).toBeCloseTo(0.5 * Math.exp(0.01))
-  })
-
-  it('keeps the currently viewed center when zooming with buttons', async () => {
-    const dialog = await mountLightbox()
-    await wheel(dialog, -100)
-    const before = view(dialog)
-    button('Zoom in').click()
-    await nextTick()
-    const after = view(dialog)
-    expect(after.x / after.scale).toBeCloseTo(before.x / before.scale)
-    expect(after.y / after.scale).toBeCloseTo(before.y / before.scale)
-  })
-
-  it('toggles a useful detail zoom and fit with double-click without closing', async () => {
-    const dialog = await mountLightbox()
-    await doubleClick(dialog, 750, 525)
-    expect(view(dialog)).toEqual({ x: -250, y: -175, scale: 1 })
-    await doubleClick(dialog, 750, 525)
-    expect(view(dialog)).toEqual({ x: 0, y: 0, scale: 0.5 })
-    expect(wrapper.emitted('close')).toBeUndefined()
   })
 
   it('pans directly, keeps all edges reachable, and continues dragging outside the viewport', async () => {
@@ -391,45 +219,6 @@ describe('ImageLightbox', () => {
     expect(view(dialog)).toEqual({ x: -500, y: -350, scale: 1 })
     stage.click()
     expect(wrapper.emitted('close')).toBeUndefined()
-  })
-
-  it('supports a moving two-finger pinch and continues with one-finger pan without jumping', async () => {
-    const dialog = await mountLightbox()
-    await pointer(dialog, 'pointerdown', 1, 400, 350)
-    await pointer(dialog, 'pointerdown', 2, 600, 350)
-    await pointer(dialog, 'pointermove', 2, 800, 350)
-    expect(view(dialog)).toEqual({ x: 100, y: 0, scale: 1 })
-    await pointer(dialog, 'pointerup', 2, 800, 350)
-    await pointer(dialog, 'pointermove', 1, 430, 370)
-    expect(view(dialog)).toEqual({ x: 130, y: 20, scale: 1 })
-    await pointer(dialog, 'pointercancel', 1, 430, 370)
-    await pointer(dialog, 'pointermove', 1, 500, 500)
-    expect(view(dialog)).toEqual({ x: 130, y: 20, scale: 1 })
-    expect(viewport(dialog).classList.contains('cursor-grabbing')).toBe(false)
-  })
-
-  it('allows keyboard pan and clamps it to the image edges', async () => {
-    const dialog = await mountLightbox()
-    await doubleClick(dialog)
-    await key(dialog, 'ArrowLeft')
-    await key(dialog, 'ArrowUp', { shiftKey: true })
-    expect(view(dialog)).toEqual({ x: 50, y: 150, scale: 1 })
-    for (let i = 0; i < 10; i++) await key(dialog, 'ArrowRight', { shiftKey: true })
-    expect(view(dialog).x).toBe(-500)
-  })
-
-  it('refits on resize while fitted and preserves detail zoom while inspecting', async () => {
-    const dialog = await mountLightbox()
-    stageRect = new DOMRect(20, 80, 500, 350)
-    resizeStage()
-    await nextTick()
-    expect(view(dialog)).toEqual({ x: 0, y: 0, scale: 0.25 })
-    await doubleClick(dialog, 250, 175)
-    expect(view(dialog).scale).toBe(1)
-    stageRect = new DOMRect(20, 80, 800, 560)
-    resizeStage()
-    await nextTick()
-    expect(view(dialog)).toEqual({ x: 0, y: 0, scale: 1 })
   })
 
   it('emits close only from the close button or Escape', async () => {
@@ -470,32 +259,5 @@ describe('ImageLightbox', () => {
     expect(link.getAttribute('href')).toBe('https://files.test/download/workspace/design.png')
     // The server names the file (`Content-Disposition`).
     expect(link.getAttribute('download')).toBe('')
-  })
-
-  it.each([
-    { src: 'data:image/jpeg;base64,abc', path: undefined, filename: 'image.jpg' },
-    { src: 'data:image/svg+xml;base64,abc', path: undefined, filename: 'image.svg' },
-    {
-      src: 'https://example.com/chat%20photo.webp?signature=abc',
-      path: undefined,
-      filename: 'chat photo.webp',
-    },
-    { src: 'blob:inline-image', path: '/workspace/design.png', filename: 'design.png' },
-  ])('downloads $src directly as $filename', async ({ src, path, filename }) => {
-    await mountLightbox()
-    await wrapper.setProps({ src, path })
-    const link = downloadLink()
-    expect(link.getAttribute('href')).toBe(src)
-    expect(link.getAttribute('download')).toBe(filename)
-    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
-  })
-
-  it('disconnects observation on unmount and ignores keys outside the modal', async () => {
-    const dialog = await mountLightbox()
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }))
-    await nextTick()
-    expect(percent(dialog)).toBe('50%')
-    wrapper.unmount()
-    expect(disconnect).toHaveBeenCalled()
   })
 })

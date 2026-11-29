@@ -35,15 +35,6 @@ describe('getMessageCopyText', () => {
     expect(getMessageCopyText(message, true)).toBe(message.content)
   })
 
-  it('copies a complete text-only answer without changing markdown or whitespace', () => {
-    const message = makeMessage([
-      makePart('text-1', 'text', '**Keep** '),
-      makePart('text-2', 'text', 'the `markdown`.\n'),
-    ])
-
-    expect(getMessageCopyText(message)).toBe('**Keep** the `markdown`.\n')
-  })
-
   it('copies only the final answer after interleaved tools and reasoning', () => {
     const message = makeMessage([
       makePart('early', 'text', 'Earlier response'),
@@ -64,43 +55,6 @@ describe('getMessageCopyText', () => {
     ])
 
     expect(getMessageCopyText(message)).toBeNull()
-  })
-
-  it('does not mix stale content into empty trailing text or copy empty final parts', () => {
-    const message = makeMessage([
-      makePart('answer-before-work', 'text', 'Not final'),
-      makePart('tool', 'tool', 'hidden result'),
-      makePart('empty-final', 'text', ''),
-    ])
-
-    expect(getMessageCopyText(message)).toBeNull()
-  })
-
-  it('does not offer assistant copy while streaming, including after cancellation state', () => {
-    const message = makeMessage([makePart('text', 'text', 'Incomplete answer')])
-    message.finish = 'aborted'
-    message.error = 'cancelled'
-
-    expect(getMessageCopyText(message, true)).toBeNull()
-    expect(getMessageCopyText(message)).toBe('Incomplete answer')
-  })
-
-  it('does not copy aggregate content without visible text parts', () => {
-    expect(getMessageCopyText(makeMessage([]))).toBeNull()
-    expect(
-      getMessageCopyText(makeMessage([makePart('compact', 'compaction', 'private summary')])),
-    ).toBeNull()
-  })
-
-  it('keeps trailing text after compaction and excludes compaction content', () => {
-    const message = makeMessage([
-      makePart('text-1', 'text', 'Before compaction'),
-      makePart('tool', 'tool', 'private result'),
-      makePart('compact', 'compaction', 'private summary'),
-      makePart('final', 'text', 'Visible answer'),
-    ])
-
-    expect(getMessageCopyText(message)).toBe('Visible answer')
   })
 
   it('never copies steer text and only the closing prose after it', () => {

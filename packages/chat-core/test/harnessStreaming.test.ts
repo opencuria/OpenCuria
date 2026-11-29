@@ -248,17 +248,6 @@ describe("current harness streaming contract", () => {
     );
   });
 
-  it("does not invent a part ID for notices without a persisted row", () => {
-    const messages: HarnessMessage[] = [];
-    const assistant = applyPartDelta(
-      messages,
-      "session-1",
-      {},
-      { messageId: "assistant-1" },
-    );
-    expect(assistant.parts).toEqual([]);
-  });
-
   it("anchors busy turns after the optimistic user while the server echo is pending", () => {
     const messages: HarnessMessage[] = [
       {

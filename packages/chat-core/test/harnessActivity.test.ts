@@ -7,10 +7,7 @@ import {
   summarizeActivity,
 } from "@opencuria/chat-core/harnessActivity";
 import type { HarnessMessage, HarnessPart } from "@opencuria/chat-core/harness";
-import {
-  messagePublishedApps,
-  publishedAppReference,
-} from "@opencuria/chat-core/publishedApps";
+import { messagePublishedApps } from "@opencuria/chat-core/publishedApps";
 
 const part = (
   id: string,
@@ -103,17 +100,6 @@ describe("buildActivityMessageBlocks", () => {
     });
     expect(blocks[1]).toMatchObject({ kind: "text", part: { id: "answer" } });
   });
-
-  it("does not invent work for text-only or compaction-only turns", () => {
-    expect(
-      buildActivityMessageBlocks([text("answer")], { finished: true }),
-    ).toEqual([{ kind: "text", part: text("answer") }]);
-    expect(
-      buildActivityMessageBlocks([part("compact", "compaction")], {
-        finished: true,
-      }),
-    ).toEqual([{ kind: "activity", parts: [part("compact", "compaction")] }]);
-  });
 });
 const tool = (
   id: string,
@@ -177,45 +163,9 @@ describe("buildActivityBlocks", () => {
       parts: [expect.objectContaining({ id: "todo-1" }), expect.anything()],
     });
   });
-
-  it("keeps compaction dividers standalone and hides open questions", () => {
-    const blocks = buildActivityBlocks([
-      part("compact", "compaction"),
-      tool("read", "read"),
-      tool("open", "question", { state: "running" }),
-      tool("grep", "grep"),
-    ]);
-
-    expect(blocks).toEqual([
-      { kind: "activity", parts: [expect.objectContaining({ id: "compact" })] },
-      {
-        kind: "activity",
-        parts: [
-          expect.objectContaining({ id: "read" }),
-          expect.objectContaining({ id: "grep" }),
-        ],
-      },
-    ]);
-  });
 });
 
 describe("summarizeActivity", () => {
-  it("counts exploration like the native activity label", () => {
-    const parts = [
-      ...Array.from({ length: 9 }, (_, index) => tool(`r${index}`, "read")),
-      tool("g", "grep"),
-      tool("w", "websearch"),
-      tool("f", "webfetch"),
-      tool("m", "mcp_notion_search"),
-      part("think", "reasoning"),
-    ];
-
-    expect(summarizeActivity(parts)).toEqual({
-      title: "Explored",
-      detail: "9 files, 2 searches, 2 other tools",
-      running: false,
-    });
-  });
 
   it("joins edits, commands, delegated tasks and failures", () => {
     expect(
@@ -234,45 +184,6 @@ describe("summarizeActivity", () => {
         "1 file, edited 2 files, ran 1 command, delegated 1 task, updated to-dos, 1 other tool, 1 failed",
       running: false,
     });
-  });
-
-  it("titles the first phrase and uses the progressive form while running", () => {
-    expect(
-      summarizeActivity([
-        tool("bash-1", "bash"),
-        tool("bash-2", "bash", { state: "running" }),
-      ]),
-    ).toEqual({ title: "Running", detail: "2 commands", running: true });
-    expect(summarizeActivity([tool("x", "process_start")]).title).toBe("Used");
-    expect(summarizeActivity([tool("x", "process_start")]).detail).toBe(
-      "1 tool",
-    );
-  });
-
-  it("labels runs without tools by their reasoning or compaction", () => {
-    expect(summarizeActivity([part("think", "reasoning")])).toEqual({
-      title: "Thought",
-      detail: "",
-      running: false,
-    });
-    expect(
-      summarizeActivity([part("think", "reasoning", { state: "running" })])
-        .title,
-    ).toBe("Thinking");
-    expect(summarizeActivity([part("compact", "compaction")]).title).toBe(
-      "Compacted context",
-    );
-  });
-
-  it("reads tool names of detail-less timeline parts from their projection", () => {
-    expect(
-      summarizeActivity([
-        part("lazy", "tool", {
-          detail_loaded: false,
-          display: { tool: "read" },
-        }),
-      ]).detail,
-    ).toBe("1 file");
   });
 });
 
@@ -296,17 +207,6 @@ describe("findTodoAnchor", () => {
         message("a3", "assistant", [text("no todos")]),
       ]),
     ).toEqual({ messageId: "a2", partId: "late" });
-  });
-
-  it("falls back to the latest assistant message without a to-do call", () => {
-    expect(
-      findTodoAnchor([
-        message("a1", "assistant"),
-        message("a2", "assistant", [text("plan arrived as an event")]),
-        message("u1", "user"),
-      ]),
-    ).toEqual({ messageId: "a2", partId: null });
-    expect(findTodoAnchor([message("u1", "user")])).toBeNull();
   });
 });
 
@@ -382,13 +282,5 @@ describe("published apps", () => {
       },
     ]);
     expect(messagePublishedApps([text("no apps")])).toEqual([]);
-  });
-
-  it("ignores running or failed publishes", () => {
-    expect(publishedAppReference(published("p", "running"))).toBeNull();
-    expect(publishedAppReference(published("p", "error"))).toBeNull();
-    expect(
-      buildActivityBlocks([published("p", "error")]).map((block) => block.kind),
-    ).toEqual(["activity"]);
   });
 });

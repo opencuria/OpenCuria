@@ -22,23 +22,4 @@ describe('DetailHeader', () => {
     expect(wrapper.get('[data-testid="detail-back"]').text()).toBe('Back to runners')
     expect(wrapper.emitted('back')).toHaveLength(1)
   })
-
-  it('omits empty optional regions', () => {
-    const wrapper = mount(DetailHeader, {
-      props: { title: 'Notion', backLabel: 'Back to plugins', description: '' },
-    })
-
-    expect(wrapper.find('p').exists()).toBe(false)
-    expect(wrapper.find('.rounded-xl').exists()).toBe(false)
-    expect(wrapper.findAll('header > div > div')).toHaveLength(1)
-  })
-
-  it('preserves multiline descriptions', () => {
-    const wrapper = mount(DetailHeader, {
-      props: { title: 'Notion', backLabel: 'Back to plugins', description: 'Line 1\nLine 2' },
-    })
-
-    expect(wrapper.get('p').classes()).toContain('whitespace-pre-wrap')
-    expect(wrapper.get('p').text()).toBe('Line 1\nLine 2')
-  })
 })

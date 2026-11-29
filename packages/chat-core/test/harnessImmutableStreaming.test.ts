@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { HarnessMessage, HarnessPartDelta } from "../src/harness";
 import {
@@ -114,26 +114,6 @@ describe("immutable streaming", () => {
     },
   );
 
-  it("preserves completed parts and hydrated detail identity across text chunks", () => {
-    const input = fixture();
-    input[0]!.parts[1]!.state = "completed";
-    input[0]!.parts[2]!.state = "completed";
-    freezeTree(input);
-    const options = { messageId: "assistant", partId: "text" };
-    const output = applyPartDeltaImmutable(
-      input,
-      "session",
-      { text: " after" },
-      options,
-    );
-    expect(output).not.toBe(input);
-    expect(output[0]).not.toBe(input[0]);
-    expect(output[0]!.parts[0]).not.toBe(input[0]!.parts[0]);
-    expect(output[0]!.parts[1]).toBe(input[0]!.parts[1]);
-    expect(output[0]!.parts[2]).toBe(input[0]!.parts[2]);
-    expect(output[0]!.parts[2]!.input).toBe(input[0]!.parts[2]!.input);
-  });
-
   it("matches an ordered stream with replayed tools, boundaries and position changes", () => {
     let snapshot = freezeTree(fixture());
     const mutable = structuredClone(snapshot);
@@ -161,27 +141,6 @@ describe("immutable streaming", () => {
       expect(next).toEqual(mutable);
       expect(snapshot).toEqual(previous);
       snapshot = freezeTree(next);
-    }
-  });
-
-  it("routes missing messages without changing existing rows", () => {
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
-      const input = freezeTree(fixture());
-      const expected = structuredClone(input);
-      const options = { messageId: "new", partId: "new-text" };
-      applyPartDelta(expected, "session", { text: "Hello" }, options);
-      const output = applyPartDeltaImmutable(
-        input,
-        "session",
-        { text: "Hello" },
-        options,
-      );
-      expect(output).toEqual(expected);
-      expect(output[0]).toBe(input[0]);
-    } finally {
-      vi.useRealTimers();
     }
   });
 

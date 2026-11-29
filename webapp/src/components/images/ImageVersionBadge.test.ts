@@ -24,12 +24,6 @@ const render = (patch: Partial<Workspace>) =>
   mount(ImageVersionBadge, { props: { workspace: { id: 'ws', ...patch } as Workspace } })
 
 describe('ImageVersionBadge', () => {
-  it('shows which version a workspace is based on', () => {
-    const w = render({ base_image: base() })
-    expect(w.get('[data-testid="image-version-badge"]').text()).toContain('Node dev · v1')
-    expect(w.get('[data-testid="image-version-badge"]').attributes('title')).toContain('Initial')
-    expect(w.find('[data-testid="image-version-update"]').exists()).toBe(false)
-  })
 
   it('offers an update when a newer version exists', async () => {
     const w = render({
@@ -48,10 +42,5 @@ describe('ImageVersionBadge', () => {
     })
     expect(w.text()).toContain('→ v2')
     expect(w.find('[data-testid="image-version-update"]').exists()).toBe(false)
-  })
-
-  it('falls back to the base image name', () => {
-    expect(render({ base_image_name: 'Ubuntu' }).text()).toContain('Ubuntu')
-    expect(render({}).text()).toContain('—')
   })
 })

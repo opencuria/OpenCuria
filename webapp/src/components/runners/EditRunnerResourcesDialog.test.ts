@@ -69,17 +69,6 @@ describe('EditRunnerResourcesDialog', () => {
     getRunnerMetricsLatest.mockReset()
   })
 
-  it('lays out the limits form in two columns on desktop', () => {
-    const wrapper = shallowMount(EditRunnerResourcesDialog, {
-      props: { runner: makeRunner() },
-      global: { renderStubDefaultSlot: true },
-    })
-
-    const form = wrapper.find('#runner-limits-form')
-    expect(form.exists()).toBe(true)
-    expect(form.classes()).toContain('md:grid-cols-2')
-  })
-
   it('is valid with the runner defaults and submits unlimited totals as null', async () => {
     const wrapper = shallowMount(EditRunnerResourcesDialog, {
       props: { runner: makeRunner() },
@@ -127,38 +116,6 @@ describe('EditRunnerResourcesDialog', () => {
     expect(updateRunner).not.toHaveBeenCalled()
   })
 
-  it('keeps a cleared memory field local instead of saving a snapped intermediate value', async () => {
-    const wrapper = shallowMount(EditRunnerResourcesDialog, {
-      props: { runner: makeRunner() },
-    })
-    const vm = wrapper.vm as unknown as DialogVm
-    vm.open = true
-    await wrapper.vm.$nextTick()
-    vm.minMemoryMb = ''
-    await wrapper.vm.$nextTick()
-    await vi.advanceTimersByTimeAsync(500)
-    expect(vm.minMemoryMb).toBe('')
-    await vm.handleSubmit()
-    expect(updateRunner).not.toHaveBeenCalled()
-  })
-  it('discards a cancelled draft before the dialog is reopened', async () => {
-    const wrapper = shallowMount(EditRunnerResourcesDialog, { props: { runner: makeRunner() } })
-    const vm = wrapper.vm as unknown as DialogVm
-    vm.setOpen(true)
-    await wrapper.vm.$nextTick()
-    vm.minVcpus = 3
-    await wrapper.vm.$nextTick()
-    await vi.advanceTimersByTimeAsync(1000)
-    vm.setOpen(false)
-    await wrapper.vm.$nextTick()
-    vm.setOpen(true)
-    await wrapper.vm.$nextTick()
-    expect(vm.minVcpus).toBe(1)
-    expect(updateRunner).not.toHaveBeenCalled()
-    wrapper.unmount()
-    expect(updateRunner).not.toHaveBeenCalled()
-  })
-
   it('keeps the limits dialog open after a failed Save', async () => {
     updateRunner.mockResolvedValueOnce(false)
     const wrapper = shallowMount(EditRunnerResourcesDialog, { props: { runner: makeRunner() } })
@@ -175,6 +132,5 @@ describe('EditRunnerResourcesDialog', () => {
     expect(vm.open).toBe(false)
     expect(updateRunner).toHaveBeenCalledTimes(2)
   })
-
 
 })

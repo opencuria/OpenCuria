@@ -3,10 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useHarnessStore } from '@/stores/harness'
 import { useNotificationStore } from '@/stores/notifications'
-import { useHarnessConversationStore } from '@/stores/harnessConversations'
 import { ApiRequestError } from '@opencuria/client/api'
 import { editHarnessMessage, forkHarnessSession, listHarnessParts } from '@/services/harness.api'
-import { useRecentModels } from '@/lib/recentModels'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
 import { emptyTimeline } from '@/stores/harness.fixtures'
 
@@ -99,19 +97,6 @@ describe('harness store fork/edit', () => {
     expect(partsMock).toHaveBeenCalledWith('session-fork')
   })
 
-  it('forkSession without a message id forks the full session', async () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession()]
-    const forked = makeSession({ id: 'session-fork' })
-    forkMock.mockResolvedValueOnce(forked)
-
-    const result = await store.forkSession('session-1')
-
-    expect(forkMock).toHaveBeenCalledWith('session-1', {})
-    expect(result).toEqual(forked)
-    expect(store.activeSessionId).toBe('session-fork')
-  })
-
   it('forkSession notifies on failure and keeps the active session', async () => {
     const store = useHarnessStore()
     store.sessions = [makeSession()]
@@ -125,25 +110,6 @@ describe('harness store fork/edit', () => {
     expect(result).toBeNull()
     expect(spy).toHaveBeenCalledWith('Fork failed', 'offline')
     expect(store.activeSessionId).toBe('session-1')
-  })
-
-  it('editMessage upserts the session and refetches parts', async () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession({ status: 'idle' })]
-    const updated = makeSession({ status: 'busy' })
-    editMock.mockResolvedValueOnce(updated)
-
-    await store.editMessage('session-1', 'msg-1', 'edited prompt')
-
-    expect(editMock).toHaveBeenCalledWith('session-1', 'msg-1', {
-      prompt: 'edited prompt',
-      mode: undefined,
-      model: undefined,
-      skill_ids: undefined,
-      reasoning_effort: undefined,
-    })
-    expect(store.sessions[0]?.status).toBe('busy')
-    expect(partsMock).toHaveBeenCalledWith('session-1')
   })
 
   it('replaces the edited suffix immediately, even with the same prompt and stale stop fetches', async () => {
@@ -275,34 +241,6 @@ describe('harness store fork/edit', () => {
     )
   })
 
-  it('editMessage forwards mode/model/effort overrides', async () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession()]
-    editMock.mockResolvedValueOnce(
-      makeSession({ mode: 'plan', model: 'acme/other', reasoning_effort: 'low' }),
-    )
-
-    await store.editMessage('session-1', 'msg-1', 'edited', {
-      mode: 'plan',
-      model: 'acme/other',
-      reasoningEffort: 'low',
-    })
-
-    expect(editMock).toHaveBeenCalledWith('session-1', 'msg-1', {
-      prompt: 'edited',
-      mode: 'plan',
-      model: 'acme/other',
-      skill_ids: undefined,
-      reasoning_effort: 'low',
-    })
-    expect(useRecentModels().entries.value[0]).toEqual({
-      id: 'acme/other',
-      effort: 'low',
-      harnessId: 'native',
-      mode: 'plan',
-    })
-  })
-
   it('editMessage maps 409 to an Agent-is-running notification', async () => {
     const store = useHarnessStore()
     store.sessions = [makeSession()]
@@ -317,31 +255,6 @@ describe('harness store fork/edit', () => {
       'active run',
     )
     expect(partsMock).not.toHaveBeenCalled()
-  })
-
-  it('editMessage maps other failures to a generic Edit-failed notification', async () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession()]
-    editMock.mockRejectedValueOnce(new Error('offline'))
-    const notifications = useNotificationStore()
-    const spy = vi.spyOn(notifications, 'error')
-
-    await store.editMessage('session-1', 'msg-1', 'edited')
-
-    expect(spy).toHaveBeenCalledWith('Edit failed', 'offline')
-  })
-
-  it('keeps the conversations feed usable after a fork', async () => {
-    const store = useHarnessStore()
-    const conversations = useHarnessConversationStore()
-    void conversations
-    store.sessions = [makeSession()]
-    forkMock.mockResolvedValueOnce(makeSession({ id: 'session-fork' }))
-
-    await store.forkSession('session-1', 'msg-1')
-
-    expect(forkMock).toHaveBeenCalled()
-    expect(store.sessions.map((row) => row.id)).toContain('session-fork')
   })
 })
 

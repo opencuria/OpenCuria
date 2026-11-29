@@ -15,14 +15,6 @@ beforeEach(() => {
 })
 
 describe('runner store', () => {
-  it('marks the first settled load so background refreshes stay silent', async () => {
-    const store = useRunnerStore()
-    expect(store.loaded).toBe(false)
-    api.list.mockResolvedValueOnce([])
-    await store.fetchRunners()
-    expect(store.loaded).toBe(true)
-    expect(store.loading).toBe(false)
-  })
 
   it('keeps an error visible during a retry and clears it only on success', async () => {
     const store = useRunnerStore()

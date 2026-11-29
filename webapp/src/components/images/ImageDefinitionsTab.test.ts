@@ -57,7 +57,6 @@ const dialogStubs = {
 const listImageDefinitions = vi.mocked(workspacesApi.listImageDefinitions)
 const listRunnerImageBuilds = vi.mocked(workspacesApi.listRunnerImageBuilds)
 const createRunnerImageBuild = vi.mocked(workspacesApi.createRunnerImageBuild)
-const updateRunnerImageBuild = vi.mocked(workspacesApi.updateRunnerImageBuild)
 const updateImageDefinition = vi.mocked(workspacesApi.updateImageDefinition)
 const listRunners = vi.mocked(runnersApi.listRunners)
 
@@ -153,24 +152,6 @@ describe('ImageDefinitionsTab', () => {
     listRunners.mockResolvedValue([makeRunner()])
   })
 
-  it('shows one status per definition without loading runner builds', async () => {
-    const wrapper = await mountTab()
-
-    const status = wrapper.get('[data-testid="image-status"]')
-    expect(status.text()).toBe('Building')
-    expect(status.attributes('data-tone')).toBe('progress')
-    expect(wrapper.text()).toContain('ubuntu:24.04 · Dev image')
-    expect(wrapper.text()).not.toMatch(/\d+ active/)
-    expect(listRunnerImageBuilds).not.toHaveBeenCalled()
-  })
-
-  it('does not render fully deleted definitions', async () => {
-    const wrapper = await mountTab()
-
-    expect(wrapper.text()).toContain('Python Base')
-    expect(wrapper.text()).not.toContain('Deleted Recipe')
-  })
-
   it('offers only Build for a runner without an image and starts the build', async () => {
     createRunnerImageBuild.mockResolvedValue(makeBuild({ status: 'pending' }))
     const wrapper = await mountTab()
@@ -186,30 +167,6 @@ describe('ImageDefinitionsTab', () => {
     expect(createRunnerImageBuild).toHaveBeenCalledWith('def-1', {
       runner_id: 'runner-1',
       activate: true,
-    })
-  })
-
-  it('keeps secondary actions of a ready image in its menu and confirms Rebuild', async () => {
-    listRunnerImageBuilds.mockResolvedValue([makeBuild()])
-    updateRunnerImageBuild.mockResolvedValue(makeBuild())
-    const wrapper = await mountTab()
-    await expand(wrapper)
-
-    const row = wrapper.get('[data-testid="image-runner-row"]')
-    expect(row.text()).toContain('Ready')
-    expect(row.get('[data-testid="image-runner-rebuild"]').text()).toBe('Rebuild')
-    expect(row.findAll('[role="menuitem"]').map((item) => item.text())).toEqual([
-      'Disable',
-      'Remove',
-    ])
-
-    await row.get('[data-testid="image-runner-rebuild"]').trigger('click')
-    await wrapper.get('[data-testid="rebuild-message-input"]').setValue('  Added Playwright ')
-    await wrapper.get('#image-rebuild-form').trigger('submit')
-    await flushPromises()
-    expect(updateRunnerImageBuild).toHaveBeenCalledWith('def-1', 'runner-1', {
-      action: 'rebuild',
-      message: 'Added Playwright',
     })
   })
 

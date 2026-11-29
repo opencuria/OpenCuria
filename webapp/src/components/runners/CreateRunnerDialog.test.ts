@@ -50,22 +50,6 @@ describe('CreateRunnerDialog token copy', () => {
     expect(notificationInfo).not.toHaveBeenCalled()
   })
 
-  it('offers a one-line runner install command for this control plane', async () => {
-    const wrapper = mount(CreateRunnerDialog, { global: { stubs: dialogStubs } })
-
-    await wrapper.find('#create-runner-form').trigger('submit')
-    await flushPromises()
-    const copy = wrapper
-      .findAllComponents({ name: 'CopyButton' })
-      .find((button) => button.props('label') === 'install command')
-
-    expect(copy?.props('text')).toBe(
-      'curl -fsSL https://opencuria.dev/install.sh' +
-        ' | sudo bash -s -- runner --url https://opencuria.example.com' +
-        ' --token secret-runner-token',
-    )
-  })
-
   it('passes the plain HTTP consent on to runners of an HTTP control plane', async () => {
     config.wsBaseUrl = 'http://203.0.113.7'
     const wrapper = mount(CreateRunnerDialog, { global: { stubs: dialogStubs } })

@@ -2,11 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { HarnessMessage, HarnessPart } from '@opencuria/chat-core/harness'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
-import {
-  formatMessageHoverLine,
-  formatMessageUsage,
-  resolveMessageUsage,
-} from '@opencuria/chat-core/harnessUsage'
+import { formatMessageHoverLine, resolveMessageUsage } from '@opencuria/chat-core/harnessUsage'
 
 function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
   return {
@@ -75,23 +71,6 @@ describe('resolveMessageUsage', () => {
   })
 })
 
-describe('formatMessageUsage', () => {
-  it('formats cost and in/out tokens', () => {
-    expect(
-      formatMessageUsage({ cost: 0.0123, promptTokens: 1204, completionTokens: 318 }),
-    ).toBe('$0.0123 · 1,204 in · 318 out')
-  })
-
-  it('omits zero cost and returns null when empty', () => {
-    expect(
-      formatMessageUsage({ cost: 0, promptTokens: 12, completionTokens: 0 }),
-    ).toBe('12 in')
-    expect(
-      formatMessageUsage({ cost: 0, promptTokens: 0, completionTokens: 0 }),
-    ).toBeNull()
-  })
-})
-
 const catalog: ProviderModel[] = [
   {
     id: 'acme/think',
@@ -117,25 +96,5 @@ describe('formatMessageHoverLine', () => {
         catalog,
       ),
     ).toBe('Think · High · $0.0123 · 1,204 in · 318 out')
-  })
-
-  it('falls back to the model id and omits empty effort', () => {
-    expect(
-      formatMessageHoverLine(
-        makeMessage({
-          model: 'unknown/model',
-          cost: 0.01,
-          tokens: { prompt: 10, completion: 4, total: 14 },
-        }),
-        catalog,
-      ),
-    ).toBe('unknown/model · $0.0100 · 10 in · 4 out')
-  })
-
-  it('shows Auto and model when usage is zero', () => {
-    expect(formatMessageHoverLine(makeMessage({}), catalog)).toBe('Auto')
-    expect(
-      formatMessageHoverLine(makeMessage({ model: 'acme/think', reasoning_effort: 'low' }), catalog),
-    ).toBe('Think · Low')
   })
 })

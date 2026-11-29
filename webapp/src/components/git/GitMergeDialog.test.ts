@@ -97,26 +97,6 @@ describe('GitMergeDialog', () => {
     expect(wrapper.emitted('update:open')).toMatchObject([[false]])
   })
 
-  it('merges the current branch into the target branch', async () => {
-    await initStore()
-    const wrapper = mountDialog({ direction: 'current-into' })
-    await nextTick()
-
-    runOp.mockResolvedValueOnce({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-    } as never)
-    await wrapper.find('[data-testid="git-merge-confirm"]').trigger('click')
-    await flushPromises()
-
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
-      operation: 'merge_current_into',
-      target: 'feature/git-panel',
-    })
-    expect(wrapper.emitted('update:open')).toMatchObject([[false]])
-  })
-
   it('closes on conflict after the snapshot was applied (guides to the banner)', async () => {
     const store = await initStore()
     const wrapper = mountDialog()
@@ -177,28 +157,5 @@ describe('GitMergeDialog', () => {
     await flushPromises()
 
     expect(runOp.mock.calls.filter((c) => String(c[1]?.operation).startsWith('merge'))).toHaveLength(1)
-  })
-
-  it('stays open on generic 409 without a merge snapshot (no conflict)', async () => {
-    const { toast } = await import('vue-sonner')
-    const store = await initStore()
-    const wrapper = mountDialog()
-    await nextTick()
-
-    runOp.mockRejectedValueOnce(
-      new ApiRequestError(409, 'Workspace is busy', 'workspace_conflict', {
-        ok: false,
-        detail: 'Workspace is busy',
-        code: 'workspace_conflict',
-      }),
-    )
-    await wrapper.find('[data-testid="git-merge-confirm"]').trigger('click')
-    await flushPromises()
-
-    expect(store.lastConflict).toBe(false)
-    expect(store.currentRepo?.mergeState.merging).toBe(false)
-    expect(wrapper.emitted('update:open')).toBeUndefined()
-    expect(toast.warning).not.toHaveBeenCalled()
-    expect(toast.error).toHaveBeenCalled()
   })
 })

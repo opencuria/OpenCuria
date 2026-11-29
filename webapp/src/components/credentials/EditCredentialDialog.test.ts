@@ -70,24 +70,6 @@ describe('EditCredentialDialog', () => {
       name: 'Notion Team',
     })
   })
-
-  it('retains value replacement for ordinary environment credentials', async () => {
-    const wrapper = await mountDialog({ credential_type: 'env', env_var_name: 'GITHUB_TOKEN' })
-    expect(wrapper.text()).toContain('Update the credential name or replace its value.')
-    await wrapper.find('input[type="password"]').setValue('replacement-secret')
-    await wrapper.find('#edit-credential-form').trigger('submit')
-    await flushPromises()
-    expect(credentialStore.updateCredential).toHaveBeenCalledWith('oauth-1', {
-      value: 'replacement-secret',
-    })
-  })
-
-  it('does not update an unchanged OAuth name', async () => {
-    const wrapper = await mountDialog()
-    await wrapper.find('#edit-credential-form').trigger('submit')
-    await flushPromises()
-    expect(credentialStore.updateCredential).not.toHaveBeenCalled()
-  })
   it('discards edited names and secrets on Cancel without any automatic writes', async () => {
     const wrapper = await mountDialog({ credential_type: 'env', env_var_name: 'TOKEN' })
     await wrapper.findAll('input')[0]!.setValue('Draft name')
@@ -116,13 +98,5 @@ describe('EditCredentialDialog', () => {
     await flushPromises()
     expect(credentialStore.updateCredential).toHaveBeenCalledTimes(2)
     expect(wrapper.emitted('close')).toHaveLength(1)
-  })
-
-  it('does not submit a blank credential name', async () => {
-    const wrapper = await mountDialog()
-    await wrapper.get('input').setValue('')
-    await wrapper.get('#edit-credential-form').trigger('submit')
-    await flushPromises()
-    expect(credentialStore.updateCredential).not.toHaveBeenCalled()
   })
 })

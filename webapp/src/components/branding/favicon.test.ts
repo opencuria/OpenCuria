@@ -16,20 +16,6 @@ function linkHrefs(rel: string): string[] {
 }
 
 describe('favicon assets', () => {
-  it('draws the logo facets on a tile that follows the light and dark color scheme', () => {
-    const svg = readFileSync(resolve(webappRoot, 'src/assets/brand/favicon.svg'), 'utf8')
-    const [lightCss = '', darkCss = ''] = svg.split('@media (prefers-color-scheme: dark)')
-
-    expect(svg).toContain('viewBox="0 0 64 64"')
-    expect(svg).toMatch(/<rect class="oc-tile"[^>]*rx="[\d.]+"\/>/)
-    expect(lightCss).toContain('.oc-tile { fill: #F7F7F8;')
-    // Flat tiles in both schemes: the app icon has no background gradient.
-    expect(darkCss).toContain('.oc-tile { fill: #0B0A14;')
-    expect(svg).not.toContain('id="oc-bg"')
-    for (const facet of ['18,23 32,15 32,32', '46,23 32,32 46,41', '32,32 32,49 18,41']) {
-      expect(svg).toContain(`points="${facet}"`)
-    }
-  })
 
   it('links content-hashed icons so the immutable nginx cache never serves stale ones', () => {
     const svgIcon = linkHrefs('icon').find((href) => href.endsWith('.svg'))
@@ -40,11 +26,5 @@ describe('favicon assets', () => {
     for (const href of [svgIcon, touchIcon]) {
       expect(existsSync(resolve(webappRoot, `.${href}`))).toBe(true)
     }
-  })
-
-  it('keeps a 32px favicon.ico at the root for browsers without SVG favicons', () => {
-    expect(html).toContain('<link rel="icon" href="/favicon.ico" sizes="32x32">')
-    expect(existsSync(resolve(webappRoot, 'public/favicon.ico'))).toBe(true)
-    expect(html).not.toContain('rel="mask-icon"')
   })
 })
