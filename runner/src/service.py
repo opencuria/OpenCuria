@@ -15,7 +15,7 @@ import structlog
 
 from .config import RunnerSettings
 from .journal import Journal
-from .runtime.artifacts import RuntimeArtifactManager
+from .runtime.artifacts.manager import RuntimeArtifactManager
 from .runtime.base import RuntimeBackend
 from .runtime.recovery import disk_helpers_active
 from .services.capture_fence import CaptureFence
@@ -24,9 +24,11 @@ from .services.files import FileManager
 from .services.git.service import GitService
 from .services.harness_exec import HarnessExecService
 from .services.images import ImageManager
-from .services.sessions.background import BackgroundProcessManager
-from .services.sessions.desktop import DesktopManager
-from .services.sessions.streams import StreamManager
+from .services.sessions.background.manager import BackgroundProcessManager
+from .services.sessions.desktop.lease_store import DesktopLeaseStore
+from .services.sessions.desktop.manager import DesktopManager
+from .services.sessions.streams.intents import StreamIntentStore
+from .services.sessions.streams.manager import StreamManager
 from .services.sessions.terminals import TerminalManager
 from .services.windows_activation import WindowsActivationService
 from .services.workspace_helpers import sanitize_exec_workdir
@@ -475,9 +477,6 @@ class WorkspaceService:
 
     def configure_desktop_leases(self, state_dir: str, epoch: str) -> None:
         """Wire durable ownership after the transport acquires its writer lock."""
-        from .services.sessions.desktop_leases import DesktopLeaseStore
-        from .services.sessions.stream_intents import StreamIntentStore
-
         store = DesktopLeaseStore(state_dir)
         self.streams.intent_store = StreamIntentStore(state_dir)
         self.streams.lease_store = store

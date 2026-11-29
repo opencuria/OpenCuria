@@ -24,12 +24,12 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from .diagnostics import WINDOWS_MEDIA_UNAVAILABLE, OperationRejectedError
+from ..diagnostics import WINDOWS_MEDIA_UNAVAILABLE, OperationRejectedError
 from .host_permissions import FILE_MODE, ensure_directory
 from .storage import sha256_digest
 
 if TYPE_CHECKING:
-    from ..config import RunnerSettings
+    from ...config import RunnerSettings
 
 logger = structlog.get_logger(__name__)
 

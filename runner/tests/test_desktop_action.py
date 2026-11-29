@@ -10,7 +10,7 @@ import pytest
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
-from src.services.sessions.desktop import DesktopManager
+from src.services.sessions.desktop.manager import DesktopManager
 
 
 def test_desktop_input_validation_and_geometry_bounds() -> None:

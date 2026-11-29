@@ -13,14 +13,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.runtime.managed_process import (
+from src.runtime.agent_env import (
     ISOLATED_CODEX_CONFIG_ROOT,
     ISOLATED_CODEX_PATH,
-    _isolated_agent_env,
+    isolated_agent_env,
     isolated_agent_env_preamble,
-    managed_isolated_argv,
 )
-from src.services.sessions.streams import StreamManager
+from src.runtime.managed_process import managed_isolated_argv
+from src.services.sessions.streams.manager import StreamManager
 from tests.test_managed_streams import LocalRuntime, current_token
 
 
@@ -35,7 +35,7 @@ def test_codex_profile_requires_only_explicit_config_and_optional_openrouter_key
     env = codex_env()
     if api_key:
         env["OPENCURIA_CODEX_API_KEY"] = "private-openrouter-key"
-    assert _isolated_agent_env(env) == env
+    assert isolated_agent_env(env) == env
     preamble = isolated_agent_env_preamble(env)
     assert struct.unpack("!I", preamble[:4])[0] == len(preamble) - 4
     assert json.loads(preamble[4:]) == env
@@ -106,7 +106,7 @@ async def test_codex_agent_owner_stream_minimal_env_private_stdin_and_cleanup(
     tmp_path, monkeypatch, api_key
 ):
     monkeypatch.setattr(
-        "src.services.sessions.streams.STREAM_CONTROL_ROOT", str(tmp_path / "control")
+        "src.services.sessions.streams.start.STREAM_CONTROL_ROOT", str(tmp_path / "control")
     )
     for key in (
         "OPENAI_API_KEY",
@@ -286,7 +286,7 @@ async def test_missing_executable_cleans_isolated_home(tmp_path):
 async def test_qemu_selects_profile_and_transmits_only_private_preamble(process_profile):
     from unittest.mock import AsyncMock, MagicMock
 
-    from src.runtime.qemu_runtime import QemuRuntime
+    from src.runtime.qemu.runtime import QemuRuntime
 
     runtime = object.__new__(QemuRuntime)
     stdin = MagicMock()

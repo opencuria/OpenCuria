@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from src.config import RunnerSettings
 from src.runtime.base import WorkspaceConfig
 from src.runtime.diagnostics import OperationRejectedError
-from src.runtime.storage import storage_mutation
+from src.runtime.qemu.storage import storage_mutation
 from tests import test_parallel_image_builds
 from tests.test_parallel_image_builds import build
 from tests.test_storage_inventory import qcow, runtime
@@ -311,7 +311,7 @@ async def test_cloud_init_readonly_probe_retries_running_and_ssh_restart(
 ):
     from types import SimpleNamespace
 
-    from src.runtime import qemu_runtime
+    from src.runtime.qemu import ssh as qemu_ssh
 
     r = runtime(tmp_path)
     ssh = SimpleNamespace(
@@ -324,7 +324,7 @@ async def test_cloud_init_readonly_probe_retries_running_and_ssh_restart(
         )
     )
     r._get_ssh = AsyncMock(return_value=ssh)
-    monkeypatch.setattr(qemu_runtime.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(qemu_ssh.asyncio, "sleep", AsyncMock())
     await r._wait_for_cloud_init("build")
     assert ssh.run.await_count == 3
     assert all(
@@ -357,7 +357,7 @@ async def test_cloud_init_wait_is_bounded_and_failed_build_never_runs_script(bui
     r = builder
     # Exercise the real gate against a guest that never finishes bootstrap.
     r._settings.qemu_cloud_init_timeout = 0.02
-    from src.runtime.qemu_runtime import QemuRuntime
+    from src.runtime.qemu.runtime import QemuRuntime
 
     r._wait_for_cloud_init = QemuRuntime._wait_for_cloud_init.__get__(r)
     ssh = SimpleNamespace(
@@ -482,7 +482,7 @@ def test_cloud_cache_publication_preserves_concurrently_published_inode(
 ):
     from unittest.mock import MagicMock
 
-    from src.runtime import qemu_runtime
+    from src.runtime.qemu import disks
 
     r = runtime(tmp_path)
     target = tmp_path / "images" / "ubuntu-24.04-server-cloudimg-amd64.img"
@@ -496,9 +496,9 @@ def test_cloud_cache_publication_preserves_concurrently_published_inode(
         winner.append(target.stat().st_ino)
         return response
 
-    monkeypatch.setattr(qemu_runtime.urllib.request, "urlopen", publish_during_download)
+    monkeypatch.setattr(disks.urllib.request, "urlopen", publish_during_download)
     monkeypatch.setattr(
-        qemu_runtime.subprocess,
+        disks.subprocess,
         "run",
         MagicMock(return_value=SimpleNamespace(stdout=b'{"format":"qcow2"}')),
     )
@@ -516,7 +516,7 @@ async def test_subnet_allocation_fails_closed_on_incomplete_network_observation(
 ):
     from unittest.mock import MagicMock
 
-    from src.runtime import qemu_runtime
+    from src.runtime.qemu import network as qemu_network
 
     r = builder
     connection = MagicMock()
@@ -534,13 +534,13 @@ async def test_subnet_allocation_fails_closed_on_incomplete_network_observation(
         network.XMLDesc.side_effect = libvirt.libvirtError("unavailable")
     elif failure == "host":
         monkeypatch.setattr(
-            qemu_runtime.subprocess,
+            qemu_network.subprocess,
             "run",
             MagicMock(side_effect=OSError("unavailable")),
         )
     elif failure == "malformed-host":
         monkeypatch.setattr(
-            qemu_runtime.subprocess,
+            qemu_network.subprocess,
             "run",
             MagicMock(return_value=SimpleNamespace(stdout="malformed")),
         )
@@ -917,7 +917,6 @@ def _state_runtime(tmp_path, state):
     domain.state.side_effect = lambda: (current[0], 0)
     domain.info.return_value = (state, 128 * 1024, 128 * 1024, 1, 0)
     r._get_domain = lambda _: domain
-    r._ensure_memory_reclaim = MagicMock()
     r._invalidate_ssh = AsyncMock()
     r._wait_for_ssh = AsyncMock()
     for action in (domain.create, domain.resume, domain.pMWakeup):
@@ -948,14 +947,14 @@ async def test_hypervisor_state_start(tmp_path, name, state):
 
 @pytest.mark.parametrize("name,state", _HYPERVISOR_STATES, ids=[s[0] for s in _HYPERVISOR_STATES])
 async def test_hypervisor_state_stop(tmp_path, monkeypatch, name, state):
-    from src.runtime import qemu_runtime
+    from src.runtime.qemu import lifecycle
 
     r, domain, current = _state_runtime(tmp_path, state)
 
     async def shutdown_progress(*args):
         current[0] = libvirt.VIR_DOMAIN_SHUTOFF
 
-    monkeypatch.setattr(qemu_runtime.asyncio, "sleep", shutdown_progress)
+    monkeypatch.setattr(lifecycle.asyncio, "sleep", shutdown_progress)
     await r.stop_workspace("guest")
     assert current[0] == libvirt.VIR_DOMAIN_SHUTOFF
     assert domain.shutdown.call_count == int(name in ("running", "blocked"))
@@ -1451,7 +1450,7 @@ async def test_fresh_runtime_initializes_cache_before_first_inventory(
 ):
     from unittest.mock import MagicMock
 
-    from src.runtime.qemu_runtime import QemuRuntime
+    from src.runtime.qemu.runtime import QemuRuntime
 
     cache = tmp_path / "fresh" / "image-cache"
     settings = RunnerSettings(
@@ -1478,7 +1477,7 @@ async def test_fresh_runtime_initializes_cache_before_first_inventory(
 def test_fresh_runtime_cache_permission_failure_is_explicit(tmp_path, monkeypatch):
     from unittest.mock import MagicMock
 
-    from src.runtime.qemu_runtime import QemuRuntime
+    from src.runtime.qemu.runtime import QemuRuntime
 
     cache = tmp_path / "image-cache"
     settings = RunnerSettings(

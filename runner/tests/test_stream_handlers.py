@@ -430,7 +430,7 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import MagicMock
 
         from src.runtime.base import ProcessHandle as _PH
-        from src.runtime.qemu_runtime import QemuRuntime
+        from src.runtime.qemu.runtime import QemuRuntime
 
         runtime = object.__new__(QemuRuntime)
 

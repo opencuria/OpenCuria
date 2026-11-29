@@ -18,7 +18,7 @@ from src.config import RunnerSettings
 from src.interfaces.desktop_proxy import DesktopProxy
 from src.models import WorkspaceInfo
 from src.runtime.display_stream import DisplayStream, novnc_file
-from src.runtime.rfb import RFBClient, RFBError
+from src.runtime.qemu.rfb import RFBClient, RFBError
 from src.service import WorkspaceService
 from src.services.capture_fence import CaptureFence
 
@@ -256,7 +256,8 @@ class WindowsDesktopSessionTests(unittest.IsolatedAsyncioTestCase):
 
 def test_isolated_windows_agents_keep_machine_variables() -> None:
     """Native agents need SystemDrive & co.; the isolated home is their profile."""
-    from src.runtime.managed_process import MANAGED_CODE, WINDOWS_SYSTEM_ENV
+    from src.runtime.agent_env import WINDOWS_SYSTEM_ENV
+    from src.runtime.managed_process import MANAGED_CODE
 
     for name in ("SYSTEMDRIVE", "SYSTEMROOT", "PROGRAMDATA", "PROGRAMFILES", "TEMP"):
         assert name in WINDOWS_SYSTEM_ENV
@@ -274,7 +275,7 @@ def test_isolated_windows_agents_keep_machine_variables() -> None:
 @pytest.mark.asyncio
 async def test_session_task_requests_run_one_at_a_time() -> None:
     """A task has one request file: concurrent requests must not overlap."""
-    from src.runtime.qemu_runtime import QemuRuntime
+    from src.runtime.qemu.runtime import QemuRuntime
 
     runtime = QemuRuntime.__new__(QemuRuntime)
     active = 0

@@ -87,7 +87,7 @@ def serve(
 
     async def _run() -> None:
         from .application import RunnerApplication
-        from .runtime.qemu_runtime import QemuRuntime
+        from .runtime.qemu.runtime import QemuRuntime
         from .service import WorkspaceService
 
         runtime = QemuRuntime(settings=settings)

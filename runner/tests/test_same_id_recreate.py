@@ -10,7 +10,7 @@ import pytest
 
 from src.journal import Journal
 from src.runtime.base import WorkspaceConfig
-from src.runtime.network_filter import GuestNetwork
+from src.runtime.qemu.network_filter import GuestNetwork
 
 
 def qemu_modules():
@@ -34,8 +34,8 @@ def qemu_modules():
 
         libvirt.libvirtError = LibvirtError
         sys.modules["libvirt"] = libvirt
-    from src.runtime.qemu_runtime import QemuRuntime
-    from src.runtime.qemu_runtime import libvirt as runtime_libvirt
+    from src.runtime.qemu.host import libvirt as runtime_libvirt
+    from src.runtime.qemu.runtime import QemuRuntime
 
     return QemuRuntime, runtime_libvirt
 

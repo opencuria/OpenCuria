@@ -22,7 +22,8 @@ from src.runtime.diagnostics import (
     OperationError,
     OperationRejectedError,
 )
-from src.runtime.guest_os import (
+from src.runtime.managed_process import GUEST_TOKEN_CODE
+from src.runtime.qemu.guest_os import (
     LINUX,
     METADATA_NS,
     WINDOWS,
@@ -32,9 +33,9 @@ from src.runtime.guest_os import (
     guest_for_distro,
     validate_guest_os,
 )
-from src.runtime.managed_process import GUEST_TOKEN_CODE
-from src.runtime.network_filter import GuestNetwork
-from src.runtime.qemu_runtime import QemuRuntime, _domain_xml, _start_with_fresh_nvram
+from src.runtime.qemu.host import build_domain_xml, start_with_fresh_nvram
+from src.runtime.qemu.network_filter import GuestNetwork
+from src.runtime.qemu.runtime import QemuRuntime
 
 _NS = f"{{{METADATA_NS}}}"
 
@@ -49,7 +50,7 @@ def _xml(
     vdagent: bool = True,
 ) -> ET.Element:
     return ET.fromstring(
-        _domain_xml(
+        build_domain_xml(
             name="opencuria-workspace-ws",
             vcpus=vcpus,
             memory_mb=4096,
@@ -64,7 +65,7 @@ def _xml(
 
 
 def test_linux_definition_is_unchanged_by_the_strategy() -> None:
-    plain = _domain_xml(
+    plain = build_domain_xml(
         name="opencuria-workspace-ws",
         vcpus=2,
         memory_mb=2048,
@@ -72,7 +73,7 @@ def test_linux_definition_is_unchanged_by_the_strategy() -> None:
         cloud_init_iso="/s.iso",
         network=NET0,
     )
-    assert plain == _domain_xml(
+    assert plain == build_domain_xml(
         name="opencuria-workspace-ws",
         vcpus=2,
         memory_mb=2048,
@@ -142,7 +143,7 @@ def test_new_domains_reset_nvram_where_libvirt_supports_it(
     conn, domain = MagicMock(), MagicMock()
     conn.getLibVersion.return_value = version
 
-    _start_with_fresh_nvram(conn, domain)
+    start_with_fresh_nvram(conn, domain)
 
     if resets:
         domain.createWithFlags.assert_called_once_with(16)
@@ -159,7 +160,7 @@ def test_bindings_without_the_reset_flag_start_domains_plainly(
     conn, domain = MagicMock(), MagicMock()
     conn.getLibVersion.return_value = 10_000_000
 
-    _start_with_fresh_nvram(conn, domain)
+    start_with_fresh_nvram(conn, domain)
 
     domain.create.assert_called_once_with()
     domain.createWithFlags.assert_not_called()
@@ -422,7 +423,7 @@ async def test_capture_still_requires_scrub_proof(tmp_path) -> None:
 
 
 async def test_reconfigure_keeps_the_cpu_topology_in_sync(monkeypatch) -> None:
-    from src.runtime import qemu_runtime
+    from src.runtime.qemu import lifecycle
 
     runtime = object.__new__(QemuRuntime)
     runtime._libvirt_conn = MagicMock()
@@ -436,7 +437,7 @@ async def test_reconfigure_keeps_the_cpu_topology_in_sync(monkeypatch) -> None:
         communicate=AsyncMock(return_value=(b'{"virtual-size": 68719476736}', b"")),
     )
     monkeypatch.setattr(
-        qemu_runtime.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)
+        lifecycle.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)
     )
 
     await runtime._reconfigure_workspace(

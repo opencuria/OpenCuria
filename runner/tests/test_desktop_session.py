@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from src.services.sessions.desktop import DESKTOP_SESSION_COMMAND, DesktopManager
+from src.services.sessions.desktop.manager import DesktopManager
+from src.services.sessions.desktop.process import DESKTOP_SESSION_COMMAND
 
 
 def test_image_session_matches_runtime_asset() -> None:

@@ -17,8 +17,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.runtime import artifacts
-from src.runtime.artifacts import ArtifactProvisionError, RuntimeArtifactManager
+from src.runtime.artifacts import manager as artifact_manager
+from src.runtime.artifacts import spec as artifacts
+from src.runtime.artifacts import transfer as artifact_transfer
+from src.runtime.artifacts.manager import RuntimeArtifactManager
+from src.runtime.artifacts.spec import ArtifactProvisionError
 
 
 class FakeArtifactRuntime:
@@ -46,7 +49,8 @@ class FakeArtifactRuntime:
 def _fixture_manifest(tmp_path, payload: bytes, monkeypatch):
     digest = hashlib.sha256(payload).hexdigest()
     pins = {**artifacts.CLAUDE_PLATFORM_PINS, "linux-x64": (digest, len(payload))}
-    monkeypatch.setattr(artifacts, "CLAUDE_PLATFORM_PINS", pins)
+    for module in (artifacts, artifact_transfer, artifact_manager):
+        monkeypatch.setattr(module, "CLAUDE_PLATFORM_PINS", pins)
     manifest = json.loads(artifacts.ARTIFACT_MANIFEST_PATH.read_text("utf-8"))
     manifest["artifacts"]["claude-agent"]["platforms"]["linux-x64"].update(
         sha256=digest,
@@ -56,7 +60,8 @@ def _fixture_manifest(tmp_path, payload: bytes, monkeypatch):
     entry["manifest_sha256"] = "x"
     canonical = (json.dumps(manifest, indent=2) + "\n").encode()
     spec_digest = hashlib.sha256(canonical).hexdigest()
-    monkeypatch.setattr(artifacts, "CLAUDE_ARTIFACT_SPEC_SHA256", spec_digest)
+    for module in (artifacts, artifact_transfer):
+        monkeypatch.setattr(module, "CLAUDE_ARTIFACT_SPEC_SHA256", spec_digest)
     entry["manifest_sha256"] = spec_digest
     manifest_path = tmp_path / "artifact_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
@@ -151,7 +156,7 @@ def _run_platform_probe(tmp_path, system, machine):
     )
     uname.chmod(0o755)
     result = subprocess.run(
-        ["sh", "-c", artifacts._GUEST_PLATFORM_PROBE],
+        ["sh", "-c", artifacts.GUEST_PLATFORM_PROBE],
         env={"PATH": f"{fake_bin}:/usr/bin:/bin"},
         capture_output=True,
         text=True,
@@ -367,7 +372,7 @@ def test_guest_installer_stages_and_publishes_the_platform_binary_name(
     stage_name = ".claude-stage-" + uuid.uuid4().hex
 
     code, output = _guest_script(
-        artifacts._GUEST_INSTALLER,
+        artifacts.GUEST_INSTALLER,
         str(source), digest, "2.1.321", stage_name, str(root), binary,
     )
 
@@ -381,11 +386,11 @@ def test_guest_installer_stages_and_publishes_the_platform_binary_name(
     # The stage was executed under its .exe name before the hard-link publish.
     assert log.read_text().splitlines()[0] == str(version_dir / (stage_name + suffix))
     assert _guest_script(
-        artifacts._GUEST_VERIFY, str(root), digest, "2.1.321", binary
+        artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", binary
     ) == (0, "2.1.321\n")
     other = "claude" if binary == "claude.exe" else "claude.exe"
     assert _guest_script(
-        artifacts._GUEST_VERIFY, str(root), digest, "2.1.321", other
+        artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", other
     )[0] == 4
 
 
@@ -399,7 +404,7 @@ def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
     stage_name = ".claude-stage-" + uuid.uuid4().hex
 
     code, output = _guest_script(
-        artifacts._GUEST_INSTALLER,
+        artifacts.GUEST_INSTALLER,
         str(source), digest, "2.1.321", stage_name, str(root), binary,
     )
 
@@ -407,7 +412,7 @@ def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
     assert not root.exists() and not log.exists()
     root.mkdir(parents=True)
     assert _guest_script(
-        artifacts._GUEST_VERIFY, str(root), digest, "2.1.321", binary
+        artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", binary
     ) == (4, "")
 
 

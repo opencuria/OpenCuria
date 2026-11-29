@@ -8,8 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from src.models import DesktopSession
-from src.services.sessions.desktop import DESKTOP_STOP_COMMAND, DesktopManager
-from src.services.sessions.desktop_leases import DesktopLeaseStore
+from src.services.sessions.desktop.lease_store import DesktopLeaseStore
+from src.services.sessions.desktop.manager import DesktopManager
+from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 
 
 class DesktopLeaseTests(unittest.IsolatedAsyncioTestCase):
@@ -557,7 +558,7 @@ class DesktopLeaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.store.unfinished_recordings(str(self.ws)))
 
     async def test_workspace_ended_mismatched_evidence_rejected(self):
-        from src.services.sessions.desktop import WorkspaceEndedEvidence
+        from src.services.sessions.desktop.process import WorkspaceEndedEvidence
 
         (
             manager,

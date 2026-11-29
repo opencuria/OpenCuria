@@ -10,11 +10,11 @@ from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.runtime.base import ProcessHandle
 from src.service import WorkspaceService
-from src.services.sessions.streams import (
-    STREAM_MAX_PER_WORKSPACE,
+from src.services.sessions.streams.session import STREAM_MAX_PER_WORKSPACE
+from src.services.sessions.streams.tcp_relay import (
     TCP_RELAY_CODE,
-    _validate_stream_host,
-    _validate_stream_port,
+    validate_stream_host,
+    validate_stream_port,
 )
 
 
@@ -172,17 +172,17 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
                 await service.streams.stream_start_process(ws_id, bad, ["echo"])
 
     async def test_tcp_host_port_validation(self) -> None:
-        self.assertEqual(_validate_stream_host("localhost"), "localhost")
-        self.assertEqual(_validate_stream_host("127.0.0.1"), "127.0.0.1")
-        self.assertEqual(_validate_stream_host("::1"), "::1")
-        self.assertEqual(_validate_stream_host("example.com"), "example.com")
-        self.assertEqual(_validate_stream_port(8080), 8080)
+        self.assertEqual(validate_stream_host("localhost"), "localhost")
+        self.assertEqual(validate_stream_host("127.0.0.1"), "127.0.0.1")
+        self.assertEqual(validate_stream_host("::1"), "::1")
+        self.assertEqual(validate_stream_host("example.com"), "example.com")
+        self.assertEqual(validate_stream_port(8080), 8080)
         for bad_host in ["", "a b", "x" * 256, "a\nb", "http://x"]:
             with self.assertRaises(ValueError, msg=bad_host):
-                _validate_stream_host(bad_host)
+                validate_stream_host(bad_host)
         for bad_port in [0, 70000, -1, True, "x"]:
             with self.assertRaises(ValueError, msg=str(bad_port)):
-                _validate_stream_port(bad_port)
+                validate_stream_port(bad_port)
 
     async def test_tcp_uses_static_relay_argv(self) -> None:
         service, runtime, ws_id = _service()
@@ -212,7 +212,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
         import tempfile
         from pathlib import Path
 
-        from src.services.sessions.streams import TCP_RELAY_ARGV
+        from src.services.sessions.streams.tcp_relay import TCP_RELAY_ARGV
 
         python = shutil.which("python3")
         assert python is not None
@@ -285,7 +285,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
 
 class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
     async def test_qemu_kill_command_quotes_pidfile(self) -> None:
-        from src.runtime.qemu_runtime import QemuRuntime
+        from src.runtime.qemu.runtime import QemuRuntime
 
         runtime = object.__new__(QemuRuntime)
         cmd = runtime._build_stream_kill_command("/tmp/opencuria-stream-abc.pid")
@@ -297,7 +297,7 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
         import asyncssh  # noqa: I001
         from unittest.mock import MagicMock
 
-        from src.runtime.qemu_runtime import QemuRuntime
+        from src.runtime.qemu.runtime import QemuRuntime
 
         runtime = object.__new__(QemuRuntime)
         runtime._stream_pidfile = lambda: "/tmp/opencuria-stream-test.pid"  # type: ignore[method-assign]
@@ -328,7 +328,7 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
     async def test_qemu_close_does_eof_then_kill_then_close(self) -> None:
         from unittest.mock import MagicMock
 
-        from src.runtime.qemu_runtime import QemuRuntime
+        from src.runtime.qemu.runtime import QemuRuntime
 
         runtime = object.__new__(QemuRuntime)
         fake_process = MagicMock()
@@ -355,7 +355,7 @@ if __name__ == "__main__":
 
 class RelayFullDuplexTests(unittest.TestCase):
     def test_relay_uses_os_read_and_survives_stdin_eof(self) -> None:
-        from src.services.sessions.streams import TCP_RELAY_CODE
+        from src.services.sessions.streams.tcp_relay import TCP_RELAY_CODE
 
         # No BufferedReader.read after select (would block past select).
         self.assertIn("os.read(stdin_fd", TCP_RELAY_CODE.replace("_os.read", "os.read"))
@@ -377,7 +377,7 @@ class RelayFullDuplexTests(unittest.TestCase):
         import tempfile
         import threading
 
-        from src.services.sessions.streams import TCP_RELAY_CODE
+        from src.services.sessions.streams.tcp_relay import TCP_RELAY_CODE
 
         response = b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello"
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

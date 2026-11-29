@@ -11,16 +11,18 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.runtime.agent_env import (
+    ISOLATED_AGENT_CONFIG_ROOT,
+    isolated_agent_env,
+    isolated_agent_env_preamble,
+)
 from src.runtime.base import ProcessHandle
 from src.runtime.managed_process import (
-    ISOLATED_AGENT_CONFIG_ROOT,
-    _isolated_agent_env,
-    isolated_agent_env_preamble,
     managed_argv,
     managed_close_argv,
     managed_isolated_argv,
 )
-from src.services.sessions.streams import StreamManager
+from src.services.sessions.streams.manager import StreamManager
 
 
 def current_token():
@@ -37,7 +39,7 @@ def current_token():
 def local_control_root(tmp_path, monkeypatch):
     """Use real scripts without requiring root guest-filesystem permissions."""
     monkeypatch.setattr(
-        "src.services.sessions.streams.STREAM_CONTROL_ROOT",
+        "src.services.sessions.streams.start.STREAM_CONTROL_ROOT",
         str(tmp_path / "guest-streams"),
     )
 
@@ -86,7 +88,7 @@ class LocalRuntime:
             stderr=asyncio.subprocess.PIPE,
         )
         if process_profile is not None:
-            from src.runtime.managed_process import isolated_agent_env_preamble
+            from src.runtime.agent_env import isolated_agent_env_preamble
 
             process.stdin.write(
                 isolated_agent_env_preamble(
@@ -460,7 +462,7 @@ async def test_lease_expiry_capability_and_epoch_rejected(tmp_path):
 
 
 def test_intent_storage_private_modes(tmp_path):
-    from src.services.sessions.stream_intents import StreamIntentStore
+    from src.services.sessions.streams.intents import StreamIntentStore
 
     state = tmp_path / "state"
     state.mkdir(mode=0o755)
@@ -556,7 +558,7 @@ async def test_supervisor_drops_stdin_while_descendant_lives(tmp_path):
 async def test_qemu_connection_error_not_absence():
     from unittest.mock import Mock
 
-    from src.runtime.qemu_runtime import QemuRuntime
+    from src.runtime.qemu.runtime import QemuRuntime
 
     runtime = object.__new__(QemuRuntime)
     runtime._domain_name = lambda instance_id: instance_id
@@ -574,7 +576,7 @@ async def test_qemu_paused_and_shutting_down_not_dead():
 
     import libvirt
 
-    from src.runtime.qemu_runtime import QemuRuntime
+    from src.runtime.qemu.runtime import QemuRuntime
 
     runtime = object.__new__(QemuRuntime)
     runtime._domain_name = lambda instance_id: instance_id
@@ -654,7 +656,7 @@ async def test_confirm_workspace_ended_durable_without_cache(
 async def test_confirmation_pending_spawn_bounded_and_retained(tmp_path, monkeypatch):
     from src.runtime.base import RuntimeStatus
 
-    monkeypatch.setattr("src.services.sessions.streams.STREAM_SETTLE_TIMEOUT", 0.05)
+    monkeypatch.setattr("src.services.sessions.streams.manager.STREAM_SETTLE_TIMEOUT", 0.05)
 
     class ProofRuntime(LocalRuntime):
         async def get_workspace_status(self, instance_id):
@@ -679,7 +681,7 @@ async def test_confirmation_pending_spawn_bounded_and_retained(tmp_path, monkeyp
             state="starting",
         )
     )
-    from src.services.sessions.streams import StreamSession
+    from src.services.sessions.streams.session import StreamSession
 
     m._streams["pending"] = StreamSession(
         "pending", workspace, "process", None, ProofRuntime(), owner=owner
@@ -902,7 +904,7 @@ def test_isolated_agent_env_rejects_runner_owned_environment(key):
         key: "/attacker/controlled",
     }
     with pytest.raises(ValueError, match="Unsupported environment variable"):
-        _isolated_agent_env(env)
+        isolated_agent_env(env)
 
 
 def test_isolated_agent_env_rejects_unmanaged_config_dir():
@@ -919,7 +921,7 @@ def test_isolated_agent_env_rejects_unmanaged_config_dir():
         "CLAUDE_CODE_FORK_SUBAGENT": "0",
     }
     with pytest.raises(ValueError, match="Claude config directory"):
-        _isolated_agent_env(env)
+        isolated_agent_env(env)
 
 
 def test_isolated_agent_env_requires_exactly_one_authentication_value():
@@ -937,7 +939,7 @@ def test_isolated_agent_env_requires_exactly_one_authentication_value():
         "CLAUDE_CODE_FORK_SUBAGENT": "0",
     }
     with pytest.raises(ValueError, match="Exactly one Claude authentication"):
-        _isolated_agent_env(env)
+        isolated_agent_env(env)
 
 
 def _claude_env(config_dir: str, **extra: str) -> dict[str, str]:
@@ -966,7 +968,7 @@ def test_host_rejects_missing_or_enabled_fork_subagent(value):
     if value is None:
         env.pop("CLAUDE_CODE_FORK_SUBAGENT")
     with pytest.raises(ValueError, match="fixed Claude SDK environment"):
-        _isolated_agent_env(env)
+        isolated_agent_env(env)
 
 
 @pytest.mark.asyncio
@@ -1057,7 +1059,7 @@ def test_isolated_agent_config_root_is_testable_without_internal_workspace_state
         "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
         "CLAUDE_CODE_FORK_SUBAGENT": "0",
     }
-    assert _isolated_agent_env(env, config_root=temp_root) == env
+    assert isolated_agent_env(env, config_root=temp_root) == env
     assert len(isolated_agent_env_preamble(env, config_root=temp_root)) > 4
 
 
@@ -1161,7 +1163,7 @@ def test_isolated_agent_rejects_unmanaged_display_binding(profile, desktop):
     config = f"/workspace/.opencuria/harness/{profile}/{uuid.uuid4()}/config"
     env = _claude_env(config) if profile == "claude" else {"CODEX_HOME": config}
     with pytest.raises(ValueError, match="managed desktop"):
-        _isolated_agent_env({**env, **desktop})
+        isolated_agent_env({**env, **desktop})
 
 
 @pytest.mark.asyncio
@@ -1171,8 +1173,8 @@ async def test_shared_desktop_unhold_preserves_mcp_streams_but_release_closes_th
     from unittest.mock import AsyncMock
 
     from src.models import DesktopSession
-    from src.services.sessions.desktop import DesktopManager
-    from src.services.sessions.desktop_leases import DesktopLeaseStore
+    from src.services.sessions.desktop.lease_store import DesktopLeaseStore
+    from src.services.sessions.desktop.manager import DesktopManager
 
     workspace = uuid.uuid4()
     store = DesktopLeaseStore(tmp_path)

@@ -15,12 +15,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.runtime import computer_use_artifact as package
-from src.runtime.artifacts import (
-    ArtifactProvisionError,
-    ArtifactRequestError,
-    RuntimeArtifactManager,
-)
+from src.runtime.artifacts import computer_use_artifact as package
+from src.runtime.artifacts.manager import RuntimeArtifactManager
+from src.runtime.artifacts.spec import ArtifactProvisionError, ArtifactRequestError
 
 
 @pytest.mark.parametrize(

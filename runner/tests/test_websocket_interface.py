@@ -17,7 +17,7 @@ from src.interfaces.websocket.connection import SOCKETIO_MAX_FRAME_BYTES
 from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import RuntimeStatus, RuntimeWorkspaceInfo
 from src.service import WorkspaceService
-from src.services.sessions.desktop import DESKTOP_STOP_COMMAND
+from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from tests.command_support import make_interface as WebSocketInterface
 
 

@@ -19,10 +19,8 @@ import pytest
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
-from src.services.sessions.background import (
-    BACKGROUND_PROCESS_DIR,
-    BackgroundProcessManager,
-)
+from src.services.sessions.background.guest import BACKGROUND_PROCESS_DIR
+from src.services.sessions.background.manager import BackgroundProcessManager
 from tests.command_support import make_interface as WebSocketInterface
 
 
@@ -169,7 +167,7 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
         await _start_process(service, ws_id, "proc-k", "sleep 999")
         runtime.exit_codes["proc-k"] = 143
         with unittest.mock.patch(
-            "src.services.sessions.background.asyncio.sleep", new_callable=AsyncMock
+            "src.services.sessions.background.guest.asyncio.sleep", new_callable=AsyncMock
         ):
             result = await service.background.stop_background_process(ws_id, "proc-k")
         self.assertTrue(result["stopped"])
@@ -185,7 +183,7 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
             log_path = str(Path(tmp) / "proc-exit3.log")
             exit_path = str(Path(tmp) / "proc-exit3.exit")
             with unittest.mock.patch(
-                "src.services.sessions.background.BACKGROUND_PROCESS_DIR", tmp
+                "src.services.sessions.background.guest.BACKGROUND_PROCESS_DIR", tmp
             ):
                 shell = BackgroundProcessManager._build_background_start_shell(
                     'exit "$RESULT"', log_path, exit_path, {"RESULT": "3"}
@@ -543,7 +541,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         await _start_process(service, ws_id, "p2", "sleep 10")
         calls_before = len(runtime.calls)
         with unittest.mock.patch(
-            "src.services.sessions.background.asyncio.sleep", new_callable=AsyncMock
+            "src.services.sessions.background.guest.asyncio.sleep", new_callable=AsyncMock
         ) as sleep_mock:
             await service.background._kill_all_background_processes(ws_id, reason="test")
         # Grace polling happened (sleeps) before KILL was sent.

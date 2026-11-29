@@ -32,7 +32,7 @@ async def killed_publisher(r, tmp_path, phase):
 import asyncio, json, os, signal
 from pathlib import Path
 from unittest.mock import MagicMock
-from src.runtime.qemu_runtime import QemuRuntime
+from src.runtime.qemu.runtime import QemuRuntime
 r = object.__new__(QemuRuntime)
 r._snapshot_dir = Path({str(r._snapshot_dir)!r})
 r._disk_dir = Path({str(r._disk_dir)!r})

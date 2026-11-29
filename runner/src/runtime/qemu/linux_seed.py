@@ -8,28 +8,14 @@ local-hostname: opencuria-workspace
 """
 
 # Every exec, upload, terminal and agent stream shares one SSH connection per
-# VM (see ``QemuRuntime._get_ssh``), so sshd's default of 10 sessions per
+# VM (see ``QemuSSH._get_ssh``), so sshd's default of 10 sessions per
 # connection is raised. write_files runs before sshd starts: the runner's first
 # connection predates runcmd's ssh restart and keeps its boot-time limits. sshd
 # uses the first value it reads, so the drop-in sorts before the image's own
-# files. Guests seeded before the drop-in existed receive it on the runner's
-# next connection (see ``QemuRuntime._ensure_guest_session_cap``).
+# files.
 GUEST_SSH_MAX_SESSIONS = 64
 GUEST_SSH_SESSIONS_CONF = "/etc/ssh/sshd_config.d/10-opencuria-sessions.conf"
-GUEST_SSH_SESSIONS_RELOADED = "opencuria-sshd-reloaded"
-# Install the drop-in once, validate it, and reload sshd. Reloading keeps open
-# connections (and their limits); only connections opened afterwards get it.
-GUEST_SSH_SESSIONS_SCRIPT = f"""\
-PATH="$PATH:/usr/sbin:/sbin"
-conf={GUEST_SSH_SESSIONS_CONF}
-[ -f "$conf" ] && exit 0
-[ -d "${{conf%/*}}" ] || exit 0
-printf 'MaxSessions {GUEST_SSH_MAX_SESSIONS}\\n' > "$conf.tmp" || exit 1
-chmod 0644 "$conf.tmp" && mv -f "$conf.tmp" "$conf" || exit 1
-sshd -t >/dev/null 2>&1 || {{ rm -f "$conf"; exit 1; }}
-systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || exit 1
-echo {GUEST_SSH_SESSIONS_RELOADED}
-"""
+
 
 _CLOUD_INIT_USER = """\
 #cloud-config

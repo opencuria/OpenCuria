@@ -9,7 +9,7 @@ asyncssh = pytest.importorskip("asyncssh")
 pytest.importorskip("libvirt")
 
 from src.runtime.base import ProcessHandle
-from src.runtime.qemu_runtime import QemuRuntime
+from src.runtime.qemu.runtime import QemuRuntime
 
 
 class _Lines:

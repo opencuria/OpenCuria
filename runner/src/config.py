@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from .runtime.network_filter import parse_allowed_networks
+from .runtime.qemu.network_filter import parse_allowed_networks
 
 #: Schemes the Socket.IO client accepts for the backend URL.
 _SECURE_SCHEMES = frozenset({"https", "wss"})

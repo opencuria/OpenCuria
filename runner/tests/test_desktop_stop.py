@@ -12,7 +12,10 @@ from pathlib import Path
 import pytest
 
 from src.runtime.managed_process import MANAGED_CODE
-from src.services.sessions.desktop import DESKTOP_STOP_COMMAND, DESKTOP_STOPPED_PROBE
+from src.services.sessions.desktop.process import (
+    DESKTOP_STOP_COMMAND,
+    DESKTOP_STOPPED_PROBE,
+)
 
 
 async def named_process(name: str) -> asyncio.subprocess.Process:

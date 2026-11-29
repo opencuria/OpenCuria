@@ -5,7 +5,7 @@ import io
 
 import pytest
 
-from src.runtime.storage import sha256_digest
+from src.runtime.qemu.storage import sha256_digest
 
 
 @pytest.mark.parametrize("content", [b"", b"publication", b"x" * (3 * 1024 * 1024 + 7)])

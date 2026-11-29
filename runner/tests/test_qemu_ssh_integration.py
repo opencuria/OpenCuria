@@ -18,9 +18,9 @@ import pytest
 asyncssh = pytest.importorskip("asyncssh")
 pytest.importorskip("libvirt")
 
-from src.runtime import qemu_runtime
 from src.runtime.base import CommandOutputLimitError, ProcessHandle
-from src.runtime.qemu_runtime import QemuRuntime
+from src.runtime.qemu import ssh as qemu_ssh
+from src.runtime.qemu.runtime import QemuRuntime
 
 # Preserve the real connector before the fixture patches only the runtime's
 # connect call to route it to the ephemeral server.
@@ -302,7 +302,7 @@ async def ssh_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         control.client_connections.append(conn)
         return conn
 
-    monkeypatch.setattr(qemu_runtime.asyncssh, "connect", connect_to_local_server)
+    monkeypatch.setattr(qemu_ssh.asyncssh, "connect", connect_to_local_server)
     try:
         yield runtime, control
     finally:

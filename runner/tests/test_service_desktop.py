@@ -8,9 +8,12 @@ from unittest.mock import AsyncMock
 from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
 from src.service import WorkspaceService
-from src.services.sessions.desktop import DESKTOP_SESSION_COMMAND, DESKTOP_STOP_COMMAND
-from src.services.sessions.desktop_leases import DesktopLeaseStore
-from src.services.sessions.stream_intents import StreamIntentStore
+from src.services.sessions.desktop.lease_store import DesktopLeaseStore
+from src.services.sessions.desktop.process import (
+    DESKTOP_SESSION_COMMAND,
+    DESKTOP_STOP_COMMAND,
+)
+from src.services.sessions.streams.intents import StreamIntentStore
 
 
 class DummyRuntime:

@@ -15,7 +15,7 @@ from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.runtime.base import PtyHandle
 from src.service import WorkspaceService
-from src.services.sessions.desktop_leases import DesktopLeaseStore
+from src.services.sessions.desktop.lease_store import DesktopLeaseStore
 
 
 def _make_service(runtime=None) -> WorkspaceService:

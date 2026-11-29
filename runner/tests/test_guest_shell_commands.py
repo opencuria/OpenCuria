@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from src.runtime.qemu_runtime import QemuRuntime
+from src.runtime.qemu.runtime import QemuRuntime
 from src.runtime.stream_wrapper import is_env_key, stream_wrapper_argv, validated_env
-from src.services.sessions.background import BackgroundProcessManager
+from src.services.sessions.background.manager import BackgroundProcessManager
 
 
 def _shell(command: list[str], workdir: str | None, env: dict | None) -> str:

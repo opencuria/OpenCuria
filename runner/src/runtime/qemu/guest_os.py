@@ -154,7 +154,7 @@ class LinuxGuest(GuestOS):
         )
 
 
-#: Paths of the Windows guest contract (see ``runtime/windows/``).
+#: Paths of the Windows guest contract (see ``windows/``).
 WINDOWS_STATE_DIR = "/c/ProgramData/opencuria"
 WINDOWS_BOOTSTRAP_STATUS = f"{WINDOWS_STATE_DIR}/bootstrap.json"
 #: Seconds between guest memory reports of the Windows balloon service.

@@ -38,7 +38,7 @@ FILES = {
     "opencuria-cua",
 }
 ASSET = (
-    Path(__file__).with_name("assets") / f"computer-use-{VERSION}.tar.gz"
+    Path(__file__).parents[1] / "assets" / f"computer-use-{VERSION}.tar.gz"
     if "__file__" in globals()
     else Path("/nonexistent")
 )
@@ -270,7 +270,7 @@ def guest_main() -> None:
         if action == "install" and (
             check.returncode or not desktop_bridges_available()
         ):
-            # Upgrade older workspace images through their distribution packages.
+            # Install missing desktop dependencies from distribution packages.
             env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
             for command in (
                 ["apt-get", "update", "-qq"],

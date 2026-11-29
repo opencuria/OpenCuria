@@ -11,7 +11,7 @@ import pytest
 asyncssh = pytest.importorskip("asyncssh")
 pytest.importorskip("libvirt")
 
-from src.runtime.qemu_runtime import QemuRuntime
+from src.runtime.qemu.runtime import QemuRuntime
 
 
 @pytest.fixture
@@ -24,7 +24,6 @@ def runtime(tmp_path: Path) -> QemuRuntime:
     runtime._disk_dir = tmp_path
     runtime._host_key_cache = {}
     runtime._get_workspace_vm_ip = MagicMock(return_value="127.0.0.1")
-    runtime._ensure_memory_reclaim = MagicMock()
     return runtime
 
 
@@ -38,7 +37,7 @@ def connection() -> MagicMock:
 async def test_open_connection_is_reused_without_exec_probe(runtime) -> None:
     conn = connection()
     runtime._ssh_state("vm").connection = conn
-    with patch("src.runtime.qemu_runtime.asyncssh.connect") as connect:
+    with patch("src.runtime.qemu.ssh.asyncssh.connect") as connect:
         results = await asyncio.gather(*(runtime._get_ssh("vm") for _ in range(20)))
     assert all(result is conn for result in results)
     conn.run.assert_not_called()
@@ -56,7 +55,7 @@ async def test_parallel_reconnects_publish_one_connection_with_keepalives(
     runtime._load_tofu_key = MagicMock(return_value="pinned-key")
     runtime._save_tofu_key = AsyncMock()
     with patch(
-        "src.runtime.qemu_runtime.asyncssh.connect", new=AsyncMock(return_value=conn)
+        "src.runtime.qemu.ssh.asyncssh.connect", new=AsyncMock(return_value=conn)
     ) as connect:
         results = await asyncio.gather(*(runtime._get_ssh("vm") for _ in range(20)))
     assert all(result is conn for result in results)
@@ -71,7 +70,7 @@ async def test_readiness_and_reconnect_share_connection_and_verify_host_key(runt
     runtime._load_tofu_key = MagicMock(return_value="pinned-key")
     runtime._save_tofu_key = AsyncMock()
     with patch(
-        "src.runtime.qemu_runtime.asyncssh.connect", new=AsyncMock(return_value=conn)
+        "src.runtime.qemu.ssh.asyncssh.connect", new=AsyncMock(return_value=conn)
     ) as connect:
         assert await runtime._wait_for_ssh("vm") == "127.0.0.1"
         assert await runtime._get_ssh("vm") is conn
@@ -87,7 +86,7 @@ async def test_host_key_mismatch_is_not_retried_or_trusted(runtime, readiness):
     runtime._save_tofu_key = AsyncMock()
     with (
         patch(
-            "src.runtime.qemu_runtime.asyncssh.connect",
+            "src.runtime.qemu.ssh.asyncssh.connect",
             new=AsyncMock(
                 side_effect=asyncssh.HostKeyNotVerifiable("changed host key")
             ),
@@ -116,7 +115,7 @@ async def test_invalidation_rejects_late_connection_and_queued_acquire(
         await finish.wait()
         return conn
 
-    with patch("src.runtime.qemu_runtime.asyncssh.connect", new=delayed_connect):
+    with patch("src.runtime.qemu.ssh.asyncssh.connect", new=delayed_connect):
         acquire = asyncio.create_task(
             runtime._wait_for_ssh("vm") if readiness else runtime._get_ssh("vm")
         )
@@ -146,7 +145,7 @@ async def test_readiness_reenables_ssh_after_deliberate_stop(runtime):
     conn = connection()
     runtime._save_tofu_key = AsyncMock()
     with patch(
-        "src.runtime.qemu_runtime.asyncssh.connect", new=AsyncMock(return_value=conn)
+        "src.runtime.qemu.ssh.asyncssh.connect", new=AsyncMock(return_value=conn)
     ):
         await runtime._wait_for_ssh("vm")
         assert await runtime._get_ssh("vm") is conn
@@ -163,7 +162,7 @@ async def test_cancellation_before_publication_closes_candidate(runtime):
 
     runtime._save_tofu_key = save
     with patch(
-        "src.runtime.qemu_runtime.asyncssh.connect", new=AsyncMock(return_value=conn)
+        "src.runtime.qemu.ssh.asyncssh.connect", new=AsyncMock(return_value=conn)
     ):
         task = asyncio.create_task(runtime._get_ssh("vm"))
         await saving.wait()
@@ -188,7 +187,7 @@ async def test_invalidation_cleanup_is_bounded_and_does_not_remove_state(runtime
 async def test_authentication_failure_is_not_cached_or_retried(runtime) -> None:
     with (
         patch(
-            "src.runtime.qemu_runtime.asyncssh.connect",
+            "src.runtime.qemu.ssh.asyncssh.connect",
             new=AsyncMock(side_effect=asyncssh.PermissionDenied("denied")),
         ) as connect,
         pytest.raises(RuntimeError, match="SSH reconnect"),
@@ -209,7 +208,7 @@ async def test_public_start_replaces_silent_transport_from_stopped_guest(runtime
     runtime._save_tofu_key = AsyncMock()
     new = connection()
     with patch(
-        "src.runtime.qemu_runtime.asyncssh.connect", new=AsyncMock(return_value=new)
+        "src.runtime.qemu.ssh.asyncssh.connect", new=AsyncMock(return_value=new)
     ) as connect:
         await runtime.start_workspace("vm")
     old.close.assert_called_once()
@@ -240,7 +239,7 @@ async def test_public_lifecycle_fences_late_and_queued_connections(
     runtime._libvirt_conn.return_value.lookupByName.return_value = domain
     runtime._assert_workspace_resources_unconsumed = AsyncMock()
     runtime._destroy_workspace_network = AsyncMock()
-    with patch("src.runtime.qemu_runtime.asyncssh.connect", new=delayed_connect):
+    with patch("src.runtime.qemu.ssh.asyncssh.connect", new=delayed_connect):
         acquire = asyncio.create_task(runtime._get_ssh("vm"))
         await connecting.wait()
         queued = asyncio.create_task(runtime._get_ssh("vm"))
@@ -252,67 +251,6 @@ async def test_public_lifecycle_fences_late_and_queued_connections(
                 await task
     candidate.close.assert_called_once()
     assert runtime._ssh_state("vm").connection is None
-
-
-def _probe_result(stdout: str = "", exit_status: int = 0) -> MagicMock:
-    return MagicMock(stdout=stdout, exit_status=exit_status)
-
-
-async def test_older_guest_gets_session_cap_on_a_replaced_transport(
-    runtime, monkeypatch
-) -> None:
-    """Guests seeded before the cap existed get it without a VM restart.
-
-    sshd keeps an accepted connection's limits, so the transport that applied
-    the cap is replaced before anything else can share it.
-    """
-    from src.runtime import qemu_runtime
-
-    monkeypatch.setattr(qemu_runtime, "_GUEST_SSH_RELOAD_DIAL_DELAY", 0)
-    applied, fresh = connection(), connection()
-    applied.run = AsyncMock(
-        return_value=_probe_result(qemu_runtime._GUEST_SSH_SESSIONS_RELOADED)
-    )
-    fresh.run = AsyncMock(return_value=_probe_result())
-    runtime._load_tofu_key = MagicMock(return_value="pinned-key")
-    runtime._save_tofu_key = AsyncMock()
-    with patch(
-        "src.runtime.qemu_runtime.asyncssh.connect",
-        new=AsyncMock(side_effect=[applied, OSError("sshd restarting"), fresh]),
-    ) as connect:
-        assert await runtime._get_ssh("vm") is fresh
-        assert await runtime._get_ssh("vm") is fresh
-
-    assert connect.await_count == 3
-    script = applied.run.await_args.args[0]
-    assert qemu_runtime._GUEST_SSH_SESSIONS_CONF in script
-    assert f"MaxSessions {qemu_runtime._GUEST_SSH_MAX_SESSIONS}" in script
-    assert "sshd -t" in script
-    applied.close.assert_called_once()
-    fresh.run.assert_not_awaited()
-    fresh.close.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    "probe",
-    [
-        AsyncMock(return_value=_probe_result()),
-        AsyncMock(return_value=_probe_result(exit_status=1)),
-        AsyncMock(side_effect=asyncssh.ChannelOpenError(4, "no more sessions")),
-    ],
-    ids=["already-capped", "not-applicable", "probe-refused"],
-)
-async def test_session_cap_probe_never_blocks_the_connection(runtime, probe) -> None:
-    conn = connection()
-    conn.run = probe
-    runtime._load_tofu_key = MagicMock(return_value="pinned-key")
-    runtime._save_tofu_key = AsyncMock()
-    with patch(
-        "src.runtime.qemu_runtime.asyncssh.connect", new=AsyncMock(return_value=conn)
-    ) as connect:
-        assert await runtime._get_ssh("vm") is conn
-    connect.assert_awaited_once()
-    conn.close.assert_not_called()
 
 
 def test_refused_channels_and_lost_connections_are_transport_failures(runtime):

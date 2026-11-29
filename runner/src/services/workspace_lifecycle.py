@@ -27,7 +27,7 @@ from ..runtime.diagnostics import (
     OperationRejectedError,
 )
 from .capture_fence import CaptureFence, Method
-from .sessions.desktop import WorkspaceEndedEvidence
+from .sessions.desktop.process import WorkspaceEndedEvidence
 from .workspace_registry import WorkspaceRegistry
 
 logger = structlog.get_logger(__name__)

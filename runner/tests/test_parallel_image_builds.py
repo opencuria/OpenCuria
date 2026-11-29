@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 import libvirt
 import pytest
 
-from src.runtime.qemu_runtime import QemuRuntime
+from src.runtime.qemu.runtime import QemuRuntime
 from tests.test_storage_inventory import qcow, runtime
 
 

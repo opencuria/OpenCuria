@@ -18,9 +18,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.runtime import artifacts
-from src.runtime import codex_artifact as codex
-from src.runtime.artifacts import ArtifactProvisionError, RuntimeArtifactManager
+from src.runtime.artifacts import codex_artifact as codex
+from src.runtime.artifacts import spec as artifacts
+from src.runtime.artifacts import transfer as artifact_transfer
+from src.runtime.artifacts.manager import RuntimeArtifactManager
+from src.runtime.artifacts.spec import ArtifactProvisionError
 
 TARGET = "x86_64-unknown-linux-musl"
 WINDOWS_TARGET = "x86_64-pc-windows-msvc"
@@ -146,7 +148,8 @@ def make_codex_setup(tmp_path, monkeypatch, platform="linux-x64"):
     canonical_hash = hashlib.sha256(
         (json.dumps(manifest, indent=2) + "\n").encode()
     ).hexdigest()
-    monkeypatch.setattr(artifacts, "CLAUDE_ARTIFACT_SPEC_SHA256", canonical_hash)
+    for module in (artifacts, artifact_transfer):
+        monkeypatch.setattr(module, "CLAUDE_ARTIFACT_SPEC_SHA256", canonical_hash)
     manifest["artifacts"]["claude-agent"]["manifest_sha256"] = canonical_hash
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps(manifest))
@@ -420,7 +423,8 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
     )
     # The installed standalone package also speaks the official protocol under
     # the same managed isolation used by QEMU, with no auth env.
-    from src.runtime.managed_process import isolated_agent_env_preamble, managed_argv
+    from src.runtime.agent_env import isolated_agent_env_preamble
+    from src.runtime.managed_process import managed_argv
     from tests.test_managed_streams import current_token
 
     config_root = str(tmp_path / "codex-config")
@@ -714,7 +718,7 @@ def test_codex_target_table_layouts_entrypoints_and_limits():
 
 
 def test_isolated_codex_path_is_the_package_path_dir_of_every_target():
-    from src.runtime.managed_process import ISOLATED_CODEX_PATH
+    from src.runtime.agent_env import ISOLATED_CODEX_PATH
 
     path_dir = ISOLATED_CODEX_PATH.split(":", 1)[0]
     assert path_dir == (

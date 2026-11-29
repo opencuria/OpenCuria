@@ -4,7 +4,7 @@ import io
 import unittest
 from unittest.mock import patch
 
-from src.services.sessions import clipboard_selection
+from src.services.sessions.desktop import clipboard_selection
 
 
 class _FakeXFixes:

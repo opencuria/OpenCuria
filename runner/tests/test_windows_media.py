@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.runtime import windows_media
 from src.runtime.diagnostics import WINDOWS_MEDIA_UNAVAILABLE, OperationRejectedError
-from src.runtime.windows_media import (
+from src.runtime.qemu import windows_media
+from src.runtime.qemu.windows_media import (
     PinnedFile,
     WindowsMedia,
     render_autounattend,

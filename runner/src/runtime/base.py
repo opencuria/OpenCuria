@@ -12,13 +12,9 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from .agent_env import ProcessProfile
 from .inventory import RuntimeInventory
-from .managed_process import (
-    TOKEN_PROBE_CODE,
-    ProcessProfile,
-    managed_close_argv,
-    validate_guest_token,
-)
+from .managed_process import TOKEN_PROBE_CODE, managed_close_argv, validate_guest_token
 
 #: Output limits of guest commands (stdout and stderr together, bytes). Guest
 #: binaries are untrusted: every caller states how much output it can use, and
@@ -370,7 +366,7 @@ class RuntimeBackend(abc.ABC):
         """Terminate the tree and release transport resources.
 
         Managed handles return True only after confirmed fenced group closure,
-        or raise on unknown outcome. Legacy unmanaged runtimes may return None.
+        or raise on unknown outcome; unmanaged handles return None.
         """
         raise NotImplementedError(
             f"{self.__class__.__name__} does not support process_close"

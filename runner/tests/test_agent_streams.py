@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.runtime.base import ProcessHandle
-from src.services.sessions.streams import StreamManager
+from src.services.sessions.streams.manager import StreamManager
 
 
 class Runtime:

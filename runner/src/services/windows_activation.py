@@ -16,17 +16,17 @@ import re
 import tarfile
 import uuid
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import structlog
 
 from ..models import WorkspaceInfo
 from ..runtime.base import COMMAND_OUTPUT_LIMIT
+from ..runtime.qemu.windows_media import ASSETS
 
 logger = structlog.get_logger(__name__)
 
-_SCRIPT = Path(__file__).resolve().parent.parent / "runtime" / "windows" / "activate.ps1"
+_SCRIPT = ASSETS / "activate.ps1"
 _REMOTE_DIR = "/tmp"
 _KEY = re.compile(r"[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}")
 _HOST = re.compile(r"[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?")

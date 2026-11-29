@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import libvirt
 
 from src.runtime.base import WorkspaceConfig
-from src.runtime.network_filter import GuestNetwork
-from src.runtime.qemu_runtime import QemuRuntime
+from src.runtime.qemu.network_filter import GuestNetwork
+from src.runtime.qemu.runtime import QemuRuntime
 
 
 class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
@@ -43,8 +43,8 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
                 returncode=0, communicate=AsyncMock(return_value=(b"", b""))
             )
 
-        with patch("src.runtime.qemu_runtime.shutil.which", return_value="tool"), patch(
-            "src.runtime.qemu_runtime.asyncio.create_subprocess_exec",
+        with patch("src.runtime.qemu.disks.shutil.which", return_value="tool"), patch(
+            "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
             side_effect=create_iso,
         ):
             for ip, gateway in (
@@ -93,8 +93,8 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
                 returncode=0, communicate=AsyncMock(return_value=(b"", b""))
             )
 
-        with patch("src.runtime.qemu_runtime.shutil.which", return_value="tool"), patch(
-            "src.runtime.qemu_runtime.asyncio.create_subprocess_exec",
+        with patch("src.runtime.qemu.disks.shutil.which", return_value="tool"), patch(
+            "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
             side_effect=create_iso,
         ):
             await self.runtime._create_cloud_init_iso(
@@ -120,7 +120,6 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
         domain = MagicMock()
         domain.state.return_value = (libvirt.VIR_DOMAIN_SHUTOFF, 0)
         self.runtime._get_domain = MagicMock(return_value=domain)
-        self.runtime._ensure_memory_reclaim = MagicMock()
         self.runtime._wait_for_ssh = AsyncMock()
         self.runtime._create_cloud_init_iso = AsyncMock(
             side_effect=AssertionError("Start must reuse the existing seed")
@@ -150,8 +149,8 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
             communicate=AsyncMock(return_value=(b"", b"ISO creation failed")),
         )
 
-        with patch("src.runtime.qemu_runtime.shutil.which", return_value="tool"), patch(
-            "src.runtime.qemu_runtime.asyncio.create_subprocess_exec",
+        with patch("src.runtime.qemu.disks.shutil.which", return_value="tool"), patch(
+            "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
             return_value=process,
         ), self.assertRaisesRegex(RuntimeError, "ISO creation failed"):
             await self.runtime.create_workspace(
@@ -237,33 +236,6 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
     def setUp(self) -> None:
         self.runtime = object.__new__(QemuRuntime)
 
-    def test_resolve_build_base_image_uses_legacy_ubuntu_2204_cache(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            legacy = Path("/var/lib/opencuria/images/ubuntu-base.img")
-            self.runtime._settings = SimpleNamespace(qemu_image_cache_dir=tmpdir)
-
-            with patch("src.runtime.qemu_runtime.Path") as mock_path:
-                real_path = Path
-                mock_path.side_effect = lambda *args, **kwargs: real_path(
-                    *args, **kwargs
-                )
-                mock_path.return_value = legacy
-                with patch.object(
-                    self.runtime,
-                    "_ensure_ubuntu_cloud_image",
-                    side_effect=AssertionError("should not download 22.04"),
-                ), patch.object(
-                    real_path, "exists", autospec=True
-                ) as exists_mock:
-                    exists_mock.side_effect = lambda path_obj: (
-                        str(path_obj) == str(legacy)
-                    )
-                    resolved = self.runtime._resolve_build_base_image(
-                        "ubuntu:22.04"
-                    )
-
-            self.assertEqual(resolved, legacy)
-
     def test_resolve_build_base_image_downloads_release_specific_ubuntu_image(
         self,
     ) -> None:
@@ -306,11 +278,11 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
                 patch.object(
                 self.runtime, "_ensure_host_directory"
             ) as ensure_dir_mock, patch(
-                    "src.runtime.qemu_runtime.urllib.request.urlopen",
+                    "src.runtime.qemu.disks.urllib.request.urlopen",
                     return_value=response,
                 ) as urlopen_mock,
                 patch(
-                    "src.runtime.qemu_runtime.subprocess.run",
+                    "src.runtime.qemu.disks.subprocess.run",
                     return_value=SimpleNamespace(stdout=b'{"format": "qcow2"}'),
                 ),
             ):
@@ -397,11 +369,11 @@ class QemuRuntimeBuildImageTests(unittest.IsolatedAsyncioTestCase):
                 return process
 
             with patch(
-                "src.runtime.qemu_runtime._domain_xml", return_value="<domain/>"
+                "src.runtime.qemu.lifecycle.build_domain_xml", return_value="<domain/>"
             ), patch(
-                "src.runtime.qemu_runtime.asyncio.to_thread", new=AsyncMock()
+                "src.runtime.qemu.lifecycle.asyncio.to_thread", new=AsyncMock()
             ), patch(
-                "src.runtime.qemu_runtime.asyncio.create_subprocess_exec",
+                "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
                 new=AsyncMock(side_effect=_create_subprocess_exec),
             ):
                 result = await runtime.build_image(
@@ -422,7 +394,7 @@ class QemuRuntimeBuildImageTests(unittest.IsolatedAsyncioTestCase):
 
 class QemuRuntimeAgentStdinTests(unittest.IsolatedAsyncioTestCase):
     async def test_agent_bootstrap_frame_keeps_stdin_open_for_sdk_messages(self) -> None:
-        from src.runtime.managed_process import isolated_agent_env_preamble
+        from src.runtime.agent_env import isolated_agent_env_preamble
 
         runtime = object.__new__(QemuRuntime)
         stdin = MagicMock()
@@ -545,7 +517,7 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
                 self.runtime.exec_command_wait = exec_mock
 
                 with patch(
-                    "src.runtime.qemu_runtime._GUEST_DISK_USAGE_TIMEOUT", 0.01
+                    "src.runtime.qemu.observation._GUEST_DISK_USAGE_TIMEOUT", 0.01
                 ):
                     usage = await self.runtime.get_workspace_usage("workspace")
 

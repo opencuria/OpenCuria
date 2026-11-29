@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.config import RunnerSettings
-from src.runtime.host_permissions import (
+from src.runtime.qemu.host_permissions import (
     DIRECTORY_MODE,
     FILE_MODE,
     ensure_directory,
@@ -96,10 +96,10 @@ def test_restrict_tree_reports_but_survives_foreign_files(
     assert restrict_tree(tmp_path) == 0
 
 
-def test_runner_start_closes_storage_written_by_older_runners(
+def test_runner_start_closes_loose_storage_permissions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from src.runtime.qemu_runtime import QemuRuntime
+    from src.runtime.qemu.runtime import QemuRuntime
 
     settings = RunnerSettings(
         _env_file=None,
@@ -109,14 +109,14 @@ def test_runner_start_closes_storage_written_by_older_runners(
         qemu_ssh_key_path=str(tmp_path / "ssh" / "runner-key"),
     )
     build_dir = tmp_path / "base-images"
-    legacy = {
+    loose = {
         tmp_path / "disks" / "ws.qcow2": 0o644,
         tmp_path / "disks" / "ws-cloud-init.iso": 0o644,
         tmp_path / "snapshots" / "capture.qcow2": 0o644,
         tmp_path / "images" / "windows" / "base.qcow2": 0o644,
         build_dir / "image.qcow2": 0o644,
     }
-    for path, mode in legacy.items():
+    for path, mode in loose.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.parent.chmod(0o755)
         path.write_bytes(b"tenant data")
@@ -126,6 +126,6 @@ def test_runner_start_closes_storage_written_by_older_runners(
 
     QemuRuntime(settings)
 
-    for path in legacy:
+    for path in loose:
         assert _mode(path) == FILE_MODE, path
         assert _mode(path.parent) == DIRECTORY_MODE, path.parent
