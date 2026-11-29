@@ -4,6 +4,7 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import EditWorkspaceDialog from './EditWorkspaceDialog.vue'
 import { WorkspaceStatus, type Workspace } from '@/types'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const mocks = vi.hoisted(() => ({
   routerPush: vi.fn(),
@@ -120,14 +121,7 @@ function mountDialog(
     global: {
       stubs: {
         WorkspacePluginCredentialSelection: selectionStub,
-        Dialog: { template: '<div><slot /></div>' },
-        DialogContent: { template: '<div><slot /></div>' },
-        DialogHeader: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
-        DialogBody: { template: '<div><slot /></div>' },
-        DialogFooter: { template: '<div><slot /></div>' },
-        DialogTrigger: { template: '<div><slot /></div>' },
+        ...dialogStubs,
       },
     },
   })

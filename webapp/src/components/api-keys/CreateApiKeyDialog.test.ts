@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useNotificationStore } from '@/stores/notifications'
 import CreateApiKeyDialog from './CreateApiKeyDialog.vue'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const apiKeyStore = vi.hoisted(() => ({
   availablePermissions: [] as Array<{ group: string; value: string; description: string }>,
@@ -11,17 +12,6 @@ const apiKeyStore = vi.hoisted(() => ({
   createKey: vi.fn(),
 }))
 vi.mock('@/stores/apiKeys', () => ({ useApiKeyStore: () => apiKeyStore }))
-
-const dialogStubs = {
-  Dialog: { template: '<div><slot /></div>' },
-  DialogTrigger: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
-}
 
 describe('CreateApiKeyDialog key copy', () => {
   beforeEach(() => {

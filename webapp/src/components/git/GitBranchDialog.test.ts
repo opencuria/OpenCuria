@@ -6,9 +6,8 @@ import { nextTick } from 'vue'
 import GitBranchDialog from './GitBranchDialog.vue'
 import * as gitApi from '@/services/git.api'
 import { useGitStore } from '@/stores/git'
-import { makeRepoSnapshot,
-  setupGitRepos,
-} from '@/stores/git.fixtures'
+import { makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -38,16 +37,11 @@ function mountDialog(props: Record<string, unknown> = {}) {
     global: {
       stubs: {
         // Teleport-heavy reka Dialog → inline stub; props drive visibility.
-        Dialog: { template: '<div><slot /></div>' },
+        ...dialogStubs,
         DialogContent: {
           inheritAttrs: false,
           template: '<div v-bind="$attrs"><slot /></div>',
         },
-        DialogHeader: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
-        DialogBody: { template: '<div><slot /></div>' },
-        DialogFooter: { template: '<div><slot /></div>' },
       },
     },
   })

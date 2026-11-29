@@ -9,6 +9,7 @@ import * as providerCatalog from '@/lib/providerCatalog'
 import * as harnessApi from '@/services/harness.api'
 import type { AgentConfig } from '@opencuria/chat-core/harnessAgents'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -83,13 +84,8 @@ const configs: AgentConfig[] = [
 ]
 
 const stubs = {
-  DropdownMenu: { template: '<div><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
+  ...dropdownMenuStubs,
   DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
-  DropdownMenuSub: { template: '<div><slot /></div>' },
-  DropdownMenuSubTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuSubContent: { template: '<div><slot /></div>' },
 }
 
 function mountTab() {

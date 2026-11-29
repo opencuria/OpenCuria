@@ -4,6 +4,7 @@ import { mount } from '@vue/test-utils'
 import HarnessQueueSheet from './HarnessQueueSheet.vue'
 import { formatSendTime } from '@opencuria/chat-core/sendLater'
 import type { HarnessScheduledMessage, HarnessSteer } from '@opencuria/chat-core/harness'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 function makeSteer(id: string, content: string): HarnessSteer {
   return { id, content, created_at: '2026-10-16T10:00:00Z' }
@@ -31,11 +32,7 @@ function makeScheduled(
 }
 
 const menuStubs = {
-  DropdownMenu: { template: '<div><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
-  DropdownMenuLabel: { template: '<div><slot /></div>' },
-  DropdownMenuSeparator: { template: '<hr />' },
+  ...dropdownMenuStubs,
   DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
 }
 

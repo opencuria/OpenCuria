@@ -7,6 +7,7 @@ import SettingsSheet from './SettingsSheet.vue'
 import { OPEN_SETTINGS_EVENT } from './settingsTabs'
 import * as harnessApi from '@/services/harness.api'
 import * as providerCatalog from '@/lib/providerCatalog'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -156,10 +157,7 @@ function mountSheet() {
     global: {
       plugins: [router],
       stubs: {
-        Dialog: { template: '<div><slot /></div>' },
-        DialogContent: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
+        ...dialogStubs,
         // create-*/edit-Dialoge rendern DialogTrigger ohne DialogRoot (gestubbt)
         DialogTrigger: { template: '<div><slot /></div>' },
         ScrollArea: { template: '<div><slot /></div>' },

@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import CredentialsPanel from './CredentialsPanel.vue'
 import type { Credential } from '@opencuria/client/types/credentials'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const credentials = vi.hoisted(() => ({
   credentials: [] as Credential[],
@@ -74,13 +75,7 @@ const stubs = {
     props: ['credential'],
   },
   PublicKeyDialog: { template: '<div />' },
-  Dialog: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
+  ...dialogStubs,
 }
 function mountPanel(props: Record<string, unknown> = {}) {
   setActivePinia(createPinia())

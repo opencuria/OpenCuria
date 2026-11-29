@@ -5,22 +5,20 @@ import WorkspaceChatHeader from './WorkspaceChatHeader.vue'
 import { WorkspaceStatus } from '@/types'
 import type { WorkspaceDetail } from '@/types'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 const sidebarStubs = {
   SidebarTrigger: { template: '<button data-testid="sidebar-trigger" />' },
 }
 
 const dropdownStubs = {
-  DropdownMenu: { template: '<div><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
+  ...dropdownMenuStubs,
   DropdownMenuItem: {
     inheritAttrs: false,
     template:
       '<button type="button" v-bind="$attrs" :disabled="disabled" @click="$emit(\'select\'); $emit(\'click\')"><slot /></button>',
     props: ['disabled'],
   },
-  DropdownMenuSeparator: { template: '<hr />' },
 }
 
 function makeWorkspace(): WorkspaceDetail {

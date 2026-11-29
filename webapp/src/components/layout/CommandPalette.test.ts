@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import CommandPalette from './CommandPalette.vue'
 import { WorkspaceStatus } from '@/types'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const routerPush = vi.fn()
 
@@ -86,14 +87,11 @@ function mountPalette(props = { open: true }) {
     props,
     global: {
       stubs: {
-        Dialog: { template: '<div><slot /></div>' },
+        ...dialogStubs,
         DialogContent: {
           inheritAttrs: false,
           template: '<div v-bind="$attrs"><slot /></div>',
         },
-        DialogHeader: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
       },
     },
   })

@@ -10,6 +10,7 @@ import type { HarnessEngine, ProviderModel } from '@opencuria/chat-core/harnessM
 import { resetProviderCatalogCache } from '@/lib/providerCatalog'
 import { resetRecentModelsCache } from '@/lib/recentModels'
 import { resetAgentConfigsCache } from '@/lib/agentConfigs'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 /*
  * Shared setup for the HarnessChatInput tests. Every test file mocks
@@ -57,15 +58,8 @@ export const catalog: ProviderModel[] = [
 ]
 
 export const dropdownStubs = {
-  DropdownMenu: { template: '<div><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
-  DropdownMenuLabel: { template: '<div><slot /></div>' },
-  DropdownMenuSeparator: { template: '<hr />' },
+  ...dropdownMenuStubs,
   DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
-  DropdownMenuSub: { template: '<div><slot /></div>' },
-  DropdownMenuSubTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuSubContent: { template: '<div><slot /></div>' },
 }
 
 export function mountInput(props: Record<string, unknown> = {}, attachTo?: Element) {

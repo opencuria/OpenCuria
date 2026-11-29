@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 import CapturedImagesPanel from './CapturedImagesPanel.vue'
 import type { CapturedImage, ImageArtifact } from '@opencuria/client/types/images'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const { requestDeletion } = vi.hoisted(() => ({
   requestDeletion: vi.fn(async () => ({
@@ -90,12 +91,7 @@ function mountPanel() {
           props: ['capturedImageId'],
           template: '<div data-testid="new-workspace" :data-image="capturedImageId"><slot /></div>',
         },
-        Dialog: { template: '<div><slot /></div>' },
-        DialogContent: { template: '<div><slot /></div>' },
-        DialogHeader: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
-        DialogFooter: { template: '<div><slot /></div>' },
+        ...dialogStubs,
         Collapsible: { template: '<div><slot /></div>' },
         CollapsibleTrigger: { template: '<button><slot /></button>' },
         CollapsibleContent: { template: '<div><slot /></div>' },

@@ -9,6 +9,7 @@ import type {
   PluginCredentialRequirement,
   PluginMcpServer,
 } from '@opencuria/chat-core/plugins'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const routerPush = vi.fn()
 const routerReplace = vi.fn(async () => undefined)
@@ -143,12 +144,8 @@ function mountPanel(): VueWrapper {
     global: {
       stubs: {
         PluginEditorDialog: EditorStub,
+        ...dialogStubs,
         Dialog: { props: ['open'], template: '<div v-if="open"><slot /></div>' },
-        DialogContent: { template: '<div><slot /></div>' },
-        DialogHeader: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
-        DialogFooter: { template: '<div><slot /></div>' },
       },
     },
   })

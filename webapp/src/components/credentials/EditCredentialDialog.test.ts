@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import EditCredentialDialog from './EditCredentialDialog.vue'
 import type { Credential } from '@opencuria/client/types/credentials'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -30,13 +31,9 @@ const credential: Credential = {
   oauth_expires_at: null,
 }
 const stubs = {
-  Dialog: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
+  ...dialogStubs,
   DialogTitle: { template: '<h2><slot /></h2>' },
   DialogDescription: { template: '<p><slot /></p>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
 }
 async function mountDialog(values: Partial<Credential> = {}) {
   const wrapper = mount(EditCredentialDialog, {

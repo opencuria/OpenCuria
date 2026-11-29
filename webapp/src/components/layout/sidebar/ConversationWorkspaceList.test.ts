@@ -7,6 +7,7 @@ import ConversationWorkspaceList from './ConversationWorkspaceList.vue'
 import { WorkspaceOperation, WorkspaceStatus } from '@/types'
 import type { Workspace } from '@/types'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 enableAutoUnmount(afterEach)
 beforeEach(() => setActivePinia(createPinia()))
@@ -15,9 +16,7 @@ const stubs = {
   Tooltip: { template: '<div><slot /></div>' },
   TooltipContent: true,
   TooltipTrigger: { template: '<div><slot /></div>' },
-  DropdownMenu: { template: '<div><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
+  ...dropdownMenuStubs,
   DropdownMenuItem: {
     props: ['disabled'],
     emits: ['click'],

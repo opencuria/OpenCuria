@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ProviderConnectionDialog from './ProviderConnectionDialog.vue'
 import * as harnessApi from '@/services/harness.api'
 import type { ProviderAccount } from '@opencuria/chat-core/providerAccounts'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -41,13 +42,8 @@ const shared: ProviderAccount = {
   can_manage: false,
 }
 const stubs = {
+  ...dialogStubs,
   Dialog: { template: '<div><slot /></div>', props: ['open'] },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
 }
 function mountDialog(
   provider: ProviderAccount['provider'],

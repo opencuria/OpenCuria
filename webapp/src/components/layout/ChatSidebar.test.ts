@@ -8,6 +8,7 @@ import ChatSidebar from './ChatSidebar.vue'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { WorkspaceStatus } from '@/types'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 enableAutoUnmount(afterEach)
 
@@ -151,9 +152,7 @@ const sidebarStubs = {
   TooltipContent: true,
   TooltipTrigger: { template: '<div><slot /></div>' },
   TooltipProvider: { template: '<div><slot /></div>' },
-  DropdownMenu: { template: '<div><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
+  ...dropdownMenuStubs,
   DropdownMenuItem: {
     props: ['disabled'],
     template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',

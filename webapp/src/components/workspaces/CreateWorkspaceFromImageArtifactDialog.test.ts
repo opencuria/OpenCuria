@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import CreateWorkspaceFromImageArtifactDialog from './CreateWorkspaceFromImageArtifactDialog.vue'
 import type { ImageArtifact } from '@opencuria/client/types/images'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -61,14 +62,7 @@ const stubs = {
     template: '<div />',
     props: ['pluginIds', 'credentialIds'],
   },
-  Dialog: { template: '<div><slot /></div>' },
-  DialogTrigger: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
+  ...dialogStubs,
 }
 
 beforeEach(() => {

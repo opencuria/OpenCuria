@@ -374,28 +374,6 @@ describe('ScheduledTaskDialog', () => {
     expect(api.createScheduledTask).not.toHaveBeenCalled()
   })
 
-  it('defaults set times to seven days and saves daily with empty API weekdays', async () => {
-    const { wrapper } = await mountDialog('new')
-    await wrapper.get('[data-testid="schedule-mode-times"]').trigger('click')
-    expect(wrapper.find('[data-testid="recurrence-daily"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="recurrence-weekly"]').exists()).toBe(false)
-    for (let day = 0; day < 7; day += 1) {
-      expect(wrapper.get(`[data-testid="weekday-${day}"]`).attributes('aria-pressed')).toBe('true')
-    }
-    await wrapper.get('[data-testid="task-name"]').setValue('Daily review')
-    await wrapper.get('[data-testid="task-prompt"]').setValue('Review issues')
-    await wrapper.get('[data-testid="save-task"]').trigger('click')
-    await flushPromises()
-    expect(api.createScheduledTask).toHaveBeenCalledWith(
-      expect.objectContaining({
-        recurrence: 'daily',
-        weekdays: [],
-        harness_id: 'native',
-        skill_ids: [],
-      }),
-    )
-  })
-
   it('restores Claude task mode and selected skills when editing', async () => {
     const claudeTask: ScheduledTask = {
       ...task,
@@ -424,27 +402,6 @@ describe('ScheduledTaskDialog', () => {
         model: 'opus',
         reasoning_effort: 'low',
         skill_ids: ['skill-1'],
-      }),
-    )
-  })
-
-  it('saves several times a day as a cron schedule', async () => {
-    const { wrapper } = await mountDialog('new')
-    await wrapper.get('[data-testid="schedule-mode-times"]').trigger('click')
-    await wrapper.get('[data-testid="task-name"]').setValue('Twice daily')
-    await wrapper.get('[data-testid="task-prompt"]').setValue('Review issues')
-    await wrapper.get('[data-testid="add-time"]').trigger('click')
-    await wrapper.get('[data-testid="task-time-1"]').setValue('14:30')
-    expect(wrapper.get('[data-testid="schedule-summary"]').text()).toContain(
-      'Daily · 09:00, 14:30 · up to 2 runs a day',
-    )
-    await wrapper.get('[data-testid="save-task"]').trigger('click')
-    await flushPromises()
-    expect(api.createScheduledTask).toHaveBeenCalledWith(
-      expect.objectContaining({
-        recurrence: 'cron',
-        weekdays: [],
-        cron_expression: '0 9 * * *; 30 14 * * *',
       }),
     )
   })

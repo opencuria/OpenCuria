@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useNotificationStore } from '@/stores/notifications'
 import CreateRunnerDialog from './CreateRunnerDialog.vue'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const runnerStore = vi.hoisted(() => ({ createRunner: vi.fn() }))
 const config = vi.hoisted(() => ({ wsBaseUrl: 'https://opencuria.example.com' }))
@@ -11,17 +12,6 @@ vi.mock('@/stores/runners', () => ({ useRunnerStore: () => runnerStore }))
 vi.mock('@/services/config', () => ({
   getConfig: () => ({ apiBaseUrl: '/api/v1', wsBaseUrl: config.wsBaseUrl }),
 }))
-
-const dialogStubs = {
-  Dialog: { template: '<div><slot /></div>' },
-  DialogTrigger: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
-}
 
 describe('CreateRunnerDialog token copy', () => {
   beforeEach(() => {

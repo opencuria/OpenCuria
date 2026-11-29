@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SidebarBrandHeader from './SidebarBrandHeader.vue'
 import { Sidebar, SidebarProvider } from '@/components/ui/sidebar'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 const authStore = {
   organizations: [{ id: 'org-1', name: 'Acme', role: 'admin' }],
@@ -48,9 +49,7 @@ function mountHeader(defaultOpen = true) {
         TooltipContent: true,
         TooltipTrigger: { template: '<div><slot /></div>' },
         TooltipProvider: { template: '<div><slot /></div>' },
-        DropdownMenu: { template: '<div><slot /></div>' },
-        DropdownMenuTrigger: { template: '<div><slot /></div>' },
-        DropdownMenuContent: { template: '<div><slot /></div>' },
+        ...dropdownMenuStubs,
         DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
         DropdownMenuSeparator: true,
       },

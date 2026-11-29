@@ -7,6 +7,7 @@ import ChatHomeView from './ChatHomeView.vue'
 import { WorkspaceStatus, type Workspace } from '@/types'
 import { clearComposerTransition, isComposerTransitionPending } from '@/lib/composerTransition'
 import { subscribeToWorkspace } from '@/services/socket'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 const workspaceStore = {
   isWorkspaceTransitioning(id: string): boolean {
@@ -228,9 +229,7 @@ async function mountHome(settle = true) {
         WorkspaceDesktop: { template: '<div />' },
         EditorTabs: { template: '<div />' },
         WorkspaceEditor: { template: '<div />' },
-        DropdownMenu: { template: '<div><slot /></div>' },
-        DropdownMenuTrigger: { template: '<div><slot /></div>' },
-        DropdownMenuContent: { template: '<div><slot /></div>' },
+        ...dropdownMenuStubs,
         DropdownMenuItem: { template: '<button @click="$emit(\'click\')"><slot /></button>' },
         DropdownMenuSeparator: true,
       },

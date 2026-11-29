@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import CreateCredentialDialog from './CreateCredentialDialog.vue'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const credentialStore = vi.hoisted(() => ({
   services: [] as Array<Record<string, unknown>>,
@@ -41,14 +42,7 @@ const env = {
   is_active: true,
 }
 const stubs = {
-  Dialog: { template: '<div><slot /></div>' },
-  DialogTrigger: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
+  ...dialogStubs,
   Select: { template: '<div><slot /></div>' },
   SelectTrigger: { template: '<button><slot /></button>' },
   SelectValue: { template: '<span><slot /></span>' },

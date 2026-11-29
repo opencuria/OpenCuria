@@ -12,6 +12,7 @@ import {
   makeRepoSnapshot,
   setupGitRepos,
 } from '@/stores/git.fixtures'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -40,15 +41,11 @@ function mountDialog(props: Record<string, unknown> = {}) {
     props: { open: true, direction: 'into-current', branch: 'feature/git-panel', ...props },
     global: {
       stubs: {
-        Dialog: { template: '<div><slot /></div>' },
+        ...dialogStubs,
         DialogContent: {
           inheritAttrs: false,
           template: '<div v-bind="$attrs"><slot /></div>',
         },
-        DialogHeader: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
-        DialogFooter: { template: '<div><slot /></div>' },
       },
     },
   })

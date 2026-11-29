@@ -3,14 +3,13 @@ import { mount } from '@vue/test-utils'
 
 import ConversationRow from './ConversationRow.vue'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 const dropdownStubs = {
   Tooltip: { template: '<div><slot /></div>' },
   TooltipContent: { template: '<div><slot /></div>' },
   TooltipTrigger: { template: '<div><slot /></div>' },
-  DropdownMenu: { template: '<div><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
+  ...dropdownMenuStubs,
   DropdownMenuItem: {
     props: ['disabled'],
     emits: ['click'],

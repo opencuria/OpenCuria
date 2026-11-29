@@ -6,6 +6,7 @@ import type { WindowsLicensing, WindowsProductKey } from '@opencuria/client/type
 import WindowsLicensingTab from './WindowsLicensingTab.vue'
 import * as licensingApi from '@/services/licensing.api'
 import { useAuthStore } from '@/stores/auth'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('@/services/licensing.api', () => ({
   getWindowsLicensing: vi.fn(),
@@ -60,16 +61,11 @@ function state(patch: Partial<WindowsLicensing> = {}): WindowsLicensing {
 }
 
 const stubs = {
+  ...dialogStubs,
   Dialog: {
     props: ['open'],
     template: '<div v-if="open"><slot /></div>',
   },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
   Select: {
     name: 'Select',
     props: ['modelValue'],

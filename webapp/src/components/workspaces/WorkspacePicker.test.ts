@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspacePicker from './WorkspacePicker.vue'
 import { WorkspaceStatus } from '@/types'
 import type { Workspace } from '@/types'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 const workspaceStore = {
   isWorkspaceTransitioning(id: string): boolean {
@@ -34,9 +35,7 @@ function mountPicker(props: Record<string, unknown> = {}) {
     global: {
       stubs: {
         CreateWorkspaceDialog: { template: '<div />' },
-        DropdownMenu: { template: '<div><slot /></div>' },
-        DropdownMenuTrigger: { template: '<div><slot /></div>' },
-        DropdownMenuContent: { template: '<div><slot /></div>' },
+        ...dropdownMenuStubs,
         DropdownMenuItem: { template: '<button @click="$emit(\'click\')"><slot /></button>' },
         DropdownMenuSeparator: true,
         Input: { template: '<input />' },

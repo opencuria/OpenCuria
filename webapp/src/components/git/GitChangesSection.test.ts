@@ -11,6 +11,7 @@ import {
   makeRepoSnapshot,
   setupGitRepos,
 } from '@/stores/git.fixtures'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -44,9 +45,7 @@ function mountSection() {
       stubs: {
         // Reka dropdown/tooltip internals are teleported; passthrough stubs
         // keep menu items + tooltips inline for assertions.
-        DropdownMenu: { template: '<div><slot /></div>' },
-        DropdownMenuTrigger: { template: '<div><slot /></div>' },
-        DropdownMenuContent: { template: '<div><slot /></div>' },
+        ...dropdownMenuStubs,
         DropdownMenuItem: {
           inheritAttrs: false,
           props: { disabled: { type: Boolean, default: false } },

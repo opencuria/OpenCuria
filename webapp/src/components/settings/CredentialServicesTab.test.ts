@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import CredentialServicesTab from './CredentialServicesTab.vue'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const auth = vi.hoisted(() => ({ activeOrganizationId: 'org-1' }))
 const credentialStore = vi.hoisted(() => ({ services: [] as unknown[], fetchServices: vi.fn() }))
@@ -52,13 +53,7 @@ const stubs = {
     emits: ['update:modelValue'],
     template: '<button @click="$emit(\'update:modelValue\', !modelValue)"><slot /></button>',
   },
-  Dialog: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
+  ...dialogStubs,
   Select: {
     name: 'Select',
     props: ['modelValue'],

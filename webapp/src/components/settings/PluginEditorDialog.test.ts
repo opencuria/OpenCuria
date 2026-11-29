@@ -13,6 +13,7 @@ import type {
   PluginMcpServer,
   PluginUpdateIn,
 } from '@opencuria/chat-core/plugins'
+import { dialogStubs, dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -80,14 +81,9 @@ const credentialStoreMock = vi.hoisted(() => ({
 }))
 vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => credentialStoreMock }))
 
-const dialogStubs = {
+const editorDialogStubs = {
+  ...dialogStubs,
   Dialog: { template: '<div><slot /></div>', props: ['open'] },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
 }
 
 function server(overrides: Partial<PluginMcpServer> = {}): PluginMcpServer {
@@ -183,11 +179,9 @@ function makePlugin(overrides: Partial<Plugin> = {}): Plugin {
  * test can pick an entry without opening a floating menu.
  */
 const menuStubs = {
+  ...dropdownMenuStubs,
   DropdownMenu: { template: '<div data-stub="dropdown-menu"><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
   DropdownMenuLabel: { template: '<div data-stub="dropdown-menu-label"><slot /></div>' },
-  DropdownMenuSeparator: { template: '<hr />' },
   DropdownMenuItem: {
     emits: ['select'],
     template: '<button type="button" role="menuitem" @click="$emit(\'select\', $event)"><slot /></button>',
@@ -201,7 +195,7 @@ function mountEditor(
   setActivePinia(createPinia())
   return mount(PluginEditorDialog, {
     props: { open: true, plugin },
-    global: { stubs: { ...dialogStubs, ...stubs } },
+    global: { stubs: { ...editorDialogStubs, ...stubs } },
   })
 }
 
