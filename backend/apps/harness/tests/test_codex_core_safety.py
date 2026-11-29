@@ -22,7 +22,6 @@ from apps.harness.engines.codex.session_store import (
     validate_snapshot,
 )
 from apps.harness.engines.codex.tools import ManagedToolInvoker
-from apps.harness.providers.base import Usage
 from apps.harness.tests.test_codex_core import QueueStream
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolRegistry
@@ -126,7 +125,10 @@ async def test_stop_drain_only_tolerates_timeline_cancellation(
         raise failure()
 
     engine = CodexEngine(
-        tools=ToolRegistry(), accessor=None, auth=auth(), emit=reject,
+        tools=ToolRegistry(),
+        accessor=None,
+        auth=auth(),
+        emit=reject,
         on_child_event=reject,
     )
     engine._stopping = stopping
@@ -246,10 +248,6 @@ async def test_snapshot_authoritative_text_ignores_stale_and_duplicate_completio
 
     engine = CodexEngine(tools=ToolRegistry(), accessor=None, auth=auth(), emit=emit)
     engine.thread_id, engine.turn_id = "thread", "turn"
-    engine.items, engine.streamed, engine.redactors = {}, {}, {}
-    engine.native, engine.finished_native = set(), set()
-    engine.total_text_bytes = 0
-    engine.usage, engine.usage_baseline = Usage(), Usage()
     engine.opts = RunOptions()
     item = {"type": "agentMessage", "id": "message", "text": "Hello world"}
     await engine._notification(
@@ -274,10 +272,10 @@ async def test_snapshot_authoritative_text_ignores_stale_and_duplicate_completio
             },
         }
     )
-    await engine._item(item, completed=True)
-    await engine._item(item, completed=True)
+    await engine.stream.item(item, completed=True)
+    await engine.stream.item(item, completed=True)
     assert "".join(e.get("delta", {}).get("text", "") for e in events) == "Hello world"
-    assert engine.items["message"]["text"] == "Hello world"
+    assert engine.stream.items["message"]["text"] == "Hello world"
 
 
 @pytest.mark.parametrize(

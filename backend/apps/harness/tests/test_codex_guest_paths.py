@@ -12,6 +12,7 @@ import pytest
 
 from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST
 from apps.harness.engines.base import RunOptions
+from apps.harness.engines.codex import app_server, session_store
 from apps.harness.engines.codex import engine as codex_engine
 from apps.harness.engines.codex.configuration import runtime_settings
 from apps.harness.engines.codex.engine import CodexEngine
@@ -90,10 +91,11 @@ def _patch_launch(monkeypatch) -> tuple[list[tuple[str, dict]], list[str]]:  # t
     async def materialize_skills(*_args: Any) -> None:
         return None
 
-    monkeypatch.setattr(codex_engine, "CodexProtocol", Protocol)
+    monkeypatch.setattr(app_server, "CodexProtocol", Protocol)
     monkeypatch.setattr(codex_engine, "DesktopLease", _Lease)
     monkeypatch.setattr(codex_engine, "state_action", state_action)
-    monkeypatch.setattr(codex_engine, "materialize_skills", materialize_skills)
+    monkeypatch.setattr(session_store, "state_action", state_action)
+    monkeypatch.setattr(session_store, "materialize_skills", materialize_skills)
     return requests, configs
 
 

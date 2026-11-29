@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import Any
+
+import structlog
 
 from ...access.base import WorkspaceAccessor
 from ...agents.definitions import AgentDefinition
@@ -16,6 +19,8 @@ from ...tools.base import Tool, ToolContext, ToolRegistry
 from ...tools.invocation import AuthorizedToolDispatcher, _PendingToolCall
 from ..base import RunOptions
 from ..shared.shellpolicy import shell_command_is_explore_safe
+
+log = structlog.get_logger(__name__)
 
 
 def is_extension_tool(tool: Tool) -> bool:
@@ -257,3 +262,94 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
                 "contentItems": [{"type": "inputText", "text": str(exc)}],
             }
         return {"contentItems": content, "success": outcome.result is not None}
+
+
+@dataclass
+class CodexToolPlan:
+    """How one run exposes its authorized tools to Codex.
+
+    Dynamic tools are fixed per thread; tools omitted from ``code_mode`` are
+    served by native relay MCP servers that follow the current registry.
+    """
+
+    fingerprint: str
+    thread_dynamic: list[str]
+    allowed: set[str]
+    dynamic_schemas: list[dict[str, Any]] = field(default_factory=list)
+    native_groups: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    native_names: dict[str, dict[str, str]] = field(default_factory=dict)
+    native_managed_tools: set[str] = field(default_factory=set)
+
+
+def plan_tools(
+    tools: ToolRegistry,
+    schemas: list[dict[str, Any]],
+    *,
+    engine_state: dict[str, Any],
+    resumed: bool,
+    session_id: str,
+) -> CodexToolPlan:
+    """Split *schemas* into thread-bound dynamic tools and native MCP servers."""
+    signatures = [
+        {
+            **spec,
+            "omit_tools_from": list(tools.get(spec["name"]).omit_tools_from),
+        }
+        if tools.get(spec["name"]).omit_tools_from
+        else spec
+        for spec in schemas
+    ]
+    fingerprint = hashlib.sha256(
+        json.dumps(signatures, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    current_dynamic = sorted(
+        spec["name"]
+        for spec in schemas
+        if "code_mode" not in tools.get(spec["name"]).omit_tools_from
+    )
+    # A thread keeps the dynamic tools it started with. When plugins were
+    # enabled, disabled or edited since, resume with that original set:
+    # tools that disappeared answer with an error, tools added later
+    # arrive with the next new chat. Native relay servers follow the
+    # current registry on every run.
+    thread_dynamic = current_dynamic
+    if resumed:
+        stored = engine_state.get("codex_dynamic_tools")
+        if isinstance(stored, list):
+            thread_dynamic = [str(name) for name in stored]
+        if engine_state.get("codex_tools") != fingerprint:
+            log.info(
+                "codex_tool_set_changed",
+                session_id=session_id,
+                added=sorted(set(current_dynamic) - set(thread_dynamic)),
+                removed=sorted(set(thread_dynamic) - set(current_dynamic)),
+            )
+            fingerprint = str(engine_state.get("codex_tools") or fingerprint)
+    plan = CodexToolPlan(
+        fingerprint=fingerprint,
+        thread_dynamic=thread_dynamic,
+        allowed={
+            spec["name"]
+            for spec in schemas
+            if spec["name"] in thread_dynamic
+            or "code_mode" in tools.get(spec["name"]).omit_tools_from
+        },
+    )
+    for spec in schemas:
+        tool = tools.get(spec["name"])
+        if "code_mode" not in tool.omit_tools_from:
+            plan.dynamic_schemas.append(spec)
+            continue
+        server = tool.native_mcp_server
+        name = tool.original_name
+        plan.native_groups.setdefault(server, []).append(
+            {
+                "name": name,
+                "description": spec["description"],
+                "inputSchema": spec["inputSchema"],
+                **({"annotations": tool.annotations} if tool.annotations else {}),
+            }
+        )
+        plan.native_names.setdefault(server, {})[name] = spec["name"]
+        plan.native_managed_tools.add(f"mcp__{server}__{name}")
+    return plan

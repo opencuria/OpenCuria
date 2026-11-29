@@ -213,9 +213,13 @@ async def test_child_start_keeps_identity_separate_from_task_instructions(
 
     async def emit(event: dict[str, Any], parent: str | None) -> None:
         if parent:
-            await service.collaborators.child_projection().on_child_event(root_key, parent, event)
+            await service.collaborators.child_projection().on_child_event(
+                root_key, parent, event
+            )
         else:
-            await service.collaborators.child_projection().on_root_event(session, assistant, event)
+            await service.collaborators.child_projection().on_root_event(
+                session, assistant, event
+            )
 
     projector = CodexEventProjector(
         emit=emit,

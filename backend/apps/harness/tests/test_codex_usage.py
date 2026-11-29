@@ -45,8 +45,7 @@ def engine() -> EngineEvents:
 
     runtime = CodexEngine(tools=ToolRegistry(), accessor=None, auth=auth(), emit=emit)
     runtime.thread_id, runtime.turn_id = "thread", "turn"
-    runtime.usage_baseline = Usage(1000, 200, 1200)
-    runtime.usage, runtime.usage_total, runtime.context_usage = Usage(), {}, {}
+    runtime.stream.usage_baseline = Usage(1000, 200, 1200)
     return runtime, events
 
 
@@ -56,15 +55,15 @@ async def test_usage_streams_current_context_without_counting_history_twice(
     runtime, events = engine
     for _ in range(2):
         await runtime._notification(notification())
-    assert runtime.usage == Usage(200, 100, 300)
-    assert runtime.usage_total["totalTokens"] == 1500
+    assert runtime.stream.usage == Usage(200, 100, 300)
+    assert runtime.stream.usage_total["totalTokens"] == 1500
     context = {
         "prompt_tokens": 400,
         "completion_tokens": 100,
         "total_tokens": 500,
         "context_length": 258400,
     }
-    assert runtime.context_usage == context
+    assert runtime.stream.context_usage == context
     assert events[-1] == {
         "type": "part_updated",
         "step": 1,
@@ -83,8 +82,8 @@ async def test_usage_ignores_other_threads_stale_turns_and_terminal_updates(
     if terminal:
         runtime.terminal.set()
     await runtime._notification(notification(**params))
-    assert runtime.usage == Usage()
-    assert runtime.context_usage == {}
+    assert runtime.stream.usage == Usage()
+    assert runtime.stream.context_usage == {}
     assert events == []
 
 
@@ -104,10 +103,11 @@ async def test_invalid_usage_does_not_clear_previous_snapshots(
 ) -> None:
     runtime, events = engine
     await runtime._notification(notification())
-    previous = runtime.usage, runtime.usage_total, runtime.context_usage
+    stream = runtime.stream
+    previous = stream.usage, stream.usage_total, stream.context_usage
     events.clear()
     await runtime._notification(
         notification(tokenUsage={"total": invalid, "last": invalid})
     )
-    assert (runtime.usage, runtime.usage_total, runtime.context_usage) == previous
+    assert (stream.usage, stream.usage_total, stream.context_usage) == previous
     assert events == []

@@ -9,10 +9,11 @@ login and for app-server refresh requests.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
-
 
 from common.exceptions import AuthenticationError, NotFoundError
 
@@ -46,6 +47,29 @@ class CodexAuthConfiguration:
             "accessToken": str(self.credentials["access"]),
             "chatgptAccountId": str(self.credentials["account_id"]),
         }
+
+
+async def refresh_codex_auth(
+    auth: CodexAuthConfiguration,
+    callback: Callable[[], Awaitable[CodexAuthConfiguration]] | None,
+    previous_account_id: Any,
+) -> CodexAuthConfiguration:
+    """Answer an app-server token refresh for exactly the bound ChatGPT account."""
+    if previous_account_id and previous_account_id != auth.credentials.get(
+        "account_id"
+    ):
+        raise RuntimeError("Codex authorization account mismatch")
+    callback = callback or getattr(auth, "refresh", None)
+    if auth.provider_id != "chatgpt" or callback is None:
+        raise RuntimeError("Codex authorization refresh unavailable; reconnect account")
+    fresh = await asyncio.wait_for(callback(), 9)
+    if (
+        fresh.provider_id != auth.provider_id
+        or fresh.connection_id != auth.connection_id
+    ):
+        raise RuntimeError("Codex authorization identity changed")
+    return fresh
+
 
 def resolve_codex_auth(
     organization_id: uuid.UUID,

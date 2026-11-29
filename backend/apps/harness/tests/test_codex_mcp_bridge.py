@@ -172,7 +172,6 @@ async def test_native_mcp_child_identity_and_replay_are_fenced(monkeypatch):
     engine.thread_id, engine.turn_id = "root-thread", "root-turn"
     engine.agent, engine.mode, engine.opts = get_agent("build"), "build", RunOptions()
     engine.model = "chatgpt/gpt-6.1-sol"
-    engine.items = {}
     engine.allowed = {tool.name}
     engine.native_managed_tools = {f"mcp__{tool.native_mcp_server}__desktop"}
     engine.turn_ready.set()

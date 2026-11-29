@@ -302,7 +302,6 @@ async def test_memory_citation_is_a_tool_not_answer_text():
     engine = CodexEngine(
         tools=default_tool_registry(), accessor=None, auth=auth(), emit=emit
     )
-    engine.items, engine.streamed, engine.redactors = {}, {}, {}
     item = {
         "id": "answer",
         "type": "agentMessage",
@@ -319,11 +318,11 @@ async def test_memory_citation_is_a_tool_not_answer_text():
             "threadIds": [],
         },
     }
-    await engine._item(item, completed=True)
-    await engine._item(item, completed=True)
+    await engine.stream.item(item, completed=True)
+    await engine.stream.item(item, completed=True)
     assert len([x for x in events if x["type"] == "tool_completed"]) == 1
     assert next(x for x in events if x["type"] == "tool_completed")["tool"] == "memory"
-    assert engine.items["answer"]["text"] == "Done"
+    assert engine.stream.items["answer"]["text"] == "Done"
 
 
 @pytest.mark.asyncio
