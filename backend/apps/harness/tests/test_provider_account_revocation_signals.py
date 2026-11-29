@@ -8,7 +8,7 @@ import pytest
 from django.contrib.auth import get_user_model
 
 from apps.harness.models import HarnessMessage, ProviderTurn
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.repositories import HarnessSessionRepository
 from apps.organizations.models import Membership, MembershipRole
 
@@ -121,7 +121,7 @@ def test_membership_delete_revokes_turns_using_personal_accounts(
 @pytest.mark.django_db(transaction=True)
 def test_admission_rejects_user_without_active_membership(harness_workspace):
     """A stale request cannot enter the turn after org membership is deleted."""
-    from apps.harness.provider_turns import ProviderTurnService
+    from apps.harness.provider_turns.service import ProviderTurnService
 
     member = harness_workspace.created_by
     organization = harness_workspace.runner.organization
@@ -149,7 +149,7 @@ def test_user_delete_uses_fence_and_revokes_before_account_cascade(
 ):
     """Owner deletion acquires the common fence before cascading provider rows."""
     from apps.harness import signals
-    from apps.harness.provider_turn_repository import ProviderTurnRepository
+    from apps.harness.provider_turns.repositories import ProviderTurnRepository
 
     user = get_user_model().objects.create_user(
         email=f"owner-revocation-{uuid.uuid4().hex[:8]}@example.test", password="secret"

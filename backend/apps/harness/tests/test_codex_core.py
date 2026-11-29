@@ -24,7 +24,7 @@ from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolErro
 from apps.harness.engines.codex.session_store import home_for, validate_snapshot
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
-from apps.harness.steering import SteeringChannel
+from apps.harness.runs.steering import SteeringChannel
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.files import WriteTool

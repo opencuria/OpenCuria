@@ -13,12 +13,12 @@ from django.utils import timezone
 
 from apps.harness.engines.run_repository import HarnessRunRepository
 from apps.harness.engines.runs import HarnessRunService
+from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
 from apps.harness.models import HarnessPart, QuestionRequest
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.provider_turn_models import ProviderTurn
-from apps.harness.recovery_worker import HarnessRecoveryWorker
+from apps.harness.provider_turns.models import ProviderTurn
 from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
-from apps.harness.run_recovery_service import RunRecoveryService
+from apps.harness.runs.recovery import RunRecoveryService
 
 
 @pytest.mark.django_db(transaction=True)
@@ -312,7 +312,7 @@ async def test_recovery_never_drops_a_matching_task_or_admission_reference():
 
 
 def test_released_context_keeps_recovery_identity_until_stop_clears():
-    from apps.harness.run_state import RunRegistry
+    from apps.harness.runs.state import RunRegistry
 
     registry = RunRegistry()
     registry.attach_context("session", {"message_id": "old-assistant"})
@@ -393,7 +393,7 @@ async def test_explicit_attempt_cleanup_reconciles_only_after_confirmation(recov
 async def test_startup_recovery_uses_same_local_reconciliation_port(recovered):
     from dataclasses import fields
 
-    from apps.harness.run_preparation import RunPreparation, RunPreparationPorts
+    from apps.harness.runs.preparation import RunPreparation, RunPreparationPorts
     from common.exceptions import ConflictError
 
     attempt = SimpleNamespace(lease_id=None, assistant_message_id=uuid.uuid4())

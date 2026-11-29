@@ -10,8 +10,8 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
-from apps.harness import model_catalog_service
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts import catalog as model_catalog_service
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.organizations.models import Membership, MembershipRole
 from common.utils import generate_api_token, hash_token
 

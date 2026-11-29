@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import httpx
 
-from apps.harness.provider_retry import is_retryable_provider_error
 from apps.harness.providers._transport import (
     map_httpx_error,
     map_os_transport_error,
@@ -13,6 +12,7 @@ from apps.harness.providers.base import (
     ProviderResponseError,
     ProviderTimeoutError,
 )
+from apps.harness.providers.retry import is_retryable_provider_error
 
 
 def test_empty_read_error_is_connection_reset() -> None:

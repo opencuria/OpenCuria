@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from apps.harness.run_state import RunPhase, RunRegistry
+from apps.harness.runs.state import RunPhase, RunRegistry
 
 
 async def test_admission_transfers_single_owner_and_resets_next_turn() -> None:
@@ -83,7 +83,7 @@ async def test_preparation_is_owned_before_first_await_and_rejects_duplicate() -
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 
-    from apps.harness.run_admission import RunAdmission, RunAdmissionPorts
+    from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
     from common.exceptions import ConflictError
 
     registry = RunRegistry()
@@ -117,7 +117,7 @@ async def test_failed_preparation_releases_local_ownership() -> None:
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 
-    from apps.harness.run_admission import RunAdmission, RunAdmissionPorts
+    from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
 
     registry = RunRegistry()
     dependencies = {field.name: Mock() for field in fields(RunAdmissionPorts)}
@@ -137,7 +137,7 @@ async def test_done_execution_owner_fences_readmission_until_cleanup_releases() 
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 
-    from apps.harness.run_admission import RunAdmission, RunAdmissionPorts
+    from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
     from common.exceptions import ConflictError
 
     registry = RunRegistry()
@@ -173,8 +173,8 @@ async def test_cancelled_reservation_joins_commit_and_releases_persistent_busy()
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 
-    from apps.harness.run_admission import RunAdmission, RunAdmissionPorts
-    from apps.harness.run_preparation import PreparedRun
+    from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
+    from apps.harness.runs.preparation import PreparedRun
 
     registry = RunRegistry()
     session = SimpleNamespace(

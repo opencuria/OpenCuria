@@ -15,7 +15,7 @@ from django.contrib.auth import get_user_model
 
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import ProviderTurn
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
 from apps.organizations.models import Membership, MembershipRole
 

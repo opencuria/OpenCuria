@@ -11,14 +11,18 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.harness.command_models import (
+from apps.harness.execution.command_models import (
     EXECUTION_HEARTBEAT_TTL_SECONDS,
     HarnessCommand,
     HarnessExecutionHeartbeat,
 )
-from apps.harness.command_repository import ExecutionHeartbeatRepository as Heartbeats
-from apps.harness.command_repository import HarnessCommandRepository as Commands
-from apps.harness.command_service import HarnessCommandClient
+from apps.harness.execution.command_repository import (
+    ExecutionHeartbeatRepository as Heartbeats,
+)
+from apps.harness.execution.command_repository import (
+    HarnessCommandRepository as Commands,
+)
+from apps.harness.execution.commands import HarnessCommandClient
 from apps.harness.tests.test_execution_commands import worker_for
 from common.exceptions import ServiceUnavailableError
 

@@ -18,7 +18,7 @@ from asgiref.sync import sync_to_async
 
 from common.exceptions import AuthenticationError, NotFoundError
 
-from ...provider_accounts import ProviderAccountService
+from ...provider_accounts.service import ProviderAccountService
 from .catalog import codex_provider
 
 

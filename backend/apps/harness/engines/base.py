@@ -13,7 +13,7 @@ from typing import Any, Protocol
 from ..access.base import HARNESS_WORKSPACE_ROOT
 from ..constants import DEFAULT_MAX_DEPTH
 from ..providers.base import LLMMessage, Usage
-from ..steering import SteeringChannel
+from ..runs.steering import SteeringChannel
 
 EmitCallback = Callable[[dict[str, Any]], Awaitable[None]]
 PermissionCallback = Callable[..., Awaitable[str]]

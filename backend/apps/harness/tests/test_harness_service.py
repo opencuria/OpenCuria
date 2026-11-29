@@ -17,7 +17,7 @@ from apps.harness.harness_service import (
     FRONTEND_EVENT_STATUS,
     HarnessService,
 )
-from apps.harness.interaction_service import (
+from apps.harness.interactions.service import (
     FRONTEND_EVENT_PERMISSION,
     FRONTEND_EVENT_QUESTION,
 )
@@ -42,9 +42,9 @@ from apps.harness.repositories import (
     HarnessSessionRepository,
     QuestionRequestRepository,
 )
-from apps.harness.run_events import assistant_run_finished
-from apps.harness.run_timeline import FRONTEND_EVENT_PART, tail_remainder
-from apps.harness.session_access_service import SessionAccessService
+from apps.harness.runs.events import assistant_run_finished
+from apps.harness.runs.timeline import FRONTEND_EVENT_PART, tail_remainder
+from apps.harness.sessions.access import SessionAccessService
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tests.helpers import attach_run_context, parts_for_session
 from apps.harness.tools.truncate import MAX_BYTES
@@ -1335,7 +1335,7 @@ async def test_generate_title_loads_selected_provider_without_sync_orm(
     """Title agent without provider_factory must not hit ORM from asyncio."""
     from apps.harness.providers.openrouter import OpenRouterAdapter
     from apps.harness.services import ProviderConfigService
-    from apps.harness.session_metadata_service import title_from_prompt
+    from apps.harness.sessions.metadata import title_from_prompt
 
     org_id = harness_workspace.runner.organization_id
     provider_account_factory("openrouter")

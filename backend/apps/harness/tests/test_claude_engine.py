@@ -1191,7 +1191,7 @@ async def test_real_sdk_cli_mcp_ask_is_approved_once_before_dispatch(
 async def test_real_sdk_cli_folds_steer_into_the_running_turn(tmp_path: Path) -> None:
     """A message queued while a tool runs reaches the model with the tool result."""
     require_pinned_cli()
-    from apps.harness.steering import SteeringChannel
+    from apps.harness.runs.steering import SteeringChannel
 
     delivered: list[str] = []
 

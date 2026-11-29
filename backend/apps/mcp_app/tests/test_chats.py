@@ -17,7 +17,7 @@ from apps.harness.models import (
     QuestionRequest,
 )
 from apps.harness.permissions.repositories import PermissionRequestRepository
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.mcp_app.tools import chats
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.enums import WorkspaceStatus

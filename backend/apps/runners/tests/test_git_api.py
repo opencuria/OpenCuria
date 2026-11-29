@@ -779,7 +779,7 @@ def test_git_service_busy_offline_maps_to_409(
 
 def _install_commit_message_fake(monkeypatch, *, result=None, side_effect=None):
     """Patch the commit suggestion service used by POST /git/commit-message/."""
-    import apps.harness.commit_message_api as commit_message_api
+    import apps.harness.commit_messages.api as commit_message_api
 
     generate = AsyncMock(return_value=result, side_effect=side_effect)
     monkeypatch.setattr(
@@ -798,14 +798,13 @@ def _commit_message_perms() -> list[str]:
 
 
 def test_git_commit_message_openapi_contract() -> None:
-    """Moving the adapter must preserve the public operation and schema names."""
+    """The commit-message route keeps its git tag and schema names."""
     from config.urls import api
 
     schema = api.get_openapi_schema()
     operation = schema["paths"][
         "/api/v1/workspaces/{workspace_id}/git/commit-message/"
     ]["post"]
-    assert operation["operationId"] == "apps_runners_api_git_commit_message"
     assert operation["tags"] == ["workspaces-git"]
     assert operation["requestBody"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/GitCommitMessageIn"

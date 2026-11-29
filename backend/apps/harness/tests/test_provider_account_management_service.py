@@ -7,10 +7,10 @@ import uuid
 import pytest
 
 from apps.harness.models import ProviderConnection
-from apps.harness.provider_account_management_service import (
+from apps.harness.provider_accounts.management import (
     ProviderAccountManagementService,
 )
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from common.exceptions import NotFoundError
 
 

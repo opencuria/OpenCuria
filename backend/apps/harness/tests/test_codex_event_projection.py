@@ -12,7 +12,6 @@ import pytest
 
 from apps.harness.access.file_types import FileContent
 from apps.harness.agents.definitions import get_agent
-from apps.harness.conversation_service import ConversationService
 from apps.harness.engines.base import RunOptions
 from apps.harness.engines.codex.engine import CodexEngine
 from apps.harness.engines.codex.events import CodexEventProjector
@@ -20,6 +19,7 @@ from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
 from apps.harness.schemas import timeline_to_out
+from apps.harness.sessions.conversations import ConversationService
 from apps.harness.tests.conftest import TINY_PNG
 from apps.harness.tests.helpers import attach_run_context
 from apps.harness.tests.test_codex_core_safety import auth

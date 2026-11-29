@@ -1,10 +1,10 @@
 """
-Database models for the harness app.
+Database models for the harness app: provider configuration and accounts,
+agent settings, and the persistent session, message, part and run store.
 
-Holds the org-wide LLM provider configuration (M1), the permission
-request flow (M3), and the persistent agent-harness session store
-(M6). M6 models are purely additive: nothing from earlier milestones
-is removed here (removal is M8 scope).
+Sidecar models (OAuth flows, refresh leases, provider turns, execution
+commands, scheduled messages) live in their feature packages and are imported
+at the end of this module so Django registers them.
 
 ``PermissionRequest.session_id`` stays a plain UUID field: pointing it
 at ``HarnessSession`` as an FK would create a hard model dependency
@@ -22,7 +22,6 @@ from django.db import models
 from django.utils import timezone
 
 from .constants import DEFAULT_MAX_DEPTH
-from .enums import ProviderType
 from .permissions.models import PermissionAllowlist, PermissionRequest
 
 __all__ = [
@@ -46,6 +45,15 @@ __all__ = [
     "SubagentConfig",
     "Todo",
 ]
+
+
+class ProviderType(models.TextChoices):
+    """Supported LLM provider identifiers."""
+
+    OPENROUTER = "openrouter", "OpenRouter"
+    CHATGPT = "chatgpt", "ChatGPT"
+    AMAZON_BEDROCK = "amazon-bedrock", "Amazon Bedrock"
+    OPENAI_COMPATIBLE = "openai-compatible", "OpenAI Compatible"
 
 
 class HarnessSessionStatus(models.TextChoices):
@@ -862,11 +870,15 @@ class HarnessTranscriptBatch(models.Model):
         return f"HarnessTranscriptBatch(session={self.session_id}, pos={self.position})"
 
 
-# Imported last to keep the turn sidecar separate from core/domain models.
-from .provider_oauth_models import ProviderOAuthFlow  # noqa: E402,F401
-from .provider_refresh_models import ProviderRefreshLease  # noqa: E402,F401
-from .provider_turn_models import ProviderTurn, ProviderTurnMutex  # noqa: E402,F401
-from .command_models import HarnessCommand  # noqa: E402,F401
-from .command_models import HarnessExecutionHeartbeat  # noqa: E402,F401
-from .command_models import HarnessSteeringSnapshot  # noqa: E402,F401
-from .scheduled_message_models import HarnessScheduledMessage  # noqa: E402,F401
+# Sidecar models of feature packages, imported last so Django registers them.
+from .execution.command_models import (  # noqa: E402,F401
+    HarnessCommand,
+    HarnessExecutionHeartbeat,
+    HarnessSteeringSnapshot,
+)
+from .provider_accounts.models import (  # noqa: E402,F401
+    ProviderOAuthFlow,
+    ProviderRefreshLease,
+)
+from .provider_turns.models import ProviderTurn, ProviderTurnMutex  # noqa: E402,F401
+from .scheduled_messages.models import HarnessScheduledMessage  # noqa: E402,F401

@@ -4,11 +4,11 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.access.runner_accessor import create_harness_accessor
-from apps.harness.conversation_service import ConversationService
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessSession
 from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
-from apps.harness.session_settings_service import SessionSettingsService
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.settings import SessionSettingsService
 from apps.runners.models import Workspace
 from common.exceptions import ConflictError
 

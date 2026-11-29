@@ -326,9 +326,9 @@ def _sources(
                 "apps.runners.services",
             ),
         ),
-        (("apps.harness.provider_account_management_service",), "adapters"),
+        (("apps.harness.provider_accounts.management",), "adapters"),
         (
-            ("apps.harness.run_recovery_service",),
+            ("apps.harness.runs.recovery",),
             (
                 "apps.harness.harness_service",
                 "apps.harness.runner",
@@ -338,16 +338,16 @@ def _sources(
         ),
         (
             (
-                "apps.harness.commit_message_api",
-                "apps.harness.commit_message_service",
-                "apps.harness.commit_messages",
+                "apps.harness.commit_messages.api",
+                "apps.harness.commit_messages.service",
+                "apps.harness.commit_messages.prompt",
                 "apps.harness.small_model_service",
-                "apps.harness.session_metadata_service",
+                "apps.harness.sessions.metadata",
             ),
             ("apps.harness.harness_service",),
         ),
         (
-            ("apps.harness.interaction_service",),
+            ("apps.harness.interactions.service",),
             (
                 "apps.harness.harness_service",
                 "apps.harness.runner",
@@ -358,10 +358,10 @@ def _sources(
         ),
         (
             (
-                "apps.harness.provider_history_service",
-                "apps.harness.conversation_service",
-                "apps.harness.conversation_events",
-                "apps.harness.session_settings_service",
+                "apps.harness.sessions.history",
+                "apps.harness.sessions.conversations",
+                "apps.harness.sessions.events",
+                "apps.harness.sessions.settings",
                 "apps.harness.schemas",
             ),
             (
@@ -372,13 +372,13 @@ def _sources(
             ),
         ),
         (
-            ("apps.harness.provider_accounts",),
+            ("apps.harness.provider_accounts.service",),
             (
                 "apps.harness.services",
-                "apps.harness.provider_turns",
+                "apps.harness.provider_turns.service",
                 "apps.harness.harness_service",
                 "apps.harness.engines",
-                "apps.harness.model_catalog_service",
+                "apps.harness.provider_accounts.catalog",
                 "apps.harness.providers.resolver",
             ),
         ),
@@ -490,9 +490,9 @@ def test_transitive_import_boundaries(
         (
             ("apps.harness.harness_service",),
             (
-                "apps.harness.commit_message_api",
-                "apps.harness.commit_message_service",
-                "apps.harness.commit_messages",
+                "apps.harness.commit_messages.api",
+                "apps.harness.commit_messages.service",
+                "apps.harness.commit_messages.prompt",
             ),
             False,
         ),
@@ -547,9 +547,9 @@ def test_transitive_import_boundaries(
         (("apps.harness.engines",), ("apps.harness.tools.files",), True),
         (
             (
-                "apps.harness.provider_accounts",
-                "apps.harness.provider_oauth",
-                "apps.harness.provider_turns",
+                "apps.harness.provider_accounts.service",
+                "apps.harness.provider_accounts.oauth",
+                "apps.harness.provider_turns.service",
                 "apps.credentials.oauth_grant_service",
             ),
             ("django.db",),
@@ -627,9 +627,9 @@ def test_direct_import_boundaries(
         ),
         (
             (
-                "apps.harness.provider_accounts",
-                "apps.harness.provider_oauth",
-                "apps.harness.provider_turns",
+                "apps.harness.provider_accounts.service",
+                "apps.harness.provider_accounts.oauth",
+                "apps.harness.provider_turns.service",
             ),
             {"save", "asave", "delete", "adelete", "lock_mutex"},
         ),
@@ -677,9 +677,9 @@ def test_shared_packages_are_acyclic(
 @pytest.mark.parametrize(
     "service",
     [
-        "apps.harness.interaction_service",
-        "apps.harness.session_metadata_service",
-        "apps.harness.provider_history_service",
+        "apps.harness.interactions.service",
+        "apps.harness.sessions.metadata",
+        "apps.harness.sessions.history",
     ],
 )
 def test_orchestration_imports_owning_services(
@@ -766,8 +766,8 @@ def test_notifications_reach_harness_only_through_activity_service_and_events(
 ) -> None:
     """Notification storage must not own harness queries or activity rules."""
     public_modules = {
-        "apps.harness.conversation_activity_service",
-        "apps.harness.run_events",
+        "apps.harness.sessions.activity",
+        "apps.harness.runs.events",
     }
     violations = []
     for path in trees:
@@ -898,13 +898,13 @@ def test_provider_account_routes_delegate_management_policy(
     trees, dependencies
 ) -> None:
     """Account routes must not compose credential mutations or catalog policy."""
-    path = APPS_ROOT / "harness" / "provider_accounts_api.py"
+    path = APPS_ROOT / "harness" / "provider_accounts" / "api.py"
     imports = dependencies[_module_name(path)]
-    assert "apps.harness.provider_account_management_service" in imports
+    assert "apps.harness.provider_accounts.management" in imports
     violations = sorted(
         module
         for module in imports
-        if _within(module, {"apps.harness.model_catalog_service"})
+        if _within(module, {"apps.harness.provider_accounts.catalog"})
     )
     violations.extend(
         f"{node.lineno}: {node.attr}"
@@ -937,7 +937,7 @@ def test_scheduled_restart_recovery_reaches_harness_only_through_its_service(
 ) -> None:
     """The schedule workflow must not read or mutate harness storage directly."""
     path = APPS_ROOT / "scheduled_tasks" / "recovery.py"
-    service = "apps.harness.run_recovery_service"
+    service = "apps.harness.runs.recovery"
     imported = dependencies[_module_name(path)]
     assert service in imported
     violations = sorted(
@@ -955,10 +955,10 @@ def test_scheduled_tasks_reach_the_harness_only_through_its_services(
 ) -> None:
     """Engine, model and provider rules stay behind harness services."""
     services = {
-        "apps.harness.conversation_service",
-        "apps.harness.run_events",
-        "apps.harness.run_recovery_service",
-        "apps.harness.run_settings_service",
+        "apps.harness.sessions.conversations",
+        "apps.harness.runs.events",
+        "apps.harness.runs.recovery",
+        "apps.harness.runs.settings",
     }
     # The orchestration module also re-exports models; allow only its service.
     orchestration = {
@@ -967,7 +967,7 @@ def test_scheduled_tasks_reach_the_harness_only_through_its_services(
         "apps.harness.harness_service.get_harness_service",
     }
     assert (
-        "apps.harness.run_settings_service"
+        "apps.harness.runs.settings"
         in dependencies["apps.scheduled_tasks.services"]
     )
     violations = sorted(
@@ -1006,13 +1006,20 @@ def test_provider_turn_persistence_never_imports_other_contexts_or_services(
     dependencies,
 ) -> None:
     """Snapshot persistence leaves membership and admission policy to services."""
-    path = APPS_ROOT / "harness" / "provider_turn_repository.py"
+    path = APPS_ROOT / "harness" / "provider_turns" / "repositories.py"
     violations = [
         module
         for module in dependencies[_module_name(path)]
         if module.startswith("apps.")
         and not module.startswith("apps.harness.")
-        or {"services", "provider_turns", "provider_accounts"} & set(module.split("."))
+        or _within(
+            module,
+            {
+                "apps.harness.services",
+                "apps.harness.provider_turns.service",
+                "apps.harness.provider_accounts",
+            },
+        )
     ]
     assert not violations, "\n".join(sorted(violations))
 
@@ -1021,7 +1028,7 @@ def test_provider_account_events_remain_independent_of_application_code(
     dependencies,
 ) -> None:
     """Account publishers and run subscribers share a leaf notification module."""
-    path = APPS_ROOT / "harness" / "provider_account_events.py"
+    path = APPS_ROOT / "harness" / "provider_accounts" / "events.py"
     imports = dependencies[_module_name(path)]
     assert {module.split(".")[0] for module in imports} <= sys.stdlib_module_names
 
@@ -1158,8 +1165,8 @@ def test_skills_are_reached_through_the_plugin_skill_service(dependencies):
     """Skill consumers call ``PluginSkillService``; no standalone skill app."""
     consumers = (
         "apps.harness.harness_service",
-        "apps.harness.run_preparation",
-        "apps.harness.session_settings_service",
+        "apps.harness.runs.preparation",
+        "apps.harness.sessions.settings",
         "apps.scheduled_tasks.services",
         "apps.mcp_app.resolve",
     )

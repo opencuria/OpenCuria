@@ -9,13 +9,11 @@ from typing import Any
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.conversation_events import FRONTEND_EVENT_CONVERSATIONS_CHANGED
-from apps.harness.conversation_service import ConversationService
 from apps.harness.harness_service import (
     FRONTEND_EVENT_STATUS,
     HarnessService,
 )
-from apps.harness.interaction_service import FRONTEND_EVENT_PERMISSION
+from apps.harness.interactions.service import FRONTEND_EVENT_PERMISSION
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import (
@@ -27,12 +25,14 @@ from apps.harness.repositories import (
     HarnessMessageRepository,
     HarnessSessionRepository,
 )
-from apps.harness.run_timeline import (
+from apps.harness.runs.timeline import (
     FRONTEND_EVENT_PART,
     FRONTEND_EVENT_SUBTASK_FINISHED,
     FRONTEND_EVENT_SUBTASK_STARTED,
     FRONTEND_EVENT_TODO,
 )
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.events import FRONTEND_EVENT_CONVERSATIONS_CHANGED
 from apps.harness.tests.helpers import attach_run_context, parts_for_session
 
 

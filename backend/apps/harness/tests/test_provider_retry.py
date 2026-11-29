@@ -7,14 +7,6 @@ import time
 
 import pytest
 
-from apps.harness.provider_retry import (
-    NON_RETRYABLE_MESSAGE_PATTERNS,
-    RETRY_MAX_DELAY,
-    RETRY_MAX_DELAY_NO_HEADERS,
-    RETRY_MAX_RETRIES,
-    is_retryable_provider_error,
-    retry_delay,
-)
 from apps.harness.providers.base import (
     ProviderAuthError,
     ProviderHeaderTimeoutError,
@@ -22,6 +14,14 @@ from apps.harness.providers.base import (
     ProviderResponseError,
     ProviderStreamTimeoutError,
     ProviderTimeoutError,
+)
+from apps.harness.providers.retry import (
+    NON_RETRYABLE_MESSAGE_PATTERNS,
+    RETRY_MAX_DELAY,
+    RETRY_MAX_DELAY_NO_HEADERS,
+    RETRY_MAX_RETRIES,
+    is_retryable_provider_error,
+    retry_delay,
 )
 
 

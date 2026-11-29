@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from apps.harness.interaction_service import InteractionService
+from apps.harness.interactions.service import InteractionService
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.repositories import (

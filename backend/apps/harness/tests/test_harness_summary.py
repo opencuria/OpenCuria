@@ -21,7 +21,7 @@ from apps.harness.models import (
 )
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
-from apps.harness.provider_turns import ProviderTurnService
+from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.harness.providers.openrouter import OpenRouterAdapter
 from apps.harness.repositories import (
@@ -31,7 +31,7 @@ from apps.harness.repositories import (
 )
 from apps.harness.schemas import session_to_out
 from apps.harness.services import ProviderConfigService
-from apps.harness.session_metadata_service import (
+from apps.harness.sessions.metadata import (
     SessionMetadataService,
     _normalize_generated_summary,
 )
@@ -530,7 +530,7 @@ async def test_metadata_failure_or_revocation_never_writes_or_emits(
         runner.run.side_effect = RuntimeError("Provider unavailable")
     build_runner = AsyncMock(return_value=(runner, "small-model"))
     monkeypatch.setattr(
-        "apps.harness.session_metadata_service.build_small_model_runner", build_runner
+        "apps.harness.sessions.metadata.build_small_model_runner", build_runner
     )
     reason = Mock(
         side_effect=["revoked"]
@@ -586,7 +586,7 @@ async def test_metadata_rechecks_session_after_generation(
 
     runner = SimpleNamespace(run=AsyncMock(side_effect=generate))
     monkeypatch.setattr(
-        "apps.harness.session_metadata_service.build_small_model_runner",
+        "apps.harness.sessions.metadata.build_small_model_runner",
         AsyncMock(return_value=(runner, "small-model")),
     )
     service = _metadata_service(RoleProvider(), emit)

@@ -404,8 +404,8 @@ async def test_chat_stream_client_error_throttling() -> None:
 
 async def test_chat_stream_client_error_daily_token_quota() -> None:
     """Daily token caps stay rate-limits, are not overflow, and are not retried."""
-    from apps.harness.provider_retry import is_retryable_provider_error
     from apps.harness.providers.context_errors import is_context_overflow_error
+    from apps.harness.providers.retry import is_retryable_provider_error
 
     error = ClientError(
         {
@@ -487,8 +487,8 @@ async def test_chat_stream_throttling_stream_event_retryable() -> None:
 
 async def test_chat_stream_throttling_stream_event_daily_quota_not_retryable() -> None:
     """In-stream daily token caps are rate-limits, not overflow, and fail fast."""
-    from apps.harness.provider_retry import is_retryable_provider_error
     from apps.harness.providers.context_errors import is_context_overflow_error
+    from apps.harness.providers.retry import is_retryable_provider_error
 
     adapter, _ = _adapter(session=_MockSession([]))
     error = adapter._stream_error_from_event(

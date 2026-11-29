@@ -9,12 +9,12 @@ from pydantic import BaseModel, Field
 from ..access.base import sanitize_harness_path
 from ..access.guest import guest_of
 from ..access.runner_accessor import RunnerAccessorError
-from ..image_processing import image_path_notice, prepare_image
 from ..media.formats import (
     SUPPORTED_IMAGE_MIMES,
     is_pdf_attachment,
     sniff_attachment_mime,
 )
+from ..media.image_preview import image_path_notice, prepare_image
 from ..media.limits import MAX_MEDIA_INGEST_BYTES
 from .base import Tool, ToolContext, ToolError, ToolResult
 from .file_diffs import build_patch_metadata

@@ -11,12 +11,12 @@ from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.agents.definitions import get_agent
-from apps.harness.commit_message_service import CommitMessageService
-from apps.harness.commit_messages import (
+from apps.harness.commit_messages.prompt import (
     MAX_DIFF_CHARS,
     build_commit_message_prompt,
     normalize_commit_subject,
 )
+from apps.harness.commit_messages.service import CommitMessageService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.harness.services import ProviderConfigService
 from common.exceptions import ConflictError
@@ -87,7 +87,7 @@ def _fake_git(monkeypatch, *, diff: dict, history: dict | None = None):
         )
     )
     monkeypatch.setattr(
-        "apps.harness.commit_message_service.get_runner_service", lambda: fake
+        "apps.harness.commit_messages.service.get_runner_service", lambda: fake
     )
     return calls
 
@@ -211,7 +211,7 @@ def test_commit_message_rest_uses_the_real_commit_service(
     provider = CommitProvider('"fix(auth): return the right login code"\n')
     service = _service(provider)
     monkeypatch.setattr(
-        "apps.harness.commit_message_api.CommitMessageService", lambda: service
+        "apps.harness.commit_messages.api.CommitMessageService", lambda: service
     )
     token = "commit-message-test-key"
     APIKey.objects.create(

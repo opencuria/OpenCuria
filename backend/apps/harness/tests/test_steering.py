@@ -30,13 +30,13 @@ from apps.harness.repositories import (
     HarnessPartRepository,
     HarnessSessionRepository,
 )
-from apps.harness.run_timeline import FRONTEND_EVENT_PART
 from apps.harness.runner import HarnessRunner
-from apps.harness.steering import (
+from apps.harness.runs.steering import (
     MAX_PENDING_STEERS,
     NO_ACTIVE_RUN_CODE,
     SteeringChannel,
 )
+from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tests.helpers import parts_for_session
 from apps.harness.tools import default_tool_registry
@@ -514,7 +514,10 @@ async def test_stop_discards_queued_steers_without_a_follow_up(
 
 @pytest.mark.django_db(transaction=True)
 def test_timeline_carries_the_full_steer_text(harness_workspace) -> None:
-    from apps.harness.timeline import TIMELINE_TEXT_PART_TYPES, timeline_part_payload
+    from apps.harness.sessions.part_display import (
+        TIMELINE_TEXT_PART_TYPES,
+        timeline_part_payload,
+    )
 
     session = _new_session(harness_workspace)
     assistant = HarnessMessageRepository.create(

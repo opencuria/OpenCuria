@@ -10,7 +10,7 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from apps.credentials.services import CredentialSvc
-from apps.harness.conversation_service import ConversationService
+from apps.harness.sessions.conversations import ConversationService
 from apps.plugins.services import PluginService
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.guest_os import (

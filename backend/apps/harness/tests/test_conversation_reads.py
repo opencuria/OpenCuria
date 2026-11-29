@@ -6,13 +6,13 @@ import uuid
 
 import pytest
 
-from apps.harness.conversation_service import ConversationService
 from apps.harness.models import Todo
 from apps.harness.repositories import (
     HarnessMessageRepository,
     HarnessPartRepository,
     HarnessSessionRepository,
 )
+from apps.harness.sessions.conversations import ConversationService
 from common.exceptions import NotFoundError
 
 pytestmark = pytest.mark.django_db

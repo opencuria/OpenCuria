@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.run_admission import RunAdmission, RunAdmissionPorts
-from apps.harness.run_preparation import PreparedRun
-from apps.harness.run_state import RunRegistry
+from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
+from apps.harness.runs.preparation import PreparedRun
+from apps.harness.runs.state import RunRegistry
 
 
 class CommitBarrier:

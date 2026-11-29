@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from django.utils import timezone
 
-from apps.harness.run_recovery_service import RunRecoveryService
+from apps.harness.runs.recovery import RunRecoveryService
 
 from .models import ScheduledTaskRun
 from .repositories import ScheduledTaskRepository

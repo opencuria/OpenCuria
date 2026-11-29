@@ -9,12 +9,12 @@ from typing import Any
 import pytest
 from django.db import transaction
 
-from apps.harness.provider_account_events import (
+from apps.harness.provider_accounts.events import (
     notify_account_revoked,
     register_revocation_listener,
     unregister_revocation_listener,
 )
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 
 
 async def test_revocation_from_another_thread_wakes_only_matching_listeners() -> None:

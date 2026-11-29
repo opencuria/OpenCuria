@@ -26,7 +26,9 @@ async def test_asgi_lifespan_owns_only_reply_transport(monkeypatch, startup_fail
     monkeypatch.setattr(
         "apps.scheduled_tasks.services.ScheduledTaskScheduler", scheduler
     )
-    monkeypatch.setattr("apps.harness.recovery_worker.HarnessRecoveryWorker", recovery)
+    monkeypatch.setattr(
+        "apps.harness.execution.recovery_worker.HarnessRecoveryWorker", recovery
+    )
     monkeypatch.setattr("apps.notifications.worker.NotificationWorker", notifications)
     incoming = asyncio.Queue()
     outgoing = []

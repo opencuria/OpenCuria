@@ -7,11 +7,11 @@ import uuid
 import pytest
 from django.contrib.auth import get_user_model
 
-from apps.harness import provider_accounts as provider_accounts_module
 from apps.harness.engines.codex.auth import resolve_codex_auth
 from apps.harness.engines.connections import EngineConnectionService
 from apps.harness.engines.service import EngineCatalogService
-from apps.harness.provider_accounts import (
+from apps.harness.provider_accounts import service as provider_accounts_module
+from apps.harness.provider_accounts.service import (
     ProviderAccountService,
     WorkspaceAccountRequiredError,
 )

@@ -43,7 +43,7 @@ from .models import (
     RecentModel,
     SubagentConfig,
 )
-from .timeline import (
+from .sessions.part_display import (
     TIMELINE_TEXT_PART_TYPES,
     append_part_display,
     build_part_display,

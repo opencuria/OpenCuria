@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.harness.run_settings_service import RunSettingsService
+from apps.harness.runs.settings import RunSettingsService
 
 CLAUDE_RESOLVE = "apps.harness.engines.connections.EngineConnectionService.resolve"
 

@@ -9,7 +9,6 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from apps.harness.conversation_service import ConversationService
 from apps.harness.models import QuestionRequest
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
@@ -17,6 +16,7 @@ from apps.harness.repositories import (
     HarnessSessionRepository,
     QuestionRequestRepository,
 )
+from apps.harness.sessions.conversations import ConversationService
 from apps.runners.models import Workspace
 
 pytestmark = pytest.mark.django_db

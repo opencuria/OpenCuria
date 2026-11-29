@@ -362,7 +362,7 @@ def test_encrypted_checkpoint_replacement_and_ownership_fence(harness_workspace)
 @pytest.mark.asyncio
 async def test_steering_delivery_waits_for_upstream_ack_and_keeps_rejection_pending():
     from apps.harness.engines.codex.protocol import CodexRPCError
-    from apps.harness.steering import SteeringChannel
+    from apps.harness.runs.steering import SteeringChannel
 
     delivered = []
 

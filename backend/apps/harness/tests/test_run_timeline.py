@@ -21,9 +21,9 @@ from apps.harness.repositories import (
     HarnessPartRepository,
     HarnessSessionRepository,
 )
-from apps.harness.run_timeline import RunTimeline
+from apps.harness.runs.timeline import RunTimeline
+from apps.harness.runs.tool_call_parts import ToolCallParts
 from apps.harness.tests.conftest import FakeAccessor
-from apps.harness.tool_call_parts import ToolCallParts
 
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
 HARNESS_ROOT = BACKEND_ROOT / "apps" / "harness"
@@ -47,8 +47,8 @@ def test_run_timeline_stays_below_harness_service() -> None:
     """Timeline persistence never reaches back into its orchestrating service."""
     violations = sorted(
         f"{name}.py -> {module}"
-        for name in ("run_timeline", "tool_call_parts")
-        for module, _ in _imports(HARNESS_ROOT / f"{name}.py")
+        for name in ("timeline", "tool_call_parts")
+        for module, _ in _imports(HARNESS_ROOT / "runs" / f"{name}.py")
         if module == SERVICE_MODULE or module.startswith(f"{SERVICE_MODULE}.")
     )
     assert violations == [], "\n".join(violations)

@@ -13,7 +13,7 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.harness.models import HarnessScheduledMessage, HarnessSession
-from apps.harness.scheduled_messages import ScheduledMessageService
+from apps.harness.scheduled_messages.service import ScheduledMessageService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models import Runner

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 from apps.harness.engines.base import RunOptions, RunResult
 from apps.harness.providers.base import LLMMessage, Usage
-from apps.harness.steering import SteeringChannel
+from apps.harness.runs.steering import SteeringChannel
 
 
 def test_run_options_keep_mutable_state_separate_between_turns() -> None:

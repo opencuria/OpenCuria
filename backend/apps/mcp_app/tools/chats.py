@@ -17,11 +17,11 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.harness.conversation_service import ConversationService
 from apps.harness.harness_service import get_harness_service
 from apps.harness.schemas import part_to_out, timeline_to_out
-from apps.harness.session_access_service import SessionAccessService
-from apps.harness.session_settings_service import SessionSettingsService
+from apps.harness.sessions.access import SessionAccessService
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.settings import SessionSettingsService
 from apps.runners.enums import WorkspaceStatus
 from apps.runners.services import get_runner_service
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError

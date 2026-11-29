@@ -517,7 +517,7 @@ async def test_cancel_never_classified_retryable() -> None:
     """CancelledError is never a retryable provider error."""
     import asyncio as _asyncio
 
-    from apps.harness.provider_retry import is_retryable_provider_error
+    from apps.harness.providers.retry import is_retryable_provider_error
 
     assert is_retryable_provider_error(_asyncio.CancelledError()) is False
     assert is_retryable_provider_error(GeneratorExit()) is False  # type: ignore[arg-type]

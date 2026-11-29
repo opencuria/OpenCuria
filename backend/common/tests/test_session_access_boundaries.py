@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
-ACCESS_SERVICE = "apps.harness.session_access_service"
+ACCESS_SERVICE = "apps.harness.sessions.access"
 ACCESS_FIELDS = {"harness_id", "created_by_id", "parent_id"}
 
 
@@ -31,9 +31,12 @@ def _reads_access_identity(node: ast.AST) -> bool:
 
 def test_session_adapters_never_decide_ownership_or_promptability() -> None:
     """Include function-local comparisons so moving a policy inline cannot hide it."""
-    adapters = ["apps/harness/api.py", "apps/mcp_app/tools/chats.py"]
+    adapters = [
+        *sorted((BACKEND_ROOT / "apps/harness/api").glob("*.py")),
+        BACKEND_ROOT / "apps/mcp_app/tools/chats.py",
+    ]
     for adapter in adapters:
-        tree = ast.parse((BACKEND_ROOT / adapter).read_text())
+        tree = ast.parse(adapter.read_text())
         violations = [
             node.lineno
             for node in ast.walk(tree)
@@ -47,7 +50,7 @@ def test_session_adapters_never_decide_ownership_or_promptability() -> None:
 
 def test_session_access_service_has_no_application_dependencies() -> None:
     """The policy cannot import its adapters, orchestration or storage consumers."""
-    path = BACKEND_ROOT / "apps/harness/session_access_service.py"
+    path = BACKEND_ROOT / "apps/harness/sessions/access.py"
     tree = ast.parse(path.read_text())
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):

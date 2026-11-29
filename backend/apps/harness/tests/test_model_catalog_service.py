@@ -5,13 +5,13 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from apps.harness.model_catalog_service import (
+from apps.harness.provider_accounts.catalog import (
     CACHE_TTL_SECONDS,
     ModelsCatalogCache,
     clear_models_cache,
     list_merged_provider_models,
 )
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import ProviderAuthError
 from apps.organizations.models import Membership
 from common.exceptions import AuthenticationError
@@ -151,7 +151,7 @@ def test_catalog_cache_expiry_and_organization_invalidation(monkeypatch) -> None
     """Expiry and organization-prefix invalidation leave other tenants intact."""
     now = 100.0
     monkeypatch.setattr(
-        "apps.harness.model_catalog_service.time.monotonic", lambda: now
+        "apps.harness.provider_accounts.catalog.time.monotonic", lambda: now
     )
     cache = ModelsCatalogCache()
     for key in ("org", "org:accounts:one", "other:accounts:two"):

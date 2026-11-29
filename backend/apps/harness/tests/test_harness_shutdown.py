@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from apps.harness.background_tasks import BackgroundTaskSupervisor
+from apps.harness.execution.background_tasks import BackgroundTaskSupervisor
 from apps.harness.harness_service import HarnessService
-from apps.harness.run_state import RunPhase
+from apps.harness.runs.state import RunPhase
 from common.exceptions import ConflictError
 
 
@@ -316,7 +316,7 @@ async def test_unconfirmed_external_cleanup_retains_durable_answer_snapshot():
     """Stopping the worker cannot assert that an external runner process died."""
     import uuid
 
-    from apps.harness.provider_account_events import (
+    from apps.harness.provider_accounts.events import (
         notify_account_revoked,
         register_revocation_listener,
     )

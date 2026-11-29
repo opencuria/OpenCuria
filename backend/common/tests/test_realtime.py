@@ -125,7 +125,9 @@ def test_frame_limit_is_shared_with_uvicorn_and_the_runner() -> None:
     root = Path(__file__).resolve().parents[3]
     entrypoint = (root / "backend" / "entrypoint.sh").read_text()
     assert "--ws-max-size $((16 * 1024 * 1024))" in entrypoint
-    runner = (root / "runner" / "src" / "interfaces" / "websocket.py").read_text()
+    runner = (
+        root / "runner" / "src" / "interfaces" / "websocket" / "connection.py"
+    ).read_text()
     assert "SOCKETIO_MAX_FRAME_BYTES = 16 * 1024 * 1024" in runner
 
 

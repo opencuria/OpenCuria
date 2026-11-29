@@ -15,9 +15,9 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.harness.conversation_service import ConversationService
 from apps.harness.harness_service import HarnessService, get_harness_service
-from apps.harness.run_settings_service import RunSettingsService
+from apps.harness.runs.settings import RunSettingsService
+from apps.harness.sessions.conversations import ConversationService
 from apps.plugins.skills import PluginSkillService
 from apps.runners.enums import WorkspaceOperation, WorkspaceStatus
 from apps.runners.services import get_runner_service

@@ -15,7 +15,7 @@ from apps.harness.models import ProviderTurn
 from apps.harness.providers.base import Delta, ProviderAdapter
 from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
 from apps.harness.services import ProviderConfigService
-from apps.harness.session_metadata_service import (
+from apps.harness.sessions.metadata import (
     SessionMetadataService,
     _normalize_generated_title,
     title_from_prompt,
@@ -179,11 +179,11 @@ async def test_title_timeout_cancels_request_and_preserves_fallback(
 
     runner = SimpleNamespace(run=AsyncMock(side_effect=blocked))
     monkeypatch.setattr(
-        "apps.harness.session_metadata_service.build_small_model_runner",
+        "apps.harness.sessions.metadata.build_small_model_runner",
         AsyncMock(return_value=(runner, "small-model")),
     )
     monkeypatch.setattr(
-        "apps.harness.session_metadata_service.TITLE_GENERATION_TIMEOUT_SECONDS", 0.01
+        "apps.harness.sessions.metadata.TITLE_GENERATION_TIMEOUT_SECONDS", 0.01
     )
     service, changed = _metadata(TitleProvider())
     await service.generate_title(

@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 #: Largest Socket.IO message (one WebSocket frame) in either direction. Engine.IO
 #: decodes every message before authentication, so this bounds anonymous work.
 #: ``entrypoint.sh`` (``--ws-max-size``) and the runner
-#: (``src/interfaces/websocket.py``) use the same value; larger payloads travel
-#: as chunk events.
+#: (``src/interfaces/websocket/connection.py``) use the same value; larger
+#: payloads travel as chunk events.
 SOCKETIO_MAX_FRAME_BYTES = 16 * 1024 * 1024
 #: Binary attachments one packet may announce. Clients send base64 JSON, so
 #: this only stops a client from pinning many frames in memory per packet.

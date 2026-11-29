@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from apps.harness.session_access_service import SessionAccessService
+from apps.harness.sessions.access import SessionAccessService
 from common.exceptions import AuthenticationError
 
 

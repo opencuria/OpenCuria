@@ -10,15 +10,15 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 
-import apps.harness.api as harness_api
 from apps.accounts.models import APIKey, APIKeyPermission
-from apps.harness.conversation_service import ConversationService
+from apps.harness.api import common as harness_api
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.conversations import ConversationService
 from apps.harness.tests.helpers import attach_run_context
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import OrgPluginActivation, Plugin, PluginSkill
@@ -143,7 +143,7 @@ def fake_harness_service(monkeypatch):
         emit=_drop_emit,
         provider_factory=lambda _org: FakeProvider(),
     )
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: service)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     return service
 
 
@@ -391,7 +391,7 @@ def test_patch_session_title_happy(session_setup, fake_harness_service, monkeypa
     def unexpected_execution() -> None:
         pytest.fail("Renaming a saved session must not resolve agent execution")
 
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", unexpected_execution)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", unexpected_execution)
     client = _client(
         user=session_setup["owner"], org=session_setup["org"], permissions=RUN
     )
@@ -493,7 +493,7 @@ async def test_title_agent_updates_session_title(
         small_model="small-model",
     )
     prompt = "Please help me build a feature"
-    from apps.harness.session_metadata_service import title_from_prompt
+    from apps.harness.sessions.metadata import title_from_prompt
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,

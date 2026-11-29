@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 
 
 @pytest.mark.parametrize(

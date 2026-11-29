@@ -15,8 +15,8 @@ from pydantic import ValidationError
 
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.providers.base import Delta
-from apps.harness.voice_provider import VoiceAccount, VoiceProvider, VoiceProviderError
-from apps.harness.voice_schemas import (
+from apps.harness.voice.provider import VoiceAccount, VoiceProvider, VoiceProviderError
+from apps.harness.voice.schemas import (
     MAX_AUDIO_BYTES,
     MAX_DURATION_MS,
     VoiceConfig,
@@ -25,7 +25,7 @@ from apps.harness.voice_schemas import (
     VoiceTranscribeIn,
     VoiceTranscript,
 )
-from apps.harness.voice_service import VoiceService, validate_recording
+from apps.harness.voice.service import VoiceService, validate_recording
 from common.utils import hash_token
 
 
@@ -116,7 +116,7 @@ def test_full_length_requests_pass_http_body_limits(
         ),
         save_recording=AsyncMock(return_value="/workspace/test.json"),
     )
-    monkeypatch.setattr("apps.harness.voice_api.VoiceService", lambda: service)
+    monkeypatch.setattr("apps.harness.voice.api.VoiceService", lambda: service)
     token = "voice-long-recording-key"
     APIKey.objects.create(
         user=harness_workspace.created_by,
@@ -302,7 +302,7 @@ async def test_cleanup_has_no_tools_and_edits_complete_dictation(monkeypatch) ->
         ),
     )
     monkeypatch.setattr(
-        "apps.harness.voice_service.ProviderConfigService.build_resolver",
+        "apps.harness.voice.service.ProviderConfigService.build_resolver",
         lambda *args, **kwargs: resolver,
     )
     result = await VoiceService()._clean(
@@ -356,7 +356,7 @@ async def test_save_recording_writes_completion_marker_last(
     """Incomplete uploads never expose a completed timeline entry point."""
     accessor = SimpleNamespace(write_file=AsyncMock())
     monkeypatch.setattr(
-        "apps.harness.voice_service.create_harness_accessor",
+        "apps.harness.voice.service.create_harness_accessor",
         AsyncMock(return_value=accessor),
     )
     result = await VoiceService().save_recording(
@@ -464,7 +464,7 @@ async def test_app_recording_timeline_and_events(monkeypatch, app_recording) -> 
     """Agents get every phrase with timestamps next to taps, screens and logs."""
     accessor = SimpleNamespace(write_file=AsyncMock())
     monkeypatch.setattr(
-        "apps.harness.voice_service.create_harness_accessor",
+        "apps.harness.voice.service.create_harness_accessor",
         AsyncMock(return_value=accessor),
     )
     result = await VoiceService().save_recording(
@@ -617,7 +617,7 @@ async def test_shown_images_and_files_timeline(monkeypatch, shown_recording) -> 
     """Images keep their pixels, files their lines; no frame is needed."""
     accessor = SimpleNamespace(write_file=AsyncMock())
     monkeypatch.setattr(
-        "apps.harness.voice_service.create_harness_accessor",
+        "apps.harness.voice.service.create_harness_accessor",
         AsyncMock(return_value=accessor),
     )
     await VoiceService().save_recording(
@@ -691,7 +691,7 @@ def test_fractional_app_recording_times_are_saved_whole(
     app_recording["pointers"][1]["t_ms"] = 1000.25
     app_recording["events"][0]["t_ms"] = 2550.7
     service = SimpleNamespace(save_recording=AsyncMock(return_value="/workspace/t.md"))
-    monkeypatch.setattr("apps.harness.voice_api.VoiceService", lambda: service)
+    monkeypatch.setattr("apps.harness.voice.api.VoiceService", lambda: service)
     token = "voice-fractional-key"
     APIKey.objects.create(
         user=harness_workspace.created_by,
@@ -757,7 +757,7 @@ def test_voice_api_permission_boundaries(
         ),
         save_recording=AsyncMock(return_value="/workspace/test.json"),
     )
-    monkeypatch.setattr("apps.harness.voice_api.VoiceService", lambda: service)
+    monkeypatch.setattr("apps.harness.voice.api.VoiceService", lambda: service)
     token = "voice-test-key"
     APIKey.objects.create(
         user=harness_workspace.created_by,
@@ -826,7 +826,7 @@ def test_voice_api_rejects_other_owners(harness_workspace, monkeypatch) -> None:
         permissions=[APIKeyPermission.HARNESS_RUN.value],
     )
     service = SimpleNamespace(config=AsyncMock())
-    monkeypatch.setattr("apps.harness.voice_api.VoiceService", lambda: service)
+    monkeypatch.setattr("apps.harness.voice.api.VoiceService", lambda: service)
     response = Client().get(
         f"/api/v1/workspaces/{harness_workspace.id}/voice/config/",
         HTTP_X_API_KEY=token,
@@ -839,7 +839,7 @@ def test_voice_api_rejects_other_owners(harness_workspace, monkeypatch) -> None:
 @pytest.mark.parametrize("body", [[], {"data": None}, {"data": []}])
 async def test_malformed_catalog_has_safe_fallback(body) -> None:
     """A catalog outage or shape change must not prevent custom model selection."""
-    from apps.harness.voice_provider import _catalog
+    from apps.harness.voice.provider import _catalog
 
     _catalog.clear()
     async with httpx.AsyncClient(
@@ -877,11 +877,11 @@ async def test_voice_config_exposes_effective_cleanup_model(
 ) -> None:
     """The composer shows the model actually chosen by the existing fallback."""
     monkeypatch.setattr(
-        "apps.harness.voice_service.ProviderConfigRepository.get_by_org",
+        "apps.harness.voice.service.ProviderConfigRepository.get_by_org",
         lambda org: SimpleNamespace(small_model=small_model, small_effort="low"),
     )
     monkeypatch.setattr(
-        "apps.harness.voice_service.AgentConfigRepository.get_by_org_agent",
+        "apps.harness.voice.service.AgentConfigRepository.get_by_org_agent",
         lambda org, agent: SimpleNamespace(model="openrouter/build", effort="high"),
     )
     provider = SimpleNamespace(
@@ -1149,12 +1149,12 @@ def test_voice_settings_config_permission_boundary(
     harness_workspace, monkeypatch, permissions, status
 ) -> None:
     """Org-level Settings discovery does not require or bypass workspace access."""
-    from apps.harness.voice_schemas import VoiceConfig
+    from apps.harness.voice.schemas import VoiceConfig
 
     service = SimpleNamespace(
         config=AsyncMock(return_value=VoiceConfig(available=True))
     )
-    monkeypatch.setattr("apps.harness.voice_api.VoiceService", lambda: service)
+    monkeypatch.setattr("apps.harness.voice.api.VoiceService", lambda: service)
     token = "voice-settings-key"
     APIKey.objects.create(
         user=harness_workspace.created_by,
@@ -1223,7 +1223,7 @@ async def test_global_cleanup_is_independent_of_immutable_source_timing(
         ),
     )
     monkeypatch.setattr(
-        "apps.harness.voice_service.ProviderConfigService.build_resolver",
+        "apps.harness.voice.service.ProviderConfigService.build_resolver",
         lambda *args, **kwargs: resolver,
     )
     cleaned = await VoiceService()._clean(uuid.uuid4(), 1, "editor", "", original)
@@ -1299,7 +1299,7 @@ def test_cleanup_normalization_only_removes_clear_unquoted_initial_hesitation(
     text, expected
 ):
     """The fallback cannot rewrite quoted fillers, prepositions or identifiers."""
-    from apps.harness.voice_cleanup import normalize_edited_dictation
+    from apps.harness.voice.transcript import normalize_edited_dictation
 
     assert normalize_edited_dictation(text) == expected
 
@@ -1317,7 +1317,7 @@ async def test_cleanup_strips_unquoted_hesitation_left_by_editor(monkeypatch) ->
         ),
     )
     monkeypatch.setattr(
-        "apps.harness.voice_service.ProviderConfigService.build_resolver",
+        "apps.harness.voice.service.ProviderConfigService.build_resolver",
         lambda *args, **kwargs: resolver,
     )
     source = VoiceSegment(

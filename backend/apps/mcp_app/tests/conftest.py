@@ -83,7 +83,7 @@ async def world(transactional_db, monkeypatch) -> World:
 @pytest.fixture
 async def codex_account(world: World):
     """Connect a synthetic ChatGPT account without contacting a provider."""
-    from apps.harness.provider_accounts import ProviderAccountService
+    from apps.harness.provider_accounts.service import ProviderAccountService
 
     return await sync_to_async(ProviderAccountService().save_account)(
         organization_id=world.org.id,

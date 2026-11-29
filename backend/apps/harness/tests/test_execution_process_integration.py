@@ -46,7 +46,7 @@ async def test_native_execution_survives_request_process_exit(
         import django
         django.setup()
         from apps.harness.harness_service import HarnessService
-        from apps.harness.execution_worker import ExecutionWorker
+        from apps.harness.execution.worker import ExecutionWorker
         from apps.harness.tests.test_harness_service import FakeProvider
         from common.process_ownership import ExecutionProcessGuard
         state = Path(os.environ["TEST_STATE_DIR"])
@@ -82,7 +82,7 @@ async def test_native_execution_survives_request_process_exit(
         import django
         django.setup()
         from apps.harness.harness_service import HarnessService
-        from apps.harness.command_service import RemoteHarnessService
+        from apps.harness.execution.commands import RemoteHarnessService
         from apps.harness.repositories import HarnessSessionRepository
         session = HarnessSessionRepository.get_by_id(uuid.UUID(os.environ["TEST_SESSION_ID"]))
         async def main():

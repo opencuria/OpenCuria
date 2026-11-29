@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from apps.harness.model_catalog_service import (
+from apps.harness.provider_accounts.catalog import (
     clear_models_cache,
     list_merged_provider_models,
 )

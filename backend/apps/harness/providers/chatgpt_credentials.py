@@ -16,8 +16,8 @@ from typing import Any
 import httpx
 from asgiref.sync import sync_to_async
 
-from ..provider_accounts import ProviderAccountService
-from ..refresh_repository import ProviderRefreshRepository
+from ..provider_accounts.refresh_repository import ProviderRefreshRepository
+from ..provider_accounts.service import ProviderAccountService
 from .base import ProviderAuthError, ProviderTimeoutError
 from .chatgpt_oauth import OAuthTokens, refresh_tokens
 

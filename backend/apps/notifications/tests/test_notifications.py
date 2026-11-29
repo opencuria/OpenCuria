@@ -11,11 +11,11 @@ from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.accounts.models import User
-from apps.harness.conversation_activity_service import ConversationActivityService
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessSession, QuestionRequest
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.run_events import publish_assistant_run_finished
+from apps.harness.runs.events import publish_assistant_run_finished
+from apps.harness.sessions.activity import ConversationActivityService
 from apps.organizations.models import Membership, Organization
 from common.utils import decrypt_value
 

@@ -47,15 +47,10 @@ from .compaction import (
 )
 from .constants import DEFAULT_MAX_DEPTH
 from .engines import base as engine_contracts
-from .max_steps import MAX_STEPS_PROMPT, MAX_STEPS_TOOL_ERROR
 from .media.context import AuthorizeRead, hydrate_image_messages, limit_image_messages
 from .permissions.evaluator import PermissionEvaluator
 from .prompts.composer import compose_system_prompt
-from .provider_retry import (
-    RETRY_MAX_RETRIES,
-    is_retryable_provider_error,
-    retry_delay,
-)
+from .prompts.max_steps import MAX_STEPS_PROMPT, MAX_STEPS_TOOL_ERROR
 from .providers.base import (
     ChatOptions,
     LLMMessage,
@@ -64,6 +59,11 @@ from .providers.base import (
 )
 from .providers.context_errors import is_context_overflow_error
 from .providers.resolver import ResolvedModel
+from .providers.retry import (
+    RETRY_MAX_RETRIES,
+    is_retryable_provider_error,
+    retry_delay,
+)
 from .tools.base import ToolContext, ToolRegistry
 from .tools.invocation import (
     AuthorizedToolDispatcher,

@@ -10,9 +10,8 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
-import apps.harness.api as harness_api
 from apps.accounts.models import APIKey, APIKeyPermission
-from apps.harness.conversation_service import ConversationService
+from apps.harness.api import common as harness_api
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import (
     HarnessMessage,
@@ -28,6 +27,7 @@ from apps.harness.repositories import (
     HarnessSessionRepository,
     QuestionRequestRepository,
 )
+from apps.harness.sessions.conversations import ConversationService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models import Runner
@@ -122,7 +122,7 @@ def conv_setup(db):
 def fake_harness_service(conv_setup, monkeypatch):
     """Route API calls through the conversation test service."""
     monkeypatch.setattr(
-        harness_api, "_resolve_harness_service", lambda: conv_setup["service"]
+        harness_api, "resolve_harness_service", lambda: conv_setup["service"]
     )
     return conv_setup["service"]
 
@@ -304,7 +304,7 @@ def test_saved_conversation_endpoints_do_not_resolve_live_harness(
     def unexpected_harness():
         raise AssertionError("Saved conversation operations must use their service")
 
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", unexpected_harness)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", unexpected_harness)
     if action == "feed":
         response = client.get("/api/v1/harness/conversations/")
         assert response.status_code == 200

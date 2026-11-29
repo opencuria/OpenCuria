@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from apps.harness.command_service import HarnessCommandDispatcher
-from apps.harness.run_settings_snapshot import RunSettingsSnapshot
+from apps.harness.execution.commands import HarnessCommandDispatcher
+from apps.harness.runs.settings_snapshot import RunSettingsSnapshot
 from common.exceptions import ConflictError
 
 
@@ -124,7 +124,7 @@ async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_mod
 
 
 async def test_omitted_edit_overrides_retain_submission_defaults(monkeypatch):
-    from apps.harness.command_service import RemoteHarnessService
+    from apps.harness.execution.commands import RemoteHarnessService
     from apps.harness.repositories import HarnessMessageRepository
 
     current = session()

@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from apps.harness import run_cancellation as service_module
 from apps.harness.providers.base import Delta, ProviderError
+from apps.harness.runs import cancellation as service_module
 from apps.harness.tests.test_harness_service import FakeProvider, _tool_step
 from apps.harness.tests.test_subagent_depth import _service, _session
 from apps.harness.tests.test_subagent_lifecycle import (

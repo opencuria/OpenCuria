@@ -17,13 +17,13 @@ from common.exceptions import NotFoundError
 
 from .agents.definitions import AGENT_DEFINITIONS
 from .constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
-from .model_catalog_service import (
+from .models import ProviderConfig, RecentModel
+from .provider_accounts.catalog import (
     clear_models_cache,
     list_merged_provider_models,
     selected_catalog_connections,
 )
-from .models import ProviderConfig, RecentModel
-from .provider_accounts import ProviderAccountService
+from .provider_accounts.service import ProviderAccountService
 from .providers.model_ref import parse_model_ref
 from .providers.models_catalog import (
     ProviderModel,

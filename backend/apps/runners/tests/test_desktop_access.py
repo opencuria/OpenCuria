@@ -199,8 +199,8 @@ def test_take_control_without_execution_worker_answers_unavailable(
     desktop_access, monkeypatch
 ):
     """A missing execution worker fails fast and leaves no request to run later."""
-    from apps.harness.command_models import HarnessCommand
-    from apps.harness.command_service import (
+    from apps.harness.execution.command_models import HarnessCommand
+    from apps.harness.execution.commands import (
         HarnessCommandClient,
         RemoteHarnessService,
     )

@@ -10,8 +10,8 @@ import pytest
 from django.db.models.signals import pre_delete
 from django.test import Client
 
-import apps.harness.api as harness_api
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.harness.api import common as harness_api
 from apps.harness.harness_service import HarnessService
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionRequest
@@ -106,7 +106,7 @@ def fake_fork_service(monkeypatch):
         emit=_drop_emit,
         provider_factory=lambda _org: fake,
     )
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: service)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     return service
 
 
@@ -191,7 +191,7 @@ def test_fork_never_resolves_live_execution(
     def unexpected_execution() -> None:
         pytest.fail("Forking saved history must not resolve agent execution")
 
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", unexpected_execution)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", unexpected_execution)
     client = _client(
         user=fork_edit_setup["owner"], org=fork_edit_setup["org"], permissions=RUN
     )
@@ -483,7 +483,7 @@ def test_edit_disconnected_provider_preserves_history(
 ):
     """Real provider validation must reject an edit without changing stored data."""
     service = HarnessService(emit=_drop_emit)
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: service)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     session = _seed_two_turns(service, fork_edit_setup)
     HarnessSessionRepository.set_model(session, "openrouter/openai/gpt-4.1")
     messages = HarnessMessageRepository.list_for_session(session.id)
@@ -682,7 +682,7 @@ def test_edit_admission_failure_preserves_existing_state(
 def test_edit_while_busy_is_409(fork_edit_setup, monkeypatch):
     """Editing a session with an active run is rejected with 409."""
     service = HarnessService(emit=_drop_emit)
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: service)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     session = service.create_session(
         workspace_id=fork_edit_setup["owned"].id,
         organization_id=fork_edit_setup["org"].id,

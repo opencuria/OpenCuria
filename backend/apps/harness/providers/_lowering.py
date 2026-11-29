@@ -199,7 +199,7 @@ def bedrock_media_block(
     silently dropped (bedrock-media.ts parity).
 
     Supported shapes: ``image_url`` (OpenAI-style, incl. the
-    ``images.py`` hydration output), ``input_image``, and explicit
+    hydrated workspace images), ``input_image``, and explicit
     ``media``/``document``/``file`` parts with ``mediaType``/``mime``
     plus ``data``/``uri``/``url``.
     """

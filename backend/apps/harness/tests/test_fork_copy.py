@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.repositories import HarnessMessageRepository
-from apps.harness.timeline import build_part_display
+from apps.harness.sessions.part_display import build_part_display
 
 
 def _session(workspace: Any) -> HarnessSession:

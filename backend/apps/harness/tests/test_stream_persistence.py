@@ -20,7 +20,7 @@ from apps.harness.repositories import (
     HarnessPartRepository,
     HarnessSessionRepository,
 )
-from apps.harness.run_timeline import FRONTEND_EVENT_PART
+from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 
 
 @pytest.fixture(autouse=True)

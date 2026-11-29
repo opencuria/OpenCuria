@@ -19,7 +19,7 @@ from common.exceptions import ConflictError
 from ..mcp_client.reload import PluginReloader
 from ..models import HarnessRunStatus, HarnessSessionStatus
 from ..providers.base import LLMMessage
-from ..run_timeline import tail_remainder
+from ..runs.timeline import tail_remainder
 from .base import RunOptions
 
 if TYPE_CHECKING:
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
 
-from ..interaction_service import InteractionService
+from ..interactions.service import InteractionService
 from ..permissions.service import PermissionService
 from ..repositories import HarnessMessageRepository
 

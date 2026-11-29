@@ -29,9 +29,7 @@ from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 
 from .agents.definitions import get_agent
 from .computer_use.session_host import session_hosts
-from .conversation_events import ConversationEvents
-from .conversation_service import ConversationService
-from .interaction_service import InteractionService
+from .interactions.service import InteractionService
 from .media.tool_media import ToolMediaStore
 from .models import (
     HarnessMessage,
@@ -40,7 +38,6 @@ from .models import (
     HarnessSessionStatus,
 )
 from .permissions.service import PermissionService
-from .provider_history_service import ProviderHistoryService
 from .providers.base import LLMMessage, ProviderAdapter
 from .providers.model_ref import namespaced_model_id
 from .providers.models_catalog import normalize_reasoning_effort
@@ -50,24 +47,27 @@ from .repositories import (
     HarnessPartRepository,
     HarnessSessionRepository,
 )
-from .run_events import publish_assistant_run_finished, publish_session_activity
-from .run_timeline import (
+from .runner import HarnessRunner
+from .runs.events import publish_assistant_run_finished, publish_session_activity
+from .runs.steering import NO_ACTIVE_RUN_CODE, SteerEntry, SteeringChannel
+from .runs.timeline import (
     FRONTEND_EVENT_PART,
     FRONTEND_EVENT_SUBTASK_STARTED,
     RunTimeline,
     tail_remainder,
 )
-from .runner import HarnessRunner
-from .scheduled_messages import ScheduledMessageService
-from .session_access_service import SessionAccessService
-from .session_metadata_service import SessionMetadataService, title_from_prompt
-from .session_settings_service import SessionSettingsService
-from .steering import NO_ACTIVE_RUN_CODE, SteerEntry, SteeringChannel
+from .scheduled_messages.service import ScheduledMessageService
+from .sessions.access import SessionAccessService
+from .sessions.conversations import ConversationService
+from .sessions.events import ConversationEvents
+from .sessions.history import ProviderHistoryService
+from .sessions.metadata import SessionMetadataService, title_from_prompt
+from .sessions.settings import SessionSettingsService
 from .todos.repositories import TodoRepository
 from .tools.subagents import TaskArgs
 
 if TYPE_CHECKING:
-    from .command_service import RemoteHarnessService
+    from .execution.commands import RemoteHarnessService
 
 log = structlog.get_logger(__name__)
 
@@ -159,10 +159,10 @@ class HarnessService:
         self._runner_factory = runner_factory
         self._provider_factory = provider_factory
         self._accessor_factory = accessor_factory
-        from .run_state import RunRegistry
+        from .runs.state import RunRegistry
 
         self.run_registry = RunRegistry()
-        from .background_tasks import BackgroundTaskSupervisor
+        from .execution.background_tasks import BackgroundTaskSupervisor
 
         self._background = BackgroundTaskSupervisor()
         self._process_cleanup = process_cleanup
@@ -181,7 +181,7 @@ class HarnessService:
 
     def _run_cancellation(self) -> Any:
         """Compose RunCancellation with the current application ports."""
-        from .run_cancellation import RunCancellation, RunCancellationPorts
+        from .runs.cancellation import RunCancellation, RunCancellationPorts
 
         return RunCancellation(
             RunCancellationPorts(
@@ -199,7 +199,7 @@ class HarnessService:
 
     def _provider_turn_lifecycle(self) -> Any:
         """Compose ProviderTurnLifecycle with the current application ports."""
-        from .provider_turn_lifecycle import (
+        from .provider_turns.lifecycle import (
             ProviderTurnLifecycle,
             ProviderTurnLifecyclePorts,
         )
@@ -218,7 +218,10 @@ class HarnessService:
 
     def _subagent_coordinator(self) -> Any:
         """Compose SubagentCoordinator with the current application ports."""
-        from .subagent_coordinator import SubagentCoordinator, SubagentCoordinatorPorts
+        from .runs.subagent_coordinator import (
+            SubagentCoordinator,
+            SubagentCoordinatorPorts,
+        )
 
         return SubagentCoordinator(
             SubagentCoordinatorPorts(
@@ -274,7 +277,7 @@ class HarnessService:
     def _provider_turn_service(self):
         """Lazily construct and cache the per-answer domain service."""
         if self._provider_turns is None:
-            from .provider_turns import ProviderTurnService
+            from .provider_turns.service import ProviderTurnService
 
             self._provider_turns = ProviderTurnService()
         return self._provider_turns
@@ -499,7 +502,7 @@ class HarnessService:
                         "Codex uses the selected provider account, not connection_id"
                     )
             else:
-                from .provider_accounts import ProviderAccountService
+                from .provider_accounts.service import ProviderAccountService
 
                 accounts = ProviderAccountService()
                 if connection_id is not None:
@@ -943,8 +946,8 @@ class HarnessService:
         """Compose the RunAdmission boundary with its explicit ports."""
         if self._background.closing:
             raise ConflictError("Agent execution worker is stopping")
-        from .run_admission import RunAdmission, RunAdmissionPorts
-        from .run_preparation import RunPreparation, RunPreparationPorts
+        from .runs.admission import RunAdmission, RunAdmissionPorts
+        from .runs.preparation import RunPreparation, RunPreparationPorts
 
         preparation = RunPreparation(
             RunPreparationPorts(
@@ -1123,7 +1126,7 @@ class HarnessService:
 
     async def _emit_steer_queue(self, session: HarnessSession) -> None:
         """Commit and publish the owner's replaceable reconnect projection."""
-        from .command_repository import SteeringSnapshotRepository
+        from .execution.command_repository import SteeringSnapshotRepository
 
         entries = [entry.to_payload() for entry in self.list_pending_steers(session.id)]
         await sync_to_async(SteeringSnapshotRepository.set)(session.id, entries)
@@ -1139,7 +1142,7 @@ class HarnessService:
 
     async def _emit_empty_steer_queue(self, session_id: str, workspace_id: str) -> None:
         """Clear the saved queue before telling connected clients it is empty."""
-        from .command_repository import SteeringSnapshotRepository
+        from .execution.command_repository import SteeringSnapshotRepository
 
         await sync_to_async(SteeringSnapshotRepository.set)(uuid.UUID(session_id), [])
         await self._emit_frontend(
@@ -1383,7 +1386,7 @@ class HarnessService:
         max_depth: int,
     ) -> None:
         """Compose the RunExecution boundary with its explicit ports."""
-        from .run_execution import RunExecution, RunExecutionPorts
+        from .runs.execution import RunExecution, RunExecutionPorts
 
         ports = RunExecutionPorts(
             run_registry=self.run_registry,
@@ -1965,7 +1968,7 @@ class HarnessService:
             raise asyncio.CancelledError()
         context = self._provider_turn_context(session)
         if context.get("provider_revocation_message"):
-            from .provider_turns import ProviderAccountRevokedError
+            from .provider_turns.service import ProviderAccountRevokedError
 
             raise ProviderAccountRevokedError()
         async with self._event_lock(str(session.id)):
@@ -2195,7 +2198,7 @@ def get_harness_service() -> HarnessService | RemoteHarnessService:
     """Resolve API command submission or the explicitly installed execution owner."""
     global _default_harness_service
     if _default_harness_service is None:
-        from .command_service import RemoteHarnessService
+        from .execution.commands import RemoteHarnessService
 
         _default_harness_service = RemoteHarnessService(
             create_default_harness_service()

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from apps.harness.desktop_leases import DesktopLease
+from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.mcp_client.connection import McpServerConnection
 
 
@@ -88,7 +88,7 @@ async def test_renew_rejection_interrupts_without_recreate(monkeypatch):
     async def sleep(_):
         return None
 
-    monkeypatch.setattr("apps.harness.desktop_leases.asyncio.sleep", sleep)
+    monkeypatch.setattr("apps.harness.computer_use.desktop_leases.asyncio.sleep", sleep)
     await lease._renew()
     assert failed == [True]
     assert not lease.healthy

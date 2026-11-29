@@ -11,8 +11,8 @@ import pytest
 from pydantic import BaseModel, Field
 
 from apps.harness.engines.base import RunOptions
-from apps.harness.max_steps import MAX_STEPS_PROMPT, MAX_STEPS_TOOL_ERROR
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.prompts.max_steps import MAX_STEPS_PROMPT, MAX_STEPS_TOOL_ERROR
 from apps.harness.providers.base import (
     ChatOptions,
     Delta,
@@ -1263,7 +1263,7 @@ async def test_transient_timeout_retries_then_succeeds(monkeypatch) -> None:
 
 async def test_transient_timeout_gives_up_after_max_retries(monkeypatch) -> None:
     """Six timeouts (1 + 5 retries) surface the original error."""
-    from apps.harness.provider_retry import RETRY_MAX_RETRIES
+    from apps.harness.providers.retry import RETRY_MAX_RETRIES
 
     monkeypatch.setattr(
         "apps.harness.runner.retry_delay", lambda _attempt, **_kwargs: 0

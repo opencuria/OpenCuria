@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 
 from apps.credentials.services import CredentialSvc
 from apps.harness.models import ProviderConnection, ProviderSelection
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.organizations.models import Membership, MembershipRole
 from apps.organizations.repositories import MembershipRepository
 from common.exceptions import AuthenticationError, NotFoundError
@@ -337,7 +337,7 @@ def test_scope_unshare_revoke_notify_is_post_commit_and_revokes_before_secret_mo
         payload={"shared": True, "label": "Shared", "api_key": "key"},
     )
     calls = []
-    from apps.harness.provider_turn_repository import ProviderTurnRepository
+    from apps.harness.provider_turns.repositories import ProviderTurnRepository
 
     monkeypatch.setattr(
         ProviderTurnRepository,
@@ -347,7 +347,7 @@ def test_scope_unshare_revoke_notify_is_post_commit_and_revokes_before_secret_mo
         ),
     )
     monkeypatch.setattr(
-        "apps.harness.provider_accounts.notify_account_revoked",
+        "apps.harness.provider_accounts.service.notify_account_revoked",
         lambda account_id: calls.append(("notify", account_id)),
     )
     service.save_account(

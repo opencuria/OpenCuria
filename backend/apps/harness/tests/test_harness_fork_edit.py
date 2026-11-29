@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.conversation_service import ConversationService, _forked_title
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import Todo
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -37,6 +36,7 @@ from apps.harness.repositories import (
     HarnessSessionRepository,
     QuestionRequestRepository,
 )
+from apps.harness.sessions.conversations import ConversationService, _forked_title
 from apps.harness.tests.helpers import parts_for_session
 from apps.harness.todos.repositories import TodoRepository
 from common.exceptions import ConflictError

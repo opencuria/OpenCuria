@@ -18,7 +18,6 @@ from apps.harness import tools as harness_tools
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
 from apps.harness.engines.run_repository import HarnessRunRepository
 from apps.harness.harness_service import HarnessService
-from apps.harness.model_catalog_service import clear_models_cache
 from apps.harness.models import (
     HarnessMessage,
     HarnessPart,
@@ -27,7 +26,8 @@ from apps.harness.models import (
     ProviderTurn,
 )
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.catalog import clear_models_cache
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.models_catalog import (
     normalize_openrouter_catalog,
 )

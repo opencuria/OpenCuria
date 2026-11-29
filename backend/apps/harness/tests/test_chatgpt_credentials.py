@@ -15,8 +15,8 @@ from django.contrib.auth import get_user_model
 from django.db import close_old_connections
 from django.utils import timezone
 
-from apps.harness.provider_accounts import ProviderAccountService
-from apps.harness.provider_refresh_models import ProviderRefreshLease
+from apps.harness.provider_accounts.models import ProviderRefreshLease
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers import chatgpt_credentials as module
 from apps.harness.providers.base import ProviderAuthError, ProviderTimeoutError
 from apps.harness.providers.chatgpt import ChatGPTAdapter

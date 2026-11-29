@@ -11,8 +11,8 @@ from django.db import connection
 from django.utils import timezone
 
 from apps.harness.models import HarnessMessage, ProviderConnection, ProviderTurn
-from apps.harness.provider_turn_repository import ProviderTurnRepository
-from apps.harness.provider_turns import ProviderTurnService
+from apps.harness.provider_turns.repositories import ProviderTurnRepository
+from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.repositories import HarnessSessionRepository
 from apps.organizations.models import Membership
 

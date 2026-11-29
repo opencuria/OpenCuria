@@ -13,8 +13,8 @@ from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 from django.test import AsyncClient
 
-import apps.harness.api as harness_api
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.harness.api import common as harness_api
 from apps.harness.engines.connections import EngineConnectionService
 from apps.harness.engines.run_repository import HarnessRunRepository
 from apps.harness.engines.runs import HarnessRunService
@@ -25,7 +25,7 @@ from apps.harness.models import (
     HarnessSession,
     HarnessSessionStatus,
 )
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Usage
 from apps.harness.repositories import HarnessMessageRepository
 from apps.harness.tests.conftest import FakeAccessor
@@ -181,7 +181,7 @@ def claude_api_setup(db, monkeypatch):
         engine_connections=connections,
         run_service=HarnessRunService(),
     )
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: service)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     client, _token = _api_key(data["owner"], data["org"].id)
     return {
         **data,
@@ -498,7 +498,7 @@ async def test_rest_claude_gate_resolution_is_restricted_to_session_owner(
     monkeypatch.setattr(data["service"].interactions, resolver_name, resolver)
     monkeypatch.setattr(
         harness_api,
-        "_owned_workspace",
+        "owned_workspace",
         lambda _request, _org_id, _workspace_id: data["owned"],
     )
     gate_id = uuid.uuid4()

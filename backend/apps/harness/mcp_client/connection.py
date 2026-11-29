@@ -33,8 +33,8 @@ from pydantic import BaseModel, ConfigDict
 from common import stream_diagnostics
 
 from ..access.guest import guest_of
-from ..agent_desktop import AgentDesktop, DesktopBusyError
-from ..desktop_leases import DesktopLease, cleanup_rpc
+from ..computer_use.desktop import AgentDesktop, DesktopBusyError
+from ..computer_use.desktop_leases import DesktopLease, cleanup_rpc
 from ..tools.base import Tool, ToolContext, ToolError, ToolResult
 from .builtin import ApprovalCheck, open_builtin_server
 from .naming import TOOL_NAME_RE, mcp_tool_name

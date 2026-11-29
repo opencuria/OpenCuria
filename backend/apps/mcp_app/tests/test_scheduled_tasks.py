@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService
 

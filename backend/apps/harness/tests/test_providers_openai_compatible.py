@@ -237,7 +237,7 @@ def test_openai_compatible_requires_base_url() -> None:
 
 def test_validate_base_url_reuses_adapter_rule() -> None:
     """Service validation reuses the pure provider helper (single rule)."""
-    from apps.harness.provider_accounts import ProviderAccountService
+    from apps.harness.provider_accounts.service import ProviderAccountService
     from apps.harness.providers.openai_compatible import validate_base_url
 
     config = {"base_url": "https://x.example/v1/"}

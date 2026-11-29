@@ -17,7 +17,7 @@ from aiohttp import web
 from PIL import Image
 
 from apps.harness.engines.base import RunOptions
-from apps.harness.image_processing import (
+from apps.harness.media.image_preview import (
     MAX_IMAGE_EDGE,
     MAX_IMAGE_PREVIEW_BYTES,
     MAX_IMAGE_SOURCE_BYTES,
@@ -27,7 +27,7 @@ from apps.harness.providers.base import LLMMessage
 from apps.harness.providers.openai_compatible import OpenAICompatibleAdapter
 from apps.harness.providers.resolver import StaticModelResolver
 from apps.harness.runner import HarnessRunner
-from apps.harness.steering import SteeringChannel
+from apps.harness.runs.steering import SteeringChannel
 from apps.harness.tests.conftest import TINY_PNG, FakeAccessor, make_image
 from apps.harness.tests.test_claude_engine import (
     _run_local_cli_fixture,

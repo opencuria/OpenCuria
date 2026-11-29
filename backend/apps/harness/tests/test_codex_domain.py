@@ -11,7 +11,6 @@ from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 from django.test import Client
 
-from apps.harness.conversation_service import ConversationService
 from apps.harness.engines.codex.auth import resolve_codex_auth
 from apps.harness.engines.codex.catalog import (
     DEFAULT_CODEX_MODEL,
@@ -23,11 +22,12 @@ from apps.harness.engines.repositories import HarnessEngineRepository
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.engines.service import EngineCatalogService
 from apps.harness.harness_service import HarnessService
-from apps.harness.model_catalog_service import clear_models_cache
 from apps.harness.models import HarnessSession
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.catalog import clear_models_cache
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.repositories import HarnessMessageRepository
-from apps.harness.session_access_service import SessionAccessService
+from apps.harness.sessions.access import SessionAccessService
+from apps.harness.sessions.conversations import ConversationService
 from apps.organizations.models import Membership
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError

@@ -15,7 +15,7 @@ from ninja import Schema
 from pydantic import ConfigDict, Field
 
 from .constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
-from .timeline import (
+from .sessions.part_display import (
     TIMELINE_MAX_LIMIT,
     TIMELINE_TEXT_PART_TYPES,
     project_question_definitions,
@@ -23,10 +23,10 @@ from .timeline import (
 )
 
 if TYPE_CHECKING:
-    from .conversation_service import ConversationService
-    from .interaction_service import InteractionService
+    from .interactions.service import InteractionService
     from .models import HarnessPart, HarnessSession
-    from .steering import SteerEntry
+    from .runs.steering import SteerEntry
+    from .sessions.conversations import ConversationService
 
 # ---------------------------------------------------------------------------
 # Schemas

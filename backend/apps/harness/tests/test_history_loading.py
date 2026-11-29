@@ -18,12 +18,12 @@ from django.utils import timezone
 from apps.harness.compaction import CHECKPOINT_PREFIX
 from apps.harness.media.tool_media import tool_media_notice, tool_media_path
 from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
-from apps.harness.provider_history_service import (
+from apps.harness.providers.base import LLMMessage
+from apps.harness.repositories import HarnessPartRepository, HarnessSessionRepository
+from apps.harness.sessions.history import (
     HISTORY_PART_BATCH_SIZE,
     ProviderHistoryService,
 )
-from apps.harness.providers.base import LLMMessage
-from apps.harness.repositories import HarnessPartRepository, HarnessSessionRepository
 
 
 def _session(workspace: Any) -> HarnessSession:
@@ -495,7 +495,7 @@ def test_history_cancellation_stops_replay_between_assistants(
         return message
 
     monkeypatch.setattr(
-        "apps.harness.provider_history_service.LLMMessage", cancel_after_first
+        "apps.harness.sessions.history.LLMMessage", cancel_after_first
     )
 
     async def cancel_history() -> None:

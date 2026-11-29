@@ -9,8 +9,8 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 
-import apps.harness.api as harness_api
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.harness.api import common as harness_api
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessSession, Todo
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -112,7 +112,7 @@ def fake_harness_service(monkeypatch):
         emit=_drop_emit,
         provider_factory=lambda _org: fake,
     )
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: service)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     # Keep the runners owner-scoping real (no monkeypatch of _get_service).
     return service
 
@@ -144,7 +144,7 @@ def test_create_session_returns_busy_without_waiting(harness_setup, monkeypatch)
         emit=_drop_emit,
         provider_factory=lambda _org: SlowProvider(),
     )
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: service)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     client = _client(
         user=harness_setup["owner"], org=harness_setup["org"], permissions=RUN
     )
@@ -722,7 +722,7 @@ def test_timeline_includes_descendant_pending_gates(
 def test_double_message_is_409_while_busy(harness_setup, monkeypatch):
     """A second prompt while busy is rejected with 409 (no provider)."""
     service = HarnessService(emit=_drop_emit)
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: service)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     session = service.create_session(
         workspace_id=harness_setup["owned"].id,
         organization_id=harness_setup["org"].id,
@@ -910,7 +910,7 @@ def test_mode_switch_needs_run_permission(harness_setup, fake_harness_service):
 def test_missing_model_is_explained_and_leaves_no_chat(harness_setup, monkeypatch):
     """Without a model or agent default the API names the fix, not an internal id."""
     service = HarnessService(emit=_drop_emit)
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: service)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     client = _client(
         user=harness_setup["owner"], org=harness_setup["org"], permissions=RUN
     )
@@ -934,7 +934,7 @@ def test_missing_model_is_explained_and_leaves_no_chat(harness_setup, monkeypatc
 def test_unconnected_provider_model_leaves_no_chat(harness_setup, monkeypatch):
     """A model whose provider has no account is refused before a chat persists."""
     service = HarnessService(emit=_drop_emit)
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: service)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
     client = _client(
         user=harness_setup["owner"], org=harness_setup["org"], permissions=RUN
     )
@@ -1041,10 +1041,10 @@ def test_production_harness_service_wires_runner_accessor():
 
     reset_default_harness_service()
     try:
-        from apps.harness.command_service import RemoteHarnessService
+        from apps.harness.execution.commands import RemoteHarnessService
         from apps.harness.harness_service import create_default_harness_service
 
-        service = harness_api._resolve_harness_service()
+        service = harness_api.resolve_harness_service()
         assert isinstance(service, RemoteHarnessService)
         assert get_harness_service() is service
         execution = create_default_harness_service()
@@ -1155,7 +1155,7 @@ def active_run(fake_harness_service):
     """Pretend a run is active for a session so steers can be queued."""
     import asyncio as _asyncio
 
-    from apps.harness.steering import SteeringChannel
+    from apps.harness.runs.steering import SteeringChannel
 
     loop = _asyncio.new_event_loop()
     tasks = []
@@ -1353,7 +1353,7 @@ def test_saved_history_endpoints_work_without_live_harness(
     def unexpected_execution() -> None:
         pytest.fail("Saved history must not resolve live run orchestration")
 
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", unexpected_execution)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", unexpected_execution)
     client = _client(
         user=harness_setup["stranger" if access == "foreign" else "owner"],
         org=harness_setup["org"],

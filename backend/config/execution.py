@@ -4,9 +4,9 @@ The harness owns command execution. Application wiring belongs here so it never
 imports scheduled-task or notification implementations built on harness events.
 """
 
-from apps.harness.execution_worker import ExecutionWorker
+from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
+from apps.harness.execution.worker import ExecutionWorker
 from apps.harness.harness_service import HarnessService
-from apps.harness.recovery_worker import HarnessRecoveryWorker
 from apps.notifications.worker import NotificationWorker
 from apps.scheduled_tasks.services import ScheduledTaskScheduler, ScheduledTaskService
 

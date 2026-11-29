@@ -63,7 +63,7 @@ def provider_account_factory(
     provider_account_user: Any,
 ) -> Callable[..., ProviderConnection]:
     """Create shared provider accounts through the current admin-owned API."""
-    from apps.harness.provider_accounts import ProviderAccountService
+    from apps.harness.provider_accounts.service import ProviderAccountService
 
     service = ProviderAccountService()
 

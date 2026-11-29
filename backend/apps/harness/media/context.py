@@ -14,7 +14,6 @@ from ..access.base import WorkspaceAccessor
 from ..access.file_types import FileContent
 from ..access.runner_accessor import RunnerAccessorError
 from ..access.safe_files import read_file_no_follow
-from ..image_processing import MAX_IMAGE_SOURCE_BYTES, image_path_notice, prepare_image
 from ..providers.base import LLMMessage
 from ..redaction import redact_arguments, redact_text, redact_value
 from .formats import (
@@ -26,6 +25,7 @@ from .formats import (
     part_blocks,
     sniff_attachment_mime,
 )
+from .image_preview import MAX_IMAGE_SOURCE_BYTES, image_path_notice, prepare_image
 from .limits import (
     MAX_CLAUDE_DOCUMENT_BYTES,
     MAX_CLAUDE_IMAGE_BASE64_CHARS,

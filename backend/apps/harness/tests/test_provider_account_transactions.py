@@ -15,11 +15,11 @@ from apps.harness.models import (
     ProviderSelection,
     ProviderTurn,
 )
-from apps.harness.provider_accounts import ProviderAccountService
-from apps.harness.provider_oauth import ProviderOAuthService
-from apps.harness.provider_oauth_models import ProviderOAuthFlow
-from apps.harness.provider_oauth_repository import ProviderOAuthRepository
-from apps.harness.provider_turn_repository import ProviderTurnRepository
+from apps.harness.provider_accounts.models import ProviderOAuthFlow
+from apps.harness.provider_accounts.oauth import ProviderOAuthService
+from apps.harness.provider_accounts.oauth_repository import ProviderOAuthRepository
+from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.provider_turns.repositories import ProviderTurnRepository
 from apps.harness.repositories import HarnessSessionRepository
 
 

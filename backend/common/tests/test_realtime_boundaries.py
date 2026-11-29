@@ -36,7 +36,7 @@ def test_shared_transport_never_imports_feature_contexts() -> None:
     "statement",
     [
         "from common import realtime",
-        "from apps.harness.conversation_events import ConversationEvents",
+        "from apps.harness.sessions.events import ConversationEvents",
     ],
     ids=["shared_transport", "conversation_publisher"],
 )

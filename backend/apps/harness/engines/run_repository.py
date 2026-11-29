@@ -20,8 +20,8 @@ from ..models import (
     HarnessSession,
     HarnessSessionStatus,
 )
-from ..provider_turn_models import ProviderTurn
-from ..run_recovery_repository import RunRecoveryRepository
+from ..provider_turns.models import ProviderTurn
+from ..runs.recovery_repository import RunRecoveryRepository
 
 LIVE_STATUSES = (
     HarnessRunStatus.STARTING,

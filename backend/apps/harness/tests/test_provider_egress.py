@@ -11,13 +11,13 @@ import httpx
 import pytest
 
 from apps.harness.models import ProviderConnection
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers import egress
 from apps.harness.providers.base import LLMMessage, ProviderResponseError
 from apps.harness.providers.models_catalog import fetch_openrouter_models
 from apps.harness.providers.openai_compatible import OpenAICompatibleAdapter
 from apps.harness.providers.openrouter import OpenRouterAdapter
-from apps.harness.voice_provider import (
+from apps.harness.voice.provider import (
     VoiceAccount,
     VoiceProvider,
     VoiceProviderError,

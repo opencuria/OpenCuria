@@ -12,7 +12,7 @@ from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.models import ProviderConfig
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.chatgpt_oauth import (
     DeviceFlowPollResult,
     DeviceFlowStart,

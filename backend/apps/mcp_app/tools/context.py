@@ -6,9 +6,9 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from apps.harness.conversation_service import ConversationService
 from apps.harness.engines.service import EngineCatalogService
 from apps.harness.providers.base import ProviderError
+from apps.harness.sessions.conversations import ConversationService
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError
 

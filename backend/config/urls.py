@@ -19,11 +19,14 @@ from apps.credentials.oauth_api import (
     callback as mcp_oauth_callback,
 )
 from apps.credentials.oauth_api import credential_oauth_router, service_oauth_router
-from apps.harness.api import harness_router
-from apps.harness.commit_message_api import commit_message_router
+from apps.harness.api.conversations import conversation_router
+from apps.harness.api.scheduled_messages import scheduled_message_router
+from apps.harness.api.sessions import session_router
+from apps.harness.api.settings import settings_router
+from apps.harness.commit_messages.api import commit_message_router
 from apps.harness.engines.api import engines_router
-from apps.harness.provider_accounts_api import provider_accounts_router
-from apps.harness.voice_api import voice_router, voice_settings_router
+from apps.harness.provider_accounts.api import provider_accounts_router
+from apps.harness.voice.api import voice_router, voice_settings_router
 from apps.licensing.api import licensing_router
 from apps.mobile_apps.api import app_router
 from apps.notifications.api import notification_router
@@ -90,7 +93,10 @@ api.add_router("/credential-services/", service_oauth_router)
 api.add_router("/credentials/", credential_router)
 api.add_router("/credentials/", credential_oauth_router)
 api.add_router("/skills/", skill_router)
-api.add_router("/", harness_router)
+api.add_router("/", session_router)
+api.add_router("/", scheduled_message_router)
+api.add_router("/", conversation_router)
+api.add_router("/", settings_router)
 api.add_router("/", provider_accounts_router)
 api.add_router("/", engines_router)
 api.add_router("/", scheduled_task_router)

@@ -13,10 +13,10 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
-import apps.harness.api as harness_api
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.harness.api import common as harness_api
 from apps.harness.models import HarnessScheduledMessage, HarnessSession
-from apps.harness.scheduled_messages import (
+from apps.harness.scheduled_messages.service import (
     FRONTEND_EVENT_SCHEDULED_MESSAGES,
     INTERRUPTED_ERROR,
     ScheduledMessageService,
@@ -90,7 +90,7 @@ def events(monkeypatch):
 
     monkeypatch.setattr(
         harness_api,
-        "_scheduled_messages",
+        "scheduled_message_service",
         lambda: ScheduledMessageService(emit=emit),
     )
     return published
@@ -187,7 +187,9 @@ def test_schedule_validates_text_time_target_and_limit(setup, events, monkeypatc
     )
     assert _schedule(client, child).status_code == 400
 
-    monkeypatch.setattr("apps.harness.scheduled_messages.MAX_SCHEDULED_PER_SESSION", 1)
+    monkeypatch.setattr(
+        "apps.harness.scheduled_messages.service.MAX_SCHEDULED_PER_SESSION", 1
+    )
     assert _schedule(client, setup.session).status_code == 201
     full = _schedule(client, setup.session)
     assert full.status_code == 409
@@ -219,7 +221,7 @@ def test_send_now_starts_a_turn_or_steers_the_running_one(
 ):
     """Send now delivers like a typed message and removes the scheduled row."""
     delivery = FakeDelivery(running=running)
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: delivery)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: delivery)
     client = _client(setup.owner, setup.org, RUN)
     created = _schedule(client, setup.session, prompt="Run the tests").json()
 
@@ -246,7 +248,7 @@ def test_send_now_starts_a_turn_or_steers_the_running_one(
 def test_failed_send_now_keeps_the_message_with_its_reason(setup, events, monkeypatch):
     """A refused delivery answers with the error and leaves a retryable row."""
     delivery = FakeDelivery(start_error=ConflictError("Workspace is not running"))
-    monkeypatch.setattr(harness_api, "_resolve_harness_service", lambda: delivery)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: delivery)
     client = _client(setup.owner, setup.org, RUN)
     created = _schedule(client, setup.session).json()
     url = (

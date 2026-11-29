@@ -22,7 +22,7 @@ from apps.harness.models import (
     QuestionRequest,
 )
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.provider_turn_models import ProviderTurn
+from apps.harness.provider_turns.models import ProviderTurn
 from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
 from common.exceptions import ConflictError
 

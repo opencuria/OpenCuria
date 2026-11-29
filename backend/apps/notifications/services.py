@@ -14,7 +14,7 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.harness.conversation_activity_service import (
+from apps.harness.sessions.activity import (
     ConversationActivity,
     ConversationActivityService,
 )

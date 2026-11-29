@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from apps.harness import timeline
-from apps.harness.timeline import build_part_display
+from apps.harness.sessions import part_display as timeline
+from apps.harness.sessions.part_display import build_part_display
 
 
 def test_patch_projection_matches_collapsed_file_diff_window():
@@ -214,7 +214,7 @@ async def test_patch_event_persists_full_diff_before_emitting_preview(
         HarnessPartRepository,
         HarnessSessionRepository,
     )
-    from apps.harness.run_timeline import RunTimeline
+    from apps.harness.runs.timeline import RunTimeline
 
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
@@ -320,7 +320,7 @@ def test_patch_updates_and_forks_rebuild_the_same_projection(
 
 
 def test_published_app_projection_offers_the_install():
-    from apps.harness.timeline import APP_PUBLISH_TOOL, build_part_display
+    from apps.harness.sessions.part_display import APP_PUBLISH_TOOL, build_part_display
 
     output = json.dumps(
         {

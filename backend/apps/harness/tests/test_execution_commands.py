@@ -11,14 +11,16 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.db import IntegrityError, transaction
 
-from apps.harness.command_models import HarnessCommand
-from apps.harness.command_repository import HarnessCommandRepository as Commands
-from apps.harness.command_service import (
+from apps.harness.execution.command_models import HarnessCommand
+from apps.harness.execution.command_repository import (
+    HarnessCommandRepository as Commands,
+)
+from apps.harness.execution.commands import (
     HarnessCommandClient,
     HarnessCommandDispatcher,
     RemoteHarnessService,
 )
-from apps.harness.execution_worker import ExecutionWorker
+from apps.harness.execution.worker import ExecutionWorker
 from apps.harness.harness_service import HarnessService
 from apps.harness.tests.test_harness_service import FakeProvider, _session
 from common.exceptions import NotFoundError
@@ -320,7 +322,7 @@ async def test_shutdown_during_completion_backoff_preserves_success(
         "start", {"session_id": str(session_id), "prompt": "hello"}
     )
     claimed = await sync_to_async(Commands.claim)(worker.owner_id)
-    monkeypatch.setattr("apps.harness.execution_worker.asyncio.sleep", controlled_sleep)
+    monkeypatch.setattr("apps.harness.execution.worker.asyncio.sleep", controlled_sleep)
     command = asyncio.create_task(worker._execute(claimed))
     worker._commands[command] = claimed
     try:

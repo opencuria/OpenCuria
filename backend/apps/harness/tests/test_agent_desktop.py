@@ -14,7 +14,7 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import ValidationError
 
 from apps.harness.access.environment import ExecutionEnvironmentAccessor
-from apps.harness.agent_desktop import AgentDesktop
+from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.tools.base import ToolContext, ToolRegistry
@@ -36,8 +36,8 @@ async def desktop_workspace(tmp_path, monkeypatch):
     # Exercise the actual RPC implementation without starting a VM or X server.
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4] / "runner"))
     from src.models import DesktopSession
-    from src.services.sessions.desktop import DesktopManager
-    from src.services.sessions.desktop_leases import DesktopLeaseStore
+    from src.services.sessions.desktop.lease_store import DesktopLeaseStore
+    from src.services.sessions.desktop.manager import DesktopManager
 
     workspace = uuid4()
     store = DesktopLeaseStore(tmp_path)

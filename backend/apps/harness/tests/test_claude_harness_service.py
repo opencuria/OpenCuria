@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from apps.harness.conversation_service import ConversationService
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.engines.connections import AuthConfiguration
 from apps.harness.engines.run_repository import HarnessRunRepository
@@ -26,7 +25,8 @@ from apps.harness.permissions.models import PermissionAllowlist, PermissionReque
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.harness.repositories import HarnessMessageRepository
-from apps.harness.run_timeline import FRONTEND_EVENT_PART
+from apps.harness.runs.timeline import FRONTEND_EVENT_PART
+from apps.harness.sessions.conversations import ConversationService
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tests.helpers import attach_run_context
 from apps.runners.tests.factories import create_workspace
@@ -353,7 +353,7 @@ def _new_session_sync(service, harness_workspace):
     """Create fixture-backed auth/session rows from an ORM worker thread."""
     from django.contrib.auth import get_user_model
 
-    from apps.harness.provider_accounts import ProviderAccountService
+    from apps.harness.provider_accounts.service import ProviderAccountService
     from apps.organizations.models import Membership, MembershipRole
 
     user = get_user_model().objects.get(id=harness_workspace.created_by_id)
@@ -663,7 +663,7 @@ async def _new_session(
 ):
     from django.contrib.auth import get_user_model
 
-    from apps.harness.provider_accounts import ProviderAccountService
+    from apps.harness.provider_accounts.service import ProviderAccountService
     from apps.organizations.models import Membership, MembershipRole
 
     user = get_user_model().objects.get(id=harness_workspace.created_by_id)
@@ -729,7 +729,7 @@ async def test_claude_start_run_generates_first_title_with_frozen_account(
 ):
     """Claude uses the org small model once, under the first turn's authority."""
     from apps.harness.models import ProviderTurn
-    from apps.harness.provider_accounts import ProviderAccountService
+    from apps.harness.provider_accounts.service import ProviderAccountService
     from apps.harness.services import ProviderConfigService
 
     service, _registry, connections, events = _service(connection_id=uuid.uuid4())
@@ -1356,7 +1356,7 @@ async def test_account_revocation_stops_claude_owner_and_releases_attempt(
 ):
     """A deleted Claude account cancels the engine through its lease cleanup."""
     from apps.harness.models import ProviderTurn
-    from apps.harness.provider_accounts import ProviderAccountService
+    from apps.harness.provider_accounts.service import ProviderAccountService
 
     service, registry, _connections, _events = _service(
         connection_id=uuid.uuid4(), behavior="cancel"
@@ -1401,7 +1401,7 @@ async def test_claude_followup_resolves_new_active_account_without_losing_resume
     harness_workspace,
 ):
     """The run's auth changes between turns while its external transcript stays."""
-    from apps.harness.provider_accounts import ProviderAccountService
+    from apps.harness.provider_accounts.service import ProviderAccountService
 
     service, registry, _connections, _events = _service(connection_id=uuid.uuid4())
     # Use the real account authorization resolver, the execution engine is local.
@@ -1444,7 +1444,7 @@ async def test_late_claude_steer_uses_a_new_provider_turn_after_settlement(
     """Late input survives success/error cleanup without inheriting old accounts."""
     from apps.harness.engines.connections import EngineConnectionService
     from apps.harness.models import ProviderTurn
-    from apps.harness.provider_accounts import ProviderAccountService
+    from apps.harness.provider_accounts.service import ProviderAccountService
 
     service, registry, _connections, _events = _service(
         connection_id=uuid.uuid4(), behavior=behavior

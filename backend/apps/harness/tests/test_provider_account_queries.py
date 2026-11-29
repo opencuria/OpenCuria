@@ -17,7 +17,7 @@ from apps.accounts.models import APIKey, User
 from apps.credentials.models import CredentialService
 from apps.credentials.services import CredentialSvc
 from apps.harness.models import ProviderConnection, ProviderSelection
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.organizations.models import Membership, Organization
 from common.exceptions import AuthenticationError, NotFoundError
 from common.utils import encrypt_value, hash_token

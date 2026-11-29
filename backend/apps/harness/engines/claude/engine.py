@@ -1816,7 +1816,7 @@ class ClaudeEngine:
         close_error: BaseException | None = None
         owner_released = False
         try:
-            from ...desktop_leases import DesktopLease
+            from ...computer_use.desktop_leases import DesktopLease
 
             owner_task = asyncio.current_task()
             lease = DesktopLease(

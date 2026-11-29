@@ -7,7 +7,7 @@ from typing import Any
 
 from django.dispatch import receiver
 
-from apps.harness.run_events import assistant_run_finished, session_activity_changed
+from apps.harness.runs.events import assistant_run_finished, session_activity_changed
 
 from .services import NotificationService
 

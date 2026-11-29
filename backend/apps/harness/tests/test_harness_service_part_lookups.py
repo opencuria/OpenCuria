@@ -20,7 +20,7 @@ from apps.harness.repositories import (
     HarnessPartRepository,
     HarnessSessionRepository,
 )
-from apps.harness.run_timeline import FRONTEND_EVENT_PART
+from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 
 
 def _session(harness_workspace) -> HarnessSession:  # type: ignore[no-untyped-def]

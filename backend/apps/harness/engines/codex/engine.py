@@ -19,7 +19,7 @@ import structlog
 from ...access.base import WorkspaceAccessor, sanitize_exec_workdir
 from ...access.guest import guest_of
 from ...agents.definitions import get_agent
-from ...desktop_leases import DesktopLease
+from ...computer_use.desktop_leases import DesktopLease
 from ...mcp_client.scopes import close_desktop_agent_scope
 from ...media.context import mcp_content_blocks
 from ...permissions.evaluator import PermissionEvaluator

@@ -21,7 +21,7 @@ from apps.plugins.runtime_snapshot import (
 
 from ..access.environment import ExecutionEnvironmentAccessor
 from ..access.guest import guest_of
-from ..agent_desktop import AgentDesktop
+from ..computer_use.desktop import AgentDesktop
 from ..computer_use.session_host import (
     HostAttachment,
     connection_fingerprint,

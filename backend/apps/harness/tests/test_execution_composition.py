@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from apps.harness import harness_service as application
-from apps.harness.command_service import RemoteHarnessService
+from apps.harness.execution.commands import RemoteHarnessService
 from apps.harness.harness_service import HarnessService
 
 

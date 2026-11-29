@@ -8,7 +8,7 @@ import pytest
 
 from apps.harness.models import HarnessSession
 from apps.harness.repositories import HarnessSessionRepository
-from apps.harness.session_settings_service import SessionSettingsService
+from apps.harness.sessions.settings import SessionSettingsService
 from apps.plugins.services import PluginService
 from apps.runners.models import Workspace
 from common.exceptions import ConflictError, NotFoundError
