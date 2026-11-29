@@ -29,6 +29,9 @@ class MockSocket implements RealtimeSocket {
   active?: boolean;
   handlers = new Map<string, Set<(...args: any[]) => void>>();
   emitted: Array<{ event: string; data: any }> = [];
+  connectCalls = 0;
+  /** When set, handshakes fail like a namespace refusal with this message. */
+  refusal?: string;
 
   on(event: string, callback: (...args: any[]) => void): this {
     const callbacks = this.handlers.get(event) ?? new Set();
@@ -49,6 +52,13 @@ class MockSocket implements RealtimeSocket {
   }
 
   connect(): this {
+    this.connectCalls += 1;
+    if (this.refusal) {
+      // Socket.IO destroys a socket whose namespace refused the handshake.
+      this.active = false;
+      this.trigger("connect_error", new Error(this.refusal));
+      return this;
+    }
     this.connected = true;
     this.trigger("connect");
     return this;
@@ -996,6 +1006,163 @@ describe("realtime and file transfers", () => {
     expect(sockets).toHaveLength(1);
     socket.trigger("harness.part_updated", {});
     expect(count).toBe(2);
+    client.realtime.dispose();
+  });
+
+  it("keeps retrying a refused handshake with backoff while the token refresh cannot get through", async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(vi.fn() as any, {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      const refresh = vi.fn(async () => false);
+      (client.realtime as any).options.refreshAccessToken = refresh;
+      client.realtime.connect();
+      const socket = sockets[0];
+      socket.refusal = "Invalid or expired token";
+      socket.connect();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(socket.connectCalls).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.connectCalls).toBe(2);
+      expect(refresh).toHaveBeenCalledTimes(2);
+
+      // The server is back: the next attempt (after 2 s) gets through.
+      socket.refusal = undefined;
+      refresh.mockResolvedValue(true);
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(socket.connected).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(client.realtime.status).toBe("connected");
+      expect(sockets).toHaveLength(1);
+      client.realtime.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops retrying a refused handshake while suspended", async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(vi.fn() as any, {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      (client.realtime as any).options.refreshAccessToken = async () => false;
+      client.realtime.connect();
+      const socket = sockets[0];
+      socket.refusal = "Invalid or expired token";
+      socket.connect();
+      await vi.advanceTimersByTimeAsync(0);
+      client.realtime.setActive(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(socket.connectCalls).toBe(1);
+
+      // Resuming reconnects at once.
+      socket.refusal = undefined;
+      client.realtime.setActive(true);
+      expect(client.realtime.status).toBe("connected");
+      client.realtime.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not retry a refused handshake without any token", async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: MockSocket[] = [];
+      let token: string | null = "old-access";
+      const client = clientOptions().create(vi.fn() as any, {
+        socketFactory: mockSocketFactory(sockets),
+        getAccessToken: () => token,
+      });
+      (client.realtime as any).options.refreshAccessToken = async () => false;
+      client.realtime.connect();
+      const socket = sockets[0];
+      socket.refusal = "Authentication required";
+      socket.connect();
+      token = null;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(socket.connectCalls).toBe(1);
+      client.realtime.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("revives a socket Socket.IO stopped retrying when files are requested", async () => {
+    const sockets: MockSocket[] = [];
+    const client = clientOptions().create(vi.fn() as any, {
+      socketFactory: mockSocketFactory(sockets),
+      createFileRequestId: () => "revived",
+    });
+    client.realtime.connect();
+    const socket = sockets[0];
+    socket.connect();
+    socket.disconnect();
+    socket.active = false;
+
+    const list = client.files.listFiles("ws-1", "/workspace");
+    expect(socket.connectCalls).toBe(2);
+    expect(socket.emitted.map(({ event }) => event)).toEqual([
+      "frontend:subscribe_workspace",
+      "frontend:files_list",
+    ]);
+    socket.trigger("files:list_result", {
+      workspace_id: "ws-1",
+      request_id: "revived",
+      path: "/workspace",
+      entries: [],
+    });
+    await expect(list).resolves.toMatchObject({ entries: [] });
+    client.realtime.dispose();
+  });
+
+  it("holds file requests until a reconnecting transport is back, then joins and sends", async () => {
+    const sockets: MockSocket[] = [];
+    const client = clientOptions().create(vi.fn() as any, {
+      socketFactory: mockSocketFactory(sockets),
+      createFileRequestId: () => "held",
+    });
+    client.realtime.connect();
+    const socket = sockets[0];
+    socket.active = true; // Socket.IO's own reconnect loop is running.
+
+    const list = client.files.listFiles("ws-1", "/workspace");
+    expect(socket.emitted).toEqual([]);
+    socket.connect();
+    expect(socket.emitted).toEqual([
+      { event: "frontend:subscribe_workspace", data: { workspace_id: "ws-1" } },
+      {
+        event: "frontend:files_list",
+        data: { workspace_id: "ws-1", request_id: "held", path: "/workspace" },
+      },
+    ]);
+    socket.trigger("files:list_result", {
+      workspace_id: "ws-1",
+      request_id: "held",
+      path: "/workspace",
+      entries: [],
+    });
+    await expect(list).resolves.toMatchObject({ entries: [] });
+    client.realtime.dispose();
+  });
+
+  it("fails a held file request when the transport does not come back", async () => {
+    const sockets: MockSocket[] = [];
+    const client = clientOptions().create(vi.fn() as any, {
+      socketFactory: mockSocketFactory(sockets),
+      fileTransferTimeoutMs: 5,
+    });
+    client.realtime.connect();
+    sockets[0].active = true;
+    await expect(
+      client.files.listFiles("ws-1", "/workspace"),
+    ).rejects.toMatchObject({ code: "disconnected" });
+    expect(sockets[0].emitted).toEqual([]);
     client.realtime.dispose();
   });
 
