@@ -8,10 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.harness.access.runner_accessor import (
-    RunnerAccessorError,
-    RunnerWorkspaceAccessor,
-)
+from apps.harness.access.base import RunnerAccessorError
+from apps.harness.access.runner_accessor import RunnerWorkspaceAccessor
 
 os.environ.setdefault("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
 

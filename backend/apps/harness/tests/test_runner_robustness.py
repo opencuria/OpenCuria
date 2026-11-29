@@ -85,7 +85,7 @@ def _tool_step(
 async def test_retry_events_emitted_with_attempt_and_delay(monkeypatch) -> None:
     """Transient failure emits retry_scheduled {attempt, delay, error}."""
     monkeypatch.setattr(
-        "apps.harness.runner.retry_delay", lambda _a, **_kwargs: 0
+        "apps.harness.runs.provider_steps.retry_delay", lambda _a, **_kwargs: 0
     )
     provider = ScriptProvider([[Delta(text="recovered", usage=Usage(1, 1, 2))]])
     real_stream = provider.chat_stream
@@ -303,7 +303,7 @@ async def test_glob_uses_rg_files() -> None:
 
 async def test_glob_fallback_error_propagates() -> None:
     """Glob runner failures surface as ToolError (failure path)."""
-    from apps.harness.access.runner_accessor import RunnerAccessorError
+    from apps.harness.access.base import RunnerAccessorError
 
     accessor = FakeAccessor(error=RunnerAccessorError("down"))
     with pytest.raises(ToolError, match="down"):

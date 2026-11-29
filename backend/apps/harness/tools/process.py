@@ -16,7 +16,7 @@ from ..access.base import (
     validate_harness_env,
 )
 from ..access.guest import LINUX_GUEST, GuestPlatform, guest_of
-from ..access.runner_accessor import RunnerAccessorError
+from ..access.base import RunnerAccessorError
 from .base import Tool, ToolContext, ToolError, ToolResult
 
 

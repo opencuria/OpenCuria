@@ -12,7 +12,7 @@ from typing import Any
 
 from ..access.base import WorkspaceAccessor
 from ..access.file_types import FileContent
-from ..access.runner_accessor import RunnerAccessorError
+from ..access.base import RunnerAccessorError
 from ..access.safe_files import read_file_no_follow
 from ..providers.base import LLMMessage
 from ..redaction import redact_arguments, redact_text, redact_value

@@ -1251,7 +1251,7 @@ class _FlakyTimeoutProvider(FakeProvider):
 async def test_transient_timeout_retries_then_succeeds(monkeypatch) -> None:
     """A single timeout is retried and the run completes."""
     monkeypatch.setattr(
-        "apps.harness.runner.retry_delay", lambda _attempt, **_kwargs: 0
+        "apps.harness.runs.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
     )
     provider = _FlakyTimeoutProvider(1, [_text_step("recovered")])
     events: list[dict[str, Any]] = []
@@ -1266,7 +1266,7 @@ async def test_transient_timeout_gives_up_after_max_retries(monkeypatch) -> None
     from apps.harness.providers.retry import RETRY_MAX_RETRIES
 
     monkeypatch.setattr(
-        "apps.harness.runner.retry_delay", lambda _attempt, **_kwargs: 0
+        "apps.harness.runs.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
     )
     provider = _FlakyTimeoutProvider(99, [_text_step("never")])
     events: list[dict[str, Any]] = []
@@ -1279,7 +1279,7 @@ async def test_transient_timeout_gives_up_after_max_retries(monkeypatch) -> None
 async def test_auth_error_is_not_retried(monkeypatch) -> None:
     """Auth failures fail the step immediately."""
     monkeypatch.setattr(
-        "apps.harness.runner.retry_delay", lambda _attempt, **_kwargs: 0
+        "apps.harness.runs.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
     )
 
     class AuthFailProvider(FakeProvider):
@@ -1335,7 +1335,7 @@ class _FlakyTransportProvider(FakeProvider):
 async def test_transient_transport_error_retries_then_succeeds(monkeypatch) -> None:
     """A single retryable ReadError-style drop is retried and completes."""
     monkeypatch.setattr(
-        "apps.harness.runner.retry_delay", lambda _attempt, **_kwargs: 0
+        "apps.harness.runs.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
     )
     provider = _FlakyTransportProvider(1, [_text_step("recovered")])
     events: list[dict[str, Any]] = []
@@ -1358,7 +1358,7 @@ async def test_retry_delay_receives_provider_error(monkeypatch) -> None:
         captured["error"] = error
         return 0
 
-    monkeypatch.setattr("apps.harness.runner.retry_delay", fake_delay)
+    monkeypatch.setattr("apps.harness.runs.provider_steps.retry_delay", fake_delay)
     headers = {"retry-after": "2"}
     error = ProviderResponseError(
         "Connection reset by server",

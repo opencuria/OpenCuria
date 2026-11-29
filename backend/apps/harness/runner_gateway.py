@@ -12,7 +12,8 @@ from typing import Any
 
 from apps.runners.exceptions import HarnessActionError
 
-from .access import runner_accessor
+from .access import runner_accessor, runner_streams
+from .access.base import RunnerAccessorError
 from .computer_use.session_host import session_hosts
 from .harness_service import get_harness_service
 from .sessions.session_repository import HarnessSessionRepository
@@ -35,15 +36,15 @@ class RunnerHarnessGateway:
 
     def route_stream_output(self, data: dict) -> bool:
         """Deliver a ``workspace:stream_output`` chunk to its byte stream."""
-        return runner_accessor.route_stream_output(data)
+        return runner_streams.route_stream_output(data)
 
     def route_stream_closed(self, data: dict) -> bool:
         """Deliver a ``workspace:stream_closed`` notice to its byte stream."""
-        return runner_accessor.route_stream_closed(data)
+        return runner_streams.route_stream_closed(data)
 
     async def wait_stream_capacity(self, data: dict) -> None:
         """Pace runner output to a byte stream's consumer."""
-        await runner_accessor.wait_stream_capacity(data)
+        await runner_streams.wait_stream_capacity(data)
 
     def fail_streams(
         self, matches_workspace: Callable[[str], bool], error: str
@@ -53,7 +54,7 @@ class RunnerHarnessGateway:
         Kept Computer Use hosts of those workspaces close too: their process
         stream is gone (runner disconnect, workspace stop or removal).
         """
-        runner_accessor.fail_streams(matches_workspace, error)
+        runner_streams.fail_streams(matches_workspace, error)
         session_hosts.close_workspaces(matches_workspace, reason="streams_failed")
 
     async def desktop_action(
@@ -65,7 +66,7 @@ class RunnerHarnessGateway:
         )
         try:
             return await accessor.desktop_action(action, args)
-        except runner_accessor.RunnerAccessorError as exc:
+        except RunnerAccessorError as exc:
             raise HarnessActionError(str(exc)) from exc
 
     def has_busy_computeruse_session(self, workspace_id: uuid.UUID) -> bool:

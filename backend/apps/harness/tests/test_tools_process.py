@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from apps.harness.access.runner_accessor import RunnerAccessorError
+from apps.harness.access.base import RunnerAccessorError
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolError

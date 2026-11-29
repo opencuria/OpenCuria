@@ -9,15 +9,18 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
-from apps.harness.access.runner_accessor import (
-    STREAM_PAUSE_DEPTH,
+from apps.harness.access.base import (
     RunnerAccessorError,
-    RunnerWorkspaceAccessor,
+    StreamClosedError,
+    WorkspaceByteStream,
+)
+from apps.harness.access.runner_accessor import RunnerWorkspaceAccessor
+from apps.harness.access.runner_streams import (
     route_stream_closed,
     route_stream_output,
     wait_stream_capacity,
 )
+from apps.harness.access.stream_state import STREAM_PAUSE_DEPTH
 
 
 class FakeCallTransport:
@@ -106,7 +109,7 @@ async def test_cancelled_open_cleans_up_remote_and_routing() -> None:
         if emitted:
             break
         await asyncio.sleep(0.01)
-    assert conn not in accessor._byte_streams
+    assert conn not in accessor._streams._byte_streams
     assert emitted[0] == (
         "workspace:stream_close",
         {"connection_id": conn, "workspace_id": "ws-1"},
@@ -346,7 +349,7 @@ async def test_invalid_ack_does_not_open_stream(ack: object) -> None:
     accessor = _accessor(transport)
     with pytest.raises(RunnerAccessorError, match="invalid acknowledgement"):
         await accessor.open_process(["cat"])
-    assert not accessor._byte_streams
+    assert not accessor._streams._byte_streams
 
 
 async def test_receive_has_no_idle_timeout() -> None:
@@ -487,7 +490,7 @@ async def test_closing_stream_releases_waiting_ack() -> None:
 
 async def test_route_returns_false_for_closed_stream() -> None:
     """Unknown/closed/mismatch/invalid streams NACK (runner closes)."""
-    from apps.harness.access.runner_accessor import _ACCESSORS_BY_STREAM
+    from apps.harness.access.runner_streams import _STREAMS_BY_CONNECTION
 
     transport = FakeCallTransport()
     accessor = _accessor(transport)
@@ -520,7 +523,7 @@ async def test_route_returns_false_for_closed_stream() -> None:
             }
         ) is False
     await stream2.aclose()
-    assert conn not in _ACCESSORS_BY_STREAM
+    assert conn not in _STREAMS_BY_CONNECTION
 
 
 async def test_concurrent_process_and_tcp_streams() -> None:

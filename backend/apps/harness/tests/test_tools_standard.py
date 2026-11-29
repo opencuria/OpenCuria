@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from apps.harness.access.base import ExecResult
-from apps.harness.access.runner_accessor import RunnerAccessorError
+from apps.harness.access.base import RunnerAccessorError
 from apps.harness.tests.conftest import TINY_PNG, FakeAccessor, make_image
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolError

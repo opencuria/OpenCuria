@@ -9,10 +9,10 @@ import pytest
 
 from apps.harness.access.runner_accessor import (
     _ACCESSORS_BY_REQUEST,
-    RunnerAccessorError,
     RunnerWorkspaceAccessor,
     route_harness_result,
 )
+from apps.harness.access.base import RunnerAccessorError
 
 
 class _ArtifactTransport:

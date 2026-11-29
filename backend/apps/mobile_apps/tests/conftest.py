@@ -17,9 +17,12 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
-from apps.harness.access.base import ExecResult, WorkspaceByteStream
+from apps.harness.access.base import (
+    ExecResult,
+    RunnerAccessorError,
+    WorkspaceByteStream,
+)
 from apps.harness.access.file_types import FileContent
-from apps.harness.access.runner_accessor import RunnerAccessorError
 from apps.mobile_apps.export import ExportFiles
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus

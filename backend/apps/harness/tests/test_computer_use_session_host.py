@@ -429,9 +429,9 @@ async def test_concurrent_second_run_of_a_chat_gets_its_own_connection(world):
 
 
 async def test_runner_stream_failure_closes_matching_hosts(world, monkeypatch):
-    from apps.harness.access import runner_accessor
+    from apps.harness.access import runner_streams
 
-    monkeypatch.setattr(runner_accessor, "_ACCESSORS_BY_STREAM", {})
+    monkeypatch.setattr(runner_streams, "_STREAMS_BY_CONNECTION", {})
     await run(world, plan=lambda r: r.js("x = 1"))
     host = session_hosts.get("chat")
     RunnerHarnessGateway().fail_streams(lambda ws: ws != str(world.workspace), "x")

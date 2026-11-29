@@ -990,7 +990,7 @@ async def test_failed_run_persists_error_without_task_exception(
 ) -> None:
     """Provider failures persist error finish and do not leak task exceptions."""
     monkeypatch.setattr(
-        "apps.harness.runner.retry_delay", lambda _attempt, **_kwargs: 0
+        "apps.harness.runs.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
     )
 
     class TimeoutProvider(FakeProvider):

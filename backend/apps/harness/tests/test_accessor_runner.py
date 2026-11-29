@@ -9,14 +9,14 @@ import uuid
 
 import pytest
 
+from apps.harness.access.base import RunnerAccessorError
 from apps.harness.access.runner_accessor import (
-    HARNESS_CHUNK_B64_SIZE,
-    RunnerAccessorError,
     RunnerWorkspaceAccessor,
     create_harness_accessor,
     route_harness_file_chunk,
     route_harness_result,
 )
+from apps.harness.access.runner_files import HARNESS_CHUNK_B64_SIZE
 from apps.harness.providers.resolver import StaticModelResolver
 
 
@@ -1066,7 +1066,7 @@ async def test_read_file_default_cap_is_5mib_not_100mib(
     monkeypatch,
 ) -> None:
     """Omitted max_size budgets the runner default (5 MiB), not 100 MiB."""
-    from apps.harness.access import runner_accessor as accessor_module
+    from apps.harness.access import runner_files as accessor_module
 
     assert accessor_module.HARNESS_READ_DEFAULT_BYTES == 5 * 1024 * 1024
     assert accessor_module.HARNESS_READ_MAX_BYTES == 100 * 1024 * 1024
@@ -1102,7 +1102,7 @@ async def test_read_file_default_cap_is_5mib_not_100mib(
         }
 
     monkeypatch.setattr(
-        accessor_module.RunnerWorkspaceAccessor,
+        RunnerWorkspaceAccessor,
         "_await_chunked_read_result",
         fake_wait,
     )

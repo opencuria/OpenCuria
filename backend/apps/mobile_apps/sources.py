@@ -19,12 +19,9 @@ from typing import Any, BinaryIO
 
 import structlog
 
-from apps.harness.access.base import sanitize_harness_path
-from apps.harness.access.runner_accessor import (
-    HARNESS_READ_MAX_BYTES,
-    RunnerAccessorError,
-    create_harness_accessor,
-)
+from apps.harness.access.base import RunnerAccessorError, sanitize_harness_path
+from apps.harness.access.runner_accessor import create_harness_accessor
+from apps.harness.access.runner_files import HARNESS_READ_MAX_BYTES
 from apps.runners.services import get_runner_service
 
 from .export import MAX_VERSION_BYTES, ExportError, ExportFiles, relative_path

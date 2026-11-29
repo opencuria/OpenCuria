@@ -13,7 +13,7 @@ from PIL import Image
 
 from apps.harness.access.base import ExecResult, WorkspaceAccessor
 from apps.harness.access.file_types import DirEntry, FileContent
-from apps.harness.access.runner_accessor import RunnerAccessorError
+from apps.harness.access.base import RunnerAccessorError
 from apps.harness.models import HarnessSession, ProviderConnection
 from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.organizations.models import Organization
@@ -238,7 +238,7 @@ class FakeAccessor(WorkspaceAccessor):
         cleaned_kind = (kind or "persistent").strip().lower() or "persistent"
         if cleaned_kind == "temp":
             if not (session_id or "").strip():
-                from apps.harness.access.runner_accessor import (
+                from apps.harness.access.base import (
                     RunnerAccessorError as _AccessorError,
                 )
 

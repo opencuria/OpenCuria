@@ -101,7 +101,7 @@ class LocalAccessor:
         )
 
     async def read_file(self, path, max_size=None):
-        from apps.harness.access.runner_accessor import RunnerAccessorError
+        from apps.harness.access.base import RunnerAccessorError
 
         try:
             data = self.path(path).read_bytes()

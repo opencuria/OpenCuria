@@ -6,7 +6,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from apps.harness.access.runner_accessor import RunnerAccessorError
+from apps.harness.access.base import RunnerAccessorError
 from apps.mobile_apps.export import MAX_NOTES_CHARS, ExportError
 from apps.mobile_apps.runtime import app_runtime
 from apps.mobile_apps.services import AppService

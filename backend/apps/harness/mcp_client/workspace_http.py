@@ -25,7 +25,7 @@ OAuth bearer token never use this bridge (see :mod:`.public_http`). The bridge:
 Response/SSE body bounds: the workspace byte stream itself is a bounded
 64 KiB-chunk queue (~4 MiB via ``STREAM_QUEUE_DEPTH``); an overflowing
 peer fails the stream closed instead of buffering unboundedly (see
-``RunnerWorkspaceAccessor._deliver_stream_output``). The ``MAX_*``
+``RunnerStreamMux.deliver_output``). The ``MAX_*``
 constants below additionally bound request/response framing parsed by
 this bridge.
 """
