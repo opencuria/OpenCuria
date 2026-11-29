@@ -22,9 +22,8 @@ from ..diagnostics import (
 )
 from .guest_os import WINDOWS_STATE_DIR, guest_for
 from .host import LIBVIRT_QEMU_VDAGENT, build_domain_xml, start_with_fresh_nvram
-from .host_permissions import FILE_MODE
 from .lifecycle import QemuLifecycle
-from .storage import storage_mutation
+from .storage import FILE_MODE, storage_mutation
 from .windows_media import (
     BASE_DISK_GB,
     VIRTIO_WIN,

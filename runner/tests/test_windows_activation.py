@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.commands import LifecycleCommands
-from src.journal import SECRET_FIELDS, Journal
+from src.operations.commands import LifecycleCommands
+from src.operations.journal import SECRET_FIELDS, Journal
 from src.services.windows_activation import (
     WindowsActivationService,
     _parse_result,

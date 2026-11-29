@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.config import RunnerSettings
-from src.runtime.qemu.host_permissions import (
+from src.runtime.qemu.storage import (
     DIRECTORY_MODE,
     FILE_MODE,
     ensure_directory,

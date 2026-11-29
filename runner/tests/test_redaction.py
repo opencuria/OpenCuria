@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from src.redaction import redact_credentials
 from src.services.git.protocol import redact_git_output
+from src.services.workspace_helpers import redact_credentials
 
 
 @pytest.mark.parametrize(

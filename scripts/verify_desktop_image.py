@@ -20,7 +20,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runner"))
 
 from src.runtime.base import WorkspaceConfig
-from src.services.sessions.desktop import DESKTOP_STOP_COMMAND, DesktopManager
+from src.services.sessions.desktop.manager import DesktopManager
+from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from verify_workspace_lifecycle import runtime_at
 
 

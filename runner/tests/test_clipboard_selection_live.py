@@ -22,7 +22,7 @@ import time
 import unittest
 from pathlib import Path
 
-_HELPER = Path(__file__).parents[1] / "src/services/sessions/clipboard_selection.py"
+_HELPER = Path(__file__).parents[1] / "src/services/sessions/desktop/clipboard_selection.py"
 # A valid 1x1 PNG, used to make xclip advertise an actual image-only clipboard.
 _PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/f4sAAAAASUVORK5CYII="

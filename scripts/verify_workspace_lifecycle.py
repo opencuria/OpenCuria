@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runner"))
 from src.application import RunnerApplication
 from src.config import RunnerSettings
 from src.runtime.base import WorkspaceConfig
-from src.runtime.qemu_runtime import QemuRuntime
+from src.runtime.qemu.runtime import QemuRuntime
 from src.service import WorkspaceService
 
 

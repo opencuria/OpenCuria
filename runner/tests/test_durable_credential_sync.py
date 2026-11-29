@@ -49,7 +49,7 @@ async def test_inspection_does_not_recover_while_disk_helpers_are_active(
         },
     )
     observer.recover_interrupted_operation = AsyncMock(return_value="stopped")
-    monkeypatch.setattr("src.operation_executor.disk_helpers_active", lambda: True)
+    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: True)
     evidence = await executor.inspect(payload)
     observer.recover_interrupted_operation.assert_not_awaited()
     assert not evidence["execution_finished"]
@@ -79,7 +79,7 @@ async def test_inspection_reports_only_typed_publication_ownership_conflicts(
     observer.recover_interrupted_operation = AsyncMock(
         side_effect=RecoveryConflict("Publication staging file ownership changed")
     )
-    monkeypatch.setattr("src.operation_executor.disk_helpers_active", lambda: False)
+    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     evidence = await executor.inspect(payload)
     assert evidence["identity"]["operation_id"] == payload["operation_id"]
     assert evidence["instance_id"] == executor.journal.instance_id

@@ -9,10 +9,10 @@ from typing import Any
 
 import structlog
 
+from ..runtime.recovery import RecoveryConflict, disk_helpers_active
 from .commands import CommandHandler
+from .context import active_operation
 from .journal import Journal
-from .operation_context import active_operation
-from .runtime.recovery import RecoveryConflict, disk_helpers_active
 
 logger = structlog.get_logger(__name__)
 

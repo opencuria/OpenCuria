@@ -11,7 +11,7 @@ import socketio
 import structlog
 
 from ...config import RunnerSettings
-from ...operation_executor import COMMANDS, OperationExecutor
+from ...operations.executor import COMMANDS, OperationExecutor
 from ...service import WorkspaceService
 from .desktop import DesktopHandlers
 from .files import FileHandlers

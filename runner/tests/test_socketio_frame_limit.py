@@ -9,9 +9,8 @@ import pytest
 from socketio import packet
 
 from src.application import RunnerApplication
-from src.chunking import CHUNK_B64_SIZE
 from src.config import RunnerSettings
-from src.interfaces.file_transfers import emit_chunked_result
+from src.interfaces.file_transfers import CHUNK_B64_SIZE, emit_chunked_result
 from src.interfaces.websocket.connection import (
     MAX_RAW_BYTES_PER_FRAME,
     SOCKETIO_MAX_FRAME_BYTES,

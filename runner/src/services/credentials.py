@@ -25,7 +25,7 @@ WORKSPACE_CREDENTIAL_ENV_FILE = "/root/.opencuria-env.sh"
 WORKSPACE_CREDENTIAL_PROFILE_D = "/etc/profile.d/opencuria-env.sh"
 WORKSPACE_CREDENTIAL_BASHRC = "/root/.bashrc"
 WORKSPACE_CREDENTIAL_BASHRC_LINE = (
-    "test -f /root/.opencuria-env.sh && . /root/.opencuria-env.sh"
+    f"test -f {WORKSPACE_CREDENTIAL_ENV_FILE} && . {WORKSPACE_CREDENTIAL_ENV_FILE}"
 )
 WORKSPACE_CREDENTIAL_ENVIRONMENT = "/etc/environment"
 WORKSPACE_CREDENTIAL_ENVIRONMENT_START = "# OPENCURIA_CREDENTIALS_START"

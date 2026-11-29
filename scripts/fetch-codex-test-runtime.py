@@ -75,7 +75,7 @@ def install(archive_source: Path | None) -> Path:
     }:
         raise ValueError("Codex test runtime requires Linux x86_64 or aarch64")
     # This module is standalone stdlib: no runner service or Django imports.
-    codex = runpy.run_path(str(ROOT / "runner/src/runtime/codex_artifact.py"))
+    codex = runpy.run_path(str(ROOT / "runner/src/runtime/artifacts/codex_artifact.py"))
     manifest = json.loads(
         (ROOT / "runner/src/runtime/artifact_manifest.json").read_text()
     )["artifacts"]["codex-agent"]

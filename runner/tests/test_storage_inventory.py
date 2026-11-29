@@ -1,4 +1,4 @@
-from src.commands import CommandResult
+from src.operations.commands import CommandResult
 from tests.command_support import make_executor
 
 """Real qcow2 publication and backing graph tests; mocked hypervisor only."""
@@ -222,8 +222,8 @@ async def test_mutation_cancellation_drains_thread_and_holds_lock():
 @pytest.mark.asyncio
 async def test_journal_recovers_exact_publication_without_rerun(tmp_path):
     from src.config import RunnerSettings
-    from src.journal import Journal
-    from src.operation_executor import COMMANDS
+    from src.operations.executor import COMMANDS
+    from src.operations.journal import Journal
     from src.service import WorkspaceService
 
     r = runtime(tmp_path)
@@ -522,7 +522,7 @@ async def test_source_scrub_survives_corrupt_output_but_not_external_disk_write(
     tmp_path,
 ):
     from src.config import RunnerSettings
-    from src.journal import Journal
+    from src.operations.journal import Journal
     from src.service import WorkspaceService
 
     r = runtime(tmp_path)
@@ -562,8 +562,8 @@ async def test_source_scrub_survives_corrupt_output_but_not_external_disk_write(
 @pytest.mark.asyncio
 async def test_truncated_conversion_failure_retains_safe_source_evidence(tmp_path):
     from src.config import RunnerSettings
-    from src.journal import Journal
-    from src.operation_executor import COMMANDS
+    from src.operations.executor import COMMANDS
+    from src.operations.journal import Journal
     from src.service import WorkspaceService
 
     r = runtime(tmp_path)

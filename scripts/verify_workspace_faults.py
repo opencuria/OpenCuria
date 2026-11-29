@@ -20,7 +20,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runner"))
 
 from src.runtime.base import WorkspaceConfig
-from src.runtime.qemu_runtime import libvirt
+from src.runtime.qemu.host import libvirt
 from verify_workspace_lifecycle import runtime_at
 
 

@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runner"))
 
 from src.application import RunnerApplication
 from src.runtime.base import WorkspaceConfig
-from src.runtime.storage import sha256_digest
+from src.runtime.qemu.storage import sha256_digest
 from src.service import WorkspaceService
 from verify_workspace_lifecycle import command, runtime_at, settled
 
@@ -52,9 +52,9 @@ class Matrix:
                     (Path(__file__).resolve().parents[1] / name).read_bytes()
                 ).hexdigest()
                 for name in (
-                    "runner/src/runtime/qemu_runtime.py",
-                    "runner/src/journal.py",
-                    "runner/src/operation_executor.py",
+                    "runner/src/runtime/qemu/lifecycle.py",
+                    "runner/src/operations/journal.py",
+                    "runner/src/operations/executor.py",
                     "runner/src/service.py",
                     "runner/src/services/workspace_lifecycle.py",
                 )

@@ -20,7 +20,6 @@ from collections.abc import Callable
 
 import structlog
 
-from ..editor_protocol import EDITOR_FILE_SCRIPT, EDITOR_MAX_BYTES, editor_command
 from ..models import WorkspaceInfo
 from ..runtime.base import (
     COMMAND_OUTPUT_LIMIT,
@@ -29,6 +28,7 @@ from ..runtime.base import (
     base64_output_limit,
 )
 from .capture_fence import CaptureFence, live_interaction
+from .editor_protocol import EDITOR_FILE_SCRIPT, EDITOR_MAX_BYTES, editor_command
 from .workspace_helpers import sanitize_path as _sanitize_path
 
 logger = structlog.get_logger(__name__)

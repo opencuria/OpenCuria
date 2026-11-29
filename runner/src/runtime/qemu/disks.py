@@ -23,7 +23,7 @@ from ..diagnostics import (
 )
 from .guest_os import LINUX, GuestOS, SeedSpec, guest_for
 from .host import QemuHost
-from .host_permissions import FILE_MODE
+from .storage import FILE_MODE
 
 logger = structlog.get_logger(__name__)
 

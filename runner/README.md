@@ -16,7 +16,7 @@ decides and the runner executes. Installation: [install](../README.md#install).
   firmware and swtpm (`apt install ovmf swtpm-tools`) and a Windows 11 ISO set in
   `RUNNER_WINDOWS_ISO`. Microsoft offers no cloud image: the runner installs each
   edition once, unattended, with pinned virtio-win, OpenSSH and MSYS2 components
-  (`src/runtime/windows_media.py`), and caches the installed base under
+  (`src/runtime/qemu/windows_media.py`), and caches the installed base under
   `RUNNER_QEMU_IMAGE_CACHE_DIR/windows/`. A base install takes 30–60 minutes and
   needs internet access; later builds reuse it.
 
@@ -60,17 +60,23 @@ the provider where possible.
 - Images count as ready only with a verified `.manifest.json`; cloning checks size
   and SHA-256 first.
 - Disks, images and seed media hold tenant data. Storage directories are `0711`
-  and files `0600`, also those of older runners (fixed on start). libvirt hands
-  images to the QEMU user while a VM runs, so the runner must run as root, as the
-  installed unit does (`UMask=0077`).
+  and files `0600` (enforced on start). libvirt hands images to the QEMU user
+  while a VM runs, so the runner must run as root, as the installed unit does
+  (`UMask=0077`).
 
 ## Code map
 
-- `src/operation_executor.py`: admission, recovery and replay of lifecycle commands;
-  `src/journal.py` only stores records.
-- `src/runtime/`: QEMU runtime, pinned runtime artifacts (`artifact_manifest.json`:
-  Codex app-server, Computer Use from [`packages/computer-use`](../packages/computer-use/))
-  and `diagnostics.py`. Failures publish a stable `diagnostic_code`, never exception text.
-- `src/interfaces/`: Socket.IO transport.
+- `src/operations/`: admission, recovery and replay of lifecycle commands
+  (`executor.py`); `journal.py` only stores records.
+- `src/runtime/`: runtime contract (`base.py`), the QEMU runtime (`qemu/`) and
+  pinned runtime artifacts (`artifact_manifest.json`, `artifacts/`: Codex
+  app-server, Computer Use from [`packages/computer-use`](../packages/computer-use/)).
+  Failures publish a stable `diagnostic_code` (`diagnostics.py`), never exception
+  text.
+- `src/services/`: workspace services composed by `src/service.py`: lifecycle,
+  files, Git (`git/`), terminals, streams, background processes and desktops
+  (`sessions/`).
+- `src/interfaces/`: Socket.IO transport (`websocket/`: connection plus one
+  handler module per domain), desktop proxy and file transfers.
 
 The import graph must stay acyclic (`tests/test_module_dependencies.py`).

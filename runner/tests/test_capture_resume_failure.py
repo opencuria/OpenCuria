@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.config import RunnerSettings
-from src.journal import Journal
 from src.models import WorkspaceInfo
-from src.operation_executor import COMMANDS
+from src.operations.executor import COMMANDS
+from src.operations.journal import Journal
 from src.service import WorkspaceService
 from tests.command_support import make_interface as WebSocketInterface
 

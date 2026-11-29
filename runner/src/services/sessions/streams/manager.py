@@ -126,7 +126,7 @@ class StreamManager(StreamStarts):
 
         Paused/suspended guests retain their processes. Exceptions and unknown
         status are not evidence. Runtime status implementations must distinguish
-        those states from power-off and confirmed domain/container absence.
+        those states from power-off and confirmed domain absence.
         """
         try:
             status = await runtime.get_workspace_status(instance_id)

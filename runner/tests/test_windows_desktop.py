@@ -18,7 +18,7 @@ from src.config import RunnerSettings
 from src.interfaces.desktop_proxy import DesktopProxy
 from src.models import WorkspaceInfo
 from src.runtime.display_stream import DisplayStream, novnc_file
-from src.runtime.qemu.rfb import RFBClient, RFBError
+from src.runtime.qemu.display import RFBClient, RFBError
 from src.service import WorkspaceService
 from src.services.capture_fence import CaptureFence
 

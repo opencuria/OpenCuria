@@ -8,7 +8,7 @@ import aiohttp
 import socketio
 
 from ...config import RunnerSettings
-from ...operation_executor import OperationExecutor
+from ...operations.executor import OperationExecutor
 from ...runtime.display_stream import novnc_file
 from ...service import WorkspaceService
 from ...services.system_metrics import SystemMetricsCollector

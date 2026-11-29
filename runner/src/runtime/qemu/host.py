@@ -20,8 +20,8 @@ from .guest_os import (
     guest_for,
     validate_guest_os,
 )
-from .host_permissions import ensure_directory, restrict_tree
 from .network_filter import GuestNetwork, interface_xml
+from .storage import ensure_directory, restrict_tree
 from .windows_media import WindowsMedia
 
 logger = structlog.get_logger(__name__)

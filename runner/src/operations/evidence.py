@@ -5,11 +5,11 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+from .context import current_operation_id
 from .journal import Journal
-from .operation_context import current_operation_id
 
 if TYPE_CHECKING:
-    from .service import WorkspaceService
+    from ..service import WorkspaceService
 
 
 class WorkspaceEvidence:

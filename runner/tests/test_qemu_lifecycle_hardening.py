@@ -1103,7 +1103,7 @@ async def test_partial_interruption_rejects_foreign_consumer(builder):
 
 
 async def test_partial_interruption_rejects_incomplete_inventory(builder):
-    from src.runtime.inventory import RuntimeInventory
+    from src.runtime.base import RuntimeInventory
 
     r = builder
     instance_id = str(uuid.uuid4())
@@ -1153,7 +1153,7 @@ async def test_invalid_initial_resources_have_no_effects(builder, activation, in
 async def test_restarted_partial_create_can_be_recovered_and_removed(
     builder, tmp_path, monkeypatch
 ):
-    from src.journal import Journal
+    from src.operations.journal import Journal
     from src.service import WorkspaceService
     from tests.test_automatic_operation_recovery import Socket, command
 
@@ -1173,7 +1173,7 @@ async def test_restarted_partial_create_can_be_recovered_and_removed(
         Socket(handler), journal, observer=service,
         reconciler=service.publication_evidence,
     )
-    monkeypatch.setattr("src.operation_executor.disk_helpers_active", lambda: False)
+    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     service.lifecycle._confirm_workspace_ended = AsyncMock()
     try:
         await executor.replay()
@@ -1191,7 +1191,7 @@ async def test_restarted_partial_create_can_be_recovered_and_removed(
 
 
 async def test_unowned_partial_create_cannot_be_removed(builder, tmp_path):
-    from src.journal import Journal
+    from src.operations.journal import Journal
     from src.service import WorkspaceService
 
     r = builder
@@ -1211,7 +1211,7 @@ async def test_unowned_partial_create_cannot_be_removed(builder, tmp_path):
 
 
 async def test_owned_partial_create_removal_retries_failed_observation(builder, tmp_path):
-    from src.journal import Journal
+    from src.operations.journal import Journal
     from src.service import WorkspaceService
     from tests.test_automatic_operation_recovery import command
 
@@ -1240,7 +1240,7 @@ async def test_owned_partial_create_removal_retries_failed_observation(builder, 
 
 
 async def test_owned_guest_missing_registry_can_be_removed(builder, tmp_path):
-    from src.journal import Journal
+    from src.operations.journal import Journal
     from src.service import WorkspaceService
     from tests.test_automatic_operation_recovery import command
 
@@ -1339,7 +1339,7 @@ async def test_unreadable_published_disk_keeps_dependency_fence(builder):
 async def test_stale_removed_lineage_cannot_delete_reallocated_partial_disk(
     builder, tmp_path
 ):
-    from src.journal import Journal
+    from src.operations.journal import Journal
     from src.service import WorkspaceService
     from tests.test_automatic_operation_recovery import command
 

@@ -18,7 +18,6 @@ from typing import Any
 import structlog
 
 from ..models import WorkspaceInfo
-from ..redaction import redact_credentials
 from ..runtime.base import RuntimeBackend, WorkspaceConfig
 from ..runtime.diagnostics import (
     CREDENTIAL_SCRUB_UNVERIFIED,
@@ -28,6 +27,7 @@ from ..runtime.diagnostics import (
 )
 from .capture_fence import CaptureFence, Method
 from .sessions.desktop.process import WorkspaceEndedEvidence
+from .workspace_helpers import redact_credentials
 from .workspace_registry import WorkspaceRegistry
 
 logger = structlog.get_logger(__name__)

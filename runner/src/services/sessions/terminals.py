@@ -24,6 +24,7 @@ import structlog
 from ...models import WorkspaceInfo
 from ...runtime.base import PtyHandle, RuntimeBackend
 from ..capture_fence import CaptureFence, live_interaction
+from ..credentials import WORKSPACE_CREDENTIAL_ENV_FILE
 
 logger = structlog.get_logger(__name__)
 
@@ -65,7 +66,7 @@ class TerminalManager:
         get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
         get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
         evict_workspace: Callable[[uuid.UUID], None] | None = None,
-        credential_env_file: str = "/root/.opencuria-env.sh",
+        credential_env_file: str = WORKSPACE_CREDENTIAL_ENV_FILE,
         *,
         lease_timeout: float = 90,
         idle_timeout: float = 3600,

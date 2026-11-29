@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...redaction import redact_credentials
 from ...runtime.diagnostics import WORKSPACE_UNREACHABLE
+from ..workspace_helpers import redact_credentials
 
 # --- protocol limits ----------------------------------------------------------
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from typing import Any
 
@@ -13,8 +12,6 @@ from ....runtime.stream_wrapper import validated_env
 from ...capture_fence import live_interaction
 from .guest import (
     _BACKGROUND_STATUS_BATCH_SIZE,
-    _BACKGROUND_STOP_GRACE_S,
-    _BACKGROUND_STOP_POLL_S,
     BackgroundProcess,
     _status_dict,
 )
@@ -45,7 +42,7 @@ class BackgroundProcessManager(BackgroundRecovery):
             workspace_id: Target workspace.
             process_id: Backend-assigned unique id (used for log/exit files).
             command: Shell command to run detached (non-empty).
-            workdir: Working directory inside the workspace VM/container.
+            workdir: Working directory inside the workspace VM.
             env: Optional per-process environment overrides.
             name: Optional human-readable process name.
             log_path: Backend-assigned log path inside the process directory.
@@ -353,16 +350,9 @@ class BackgroundProcessManager(BackgroundRecovery):
             }
 
         await self._kill_background_pid(runtime, info.instance_id, entry.pid, "TERM")
-        elapsed = 0.0
-        stopped = False
-        while elapsed <= _BACKGROUND_STOP_GRACE_S:
-            if not await self._probe_background_pid(
-                runtime, info.instance_id, entry.pid
-            ):
-                stopped = True
-                break
-            await asyncio.sleep(_BACKGROUND_STOP_POLL_S)
-            elapsed += _BACKGROUND_STOP_POLL_S
+        stopped = await self._await_background_exit(
+            runtime, info.instance_id, entry.pid
+        )
         if not stopped:
             await self._kill_background_pid(
                 runtime, info.instance_id, entry.pid, "KILL"
@@ -371,14 +361,7 @@ class BackgroundProcessManager(BackgroundRecovery):
             # only written once the shell actually dies, so wait for the
             # PID to disappear before reading it (avoids "unknown" with
             # a lost exit code on fast kills).
-            elapsed = 0.0
-            while elapsed <= _BACKGROUND_STOP_GRACE_S:
-                if not await self._probe_background_pid(
-                    runtime, info.instance_id, entry.pid
-                ):
-                    break
-                await asyncio.sleep(_BACKGROUND_STOP_POLL_S)
-                elapsed += _BACKGROUND_STOP_POLL_S
+            await self._await_background_exit(runtime, info.instance_id, entry.pid)
             stopped = True
         exit_code = await self._read_background_exit_code(
             runtime, info.instance_id, entry.exit_path

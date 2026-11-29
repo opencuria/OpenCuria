@@ -63,7 +63,6 @@ class TerminalHandlers(Connection):
             log.info("task_received", task="start_terminal")
 
             try:
-                # Step 2: terminal sessions go through the TerminalManager.
                 terminal_id = await self._service.terminal_manager.start_terminal(
                     workspace_id,
                     cols=cols,

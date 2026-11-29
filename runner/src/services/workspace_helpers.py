@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shlex
 from collections.abc import Hashable
 
@@ -84,35 +85,14 @@ class KeyedLockMap:
     drop in the release/wait window would hand a third caller a
     different lock object and silently break serialisation).
 
-    The underlying dict and guard are exposed for manager integrations that
-    need to inspect or share the lock state.
     """
 
-    def __init__(
-        self,
-        locks: dict[Hashable, asyncio.Lock] | None = None,
-        guard: asyncio.Lock | None = None,
-    ) -> None:
-        self._locks: dict[Hashable, asyncio.Lock] = (
-            locks if locks is not None else {}
-        )
-        self._guard: asyncio.Lock = guard if guard is not None else asyncio.Lock()
+    def __init__(self) -> None:
+        self._locks: dict[Hashable, asyncio.Lock] = {}
+        self._guard = asyncio.Lock()
 
     @property
     def locks(self) -> dict[Hashable, asyncio.Lock]:
-        """Return the underlying key -> lock dict (live alias)."""
-        return self._locks
-
-    @property
-    def guard(self) -> asyncio.Lock:
-        """Return the guard lock serialising get-or-create."""
-        return self._guard
-
-    @guard.setter
-    def guard(self, value: asyncio.Lock) -> None:
-        self._guard = value
-
-    def as_dict(self) -> dict[Hashable, asyncio.Lock]:
         """Return the underlying key -> lock dict (live alias)."""
         return self._locks
 
@@ -126,9 +106,21 @@ class KeyedLockMap:
             return lock
 
 
-__all__ = [
-    "KeyedLockMap",
-    "credential_path_helpers",
-    "sanitize_exec_workdir",
-    "sanitize_path",
-]
+_TOKEN_RE = re.compile(
+    r"(?i)(ghp_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|ghs_[A-Za-z0-9_]+|"
+    r"github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+|x-access-token:[^@\s]+)"
+)
+# Userinfo (user or user:secret) of any URL scheme, keeping host and path for
+# diagnostics. ``[^/@\s]+`` excluding ``/`` keeps the host when the secret
+# itself contains ``@`` (``user:p@ss@host``); the second pass drops the rest.
+_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s]+@")
+_REMAINING_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://\*\*\*@)[^/@\s]+@")
+
+
+def redact_credentials(text: str) -> str:
+    """Return *text* with URL userinfo and known token formats replaced."""
+    if not text:
+        return ""
+    redacted = _TOKEN_RE.sub("***", text)
+    redacted = _USERINFO_RE.sub(r"\1***@", redacted)
+    return _REMAINING_USERINFO_RE.sub(r"\1", redacted)

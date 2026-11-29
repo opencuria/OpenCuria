@@ -13,8 +13,12 @@ from pathlib import Path
 import asyncssh
 import libvirt
 
-from ..base import PROBE_OUTPUT_LIMIT, RuntimeWorkspaceInfo
-from ..inventory import RuntimeInventory, StorageResource
+from ..base import (
+    PROBE_OUTPUT_LIMIT,
+    RuntimeInventory,
+    RuntimeWorkspaceInfo,
+    StorageResource,
+)
 from .guest_os import LINUX
 from .host import workspace_status
 from .lifecycle import QemuLifecycle

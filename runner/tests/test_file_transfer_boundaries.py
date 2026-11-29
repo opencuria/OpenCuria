@@ -29,7 +29,6 @@ def test_file_transfers_never_import_control_or_workspace_execution() -> None:
         for module in imports
         if module.split(".")[0] in {"aiohttp", "socketio"}
         or module.startswith("src.")
-        and module != "src.chunking"
     }
     assert not violations, (
         "File transfers own protocol state, without workspace services, runtime "
@@ -41,9 +40,6 @@ def test_control_adapter_never_owns_file_buffers_or_chunk_framing() -> None:
     """Only the protocol component assembles buffers and frames base64 chunks."""
     violations = []
     for path in sorted((RUNNER_ROOT / "src/interfaces/websocket").glob("*.py")):
-        assert "src.chunking" not in _imports(path), (
-            "Delegate file framing and upload limits to interfaces.file_transfers"
-        )
         violations.extend(_upload_buffer_access(path))
     assert not violations, (
         "WebSocketInterface routes file requests through UploadTransfers; "

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from src.journal import Journal
+from src.operations.journal import Journal
 from src.runtime.base import WorkspaceConfig
 from src.runtime.qemu.network_filter import GuestNetwork
 

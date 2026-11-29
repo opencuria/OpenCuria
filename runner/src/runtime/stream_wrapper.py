@@ -20,8 +20,8 @@ the final argv as::
 
     wrapper_argv(pidfile, workdir, env) + [command, *args]
 
-QEMU passes a single-quoted argv string built with the same quoting
-helper used elsewhere (``_shell_quote``), keeping user values opaque.
+QEMU passes a single-quoted argv string built with
+:func:`shell_quote_argv`, keeping user values opaque.
 """
 
 from __future__ import annotations
@@ -107,11 +107,6 @@ def stream_wrapper_argv(
     argv.append("--")
     argv.extend(command)
     return argv
-
-
-def shell_quote(value: str) -> str:
-    """Quote one argv word for ``sh -c`` transport (QEMU/SSH only)."""
-    return shlex.quote(value)
 
 
 def shell_quote_argv(argv: list[str]) -> str:

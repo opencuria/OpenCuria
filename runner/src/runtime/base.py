@@ -10,10 +10,9 @@ from __future__ import annotations
 import abc
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .agent_env import ProcessProfile
-from .inventory import RuntimeInventory
 from .managed_process import TOKEN_PROBE_CODE, managed_close_argv, validate_guest_token
 
 #: Output limits of guest commands (stdout and stderr together, bytes). Guest
@@ -126,6 +125,37 @@ class ImageArtifactInfo:
     size_bytes: int | None = None
     min_disk_size_gb: int | None = None
     virtual_size_bytes: int | None = None
+
+
+@dataclass
+class StorageResource:
+    """One observed storage object; null sizes never mean zero."""
+
+    resource_id: str
+    kind: str
+    managed: bool
+    aliases: list[str] = field(default_factory=list)
+    dependencies: list[str] = field(default_factory=list)
+    state: str = "unknown"
+    allocated_bytes: int | None = None
+    logical_bytes: int | None = None
+    virtual_bytes: int | None = None
+    shared_bytes: int | None = None
+    reclaimable_bytes: int | None = None
+    provenance: str = "inspection"
+    metadata: dict = field(default_factory=dict)
+
+
+@dataclass
+class RuntimeInventory:
+    """Observed physical storage graph of one runtime."""
+
+    complete: bool = False
+    collected_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    resources: list[StorageResource] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    filesystems: list[dict] = field(default_factory=list)
+    foreign_resource_count: int = 0
 
 
 class RuntimeBackend(abc.ABC):

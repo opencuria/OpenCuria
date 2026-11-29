@@ -17,7 +17,7 @@ from ....models import WorkspaceInfo
 from ....runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
 from ....runtime.stream_wrapper import validated_env
 from ...capture_fence import CaptureFence
-from ...credentials import WORKSPACE_CREDENTIAL_ENV_FILE as _CREDENTIAL_ENV_FILE
+from ...credentials import WORKSPACE_CREDENTIAL_ENV_FILE
 from ...workspace_helpers import (
     KeyedLockMap,
 )
@@ -93,7 +93,7 @@ class BackgroundGuest:
         get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
         get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
         sanitize_exec_workdir: Callable[[str], str] | None = None,
-        credential_env_file: str = _CREDENTIAL_ENV_FILE,
+        credential_env_file: str = WORKSPACE_CREDENTIAL_ENV_FILE,
     ) -> None:
         self.capture_fence: CaptureFence | None = None
         self._runtime = runtime
@@ -104,7 +104,6 @@ class BackgroundGuest:
             if sanitize_exec_workdir is not None
             else _canonical_sanitize_exec_workdir
         )
-        # The default matches ``WORKSPACE_CREDENTIAL_ENV_FILE``.
         self._credential_env_file = credential_env_file
         self._background_processes: dict[uuid.UUID, dict[str, BackgroundProcess]] = {}
         self._background_lock = asyncio.Lock()
@@ -148,7 +147,7 @@ class BackgroundGuest:
         log_path: str,
         exit_path: str,
         extra_env: dict[str, str] | None = None,
-        credential_env_file: str = _CREDENTIAL_ENV_FILE,
+        credential_env_file: str = WORKSPACE_CREDENTIAL_ENV_FILE,
     ) -> str:
         """Build a detached start shell for a background process.
 
@@ -247,6 +246,18 @@ class BackgroundGuest:
             (workspace_id, process_id)
         )
 
+    async def _await_background_exit(
+        self, runtime: RuntimeBackend, instance_id: str, pid: int
+    ) -> bool:
+        """Poll until *pid* is gone or the stop grace ends; return whether gone."""
+        elapsed = 0.0
+        while elapsed <= _BACKGROUND_STOP_GRACE_S:
+            if not await self._probe_background_pid(runtime, instance_id, pid):
+                return True
+            await asyncio.sleep(_BACKGROUND_STOP_POLL_S)
+            elapsed += _BACKGROUND_STOP_POLL_S
+        return False
+
     async def _stop_background_pid_graceful(
         self,
         runtime: RuntimeBackend,
@@ -258,12 +269,8 @@ class BackgroundGuest:
             if not await self._probe_background_pid(runtime, instance_id, pid):
                 return
             await self._kill_background_pid(runtime, instance_id, pid, "TERM")
-            elapsed = 0.0
-            while elapsed <= _BACKGROUND_STOP_GRACE_S:
-                if not await self._probe_background_pid(runtime, instance_id, pid):
-                    return
-                await asyncio.sleep(_BACKGROUND_STOP_POLL_S)
-                elapsed += _BACKGROUND_STOP_POLL_S
+            if await self._await_background_exit(runtime, instance_id, pid):
+                return
             if await self._probe_background_pid(runtime, instance_id, pid):
                 await self._kill_background_pid(runtime, instance_id, pid, "KILL")
         except Exception:
@@ -275,7 +282,7 @@ class BackgroundGuest:
     async def _drop_background_tracking(
         self, workspace_id: uuid.UUID, *, reason: str
     ) -> int:
-        """Drop in-memory tracking after the VM/container was rebooted.
+        """Drop in-memory tracking after the VM was rebooted.
 
         RAM processes are dead by definition, so PID entries can never
         be valid again; keeping them would report stale ``exited`` rows

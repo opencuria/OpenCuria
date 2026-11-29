@@ -9,8 +9,7 @@ import socketio
 from aiohttp import web
 
 from src.config import RunnerSettings
-from src.runtime.base import RuntimeWorkspaceInfo
-from src.runtime.inventory import RuntimeInventory
+from src.runtime.base import RuntimeInventory, RuntimeWorkspaceInfo
 from src.service import WorkspaceService
 from tests.command_support import make_interface as WebSocketInterface
 

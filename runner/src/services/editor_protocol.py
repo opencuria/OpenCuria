@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 
 EDITOR_MAX_BYTES = 5 * 1024 * 1024
-EDITOR_PATCH_MAX_BYTES = 200 * 1024
 
 _COMMON = r"""
 import base64, hashlib, json, os, re, stat, subprocess, sys

@@ -9,14 +9,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.chunking import (
+from src.config import RunnerSettings
+from src.interfaces.file_transfers import (
     CHUNK_B64_SIZE,
-    MAX_READ_CHUNKS_PER_TRANSFER,
     MAX_UPLOAD_CHUNKS_PER_TRANSFER,
     normalize_base64,
     split_base64_chunks,
 )
-from src.config import RunnerSettings
 from tests.command_support import make_interface as WebSocketInterface
 
 _SMALL_JSON = 64 * 1024
@@ -122,7 +121,6 @@ def test_100mib_read_fits_read_cap_but_not_upload_cap() -> None:
     total_chars = (raw_bytes + 2) // 3 * 4
     count = -(-total_chars // CHUNK_B64_SIZE)  # ceil without floats
     assert count == 534
-    assert count <= MAX_READ_CHUNKS_PER_TRANSFER  # 560
     assert count > MAX_UPLOAD_CHUNKS_PER_TRANSFER  # 64-cap must not apply to reads
     assert count > 64
 

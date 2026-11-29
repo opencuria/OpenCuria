@@ -137,7 +137,3 @@ class RunnerSettings(BaseSettings):
             )
         return self
 
-
-def get_settings() -> RunnerSettings:
-    """Create and return a RunnerSettings instance."""
-    return RunnerSettings()

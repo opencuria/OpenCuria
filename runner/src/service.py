@@ -14,7 +14,7 @@ from functools import partial
 import structlog
 
 from .config import RunnerSettings
-from .journal import Journal
+from .operations.journal import Journal
 from .runtime.artifacts.manager import RuntimeArtifactManager
 from .runtime.base import RuntimeBackend
 from .runtime.recovery import disk_helpers_active
@@ -153,7 +153,7 @@ class WorkspaceService:
         """Collect the QEMU storage inventory with explicit completeness."""
         from dataclasses import asdict
 
-        from .runtime.inventory import RuntimeInventory
+        from .runtime.base import RuntimeInventory
 
         snapshots = []
         runtime = self._runtime

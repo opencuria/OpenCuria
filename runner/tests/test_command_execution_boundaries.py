@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.application import RunnerApplication
-from src.commands import CommandResult, LifecycleCommands
 from src.config import RunnerSettings
-from src.journal import Journal
-from src.operation_executor import OperationExecutor
+from src.operations.commands import CommandResult, LifecycleCommands
+from src.operations.evidence import WorkspaceEvidence
+from src.operations.executor import OperationExecutor
+from src.operations.journal import Journal
 from src.service import WorkspaceService
-from src.workspace_evidence import WorkspaceEvidence
 
 
 def command(**updates):

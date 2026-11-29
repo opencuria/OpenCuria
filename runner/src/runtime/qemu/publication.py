@@ -10,9 +10,8 @@ from pathlib import Path
 
 from ..recovery import RecoveryConflict
 from .guest_os import guest_for
-from .host_permissions import FILE_MODE
 from .lifecycle import QemuLifecycle
-from .storage import sha256_digest, storage_mutation
+from .storage import FILE_MODE, sha256_digest, storage_mutation
 
 
 class QemuPublication(QemuLifecycle):

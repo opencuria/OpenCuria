@@ -87,7 +87,7 @@ class DesktopManager(DesktopLeases):
 
     @live_interaction
     async def write_desktop_clipboard(self, workspace_id: uuid.UUID, text: str) -> None:
-        """Write plain text into the desktop clipboard inside the workspace VM/container."""
+        """Write plain text into the desktop clipboard inside the workspace VM."""
         if (display := await self._qemu_display(workspace_id)) is not None:
             info = self._get_cached(workspace_id)
             try:

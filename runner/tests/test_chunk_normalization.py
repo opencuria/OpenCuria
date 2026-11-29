@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from src.chunking import (
+from src.interfaces.file_transfers import (
     CHUNK_B64_SIZE,
     normalize_base64,
     should_chunk,
