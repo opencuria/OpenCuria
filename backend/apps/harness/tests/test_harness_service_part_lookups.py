@@ -125,7 +125,7 @@ async def test_collect_suffix_child_ids_dedupes_subtask_children(
     )
 
     child_ids = (
-        await _service()._session_lifecycle().suffix_child_ids([first.id, second.id])
+        await _service().collaborators.session_lifecycle().suffix_child_ids([first.id, second.id])
     )
 
     assert child_ids == [child_a, child_b]

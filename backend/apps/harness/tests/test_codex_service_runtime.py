@@ -1326,7 +1326,7 @@ async def test_explicit_steer_rejection_releases_reservation_for_withdrawal(runt
         await send(payload)
 
     stream.send = stale_turn_send
-    channel = data.service._steering().channel(session.id)
+    channel = data.service.collaborators.steering().channel(session.id)
     entry = await data.service.steer_run(session, "Rejected steer")
     await asyncio.wait_for(rejected.wait(), 5)
     async with asyncio.timeout(5):

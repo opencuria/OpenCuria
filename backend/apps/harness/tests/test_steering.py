@@ -432,7 +432,7 @@ async def test_steer_that_arrives_too_late_starts_a_follow_up_run(
     async def end_feed_then_steer(index: int) -> None:
         if index == 0:
             # Simulates a message landing once the engine stopped reading.
-            service._steering().channel(session.id).end_feed()
+            service.collaborators.steering().channel(session.id).end_feed()
             await service.steer_run(
                 session, "after the fact", user_id=harness_workspace.created_by_id
             )

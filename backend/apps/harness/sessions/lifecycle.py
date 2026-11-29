@@ -1,4 +1,4 @@
-"""Session creation and edit validation across the native and external engines.
+"""Session creation, edits and deletion across the native and external engines.
 
 Engine-specific rules (Claude and Codex ownership, provider bindings, model and
 effort normalization, hidden agents) are checked before anything is persisted.
@@ -7,7 +7,7 @@ effort normalization, hidden agents) are checked before anything is persisted.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,12 +16,15 @@ from asgiref.sync import sync_to_async
 
 from apps.plugins.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
-from common.exceptions import AuthenticationError, NotFoundError
+from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 
 from ..agents.definitions import get_agent, normalize_mode
-from ..models import HarnessSession
+from ..computer_use.session_host import session_hosts
+from ..interactions.service import InteractionService
+from ..models import HarnessMessage, HarnessSession
 from ..providers.models_catalog import normalize_reasoning_effort
 from ..services import AgentConfigService
+from .access import SessionAccessService
 from .conversations import ConversationService
 from .events import ConversationEvents
 from .message_repository import HarnessMessageRepository
@@ -35,22 +38,29 @@ log = structlog.get_logger(__name__)
 
 @dataclass(frozen=True)
 class SessionLifecyclePorts:
-    """Persistence, skills, admission and engine-authorization collaborators."""
+    """Persistence, skills, admission, run control and engine collaborators."""
 
+    abort_run: Callable[[uuid.UUID], Awaitable[HarnessSession]]
     conversation_events: ConversationEvents
     conversations: ConversationService
+    ensure_external_attempt_reconciled: Callable[..., Awaitable[bool]]
+    forget_run: Callable[[str], None]
+    interactions: InteractionService
+    is_running: Callable[[uuid.UUID], bool]
     messages: type[HarnessMessageRepository]
     parts: type[HarnessPartRepository]
     provider_turn_context: Callable[[HarnessSession], dict[str, Any]]
     resolve_engine_auth: Callable[..., Any]
+    run_registry: Any
     session_settings: SessionSettingsService
     sessions: type[HarnessSessionRepository]
     skills: PluginSkillService
+    start_run: Callable[..., Awaitable[HarnessMessage]]
     workspace_admission: WorkspaceAdmissionService
 
 
 class SessionLifecycle:
-    """Validate and create sessions and prepare user-message edits."""
+    """Create, edit and delete sessions."""
 
     def __init__(self, ports: SessionLifecyclePorts) -> None:
         self.ports = ports
@@ -376,3 +386,125 @@ class SessionLifecycle:
             except ValueError:
                 continue
         return child_ids
+
+    async def edit(
+        self,
+        session_id: uuid.UUID,
+        *,
+        message_id: uuid.UUID,
+        prompt: str,
+        mode: str | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+        skill_ids: list[str] | None = None,
+        organization_id: uuid.UUID | None = None,
+        workspace_id: str = "",
+        user_id: int | None = None,
+    ) -> HarnessMessage:
+        """Edit a user message, drop the suffix, and rerun with *prompt*."""
+        if not prompt or not prompt.strip():
+            raise ValueError("prompt must not be empty")
+        ports = self.ports
+        session = await sync_to_async(ports.conversations.get_session)(session_id)
+        await sync_to_async(ports.workspace_admission.ensure_interactions_available)(
+            session.workspace_id
+        )
+        SessionAccessService.require_user_promptable(session.parent_id)
+        if ports.is_running(session.id):
+            raise ConflictError(
+                f"Harness session '{session.id}' already has an active run"
+            )
+        SessionAccessService.require_external_owner(
+            engine_id=getattr(session, "harness_id", "native"),
+            owner_id=getattr(session, "created_by_id", None),
+            user_id=user_id,
+            message="Only the session owner may edit an external conversation",
+        )
+        await ports.ensure_external_attempt_reconciled(session, force=True)
+        await self.prepare_edit(
+            session,
+            message_id=message_id,
+            mode=mode,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            skill_ids=skill_ids,
+            organization_id=organization_id,
+            user_id=user_id,
+        )
+        return await ports.start_run(
+            session,
+            prompt.strip(),
+            organization_id=organization_id or session.organization_id,
+            workspace_id=workspace_id or str(session.workspace_id),
+            user_id=user_id,
+            skill_ids=skill_ids,
+            _edit_message_id=message_id,
+        )
+
+    async def commit_edit(
+        self,
+        session: HarnessSession,
+        suffix_ids: list[uuid.UUID],
+        *,
+        model: str,
+        reasoning_effort: str,
+    ) -> None:
+        """Replace an admitted edit's suffix before its runner can start."""
+        ports = self.ports
+        child_ids = await self.suffix_child_ids(suffix_ids)
+        for child_id in child_ids:
+            aborted_child = await ports.abort_run(child_id)
+            await ports.ensure_external_attempt_reconciled(aborted_child, force=True)
+        permission_ids, question_ids = await sync_to_async(
+            ports.sessions.commit_message_edit
+        )(
+            session,
+            suffix_ids=suffix_ids,
+            child_ids=child_ids,
+            model=model,
+            reasoning_effort=reasoning_effort,
+        )
+        ports.interactions.cancel_waiters(permission_ids, question_ids)
+        if getattr(session, "harness_id", "native") != "native":
+            from ..engines.codex.catalog import codex_provider
+
+            session.external_session_id = ""
+            session.engine_state = (
+                {"provider_id": codex_provider(session.model, session.engine_state)}
+                if session.harness_id == "codex"
+                else {}
+            )
+
+    async def delete(self, session_id: uuid.UUID) -> None:
+        """Delete a session only after external process ownership is settled."""
+        ports = self.ports
+        session = await sync_to_async(ports.conversations.get_session)(session_id)
+        await sync_to_async(ports.workspace_admission.ensure_interactions_available)(
+            session.workspace_id
+        )
+        if (
+            session.parent_id is not None
+            and getattr(session, "harness_id", "native") == "claude"
+        ):
+            parent = await sync_to_async(ports.sessions.get_by_id)(session.parent_id)
+            if (
+                parent is not None
+                and getattr(parent, "harness_id", "native") == "claude"
+            ):
+                if ports.is_running(parent.id):
+                    await ports.abort_run(parent.id)
+                await ports.ensure_external_attempt_reconciled(parent, force=True)
+        if ports.is_running(session.id):
+            await ports.abort_run(session.id)
+        # A closing attempt with unconfirmed runner cleanup must survive deletion.
+        await ports.ensure_external_attempt_reconciled(session, force=True)
+        deleted_ids = await sync_to_async(ports.sessions.list_descendant_ids)(
+            session.id
+        )
+        await sync_to_async(ports.sessions.delete)(session)
+        ports.run_registry.clear_abort(str(session.id))
+        ports.forget_run(str(session.id))
+        # Deleted chats (and cascaded subagents) keep no Computer Use REPL.
+        await session_hosts.close_sessions(deleted_ids, reason="chat_deleted")
+        if session.parent_id is None:
+            await ports.conversation_events.emit(session.workspace_id)
