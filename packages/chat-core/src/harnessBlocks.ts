@@ -22,7 +22,6 @@ import { isTaskToolPart } from "./harnessSubtaskActivity";
 import { resolveToolName } from "./toolDisplay";
 
 const GROUPABLE_TYPES = new Set<HarnessPartType>(["tool"]);
-const CARD_TYPES = new Set<HarnessPartType>(["subtask", "patch"]);
 const SKIP_TYPES = new Set<HarnessPartType>(["step-start", "step-finish"]);
 const PATCHED_FILE_TOOLS = new Set(["edit", "write"]);
 
@@ -53,11 +52,6 @@ export function isPendingQuestionPart(part: HarnessPart): boolean {
 export function isWorkItem(part: HarnessPart): boolean {
   if (isQuestionToolPart(part)) return false;
   return GROUPABLE_TYPES.has(part.type) && part.state !== "error";
-}
-
-/** Top-level card parts that break a work run. */
-export function isCardPart(part: HarnessPart): boolean {
-  return CARD_TYPES.has(part.type);
 }
 
 export type TextRenderBlock = { kind: "text"; part: HarnessPart };

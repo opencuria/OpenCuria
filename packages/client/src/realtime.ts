@@ -79,7 +79,6 @@ export interface RealtimeEventMap {
   };
 }
 
-export type RealtimeEventName = keyof RealtimeEventMap | (string & {});
 export type SocketAuth = (
   callback: (data: Record<string, string>) => void,
 ) => void;

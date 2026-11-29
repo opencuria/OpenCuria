@@ -4,12 +4,6 @@
 
 import type { HarnessId, HarnessSession } from "./harness";
 
-export type ProviderId =
-  | "openrouter"
-  | "chatgpt"
-  | "amazon-bedrock"
-  | "openai-compatible";
-
 export interface ProviderModel {
   id: string;
   name: string;

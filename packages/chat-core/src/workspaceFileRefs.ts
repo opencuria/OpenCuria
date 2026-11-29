@@ -2,8 +2,6 @@ export type WorkspaceFileKind = "image" | "video" | "text" | "binary";
 
 export const WORKSPACE_ROOT = "/workspace";
 
-const MARKDOWN_LINK_RE = /(!?)\[([^\]]*)\]\(([^)]+)\)/g;
-
 const REMOTE_DEST_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 
 const IMAGE_EXTENSIONS = new Set([
@@ -106,12 +104,6 @@ const TEXT_MIMES = new Set([
   "image/svg+xml",
 ]);
 
-export type WorkspacePathReference = {
-  path: string;
-  label: string;
-  isMediaMarkdown: boolean;
-};
-
 export function getWorkspaceFileExtension(nameOrPath: string): string {
   const filename = nameOrPath.split("/").pop() ?? nameOrPath;
   const dot = filename.lastIndexOf(".");
@@ -144,16 +136,6 @@ export function classifyWorkspaceFile(
 
   if (TEXT_EXTENSIONS.has(ext)) return "text";
   return "binary";
-}
-
-export function buildWorkspaceReferenceMarkdown(
-  filename: string,
-  path: string,
-  kind: WorkspaceFileKind,
-): string {
-  return kind === "image" || kind === "video"
-    ? `![${filename}](${path})`
-    : `[${filename}](${path})`;
 }
 
 /** Strip angle-bracket wrapping and an optional markdown title from a dest. */
@@ -237,22 +219,3 @@ function resolveWorkspacePath(
   return normalized;
 }
 
-export function extractWorkspacePathReferences(
-  markdown: string,
-): WorkspacePathReference[] {
-  const refs: WorkspacePathReference[] = [];
-  MARKDOWN_LINK_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = MARKDOWN_LINK_RE.exec(markdown)) !== null) {
-    const path = resolveWorkspaceMediaPath(match[3] ?? "");
-    if (!path) continue;
-    refs.push({
-      path,
-      label: (match[2] ?? "").trim(),
-      isMediaMarkdown: match[1] === "!",
-    });
-  }
-
-  return refs;
-}

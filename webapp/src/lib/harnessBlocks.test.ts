@@ -4,7 +4,6 @@ import type { HarnessPart, HarnessPartType } from '@opencuria/chat-core/harness'
 import {
   buildRenderBlocks,
   countWorkItems,
-  isCardPart,
   isPendingQuestionPart,
   isQuestionToolPart,
   isWorkItem,
@@ -520,14 +519,11 @@ describe('wrapFinishedWork', () => {
 })
 
 describe('work item helpers', () => {
-  it('identifies groupable tools and card parts', () => {
+  it('identifies groupable tools', () => {
     expect(isWorkItem(makePart('tool'))).toBe(true)
     expect(isWorkItem(makePart('tool', { state: 'error' }))).toBe(false)
     expect(isWorkItem(makePart('reasoning'))).toBe(false)
     expect(isWorkItem(makePart('text'))).toBe(false)
-    expect(isCardPart(makePart('subtask'))).toBe(true)
-    expect(isCardPart(makePart('patch'))).toBe(true)
-    expect(isCardPart(makePart('tool'))).toBe(false)
   })
 
   it('counts only groupable tool parts', () => {

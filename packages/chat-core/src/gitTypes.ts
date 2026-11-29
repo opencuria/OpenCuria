@@ -160,20 +160,6 @@ export interface RawGitOperationSuccess {
   [key: string]: unknown;
 }
 
-/** HTTP 409 merge-conflict payload (still carries a fresh snapshot). */
-export interface RawGitConflictPayload {
-  ok: boolean;
-  code: string;
-  message: string;
-  stderr?: string;
-  snapshot?: RawGitRepoSnapshot;
-  conflict?: boolean;
-  stayed_on_target?: boolean;
-  target?: string;
-  source?: string;
-  [key: string]: unknown;
-}
-
 export interface RawGitCommitMessageResponse {
   message: string;
 }

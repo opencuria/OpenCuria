@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildWorkspaceReferenceMarkdown,
   classifyWorkspaceFile,
-  extractWorkspacePathReferences,
   resolveWorkspaceFilePath,
   resolveWorkspaceLinkPath,
   resolveWorkspaceMediaPath,
@@ -15,15 +13,6 @@ describe('workspaceFileRefs', () => {
     expect(classifyWorkspaceFile('readme.md')).toBe('text')
     expect(classifyWorkspaceFile('archive.bin')).toBe('binary')
     expect(classifyWorkspaceFile('noext', 'text/plain')).toBe('text')
-  })
-
-  it('builds markdown references by kind', () => {
-    expect(buildWorkspaceReferenceMarkdown('cat.png', '/workspace/cat.png', 'image')).toBe(
-      '![cat.png](/workspace/cat.png)',
-    )
-    expect(buildWorkspaceReferenceMarkdown('notes.txt', '/workspace/notes.txt', 'text')).toBe(
-      '[notes.txt](/workspace/notes.txt)',
-    )
   })
 
   it('resolves relative and absolute dests under /workspace', () => {
@@ -119,17 +108,5 @@ describe('workspaceFileRefs', () => {
     'docs%5cplan.pdf',
   ])('does not treat %s as a workspace file link', (href) => {
     expect(resolveWorkspaceLinkPath(href)).toBeNull()
-  })
-
-  it('extracts workspace path references from markdown', () => {
-    const refs = extractWorkspacePathReferences(
-      '![img](/workspace/pic.png)\n[file](/workspace/doc.txt)\n[web](https://example.com)\n![shot](screenshots/a.png)',
-    )
-
-    expect(refs).toEqual([
-      { path: '/workspace/pic.png', label: 'img', isMediaMarkdown: true },
-      { path: '/workspace/doc.txt', label: 'file', isMediaMarkdown: false },
-      { path: '/workspace/screenshots/a.png', label: 'shot', isMediaMarkdown: true },
-    ])
   })
 })

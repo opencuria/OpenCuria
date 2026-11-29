@@ -256,11 +256,6 @@ export interface HarnessMessageEditIn {
   skill_ids?: string[];
 }
 
-export interface HarnessPartsOut {
-  session: HarnessSession;
-  messages: HarnessMessage[];
-}
-
 /**
  * A user message sent while the agent runs ("steering"). Queued entries are
  * delivered into the running turn at the next step boundary; delivered ones

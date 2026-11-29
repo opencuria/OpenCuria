@@ -80,7 +80,3 @@ export function insertStashCommits(
   return out;
 }
 
-/** True when the row is a synthetic stash node (not a real commit). */
-export function isStashCommit(commit: GitCommit): boolean {
-  return commit.stash != null;
-}
