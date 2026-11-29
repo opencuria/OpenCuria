@@ -16,7 +16,7 @@ import {
   upcomingScheduleRuns,
   type ScheduleDraft,
   type ScheduleMode,
-} from "@opencuria/chat-core/scheduledTasks";
+} from "@opencuria/chat-core/scheduleDrafts";
 import type {
   NativeFormRow,
   NativeFormSection,

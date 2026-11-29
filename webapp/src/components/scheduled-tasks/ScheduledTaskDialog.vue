@@ -27,15 +27,15 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import HarnessChatInput from '@/components/chat/HarnessChatInput.vue'
-import ScheduledTaskRunList from '@/components/layout/ScheduledTaskRunList.vue'
-import ScheduledTaskSchedule from '@/components/layout/ScheduledTaskSchedule.vue'
+import ScheduledTaskRunList from '@/components/scheduled-tasks/ScheduledTaskRunList.vue'
+import ScheduledTaskSchedule from '@/components/scheduled-tasks/ScheduledTaskSchedule.vue'
 import { runScheduledTaskNow, listScheduledTaskRuns } from '@/services/scheduledTasks.api'
 import type {
   ScheduledTask,
   ScheduledTaskInput,
   ScheduledTaskRun,
-  ScheduleDraft,
 } from '@opencuria/chat-core/scheduledTasks'
+import type { ScheduleDraft } from '@opencuria/chat-core/scheduleDrafts'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useAuthStore } from '@/stores/auth'
 import { useSkillStore } from '@/stores/skills'
@@ -43,16 +43,18 @@ import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import { WorkspaceStatus } from '@/types'
 import type { HarnessId } from '@opencuria/chat-core/harness'
 import {
-  defaultScheduleDraft,
   nextDateAt,
-  onceScheduleError,
-  scheduleDraftFromTask,
-  schedulePayload,
   isScheduleRunActive,
   scheduleRunWorkspaceId,
   validateSchedule,
-  validateScheduleDraft,
 } from '@opencuria/chat-core/scheduledTasks'
+import {
+  defaultScheduleDraft,
+  onceScheduleError,
+  scheduleDraftFromTask,
+  schedulePayload,
+  validateScheduleDraft,
+} from '@opencuria/chat-core/scheduleDrafts'
 
 import { useNotificationStore } from '@/stores/notifications'
 import { usePolling } from '@/composables/usePolling'

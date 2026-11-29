@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  isScheduleRunActive,
+  scheduleRunStatusLabel,
+  scheduleRunWorkspaceId,
+} from "../src/scheduledTasks";
+import {
   defaultScheduleDraft,
   describeScheduleWeekdays,
-  isScheduleRunActive,
   nextScheduleTime,
   onceScheduleError,
   scheduleDraftWithMode,
-  scheduleRunStatusLabel,
-  scheduleRunWorkspaceId,
   upcomingScheduleRuns,
   type ScheduleDraft,
-} from "../src/scheduledTasks";
+} from "../src/scheduleDrafts";
 
 const ZONE = "Europe/Berlin";
 /** Tuesday, 3 November 2026, 11:00 in Berlin. */

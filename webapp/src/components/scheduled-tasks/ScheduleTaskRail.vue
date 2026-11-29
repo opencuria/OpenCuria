@@ -6,11 +6,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Switch } from '@/components/ui/switch'
-import {
-  describeSchedule,
-  isScheduleEnded,
-  scheduleStateLabel,
-} from '@opencuria/chat-core/scheduledTasks'
+import { isScheduleEnded, scheduleStateLabel } from '@opencuria/chat-core/scheduledTasks'
+import { describeSchedule } from '@opencuria/chat-core/scheduleDrafts'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
 
 const props = defineProps<{

@@ -8,16 +8,15 @@ import type {
   ScheduledTask,
   ScheduledTaskInput,
   ScheduledTaskRun,
-  ScheduleDraft,
-  ScheduleFields,
 } from '@opencuria/chat-core/scheduledTasks'
+import type { ScheduleDraft, ScheduleFields } from '@opencuria/chat-core/scheduleDrafts'
 import { cronOccurrencesBetween, formatClock } from '@opencuria/chat-core/scheduleCron'
+import { onceOccurrence } from '@opencuria/chat-core/scheduledTasks'
 import {
-  onceOccurrence,
   scheduleDraftFromTask,
   scheduleDraftToCron,
   schedulePayload,
-} from '@opencuria/chat-core/scheduledTasks'
+} from '@opencuria/chat-core/scheduleDrafts'
 
 export const MINUTES_PER_DAY = 24 * 60
 /** Shortest drawn event; used for overlap layout so chips never cover each other. */

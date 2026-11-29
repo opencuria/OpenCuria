@@ -23,11 +23,11 @@ import ScheduleWeekGrid from '@/components/scheduled-tasks/ScheduleWeekGrid.vue'
 import { usePolling } from '@/composables/usePolling'
 import {
   COMMON_TIME_ZONES,
-  describeSchedule,
   isScheduleRunActive,
   isValidTimeZone,
   scheduleRunWorkspaceId,
 } from '@opencuria/chat-core/scheduledTasks'
+import { describeSchedule } from '@opencuria/chat-core/scheduleDrafts'
 import {
   addDays,
   browserTimeZone,
