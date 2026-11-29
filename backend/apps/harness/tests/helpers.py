@@ -44,3 +44,12 @@ def parts_for_session(session_id: uuid.UUID) -> list[HarnessPart]:
             "id",
         )
     )
+
+
+def parts_for_message(message_id: uuid.UUID) -> list[HarnessPart]:
+    """Return full parts of one message in their persisted timeline order."""
+    return list(
+        HarnessPart.objects.filter(message_id=message_id).order_by(
+            "position", "created_at", "id"
+        )
+    )

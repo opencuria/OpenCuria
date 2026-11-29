@@ -48,15 +48,8 @@ DENY: Decision = "deny"
 
 VALID_DECISIONS = (ALLOW, ASK, DENY)
 
-#: Reserved permission keys with an ``ask`` default instead of ``allow``.
-ASK_BY_DEFAULT_KEYS = ("doom_loop",)
-
 #: No built-in secret-file ask rule; explicit global rules still apply.
 DEFAULT_GLOBAL_RULES: dict[str, Any] = {}
-
-# Tools whose action string is a workspace path (pattern-matched).
-PATH_SCOPED_KEYS = ("read", "edit", "glob", "grep", "list")
-
 
 @dataclass
 class PermissionRule:

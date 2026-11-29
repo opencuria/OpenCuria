@@ -150,15 +150,6 @@ class AgentConfigRepository:
         )
         return config
 
-    @staticmethod
-    def delete_by_org_agent(org_id: uuid.UUID, agent: str) -> bool:
-        """Delete one agent config; return whether a row was removed."""
-        deleted, _ = AgentConfig.objects.filter(
-            organization_id=org_id, agent=agent
-        ).delete()
-        return deleted > 0
-
-
 class ComputerUseConfigRepository:
     """Data access for ComputerUseConfig records."""
 
@@ -456,13 +447,6 @@ class HarnessSessionRepository:
             HarnessSession.objects.filter(workspace_id=workspace_id).order_by(
                 "created_at"
             )
-        )
-
-    @staticmethod
-    def list_children(parent_id: uuid.UUID) -> list[HarnessSession]:
-        """Return child sessions spawned from *parent_id*."""
-        return list(
-            HarnessSession.objects.filter(parent_id=parent_id).order_by("created_at")
         )
 
     @staticmethod
@@ -1456,54 +1440,14 @@ class HarnessPartRepository:
                 continue
 
     @staticmethod
-    def list_timeline_for_session(session_id: uuid.UUID) -> list[HarnessPart]:
-        """Fetch timeline rows without loading large tool/patch/agent/reasoning data."""
-        rows = list(
-            HarnessPart.objects.filter(message__session_id=session_id)
-            .annotate(
-                message_position=F("message__position"),
-                timeline_output=Case(
-                    When(type__in=TIMELINE_TEXT_PART_TYPES, then=F("output")),
-                    default=Value(""),
-                    output_field=TextField(),
-                ),
-            )
-            .only(
-                "id",
-                "message_id",
-                "type",
-                "state",
-                "call_id",
-                "title",
-                "position",
-                "created_at",
-                "display",
-            )
-            .order_by(
-                "message__position",
-                "message__created_at",
-                "message__id",
-                "position",
-                "created_at",
-                "id",
-            )
-        )
-        if not rows:
-            return rows
-
-        # Large tool/patch/agent/reasoning bodies are deferred; text output is
-        # projected conditionally in the same query for ordinary rendering.
-        return rows
-
-    @staticmethod
     def timeline_rows(
         session_id: uuid.UUID, positions: tuple[int, int] | None = None
     ) -> list[SimpleNamespace]:
         """Lightweight timeline parts of a session or of a message range.
 
         *positions* is an inclusive ``(first, last)`` message-position range.
-        Same projection as :meth:`list_timeline_for_session`, as plain
-        namespaces instead of deferred model instances.
+        Large tool/patch/agent/reasoning bodies are never read; text output is
+        projected conditionally in the same query.
         """
         query = HarnessPart.objects.filter(message__session_id=session_id)
         if positions is not None:
@@ -1630,15 +1574,6 @@ class HarnessPartRepository:
                 "-id",
             )
             .first()
-        )
-
-    @staticmethod
-    def list_for_message(message_id: uuid.UUID) -> list[HarnessPart]:
-        """Return all parts of one message in timeline order."""
-        return list(
-            HarnessPart.objects.filter(message_id=message_id).order_by(
-                "position", "created_at", "id"
-            )
         )
 
     @staticmethod

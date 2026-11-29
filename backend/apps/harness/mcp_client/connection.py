@@ -57,10 +57,6 @@ MAX_SCHEMA_SERIALIZED_BYTES = 256 * 1024
 # Fits both the 8 MiB stdio line cap and 8M-character persisted attachment cap.
 MAX_MCP_IMAGE_BYTES = 5 * 1024 * 1024
 
-#: Marker for MCP-backed tools (permission key + evaluator rules).
-MCP_TOOL_PREFIX = "mcp_"
-
-
 class McpServerHealthError(RuntimeError):
     """Raised when a server cannot be discovered/used (skipped, not fatal)."""
 
@@ -123,10 +119,6 @@ class _AllowExtraArgs(BaseModel):
     """Container validating raw MCP args without lossy type mapping."""
 
     model_config = ConfigDict(extra="allow")
-
-    def raw_dict(self) -> dict[str, Any]:
-        return dict(self.model_dump())
-
 
 def validate_mcp_args(input_schema: dict[str, Any], args: dict[str, Any]) -> None:
     """Validate *args* against the original MCP input schema.

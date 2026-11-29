@@ -204,19 +204,6 @@ class ProviderAccountRepository:
         )
 
     @staticmethod
-    def list_live_for_membership_deletion(
-        organization_id: uuid.UUID,
-    ) -> list[ProviderConnection]:
-        """List live shared accounts whose access is lost by membership delete."""
-        return list(
-            ProviderConnection.objects.filter(
-                organization_id=organization_id,
-                user__isnull=True,
-                deleted_at__isnull=True,
-            ).only("id")
-        )
-
-    @staticmethod
     def soft_delete(account: ProviderConnection) -> None:
         """Mark the account deleted and retain its historical identity."""
         account.deleted_at = timezone.now()

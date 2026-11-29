@@ -30,6 +30,12 @@ def connection_owner(organization):
     return user
 
 
+def _claude_connected(organization_id: uuid.UUID, user_id: int) -> bool:
+    """Read the Claude engine's connected flag as the engine catalog reports it."""
+    engines = EngineCatalogService().list_engines(organization_id, user_id)
+    return next(row["connected"] for row in engines if row["id"] == "claude")
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "auth_type,env_name",
@@ -57,10 +63,10 @@ def test_resolve_selected_and_explicit_account_auth(
     assert selected.secret_env == {env_name: "claude-secret"}
     assert selected.connection_id == account.id
     assert "claude-secret" not in repr(selected)
-    assert service.is_connected(organization.id, connection_owner.id)
+    assert _claude_connected(organization.id, connection_owner.id)
 
     accounts.select_account(organization.id, connection_owner.id, "claude-agent", None)
-    assert not service.is_connected(organization.id, connection_owner.id)
+    assert not _claude_connected(organization.id, connection_owner.id)
     with pytest.raises(NotFoundError):
         service.resolve(organization.id, connection_owner.id)
     # An admitted turn keeps its explicit account even after selection changes.
@@ -83,7 +89,7 @@ def test_resolution_rejects_foreign_deleted_and_non_claude_accounts(
     )
     MembershipRepository.create(user=other, organization=organization)
     service = EngineConnectionService()
-    assert not service.is_connected(organization.id, other.id)
+    assert not _claude_connected(organization.id, other.id)
     for org_id, user_id, account_id in (
         (organization.id, other.id, account.id),
         (uuid.uuid4(), connection_owner.id, account.id),
@@ -101,7 +107,7 @@ def test_resolution_rejects_foreign_deleted_and_non_claude_accounts(
     with pytest.raises(NotFoundError):
         service.resolve(organization.id, connection_owner.id, native.id)
     accounts.delete_account(organization.id, connection_owner.id, account.id)
-    assert not service.is_connected(organization.id, connection_owner.id)
+    assert not _claude_connected(organization.id, connection_owner.id)
     with pytest.raises(NotFoundError):
         service.resolve(organization.id, connection_owner.id, account.id)
 
@@ -137,7 +143,7 @@ def test_shared_claude_account_never_reaches_a_workspace(
         ProviderAccountService().select_account(
             organization.id, user.id, "claude-agent", account.id
         )
-        assert not service.is_connected(organization.id, user.id)
+        assert not _claude_connected(organization.id, user.id)
         engines = {
             row["id"]: row for row in catalog.list_engines(organization.id, user.id)
         }

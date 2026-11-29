@@ -10,25 +10,20 @@ from pydantic import ValidationError
 from apps.harness.access.base import ExecResult
 from apps.harness.access.runner_accessor import RunnerAccessorError
 from apps.harness.tests.conftest import TINY_PNG, FakeAccessor, make_image
-from apps.harness.tools import (
-    BashTool,
-    EditTool,
-    GlobTool,
-    GrepTool,
-    ListTool,
-    ReadTool,
-    TaskTool,
-    WriteTool,
-    default_tool_registry,
-)
+from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolError
-from apps.harness.tools.files import ReadArgs
+from apps.harness.tools.files import EditTool, ReadArgs, ReadTool, WriteTool
 from apps.harness.tools.shell import (
     BASH_DEFAULT_TIMEOUT,
     BASH_MAX_TIMEOUT,
     BashArgs,
+    BashTool,
+    GlobTool,
+    GrepTool,
+    ListTool,
     truncate_output,
 )
+from apps.harness.tools.subagents import TaskTool
 
 
 def _ctx(accessor: FakeAccessor) -> ToolContext:

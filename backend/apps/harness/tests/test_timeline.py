@@ -10,6 +10,7 @@ import pytest
 
 from apps.harness.sessions import part_display as timeline
 from apps.harness.sessions.part_display import build_part_display
+from apps.harness.tests.helpers import parts_for_message
 
 
 def test_patch_projection_matches_collapsed_file_diff_window():
@@ -311,7 +312,7 @@ def test_patch_updates_and_forks_rebuild_the_same_projection(
     assert part.display == expected
     assert part.meta == {"path": "a.txt"}
     HarnessPartRepository.copy_for_messages({messages[0].id: messages[1].id})
-    (copied,) = HarnessPartRepository.list_for_message(messages[1].id)
+    (copied,) = parts_for_message(messages[1].id)
     assert copied.id != part.id
     assert copied.output == updated and copied.display == expected
     payload = timeline.timeline_part_payload(copied)

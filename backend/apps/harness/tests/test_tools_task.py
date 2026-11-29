@@ -24,11 +24,12 @@ from apps.harness.providers.base import (
 from apps.harness.providers.resolver import StaticModelResolver
 from apps.harness.runner import HarnessRunner
 from apps.harness.tests.conftest import FakeAccessor
-from apps.harness.tools import TaskTool, default_tool_registry
+from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolError, ToolResult
 from apps.harness.tools.subagents import (
     TASK_OUTPUT_MAX_CHARS,
     TaskArgs,
+    TaskTool,
     build_task_result,
 )
 

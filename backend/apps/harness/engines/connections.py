@@ -72,16 +72,6 @@ class EngineConnectionService:
             self.PROVIDER
         )
 
-    def is_connected(self, organization_id: uuid.UUID, user_id: object) -> bool:
-        """Return whether the caller's selected personal Claude account works."""
-        organization_id, user_id = self._ids(organization_id, user_id)
-        self._assert_member(organization_id, user_id)
-        account = self._active_account(organization_id, user_id)
-        return (
-            self.accounts.usable_in_workspace(account, user_id)
-            and account.credential_id is not None
-        )
-
     def resolve(
         self,
         organization_id: uuid.UUID,

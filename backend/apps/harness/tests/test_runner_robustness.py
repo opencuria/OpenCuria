@@ -28,11 +28,11 @@ from apps.harness.runner import (
     HarnessRunner,
 )
 from apps.harness.tests.conftest import FakeAccessor
-from apps.harness.tools import BashTool, GlobTool, GrepTool, default_tool_registry
+from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.file_locks import get_lock
 from apps.harness.tools.files import ReadTool
-from apps.harness.tools.shell import GREP_MAX_LINE_LENGTH
+from apps.harness.tools.shell import GREP_MAX_LINE_LENGTH, BashTool, GlobTool, GrepTool
 from apps.harness.tools.webfetch import WebfetchTool
 
 
@@ -342,7 +342,7 @@ async def test_bash_nonzero_still_reports_exit_code() -> None:
 async def test_concurrent_edits_serialize_on_path_lock() -> None:
     """Concurrent edits on one path serialize (no lost update)."""
     from apps.harness.access.file_types import FileContent
-    from apps.harness.tools import EditTool
+    from apps.harness.tools.files import EditTool
 
     class RmwAccessor(FakeAccessor):
         def __init__(self) -> None:

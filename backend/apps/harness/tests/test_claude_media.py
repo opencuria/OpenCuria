@@ -492,11 +492,6 @@ async def test_mcp_image_result_uses_sdk_image_block_and_pdf_stages_privately(
         def __init__(self) -> None:
             self.calls = {("approved-pdf-call", pdf_tool.name, '{"label": "pdf"}')}
 
-        async def claim_mcp_call(
-            self, call_id: str, name: str, args: dict[str, Any]
-        ) -> bool:
-            return (call_id, name, json.dumps(args, sort_keys=True)) in self.calls
-
         async def take_mcp_call(
             self, name: str, args: dict[str, Any], *, preferred_call_id: str = ""
         ) -> str | None:

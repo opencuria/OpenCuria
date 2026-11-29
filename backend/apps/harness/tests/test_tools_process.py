@@ -6,16 +6,16 @@ import pytest
 
 from apps.harness.access.runner_accessor import RunnerAccessorError
 from apps.harness.tests.conftest import FakeAccessor
-from apps.harness.tools import (
+from apps.harness.tools import default_tool_registry
+from apps.harness.tools.base import ToolContext, ToolError
+from apps.harness.tools.process import (
     ProcessDeleteTool,
     ProcessGetTool,
     ProcessListTool,
     ProcessRestartTool,
     ProcessStartTool,
     ProcessStopTool,
-    default_tool_registry,
 )
-from apps.harness.tools.base import ToolContext, ToolError
 
 
 def _ctx(accessor: FakeAccessor) -> ToolContext:

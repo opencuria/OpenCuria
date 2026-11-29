@@ -314,21 +314,6 @@ class _ToolCallState:
         if fragment:
             self.input_parts.append(fragment)
 
-    def as_delta(self) -> Delta:
-        """Build a completed tool-call delta."""
-        arguments = "".join(self.input_parts)
-        return Delta(
-            tool_calls=(
-                {
-                    "index": self.index,
-                    "id": self.tool_use_id,
-                    "name": self.name,
-                    "arguments": arguments,
-                },
-            )
-        )
-
-
 class BedrockAdapter(ProviderAdapter):
     """LLM provider adapter for Amazon Bedrock Converse Stream."""
 

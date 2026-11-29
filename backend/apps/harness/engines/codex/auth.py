@@ -4,8 +4,7 @@ Codex runs inside the caller's workspace, so only the caller's own personal
 account qualifies (see ``provider_accounts``). No credential material belongs
 in engine_state, messages or task snapshots.
 Execution uses the shared database-leased ChatGPT credential service before
-login and for app-server refresh requests. ``persist_credentials`` only updates
-the captured account; it is not a refresh concurrency mechanism.
+login and for app-server refresh requests.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from asgiref.sync import sync_to_async
 
 from common.exceptions import AuthenticationError, NotFoundError
 
@@ -48,13 +46,6 @@ class CodexAuthConfiguration:
             "accessToken": str(self.credentials["access"]),
             "chatgptAccountId": str(self.credentials["account_id"]),
         }
-
-    async def persist_credentials(self, credentials: dict[str, Any]) -> None:
-        """Persist a refresh against the captured account, with live binding checks."""
-        await sync_to_async(ProviderAccountService().update_credentials)(
-            self.connection_id, credentials
-        )
-
 
 def resolve_codex_auth(
     organization_id: uuid.UUID,

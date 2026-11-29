@@ -201,7 +201,8 @@ async def test_task_resume_preserves_child_depth_and_history(harness_workspace):
     assert all(run.max_depth == 2 for run in runs)
     assert runs[0].history == []
     assert runs[2].history
-    assert len(await sync_to_async(service.sessions.list_children)(root.id)) == 1
+    children = HarnessSession.objects.filter(parent_id=root.id)
+    assert await sync_to_async(children.count)() == 1
 
 
 @pytest.mark.django_db(transaction=True)

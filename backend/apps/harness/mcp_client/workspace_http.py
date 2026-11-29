@@ -46,13 +46,6 @@ from ..access.base import WorkspaceByteStream
 logger = logging.getLogger(__name__)
 
 REQUIRED_SCHEMES = ("http", "https")
-#: Bound for the raw HTTP response head parsed by httpcore (status line
-#: + headers) and for one response/chunked frame handed to the MCP SDK.
-#: The underlying workspace byte stream is itself a bounded queue, so a
-#: peer flooding beyond these framing caps fails the stream instead of
-#: growing backend memory without limit.
-MAX_HEADER_BYTES = 64 * 1024
-MAX_CHUNK_BYTES = 16 * 1024 * 1024
 
 _HOST_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?")
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")

@@ -9,7 +9,6 @@ from typing import Any
 
 from ...access.base import WorkspaceAccessor
 from ...agents.definitions import AgentDefinition
-from ...media.context import mcp_content_blocks
 from ...permissions.evaluator import PermissionEvaluator
 from ...permissions.scopes import is_permission_scope, permission_scope
 from ...redaction import redact_action, redact_title
@@ -258,11 +257,3 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
                 "contentItems": [{"type": "inputText", "text": str(exc)}],
             }
         return {"contentItems": content, "success": outcome.result is not None}
-
-    async def invoke_mcp(self, params: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-        """Expose checked dynamic content as native MCP without string conversion."""
-        response = await self.invoke(params, **kwargs)
-        return {
-            "content": mcp_content_blocks(response["contentItems"]),
-            "isError": not response["success"],
-        }

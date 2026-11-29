@@ -118,14 +118,6 @@ class PermissionBridge:
                 self._mcp_calls.pop(key, None)
             return True
 
-    async def claim_mcp_call(
-        self, call_id: str, tool_name: str, arguments: dict[str, Any]
-    ) -> bool:
-        """Consume the exact call ID carried in MCP request metadata."""
-        return await self._claim_queued_call(
-            (tool_name, self.canonical_args(arguments)), call_id
-        )
-
     async def take_mcp_call(
         self,
         tool_name: str,

@@ -531,8 +531,7 @@ def test_timeline_carries_the_full_steer_text(harness_workspace) -> None:
         output="use the staging database",
         meta={"steer_id": "steer-1"},
     )
-    [part] = HarnessPartRepository.list_timeline_for_session(session.id)
-    part.message_position = 0
+    [part] = HarnessPartRepository.timeline_rows(session.id)
     payload = timeline_part_payload(
         part,
         text_output=part.timeline_output

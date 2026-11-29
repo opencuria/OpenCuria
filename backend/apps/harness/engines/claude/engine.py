@@ -905,12 +905,6 @@ class ClaudeEngine:
         return self._bridge.hooks(self)
 
     @staticmethod
-    def _normalize_agent_type(value: str) -> str:
-        """Map Claude task-type labels onto supported OpenCuria agents."""
-        name = (value or "").strip().lower().replace("_", "-")
-        return "explore" if name in {"explore", "explorer"} else "general"
-
-    @staticmethod
     def _event_arguments(source_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Normalize Claude native file arguments for harness events."""
         result = dict(arguments)

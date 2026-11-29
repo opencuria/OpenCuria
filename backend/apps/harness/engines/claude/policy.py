@@ -209,21 +209,6 @@ def workflow_label(arguments: dict[str, Any]) -> str:
     return match.group(2).strip() if match else ""
 
 
-def _resolve_registered_tool(source_name: str, tools: ToolRegistry) -> Any | None:
-    """Resolve a registry name or unique original MCP wire name."""
-    try:
-        return tools.get(source_name)
-    except KeyError:
-        normalized = source_name.strip().lower()
-        candidates = [
-            tool
-            for tool in tools.list()
-            if str(getattr(tool, "original_name", "") or "").strip().lower()
-            == normalized
-        ]
-        return candidates[0] if len(candidates) == 1 else None
-
-
 def registry_tool_identity(
     source_name: str,
     arguments: dict[str, Any],

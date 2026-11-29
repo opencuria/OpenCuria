@@ -41,7 +41,6 @@ from .permissions.service import PermissionService
 from .providers.base import LLMMessage, ProviderAdapter
 from .providers.model_ref import namespaced_model_id
 from .providers.models_catalog import normalize_reasoning_effort
-from .redaction import redact_text
 from .repositories import (
     HarnessMessageRepository,
     HarnessPartRepository,
@@ -1440,15 +1439,6 @@ class HarnessService:
             if remainder:
                 await sync_to_async(self.messages.append_content)(assistant, remainder)
                 await self.timeline.append_tail_text(session, assistant, remainder)
-
-    @staticmethod
-    def _redact_claude_error(error: object, auth: Any | None) -> str:
-        """Redact the resolved per-run secret before logging SDK failures."""
-        value = str(error or "Claude run failed")
-        token = str(getattr(auth, "token", "") or "")
-        if token:
-            value = value.replace(token, "[redacted]")
-        return redact_text(value)[:1000]
 
     async def _execute_external_run(
         self,

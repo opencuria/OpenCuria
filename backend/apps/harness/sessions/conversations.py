@@ -76,11 +76,6 @@ class ConversationService:
         """Return all sessions of a workspace."""
         return self.sessions.list_for_workspace(workspace_id)
 
-    def list_timeline_parts(self, session_id: uuid.UUID) -> list[HarnessPart]:
-        """Return lightweight timeline parts without loading large detail fields."""
-        self.get_session(session_id)
-        return self.parts.list_timeline_for_session(session_id)
-
     def read_timeline(
         self,
         session_id: uuid.UUID,

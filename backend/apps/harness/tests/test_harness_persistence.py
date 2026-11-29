@@ -15,6 +15,7 @@ from apps.harness.repositories import (
     HarnessPartRepository,
     HarnessSessionRepository,
 )
+from apps.harness.tests.helpers import parts_for_message
 from apps.harness.todos.domain import TodoItem
 from apps.harness.todos.repositories import TodoRepository
 
@@ -87,7 +88,7 @@ def test_session_message_part_crud(harness_workspace) -> None:
     assert assistant.completed_at is not None
 
     assert len(HarnessMessageRepository.list_for_session(session.id)) == 2
-    assert {p.id for p in HarnessPartRepository.list_for_message(assistant.id)} == {
+    assert {p.id for p in parts_for_message(assistant.id)} == {
         part.id,
         reasoning.id,
     }
@@ -127,7 +128,7 @@ def test_reasoning_stream_append_does_not_read_the_growing_output(harness_worksp
 def test_timeline_query_defers_heavy_part_fields(
     harness_workspace, django_assert_num_queries
 ) -> None:
-    """Timeline list loads display only; detail fields remain deferred and grouped."""
+    """Timeline rows load display only; detail fields are never read."""
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
         organization_id=harness_workspace.runner.organization_id,
@@ -142,11 +143,11 @@ def test_timeline_query_defers_heavy_part_fields(
         meta={"huge": "z" * 10000},
     )
     with django_assert_num_queries(1):
-        rows = HarnessPartRepository.list_timeline_for_session(session.id)
+        rows = HarnessPartRepository.timeline_rows(session.id)
     row = next(item for item in rows if item.id == part.id)
     assert row.timeline_output == ""
     assert row.display["tool"] == "read"
-    assert {"input", "output", "meta"} <= row.get_deferred_fields()
+    assert not {"input", "output", "meta"} & vars(row).keys()
 
     text = HarnessPartRepository.create(
         message_id=message.id, type="text", output="body from text part"
@@ -154,11 +155,10 @@ def test_timeline_query_defers_heavy_part_fields(
     with django_assert_num_queries(1):
         text_row = next(
             item
-            for item in HarnessPartRepository.list_timeline_for_session(session.id)
+            for item in HarnessPartRepository.timeline_rows(session.id)
             if item.id == text.id
         )
     assert text_row.timeline_output == "body from text part"
-    assert text_row.output == "body from text part"
 
 
 @pytest.mark.django_db

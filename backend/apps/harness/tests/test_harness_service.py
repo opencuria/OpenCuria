@@ -46,7 +46,11 @@ from apps.harness.runs.events import assistant_run_finished
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART, tail_remainder
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.tests.conftest import FakeAccessor
-from apps.harness.tests.helpers import attach_run_context, parts_for_session
+from apps.harness.tests.helpers import (
+    attach_run_context,
+    parts_for_message,
+    parts_for_session,
+)
 from apps.harness.tools.truncate import MAX_BYTES
 from common.exceptions import ConflictError
 
@@ -1711,7 +1715,7 @@ async def test_large_tool_payloads_are_not_emitted(
         },
     )
 
-    stored = HarnessPartRepository.list_for_message(assistant.id)
+    stored = parts_for_message(assistant.id)
     tool_part = next(part for part in stored if part.type == "tool")
     assert tool_part.input["arguments"] == arguments
     assert tool_part.output == output
@@ -1787,7 +1791,7 @@ async def test_tool_error_socket_payload_is_bounded_and_sanitized(
     assert failure["state"] == "error"
     assert len(json.dumps(failure)) < 1000
     assert error not in json.dumps(events)
-    part = HarnessPartRepository.list_for_message(assistant.id)[0]
+    part = parts_for_message(assistant.id)[0]
     assert part.output == error
     assert part.state == "error"
 
@@ -2858,7 +2862,7 @@ def test_part_positions_sequential_with_tied_timestamps(harness_workspace) -> No
     from apps.harness.models import HarnessPart as _Part
 
     _Part.objects.filter(id__in=[p1.id, p2.id, p3.id]).update(created_at=stamp)
-    ordered = HarnessPartRepository.list_for_message(assistant.id)
+    ordered = parts_for_message(assistant.id)
     assert [p.id for p in ordered] == [p1.id, p2.id, p3.id]
     assert [p.position for p in ordered] == [0, 1, 2]
 
@@ -2917,7 +2921,7 @@ async def test_text_tool_text_observed_order_and_live_ids(harness_workspace) -> 
         {"type": "part_updated", "delta": {"text": "after"}, "step": 1}
     )
 
-    parts = HarnessPartRepository.list_for_message(assistant.id)
+    parts = parts_for_message(assistant.id)
     assert [p.type for p in parts] == ["text", "tool", "text"]
     assert [p.position for p in parts] == [0, 1, 2]
     assert parts[0].output == "before "
@@ -2966,7 +2970,7 @@ async def test_tool_queued_then_started_same_part_id_pending_then_running(
             "arguments": "{}",
         },
     )
-    queued_row = HarnessPartRepository.list_for_message(assistant.id)[0]
+    queued_row = parts_for_message(assistant.id)[0]
     assert queued_row.state == "pending"
     await service._on_runner_event(
         session,
@@ -2980,7 +2984,7 @@ async def test_tool_queued_then_started_same_part_id_pending_then_running(
             "arguments": "{}",
         },
     )
-    rows = HarnessPartRepository.list_for_message(assistant.id)
+    rows = parts_for_message(assistant.id)
     assert len(rows) == 1
     assert rows[0].id == queued_row.id
     assert rows[0].state == "running"
@@ -3037,7 +3041,7 @@ async def test_tool_result_updates_same_part_no_new_row(harness_workspace) -> No
             "output": "done",
         },
     )
-    rows = HarnessPartRepository.list_for_message(assistant.id)
+    rows = parts_for_message(assistant.id)
     assert len(rows) == 1
     assert rows[0].state == "completed"
     assert rows[0].output == "done"
@@ -3063,7 +3067,7 @@ async def test_text_reasoning_kind_transition_closes_other_stream(
     await service._on_runner_event(
         session, assistant, {"type": "part_updated", "delta": {"text": "t2"}}
     )
-    parts = HarnessPartRepository.list_for_message(assistant.id)
+    parts = parts_for_message(assistant.id)
     assert [p.type for p in parts] == ["text", "reasoning", "text"]
     assert [p.output for p in parts] == ["t1", "r1", "t2"]
     assert [p.position for p in parts] == [0, 1, 2]
@@ -3096,7 +3100,7 @@ async def test_non_text_part_closes_running_text(harness_workspace) -> None:
     await service._on_runner_event(
         session, assistant, {"type": "part_updated", "delta": {"text": "after"}}
     )
-    parts = HarnessPartRepository.list_for_message(assistant.id)
+    parts = parts_for_message(assistant.id)
     assert [p.type for p in parts] == ["text", "tool", "text"]
     assert parts[0].state == "completed"
     assert parts[0].output == "hello"
@@ -3172,7 +3176,7 @@ async def test_execute_run_tail_remainder_creates_text_part_without_duplicates(
     )
     assistant.refresh_from_db()
     assert assistant.content == "streamed tail words"
-    parts = HarnessPartRepository.list_for_message(assistant.id)
+    parts = parts_for_message(assistant.id)
     assert "".join(p.output for p in parts if p.type == "text") == "streamed tail words"
     assert tail_remainder("abc", "abc") == ""
     assert tail_remainder("abc", "abcdef") == "def"
@@ -3217,7 +3221,7 @@ def test_copy_prefix_preserves_positions_in_order(harness_workspace) -> None:
     copied = HarnessMessageRepository.list_for_session(forked.id)
     assert [m.content for m in copied] == ["one", "two"]
     assert [m.position for m in copied] == [0, 1]
-    copied_parts = HarnessPartRepository.list_for_message(copied[1].id)
+    copied_parts = parts_for_message(copied[1].id)
     assert [p.position for p in copied_parts] == [0]
     full_map = HarnessMessageRepository.copy_prefix(session.id, forked.id, None)
     assert set(full_map) == {first_user.id, first_asst.id, second_user.id}
@@ -3279,7 +3283,7 @@ async def test_parallel_same_tool_provisional_ids_rebind_by_queued_id(
             "type": "tool_queued", "step": 1, "call_id": queued_id,
             "tool": "read", "title": "Read", "arguments": json.dumps({"path": path}),
         })
-    initial = HarnessPartRepository.list_for_message(assistant.id)
+    initial = parts_for_message(assistant.id)
     assert [part.call_id for part in initial] == ["temp-1", "temp-2"]
     # Dispatch in reverse order to stress the correlation (not newest-match).
     for queued_id, real_id, path in [
@@ -3294,7 +3298,7 @@ async def test_parallel_same_tool_provisional_ids_rebind_by_queued_id(
             "type": "tool_completed", "step": 1, "call_id": real_id,
             "queued_id": queued_id, "tool": "read", "output": path,
         })
-    result = HarnessPartRepository.list_for_message(assistant.id)
+    result = parts_for_message(assistant.id)
     assert [part.id for part in result] == [part.id for part in initial]
     observed = [(part.call_id, part.input["arguments"], part.output) for part in result]
     assert observed == [

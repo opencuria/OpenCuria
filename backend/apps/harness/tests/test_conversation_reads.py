@@ -19,8 +19,7 @@ pytestmark = pytest.mark.django_db
 
 
 @pytest.mark.parametrize(
-    "action",
-    ["get_session", "list_timeline_messages", "list_timeline_parts", "list_todos"],
+    "action", ["get_session", "list_timeline_messages", "list_todos"]
 )
 def test_saved_read_requires_an_existing_session(action: str) -> None:
     """Missing histories raise the session error instead of returning empties."""
@@ -45,7 +44,6 @@ def test_saved_reads_preserve_empty_sessions_and_workspace_scope(
     ]
     assert service.list_sessions(uuid.uuid4()) == []
     assert service.list_timeline_messages(session.id) == []
-    assert service.list_timeline_parts(session.id) == []
     assert service.list_todos(session.id) == []
 
 

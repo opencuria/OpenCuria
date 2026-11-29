@@ -715,7 +715,6 @@ def test_orchestration_imports_owning_services(
                 "get_session_for_workspace",
                 "list_sessions",
                 "list_timeline_messages",
-                "list_timeline_parts",
                 "get_part",
                 "list_todos",
                 "fork_session",
