@@ -28,6 +28,7 @@ from ..operation_executor import COMMANDS, OperationExecutor
 from ..runtime.artifacts import ArtifactRequestError
 from ..runtime.display_stream import novnc_file
 from ..service import WorkspaceService
+from ..services.harness_exec import HARNESS_EXEC_MAX_TIMEOUT
 from ..services.sessions.terminals import CLOSED, EXITED
 from ..services.system_metrics import SystemMetricsCollector
 from .base import Interface
@@ -36,11 +37,38 @@ from .file_transfers import UploadTarget, UploadTransfers, emit_chunked_result
 
 logger = structlog.get_logger(__name__)
 
-# Align with backend Socket.IO / Uvicorn 200 MiB caps. Passed to aiohttp
-# ws_connect as max_msg_size (Engine.IO clients have no
-# max_http_buffer_size). aiohttp's 4 MiB default would drop inbound
-# workspace file payloads.
-SOCKETIO_MAX_HTTP_BUFFER_SIZE = 200 * 1024 * 1024
+#: Largest Socket.IO message (one WebSocket frame) between runner and backend
+#: in either direction. Must match ``SOCKETIO_MAX_FRAME_BYTES`` in
+#: ``backend/common/realtime.py`` (Engine.IO buffer, Uvicorn ``--ws-max-size``);
+#: larger payloads travel as chunk events. Inbound it is aiohttp's
+#: ``max_msg_size`` (Engine.IO clients have no ``max_http_buffer_size``).
+SOCKETIO_MAX_FRAME_BYTES = 16 * 1024 * 1024
+#: Raw bytes one message carries as base64 beside its event envelope.
+MAX_RAW_BYTES_PER_FRAME = (SOCKETIO_MAX_FRAME_BYTES - 64 * 1024) // 4 * 3
+
+
+class BoundedPacket(socketio.packet.Packet):
+    """Socket.IO packet that refuses to encode beyond the shared frame limit.
+
+    The backend closes a connection on an oversized message, which would drop
+    every session of this runner. Encoding raises ``ValueError`` instead, so
+    only the emitting request fails and its handler reports the error.
+    """
+
+    def encode(self):  # type: ignore[no-untyped-def]
+        """Encode like python-socketio, then enforce the frame limit."""
+        encoded = super().encode()
+        for frame in encoded if isinstance(encoded, list) else [encoded]:
+            size = len(frame)
+            if isinstance(frame, str) and 4 * size >= SOCKETIO_MAX_FRAME_BYTES:
+                size = len(frame.encode())  # only large frames need exact bytes
+            # Engine.IO prefixes text messages with a one-byte packet type.
+            if size + 1 > SOCKETIO_MAX_FRAME_BYTES:
+                raise ValueError(
+                    f"Socket.IO message of {size} bytes exceeds the "
+                    f"{SOCKETIO_MAX_FRAME_BYTES} byte frame limit"
+                )
+        return encoded
 
 
 class _ReconnectingAsyncClient(socketio.AsyncClient):
@@ -104,6 +132,8 @@ class WebSocketInterface(Interface):
             desktop_kind=lambda workspace_id: service.desktop.desktop_kind(workspace_id),
             open_display=lambda workspace_id: service.desktop.open_display(workspace_id),
             display_file=novnc_file,
+            # Each guest frame travels base64-encoded in one event.
+            max_frame_bytes=MAX_RAW_BYTES_PER_FRAME,
         )
         self._uploads = UploadTransfers()
         terminals = getattr(self._service, "terminal_manager", None)
@@ -1414,18 +1444,19 @@ class WebSocketInterface(Interface):
 
             async def _run() -> None:
                 try:
-                    timeout_s = float(timeout) if timeout is not None else None
-                    coro = self._service.harness.exec_harness_command(
-                        workspace_id,
-                        data.get("command", []),
-                        workdir=data.get("workdir", "/workspace"),
-                        env=data.get("env", {}),
+                    # The runner bounds every command, also without a timeout.
+                    timeout_s = HARNESS_EXEC_MAX_TIMEOUT
+                    if timeout is not None:
+                        timeout_s = min(float(timeout), HARNESS_EXEC_MAX_TIMEOUT)
+                    exit_code, stdout, stderr = await asyncio.wait_for(
+                        self._service.harness.exec_harness_command(
+                            workspace_id,
+                            data.get("command", []),
+                            workdir=data.get("workdir", "/workspace"),
+                            env=data.get("env", {}),
+                        ),
+                        timeout_s,
                     )
-                    if timeout_s is not None:
-                        outcome = await asyncio.wait_for(coro, timeout_s)
-                    else:
-                        outcome = await coro
-                    exit_code, stdout, stderr = outcome
                     await _harness_result(
                         "harness:exec_wait_result",
                         {

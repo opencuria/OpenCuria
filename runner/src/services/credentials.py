@@ -13,7 +13,7 @@ from typing import Any
 
 import structlog
 
-from ..runtime.base import RuntimeBackend
+from ..runtime.base import COMMAND_OUTPUT_LIMIT, RuntimeBackend
 from .files import build_tar_entries as _build_tar_entries_impl
 from .workspace_helpers import credential_path_helpers as _credential_path_helpers
 
@@ -101,6 +101,7 @@ class CredentialManager:
             instance_id,
             command=["sh", "-lc", cleanup_script],
             workdir="/root",
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(f"Failed to remove workspace credentials: {output}")
@@ -277,6 +278,7 @@ class CredentialManager:
                 f"{staging_dir}/ssh",
             ],
             workdir="/root",
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(
@@ -289,6 +291,7 @@ class CredentialManager:
             instance_id,
             command=["sh", "-lc", f". {shlex.quote(install_path)}"],
             workdir="/root",
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(f"Failed to inject workspace credentials: {output}")

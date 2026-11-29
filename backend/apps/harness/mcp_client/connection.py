@@ -36,7 +36,7 @@ from ..access.guest import guest_of
 from ..agent_desktop import AgentDesktop, DesktopBusyError
 from ..desktop_leases import DesktopLease, cleanup_rpc
 from ..tools.base import Tool, ToolContext, ToolError, ToolResult
-from .builtin import open_builtin_server
+from .builtin import ApprovalCheck, open_builtin_server
 from .naming import TOOL_NAME_RE, mcp_tool_name
 from .public_http import (
     PublicEndpointError,
@@ -199,6 +199,10 @@ class McpTool(Tool):
         self.execution_tool = original_name in getattr(
             connection, "tool_policy", {}
         ).get("execution_tools", [])
+
+    async def approval_reason(self, args: dict[str, Any]) -> str | None:
+        """Ask the server whether this call needs the user's approval."""
+        return await self._connection.approval_reason(self.original_name, args)
 
     def title(self, args: BaseModel) -> str:
         """Return the Plugin / Server / Tool title for permission UI."""
@@ -541,6 +545,8 @@ class McpServerConnection:
 
     _stack: AsyncExitStack | None = None
     _session: ClientSession | None = None
+    #: The built-in server's approval policy (other servers have none).
+    _approval_check: ApprovalCheck | None = field(default=None, repr=False)
     _lock: Any = None
     _closed: bool = False
     _accessor: Any = field(default=None, repr=False)
@@ -555,6 +561,20 @@ class McpServerConnection:
     @property
     def desc(self) -> str:
         return f"{self.plugin_slug}/{self.server_slug}"
+
+    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
+        """Why calling *tool* with *arguments* needs the user's approval, if so.
+
+        Only the built-in server declares approvals; a failing check fails
+        closed and asks.
+        """
+        if self._approval_check is None:
+            return None
+        try:
+            return await self._approval_check(tool, dict(arguments))
+        except Exception:
+            log.warning("mcp_approval_check_failed", server=self.desc, tool=tool)
+            return "OpenCuria could not check this call"
 
     async def open(self, accessor: Any) -> list[DiscoveredMcpTool]:
         """Open the transport, initialize the session, discover tools.
@@ -716,8 +736,16 @@ class McpServerConnection:
         elif transport == "builtin":
             # OpenCuria's own management server, served in this process for
             # the workspace owner: no network hop, no credentials.
-            ctx = open_builtin_server(self.workspace_id, self.organization_id)
-            self._read, self._write = await stack.enter_async_context(ctx)
+            server = await stack.enter_async_context(
+                open_builtin_server(
+                    self.workspace_id,
+                    self.organization_id,
+                    session_id=str(self.run_context.get("session_id") or ""),
+                    mode=str(self.run_context.get("mode") or ""),
+                )
+            )
+            self._read, self._write = server.streams
+            self._approval_check = server.approval_reason
         else:
             raise McpServerHealthError(
                 f"MCP server {self.desc} has unsupported transport '{self.transport}'"

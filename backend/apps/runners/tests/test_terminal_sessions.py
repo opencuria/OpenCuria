@@ -45,10 +45,19 @@ def terminals(frontends):
         repositories=RunnerRepositories(workspaces=Mock(), tasks=Mock()),
     )
     service.workspaces.get_by_id.return_value = workspace
-    service.tasks.get_by_id.return_value = None
-    service.tasks.create.side_effect = lambda **kwargs: SimpleNamespace(
-        id=kwargs["task_id"]
-    )
+    tasks: dict[uuid.UUID, SimpleNamespace] = {}
+
+    def create_task(**kwargs):
+        task = SimpleNamespace(
+            id=kwargs["task_id"],
+            runner_id=kwargs["runner"].id,
+            workspace_id=kwargs["workspace"].id,
+        )
+        tasks[task.id] = task
+        return task
+
+    service.tasks.get_by_id.side_effect = tasks.get
+    service.tasks.create.side_effect = create_task
     service.runner_transport.emit_to_runner = AsyncMock()
     return service, workspace, frontends
 
@@ -226,6 +235,58 @@ async def test_offline_runner_does_not_break_release(terminals):
     await service.interactive_sessions.release_frontend_terminals("tab")
 
     assert service.session_store.state.terminals == {}
+
+
+@pytest.mark.asyncio
+async def test_output_of_unknown_terminals_is_dropped(terminals):
+    """Only a routed terminal of that workspace and runner reaches clients."""
+    service, workspace, frontends = terminals
+    workspace_id = str(workspace.id)
+    runner_id = str(workspace.runner.id)
+    _connect("tab", USER, workspace_id)
+    await _open(service, workspace, client_id="tab")
+    frontends.emit.reset_mock()
+
+    sessions = service.interactive_sessions
+    await sessions.handle_terminal_output(workspace_id, "unknown", "eA==", runner_id)
+    await sessions.handle_terminal_output(
+        str(uuid.uuid4()), "t1", "eA==", str(uuid.uuid4())
+    )
+    await sessions.handle_terminal_closed(str(uuid.uuid4()), "unknown", runner_id)
+    frontends.emit.assert_not_awaited()
+
+    await sessions.handle_terminal_output(workspace_id, "t1", "eA==", runner_id)
+    assert frontends.emit.await_args.args[0] == "terminal:output"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "forgery", ["unknown-task", "foreign-runner", "other-workspace"]
+)
+async def test_forged_terminal_started_is_ignored(terminals, forgery):
+    """A runner can only announce PTYs for its own start task of that workspace."""
+    service, workspace, frontends = terminals
+    workspace_id = str(workspace.id)
+    _connect("tab", USER, workspace_id)
+    task = await service.interactive_sessions.start_terminal(
+        workspace.id, user_id=USER, client_id="tab"
+    )
+    task_id, runner_id = str(task.id), str(workspace.runner.id)
+    if forgery == "unknown-task":
+        task_id = str(uuid.uuid4())
+    elif forgery == "foreign-runner":
+        runner_id = str(uuid.uuid4())
+    else:
+        workspace_id = str(uuid.uuid4())
+
+    await service.interactive_sessions.handle_terminal_started(
+        task_id, workspace_id, "t1", runner_id
+    )
+
+    assert service.session_store.state.terminals == {}
+    assert _runner_events(service) == []
+    frontends.emit.assert_not_awaited()
+    service.tasks.complete.assert_not_called()
 
 
 # -- Socket.IO adapter ---------------------------------------------------------

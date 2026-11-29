@@ -104,7 +104,7 @@ def _non_empty(value: str) -> str | None:
 
 
 def _owned_workspace(request: HttpRequest, org_id: uuid.UUID, workspace_id: uuid.UUID):  # type: ignore[no-untyped-def]
-    """Return a workspace only for org members + owners (404 otherwise)."""
+    """Return a workspace only to its owner as an active member (404 otherwise)."""
     service = _get_service()
     try:
         return service.workspace_access.get_workspace_for_user(
@@ -170,7 +170,6 @@ def list_harness_sessions(request: HttpRequest, workspace_id: uuid.UUID):
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
         return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     org_id = get_organization_id(request)
-    OrganizationService().require_membership(request.user, org_id)
     try:
         _owned_workspace(request, org_id, workspace_id)
         conversations = ConversationService()
@@ -215,8 +214,6 @@ async def create_harness_session(
     from asgiref.sync import sync_to_async
 
     org_id = get_organization_id(request)
-    org_service = OrganizationService()
-    await sync_to_async(org_service.require_membership)(request.user, org_id)
     try:
         workspace = await sync_to_async(_owned_workspace)(request, org_id, workspace_id)
         service = _resolve_harness_service()

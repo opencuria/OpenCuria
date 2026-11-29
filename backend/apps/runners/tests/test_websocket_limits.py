@@ -11,5 +11,5 @@ def test_entrypoint_uses_single_uvicorn_worker_with_large_websocket_cap() -> Non
     text = entrypoint.read_text(encoding="utf-8")
     assert "exec uvicorn config.asgi:application" in text
     assert "--ws websockets-sansio" in text
-    assert "--ws-max-size $((200 * 1024 * 1024))" in text
+    assert "--ws-max-size $((16 * 1024 * 1024))" in text
     assert "--workers 1" in text

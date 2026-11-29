@@ -18,7 +18,8 @@ from typing import Any
 import structlog
 
 from ...models import WorkspaceInfo
-from ...runtime.base import RuntimeBackend
+from ...runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
+from ...runtime.stream_wrapper import validated_env
 from ..capture_fence import CaptureFence, live_interaction
 from ..credentials import WORKSPACE_CREDENTIAL_ENV_FILE as _CREDENTIAL_ENV_FILE
 from ..workspace_helpers import KeyedLockMap
@@ -30,7 +31,6 @@ logger = structlog.get_logger(__name__)
 
 BACKGROUND_PROCESS_DIR = "/workspace/.opencuria/processes"
 _BACKGROUND_PROCESS_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_BACKGROUND_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _BACKGROUND_STOP_GRACE_S = 2.0
 _BACKGROUND_STOP_POLL_S = 0.2
 #: Max candidate entries accepted by a single process_verify request.
@@ -168,9 +168,8 @@ class BackgroundProcessManager:
         calls pass the configured ``self._credential_env_file``.
         """
         env_assignments = " ".join(
-            f"{key}={shlex.quote(str(value))}"
-            for key, value in (extra_env or {}).items()
-            if _BACKGROUND_ENV_KEY_RE.match(str(key))
+            f"{key}={shlex.quote(value)}"
+            for key, value in validated_env(extra_env).items()
         )
         source = (
             f"if [ -f {shlex.quote(credential_env_file)} ]; then "
@@ -198,6 +197,7 @@ class BackgroundProcessManager:
             instance_id,
             command=["sh", "-lc", f"kill -0 {int(pid)} 2>/dev/null"],
             workdir="/workspace",
+            max_output=PROBE_OUTPUT_LIMIT,
         )
         return exit_code == 0
 
@@ -212,6 +212,7 @@ class BackgroundProcessManager:
             instance_id,
             command=["cat", exit_path],
             workdir="/workspace",
+            max_output=PROBE_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             return None
@@ -236,6 +237,7 @@ class BackgroundProcessManager:
             instance_id,
             command=["sh", "-lc", script],
             workdir="/workspace",
+            max_output=PROBE_OUTPUT_LIMIT,
         )
 
     async def _background_start_lock(
@@ -537,10 +539,7 @@ class BackgroundProcessManager:
         if not info.instance_id:
             raise RuntimeError("Workspace has no instance assigned")
 
-        extra_env = dict(env or {})
-        for key in extra_env:
-            if not _BACKGROUND_ENV_KEY_RE.match(str(key)):
-                raise ValueError(f"Invalid env key: {key!r}")
+        extra_env = validated_env(env)
 
         # Restart safety: serialised per process_id so two concurrent
         # starts cannot orphan each other's PID (the tracking dict would
@@ -574,6 +573,7 @@ class BackgroundProcessManager:
                 info.instance_id,
                 command=["sh", "-lc", start_shell],
                 workdir=safe_workdir,
+                max_output=PROBE_OUTPUT_LIMIT,
             )
             if exit_code != 0:
                 raise RuntimeError(f"Failed to start background process: {output}")
@@ -671,6 +671,7 @@ class BackgroundProcessManager:
                             *(str(int(entry.pid)) for entry in batch),
                         ],
                         workdir="/workspace",
+                        max_output=PROBE_OUTPUT_LIMIT,
                     )
                     rows = output.splitlines()
                     if (

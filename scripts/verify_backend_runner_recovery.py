@@ -167,7 +167,6 @@ async def verify(root: Path, cloud: Path) -> None:
     env = {
         **os.environ,
         "DJANGO_ENV": "development",
-        "DJANGO_SETTINGS_MODULE": "config.settings",
         "SQLITE_PATH": str(root / "backend.sqlite3"),
         "REDIS_URL": f"redis://127.0.0.1:{redis_port}/0",
     }

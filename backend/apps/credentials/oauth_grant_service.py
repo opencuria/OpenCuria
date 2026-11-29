@@ -65,6 +65,7 @@ class OAuthGrantService:
                     registration,
                     expected_url=state.server_url,
                     expected_issuer=state.issuer,
+                    expected_callback=state.redirect_uri,
                 )
                 or registration_fingerprint(registration)
                 != state.registration_fingerprint

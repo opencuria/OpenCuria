@@ -12,6 +12,7 @@ from django.db import IntegrityError, transaction
 
 from apps.credentials.models import CredentialService
 from apps.organizations.models import Membership, MembershipRole, Organization
+from apps.plugins.catalog import PLAYWRIGHT_MCP_ARGS
 from apps.plugins.models import (
     OrgPluginActivation,
     Plugin,
@@ -20,12 +21,9 @@ from apps.plugins.models import (
     PluginSkill,
     WorkspacePluginActivation,
 )
-from apps.plugins.services import (
-    PLAYWRIGHT_MCP_ARGS,
-    PLAYWRIGHT_MCP_ENV,
-    normalize_mcp_payload,
-)
-from apps.runners.models import Runner, Workspace
+from apps.plugins.services import normalize_mcp_payload
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 
 
 def _org(name: str) -> Organization:
@@ -114,7 +112,7 @@ def test_activation_unique_constraints():
     runner = Runner.objects.create(
         name="r", api_token_hash=uuid.uuid4().hex, organization=org
     )
-    workspace = Workspace.objects.create(runner=runner, name="w", created_by=user)
+    workspace = create_workspace(runner=runner, name="w", created_by=user)
     WorkspacePluginActivation.objects.create(
         workspace=workspace, plugin=plugin, enabled_by=user
     )
@@ -232,7 +230,7 @@ def test_mcp_validation_http_requires_url_and_no_command():
 
 @pytest.mark.django_db
 def test_playwright_seed_shape():
-    # The migration under test already ran when the test DB was created.
+    # The catalog is seeded when the test database is migrated.
     plugin = Plugin.objects.filter(slug="playwright", organization__isnull=True).first()
     assert plugin is not None
     assert plugin.enabled and plugin.published
@@ -244,7 +242,7 @@ def test_playwright_seed_shape():
     assert server.args[server.args.index("--output-dir") + 1].startswith("/workspace/")
     # Headed desktop is declared; bindings are resolved at runtime.
     assert "--headless" not in list(server.args or [])
-    assert server.env == PLAYWRIGHT_MCP_ENV == {}
+    assert server.env == {}
     assert server.resources == {"desktop": {"activation": "first_tool"}}
     assert "headless Chromium" not in plugin.description
     assert (
@@ -257,47 +255,6 @@ def test_playwright_seed_shape():
     assert Plugin.objects.filter(
         slug="playwright", organization__isnull=True, owner__isnull=True
     ).exists()
-
-
-@pytest.mark.django_db
-def test_playwright_artifact_migration_preserves_custom_commands():
-    """Upgrade only the untouched global seed; leave edited servers alone."""
-    import importlib
-
-    from django.apps import apps as django_apps
-
-    migration = importlib.import_module(
-        "apps.plugins.migrations.0005_playwright_workspace_artifacts"
-    )
-    seeded = PluginMcpServer.objects.get(
-        plugin__slug="playwright",
-        plugin__organization__isnull=True,
-        slug="playwright",
-    )
-    custom = Plugin.objects.create(name="Custom", slug="custom-playwright")
-    other = PluginMcpServer.objects.create(
-        plugin=custom,
-        name="Playwright",
-        slug="playwright",
-        transport="stdio",
-        command="npx",
-        args=migration.OLD_ARGS,
-    )
-    seeded.args = migration.OLD_ARGS
-    seeded.save(update_fields=["args"])
-
-    migration.upgrade_playwright_artifacts(django_apps, None)
-    seeded.refresh_from_db()
-    other.refresh_from_db()
-    assert seeded.args == migration.NEW_ARGS
-    assert other.args == migration.OLD_ARGS
-
-    # Later user edits must survive a re-run and a rollback.
-    seeded.args = ["--my-custom-command"]
-    seeded.save(update_fields=["args"])
-    migration.restore_playwright_artifacts(django_apps, None)
-    seeded.refresh_from_db()
-    assert seeded.args == ["--my-custom-command"]
 
 
 @pytest.mark.django_db
@@ -319,49 +276,3 @@ def test_member_orgs_do_not_auto_enable_playwright():
     assert not OrgPluginActivation.objects.filter(
         organization=org, plugin=playwright
     ).exists()
-
-
-@pytest.mark.django_db
-def test_managed_desktop_migration_preserves_custom_and_org_copies():
-    import importlib
-
-    from django.apps import apps as django_apps
-
-    from apps.organizations.models import Organization
-
-    migration = importlib.import_module(
-        "apps.plugins.migrations.0009_managed_desktop_resources"
-    )
-    seed = Plugin.objects.get(slug="playwright", organization__isnull=True)
-    server = seed.mcp_servers.get(slug="playwright")
-    server.resources = {}
-    server.env = migration.headed.PLAYWRIGHT_MCP_ENV_V3
-    server.save()
-    org = Organization.objects.create(name="Copy org", slug="copy-org")
-    copy = Plugin.objects.create(name="Playwright", slug="playwright", organization=org)
-    values = dict(
-        name="Playwright",
-        slug="playwright",
-        command="npx",
-        args=migration.artifacts.NEW_ARGS,
-        env=server.env,
-        startup_timeout_seconds=120,
-    )
-    org_server = PluginMcpServer.objects.create(plugin=copy, **values)
-    migration.upgrade_playwright(django_apps, None)
-    server.refresh_from_db()
-    org_server.refresh_from_db()
-    assert server.resources == {"desktop": {"activation": "first_tool"}}
-    assert server.env == {}
-    assert org_server.resources == {}
-    assert org_server.env == migration.headed.PLAYWRIGHT_MCP_ENV_V3
-    for field, value in [("args", ["custom"]), ("env", {"DISPLAY": ":9"})]:
-        server.resources = {}
-        server.env = migration.headed.PLAYWRIGHT_MCP_ENV_V3
-        server.args = migration.artifacts.NEW_ARGS
-        setattr(server, field, value)
-        server.save()
-        migration.upgrade_playwright(django_apps, None)
-        server.refresh_from_db()
-        assert server.resources == {}
-        assert getattr(server, field) == value

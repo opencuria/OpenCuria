@@ -19,6 +19,8 @@ class LocalRuntime:
         command: list[str],
         workdir: str | None = None,
         env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
         """Run real shell work, optionally adding a simulated per-call delay."""
         self.calls += 1

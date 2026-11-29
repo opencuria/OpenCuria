@@ -6,7 +6,8 @@ import pytest
 from apps.accounts.models import User
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.repositories import ScheduledTaskRepository
 
@@ -24,7 +25,7 @@ def test_claim_is_unique_and_advances_schedule_atomically():
         api_token_hash=uuid.uuid4().hex,
         status=RunnerStatus.ONLINE,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=owner,
         name="test",
@@ -81,7 +82,7 @@ def test_owner_queries_are_scoped_by_owner_and_organization():
     runner = Runner.objects.create(
         organization=organization, api_token_hash=uuid.uuid4().hex
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner, created_by=owner, name="workspace"
     )
     schedule = ScheduledTask.objects.create(
@@ -139,7 +140,7 @@ def test_one_time_task_disables_itself_after_its_occurrence(outcome):
     runner = Runner.objects.create(
         organization=organization, api_token_hash=uuid.uuid4().hex
     )
-    workspace = Workspace.objects.create(runner=runner, created_by=owner, name="w")
+    workspace = create_workspace(runner=runner, created_by=owner, name="w")
     scheduled_for = datetime(2025, 1, 1, 9, tzinfo=timezone.utc)
     schedule = ScheduledTask.objects.create(
         organization=organization,

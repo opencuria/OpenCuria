@@ -15,6 +15,7 @@ from apps.runners.models import (
     Workspace,
     WorkspaceRecreateRequest,
 )
+from apps.runners.tests.factories import create_workspace
 from apps.runners.workspace_operation_repository import WorkspaceOperationRepository
 
 pytestmark = pytest.mark.django_db
@@ -185,7 +186,7 @@ def test_reservations_are_scoped_to_their_workspace(
     WorkspaceRecreateRequest.objects.create(
         workspace=capture_request.workspace, reason="reset"
     )
-    other = Workspace.objects.create(
+    other = create_workspace(
         runner=runner, name="Other", created_by=capture_request.workspace.created_by
     )
     assert not WorkspaceOperationRepository.capture_active(other.id)

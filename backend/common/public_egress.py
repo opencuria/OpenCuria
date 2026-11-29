@@ -4,7 +4,9 @@ Resolve a host once with :func:`resolve_public_addresses`, then pin every
 connection to the checked addresses (:class:`PinnedBackend`,
 :class:`AsyncPinnedBackend`, :func:`async_pinned_transport`). The HTTP client
 never resolves the name again, so DNS rebinding cannot swap the target after
-the check. Callers follow redirects themselves and check every hop.
+the check. Callers follow redirects themselves and check every hop. A sync
+:class:`PinnedBackend` may also carry a wall-clock deadline that bounds every
+socket operation, so a slow server cannot hold a request open.
 
 Leaf module: no settings, ORM or application imports.
 """
@@ -14,6 +16,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 import ssl
+import time
 from collections.abc import Iterable
 
 import httpcore
@@ -103,11 +106,74 @@ def _pinned(host: str, addresses: Iterable[str]) -> tuple[str, tuple[str, ...]]:
     return host.lower(), checked
 
 
-class PinnedBackend(httpcore.NetworkBackend):
-    """Sync httpcore backend that connects only to pre-checked addresses."""
+def _remaining(
+    deadline: float | None, timeout: float | None, error: type[Exception]
+) -> float | None:
+    """Clamp a socket timeout to a deadline; raise *error* once it passed."""
+    if deadline is None:
+        return timeout
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise error("Request deadline exceeded")
+    return remaining if timeout is None else min(timeout, remaining)
 
-    def __init__(self, host: str, addresses: Iterable[str]) -> None:
+
+class _DeadlineStream(httpcore.NetworkStream):
+    """Bound every read, write and TLS handshake of a stream by one deadline.
+
+    Per-read timeouts alone let a server drip one byte per timeout forever.
+    """
+
+    def __init__(self, inner: httpcore.NetworkStream, deadline: float) -> None:
+        self._inner = inner
+        self._deadline = deadline
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        """Read until the deadline at the latest."""
+        limit = _remaining(self._deadline, timeout, httpcore.ReadTimeout)
+        return self._inner.read(max_bytes, limit)
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        """Write until the deadline at the latest."""
+        limit = _remaining(self._deadline, timeout, httpcore.WriteTimeout)
+        self._inner.write(buffer, limit)
+
+    def close(self) -> None:
+        """Close the wrapped stream."""
+        self._inner.close()
+
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        """Upgrade to TLS within the deadline and keep bounding the result."""
+        limit = _remaining(self._deadline, timeout, httpcore.ConnectTimeout)
+        upgraded = self._inner.start_tls(ssl_context, server_hostname, limit)
+        return _DeadlineStream(upgraded, self._deadline)
+
+    def get_extra_info(self, info: str) -> object:
+        """Delegate connection metadata (e.g. the TLS object)."""
+        return self._inner.get_extra_info(info)
+
+
+class PinnedBackend(httpcore.NetworkBackend):
+    """Sync httpcore backend that connects only to pre-checked addresses.
+
+    With a monotonic *deadline*, connecting and every later socket operation
+    end at that time, whatever the per-operation timeouts are.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        addresses: Iterable[str],
+        *,
+        deadline: float | None = None,
+    ) -> None:
         self.host, self.addresses = _pinned(host, addresses)
+        self.deadline = deadline
         self._inner = httpcore.SyncBackend()
 
     def connect_tcp(
@@ -124,15 +190,19 @@ class PinnedBackend(httpcore.NetworkBackend):
         last_error: Exception | None = None
         for address in self.addresses:
             try:
-                return self._inner.connect_tcp(
+                stream = self._inner.connect_tcp(
                     address,
                     port,
-                    timeout=timeout,
+                    timeout=_remaining(self.deadline, timeout, httpcore.ConnectTimeout),
                     local_address=local_address,
                     socket_options=socket_options,
                 )
             except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
                 last_error = exc
+                continue
+            if self.deadline is None:
+                return stream
+            return _DeadlineStream(stream, self.deadline)
         raise httpcore.ConnectError("Pinned connection failed") from last_error
 
     def connect_unix_socket(
@@ -193,6 +263,30 @@ class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
     async def sleep(self, seconds: float) -> None:
         """Delegate retry back-off to the default backend."""
         await self._inner.sleep(seconds)
+
+
+def pinned_transport(
+    host: str,
+    addresses: Iterable[str],
+    *,
+    ssl_context: ssl.SSLContext | None = None,
+    deadline: float | None = None,
+) -> httpx.HTTPTransport:
+    """Return a sync httpx transport pinned to checked addresses.
+
+    Same guarantees as :func:`async_pinned_transport`; a monotonic *deadline*
+    bounds the whole request (see :class:`PinnedBackend`).
+    """
+    transport = httpx.HTTPTransport(trust_env=False)
+    # httpx has no public hook for a custom network backend; replace its core
+    # pool so the hostname is never resolved again after the address check.
+    transport._pool = httpcore.ConnectionPool(  # type: ignore[attr-defined]
+        network_backend=PinnedBackend(host, addresses, deadline=deadline),
+        ssl_context=ssl_context or httpx.create_ssl_context(),
+        max_connections=1,
+        max_keepalive_connections=0,
+    )
+    return transport
 
 
 def async_pinned_transport(

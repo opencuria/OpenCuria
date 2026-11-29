@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from apps.runners.disk_usage import parse_vm_disk_usage
-from apps.runners.models import Runner, RunnerSystemMetrics, Workspace
+from apps.runners.models import Runner, RunnerSystemMetrics
 from apps.runners.services import RunnerService
+from apps.runners.tests.factories import create_workspace
 from common.utils import hash_token
 
 GIB = 1024**3
@@ -95,7 +96,7 @@ def test_metrics_ignore_workspaces_of_other_runners(
         api_token_hash=hash_token("other-runner-token"),
         organization=organization,
     )
-    foreign = Workspace.objects.create(runner=other_runner, created_by=user)
+    foreign = create_workspace(runner=other_runner, created_by=user)
 
     with django_capture_on_commit_callbacks(execute=True):
         RunnerService().runner_lifecycle.record_runner_system_metrics(
@@ -115,6 +116,9 @@ def test_metrics_keep_last_observation_when_guest_does_not_answer(
     service.runner_lifecycle.record_runner_system_metrics(
         runner, _metrics({str(workspace.id): _guest(1, 2, 3)})
     )
+    RunnerSystemMetrics.objects.update(
+        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1)
+    )
 
     with django_capture_on_commit_callbacks(execute=True):
         RunnerService().runner_lifecycle.record_runner_system_metrics(
@@ -124,3 +128,4 @@ def test_metrics_keep_last_observation_when_guest_does_not_answer(
     workspace.refresh_from_db()
     assert (workspace.disk_used_bytes, workspace.disk_free_bytes) == (1, 2)
     frontend.assert_not_called()
+    assert RunnerSystemMetrics.objects.filter(runner=runner).count() == 2

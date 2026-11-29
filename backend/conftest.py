@@ -36,6 +36,14 @@ def fast_test_password_hashing():
         yield
 
 
+@pytest.fixture(autouse=True)
+def clear_cache() -> None:
+    """Start every test with empty throttles, login counters and nonces."""
+    from django.core.cache import cache
+
+    cache.clear()
+
+
 #: Public address returned for names a test does not list.
 FAKE_DNS_PUBLIC_ADDRESS = "93.184.216.34"
 

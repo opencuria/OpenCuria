@@ -101,7 +101,7 @@ class LocalPackageRuntime:
         self.upload_entered = asyncio.Event()
         self.cleaned = asyncio.Event()
 
-    async def exec_command_wait(self, instance, command):
+    async def exec_command_wait(self, instance, command, *, max_output: int):
         self.commands.append(command)
         if "uname -s" in command[2]:
             return 0, self.platform + "\n"
@@ -267,8 +267,8 @@ async def test_codex_rejects_mutable_version_and_recreated_guest(setup_codex):
         await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "latest")
     original = runtime.exec_command_wait
 
-    async def changed(instance, command):
-        result = await original(instance, command)
+    async def changed(instance, command, *, max_output):
+        result = await original(instance, command, max_output=max_output)
         if command[0] == "python3":
             info.instance_id = "new-guest"
         return result

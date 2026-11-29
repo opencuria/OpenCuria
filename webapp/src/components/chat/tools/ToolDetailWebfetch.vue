@@ -14,6 +14,16 @@ const url = computed(() => {
   return stringArg(parseToolArguments(props.part), 'url')
 })
 
+/** The agent picks the URL: only web URLs become links, never `javascript:`. */
+const href = computed(() => {
+  try {
+    const { protocol } = new URL(url.value)
+    return protocol === 'https:' || protocol === 'http:' ? url.value : ''
+  } catch {
+    return ''
+  }
+})
+
 const format = computed(() => {
   const fromMeta = props.part.meta?.['format']
   if (typeof fromMeta === 'string' && fromMeta) return fromMeta
@@ -26,12 +36,13 @@ const preview = computed(() => truncatePreview(props.part.output || ''))
 <template>
   <div data-testid="tool-detail-webfetch" class="min-w-0 space-y-1">
     <a
-      v-if="url"
-      :href="url"
+      v-if="href"
+      :href="href"
       target="_blank"
       rel="noopener noreferrer"
       class="block truncate font-mono text-[11px] text-primary hover:underline"
     >{{ url }}</a>
+    <p v-else-if="url" class="truncate font-mono text-[11px] text-muted-foreground">{{ url }}</p>
     <p v-if="format" class="text-[11px] text-muted-foreground">{{ format }}</p>
     <pre
       v-if="preview"

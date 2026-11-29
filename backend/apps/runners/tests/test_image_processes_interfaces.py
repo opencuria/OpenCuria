@@ -24,6 +24,7 @@ from apps.runners.repositories import TaskRepository
 from apps.runners.services import get_runner_service
 from apps.runners.services.capture import CaptureService
 from apps.runners.tests.conftest import has_busy_agent
+from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -84,7 +85,7 @@ def _capture_generation(source, *, name, captured_image_id=None):
 
 def _captured_line_with_process_generations(runner, user):
     """Capture two immutable generations, including one deliberately temp row."""
-    source = Workspace.objects.create(
+    source = create_workspace(
         runner=runner,
         created_by=user,
         name="Imported process source",

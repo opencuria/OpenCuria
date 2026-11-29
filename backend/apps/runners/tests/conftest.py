@@ -18,6 +18,7 @@ from common.utils import generate_api_token, hash_token
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models import Runner, Workspace
 from apps.runners.services.infra.harness_gateway import get_harness_gateway
+from apps.runners.tests.factories import create_workspace
 
 # Allow sync ORM calls from async test functions (Django safety check).
 # In production code, we use sync_to_async / async-safe patterns.
@@ -90,7 +91,7 @@ def offline_runner(db, organization: Organization) -> Runner:
 @pytest.fixture
 def workspace(runner: Runner, user) -> Workspace:
     """A running workspace in the database."""
-    return Workspace.objects.create(
+    return create_workspace(
         runner=runner,
         name="Fixture Workspace",
         status=WorkspaceStatus.RUNNING,
@@ -98,20 +99,10 @@ def workspace(runner: Runner, user) -> Workspace:
     )
 
 
-def capture_version_fields(runner: Runner, user, name: str = "capture") -> dict:
-    """Fields that attach a new captured version (v1) to a fresh image line."""
-    from apps.runners.models import CapturedImage
-
-    line = CapturedImage.objects.create(
-        organization=runner.organization, runner=runner, created_by=user, name=name
-    )
-    return {"captured_image": line, "generation": 1}
-
-
 @pytest.fixture
 def stopped_workspace(runner: Runner, user) -> Workspace:
     """A stopped workspace in the database."""
-    return Workspace.objects.create(
+    return create_workspace(
         runner=runner,
         name="Stopped Fixture Workspace",
         status=WorkspaceStatus.STOPPED,

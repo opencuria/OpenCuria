@@ -13,6 +13,7 @@ from ...permissions.evaluator import ASK, DENY, PermissionEvaluator
 from ...permissions.scopes import is_permission_scope, permission_scope
 from ...redaction import redact_action, redact_arguments, redact_title
 from ...tools.base import ToolRegistry
+from ...tools.invocation import approval_action, approval_title
 from ..base import RunOptions
 from ..shared.shellpolicy import shell_command_is_explore_safe
 from .events import WORKFLOW_AGENT_TYPE, ClaudeEventNormalizer, StepState
@@ -251,6 +252,26 @@ class PermissionBridge:
                 )
         return self._safe_projection(result)
 
+    async def approval_gate(
+        self,
+        registry_name: str,
+        arguments: dict[str, Any],
+        decision: str,
+        action: str,
+        title: str,
+    ) -> tuple[str, str, str] | None:
+        """Turn an allowed managed MCP call into an ask when its tool says so.
+
+        Returns ``(decision, action, title)`` for a call that needs the
+        user's approval, else None. Denials stay denials.
+        """
+        if decision == DENY or registry_name not in self.tools:
+            return None
+        reason = await self.tools.get(registry_name).approval_reason(dict(arguments))
+        if not reason:
+            return None
+        return ASK, approval_action(action, reason), approval_title(title, reason)
+
     def action_scope(
         self,
         source_name: str,
@@ -371,6 +392,14 @@ class PermissionBridge:
                     decision = DENY
             if not is_mcp and source in {"ExitPlanMode", "AskUserQuestion"}:
                 decision = DENY
+            if is_mcp:
+                gated = await self.approval_gate(
+                    registry_source, arguments, decision, _action, title
+                )
+                if gated is not None:
+                    decision, _action, title = gated
+                    safe_action = redact_action(_action, engine._event_secrets())
+                    permission_action = permission_scope(_action, safe_action)
             if (
                 call_id not in engine._tool_events
                 or call_id in engine._early_queued_calls
@@ -682,6 +711,15 @@ class PermissionBridge:
                 str(arguments.get("command") or "")
             ):
                 decision = DENY
+        if is_mcp:
+            gated = await self.approval_gate(
+                registry_name, arguments, decision, action, title
+            )
+            if gated is not None:
+                decision, action, title = gated
+                permission_action = permission_scope(
+                    action, redact_action(action, engine._event_secrets())
+                )
         if decision == DENY:
             if not is_mcp:
                 engine._clear_native_snapshot(call_id)

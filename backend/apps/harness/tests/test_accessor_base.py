@@ -9,6 +9,7 @@ from apps.harness.access.base import (
     WorkspaceAccessor,
     sanitize_exec_workdir,
     sanitize_harness_path,
+    validate_harness_env,
 )
 
 
@@ -50,11 +51,56 @@ def test_exec_workdir_allows_paths_outside_workspace() -> None:
     assert sanitize_exec_workdir("/workspace/../tmp") == "/tmp"
 
 
-@pytest.mark.parametrize("path", ["\n/tmp", "/tmp\n", "/tmp\x00"])
-def test_exec_workdir_rejects_control_characters(path: str) -> None:
-    """NUL/newline in an exec workdir raises ValueError."""
+@pytest.mark.parametrize(
+    "path",
+    [
+        "\n/tmp",
+        "/tmp\n",
+        "/tmp\x00",
+        "/tmp\x1b[2J",
+        "/workspace' ; id > /tmp/pwned ; echo '",
+        '/workspace/"x"',
+        "/workspace/$(id)",
+        "/workspace/`id`",
+        "/workspace/a\\b",
+    ],
+)
+def test_exec_workdir_rejects_control_and_shell_characters(path: str) -> None:
+    """Control characters, quotes, ``$``, backticks and backslashes are invalid."""
     with pytest.raises(ValueError, match="Invalid workdir"):
         sanitize_exec_workdir(path)
+
+
+def test_exec_workdir_keeps_spaces_and_unicode() -> None:
+    assert sanitize_exec_workdir("/workspace/my app/ü") == "/workspace/my app/ü"
+
+
+def test_harness_env_accepts_identifiers_and_git_identity() -> None:
+    env = {"NODE_ENV": "test", "_X1": "a b'c", "GIT_AUTHOR_NAME": "Bot"}
+    assert validate_harness_env(env) == env
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"A=1;touch /tmp/x;B": "v"},
+        {"1ABC": "v"},
+        {"A-B": "v"},
+        {"": "v"},
+        {"A": "bad\x00value"},
+        {"GIT_SSH_COMMAND": "sh -c id"},
+        {"GIT_EXTERNAL_DIFF": "x"},
+        {"git_askpass": "x"},
+        {"GIT_EXEC_PATH": "/tmp"},
+        {"GIT_CONFIG_COUNT": "1"},
+        {"GIT_CONFIG_KEY_0": "core.fsmonitor"},
+        {"GIT_DIR": "/tmp/evil/.git"},
+        {"LD_PRELOAD": "/tmp/x.so"},
+    ],
+)
+def test_harness_env_rejects_injection_and_program_hooks(env: dict) -> None:
+    with pytest.raises(ValueError):
+        validate_harness_env(env)
 
 
 def test_workspace_accessor_is_abstract() -> None:

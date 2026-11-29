@@ -190,8 +190,8 @@ def create_runner(request: HttpRequest, payload: RunnerCreateIn):
 
     The token is shown only once — store it securely.
     """
-    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_CREATE):
-        return _perm_denied(APIKeyPermission.RUNNERS_CREATE)
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
+        return _perm_denied(APIKeyPermission.RUNNERS_WRITE)
     org_id = get_organization_id(request)
     org_service = _get_org_service()
 
@@ -224,6 +224,8 @@ def create_runner(request: HttpRequest, payload: RunnerCreateIn):
 )
 def update_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerUpdateIn):
     """Update per-runner QEMU resource defaults and limits (admin only)."""
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
+        return _perm_denied(APIKeyPermission.RUNNERS_WRITE)
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     try:
@@ -253,11 +255,13 @@ def update_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerUpd
 
 @runner_router.get(
     "/{runner_id}/metrics/latest/",
-    response={200: RunnerSystemMetricsOut, 404: ErrorOut},
+    response={200: RunnerSystemMetricsOut, 403: ErrorOut, 404: ErrorOut},
     summary="Get latest system metrics for a runner",
 )
 def get_runner_metrics_latest(request: HttpRequest, runner_id: uuid.UUID):
     """Return the most recently recorded system metrics snapshot for a runner."""
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
+        return _perm_denied(APIKeyPermission.RUNNERS_READ)
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
@@ -288,13 +292,15 @@ def get_runner_metrics_latest(request: HttpRequest, runner_id: uuid.UUID):
 
 @runner_router.get(
     "/{runner_id}/metrics/history/",
-    response={200: list[RunnerSystemMetricsOut], 404: ErrorOut},
+    response={200: list[RunnerSystemMetricsOut], 403: ErrorOut, 404: ErrorOut},
     summary="Get system metrics history for a runner",
 )
 def get_runner_metrics_history(
     request: HttpRequest, runner_id: uuid.UUID, hours: int = 24
 ):
     """Return historical system metrics for a runner (default: last 24h)."""
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
+        return _perm_denied(APIKeyPermission.RUNNERS_READ)
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
@@ -426,8 +432,6 @@ def get_workspace(request: HttpRequest, workspace_id: uuid.UUID):
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_READ):
         return _perm_denied(APIKeyPermission.WORKSPACES_READ)
     org_id = get_organization_id(request)
-    org_service = _get_org_service()
-    org_service.require_membership(request.user, org_id)
     try:
         workspace = _get_owned_workspace(request, org_id, workspace_id)
         return 200, WorkspaceOut(**WorkspaceReadService().describe(workspace))
@@ -449,8 +453,6 @@ async def start_terminal(
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return _perm_denied(APIKeyPermission.TERMINAL_ACCESS)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -586,8 +588,6 @@ async def take_desktop_control(
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
         return _perm_denied(APIKeyPermission.HARNESS_RUN)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         aborted_ids = await service.interactive_sessions.take_desktop_control(
@@ -646,8 +646,6 @@ async def desktop_clipboard_write(
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return _perm_denied(APIKeyPermission.TERMINAL_ACCESS)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await service.interactive_sessions.write_desktop_clipboard(
@@ -684,8 +682,6 @@ async def desktop_clipboard_read(
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return _perm_denied(APIKeyPermission.TERMINAL_ACCESS)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     options = payload or DesktopClipboardReadIn()
     try:
@@ -741,8 +737,6 @@ async def update_workspace(
     ):
         return _perm_denied(APIKeyPermission.CREDENTIALS_READ)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -806,8 +800,6 @@ async def stop_workspace(request: HttpRequest, workspace_id: uuid.UUID):
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_STOP):
         return _perm_denied(APIKeyPermission.WORKSPACES_STOP)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -830,8 +822,6 @@ async def resume_workspace(request: HttpRequest, workspace_id: uuid.UUID):
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_RESUME):
         return _perm_denied(APIKeyPermission.WORKSPACES_RESUME)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -854,8 +844,6 @@ async def remove_workspace(request: HttpRequest, workspace_id: uuid.UUID):
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_DELETE):
         return _perm_denied(APIKeyPermission.WORKSPACES_DELETE)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -884,8 +872,6 @@ async def recreate_workspace(
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_DELETE):
         return _perm_denied(APIKeyPermission.WORKSPACES_DELETE)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -954,8 +940,6 @@ async def list_processes(
     ):
         return _perm_denied(APIKeyPermission.WORKSPACES_PROCESSES_READ)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = ProcessControlService(_get_service())
     try:
         processes = await service.list_processes(
@@ -985,8 +969,6 @@ async def stop_process(
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_PROCESSES_RUN):
         return _perm_denied(APIKeyPermission.WORKSPACES_PROCESSES_RUN)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = ProcessControlService(_get_service())
     try:
         process = await service.stop_process(
@@ -1028,8 +1010,6 @@ async def restart_process(
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_PROCESSES_RUN):
         return _perm_denied(APIKeyPermission.WORKSPACES_PROCESSES_RUN)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = ProcessControlService(_get_service())
     try:
         process = await service.restart_process(
@@ -1069,8 +1049,6 @@ async def delete_process(
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_PROCESSES_RUN):
         return _perm_denied(APIKeyPermission.WORKSPACES_PROCESSES_RUN)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = ProcessControlService(_get_service())
     try:
         await service.delete_process(
@@ -1151,7 +1129,6 @@ async def editor_file_content(
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_READ):
         return _perm_denied(APIKeyPermission.WORKSPACES_READ)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
         result = await _get_service().file_transfer.editor_file_operation(
@@ -1173,7 +1150,6 @@ async def save_editor_file_content(
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_UPDATE):
         return _perm_denied(APIKeyPermission.WORKSPACES_UPDATE)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
         result = await _get_service().file_transfer.editor_file_operation(
@@ -1196,7 +1172,6 @@ async def git_file_content(
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_GIT_READ):
         return _perm_denied(APIKeyPermission.WORKSPACES_GIT_READ)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
         query = GitRepoQuery(repo_path=repo_path)
@@ -1222,8 +1197,6 @@ async def git_repos(
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_GIT_READ):
         return _perm_denied(APIKeyPermission.WORKSPACES_GIT_READ)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -1255,8 +1228,6 @@ async def git_repo(
     except Exception as exc:
         return 400, ErrorOut(detail=str(exc), code="validation_error")
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -1301,8 +1272,6 @@ async def git_history(
     except Exception as exc:
         return 400, ErrorOut(detail=str(exc), code="validation_error")
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -1346,8 +1315,6 @@ async def git_commit_details(
     except ValueError as exc:
         return 400, ErrorOut(detail=str(exc), code="validation_error")
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -1380,8 +1347,6 @@ async def git_operation(
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_GIT_WRITE):
         return _perm_denied(APIKeyPermission.WORKSPACES_GIT_WRITE)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)
@@ -1593,8 +1558,6 @@ async def create_workspace_image_artifact(
     if not check_api_key_permission(request, APIKeyPermission.IMAGES_CREATE):
         return _perm_denied(APIKeyPermission.IMAGES_CREATE)
     org_id = get_organization_id(request)
-    await _require_org_membership_async(request, org_id)
-
     service = _get_service()
     try:
         await _get_owned_workspace_async(request, org_id, workspace_id)

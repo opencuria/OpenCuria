@@ -169,7 +169,9 @@ def _action(name: str, arguments: dict[str, Any], registered: Any | None) -> str
     if key == "question":
         return ""
     if key in ("bash", "process"):
-        return str(arguments.get("command", "") or "")
+        from ...tools.shell import shell_permission_action
+
+        return shell_permission_action(arguments)
     if key in ("read", "edit", "write", "list"):
         return str(
             arguments.get("file_path")

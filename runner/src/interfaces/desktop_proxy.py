@@ -157,6 +157,7 @@ class DesktopProxy:
         events: DesktopProxyEvents,
         capture_fence: CaptureFence | None = None,
         *,
+        max_frame_bytes: int,
         upstream_port: int = DESKTOP_UPSTREAM_PORT,
         desktop_kind: Callable[[uuid.UUID], Awaitable[str]] | None = None,
         open_display: Callable[[uuid.UUID], Awaitable[Any]] | None = None,
@@ -168,7 +169,10 @@ class DesktopProxy:
         serves (Windows); ``open_display`` then opens that display as a
         WebSocket-like byte stream and ``display_file`` supplies the runner's
         pinned viewer files, because such a guest has no web server.
+        ``max_frame_bytes`` bounds guest WebSocket frames to what one event
+        to the backend can carry; a larger frame closes the tunnel.
         """
+        self._max_frame_bytes = max_frame_bytes
         self._desktop_kind = desktop_kind
         self._open_display = open_display
         self._display_file = display_file
@@ -330,7 +334,7 @@ class DesktopProxy:
                     websocket = await session.ws_connect(
                         upstream_url,
                         protocols=["binary"] if chosen_protocol else None,
-                        max_msg_size=16 * 1024 * 1024,
+                        max_msg_size=self._max_frame_bytes,
                         headers={"Origin": upstream_origin},
                     )
                 current = self._get_session(workspace_id)

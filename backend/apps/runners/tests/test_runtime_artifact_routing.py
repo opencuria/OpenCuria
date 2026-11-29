@@ -17,6 +17,7 @@ from apps.harness.access.runner_accessor import (
     create_harness_accessor,
 )
 from apps.runners.services import RunnerService
+from apps.runners.tests.factories import create_workspace
 from common.utils import hash_token
 
 
@@ -74,7 +75,7 @@ def backend_sio_artifact_handler(db, monkeypatch: pytest.MonkeyPatch):
     import apps.runners.sio_server as sio_server
     from apps.organizations.models import Organization
     from apps.runners.enums import RunnerStatus, WorkspaceStatus
-    from apps.runners.models import Runner, Workspace
+    from apps.runners.models import Runner
 
     organization = Organization.objects.create(
         name=f"Artifact RPC {uuid.uuid4().hex[:8]}",
@@ -91,7 +92,7 @@ def backend_sio_artifact_handler(db, monkeypatch: pytest.MonkeyPatch):
         sid="artifact-rpc-sid",
         organization=organization,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         name="Artifact RPC Workspace",
         status=WorkspaceStatus.RUNNING,

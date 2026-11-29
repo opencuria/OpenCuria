@@ -330,6 +330,16 @@ class WorkspaceRepository:
         )
 
     @staticmethod
+    def ids_for_runner(runner_id: uuid.UUID) -> set[str]:
+        """Return the IDs of all workspaces hosted by a runner."""
+        return {
+            str(workspace_id)
+            for workspace_id in Workspace.objects.filter(
+                runner_id=runner_id
+            ).values_list("id", flat=True)
+        }
+
+    @staticmethod
     def list_for_scope(
         *,
         runner_id: uuid.UUID | None = None,
@@ -339,11 +349,13 @@ class WorkspaceRepository:
     ) -> list[Workspace]:
         """Read workspaces with optional owner/status filters, newest first.
 
-        Runner scope takes precedence over organization scope. Materialize
-        the complete query here so callers do not need queryset operations.
+        Runner and organization scopes apply together. Materialize the
+        complete query here so callers do not need queryset operations.
         """
         if runner_id:
             query = WorkspaceRepository.list_by_runner(runner_id)
+            if organization_id:
+                query = query.filter(runner__organization_id=organization_id)
         elif organization_id:
             query = WorkspaceRepository.list_by_organization(organization_id)
         else:
@@ -360,12 +372,12 @@ class WorkspaceRepository:
         workspace_id: uuid.UUID,
         runner: Runner,
         name: str,
+        base_image_instance: ImageInstance,
         qemu_vcpus: int | None = None,
         qemu_memory_mb: int | None = None,
         qemu_disk_size_gb: int | None = None,
         desktop_width: int | None = None,
         desktop_height: int | None = None,
-        base_image_instance=None,
         repos: list[str] | None = None,
         created_by=None,
     ) -> Workspace:

@@ -17,10 +17,10 @@ from apps.runners.models import (
     LifecycleCommand,
     Runner,
     Task,
-    Workspace,
 )
 from apps.runners.services import RunnerService
 from apps.runners.services.recovery import RecoveryService
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -68,37 +68,40 @@ def test_disconnect_only_affects_the_current_online_session(
         notify.assert_not_called()
 
 
-@pytest.mark.parametrize("scope", ["all", "organization", "runner", "runner_priority"])
+@pytest.mark.parametrize(
+    "scope", ["all", "organization", "runner", "runner_of_other_org"]
+)
 @pytest.mark.parametrize("owned_only", [False, True])
 def test_workspace_listing_preserves_scope_owner_and_order(
     runner, offline_runner, user, scope, owned_only
 ) -> None:
-    """Runner scope takes precedence; owner filtering applies in every scope."""
+    """Runner and organization scopes apply together; owners filter every scope."""
     other_user = get_user_model().objects.create_user(email="other-owner@example.com")
     foreign_org = Organization.objects.create(name="Foreign", slug="foreign")
     foreign_runner = Runner.objects.create(
         name="Foreign", organization=foreign_org, api_token_hash="foreign-token"
     )
     rows = [
-        Workspace.objects.create(runner=host, name="Workspace", created_by=owner)
+        create_workspace(runner=host, name="Workspace", created_by=owner)
         for host in (runner, offline_runner, foreign_runner)
         for owner in (user, other_user)
     ]
     filters = {}
     if scope == "organization":
         filters["organization_id"] = runner.organization_id
-    elif scope in {"runner", "runner_priority"}:
+    elif scope in {"runner", "runner_of_other_org"}:
         filters["runner_id"] = runner.id
-        if scope == "runner_priority":
+        if scope == "runner_of_other_org":
             filters["organization_id"] = foreign_org.id
     if owned_only:
         filters["user"] = user
     expected = [
         row.id
         for row in reversed(rows)
-        if (not owned_only or row.created_by_id == user.id)
+        if scope != "runner_of_other_org"
+        and (not owned_only or row.created_by_id == user.id)
         and (scope != "organization" or row.runner_id != foreign_runner.id)
-        and (scope not in {"runner", "runner_priority"} or row.runner_id == runner.id)
+        and (scope != "runner" or row.runner_id == runner.id)
     ]
 
     result = RunnerService().runner_lifecycle.list_workspaces(**filters)
@@ -113,12 +116,12 @@ def test_runner_status_events_preserve_workspace_recipients(
 ) -> None:
     """Only removed/failed workspaces are excluded, and runner scope is exact."""
     workspaces = [
-        Workspace.objects.create(
+        create_workspace(
             runner=runner, name=state, status=state, created_by=user
         )
         for state in WorkspaceStatus.values
     ]
-    Workspace.objects.create(
+    create_workspace(
         runner=offline_runner, name="Other runner", created_by=user
     )
     forwarded = Mock()

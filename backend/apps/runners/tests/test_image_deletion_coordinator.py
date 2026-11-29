@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from apps.organizations.models import Membership, Organization
 from apps.runners.deletion_repository import DeletionRepository as Repo
+from apps.runners.enums import TaskType
 from apps.runners.inventory_repository import InventoryRepository
 from apps.runners.models import (
     ImageBuildJob,
@@ -24,29 +25,67 @@ from apps.runners.services import RunnerService
 from apps.runners.services.deletion import DeletionService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.tests.conftest import has_busy_agent
+from apps.runners.tests.factories import (
+    build_version_fields,
+    capture_version_fields,
+    create_workspace,
+)
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def image(runner, user, name="base", **kw):
+    """A published capture, or a build of ``build_job``, with its creating task."""
+    if "build_job" in kw:
+        identity = build_version_fields(runner, build_job=kw.pop("build_job"))
+        task_type = TaskType.BUILD_IMAGE
+    elif "captured_image" in kw:
+        identity = {}
+        task_type = TaskType.CREATE_IMAGE_ARTIFACT
+    else:
+        identity = capture_version_fields(runner, user)
+        task_type = TaskType.CREATE_IMAGE_ARTIFACT
+    if "creating_task" not in kw:
+        kw["creating_task"] = Task.objects.create(
+            runner=runner, type=task_type, status="completed"
+        )
     return ImageInstance.objects.create(
-        runner=runner,
-        created_by=user,
-        name=name,
-        runner_ref="/images/" + name,
-        is_legacy=True,
-        **kw,
+        **{
+            "runner": runner,
+            "created_by": user,
+            "name": name,
+            "runner_ref": "/images/" + name,
+            **identity,
+            **kw,
+        }
     )
+
+
+def superseded(runner, user, name="base"):
+    """A captured version that a newer one replaced as its line's latest."""
+    old = image(runner, user, name)
+    image(runner, user, name + "-v2", captured_image=old.captured_image, generation=2)
+    return old
+
+
+def dispatched():
+    """Runner tasks other than the ones that created the test images."""
+    return Task.objects.exclude(pk__in=ImageInstance.objects.values("creating_task_id"))
 
 
 def resource(obj, dependencies=()):
     if isinstance(obj, ImageInstance):
+        # The runner's manifest names the version and its creating operation.
         return {
             "resource_id": obj.runner_ref,
             "kind": "image",
             "managed": True,
             "state": "ready",
+            "metadata": {
+                "artifact_id": str(obj.id),
+                "operation_id": str(obj.creating_task_id),
+            },
             "dependencies": list(dependencies),
         }
     return {
@@ -123,7 +162,7 @@ def test_only_complete_physical_cycle_requires_admin_repair(runner, user, comple
     plan = request(runner, user, base, force=complete)
     Repo.tick()
     row = ImageDeletionRequest.objects.get(pk=plan["id"])
-    assert not Task.objects.exists()
+    assert not dispatched().exists()
     if not complete:
         assert row.phase == "waiting_inventory"
         return
@@ -155,7 +194,7 @@ def test_cycle_repair_is_rechecked_and_changed_approval_is_required(runner, user
         ImageDeletionRequest.objects.get(pk=plan["id"]).phase
         == "reconfirmation_required"
     )
-    assert not Task.objects.exists()
+    assert not dispatched().exists()
     request(runner, user, base, force=True)
     Repo.tick()
     row = ImageDeletionRequest.objects.get(pk=plan["id"])
@@ -190,12 +229,12 @@ def test_confirmed_success_without_tombstone_requires_repair_not_guessed_deletio
     Repo.tick()
     row.refresh_from_db()
     assert row.phase == "completed"
-    assert Task.objects.count() == 1
+    assert dispatched().count() == 1
 
 
 def test_force_physical_chain_excludes_independent_capture(runner, user):
     base = image(runner, user)
-    w1 = Workspace.objects.create(
+    w1 = create_workspace(
         runner=runner,
         created_by=user,
         name="w1",
@@ -204,7 +243,7 @@ def test_force_physical_chain_excludes_independent_capture(runner, user):
     )
     capture = image(runner, user, "dependent", origin_workspace=w1)
     independent = image(runner, user, "independent", origin_workspace=w1)
-    w2 = Workspace.objects.create(
+    w2 = create_workspace(
         runner=runner,
         created_by=user,
         name="w2",
@@ -223,7 +262,7 @@ def test_force_physical_chain_excludes_independent_capture(runner, user):
     assert preview["counts"] == {"images": 2, "workspaces": 2}
     assert str(independent.id) not in [i["id"] for i in preview["images"]]
     base.refresh_from_db()
-    assert base.status == "ready" and not Task.objects.exists()
+    assert base.status == "ready" and not dispatched().exists()
     plan = request(runner, user, base, True)
     service = RunnerService(sio_server=AsyncMock())
     for obj in [w2, capture, w1, base]:
@@ -241,7 +280,7 @@ def test_force_physical_chain_excludes_independent_capture(runner, user):
         with pytest.raises(ConflictError, match="no undo"):
             Repo.cancel(runner.organization_id, row.id)
         Repo.tick()
-        assert Task.objects.count() == len(row.children)
+        assert dispatched().count() == len(row.children)
         finish(service, runner, task_id)
         Repo.tick()
         assert ImageDeletionRequest.objects.get(pk=row.id).phase == "waiting_inventory"
@@ -271,7 +310,7 @@ def test_cancel_retirement_and_changed_preview(runner, user):
     base.refresh_from_db()
     assert base.status == "ready"
     plan = request(runner, user, base, True)
-    ws = Workspace.objects.create(
+    ws = create_workspace(
         runner=runner, created_by=user, name="external", base_image_instance=base
     )
     observe(runner, [resource(base), resource(ws, [base.runner_ref])])
@@ -280,7 +319,7 @@ def test_cancel_retirement_and_changed_preview(runner, user):
         ImageDeletionRequest.objects.get(pk=plan["id"]).phase
         == "reconfirmation_required"
     )
-    assert not Task.objects.exists()
+    assert not dispatched().exists()
     with pytest.raises(ConflictError):
         Repo.request(
             runner.organization_id,
@@ -295,7 +334,7 @@ def test_cancel_retirement_and_changed_preview(runner, user):
         runner.organization_id, user, "image", base.id, "force", fresh["fingerprint"]
     )
     Repo.tick()
-    assert Task.objects.get().workspace_id == ws.id
+    assert dispatched().get().workspace_id == ws.id
 
 
 @pytest.mark.parametrize(
@@ -303,7 +342,7 @@ def test_cancel_retirement_and_changed_preview(runner, user):
 )
 def test_deferred_waits_for_every_pin_and_auto_advances(runner, user, status):
     base = image(runner, user)
-    ws = Workspace.objects.create(
+    ws = create_workspace(
         runner=runner,
         created_by=user,
         name="pin",
@@ -314,7 +353,7 @@ def test_deferred_waits_for_every_pin_and_auto_advances(runner, user, status):
     plan = request(runner, user, base)
     Repo.tick()
     assert ImageDeletionRequest.objects.get(pk=plan["id"]).phase == "waiting_dependency"
-    assert not Task.objects.exists()
+    assert not dispatched().exists()
     Workspace.objects.filter(pk=ws.id).update(status="deleted")
     observe(runner, [resource(base)])
     Repo.tick()
@@ -355,12 +394,12 @@ def test_bad_evidence_blocks_even_force(runner, user, bad):
         )
     request(runner, user, base)
     Repo.tick()
-    assert not Task.objects.exists()
+    assert not dispatched().exists()
 
 
 def test_owner_admin_crossorg_auth(runner, user):
     service = DeletionService()
-    base = image(runner, user)
+    base = superseded(runner, user)
     Membership.objects.create(
         user=user, organization=runner.organization, role="member"
     )
@@ -389,7 +428,7 @@ async def test_offline_restart_worker_no_http(runner, user):
     plan = request(runner, user, base)
     await RecoveryService().tick(AsyncMock())
     assert ImageDeletionRequest.objects.get(pk=plan["id"]).phase == "waiting_offline"
-    assert not Task.objects.exists()
+    assert not dispatched().exists()
     runner.status = "online"
     runner.save()
     observe(runner, [resource(base)])
@@ -466,7 +505,7 @@ def test_retirement_blocks_clone_and_capture(runner, user):
     from apps.runners.services.capture import CaptureService
 
     base = image(runner, user)
-    ws = Workspace.objects.create(
+    ws = create_workspace(
         runner=runner,
         created_by=user,
         name="source",
@@ -507,7 +546,7 @@ def test_false_and_stale_task_success_fenced(runner, user):
     Repo.tick()
     assert ImageDeletionRequest.objects.get(pk=row.id).phase == "waiting_inventory"
     Repo.tick()
-    assert Task.objects.count() == 1
+    assert dispatched().count() == 1
     base.refresh_from_db()
     assert base.status != "deleted"
 
@@ -520,7 +559,7 @@ def test_no_ref_ready_is_not_proof_of_no_bytes(runner, user):
     Repo.tick()
     base.refresh_from_db()
     assert base.status == "pending_deletion"
-    assert not Task.objects.exists()
+    assert not dispatched().exists()
 
 
 def test_definition_own_assignments_and_global_readonly(runner, user):
@@ -538,7 +577,7 @@ def test_definition_own_assignments_and_global_readonly(runner, user):
         row = ImageDeletionRequest.objects.get(pk=plan["id"])
         task_id = list(row.children.values())[-1]
         # Dict ordering isn't execution order; find the live task.
-        task_id = str(Task.objects.exclude(status="completed").get().id)
+        task_id = str(dispatched().exclude(status="completed").get().id)
         finish(service, runner, task_id)
         remaining = list(ImageInstance.objects.exclude(status="deleted"))
         observe(runner, [resource(i) for i in remaining])
@@ -551,39 +590,6 @@ def test_definition_own_assignments_and_global_readonly(runner, user):
         Repo.request(runner.organization_id, user, "definition", global_recipe.id)
 
 
-def test_legacy_migration_preserves_queued_without_physical_dispatch(runner, user):
-    from django.db import connection
-    from django.db.migrations.executor import MigrationExecutor
-
-    executor = MigrationExecutor(connection)
-    old = [("runners", "0022_imagedeletionrequest")]
-    executor.migrate(old)
-    try:
-        apps = executor.loader.project_state(old).apps
-        image_model = apps.get_model("runners", "ImageInstance")
-        queued = image_model.objects.create(
-            runner_id=runner.id,
-            created_by_id=user.id,
-            name="legacy",
-            runner_ref="/legacy",
-            status="pending_deletion",
-            is_legacy=True,
-        )
-        executor = MigrationExecutor(connection)
-        preserved = [("runners", "0023_preserve_delete_intents")]
-        executor.migrate(preserved)
-        image_model = executor.loader.project_state(preserved).apps.get_model(
-            "runners", "ImageInstance"
-        )
-        row = ImageDeletionRequest.objects.get(target_id=queued.id)
-        assert row.phase == "waiting_inventory" and row.children == {}
-        assert image_model.objects.get(pk=queued.id).runner_ref == "/legacy"
-        assert not Task.objects.exists()
-    finally:
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes())
-
-
 def test_runner_finished_failures_bounded_but_unknown_never_retry(runner, user):
     base = image(runner, user)
     observe(runner, [resource(base)])
@@ -591,7 +597,7 @@ def test_runner_finished_failures_bounded_but_unknown_never_retry(runner, user):
     service = RunnerService(sio_server=AsyncMock())
     for attempt in range(3):
         Repo.tick()
-        task = Task.objects.exclude(status="failed").get()
+        task = dispatched().exclude(status="failed").get()
         command = LifecycleCommand.objects.get(task=task)
         data = {
             **command.payload,
@@ -608,12 +614,12 @@ def test_runner_finished_failures_bounded_but_unknown_never_retry(runner, user):
         observe(runner, [resource(base)])
     Repo.tick()
     assert ImageDeletionRequest.objects.get(pk=plan["id"]).phase == "failed"
-    assert Task.objects.count() == 3
+    assert dispatched().count() == 3
 
 
 def test_real_qemu_domain_and_disk_join(runner, user):
     base = image(runner, user)
-    ws = Workspace.objects.create(
+    ws = create_workspace(
         runner=runner,
         created_by=user,
         name="vm",
@@ -635,11 +641,11 @@ def test_real_qemu_domain_and_disk_join(runner, user):
     assert preview["counts"] == {"images": 1, "workspaces": 1}
     request(runner, user, base, True)
     Repo.tick()
-    assert Task.objects.get().workspace_id == ws.id
-    finish(RunnerService(sio_server=AsyncMock()), runner, Task.objects.get().id)
+    assert dispatched().get().workspace_id == ws.id
+    finish(RunnerService(sio_server=AsyncMock()), runner, dispatched().get().id)
     observe(runner, [resource(base)])
     Repo.tick()
-    assert Task.objects.filter(type="delete_image").count() == 1
+    assert dispatched().filter(type="delete_image").count() == 1
 
 
 def test_changed_graph_withheld_before_outbox_emission(runner, user):
@@ -647,8 +653,8 @@ def test_changed_graph_withheld_before_outbox_emission(runner, user):
     observe(runner, [resource(base)])
     plan = request(runner, user, base, True)
     Repo.tick()
-    task = Task.objects.get()
-    ws = Workspace.objects.create(
+    task = dispatched().get()
+    ws = create_workspace(
         runner=runner, created_by=user, name="new dep", base_image_instance=base
     )
     observe(runner, [resource(base), resource(ws, [base.runner_ref])])
@@ -667,7 +673,7 @@ def test_rest_contract_and_owner_force_denial(runner, user):
     from apps.accounts.models import APIKey, APIKeyPermission
     from common.utils import generate_api_token, hash_token
 
-    base = image(runner, user)
+    base = superseded(runner, user)
     observe(runner, [resource(base)])
     membership = Membership.objects.create(
         user=user, organization=runner.organization, role="member"
@@ -720,8 +726,8 @@ def test_reconfirmation_new_leaves_preserves_prepared_task(runner, user):
     observe(runner, [resource(base)])
     request(runner, user, base, True)
     Repo.tick()
-    original = Task.objects.get()
-    ws = Workspace.objects.create(
+    original = dispatched().get()
+    ws = create_workspace(
         runner=runner,
         created_by=user,
         name="new",
@@ -735,15 +741,15 @@ def test_reconfirmation_new_leaves_preserves_prepared_task(runner, user):
         runner.organization_id, user, "image", base.id, "force", fresh["fingerprint"]
     )
     Repo.tick()
-    assert Task.objects.count() == 2
-    child = Task.objects.get(workspace=ws)
+    assert dispatched().count() == 2
+    child = dispatched().get(workspace=ws)
     assert not Repo.delivery_allowed(original.id)
     assert Repo.delivery_allowed(child.id)
     finish(RunnerService(sio_server=AsyncMock()), runner, child.id)
     observe(runner, [resource(base)])
     Repo.tick()
     assert Repo.delivery_allowed(original.id)
-    assert Task.objects.count() == 2
+    assert dispatched().count() == 2
 
 
 @pytest.mark.parametrize("target", ["assignment", "definition", "image"])
@@ -903,8 +909,9 @@ def test_force_real_qcow_overlay_domain_and_cloud_init(runner, user, tmp_path):
     runner_dir = root / "runner"
     if not (runner_dir / ".venv/bin/python").exists():
         pytest.skip("Requires runner environment and qemu-img")
-    base = image(runner, user, "published")
-    ws = Workspace.objects.create(
+    # Unpublished until the runner reports where it stored the version.
+    base = image(runner, user, "published", runner_ref="")
+    ws = create_workspace(
         runner=runner,
         created_by=user,
         name="full VM",
@@ -914,7 +921,7 @@ def test_force_real_qcow_overlay_domain_and_cloud_init(runner, user, tmp_path):
     output = tmp_path / "scan.json"
     # Only libvirt is mocked: qemu-img creates/inspects the base and overlay.
     code = """
-import asyncio, json, sys, uuid
+import asyncio, json, sys
 from pathlib import Path
 from dataclasses import asdict
 sys.path.insert(0, 'tests')
@@ -925,7 +932,7 @@ async def run():
     source = r._disk_dir / 'source.qcow2'
     qcow(source)
     await r._publish_image(source, base, {
-        'artifact_id': sys.argv[2], 'operation_id': str(uuid.uuid4())
+        'artifact_id': sys.argv[2], 'operation_id': sys.argv[5]
     })
     source.unlink()
     disk = r._disk_path(sys.argv[3])
@@ -945,6 +952,7 @@ asyncio.run(run())
             str(base.id),
             str(ws.id),
             str(output),
+            str(base.creating_task_id),
         ],
         cwd=runner_dir,
         check=True,
@@ -983,15 +991,15 @@ def test_deletion_views_name_workspaces_for_their_owner_only(runner, user):
     Membership.objects.create(
         user=user, organization=runner.organization, role="member"
     )
-    base = image(runner, admin)
-    private = Workspace.objects.create(
+    base = superseded(runner, admin)
+    private = create_workspace(
         runner=runner,
         created_by=user,
         name="secret-project",
         status="stopped",
         base_image_instance=base,
     )
-    own = Workspace.objects.create(
+    own = create_workspace(
         runner=runner,
         created_by=admin,
         name="admin-box",

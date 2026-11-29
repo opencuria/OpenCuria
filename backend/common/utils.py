@@ -5,7 +5,6 @@ Shared utility functions for opencuria backend.
 from __future__ import annotations
 
 import hashlib
-import os
 import secrets
 import uuid
 
@@ -36,47 +35,12 @@ def verify_token(token: str, token_hash: str) -> bool:
 # Credential encryption (Fernet)
 # ---------------------------------------------------------------------------
 
-_FERNET_KEY_GENERATION_HINT = (
-    'Generate one with: python -c "from cryptography.fernet import Fernet; '
-    'print(Fernet.generate_key().decode())"'
-)
-
-
-def _is_placeholder_encryption_key(key: str) -> bool:
-    """Return whether *key* is an unconfigured template value."""
-    return key.startswith("CHANGE_ME")
-
-
-def _fernet_from_secret_key() -> Fernet:
-    """Derive a Fernet instance from ``DJANGO_SECRET_KEY``."""
-    import base64
-
-    from django.conf import settings
-
-    digest = hashlib.sha256(settings.SECRET_KEY.encode()).digest()
-    fernet_key = base64.urlsafe_b64encode(digest)
-    return Fernet(fernet_key)
-
 
 def _get_fernet() -> Fernet:
-    """Return a Fernet instance using the configured encryption key.
+    """Return a Fernet instance for ``settings.CREDENTIAL_ENCRYPTION_KEY``."""
+    from django.conf import settings
 
-    The key is read from the ``CREDENTIAL_ENCRYPTION_KEY`` environment
-    variable. Placeholder values (``CHANGE_ME*``) and unset values fall
-    back to a deterministic key derived from ``DJANGO_SECRET_KEY`` for
-    development convenience (NOT recommended for production).
-    """
-    key = os.getenv("CREDENTIAL_ENCRYPTION_KEY")
-    if key and not _is_placeholder_encryption_key(key):
-        try:
-            return Fernet(key.encode())
-        except ValueError as exc:
-            raise ValueError(
-                "CREDENTIAL_ENCRYPTION_KEY is set but is not a valid "
-                f"Fernet key. {_FERNET_KEY_GENERATION_HINT}"
-            ) from exc
-
-    return _fernet_from_secret_key()
+    return Fernet(settings.CREDENTIAL_ENCRYPTION_KEY)
 
 
 def encrypt_value(plaintext: str) -> str:

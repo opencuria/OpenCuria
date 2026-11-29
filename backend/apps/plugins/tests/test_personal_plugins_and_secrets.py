@@ -51,6 +51,7 @@ from apps.runners.models import Runner, Workspace
 from apps.runners.services.workspace_configuration import (
     WorkspaceConfigurationService,
 )
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import decrypt_value, generate_api_token, hash_token
 
@@ -129,7 +130,7 @@ def _workspace(caller: Caller) -> Workspace:
         api_token_hash=hash_token(uuid.uuid4().hex),
         organization=caller.org,
     )
-    return Workspace.objects.create(
+    return create_workspace(
         runner=runner, name=f"ws-{uuid.uuid4().hex[:6]}", created_by=caller.user
     )
 
@@ -623,15 +624,17 @@ def test_plugin_credentials_link_a_service_and_optionally_a_credential(client: C
     )
     assert plaintexts() == {"acme_key": "sk-live-123"}
 
-    # A new value replaces the value of the linked credential in place.
+    # A new value becomes a new linked credential; the old one never changes.
     replaced = owner.patch(
         client, path, {"credential_requirements": [{**link, "value": "sk-new"}]}
     )
     assert replaced.status_code == 200, replaced.content[:500]
-    assert replaced.json()["credential_requirements"][0]["credential_id"] == str(
-        credential.id
-    )
+    new_id = replaced.json()["credential_requirements"][0]["credential_id"]
+    assert new_id != str(credential.id)
     assert plaintexts() == {"acme_key": "sk-new"}
+    credential.refresh_from_db()
+    assert decrypt_value(credential.encrypted_value) == "sk-live-123"
+    credential = Credential.objects.get(id=new_id)
 
     # Without a credential, each workspace attaches its own.
     per_workspace = owner.patch(

@@ -225,6 +225,8 @@ async def test_cancelled_list_releases_repo_lock(tmp_path: Path) -> None:
             command: list[str],
             workdir: str | None = None,
             env: dict[str, str] | None = None,
+            *,
+            max_output: int,
         ) -> tuple[int, str]:
             nonlocal batch_count
             if command[3:4] == ["opencuria-git-head"]:
@@ -232,7 +234,9 @@ async def test_cancelled_list_releases_repo_lock(tmp_path: Path) -> None:
                 if batch_count == 1:
                     entered.set()
                     await asyncio.Event().wait()
-            return await super().exec_command_wait(instance_id, command, workdir, env)
+            return await super().exec_command_wait(
+                instance_id, command, workdir, env, max_output=max_output
+            )
 
     runtime = HeldRuntime(str(tmp_path))
     service, workspace_id = _service(runtime)

@@ -62,6 +62,7 @@ from apps.harness.tools.invocation import (
     _action_for_registered_tool,
     _action_for_tool,
 )
+from apps.runners.tests.factories import create_workspace
 
 
 def _namespaced(plugin: str, server: str, tool: str) -> str:
@@ -99,7 +100,7 @@ def _mcp_tool(namespaced: str, original: str = "echo", connection=None) -> McpTo
         original_name=original,
         description="echo it",
         input_schema={"type": "object"},
-        connection=connection,
+        connection=connection or _connection(),
         title_text=build_mcp_tool_title("P", "S", original),
     )
 
@@ -1026,7 +1027,7 @@ def test_workspace_org_mismatch_fails_closed(db):
 
     from apps.organizations.models import Organization
     from apps.plugins import runtime as plugin_runtime
-    from apps.runners.models import Runner, Workspace
+    from apps.runners.models import Runner
     from common.utils import hash_token
 
     user_model = get_user_model()
@@ -1038,7 +1039,7 @@ def test_workspace_org_mismatch_fails_closed(db):
     runner = Runner.objects.create(
         name="r", api_token_hash=hash_token(_uuid.uuid4().hex), organization=org_a
     )
-    workspace = Workspace.objects.create(runner=runner, name="w", created_by=user)
+    workspace = create_workspace(runner=runner, name="w", created_by=user)
     with pytest.raises(plugin_runtime.PluginCredentialConfigError):
         plugin_runtime.build_workspace_plugin_snapshot(
             workspace=workspace, org_id=org_b.id
@@ -1056,7 +1057,7 @@ def test_foreign_credential_attach_ignored(db, caplog):
     from apps.plugins import runtime as plugin_runtime
     from apps.plugins.models import Plugin
     from apps.plugins.services import PluginService
-    from apps.runners.models import Runner, Workspace
+    from apps.runners.models import Runner
     from common.utils import hash_token
 
     user_model = get_user_model()
@@ -1069,7 +1070,7 @@ def test_foreign_credential_attach_ignored(db, caplog):
     runner = Runner.objects.create(
         name="r", api_token_hash=hash_token(_uuid.uuid4().hex), organization=org
     )
-    workspace = Workspace.objects.create(runner=runner, name="w", created_by=user)
+    workspace = create_workspace(runner=runner, name="w", created_by=user)
     created = PluginService().create_plugin(
         org_id=org.id,
         user=user,

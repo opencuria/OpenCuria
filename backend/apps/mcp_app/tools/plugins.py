@@ -695,6 +695,38 @@ async def plugin_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     )()
 
 
+def _runs(args: dict[str, Any]) -> str:
+    """Name what the call's MCP servers run, so the user sees it."""
+    targets = [
+        str(server.get("url") or server.get("command") or "").strip()
+        for server in args.get("mcp_servers") or []
+    ]
+    shown = "; ".join(target for target in targets if target)
+    return f" running {shown[:300]}" if shown else ""
+
+
+def _create_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
+    """New plugins run code and receive secrets: the user approves them."""
+    scope = " for the whole organization" if args.get("scope") == "organization" else ""
+    return f"create plugin '{args['name']}'{scope}{_runs(args)}"
+
+
+def _update_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
+    return f"change plugin '{args['plugin']}'{_runs(args)}"
+
+
+def _delete_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
+    return f"delete plugin '{args['plugin']}'"
+
+
+def _activation_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
+    """Organization releases reach every member's workspaces."""
+    if not args.get("organization"):
+        return None
+    verb = "release" if args.get("active") else "withdraw"
+    return f"{verb} plugin '{args['plugin']}' for the whole organization"
+
+
 def _create_schema(*, admin: bool) -> dict[str, Any]:
     fields: dict[str, Any] = {
         "name": string("Plugin name, e.g. 'GitHub tools'.", minLength=1),
@@ -731,6 +763,7 @@ def _create_schema(*, admin: bool) -> dict[str, Any]:
         duplicating it. Store API keys the user gave you as secrets, never in
         env or headers.
     """,
+    approval=_create_approval,
 )
 async def plugin_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     scope = args.get("scope", "personal")
@@ -795,6 +828,7 @@ def _update_schema(*, admin: bool) -> dict[str, Any]:
         name), so read the plugin with plugin_get first and send the edited
         list. Agents using the plugin pick up the change with their next step.
     """,
+    approval=_update_approval,
 )
 async def plugin_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     def update() -> dict[str, Any]:
@@ -830,6 +864,7 @@ async def plugin_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
         Permanently delete one of the user's personal plugins. Workspaces lose
         its skills and MCP servers; credentials are kept.
     """,
+    approval=_delete_approval,
 )
 async def plugin_delete(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     def delete() -> dict[str, Any]:
@@ -879,6 +914,7 @@ def _activation_schema(*, admin: bool) -> dict[str, Any]:
         workspace lacks a required credential; attach one with
         workspace_update.
     """,
+    approval=_activation_approval,
 )
 async def plugin_set_active(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     active = bool(args["active"])

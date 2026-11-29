@@ -1,11 +1,6 @@
 """Interrupted builds must leave retryable metadata and keep current versions."""
 
-from importlib import import_module
-from types import SimpleNamespace
-
 import pytest
-from django.apps import apps
-from django.db import connection
 
 from apps.organizations.models import Membership
 from apps.runners.disposition_repository import DispositionRepository
@@ -125,55 +120,3 @@ def test_wrong_runner_cannot_fail_build_or_close_interruption(
     Membership.objects.create(user=user, organization=runner.organization, role="admin")
     with pytest.raises(NotFoundError):
         DispositionService.authorized(user, uuid.uuid4(), task.id, admin=True)
-
-
-@pytest.mark.parametrize("has_current", [False, True])
-@pytest.mark.parametrize("deleting", [False, True])
-def test_migration_repairs_existing_stale_jobs_preserving_images_and_delete_intent(
-    definition, runner, user, has_current, deleting
-):
-    current = None
-    if has_current:
-        job, current, task = request(definition, runner, user)
-        assert finish(job, current, task)
-    job, image, task = request(definition, runner, user)
-    task.status = "failed"
-    task.save(update_fields=["status"])
-    if deleting:
-        job.status = "pending_deletion"
-        job.save(update_fields=["status"])
-        image.status = "pending_deletion"
-        image.save(update_fields=["status"])
-    migration = import_module(
-        "apps.runners.migrations.0030_reconcile_interrupted_builds"
-    )
-    editor = SimpleNamespace(connection=connection)
-    migration.reconcile_interrupted_builds(apps, editor)
-    migration.reconcile_interrupted_builds(apps, editor)
-    job.refresh_from_db()
-    image.refresh_from_db()
-    assert job.pending_generation_id is None
-    assert job.current_generation_id == (current.id if current else None)
-    assert image.status == ("pending_deletion" if deleting else "failed")
-    assert job.status == (
-        "pending_deletion" if deleting else ("active" if has_current else "failed")
-    )
-
-
-def test_migration_closes_older_failed_generation_without_touching_a_live_build(
-    definition, runner, user
-):
-    job, older, task = request(definition, runner, user)
-    task.status = "failed"
-    task.save(update_fields=["status"])
-    job, newer, _ = request(definition, runner, user)
-    migration = import_module(
-        "apps.runners.migrations.0030_reconcile_interrupted_builds"
-    )
-    migration.reconcile_interrupted_builds(apps, SimpleNamespace(connection=connection))
-    older.refresh_from_db()
-    newer.refresh_from_db()
-    job.refresh_from_db()
-    assert older.status == "failed"
-    assert newer.status == "building"
-    assert job.pending_generation_id == newer.id and job.status == "pending"

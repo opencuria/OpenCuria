@@ -25,6 +25,7 @@ from common.guest_os import WINDOWS
 from common.utils import decrypt_value
 
 from .bundled import computer_use
+from .catalog import PLAYWRIGHT_MCP_WINDOWS_ARGS, PLAYWRIGHT_PLUGIN_SLUG
 from .credential_links import usable_credential
 from .models import (
     Plugin,
@@ -51,7 +52,6 @@ from .runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )
-from .services import PLAYWRIGHT_MCP_WINDOWS_ARGS, PLAYWRIGHT_PLUGIN_SLUG
 
 logger = logging.getLogger(__name__)
 

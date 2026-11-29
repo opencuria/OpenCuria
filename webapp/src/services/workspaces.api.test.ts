@@ -3,10 +3,13 @@ import { get, post } from './api'
 import {
   copyDesktopSelectionDuringGesture,
   getDesktopStatus,
+  getWorkspace,
   recreateWorkspace,
   renewDesktop,
   startDesktop,
+  startTerminal,
   stopDesktop,
+  stopProcess,
 } from './workspaces.api'
 
 const apiMocks = vi.hoisted(() => ({ postDuringClipboardGesture: vi.fn() }))
@@ -28,6 +31,26 @@ vi.mock('./api', () => {
 })
 
 beforeEach(() => vi.clearAllMocks())
+describe('workspace paths', () => {
+  it('keeps plain ids readable', () => {
+    getWorkspace('ws-1')
+    stopProcess('ws-1', 'proc-1')
+    expect(get).toHaveBeenCalledWith('/workspaces/ws-1/')
+    expect(post).toHaveBeenCalledWith('/workspaces/ws-1/processes/proc-1/stop/')
+  })
+
+  it('cannot be steered to other API paths by a crafted route id', () => {
+    // `/workspaces/..%2Fapi-keys%2F%3F` reaches the view as this id.
+    getWorkspace('../api-keys/?')
+    startTerminal('../workspaces/other/stop/?', 80, 24)
+    expect(get).toHaveBeenCalledWith('/workspaces/..%2Fapi-keys%2F%3F/')
+    expect(post).toHaveBeenCalledWith(
+      '/workspaces/..%2Fworkspaces%2Fother%2Fstop%2F%3F/terminal/',
+      { cols: 80, rows: 24, client_id: undefined },
+    )
+  })
+})
+
 describe('desktop viewer transport', () => {
   const intent = { viewer_client_id: 'client-id', intent_revision: 7 }
   it('sends the same viewer intent on start, stop and renew', () => {
@@ -87,7 +110,7 @@ describe('clipboard selection transport', () => {
     expect(copyDesktopSelectionDuringGesture('workspace/a', window, true)).toBe(response.text)
     expect(postDuringClipboardGesture).toHaveBeenCalledOnce()
     expect(postDuringClipboardGesture).toHaveBeenCalledWith(
-      '/workspaces/workspace/a/desktop/clipboard/read/',
+      '/workspaces/workspace%2Fa/desktop/clipboard/read/',
       { copy_selection: true, shift: true },
       window,
     )

@@ -68,6 +68,10 @@ class ConversationService:
             raise NotFoundError("HarnessSession", str(session_id))
         return session
 
+    def root_id(self, session: HarnessSession) -> uuid.UUID:
+        """Return the id of the top-level chat *session* belongs to."""
+        return self.sessions.get_root_id(session)
+
     def list_sessions(self, workspace_id: uuid.UUID) -> list[HarnessSession]:
         """Return all sessions of a workspace."""
         return self.sessions.list_for_workspace(workspace_id)

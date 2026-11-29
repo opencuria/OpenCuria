@@ -23,7 +23,8 @@ from apps.harness.scheduled_messages import (
 )
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
 from common.utils import generate_api_token, hash_token
 
@@ -56,7 +57,7 @@ def setup(db):
         sid=f"schedule-{uuid.uuid4().hex[:8]}",
         organization=org,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner, name="Owned", status=WorkspaceStatus.RUNNING, created_by=owner
     )
     session = HarnessSession.objects.create(

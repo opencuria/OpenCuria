@@ -33,6 +33,10 @@ from asyncssh.constants import PTY_IUTF8
 
 from ..config import RunnerSettings
 from .base import (
+    CLIPBOARD_OUTPUT_LIMIT,
+    COMMAND_OUTPUT_LIMIT,
+    PROBE_OUTPUT_LIMIT,
+    CommandOutputLimitError,
     ImageArtifactInfo,
     ProcessHandle,
     PtyHandle,
@@ -89,6 +93,15 @@ from .managed_process import (
     managed_argv,
     managed_isolated_argv,
 )
+from .network_filter import (
+    WORKSPACE_FILTER,
+    EgressPolicy,
+    GuestNetwork,
+    ephemeral_port_range,
+    host_ipv4_addresses,
+    interface_xml,
+    workspace_filter_xml,
+)
 from .recovery import RecoveryConflict
 from .rfb import RFBClient
 from .storage import (
@@ -97,7 +110,7 @@ from .storage import (
     storage_mutation,
     workspace_mutation,
 )
-from .stream_wrapper import shell_quote_argv, stream_wrapper_argv
+from .stream_wrapper import shell_quote_argv, stream_wrapper_argv, validated_env
 from .windows_media import (
     BASE_DISK_GB,
     VIRTIO_WIN,
@@ -119,6 +132,9 @@ _SSH_CLOSE_TIMEOUT = 2.0
 # Terminal clients send UTF-8. Without IUTF8 the guest line discipline erases
 # one byte per Backspace and leaves invisible fragments in line-buffered input.
 _TERMINAL_MODES = {PTY_IUTF8: 1}
+
+#: Bytes read per call from a bounded command's stdout or stderr.
+_EXEC_READ_CHUNK = 64 * 1024
 
 # Guest filesystem whose usage is reported with the VM metrics.
 _GUEST_DISK_PATH = "/workspace"
@@ -160,6 +176,35 @@ def _parse_df_usage(output: str) -> dict[str, int]:
             "guest_disk_free_bytes": free_kib * 1024,
         }
     return {}
+
+
+async def _read_bounded(
+    process: asyncssh.SSHClientProcess, max_output: int
+) -> tuple[bytes, bytes]:
+    """Drain stdout and stderr; raise once together they exceed *max_output*."""
+    remaining = max_output
+
+    async def drain(stream: asyncssh.SSHReader) -> bytes:
+        nonlocal remaining
+        data = bytearray()
+        while chunk := await stream.read(_EXEC_READ_CHUNK):
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise CommandOutputLimitError(max_output)
+            data += chunk
+        return bytes(data)
+
+    readers = [
+        asyncio.ensure_future(drain(process.stdout)),
+        asyncio.ensure_future(drain(process.stderr)),
+    ]
+    try:
+        stdout, stderr = await asyncio.gather(*readers)
+    finally:
+        for reader in readers:
+            reader.cancel()
+        await asyncio.gather(*readers, return_exceptions=True)
+    return stdout, stderr
 
 
 @dataclass
@@ -210,7 +255,7 @@ def _domain_xml(
     memory_mb: int,
     disk_path: str,
     cloud_init_iso: str,
-    network: str | None,
+    network: GuestNetwork | None,
     *,
     guest: GuestOS | None = None,
     serial_log: str | None = None,
@@ -219,11 +264,11 @@ def _domain_xml(
     """Build a libvirt domain XML definition.
 
     Each VM is connected to its own dedicated isolated network (created by
-    ``QemuRuntime._create_workspace_network``); ``network=None`` defines a guest
-    without any NIC. No MAC address is pinned: Linux guests configure their
-    static IP from the seed, Windows guests lease the same address via DHCP.
-    Guest-specific firmware and devices come from ``guest``; a Linux definition
-    is unchanged.
+    ``QemuRuntime._create_workspace_network``) through the workspace egress
+    filter; ``network=None`` defines a guest without any NIC. No MAC address
+    is pinned: Linux guests configure their static IP from the seed, Windows
+    guests lease the same address via DHCP. Guest-specific firmware and
+    devices come from ``guest``; a Linux definition is unchanged.
     """
     xml = _base_domain_xml(name, vcpus, memory_mb, disk_path, cloud_init_iso, network)
     if guest is None or guest.name == LINUX:
@@ -245,19 +290,11 @@ def _base_domain_xml(
     memory_mb: int,
     disk_path: str,
     cloud_init_iso: str,
-    network: str | None,
+    network: GuestNetwork | None,
 ) -> str:
     """Return the guest-independent domain definition."""
     memory_kb = memory_mb * 1024
-    interface = (
-        f"""    <interface type='network'>
-      <source network='{network}'/>
-      <model type='virtio'/>
-    </interface>
-"""
-        if network
-        else ""
-    )
+    interface = interface_xml(network) if network else ""
     return f"""\
 <domain type='kvm'>
   <name>{name}</name>
@@ -868,21 +905,8 @@ class QemuRuntime(RuntimeBackend):
         overlaps with the host uplink (for example ``enp1s0``) or another
         existing libvirt network.
         """
-        reserved: list[ipaddress.IPv4Network] = []
-
         # Incomplete host or libvirt observations never prove a subnet free.
-        result = subprocess.run(
-            ["ip", "-o", "-f", "inet", "addr", "show"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        for line in result.stdout.splitlines():
-            parts = line.split()
-            if len(parts) < 4:
-                raise RuntimeError("Invalid host IPv4 interface observation")
-            reserved.append(ipaddress.IPv4Network(parts[3], strict=False))
+        reserved = [interface.network for interface in self._host_ipv4_interfaces()]
 
         for net in self._libvirt_conn().listAllNetworks(0):
             root = ET.fromstring(net.XMLDesc(0))
@@ -899,6 +923,48 @@ class QemuRuntime(RuntimeBackend):
                 reserved.append(ipaddress.IPv4Network(f"{address}/{prefix}", strict=False))
 
         return reserved
+
+    @staticmethod
+    def _host_ipv4_interfaces() -> list[ipaddress.IPv4Interface]:
+        """Return every IPv4 address of this host with its prefix (blocking)."""
+        result = subprocess.run(
+            ["ip", "-o", "-f", "inet", "addr", "show"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        interfaces: list[ipaddress.IPv4Interface] = []
+        for line in result.stdout.splitlines():
+            parts = line.split()
+            if len(parts) < 4:
+                raise RuntimeError("Invalid host IPv4 interface observation")
+            interfaces.append(ipaddress.IPv4Interface(parts[3]))
+        return interfaces
+
+    def _sync_workspace_filter(self) -> None:
+        """Define the guest egress filter when its rules changed (blocking).
+
+        The rules name this host's current addresses, so every new guest
+        network refreshes them; libvirt re-applies a redefined filter to
+        running guests.
+        """
+        xml = workspace_filter_xml(
+            EgressPolicy(
+                host_addresses=host_ipv4_addresses(self._host_ipv4_interfaces()),
+                allowed_networks=self._settings.workspace_allowed_networks,
+                ephemeral_ports=ephemeral_port_range(),
+            )
+        )
+        if self.__dict__.get("_workspace_filter_xml") == xml:
+            return
+        self._libvirt_conn().nwfilterDefineXML(xml)
+        self.__dict__["_workspace_filter_xml"] = xml
+        logger.info("workspace_filter_defined", filter=WORKSPACE_FILTER)
+
+    async def prepare_host(self) -> None:
+        """Define the host-wide libvirt objects guests rely on (runner start)."""
+        await asyncio.to_thread(self._sync_workspace_filter)
 
     def _pick_workspace_subnet(self) -> tuple[str, str, str]:
         """Find an unused /30 subnet in 10.100.0.0/16.
@@ -931,7 +997,7 @@ class QemuRuntime(RuntimeBackend):
 
     async def _create_workspace_network(
         self, instance_id: str, *, dhcp: bool = False
-    ) -> tuple[str, str]:
+    ) -> GuestNetwork:
         """Create a dedicated isolated /30 NAT network for this workspace.
 
         Each workspace gets its own libvirt network with a unique /30 subnet
@@ -939,9 +1005,8 @@ class QemuRuntime(RuntimeBackend):
         can reach the internet, but VMs on different networks cannot reach
         each other because they are on separate bridge interfaces. With
         ``dhcp`` the network leases exactly the deterministic guest address,
-        so a guest that configures its NIC by DHCP gets the same IP.
-
-        Returns ``(gateway_ip, vm_ip)``.
+        so a guest that configures its NIC by DHCP gets the same IP. Guest
+        interfaces attach through the egress filter, synced here first.
         """
 
         def _create() -> tuple[str, str]:
@@ -952,6 +1017,7 @@ class QemuRuntime(RuntimeBackend):
             ):
                 raise FileExistsError("Workspace domain already exists")
             gateway, vm_ip, netmask = self._pick_workspace_subnet()
+            self._sync_workspace_filter()
             net_name = self._workspace_network_name(instance_id)
             lease = (
                 f"<dhcp><range start='{vm_ip}' end='{vm_ip}'/></dhcp>" if dhcp else ""
@@ -977,14 +1043,19 @@ class QemuRuntime(RuntimeBackend):
             return gateway, vm_ip
 
         gateway, vm_ip = await asyncio.to_thread(_create)
+        network = GuestNetwork(
+            name=self._workspace_network_name(instance_id),
+            gateway=gateway,
+            address=vm_ip,
+        )
         logger.info(
             "vm_network_created",
             instance_id=instance_id,
-            network=self._workspace_network_name(instance_id),
+            network=network.name,
             gateway=gateway,
             vm_ip=vm_ip,
         )
-        return gateway, vm_ip
+        return network
 
     async def _destroy_workspace_network(self, instance_id: str) -> None:
         """Stop and undefine the per-workspace libvirt network."""
@@ -1448,7 +1519,13 @@ class QemuRuntime(RuntimeBackend):
             f" && cat {state}/{result_name} && rm -f {state}/{result_name}"
         )
         code, stdout, _ = await asyncio.wait_for(
-            self.exec_with_input(instance_id, ["sh", "-c", command], request),
+            self.exec_with_input(
+                instance_id,
+                ["sh", "-c", command],
+                request,
+                # Results carry base64 clipboard text inside a JSON envelope.
+                max_output=CLIPBOARD_OUTPUT_LIMIT * 2,
+            ),
             timeout + 15,
         )
         if code != 0 or not stdout.strip():
@@ -1622,15 +1699,17 @@ class QemuRuntime(RuntimeBackend):
         Shared by workspace creation, clones, image builds and capture copies;
         the guest strategy decides firmware, devices, DHCP and seed contents.
         """
-        vm_ip = gateway = None
-        network_name = None
+        guest_network = None
         if network:
-            gateway, vm_ip = await self._create_workspace_network(
+            guest_network = await self._create_workspace_network(
                 instance_id, **({"dhcp": True} if guest.dhcp else {})
             )
-            network_name = self._workspace_network_name(instance_id)
         cloud_init_iso = await self._create_cloud_init_iso(
-            instance_id, vm_ip=vm_ip, gateway=gateway, guest=guest, action=seed_action
+            instance_id,
+            vm_ip=guest_network.address if guest_network else None,
+            gateway=guest_network.gateway if guest_network else None,
+            guest=guest,
+            action=seed_action,
         )
         domain_xml = _domain_xml(
             name=self._domain_name(instance_id),
@@ -1638,7 +1717,7 @@ class QemuRuntime(RuntimeBackend):
             memory_mb=memory_mb,
             disk_path=str(disk),
             cloud_init_iso=str(cloud_init_iso),
-            network=network_name,
+            network=guest_network,
             guest=guest,
             serial_log=(
                 None if guest.name == LINUX else str(self._serial_log_path(instance_id))
@@ -2078,22 +2157,27 @@ class QemuRuntime(RuntimeBackend):
         command: list[str],
         workdir: str | None = None,
         env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
-        """Execute a command and wait for completion.
+        """Execute a command and wait for completion; stdin is closed.
 
-        Cancellation of the awaiting caller does not kill the remote SSH
-        command — ``ssh.run`` exposes no process handle, so the command runs
-        to completion in the VM. Cancelling only stops waiting for the result.
+        Output beyond *max_output* bytes and cancellation of the caller close
+        the SSH channel, which ends the guest command with SIGPIPE/SIGHUP.
         """
         ssh = await self._get_ssh(instance_id)
         cmd_str = await self._guest_command(
             instance_id, self._build_shell_command(command, workdir, env)
         )
-
-        result = await ssh.run(cmd_str, check=False)
-        exit_code = self._require_exit_status(result)
-        output = (result.stdout or "") + (result.stderr or "")
-        return exit_code, output
+        process = await ssh.create_process(cmd_str, encoding=None)
+        try:
+            process.stdin.write_eof()
+            stdout, stderr = await _read_bounded(process, max_output)
+            await process.wait_closed()
+        finally:
+            process.close()
+        exit_code = self._require_exit_status(process)
+        return exit_code, (stdout + stderr).decode("utf-8", "replace")
 
     async def exec_with_input(
         self,
@@ -2101,10 +2185,13 @@ class QemuRuntime(RuntimeBackend):
         command: list[str],
         data: bytes,
         workdir: str | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str, str]:
         """Run a command with ``data`` on stdin; return exit code, stdout, stderr.
 
         For secrets that must not appear in a command line or a guest file.
+        Output is bounded like :meth:`exec_command_wait`.
         """
         ssh = await self._get_ssh(instance_id)
         process = await ssh.create_process(
@@ -2116,9 +2203,7 @@ class QemuRuntime(RuntimeBackend):
         try:
             process.stdin.write(data)
             process.stdin.write_eof()
-            stdout, stderr = await asyncio.gather(
-                process.stdout.read(), process.stderr.read()
-            )
+            stdout, stderr = await _read_bounded(process, max_output)
             await process.wait_closed()
         finally:
             process.close()
@@ -2185,24 +2270,20 @@ class QemuRuntime(RuntimeBackend):
         workdir: str | None = None,
         env: dict[str, str] | None = None,
     ) -> str:
-        """Build a shell command string with optional workdir and env."""
+        """Build a shell command string with optional workdir and env.
+
+        Workdir, env values and argv words are shell-quoted, so model or
+        user supplied values stay data; env keys must be identifiers and
+        an invalid one raises ``ValueError`` before anything runs.
+        """
         parts: list[str] = ['export PATH="$HOME/.local/bin:$PATH"']
-        if env:
-            for k, v in env.items():
-                # Escape single quotes in value
-                escaped_v = str(v).replace("'", "'\\''")
-                parts.append(f"export {k}='{escaped_v}'")
+        parts.extend(
+            f"export {key}={shlex.quote(value)}"
+            for key, value in validated_env(env).items()
+        )
         if workdir:
-            parts.append(f"cd '{workdir}'")
-
-        # Join the actual command — each arg is single-quoted with internal
-        # single quotes escaped via the '"'"' technique so that arbitrary
-        # prompt text (including newlines and quotes) is passed verbatim.
-        def _sq(s: str) -> str:
-            return "'" + s.replace("'", "'\\''") + "'"
-
-        cmd_str = " ".join(_sq(c) for c in command)
-        parts.append(cmd_str)
+            parts.append(f"cd -- {shlex.quote(workdir)}")
+        parts.append(shell_quote_argv([str(word) for word in command]))
         return " && ".join(parts)
 
     async def exec_pty(
@@ -2686,7 +2767,11 @@ class QemuRuntime(RuntimeBackend):
         """
         try:
             exit_code, output = await asyncio.wait_for(
-                self.exec_command_wait(instance_id, ["df", "-Pk", _GUEST_DISK_PATH]),
+                self.exec_command_wait(
+                    instance_id,
+                    ["df", "-Pk", _GUEST_DISK_PATH],
+                    max_output=PROBE_OUTPUT_LIMIT,
+                ),
                 timeout=_GUEST_DISK_USAGE_TIMEOUT,
             )
         except (RuntimeError, OSError, asyncssh.Error, asyncio.TimeoutError):
@@ -2781,7 +2866,10 @@ class QemuRuntime(RuntimeBackend):
         and shell settings, whatever base installation they derive from.
         """
         code, stdout, stderr = await self.exec_with_input(
-            instance_id, ["bash", "-s"], windows_configure_script()
+            instance_id,
+            ["bash", "-s"],
+            windows_configure_script(),
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if progress_callback is not None:
             for line in (stdout + stderr).splitlines():
@@ -2820,9 +2908,12 @@ class QemuRuntime(RuntimeBackend):
         if proc.returncode != 0:
             raise RuntimeError(f"Failed to create the Windows system disk: {stderr.decode()}")
         await asyncio.to_thread(disk.chmod, FILE_MODE)
-        gateway, vm_ip = await self._create_workspace_network(instance_id, dhcp=True)
+        guest_network = await self._create_workspace_network(instance_id, dhcp=True)
         seed = await self._create_cloud_init_iso(
-            instance_id, vm_ip=vm_ip, gateway=gateway, guest=guest
+            instance_id,
+            vm_ip=guest_network.address,
+            gateway=guest_network.gateway,
+            guest=guest,
         )
         root = ET.fromstring(
             _domain_xml(
@@ -2831,7 +2922,7 @@ class QemuRuntime(RuntimeBackend):
                 memory_mb=max(self._settings.qemu_build_memory_mb, guest.min_memory_mb),
                 disk_path=str(disk),
                 cloud_init_iso=str(seed),
-                network=self._workspace_network_name(instance_id),
+                network=guest_network,
                 guest=guest,
                 serial_log=str(self._serial_log_path(instance_id)),
                 vdagent=await self._libvirt_at_least(LIBVIRT_QEMU_VDAGENT),

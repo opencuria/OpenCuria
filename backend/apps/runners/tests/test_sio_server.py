@@ -16,13 +16,13 @@ from apps.runners.models import (
     InventorySnapshot,
     Runner,
     RunnerSystemMetrics,
-    Workspace,
 )
 from apps.runners.operations import OperationRepository
 from apps.runners.repositories import TaskRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import RESULT_METHODS
 from apps.runners.sio_server import _frontend_user_can_access_workspace
+from apps.runners.tests.factories import create_workspace
 from common.utils import hash_token
 
 
@@ -161,7 +161,7 @@ async def test_frontend_workspace_access_is_owner_scoped():
         sid="sio-sid",
         organization=org,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         name="Owner Workspace",
         status=WorkspaceStatus.RUNNING,
@@ -178,7 +178,7 @@ async def test_frontend_workspace_access_is_owner_scoped():
         email=f"sio-outsider-{uuid.uuid4().hex[:6]}@example.com",
         password="secret",
     )
-    foreign = Workspace.objects.create(
+    foreign = create_workspace(
         runner=runner,
         name="Outsider Workspace",
         status=WorkspaceStatus.RUNNING,
@@ -226,8 +226,9 @@ async def test_runner_heartbeat_refreshes_liveness_before_reconciliation(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
 async def test_runner_system_metrics_are_stored_and_old_samples_pruned(
-    runner_sio, runner
+    runner_sio, runner, workspace
 ):
+    """Samples carry server time, one per interval, with only own VM counters."""
     stale = RunnerSystemMetrics.objects.create(
         runner=runner,
         timestamp=timezone.now() - timedelta(hours=25),
@@ -237,30 +238,38 @@ async def test_runner_system_metrics_are_stored_and_old_samples_pruned(
         disk_used_bytes=1,
         disk_total_bytes=1,
     )
-    reported_at = (timezone.now() - timedelta(minutes=1)).replace(microsecond=0)
     receive = runner_sio.handlers["/"]["runner:system_metrics"]
+    own = str(workspace.id)
 
     await receive(
         runner.sid,
         {
-            "timestamp": reported_at.isoformat().replace("+00:00", "Z"),
+            "timestamp": "2100-01-01T00:00:00Z",
             "cpu_usage_percent": 12.5,
             "ram_used_bytes": 2,
             "ram_total_bytes": 4,
             "disk_used_bytes": 6,
             "disk_total_bytes": 8,
-            "vm_metrics": {"vm-1": {"cpu": 3}},
+            "vm_metrics": {
+                own: {"cpu_usage_percent": 3, "ram_used_bytes": "x", "pad": 1},
+                str(uuid.uuid4()): {"cpu_usage_percent": 1},
+                "vm-1": {"cpu_usage_percent": 1},
+            },
         },
     )
-    await receive(runner.sid, {"vm_metrics": "not-a-dict"})
+    await receive(runner.sid, {"cpu_usage_percent": 99.0})  # Faster than allowed.
 
-    samples = list(RunnerSystemMetrics.objects.filter(runner=runner))
-    assert stale.id not in {sample.id for sample in samples}
-    reported, defaulted = sorted(samples, key=lambda sample: sample.timestamp)
-    assert reported.timestamp == reported_at
+    (reported,) = RunnerSystemMetrics.objects.filter(runner=runner)
+    assert reported.id != stale.id
+    assert reported.timestamp > timezone.now() - timedelta(seconds=5)
     assert (reported.cpu_usage_percent, reported.ram_total_bytes) == (12.5, 4)
-    assert reported.vm_metrics == {"vm-1": {"cpu": 3}}
-    assert defaulted.timestamp > timezone.now() - timedelta(seconds=5)
+    assert reported.vm_metrics == {own: {"cpu_usage_percent": 3}}
+
+    RunnerSystemMetrics.objects.update(timestamp=timezone.now() - timedelta(minutes=1))
+    await receive(runner.sid, {"vm_metrics": "not-a-dict", "cpu_usage_percent": "1"})
+
+    defaulted = RunnerSystemMetrics.objects.filter(runner=runner).latest("timestamp")
+    assert defaulted.id != reported.id
     assert (defaulted.cpu_usage_percent, defaulted.disk_total_bytes) == (0.0, 0)
     assert defaulted.vm_metrics is None
 

@@ -106,7 +106,6 @@ export interface SsoProvider {
   authorization_endpoint: string | null
   client_id: string | null
   scope: string | null
-  supports_pkce: boolean
 }
 
 export interface AuthProviders {

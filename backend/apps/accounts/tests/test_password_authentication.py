@@ -11,7 +11,7 @@ from django.contrib.auth.hashers import PBKDF2PasswordHasher
 from django.test import Client, override_settings
 from django.utils import timezone
 
-from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.accounts.auth_backends import DjangoJWTBackend, jwt_signing_key
 from apps.accounts.models import User
 from common.exceptions import AuthenticationError
 
@@ -37,10 +37,10 @@ def test_login_refresh_and_authenticated_profile(client: Client, user: User) -> 
     tokens = response.json()
     assert set(tokens) == {"access_token", "refresh_token"}
     access = jwt.decode(
-        tokens["access_token"], settings.SECRET_KEY, algorithms=["HS256"]
+        tokens["access_token"], jwt_signing_key(), algorithms=["HS256"]
     )
     refresh = jwt.decode(
-        tokens["refresh_token"], settings.SECRET_KEY, algorithms=["HS256"]
+        tokens["refresh_token"], jwt_signing_key(), algorithms=["HS256"]
     )
     assert access["sub"] == refresh["sub"] == str(user.id)
     assert access["type"] == "access"
@@ -139,6 +139,7 @@ def test_login_persists_django_password_hash_upgrade(user: User) -> None:
     [
         ("expired", "{label} token has expired"),
         ("bad-signature", "Invalid {token_type} token"),
+        ("raw-secret-key", "Invalid {token_type} token"),
         ("malformed", "Invalid {token_type} token"),
         ("wrong-type", "Invalid token type"),
         ("missing-subject", "Invalid token payload"),
@@ -155,11 +156,13 @@ def test_token_rejections(
         "type": token_type,
         "exp": timezone.now() + timedelta(minutes=5),
     }
-    secret = settings.SECRET_KEY
+    secret = jwt_signing_key()
     if case == "expired":
         payload["exp"] = timezone.now() - timedelta(seconds=1)
     elif case == "bad-signature":
-        secret = "different-signing-secret-for-tests"
+        secret = b"different-signing-secret-for-tests"
+    elif case == "raw-secret-key":
+        secret = settings.SECRET_KEY.encode()
     elif case == "wrong-type":
         payload["type"] = "refresh" if token_type == "access" else "access"
     elif case == "missing-subject":

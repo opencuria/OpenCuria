@@ -41,6 +41,7 @@ async def proxy() -> AsyncIterator[ProxyFixture]:
         desktop.get_desktop_session,
         events,
         CaptureFence(),
+        max_frame_bytes=8 * 1024 * 1024,
     )
     yield client, frames
     for tunnel_id in list(client._tunnels):
@@ -232,6 +233,7 @@ async def test_pinned_session_refuses_other_hosts_and_ports() -> None:
         lambda _: None,
         SimpleNamespace(connected=False, emit=AsyncMock()),
         upstream_port=6901,
+        max_frame_bytes=8 * 1024 * 1024,
     )
     async with proxy._client_session("127.0.0.1") as session:
         for url in ("http://127.0.0.2:6901/", "http://127.0.0.1:22/", "https://127.0.0.1:6901/"):
@@ -290,6 +292,26 @@ async def test_websocket_forwards_both_directions_and_releases_resources(
     await client.close_tunnel("tunnel")
     with pytest.raises(RuntimeError, match="Unknown desktop proxy tunnel: tunnel"):
         await client.send("tunnel", text="late")
+
+
+async def test_oversized_guest_frame_closes_the_tunnel_unforwarded(
+    proxy: ProxyFixture, upstream: Upstream
+) -> None:
+    """A guest frame larger than one backend event can carry is never sent."""
+    client, frames = proxy
+    client._max_frame_bytes = 64 * 1024
+    await client.open_tunnel(uuid.uuid4(), "tunnel", ["binary"])
+    for _ in range(2):  # "ready" and the greeting frame
+        await asyncio.wait_for(frames.get(), 2)
+
+    big = base64.b64encode(b"\x01" * (64 * 1024 + 1)).decode("ascii")
+    await client.send("tunnel", data=big, encoding="base64")
+
+    assert await asyncio.wait_for(frames.get(), 2) == (
+        "desktop:proxy_ws_closed",
+        {"tunnel_id": "tunnel", "code": 1011},
+    )
+    assert client._tunnels == {}
 
 
 async def test_failed_handshake_closes_the_http_session(

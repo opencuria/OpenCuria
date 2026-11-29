@@ -15,6 +15,7 @@ from apps.runners.enums import ProcessStatus, RunnerStatus, WorkspaceStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.models import WorkspaceProcess
 from apps.runners.services import RunnerService
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError, NotFoundError
 
 
@@ -267,9 +268,8 @@ class TestStartProcess:
     @pytest.mark.asyncio
     async def test_start_runner_offline(self, service, offline_runner, user):
         """Dispatch to an offline runner should raise RunnerOfflineError."""
-        from apps.runners.models import Workspace
 
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=offline_runner,
             name="offline ws",
             status=WorkspaceStatus.RUNNING,
@@ -618,9 +618,8 @@ class TestStopProcess:
     @pytest.mark.asyncio
     async def test_stop_foreign_workspace_process(self, service, workspace, runner, user):
         """Processes of another workspace are not visible (404)."""
-        from apps.runners.models import Workspace
 
-        other_ws = Workspace.objects.create(
+        other_ws = create_workspace(
             runner=runner,
             name="other ws",
             status=WorkspaceStatus.RUNNING,

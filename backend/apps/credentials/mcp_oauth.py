@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import re
 import secrets
+import time
 import uuid
-from datetime import timedelta
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from urllib.parse import quote_plus, urlencode, urlparse
 
 import httpx
 from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.db import transaction
 from django.utils import timezone
 
 from common.utils import decrypt_value, encrypt_value
@@ -32,6 +34,15 @@ from .oauth_metadata import (
 from .repositories import McpOAuthRepository
 
 STATE_TTL = timedelta(minutes=10)
+#: Refresh this long before expiry so requests never carry an expiring token.
+REFRESH_MARGIN = timedelta(seconds=60)
+#: How long one worker owns a token refresh before another may take over.
+REFRESH_LEASE = timedelta(seconds=oauth_http.REQUEST_SECONDS + 5)
+#: How long a request waits for another worker's refresh of an expired token.
+REFRESH_WAIT_SECONDS = REFRESH_LEASE.total_seconds()
+REFRESH_POLL_SECONDS = 0.25
+#: Grant field naming the end of a running refresh (never a secret).
+_LEASE_FIELD = "refresh_lease_until"
 
 
 class McpOAuthUnauthorizedError(RuntimeError):
@@ -436,8 +447,9 @@ def start_flow(
     if endpoint != service.oauth_server_url:
         raise OAuthError("OAuth service endpoint is not normalized")
     callback = _validate_browser_flow_origins()
-    protected, metadata, resource = _discover(endpoint)
-    registration = _registration(endpoint, callback, protected, metadata)
+    with oauth_http.flow_deadline():
+        protected, metadata, resource = _discover(endpoint)
+        registration = _registration(endpoint, callback, protected, metadata)
     if (
         not isinstance(registration.authorization_endpoint, str)
         or not isinstance(registration.token_endpoint, str)
@@ -478,6 +490,8 @@ def start_flow(
             ):
                 raise OAuthError("MCP OAuth scopes_supported metadata is invalid")
             scope = _validated_scope(" ".join(advertised))
+    # Each flow leaves one row; expired and consumed rows go when flows start.
+    McpOAuthRepository.purge_finished_states(now=timezone.now())
     McpOAuthRepository.create_state(
         state_hash=hashlib.sha256(state.encode()).hexdigest(),
         browser_binding_hash=hashlib.sha256(binding.encode()).hexdigest(),
@@ -659,95 +673,223 @@ def oauth_credential_status(credential: Credential) -> dict:
     return result
 
 
+@dataclass(frozen=True)
+class _RefreshClaim:
+    """A token refresh this caller owns: the claimed grant and its exchange."""
+
+    credential_id: uuid.UUID
+    claimed_value: str = field(repr=False)
+    previous_value: str = field(repr=False)
+    grant: dict = field(repr=False)
+    access: str = field(repr=False)
+    expiry: datetime | None
+    token_endpoint: str
+    form: dict[str, str] = field(repr=False)
+    auth: tuple[str, str] | None = field(repr=False)
+    post_secret: str = field(repr=False)
+
+
+class _Busy:
+    """Another worker refreshes the grant and its access token has expired."""
+
+
+_BUSY = _Busy()
+
+
+def _lease_until(grant: dict) -> datetime | None:
+    """Return when another worker's refresh lease ends, if the grant has one."""
+    value = grant.get(_LEASE_FIELD)
+    try:
+        lease = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    if lease is not None and lease.tzinfo is None:
+        lease = lease.replace(tzinfo=timezone.get_current_timezone())
+    return lease
+
+
+def _require_reconnect(credential_id: uuid.UUID, expected: str) -> None:
+    """Drop an unusable grant unless another worker replaced it meanwhile."""
+    McpOAuthRepository.replace_grant(
+        credential_id,
+        expected=expected,
+        oauth_status="reconnect_required",
+        encrypted_value="",
+    )
+
+
+def _prepare_access(
+    credential_id: uuid.UUID, service_id: uuid.UUID, server_url: str
+) -> str | None | _Busy | _RefreshClaim:
+    """Return a valid access token, or claim its refresh; no lock, no HTTP.
+
+    The claim is a compare-and-swap that stores a lease in the grant, so one
+    worker refreshes a rotating refresh token at a time without holding a
+    database lock while the token endpoint answers.
+    """
+    credential = McpOAuthRepository.get_credential(credential_id)
+    if credential is None or (
+        credential.service_id != service_id
+        or credential.oauth_status != "connected"
+        or credential.oauth_server_url != server_url
+        or credential.service.oauth_server_url != server_url
+    ):
+        return None
+    current = credential.encrypted_value
+    grant = grant_metadata(credential, expected_url=server_url)
+    if grant is None:
+        _require_reconnect(credential_id, current)
+        return None
+    expiry = grant.pop("_expires_at", None)
+    access = grant["access_token"]
+    now = timezone.now()
+    if expiry is None or expiry > now + REFRESH_MARGIN:
+        return access
+    lease = _lease_until(grant)
+    if lease is not None and lease > now:
+        return access if expiry > now else _BUSY
+    refresh = grant["refresh_token"]
+    if not refresh:
+        _require_reconnect(credential_id, current)
+        return None
+    registration = credential.oauth_registration
+    secret = (
+        decrypt_value(registration.encrypted_client_secret)
+        if registration.encrypted_client_secret
+        else ""
+    )
+    try:
+        auth, post_secret = _token_auth(registration, secret)
+    except OAuthError:
+        return None
+    claimed = {**grant, _LEASE_FIELD: (now + REFRESH_LEASE).isoformat()}
+    claimed_value = encrypt_value(json.dumps(claimed))
+    if not McpOAuthRepository.replace_grant(
+        credential_id, expected=current, encrypted_value=claimed_value
+    ):
+        # Another worker changed the grant first; it refreshed or reconnected.
+        return access if expiry > now else _BUSY
+    return _RefreshClaim(
+        credential_id=credential_id,
+        claimed_value=claimed_value,
+        previous_value=current,
+        grant=grant,
+        access=access,
+        expiry=expiry,
+        token_endpoint=registration.token_endpoint,
+        form={
+            "grant_type": "refresh_token",
+            "refresh_token": refresh,
+            "client_id": registration.client_id,
+            "resource": credential.oauth_resource,
+        },
+        auth=auth,
+        post_secret=post_secret,
+    )
+
+
+def _exchange_refresh(claim: _RefreshClaim) -> dict | None:
+    """Call the token endpoint for a claimed refresh; no database access."""
+    try:
+        return _post_token(
+            claim.token_endpoint,
+            claim.form,
+            auth=claim.auth,
+            post_client_secret=claim.post_secret,
+        )
+    except OAuthError:
+        return None
+
+
+def _finish_refresh(claim: _RefreshClaim, token: dict | None) -> str | None:
+    """Store a refreshed grant only if the claimed grant is still current."""
+    if isinstance(token, dict) and token.get("error") == "invalid_grant":
+        _require_reconnect(claim.credential_id, claim.claimed_value)
+        return None
+    try:
+        if token is None:
+            raise OAuthError("OAuth token refresh failed")
+        new_access, new_refresh, lifetime, scope = _validated_token_fields(
+            token,
+            default_refresh=claim.form["refresh_token"],
+            default_scope=str(claim.grant.get("scope", "")),
+        )
+    except OAuthError:
+        # Release the lease; the old token stays usable until it expires.
+        McpOAuthRepository.replace_grant(
+            claim.credential_id,
+            expected=claim.claimed_value,
+            encrypted_value=claim.previous_value,
+        )
+        expiry = claim.expiry
+        return claim.access if expiry is not None and expiry > timezone.now() else None
+    identity = dict(claim.grant.get("identity", {}))
+    identity.pop("_expires_at", None)
+    identity.update(
+        {
+            key: token[key]
+            for key in _TOKEN_IDENTITY_FIELDS
+            if key in token and isinstance(token[key], str)
+        }
+    )
+    updated = {key: value for key, value in claim.grant.items() if key != _LEASE_FIELD}
+    updated.update(
+        {
+            "access_token": new_access,
+            "refresh_token": new_refresh,
+            "token_type": "Bearer",
+            "expires_at": _token_expiry(lifetime),
+            "scope": scope,
+            "identity": identity,
+        }
+    )
+    if not McpOAuthRepository.replace_grant(
+        claim.credential_id,
+        expected=claim.claimed_value,
+        encrypted_value=encrypt_value(json.dumps(updated)),
+    ):
+        # Disconnected or reconnected meanwhile: never overwrite that grant.
+        return None
+    return new_access
+
+
 def access_token_for_request(
     credential_id: uuid.UUID, service_id: uuid.UUID, server_url: str
 ) -> str | None:
-    """Resolve a validated bearer token and refresh atomically when needed."""
-    with transaction.atomic():
-        credential = McpOAuthRepository.get_credential(credential_id, lock=True)
-        if credential is None or (
-            credential.service_id != service_id
-            or credential.oauth_status != "connected"
-            or credential.oauth_server_url != server_url
-            or credential.service.oauth_server_url != server_url
-        ):
-            return None
-        grant = grant_metadata(credential, expected_url=server_url)
-        if grant is None:
-            McpOAuthRepository.update_locked_grant(
-                credential, oauth_status="reconnect_required", encrypted_value=""
-            )
-            return None
-        expiry = grant.pop("_expires_at", None)
-        access = grant["access_token"]
-        if expiry is None or expiry > timezone.now() + timedelta(seconds=60):
-            return access
-        refresh = grant["refresh_token"]
-        if not refresh:
-            McpOAuthRepository.update_locked_grant(
-                credential, oauth_status="reconnect_required", encrypted_value=""
-            )
-            return None
-        registration = credential.oauth_registration
-        secret = (
-            decrypt_value(registration.encrypted_client_secret)
-            if registration.encrypted_client_secret
-            else ""
+    """Resolve a validated bearer token, refreshing it when needed.
+
+    Synchronous variant of :func:`resolve_access_token` that does not wait
+    for another worker's refresh.
+    """
+    step = _prepare_access(credential_id, service_id, server_url)
+    if not isinstance(step, _RefreshClaim):
+        return None if step is _BUSY else step
+    return _finish_refresh(step, _exchange_refresh(step))
+
+
+async def resolve_access_token(
+    credential_id: uuid.UUID, service_id: uuid.UUID, server_url: str
+) -> str | None:
+    """Resolve a validated bearer token for one MCP request.
+
+    Database steps run on the ORM thread; the token request runs on a worker
+    thread, so a slow token endpoint never blocks other database work. A
+    request whose token expired waits for another worker's running refresh.
+    """
+    give_up = time.monotonic() + REFRESH_WAIT_SECONDS
+    while True:
+        step = await sync_to_async(_prepare_access)(
+            credential_id, service_id, server_url
         )
-        auth, post_secret = _token_auth(registration, secret)
-        try:
-            token = _post_token(
-                registration.token_endpoint,
-                {
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh,
-                    "client_id": registration.client_id,
-                    "resource": credential.oauth_resource,
-                },
-                auth=auth,
-                post_client_secret=post_secret,
-            )
-        except OAuthError:
-            return None
-        if isinstance(token, dict) and token.get("error") == "invalid_grant":
-            McpOAuthRepository.update_locked_grant(
-                credential, oauth_status="reconnect_required", encrypted_value=""
-            )
-            return None
-        try:
-            new_access, new_refresh, lifetime, scope = _validated_token_fields(
-                token,
-                default_refresh=refresh,
-                default_scope=str(grant.get("scope", "")),
-            )
-        except OAuthError:
-            return None
-        identity = dict(grant.get("identity", {}))
-        identity.pop("_expires_at", None)
-        identity.update(
-            {
-                key: token[key]
-                for key in _TOKEN_IDENTITY_FIELDS
-                if isinstance(token, dict)
-                and key in token
-                and isinstance(token[key], str)
-            }
-        )
-        updated = {key: value for key, value in grant.items() if key != "_expires_at"}
-        updated.update(
-            {
-                "access_token": new_access,
-                "refresh_token": new_refresh,
-                "token_type": "Bearer",
-                "expires_at": _token_expiry(lifetime),
-                "scope": scope,
-                "identity": identity,
-            }
-        )
-        McpOAuthRepository.update_locked_grant(
-            credential, encrypted_value=encrypt_value(json.dumps(updated))
-        )
-        return new_access
+        if step is _BUSY:
+            if time.monotonic() >= give_up:
+                return None
+            await asyncio.sleep(REFRESH_POLL_SECONDS)
+            continue
+        if not isinstance(step, _RefreshClaim):
+            return step
+        token = await sync_to_async(_exchange_refresh, thread_sensitive=False)(step)
+        return await sync_to_async(_finish_refresh)(step, token)
 
 
 def disconnect_credential(credential_id: uuid.UUID) -> bool:
@@ -785,9 +927,9 @@ class McpOAuthHTTPAuth(httpx.Auth):
                 "MCP OAuth request escaped its pinned origin"
             )
         try:
-            token = await sync_to_async(
-                access_token_for_request, thread_sensitive=True
-            )(self.credential_id, self.service_id, self.server_url)
+            token = await resolve_access_token(
+                self.credential_id, self.service_id, self.server_url
+            )
         except Exception:
             raise McpOAuthUnauthorizedError(
                 "MCP OAuth credential lookup failed"

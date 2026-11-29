@@ -16,11 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
-import hmac
 import logging
 import re
-import time
 import uuid
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlencode
@@ -31,7 +28,12 @@ from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from common import realtime
 
-from .desktop_tickets import redeem_desktop_ticket
+from .desktop_tickets import (
+    DESKTOP_COOKIE_MAX_AGE_SECONDS,
+    issue_desktop_cookie,
+    read_desktop_cookie,
+    redeem_desktop_ticket,
+)
 from .kasmvnc_client import (
     KASMVNC,
     ClientFile,
@@ -50,7 +52,6 @@ logger = logging.getLogger(__name__)
 _PATH_RE = re.compile(r"^/ws/desktop/(?P<workspace_id>[0-9a-f\-]{36})(?P<rest>/.*)$")
 
 _COOKIE_NAME = "desktop_auth"
-_COOKIE_MAX_AGE = 3600  # 1 hour
 
 # KasmVNC 1.3.3 treats any iframe as Kasm VDI and starts a 5s idle timer
 # that reads ``UI.rfb.lastActiveAt`` with no null check. After a websocket
@@ -186,38 +187,10 @@ def client_file_response(file: ClientFile, body: bytes) -> tuple[list, bytes]:
     return headers, body
 
 
-def _sign_cookie(workspace_id: str, user_id: str, ts: int) -> str:
-    """Create an HMAC-signed cookie value."""
-    secret = settings.SECRET_KEY.encode()
-    payload = f"{workspace_id}:{user_id}:{ts}"
-    sig = hmac.new(secret, payload.encode(), hashlib.sha256).hexdigest()[:32]
-    return f"{payload}:{sig}"
-
-
-def _verify_cookie(value: str) -> tuple[str, str] | None:
-    """Verify a signed cookie.  Returns (workspace_id, user_id) or None."""
-    parts = value.split(":")
-    if len(parts) != 4:
-        return None
-    workspace_id, user_id, ts_str, sig = parts
-    try:
-        ts = int(ts_str)
-    except ValueError:
-        return None
-    if time.time() - ts > _COOKIE_MAX_AGE:
-        return None
-    secret = settings.SECRET_KEY.encode()
-    payload = f"{workspace_id}:{user_id}:{ts}"
-    expected = hmac.new(secret, payload.encode(), hashlib.sha256).hexdigest()[:32]
-    if not hmac.compare_digest(sig, expected):
-        return None
-    return workspace_id, user_id
-
-
 @sync_to_async
 def _user_can_access_workspace(user_id: str, workspace_id: str) -> bool:
-    """Return whether the authenticated user may access the workspace desktop."""
-    return get_runner_service().workspace_access.can_user_view_workspace_desktop(
+    """Return whether the user owns the workspace as an active member."""
+    return get_runner_service().workspace_access.can_user_access_workspace(
         user_id, workspace_id
     )
 
@@ -271,9 +244,9 @@ async def desktop_proxy_app(scope, receive, send):
         # A reloaded entry page keeps working while its cookie is valid.
         cookie_value = _get_cookie_from_scope(scope, _COOKIE_NAME)
         if cookie_value:
-            result = _verify_cookie(cookie_value)
-            if result and result[0] == workspace_id:
-                user_id_str = result[1]
+            cookie_user_id = read_desktop_cookie(cookie_value, workspace_id)
+            if cookie_user_id is not None:
+                user_id_str = str(cookie_user_id)
 
     if not user_id_str:
         if scope["type"] == "websocket":
@@ -320,13 +293,14 @@ async def desktop_proxy_app(scope, receive, send):
 
     cookie_header = None
     if set_cookie:
-        cookie_value = _sign_cookie(workspace_id, user_id_str, int(time.time()))
+        cookie_value = issue_desktop_cookie(workspace_id, int(user_id_str))
         cookie_path = f"/ws/desktop/{workspace_id}/"
-        secure = "; Secure" if scope.get("scheme") == "https" else ""
+        # The proxy in front decides the scheme, not this request's scope.
+        secure = "; Secure" if settings.DESKTOP_COOKIE_SECURE else ""
         cookie_header = (
             f"{_COOKIE_NAME}={cookie_value}; "
             f"Path={cookie_path}; "
-            f"Max-Age={_COOKIE_MAX_AGE}; "
+            f"Max-Age={DESKTOP_COOKIE_MAX_AGE_SECONDS}; "
             f"HttpOnly; SameSite=Lax{secure}"
         )
 

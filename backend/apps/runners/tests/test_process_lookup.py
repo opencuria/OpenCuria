@@ -8,8 +8,9 @@ import pytest
 
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import WorkspaceNotFoundError
-from apps.runners.models import Workspace, WorkspaceProcess
+from apps.runners.models import WorkspaceProcess
 from apps.runners.services import RunnerService
+from apps.runners.tests.factories import create_workspace
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -19,7 +20,7 @@ def lookup_records(workspace, runner) -> dict:
     """Create colliding names and UUID-shaped names in distinct scopes."""
     own_session = uuid.uuid4()
     other_session = uuid.uuid4()
-    foreign_workspace = Workspace.objects.create(
+    foreign_workspace = create_workspace(
         runner=runner, name="Foreign", created_by=workspace.created_by
     )
 

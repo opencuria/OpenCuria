@@ -7,7 +7,7 @@ from django.db import IntegrityError, transaction
 
 from apps.runners.models import ImageDefinition, ImageInstance, Task, Workspace
 from apps.runners.repositories import ImageGenerationRepository as Generations
-from apps.runners.tests.conftest import capture_version_fields
+from apps.runners.tests.factories import capture_version_fields, create_workspace
 
 
 @pytest.fixture
@@ -47,9 +47,7 @@ def test_new_generation_snapshot_failed_rebuild_and_pins(definition, runner, use
     }
     assert str(first.id) in first.runner_ref and str(job.id) not in first.runner_ref
     assert finish(job, first, task)
-    ws = Workspace.objects.create(
-        runner=runner, created_by=user, base_image_instance=first
-    )
+    ws = create_workspace(runner=runner, created_by=user, base_image_instance=first)
     definition.packages = ["curl"]
     definition.save()
     assert job.generations.count() == 1  # Editing does not build.
@@ -144,7 +142,7 @@ def test_local_constraints_and_creator_preservation(definition, runner, user):
 
 @pytest.mark.django_db
 def test_capture_no_fallback_wrong_workspace_and_no_revival(runner, user):
-    ws = Workspace.objects.create(
+    ws = create_workspace(
         runner=runner,
         created_by=user,
     )

@@ -8,11 +8,11 @@ gateway from published apps to the processes of their workspace.
 
 from __future__ import annotations
 
-import os
-
 import django
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+from config.settings import select_settings_module
+
+select_settings_module()
 django.setup()
 
 from django.core.asgi import get_asgi_application  # noqa: E402

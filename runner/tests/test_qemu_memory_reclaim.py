@@ -11,6 +11,7 @@ import pytest
 libvirt = pytest.importorskip("libvirt")
 
 from src.runtime import qemu_runtime
+from src.runtime.network_filter import GuestNetwork
 from src.runtime.qemu_runtime import (
     QemuRuntime,
     _domain_xml,
@@ -65,7 +66,7 @@ def test_new_domains_report_free_pages_without_reducing_guest_memory() -> None:
             memory_mb=8192,
             disk_path="/tmp/new.qcow2",
             cloud_init_iso="/tmp/new.iso",
-            network="workspace-new",
+            network=GuestNetwork("workspace-new", "10.100.0.1", "10.100.0.2"),
         )
     )
 

@@ -48,14 +48,31 @@ class NotificationRepository:
     @staticmethod
     @transaction.atomic
     def register(
-        device_id: uuid.UUID, user_id: int, org_id: uuid.UUID, **fields: Any
+        device_id: uuid.UUID,
+        user_id: int,
+        org_id: uuid.UUID,
+        *,
+        max_devices: int,
+        **fields: Any,
     ) -> MobileDevice:
-        """Serialize registration and retire a token's previous account binding."""
+        """Serialize registration and retire a token's previous account binding.
+
+        A new device evicts the member's least recently seen devices beyond
+        *max_devices*, with their queued deliveries.
+        """
         existing = MobileDevice.objects.select_for_update().filter(id=device_id).first()
         if existing and (
             existing.user_id != user_id or existing.organization_id != org_id
         ):
             raise NotFoundError("Mobile device")
+        if existing is None:
+            devices = list(
+                MobileDevice.objects.select_for_update()
+                .filter(user_id=user_id, organization_id=org_id)
+                .order_by("-last_seen_at", "-id")
+                .values_list("id", flat=True)
+            )
+            MobileDevice.objects.filter(id__in=devices[max_devices - 1 :]).delete()
         token_hash = fields.get("push_token_hash")
         if token_hash:
             previous = MobileDevice.objects.filter(

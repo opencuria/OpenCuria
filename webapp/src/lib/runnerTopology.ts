@@ -140,8 +140,7 @@ export function buildRunnerTopology(
       const target =
         candidates[0] ||
         (reference?.resource &&
-        (reference.resource.kind === 'image' ||
-          (generation.is_legacy && reference.resource.kind === 'disk')) &&
+        reference.resource.kind === 'image' &&
         (!reference.resource.image_id || reference.resource.image_id === generation.id)
           ? reference
           : undefined)

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..access.base import WorkspaceAccessor
+from ..access.base import HARNESS_WORKSPACE_ROOT, WorkspaceAccessor
 from ..access.guest import LINUX_GUEST, GuestPlatform, guest_of
 from ..agents.definitions import AgentDefinition
 from ..media.attachments import build_tool_message_content
@@ -21,6 +21,7 @@ from ..permissions.evaluator import (
     PermissionEvaluator,
     combine_decisions,
 )
+from ..permissions.scopes import permission_display_action
 from ..providers.base import LLMMessage, ToolSchema
 from ..todos.service import TodoService
 from .base import ToolContext, ToolError, ToolRegistry, ToolResult
@@ -52,13 +53,23 @@ class _ToolCallOutcome:
     result: ToolResult | None = None
 
 
-def _action_for_tool(tool_name: str, args: dict[str, Any]) -> str:
-    """Derive the permission action string for a tool invocation."""
+def _action_for_tool(
+    tool_name: str,
+    args: dict[str, Any],
+    *,
+    cwd: str = HARNESS_WORKSPACE_ROOT,
+    guest: GuestPlatform = LINUX_GUEST,
+) -> str:
+    """Derive the permission action string for a tool invocation.
+
+    Shell actions include a non-default working directory and environment
+    (see :func:`~.shell.shell_permission_action`).
+    """
     key = (tool_name or "").strip().lower()
-    if key == "bash":
-        return str(args.get("command", ""))
-    if key == "process_start":
-        return str(args.get("command", ""))
+    if key in EXTERNAL_PATH_TOOLS:
+        from .shell import shell_permission_action
+
+        return shell_permission_action(args, cwd=cwd, guest=guest)
     if key in ("read", "edit", "write", "list"):
         return str(args.get("path", ""))
     if key in ("glob", "grep"):
@@ -90,16 +101,30 @@ def _action_for_registered_tool(tool: Any, tool_name: str) -> str:
     return ""
 
 
+def approval_action(action: str, reason: str) -> str:
+    """Permission action of a call its tool wants approved: action and reason.
+
+    The reason names what the call does, so a remembered approval only
+    covers calls that do the same thing.
+    """
+    return f"{action}: {reason}" if action else reason
+
+
+def approval_title(title: str, reason: str) -> str:
+    """Permission title of a call its tool wants approved."""
+    return f"{title}: {reason}"[:240]
+
+
 def _detect_external_directory(
-    tool_name: str, args: dict[str, Any], guest: GuestPlatform = LINUX_GUEST
+    tool_name: str, action: str, guest: GuestPlatform = LINUX_GUEST
 ) -> bool:
-    """Return True when a shell command touches paths outside /workspace."""
+    """Return True when a shell action (directory included) leaves /workspace."""
     key = (tool_name or "").strip().lower()
     if key not in EXTERNAL_PATH_TOOLS:
         return False
     from .shell import detect_external_directory
 
-    return detect_external_directory(str(args.get("command", "") or ""), guest)
+    return detect_external_directory(action, guest)
 
 
 def _with_args(message: str, call: _PendingToolCall) -> str:
@@ -160,8 +185,11 @@ class AuthorizedToolDispatcher:
         await self._emit(event)
 
     def _permission_log_action(self, action: str) -> str:
-        """Project actions for diagnostic logs; engines may redact secrets."""
-        return action
+        """Project actions for diagnostic logs, never with a scope fingerprint.
+
+        Engines may additionally redact secrets.
+        """
+        return permission_display_action(action)
 
     def _filtered_schemas(
         self, agent: AgentDefinition, mode: str, *, depth: int, max_depth: int
@@ -264,10 +292,18 @@ class AuthorizedToolDispatcher:
         """
         key = "doom_loop" if doom_loop else "permission"
         if (tool_name, action) in opts.once_approved:
-            self._log.info("permission_once_cached", tool=tool_name, action=action)
+            self._log.info(
+                "permission_once_cached",
+                tool=tool_name,
+                action=self._permission_log_action(action),
+            )
             return True
         if opts.auto_approve:
-            self._log.info("permission_auto_approved", tool=tool_name, action=action)
+            self._log.info(
+                "permission_auto_approved",
+                tool=tool_name,
+                action=self._permission_log_action(action),
+            )
             return True
         callback = opts.on_permission
         if callback is None:
@@ -327,7 +363,10 @@ class AuthorizedToolDispatcher:
         opts: RunOptions,
     ) -> _ToolCallOutcome:
         """Permission-gate and execute one tool call (safe to run concurrently)."""
-        action = _action_for_tool(call.name, call.arguments)
+        guest = guest_of(ctx.accessor)
+        action = _action_for_tool(
+            call.name, call.arguments, cwd=ctx.directory, guest=guest
+        )
         try:
             registered = self.tools.get(call.name)
         except KeyError:
@@ -370,9 +409,7 @@ class AuthorizedToolDispatcher:
             return self._tool_error_outcome(
                 call, "todowrite is not available to subagents."
             )
-        external = _detect_external_directory(
-            call.name, call.arguments, guest_of(ctx.accessor)
-        )
+        external = _detect_external_directory(call.name, action, guest)
         decision = self._decide(
             agent,
             call.name,
@@ -381,6 +418,12 @@ class AuthorizedToolDispatcher:
             doom_loop=doom_loop,
             external_directory=external,
         )
+        if decision != DENY and registered is not None:
+            reason = await registered.approval_reason(dict(call.arguments))
+            if reason:
+                decision = ASK
+                action = approval_action(action, reason)
+                title = approval_title(title, reason)
         self._log.debug(
             "permission_decision",
             tool=call.name,

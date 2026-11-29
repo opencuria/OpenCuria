@@ -1822,7 +1822,7 @@ class HarnessService:
                         state is not None
                         and state.active
                         and state.cancel_requested
-                        and not state.holds
+                        and not state.holder_tokens
                     ):
                         await sync_to_async(
                             self._provider_turn_service.clear_monitor_required

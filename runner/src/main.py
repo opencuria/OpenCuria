@@ -71,11 +71,12 @@ def serve(
     ] = None,
 ) -> None:
     """Start the runner in daemon mode, connecting to the backend via WebSocket."""
-    settings = RunnerSettings()
+    overrides: dict[str, str] = {}
     if backend_url:
-        settings.backend_url = backend_url
+        overrides["backend_url"] = backend_url
     if api_token:
-        settings.api_token = api_token
+        overrides["api_token"] = api_token
+    settings = RunnerSettings(**overrides)
 
     _configure_logging(settings)
     log = structlog.get_logger("runner")
@@ -89,7 +90,9 @@ def serve(
         from .runtime.qemu_runtime import QemuRuntime
         from .service import WorkspaceService
 
-        service = WorkspaceService(QemuRuntime(settings=settings), settings)
+        runtime = QemuRuntime(settings=settings)
+        await runtime.prepare_host()
+        service = WorkspaceService(runtime, settings)
         await service.registry.sync_from_runtime()
         runner = RunnerApplication(service, settings)
 

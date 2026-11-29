@@ -15,6 +15,12 @@ from .context import ToolContext
 #: JSON-serializable dict; expected failures raise ``ToolError``.
 ToolHandler = Callable[[ToolContext, dict[str, Any]], Awaitable[dict[str, Any]]]
 
+#: Returns why a call needs the user's approval, or None. Runs synchronously
+#: (it may query the database) before the handler; the harness then asks the
+#: user through its permission flow. Reasons name what the call does with
+#: identifiers and plugin commands, never prompts or secret values.
+ApprovalRule = Callable[[ToolContext, dict[str, Any]], str | None]
+
 
 @dataclass(frozen=True)
 class ToolSpec:
@@ -23,6 +29,8 @@ class ToolSpec:
     Members never see what only organization admins may do: ``admin_only``
     tools are hidden from them, and ``member_description`` /
     ``member_schema`` replace a contract that offers admin-only arguments.
+    ``approval`` marks high-impact calls the user must approve: they move
+    secrets or control out of the agent's workspace or chat.
     """
 
     name: str
@@ -36,6 +44,7 @@ class ToolSpec:
     admin_only: bool = False
     member_description: str | None = None
     member_schema: dict[str, Any] | None = None
+    approval: ApprovalRule | None = None
 
     def for_role(self, *, admin: bool) -> ToolSpec | None:
         """Return the contract a caller with this role gets, or None if hidden."""
@@ -83,6 +92,7 @@ def registrar(
         admin_only: bool = False,
         member_description: str | None = None,
         member_schema: dict[str, Any] | None = None,
+        approval: ApprovalRule | None = None,
     ) -> Callable[[ToolHandler], ToolHandler]:
         def decorate(handler: ToolHandler) -> ToolHandler:
             target.append(
@@ -100,6 +110,7 @@ def registrar(
                     if member_description
                     else None,
                     member_schema=member_schema,
+                    approval=approval,
                 )
             )
             return handler

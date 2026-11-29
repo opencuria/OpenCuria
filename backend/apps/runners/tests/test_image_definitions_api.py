@@ -17,6 +17,7 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models import ImageDefinition, ImageInstance, Runner, ImageBuildJob
 from common.utils import generate_api_token, hash_token
+from apps.runners.tests.factories import build_version_fields
 
 
 @pytest.fixture
@@ -243,12 +244,9 @@ def test_list_runner_builds_includes_image_artifact_id(client: Client):
     )
     runner_ref = "/var/lib/opencuria/base-images/artifact.qcow2"
     artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **build_version_fields(runner, build_job=build),
         runner=runner,
-        origin_type=ImageInstance.OriginType.DEFINITION_BUILD,
-        origin_definition=definition,
         created_by=admin,
-        build_job=build,
         runner_ref=runner_ref,
         name="Artifact Image",
         status=ImageInstance.Status.READY,

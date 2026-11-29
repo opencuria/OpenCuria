@@ -113,6 +113,7 @@ class GitService:
                     command=command,
                     workdir=workdir,
                     env=env,
+                    max_output=git_ops.GIT_MAX_OUTPUT_BYTES,
                 ),
                 timeout,
             )

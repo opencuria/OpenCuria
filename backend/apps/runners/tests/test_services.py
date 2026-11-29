@@ -38,6 +38,11 @@ from apps.runners.models import (
     Workspace,
 )
 from apps.runners.services import RunnerService
+from apps.runners.tests.factories import (
+    build_version_fields,
+    capture_version_fields,
+    create_workspace,
+)
 from common.exceptions import ConflictError, NotFoundError
 
 
@@ -86,12 +91,9 @@ class TestCreateWorkspace:
         )
         runner_ref = "opencuria/custom/base:1"
         artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **build_version_fields(runner, build_job=build),
             runner=runner,
-            origin_type=ImageInstance.OriginType.DEFINITION_BUILD,
-            origin_definition=definition,
             created_by=user,
-            build_job=build,
             runner_ref=runner_ref,
             name="Base Workspace Artifact",
             status=ImageInstance.Status.READY,
@@ -145,12 +147,9 @@ class TestCreateWorkspace:
             status=ImageBuildJob.Status.ACTIVE,
         )
         artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **build_version_fields(runner, build_job=build),
             runner=runner,
-            origin_type=ImageInstance.OriginType.DEFINITION_BUILD,
-            origin_definition=definition,
             created_by=user,
-            build_job=build,
             runner_ref="opencuria/custom/base:1",
             name="Base Workspace Artifact",
             status=ImageInstance.Status.READY,
@@ -238,12 +237,9 @@ class TestCreateWorkspace:
         )
         runner_ref = "opencuria/custom/foreign:1"
         artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **build_version_fields(foreign_runner, build_job=build),
             runner=foreign_runner,
-            origin_type=ImageInstance.OriginType.DEFINITION_BUILD,
-            origin_definition=definition,
             created_by=owner,
-            build_job=build,
             runner_ref=runner_ref,
             name="Foreign Artifact",
             status=ImageInstance.Status.READY,
@@ -284,12 +280,9 @@ class TestCreateWorkspace:
         )
         runner_ref = "opencuria/custom/base:definition"
         artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **build_version_fields(runner, build_job=build),
             runner=runner,
-            origin_type=ImageInstance.OriginType.DEFINITION_BUILD,
-            origin_definition=definition,
             created_by=user,
-            build_job=build,
             runner_ref=runner_ref,
             name="Definition Artifact",
             status=ImageInstance.Status.READY,
@@ -340,14 +333,14 @@ class TestCreateWorkspace:
             sid="foreign-image-sid",
             organization=foreign_org,
         )
-        foreign_workspace = Workspace.objects.create(
+        foreign_workspace = create_workspace(
             runner=foreign_runner,
             name="Foreign Workspace",
             status=WorkspaceStatus.RUNNING,
             created_by=owner,
         )
         image = ImageInstance.objects.create(
-            is_legacy=True,
+            **capture_version_fields(foreign_runner, owner),
             runner=foreign_runner,
             origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
             origin_workspace=foreign_workspace,
@@ -370,7 +363,7 @@ class TestCreateWorkspace:
         self, service, sio_mock, runner, user
     ):
         artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **capture_version_fields(runner, user),
             runner=runner,
             origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
             origin_workspace=None,
@@ -457,7 +450,7 @@ class TestCreateImageArtifactSecurity:
             sid="snapshot-foreign-sid",
             organization=foreign_org,
         )
-        foreign_workspace = Workspace.objects.create(
+        foreign_workspace = create_workspace(
             runner=foreign_runner,
             name="Foreign Snapshot Workspace",
             status=WorkspaceStatus.RUNNING,
@@ -495,13 +488,13 @@ class TestWorkspaceOwnerScoping:
             sid="owner-scope-sid",
             organization=org,
         )
-        owner_workspace = Workspace.objects.create(
+        owner_workspace = create_workspace(
             runner=runner,
             name="Owner Workspace",
             status=WorkspaceStatus.RUNNING,
             created_by=owner,
         )
-        Workspace.objects.create(
+        create_workspace(
             runner=runner,
             name="Admin Workspace",
             status=WorkspaceStatus.RUNNING,
@@ -533,9 +526,8 @@ class TestImageDeletionLifecycle:
             status=TaskStatus.IN_PROGRESS,
         )
         image = ImageInstance.objects.create(
-            is_legacy=True,
+            **build_version_fields(runner),
             runner=runner,
-            origin_type=ImageInstance.OriginType.DEFINITION_BUILD,
             name="Delete Confirmed",
             runner_ref="opencuria/custom/delete-confirmed:1",
             status=ImageInstance.Status.DELETING,
@@ -576,11 +568,8 @@ class TestImageDeletionLifecycle:
             deleting_task=task,
         )
         image = ImageInstance.objects.create(
-            is_legacy=True,
+            **build_version_fields(runner, build_job=build),
             runner=runner,
-            origin_type=ImageInstance.OriginType.DEFINITION_BUILD,
-            origin_definition=definition,
-            build_job=build,
             name="Delete Failure Artifact",
             runner_ref="opencuria/custom/delete-failure:1",
             status=ImageInstance.Status.DELETING,
@@ -613,14 +602,14 @@ class TestCreateWorkspaceFromImageArtifact:
     async def test_uses_only_explicitly_supplied_credentials(
         self, service, sio_mock, runner, user
     ):
-        source_workspace = Workspace.objects.create(
+        source_workspace = create_workspace(
             runner=runner,
             name="Source Workspace",
             status=WorkspaceStatus.RUNNING,
             created_by=user,
         )
         artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **capture_version_fields(runner, user),
             runner=runner,
             origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
             origin_workspace=source_workspace,
@@ -685,11 +674,11 @@ class TestCreateWorkspaceFromImageArtifact:
         from apps.plugins.services import PluginSelectionError
         from apps.runners.models import Task as RunnerTask
 
-        source = Workspace.objects.create(
+        source = create_workspace(
             runner=runner, name="clone-source", created_by=user
         )
         artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **capture_version_fields(runner, user),
             runner=runner,
             origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
             origin_workspace=source,
@@ -738,14 +727,14 @@ class TestCreateWorkspaceFromImageArtifact:
     async def test_does_not_restore_credentials_from_artifact_metadata(
         self, service, sio_mock, runner, user
     ):
-        source_workspace = Workspace.objects.create(
+        source_workspace = create_workspace(
             runner=runner,
             name="Source Workspace",
             status=WorkspaceStatus.RUNNING,
             created_by=user,
         )
         artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **capture_version_fields(runner, user),
             runner=runner,
             origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
             origin_workspace=source_workspace,
@@ -787,14 +776,14 @@ class TestCreateWorkspaceFromImageArtifact:
     async def test_clones_when_origin_workspace_is_in_deletion_state(
         self, service, sio_mock, runner, user, origin_status
     ):
-        source_workspace = Workspace.objects.create(
+        source_workspace = create_workspace(
             runner=runner,
             name="Deleting Source",
             status=origin_status,
             created_by=user,
         )
         artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **capture_version_fields(runner, user),
             runner=runner,
             origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
             origin_workspace=source_workspace,
@@ -824,7 +813,7 @@ class TestCreateWorkspaceFromImageArtifact:
         self, service, sio_mock, runner, user
     ):
         artifact = ImageInstance.objects.create(
-            is_legacy=True,
+            **capture_version_fields(runner, user),
             runner=runner,
             origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
             origin_workspace=None,
@@ -1081,7 +1070,7 @@ class TestHeartbeatReconciliation:
             email=f"heartbeat-{uuid.uuid4().hex[:8]}@example.com",
             password="admin",
         )
-        return Workspace.objects.create(
+        return create_workspace(
             runner=runner,
             status=status,
             created_by=user,
@@ -1267,7 +1256,7 @@ class TestForwardFilesFind:
     async def test_offline_runner_returns_empty_paths(
         self, service, offline_runner, user, monkeypatch
     ):
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=offline_runner,
             name="Offline Workspace",
             status=WorkspaceStatus.RUNNING,
@@ -1312,7 +1301,7 @@ class TestForwardFilesFind:
             email=f"heartbeat-{uuid.uuid4().hex[:8]}@example.com",
             password="admin",
         )
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=runner,
             status=WorkspaceStatus.DELETED,
             created_by=user,
@@ -1624,11 +1613,8 @@ class TestImageDefinitionLifecycle:
             built_at=timezone.now(),
         )
         legacy_image = ImageInstance.objects.create(
-            is_legacy=True,
+            **build_version_fields(runner, build_job=build),
             runner=runner,
-            origin_type=ImageInstance.OriginType.DEFINITION_BUILD,
-            origin_definition=definition,
-            build_job=build,
             created_by=user,
             name="Ready Image",
             runner_ref="opencuria/custom/activate-ready:1",
@@ -1825,7 +1811,7 @@ class TestPersistentWorkspaceCredentials:
     async def test_capture_rejected_when_credentials_present(
         self, service, runner, user
     ):
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=runner,
             name="Secret Workspace",
             status=WorkspaceStatus.STOPPED,
@@ -1843,7 +1829,7 @@ class TestPersistentWorkspaceCredentials:
     async def test_capture_allowed_when_credentials_absent(
         self, service, sio_mock, runner, user
     ):
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=runner,
             name="Clean Workspace",
             status=WorkspaceStatus.STOPPED,
@@ -1871,7 +1857,7 @@ class TestPersistentWorkspaceCredentials:
     async def test_resume_sends_workspace_credentials(
         self, service, sio_mock, runner, user
     ):
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=runner,
             name="Resume Creds",
             status=WorkspaceStatus.STOPPED,
@@ -2269,7 +2255,7 @@ class TestPersistentWorkspaceCredentials:
     async def test_offline_qemu_resource_update_rejects_before_saving(
         self, service, offline_runner, user
     ):
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=offline_runner,
             name="Offline QEMU Workspace",
             status=WorkspaceStatus.RUNNING,
@@ -2291,7 +2277,7 @@ class TestPersistentWorkspaceCredentials:
     async def test_offline_running_change_rejects_without_m2m_update(
         self, service, offline_runner, user
     ):
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=offline_runner,
             name="Offline Workspace",
             status=WorkspaceStatus.RUNNING,
@@ -2321,7 +2307,7 @@ class TestPersistentWorkspaceCredentials:
     async def test_offline_removal_keeps_acknowledged_presence_pending(
         self, service, offline_runner, user
     ):
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=offline_runner,
             name="Offline removal",
             status=WorkspaceStatus.RUNNING,

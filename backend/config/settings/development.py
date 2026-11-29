@@ -6,12 +6,20 @@ SQLite, DEBUG=True, relaxed security.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 
 from .base import *  # noqa: F401, F403
 from .base import BASE_DIR
 
 DEBUG = True
+
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "development-only-insecure-secret-key")
+# Development databases hold no real secrets; derive a key when none is set.
+CREDENTIAL_ENCRYPTION_KEY = os.getenv("CREDENTIAL_ENCRYPTION_KEY") or (
+    base64.urlsafe_b64encode(hashlib.sha256(SECRET_KEY.encode()).digest()).decode()
+)
 
 MCP_OAUTH_CALLBACK_URL = os.getenv(
     "MCP_OAUTH_CALLBACK_URL", "http://127.0.0.1:8000/api/v1/mcp-oauth/callback/"

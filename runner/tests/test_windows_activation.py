@@ -67,7 +67,9 @@ class _Runtime:
     async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
         self.archives.append((path, data))
 
-    async def exec_with_input(self, instance_id, command, data, workdir=None):
+    async def exec_with_input(
+        self, instance_id, command, data, workdir=None, *, max_output: int
+    ):
         self.calls.append((command, data))
         return 0, self.stdout, ""
 

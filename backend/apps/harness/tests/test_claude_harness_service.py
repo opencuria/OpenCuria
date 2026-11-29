@@ -29,6 +29,7 @@ from apps.harness.repositories import HarnessMessageRepository
 from apps.harness.run_timeline import FRONTEND_EVENT_PART
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tests.helpers import attach_run_context
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import AuthenticationError, ConflictError
 
 
@@ -948,7 +949,7 @@ async def test_claude_closing_callbacks_still_finalize_success_and_error(
     from django.contrib.auth import get_user_model
 
     from apps.runners.enums import RunnerStatus, WorkspaceStatus
-    from apps.runners.models import Runner, Workspace
+    from apps.runners.models import Runner
     from common.utils import hash_token
 
     user = get_user_model().objects.create_user(
@@ -961,7 +962,7 @@ async def test_claude_closing_callbacks_still_finalize_success_and_error(
         sid=f"closing-{uuid.uuid4().hex[:8]}",
         organization_id=harness_workspace.runner.organization_id,
     )
-    second_workspace = Workspace.objects.create(
+    second_workspace = create_workspace(
         runner=runner,
         name="Closing Workspace",
         status=WorkspaceStatus.RUNNING,
@@ -1506,7 +1507,7 @@ async def test_late_claude_steer_uses_a_new_provider_turn_after_settlement(
     assert first_turn.account_ids["claude-agent"] != str(second.id)
     assert second_turn.account_ids["claude-agent"] == str(second.id)
     assert not first_turn.active and not second_turn.active
-    assert first_turn.holds == second_turn.holds == 0
+    assert first_turn.holder_tokens == second_turn.holder_tokens == []
     assert registry.created[0][1]["auth_env"] == {
         "ANTHROPIC_API_KEY": "test-claude-token"
     }

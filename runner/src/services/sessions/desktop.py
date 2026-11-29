@@ -21,7 +21,12 @@ from typing import Any
 import structlog
 
 from ...models import DesktopSession, WorkspaceInfo
-from ...runtime.base import RuntimeBackend
+from ...runtime.base import (
+    CLIPBOARD_OUTPUT_LIMIT,
+    COMMAND_OUTPUT_LIMIT,
+    PROBE_OUTPUT_LIMIT,
+    RuntimeBackend,
+)
 from ...runtime.display_stream import DisplayStream
 from ...runtime.managed_process import validate_guest_token
 from ..capture_fence import CaptureFence, live_interaction
@@ -466,7 +471,8 @@ class DesktopManager:
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         rc, output = await runtime.exec_command_wait(
-            info.instance_id, ["python3", "-c", code], env=self._desktop_env()
+            info.instance_id, ["python3", "-c", code], env=self._desktop_env(),
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if rc != 0:
             raise RuntimeError(f"Desktop binding verification failed: {output}")
@@ -887,6 +893,7 @@ class DesktopManager:
                 ),
             ],
             env={"HOME": "/root", "DISPLAY": ":1"},
+            max_output=PROBE_OUTPUT_LIMIT,
         )
         return exit_code == 0
 
@@ -1188,6 +1195,7 @@ class DesktopManager:
             info.instance_id,
             ["bash", "-lc", DESKTOP_STOP_COMMAND],
             env={"HOME": "/root"},
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
 
         start_command = self._desktop_start_command(resolved_width, resolved_height)
@@ -1195,6 +1203,7 @@ class DesktopManager:
             info.instance_id,
             ["bash", "-lc", start_command],
             env={"HOME": "/root", "DISPLAY": ":1"},
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             log.error("desktop_start_failed", exit_code=exit_code, output=output)
@@ -1243,13 +1252,15 @@ class DesktopManager:
             log.info("desktop_stopped")
             return
         exit_code, output = await runtime.exec_command_wait(
-            info.instance_id, ["bash", "-lc", DESKTOP_STOP_COMMAND]
+            info.instance_id, ["bash", "-lc", DESKTOP_STOP_COMMAND],
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             log.warning("desktop_stop_nonzero", exit_code=exit_code, output=output)
         # Confirm exit separately before releasing desktop ownership.
         exit_code, output = await runtime.exec_command_wait(
-            info.instance_id, ["sh", "-lc", DESKTOP_STOPPED_PROBE]
+            info.instance_id, ["sh", "-lc", DESKTOP_STOPPED_PROBE],
+            max_output=PROBE_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             log.warning("desktop_stop_unconfirmed", exit_code=exit_code, output=output)
@@ -1285,6 +1296,7 @@ class DesktopManager:
             info.instance_id,
             ["sh", "-lc", command],
             env=self._desktop_env(),
+            max_output=CLIPBOARD_OUTPUT_LIMIT,
         )
 
     async def _get_desktop_geometry(
@@ -1406,6 +1418,7 @@ class DesktopManager:
             info.instance_id,
             ["sh", "-lc", command],
             env={"HOME": "/root", "DISPLAY": ":1"},
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(f"Failed to write desktop clipboard: {output}")
@@ -1508,6 +1521,7 @@ class DesktopManager:
             info.instance_id,
             ["sh", "-lc", command],
             env={"HOME": "/root", "DISPLAY": ":1"},
+            max_output=CLIPBOARD_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(f"Failed to read desktop clipboard: {output}")

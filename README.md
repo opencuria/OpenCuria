@@ -41,9 +41,11 @@ The installer asks what the host should run:
   Runner**; the dialog shows the install command for the runner host.
 - **Runner only**: asks for the control plane URL and a runner token.
 
-Runners need an x86_64 host with KVM running Debian 12+ or Ubuntu 22.04+. For HTTPS,
-point a domain at the server and open ports 80 and 443; without a domain the web
-app is served over plain HTTP on the server IP.
+Runners need an x86_64 host with KVM running Debian 12+ or Ubuntu 22.04+. The control
+plane needs a domain pointing at the server with ports 80 and 443 open (HTTPS with
+HSTS). Plain HTTP on the server IP, or a runner connecting to an `http://` URL,
+sends passwords and tokens unencrypted and needs `--insecure-http` or an explicit
+confirmation.
 
 On a host that already runs OpenCuria, the same command offers to **update** what is
 installed (configuration and data are kept) or to **uninstall** OpenCuria completely,
@@ -51,8 +53,9 @@ including all workspaces, the database and its files; Docker, QEMU and libvirt s
 installed. Unattended: `… | sudo bash -s -- runner --url URL --token TOKEN`,
 `… -s -- update` or `… -s -- uninstall --yes` (`--help` lists all options).
 `… -s -- --dev` installs or updates to the latest build of the `dev` branch; updates
-stay on it until `--version latest`. Going back to an older version is unsupported
-once dev has migrated the database.
+stay on it until `--version latest`. Downgrades are unsupported: the backend refuses
+to start on a database a newer build has migrated. Installations from before 1.0
+cannot be updated; uninstall them and install fresh.
 
 The control plane lives in `/opt/opencuria` (`compose.yml`, `.env`; back up the
 `.env`, it holds the database password and encryption key), the runner in
@@ -87,12 +90,14 @@ without license).
 npm run dev:web             # or: npm run dev:mobile
 ```
 
-Backend (each in its own terminal, from `backend/`; migrate after every update):
+Backend (each in its own terminal, from `backend/`; migrate after every update).
+Without `DJANGO_ENV=development` (environment or `backend/.env`, which setup-dev
+writes) the backend uses production settings and requires their secrets.
 
 ```bash
 .venv/bin/python manage.py migrate --noinput
 .venv/bin/uvicorn config.asgi:application --host 127.0.0.1 --port 8000 --workers 1 \
-  --lifespan on --ws websockets-sansio --ws-max-size 209715200
+  --lifespan on --ws websockets-sansio --ws-max-size 16777216
 .venv/bin/python manage.py execute_harness
 .venv/bin/python manage.py recover_lifecycle
 ```
@@ -120,6 +125,8 @@ For a local runner, point `RUNNER_BACKEND_URL` at this backend and run
   `APNS_KEY_ID`, `APNS_PRIVATE_KEY_FILE=/run/secrets/apns.p8` and/or
   `FCM_SERVICE_ACCOUNT_FILE=/run/secrets/firebase.json` in `.env`.
 - **MCP OAuth** needs an `https://` `PUBLIC_URL`.
+- **Self-hosted models:** provider base URLs must resolve to public addresses; allow
+  private model hosts with `PROVIDER_PRIVATE_HOSTS=ollama.internal,10.0.0.5` in `.env`.
 
 CI publishes multi-arch images `ghcr.io/opencuria/backend` and
 `ghcr.io/opencuria/webapp` from `main`.

@@ -45,7 +45,6 @@ class ProviderTurn(models.Model):
     active = models.BooleanField(default=True, db_index=True)
     cancel_requested = models.BooleanField(default=False, db_index=True)
     revoked_account_id = models.UUIDField(null=True, blank=True)
-    holds = models.PositiveSmallIntegerField(default=1)
     # Holder tokens make normal completion, startup rollback and cancellation
     # cleanup idempotent rather than relying on blind decrement counts.
     holder_tokens = models.JSONField(default=list, blank=True)

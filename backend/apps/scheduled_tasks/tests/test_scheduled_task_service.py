@@ -10,6 +10,27 @@ from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.exceptions import ConflictError
 
+#: Occurrence fields a claimed run snapshots, with the defaults of a new task.
+DEFAULTS = {
+    "name": "",
+    "workspace_id": None,
+    "organization_id": None,
+    "prompt": "",
+    "mode": "build",
+    "model": "",
+    "reasoning_effort": "",
+    "harness_id": "native",
+    "skill_ids": [],
+}
+
+
+def snapshot(task) -> dict:
+    """The configuration snapshot the repository writes when a run is claimed."""
+    values = {key: getattr(task, key, default) for key, default in DEFAULTS.items()}
+    for key in ("workspace_id", "organization_id"):
+        values[key] = str(values[key])
+    return values
+
 
 class FakeRepository:
     def run_number(self, run):
@@ -32,6 +53,7 @@ class FakeRepository:
             scheduled_task=task,
             scheduled_for=scheduled_for,
             status="claimed",
+            configuration_snapshot=snapshot(task),
         )
 
     def advance(self, task_id, *, expected, next_run_at):
@@ -63,7 +85,7 @@ class FakeRepository:
             scheduled_task=task,
             scheduled_for=scheduled_for,
             status=ScheduledTaskRun.Status.CLAIMED,
-            configuration_snapshot={},
+            configuration_snapshot=snapshot(task),
         )
 
     create_manual_run = create_run

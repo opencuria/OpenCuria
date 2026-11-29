@@ -143,7 +143,7 @@ class RecreateService:
         own = {ws.base_image_instance_id, ws.pending_base_image_instance_id} - {None}
         if image.id not in own:
             source_line = RecreateRepository.source_line(ws)
-            if source_line is None or source_line != ImageLineRepository.line_of(image):
+            if source_line != ImageLineRepository.line_of(image):
                 raise ConflictError(
                     "A workspace can only move to the latest version of its image"
                 )

@@ -46,24 +46,22 @@ class WorkspaceConfigurationService:
         task_type: TaskType = TaskType.CREATE_WORKSPACE,
     ) -> tuple[Workspace, Task]:
         """Create workspace, selections, task, and initial state atomically."""
-        selected = workspace_fields.get("base_image_instance")
         with self.repository.creating(
-            runner.id, selected.id if selected is not None else None
+            runner.id, workspace_fields["base_image_instance"].id
         ) as selected:
-            if selected is not None:
-                if selected.captured_image_id and (
-                    user is None or selected.created_by_id != user.id
-                ):
-                    raise NotFoundError("Image artifact", str(selected.id))
-                workspace_fields["base_image_instance"] = selected
-                workspace_fields["qemu_disk_size_gb"] = disk_size_for(
-                    workspace_fields.get("qemu_disk_size_gb"), selected
-                )
-                if operation_payload is not None:
-                    operation_payload = {
-                        **operation_payload,
-                        "qemu_disk_size_gb": workspace_fields["qemu_disk_size_gb"],
-                    }
+            if selected.captured_image_id and (
+                user is None or selected.created_by_id != user.id
+            ):
+                raise NotFoundError("Image artifact", str(selected.id))
+            workspace_fields["base_image_instance"] = selected
+            workspace_fields["qemu_disk_size_gb"] = disk_size_for(
+                workspace_fields.get("qemu_disk_size_gb"), selected
+            )
+            if operation_payload is not None:
+                operation_payload = {
+                    **operation_payload,
+                    "qemu_disk_size_gb": workspace_fields["qemu_disk_size_gb"],
+                }
             WorkspaceCapacityService.ensure(
                 runner.id,
                 vcpus=workspace_fields.get("qemu_vcpus"),

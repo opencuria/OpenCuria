@@ -14,6 +14,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from django.conf import settings
+
 from apps.credentials.services import CredentialSvc
 from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError, NotFoundError
@@ -53,6 +55,11 @@ WORKSPACE_ACCOUNT_REQUIRED = (
     "Claude Agent and Codex run inside your workspace, so they need a personal "
     "account. Shared organization accounts only work with the OpenCuria engine."
 )
+
+
+def provider_private_hosts() -> frozenset[str]:
+    """Private hosts the operator allows as provider base URLs (egress policy)."""
+    return frozenset(getattr(settings, "PROVIDER_PRIVATE_HOSTS", ()) or ())
 
 
 class WorkspaceAccountRequiredError(AuthenticationError):
@@ -406,12 +413,19 @@ class ProviderAccountService:
         secrets: dict[str, Any],
     ) -> None:
         """Validate provider-specific fields while accepting partial updates."""
+        allowed = provider_private_hosts()
+        if provider == "openrouter":
+            config["base_url"] = validate_base_url(
+                str(config.get("base_url") or DEFAULT_BASE_URL), private_hosts=allowed
+            )
         if provider == "openai-compatible":
             if not config.get("base_url") and existing is not None:
                 config["base_url"] = str((existing.config or {}).get("base_url") or "")
             if not config.get("base_url"):
                 raise ValueError("base_url is required")
-            config["base_url"] = validate_base_url(str(config["base_url"]))
+            config["base_url"] = validate_base_url(
+                str(config["base_url"]), private_hosts=allowed
+            )
             if not isinstance(config.get("models", []), list):
                 raise ValueError("models must be a list")
             try:
@@ -429,6 +443,19 @@ class ProviderAccountService:
                     and model not in seen
                     and not seen.add(model)
                 ]
+        if provider in ("openrouter", "openai-compatible") and existing is not None:
+            # Stored keys are write-only: never send one to a new destination
+            # unless the caller enters it again.
+            previous = str((existing.config or {}).get("base_url") or "")
+            moved = config.get("base_url") and config["base_url"] != (
+                previous.strip().rstrip("/")
+            )
+            if (
+                moved
+                and secrets.get("api_key")
+                and not str(payload.get("api_key") or "").strip()
+            ):
+                raise ValueError("api_key is required when base_url changes")
         if provider == "claude-agent":
             auth_type = str(config.get("auth_type") or "api_token")
             if auth_type not in {"api_token", "subscription_token"}:
@@ -451,8 +478,6 @@ class ProviderAccountService:
                     "whitespace or control characters"
                 )
             return
-        if provider == "openrouter":
-            config["base_url"] = str(config.get("base_url") or DEFAULT_BASE_URL)
         if provider == "amazon-bedrock":
             config["region"] = str(config.get("region") or "us-east-1")
             auth_method = str(

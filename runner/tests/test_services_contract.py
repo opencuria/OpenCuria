@@ -141,7 +141,9 @@ class _ComposedRuntime:
         self.archives: list[tuple[str, str, bytes]] = []
 
     async def exec_command_wait(
-        self, instance_id: str, command, workdir=None, env=None
+        self, instance_id: str, command, workdir=None, env=None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
         return 0, "ok"
 

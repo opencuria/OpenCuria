@@ -67,9 +67,7 @@ class InventoryInspectionService:
                         else None,
                         "workspace": {
                             "id": str(ws.id),
-                            "base_image_instance_id": str(ws.base_image_instance_id)
-                            if ws.base_image_instance_id
-                            else None,
+                            "base_image_instance_id": str(ws.base_image_instance_id),
                             "owner_id": str(ws.created_by_id),
                             "owner_label": owner_label(ws.created_by),
                             "name": ws.name,
@@ -144,13 +142,13 @@ class InventoryInspectionService:
         result["generations"] = []
         for image in data.images:
             line = ImageLineRepository.line_of(image)
-            if line is not None and str(line) not in version_facts:
+            if str(line) not in version_facts:
                 latest_version = ImageLineRepository.latest(line)
                 version_facts[str(line)] = {
                     "latest": latest_version.id if latest_version else None,
                     "labels": ImageRetentionService.retention_labels(line, keep),
                 }
-            facts = version_facts.get(str(line), {}) if line else {}
+            facts = version_facts[str(line)]
             image_resources = [
                 resource
                 for runtime in result["runtimes"]
@@ -214,12 +212,10 @@ class InventoryInspectionService:
                     "captured_image_id": str(image.captured_image_id)
                     if image.captured_image_id
                     else None,
-                    "line_name": line.name if line else image.name,
+                    "line_name": line.name,
                     "message": image.message,
-                    "is_latest": bool(facts and facts["latest"] == image.id),
-                    "retention": facts.get("labels", {}).get(image.id)
-                    if facts
-                    else None,
+                    "is_latest": facts["latest"] == image.id,
+                    "retention": facts["labels"].get(image.id),
                     "status": image.status,
                     "runner_ref": image.runner_ref,
                     "size_bytes": image.size_bytes,
@@ -227,7 +223,6 @@ class InventoryInspectionService:
                     "revision_id": str(image.revision_id)
                     if image.revision_id
                     else None,
-                    "is_legacy": image.is_legacy,
                     "build_job__current_generation_id": str(
                         image.build_job.current_generation_id
                     )
@@ -264,9 +259,7 @@ class InventoryInspectionService:
                     "dependencies": [
                         {
                             "id": str(w.id),
-                            "base_image_instance_id": str(w.base_image_instance_id)
-                            if w.base_image_instance_id
-                            else None,
+                            "base_image_instance_id": str(w.base_image_instance_id),
                             "pending_base_image_instance_id": str(
                                 w.pending_base_image_instance_id
                             )
@@ -286,21 +279,5 @@ class InventoryInspectionService:
                     ],
                 }
             )
-        result["pin_diagnostics"] = []
-        if latest:
-            for physical in data.pin_resources:
-                if (
-                    physical.workspace
-                    and physical.workspace.base_image_instance_id is None
-                ):
-                    result["pin_diagnostics"].append(
-                        {
-                            "workspace_id": str(physical.workspace_id),
-                            "diagnostic": (
-                                "Legacy dependency unproven or ambiguous; "
-                                "no pin guessed"
-                            ),
-                        }
-                    )
         result.update(ActivityRepository.records(runner))
         return result

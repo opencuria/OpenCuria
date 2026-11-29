@@ -8,6 +8,9 @@ or resolve stored secrets. Account-aware discovery and caching belong to
 
 from __future__ import annotations
 
+import json
+from collections.abc import Collection
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,6 +18,12 @@ import httpx
 
 from .base import ProviderAuthError, ProviderResponseError, ProviderTimeoutError
 from .bedrock import DEFAULT_REGION, resolve_bedrock_model_id
+from .egress import (
+    MAX_CATALOG_BYTES,
+    provider_sync_client,
+    read_error_text_sync,
+    read_limited_sync,
+)
 from .openrouter import DEFAULT_BASE_URL
 
 MODELS_PATH = "/models"
@@ -171,22 +180,54 @@ def fetch_openrouter_models(
     api_key: str,
     base_url: str = DEFAULT_BASE_URL,
     client: httpx.Client | None = None,
+    private_hosts: Collection[str] = (),
 ) -> list[ProviderModel]:
     """GET ``{base_url}/models`` and return normalized catalog entries.
+
+    Without *client* (tests), the request goes through the provider egress
+    policy with the operator's *private_hosts*; the body is bounded
+    (:mod:`.egress`).
 
     Raises:
         ProviderAuthError: On HTTP 401/403.
         ProviderTimeoutError: On network timeouts.
-        ProviderResponseError: On other HTTP errors or malformed payloads.
+        ProviderResponseError: On other HTTP errors, malformed or oversized
+            payloads and forbidden endpoints.
     """
     if not api_key:
         raise ValueError("api_key must not be empty")
     url = f"{base_url.rstrip('/')}{MODELS_PATH}"
     headers = {"Authorization": f"Bearer {api_key}"}
-    owned = client is None
-    http = client or httpx.Client(timeout=FETCH_TIMEOUT_SECONDS)
     try:
-        response = http.get(url, headers=headers)
+        with ExitStack() as stack:
+            http = client or stack.enter_context(
+                provider_sync_client(
+                    base_url,
+                    provider="openrouter",
+                    timeout=FETCH_TIMEOUT_SECONDS,
+                    private_hosts=private_hosts,
+                )
+            )
+            with http.stream("GET", url, headers=headers) as response:
+                status = response.status_code
+                if status in (401, 403):
+                    raise ProviderAuthError(
+                        f"OpenRouter auth failed ({status})",
+                        provider="openrouter",
+                    )
+                if status >= 400:
+                    snippet = read_error_text_sync(response, 500)
+                    raise ProviderResponseError(
+                        f"OpenRouter models error ({status}): {snippet}",
+                        provider="openrouter",
+                        status_code=status,
+                    )
+                raw = read_limited_sync(
+                    response,
+                    MAX_CATALOG_BYTES,
+                    provider="openrouter",
+                    label="OpenRouter models",
+                )
     except httpx.TimeoutException as exc:
         raise ProviderTimeoutError(
             f"OpenRouter models request timed out: {exc}",
@@ -197,24 +238,8 @@ def fetch_openrouter_models(
             f"OpenRouter models request failed: {exc}",
             provider="openrouter",
         ) from exc
-    finally:
-        if owned:
-            http.close()
-
-    if response.status_code in (401, 403):
-        raise ProviderAuthError(
-            f"OpenRouter auth failed ({response.status_code})",
-            provider="openrouter",
-        )
-    if response.status_code >= 400:
-        snippet = (response.text or "")[:500]
-        raise ProviderResponseError(
-            f"OpenRouter models error ({response.status_code}): {snippet}",
-            provider="openrouter",
-            status_code=response.status_code,
-        )
     try:
-        payload = response.json()
+        payload = json.loads(raw)
     except ValueError as exc:
         raise ProviderResponseError(
             "OpenRouter models response was not JSON",

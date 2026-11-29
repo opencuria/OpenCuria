@@ -102,6 +102,54 @@ def _require_running_workspace(workspace: Any) -> None:
     )
 
 
+def _require_other_tree(ctx: ToolContext, session: Any) -> None:
+    """Refuse to drive the caller's own chat or one of its subagent chats."""
+    if ctx.session_id is None:
+        return
+    conversations = ConversationService()
+    try:
+        own = conversations.root_id(conversations.get_session(ctx.session_id))
+    except NotFoundError:
+        own = ctx.session_id
+    if conversations.root_id(session) == own:
+        raise ToolError(
+            "This is your own chat (or one of its subagents). Agents cannot "
+            "send to, answer, stop or delete their own conversation."
+        )
+
+
+def _other_chat(ctx: ToolContext, chat_id: str) -> tuple[Any, Any]:
+    """Resolve an owned chat outside the caller's own chat tree."""
+    session, workspace = _owned_chat(ctx, chat_id)
+    _require_other_tree(ctx, session)
+    return session, workspace
+
+
+def _start_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
+    """Starting an agent in another workspace needs the user's approval."""
+    try:
+        workspace = resolve.workspace(ctx, args["workspace"])
+    except ToolError:
+        return f"start an agent in workspace '{args['workspace']}'"
+    if workspace.id == ctx.workspace_id:
+        return None
+    return f"start an agent in workspace '{workspace.name}'"
+
+
+def _send_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
+    """Prompting an agent in another workspace needs the user's approval."""
+    try:
+        session, workspace = _owned_chat(ctx, args["chat_id"])
+    except ToolError:
+        return None  # Not the user's chat: the call fails without effect.
+    if workspace.id == ctx.workspace_id:
+        return None
+    return (
+        f"send a message to chat '{session.title or session.id}' in workspace "
+        f"'{workspace.name}'"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Presenters
 # ---------------------------------------------------------------------------
@@ -131,7 +179,7 @@ def _pending_inputs(session: Any) -> list[dict[str, Any]]:
                     "subagent_chat_id": request["session_id"]
                     if request["session_id"] != str(session.id)
                     else None,
-                    "answer_with": "chat_respond with permission once|always|reject",
+                    "answer_with": "the user, in OpenCuria (agents cannot)",
                 }
             )
         )
@@ -597,9 +645,8 @@ async def chat_read(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             ),
             "mode": enum(
                 ["build", "plan"],
-                "'build' (default) lets the agent change files and run commands; "
-                "'plan' only investigates and proposes a plan.",
-                default="build",
+                "'build' lets the agent change files and run commands; 'plan' "
+                "only investigates and proposes a plan. Default: your own mode.",
             ),
             "skills": string_list(
                 "Skill IDs or names (skills of the user's plugins, see "
@@ -615,15 +662,16 @@ async def chat_read(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         pass wait_seconds to get its reply in this call, otherwise follow up
         with chat_read (wait_seconds) and chat_respond if it asks something.
     """,
+    approval=_start_approval,
 )
 async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     service = get_harness_service()
+    mode = ctx.mode_for(args.get("mode"))
 
     def prepare() -> tuple[Any, Any]:
         workspace = resolve.workspace(ctx, args["workspace"])
         _require_running_workspace(workspace)
         skill_ids = resolve.skill_ids(ctx, args.get("skills"))
-        mode = args.get("mode", "build")
         session = service.create_session(
             workspace_id=workspace.id,
             organization_id=ctx.organization_id,
@@ -701,8 +749,9 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         a new turn. If it is still working, the message is delivered into its
         current turn and picked up at its next step (use this to correct or
         redirect it). Pass wait_seconds to get the reply in this call. To
-        answer a question or permission request use chat_respond instead.
+        answer a question use chat_respond instead.
     """,
+    approval=_send_approval,
 )
 async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     service = get_harness_service()
@@ -710,6 +759,8 @@ async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
     def prepare() -> tuple[Any, Any, int, list[str] | None]:
         session, workspace = _owned_chat(ctx, args["chat_id"])
+        _require_other_tree(ctx, session)
+        ctx.mode_for(args.get("mode") or session.mode)
         try:
             SessionAccessService.require_user_promptable(session.parent_id)
         except ValueError:
@@ -796,12 +847,7 @@ async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         {
             "chat_id": CHAT_ID,
             "request_id": string(
-                "request_id of the pending request from chat_read waiting_for_input."
-            ),
-            "permission": enum(
-                ["once", "always", "reject"],
-                "For permission requests: allow this once, always allow this "
-                "action in the chat, or reject it.",
+                "request_id of the pending question from chat_read waiting_for_input."
             ),
             "answers": array(
                 {"type": "string"},
@@ -818,10 +864,10 @@ async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         ("chat_id", "request_id"),
     ),
     description="""
-        Answer what an agent is waiting for: a question (pass answers or
-        decline) or a permission request to run a tool or command (pass
-        permission). Pending requests and their request_id are listed under
-        waiting_for_input by chat_read and chat_list. The agent resumes right
+        Answer a question an agent is waiting on (pass answers or decline).
+        Pending questions and their request_id are listed under
+        waiting_for_input by chat_read and chat_list. Permission requests
+        are answered by the user in OpenCuria only. The agent resumes right
         away; pass wait_seconds to get its next reply.
     """,
 )
@@ -830,6 +876,8 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
 
     def locate() -> tuple[Any, dict[str, Any], Any, int]:
         session, _workspace = _owned_chat(ctx, args["chat_id"])
+        _require_other_tree(ctx, session)
+        ctx.mode_for(session.mode)
         try:
             SessionAccessService.require_external_owner(
                 engine_id=getattr(session, "harness_id", "native"),
@@ -862,27 +910,22 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
     session, request, target, before_count = await sync_to_async(locate)()
     request_uuid = uuid.UUID(request["request_id"])
     if request["type"] == "permission":
-        if not args.get("permission"):
-            raise ToolError(
-                "This is a permission request; pass permission as once, always "
-                "or reject."
-            )
-        outcome = await service.interactions.resolve_permission(
-            session=target, request_id=request_uuid, response=args["permission"]
+        # Permission gates exist so a human approves; never the gated agents.
+        raise ToolError(
+            "This is a permission request. Only the user can approve or reject "
+            "it, in OpenCuria; tell the user it is waiting."
         )
-        resolved = {"type": "permission", "decision": outcome["decision"]}
-    else:
-        if not args.get("decline") and not args.get("answers"):
-            raise ToolError(
-                "This is a question; pass answers (one per question) or decline=true."
-            )
-        outcome = await service.interactions.resolve_question(
-            session=target,
-            question_id=request_uuid,
-            answers=list(args.get("answers") or []),
-            reject=bool(args.get("decline")),
+    if not args.get("decline") and not args.get("answers"):
+        raise ToolError(
+            "This is a question; pass answers (one per question) or decline=true."
         )
-        resolved = {"type": "question", "status": outcome["status"]}
+    outcome = await service.interactions.resolve_question(
+        session=target,
+        question_id=request_uuid,
+        answers=list(args.get("answers") or []),
+        reject=bool(args.get("decline")),
+    )
+    resolved = {"type": "question", "status": outcome["status"]}
     await wait_for_chat(ctx, session.id, args.get("wait_seconds", 0))
 
     def result() -> dict[str, Any]:
@@ -911,7 +954,7 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
 )
 async def chat_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     service = get_harness_service()
-    session, _workspace = await sync_to_async(_owned_chat)(ctx, args["chat_id"])
+    session, _workspace = await sync_to_async(_other_chat)(ctx, args["chat_id"])
     was_running = await sync_to_async(_is_running)(session)
     if was_running:
         await service.abort_run(session.id)
@@ -936,6 +979,6 @@ async def chat_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     """,
 )
 async def chat_delete(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    session, _workspace = await sync_to_async(_owned_chat)(ctx, args["chat_id"])
+    session, _workspace = await sync_to_async(_other_chat)(ctx, args["chat_id"])
     await get_harness_service().delete_session(session.id)
     return {"chat_id": session.id, "title": session.title, "deleted": True}

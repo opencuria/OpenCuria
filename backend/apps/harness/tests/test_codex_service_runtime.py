@@ -311,6 +311,10 @@ async def runtime(harness_workspace, tmp_path, monkeypatch):
         lambda **_: catalog,
     )
     clear_models_cache()
+    # The loopback provider stands in for an operator-allowed private host.
+    monkeypatch.setattr(
+        "django.conf.settings.PROVIDER_PRIVATE_HOSTS", ["127.0.0.1"], raising=False
+    )
     accounts = ProviderAccountService()
     account = accounts.save_account(
         organization_id=harness_workspace.runner.organization_id,

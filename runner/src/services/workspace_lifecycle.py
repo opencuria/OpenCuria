@@ -18,6 +18,7 @@ from typing import Any
 import structlog
 
 from ..models import WorkspaceInfo
+from ..redaction import redact_credentials
 from ..runtime.base import RuntimeBackend, WorkspaceConfig
 from ..runtime.diagnostics import (
     CREDENTIAL_SCRUB_UNVERIFIED,
@@ -30,6 +31,9 @@ from .sessions.desktop import WorkspaceEndedEvidence
 from .workspace_registry import WorkspaceRegistry
 
 logger = structlog.get_logger(__name__)
+
+#: Tail of a failed clone's output kept in the runner log, after redaction.
+_CLONE_LOG_CHARS = 4096
 
 
 def coordinated(method: Method) -> Method:
@@ -199,7 +203,7 @@ class WorkspaceLifecycle:
         log = logger.bind(
             workspace_id=str(workspace_id),
         )
-        log.info("creating_workspace", repos=repos)
+        log.info("creating_workspace", repos=[redact_credentials(r) for r in repos])
 
         if not base_image_path:
             raise OperationRejectedError(
@@ -252,7 +256,8 @@ class WorkspaceLifecycle:
         )
 
         for repo_url in repos:
-            log.info("cloning_repo", repo=repo_url)
+            repo_label = redact_credentials(repo_url)
+            log.info("cloning_repo", repo=repo_label)
             # Bound the guest process itself: cancelling SSH only abandons the
             # wait and cannot prove that git stopped writing to the disk.
             try:
@@ -267,6 +272,7 @@ class WorkspaceLifecycle:
                             "GIT_TERMINAL_PROMPT=0",
                             "git",
                             "clone",
+                            "--",
                             repo_url,
                         ],
                     ),
@@ -277,9 +283,14 @@ class WorkspaceLifecycle:
                     "Repository clone did not return after its execution limit"
                 ) from exc
             if exit_code != 0:
-                log.warning("repo_clone_failed", repo=repo_url, output=stdout + stderr)
+                log.warning(
+                    "repo_clone_failed",
+                    repo=repo_label,
+                    exit_code=exit_code,
+                    output=redact_credentials((stdout + stderr)[-_CLONE_LOG_CHARS:]),
+                )
             else:
-                log.info("repo_cloned", repo=repo_url)
+                log.info("repo_cloned", repo=repo_label)
 
         info = self._registry.get_cached(workspace_id)
         info.status = "running"

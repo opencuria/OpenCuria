@@ -14,7 +14,8 @@ from apps.runners.operations import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.runner_diagnostics import FAILED
-from apps.runners.tests.conftest import capture_version_fields, has_busy_agent
+from apps.runners.tests.conftest import has_busy_agent
+from apps.runners.tests.factories import capture_version_fields
 from apps.runners.tests.test_services import service as service
 from apps.runners.tests.test_services import sio_mock as sio_mock
 from common.exceptions import ConflictError

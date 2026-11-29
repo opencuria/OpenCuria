@@ -59,7 +59,6 @@ const generation = (
   size_source: 'logical',
   origin_type: 'definition_build',
   revision_id: null,
-  is_legacy: false,
   is_current: true,
   is_pending: false,
   observed_state: 'present',

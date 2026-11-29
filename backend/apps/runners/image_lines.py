@@ -56,7 +56,7 @@ class ImageLineRepository:
     @staticmethod
     def lines_for_images(
         images: list[ImageInstance],
-    ) -> dict[uuid.UUID, ImageLine | None]:
+    ) -> dict[uuid.UUID, ImageLine]:
         """Resolve version line identities without a query for each image."""
         prefetch_related_objects(
             images, "captured_image", "build_job__image_definition"
@@ -64,19 +64,13 @@ class ImageLineRepository:
         return {image.id: ImageLineRepository.line_of(image) for image in images}
 
     @staticmethod
-    def line_of(image: ImageInstance | None) -> ImageLine | None:
-        """Return the line of a version, or None for untracked legacy images."""
-        if image is None:
-            return None
+    def line_of(image: ImageInstance) -> ImageLine:
+        """Return the captured or definition line a version belongs to."""
         if image.captured_image_id:
             line = image.captured_image
             return ImageLine("captured", line.id, line.name, line.runner_id)
-        if image.build_job_id:
-            job = image.build_job
-            return ImageLine(
-                "definition", job.id, job.image_definition.name, job.runner_id
-            )
-        return None
+        job = image.build_job
+        return ImageLine("definition", job.id, job.image_definition.name, job.runner_id)
 
     @staticmethod
     def captured(line_id: uuid.UUID) -> ImageLine | None:
@@ -130,7 +124,7 @@ class ImageLineRepository:
         return {line: selected_by_key.get((line.kind, line.id)) for line in lines}
 
     @staticmethod
-    def latest_for(image: ImageInstance | None) -> ImageInstance | None:
+    def latest_for(image: ImageInstance) -> ImageInstance | None:
         """Latest version of the line an image belongs to."""
         return ImageLineRepository.latest(ImageLineRepository.line_of(image))
 

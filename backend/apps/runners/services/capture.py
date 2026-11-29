@@ -84,9 +84,7 @@ class CaptureService:
                     "Stopped guest still has credentials on disk or no scrub proof; "
                     "controlled resume and stop required"
                 )
-            if ws.base_image_instance_id and CaptureRepository.image_unavailable(
-                ws.base_image_instance_id
-            ):
+            if CaptureRepository.image_unavailable(ws.base_image_instance_id):
                 raise ConflictError("Source image is retired or unavailable")
             WorkspaceCapacityService.ensure(
                 ws.runner_id,
@@ -189,9 +187,7 @@ class CaptureService:
                         "Controlled stop did not confirm injected credential scrub"
                     )
                     CaptureRepository.fail_image(request.image_id)
-                elif ws.base_image_instance_id and CaptureRepository.image_unavailable(
-                    ws.base_image_instance_id
-                ):
+                elif CaptureRepository.image_unavailable(ws.base_image_instance_id):
                     request.phase = "failed"
                     request.diagnostic = "Source retired before capture command release"
                     CaptureRepository.fail_image(request.image_id)

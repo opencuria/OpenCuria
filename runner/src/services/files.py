@@ -22,7 +22,12 @@ import structlog
 
 from ..editor_protocol import EDITOR_FILE_SCRIPT, EDITOR_MAX_BYTES, editor_command
 from ..models import WorkspaceInfo
-from ..runtime.base import RuntimeBackend
+from ..runtime.base import (
+    COMMAND_OUTPUT_LIMIT,
+    PROBE_OUTPUT_LIMIT,
+    RuntimeBackend,
+    base64_output_limit,
+)
 from .capture_fence import CaptureFence, live_interaction
 from .workspace_helpers import sanitize_path as _sanitize_path
 
@@ -44,6 +49,40 @@ _FIND_FILES_SUCCESS_EXIT_CODES = {0, 1, 141}
 FILE_READ_DEFAULT_MAX_SIZE = 5 * 1024 * 1024  # 5 MB
 FILE_READ_ABSOLUTE_MAX_SIZE = 100 * 1024 * 1024  # 100 MB
 FILE_UPLOAD_MAX_SIZE = 10 * 1024 * 1024  # 10 MB, chunked harness writes
+
+#: Guest output accepted per operation; guest tools are untrusted. Editor
+#: documents arrive as JSON, whose escapes need at most six bytes per byte.
+EDITOR_READ_OUTPUT_LIMIT = 6 * EDITOR_MAX_BYTES + PROBE_OUTPUT_LIMIT
+FILE_LIST_OUTPUT_LIMIT = 4 * 1024 * 1024
+#: Runner-side deadlines; expiry closes the guest command's channel.
+FILE_COMMAND_TIMEOUT = 60.0
+FILE_READ_TIMEOUT = 120.0
+
+
+def file_read_output_limit(read_limit: int) -> int:
+    """Output of a file read: size and MIME lines plus wrapped base64."""
+    return base64_output_limit(read_limit) + PROBE_OUTPUT_LIMIT
+
+
+async def _bounded_exec(
+    runtime: RuntimeBackend,
+    instance_id: str,
+    *,
+    command: list[str],
+    workdir: str,
+    max_output: int,
+    timeout: float = FILE_COMMAND_TIMEOUT,
+) -> tuple[int, str]:
+    """Run one file-operation command with an output bound and a deadline."""
+    try:
+        return await asyncio.wait_for(
+            runtime.exec_command_wait(
+                instance_id, command=command, workdir=workdir, max_output=max_output
+            ),
+            timeout,
+        )
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError("Workspace file operation timed out") from exc
 
 
 def build_tar_entries(
@@ -141,12 +180,14 @@ class FileManager:
         safe_path = await self._realpath_under_workspace(
             runtime, info.instance_id, safe_path
         )
-        code, output = await runtime.exec_command_wait(
+        code, output = await _bounded_exec(
+            runtime,
             info.instance_id,
             command=editor_command(EDITOR_FILE_SCRIPT, {
                 "operation": "read", "path": safe_path,
             }),
             workdir="/workspace",
+            max_output=EDITOR_READ_OUTPUT_LIMIT,
         )
         if code:
             raise RuntimeError("Could not read editor file")
@@ -184,7 +225,8 @@ class FileManager:
                 await runtime.put_archive(
                     info.instance_id, directory, build_single_file_tar(name, decoded)
                 )
-                code, output = await runtime.exec_command_wait(
+                code, output = await _bounded_exec(
+                    runtime,
                     info.instance_id,
                     command=editor_command(EDITOR_FILE_SCRIPT, {
                         "operation": "write", "path": safe_path,
@@ -192,14 +234,17 @@ class FileManager:
                         "expected_revision": expected_revision,
                     }),
                     workdir="/workspace",
+                    max_output=PROBE_OUTPUT_LIMIT,
                 )
                 if code:
                     raise RuntimeError("Could not save editor file")
                 return json.loads(output)
             finally:
-                await runtime.exec_command_wait(
+                await _bounded_exec(
+                    runtime,
                     info.instance_id, command=["rm", "-f", "--", temporary],
                     workdir="/workspace",
+                    max_output=PROBE_OUTPUT_LIMIT,
                 )
 
     @staticmethod
@@ -236,10 +281,12 @@ class FileManager:
         the check and the file operation; accepted here as defense-in-depth
         on top of the non-harness ``/workspace`` sandbox.
         """
-        exit_code, output = await runtime.exec_command_wait(
+        exit_code, output = await _bounded_exec(
+            runtime,
             instance_id,
             command=["realpath", "-m", path],
             workdir="/workspace",
+            max_output=PROBE_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             return path
@@ -276,7 +323,8 @@ class FileManager:
             runtime, info.instance_id, safe_path, allow_external=allow_external
         )
 
-        exit_code, output = await runtime.exec_command_wait(
+        exit_code, output = await _bounded_exec(
+            runtime,
             info.instance_id,
             command=[
                 "find",
@@ -289,6 +337,7 @@ class FileManager:
                 r"%y\t%s\t%p\n",
             ],
             workdir="/workspace",
+            max_output=FILE_LIST_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(f"Failed to list files: {output}")
@@ -333,10 +382,12 @@ class FileManager:
             raise RuntimeError("Workspace has no instance assigned")
 
         command = build_find_files_command(safe_query, capped)
-        exit_code, output = await runtime.exec_command_wait(
+        exit_code, output = await _bounded_exec(
+            runtime,
             info.instance_id,
             command=command,
             workdir="/workspace",
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code not in _FIND_FILES_SUCCESS_EXIT_CODES:
             raise RuntimeError(f"Failed to find files: {output}")
@@ -435,10 +486,13 @@ class FileManager:
                 f"  head -c {read_limit} {qpath} | base64; "
                 f"fi"
             )
-            exit_code, output = await runtime.exec_command_wait(
+            exit_code, output = await _bounded_exec(
+                runtime,
                 info.instance_id,
                 command=["sh", "-c", shell_cmd],
                 workdir="/workspace",
+                max_output=file_read_output_limit(read_limit),
+                timeout=FILE_READ_TIMEOUT,
             )
 
         if exit_code != 0:
@@ -505,10 +559,12 @@ class FileManager:
         if allow_external:
             # Archive extraction needs the destination directory to exist;
             # keep ordinary file-explorer writes unchanged.
-            exit_code, output = await runtime.exec_command_wait(
+            exit_code, output = await _bounded_exec(
+                runtime,
                 info.instance_id,
                 command=["mkdir", "-p", os.path.dirname(safe_path)],
                 workdir="/workspace",
+                max_output=COMMAND_OUTPUT_LIMIT,
             )
             if exit_code != 0:
                 raise RuntimeError(f"Failed to create parent directory: {output}")
@@ -517,10 +573,12 @@ class FileManager:
             os.path.dirname(safe_path) or "/workspace",
             archive,
         )
-        exit_code, output = await runtime.exec_command_wait(
+        exit_code, output = await _bounded_exec(
+            runtime,
             info.instance_id,
             command=["chmod", format(mode, "o"), safe_path],
             workdir="/workspace",
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(f"Failed to set file mode: {output}")
@@ -532,16 +590,17 @@ class FileManager:
 
 
 __all__ = [
-    "FIND_FILES_DEFAULT_LIMIT",
-    "FIND_FILES_PRUNE_NAMES",
     "FILE_READ_ABSOLUTE_MAX_SIZE",
     "FILE_READ_DEFAULT_MAX_SIZE",
     "FILE_UPLOAD_MAX_SIZE",
-    "FileManager",
+    "FIND_FILES_DEFAULT_LIMIT",
+    "FIND_FILES_PRUNE_NAMES",
     "_FIND_FILES_QUERY_RE",
     "_FIND_FILES_SUCCESS_EXIT_CODES",
+    "FileManager",
     "build_find_files_command",
     "build_single_file_tar",
     "build_tar_entries",
+    "file_read_output_limit",
     "sanitize_find_query",
 ]

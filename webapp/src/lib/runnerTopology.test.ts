@@ -60,7 +60,6 @@ const generation = (overrides: Partial<RunnerStorageGeneration> = {}): RunnerSto
   size_source: 'unknown',
   origin_type: 'definition_build',
   revision_id: null,
-  is_legacy: false,
   is_current: true,
   is_pending: false,
   observed_state: 'unknown',
@@ -261,17 +260,11 @@ it.each(['disk', 'file', 'build_cache'])(
       )
   },
 )
-it('permits the supported legacy QEMU disk reference, but not an unassociated modern artifact', () => {
+it('never binds a generation to an unassociated disk that shares its reference', () => {
   const runtimeEvidence = runtime([resource('base-alias')])
   expect(
-    buildRunnerTopology([runtimeEvidence], [generation({ is_legacy: true })]).nodes.find(
-      (node) => node.generation,
-    )?.resource?.physical_id,
-  ).toBe('base-alias')
-  expect(
-    buildRunnerTopology([runtimeEvidence], [generation({ is_legacy: false })]).nodes.find(
-      (node) => node.generation,
-    )?.resource,
+    buildRunnerTopology([runtimeEvidence], [generation()]).nodes.find((node) => node.generation)
+      ?.resource,
   ).toBeUndefined()
 })
 

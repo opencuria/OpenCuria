@@ -16,12 +16,13 @@ from apps.runners.models import (
     Runner,
     Workspace,
 )
+from apps.runners.tests.factories import create_image, create_workspace
 
 
 def workspace_read_cases(
     runner: Runner, user: Any, count: int, *, with_metadata: bool
 ) -> list[Workspace]:
-    """Create distinct image lines, shared attachments and legacy/empty cases."""
+    """Create distinct image lines, shared attachments and empty cases."""
     case_id = uuid.uuid4().hex[:8]
     credentials, plugins = [], []
     if with_metadata:
@@ -46,7 +47,7 @@ def workspace_read_cases(
         base, pending = None, None
         if with_metadata:
             image_fields: dict[str, Any] = {}
-            if index % 3 == 0:
+            if index % 3 != 1:
                 line = CapturedImage.objects.create(
                     runner=runner,
                     organization=runner.organization,
@@ -54,7 +55,7 @@ def workspace_read_cases(
                     name=f"Capture {index}",
                 )
                 image_fields["captured_image"] = line
-            elif index % 3 == 1:
+            else:
                 definition = ImageDefinition.objects.create(
                     name=f"Recipe {index} {case_id}", organization=runner.organization
                 )
@@ -72,8 +73,6 @@ def workspace_read_cases(
                         rendered_input={},
                     ),
                 )
-            else:
-                image_fields["is_legacy"] = True
             base = ImageInstance.objects.create(
                 runner=runner,
                 name=f"Base {index}",
@@ -92,7 +91,9 @@ def workspace_read_cases(
                 if index % 3 == 1:
                     job.current_generation = pending
                     job.save(update_fields=["current_generation"])
-        workspace = Workspace.objects.create(
+        else:
+            base = create_image(runner, user, name=f"Base {index}")
+        workspace = create_workspace(
             runner=runner,
             created_by=user,
             name=f"Workspace {index}",

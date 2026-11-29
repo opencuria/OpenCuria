@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import suppress
 from typing import Any
 
@@ -31,6 +31,7 @@ from .base import (
     Usage,
 )
 from .context_errors import is_context_overflow_error
+from .egress import provider_client, read_error_text, validate_provider_base_url
 
 log = structlog.get_logger(__name__)
 
@@ -48,18 +49,24 @@ class OpenRouterAdapter(ProviderAdapter):
         api_key: str,
         base_url: str = DEFAULT_BASE_URL,
         client: httpx.AsyncClient | None = None,
+        private_hosts: Collection[str] = (),
     ) -> None:
         """Create an adapter.
 
         Args:
             api_key: OpenRouter API key (never logged).
             base_url: API base URL (defaults to OpenRouter).
-            client: Optional shared httpx client (mainly for tests).
+            client: Optional shared httpx client (mainly for tests); without
+                one, requests go through :func:`~.egress.provider_client`.
+            private_hosts: Operator-allowed private hosts (see :mod:`.egress`).
         """
         if not api_key:
             raise ValueError("api_key must not be empty")
         self._api_key = api_key
-        self._base_url = base_url.rstrip("/")
+        self._private_hosts = frozenset(private_hosts)
+        self._base_url = validate_provider_base_url(
+            base_url, private_hosts=self._private_hosts
+        )
         self._client = client
 
     async def chat_stream(
@@ -108,7 +115,12 @@ class OpenRouterAdapter(ProviderAdapter):
                 ):
                     yield delta
             else:
-                async with httpx.AsyncClient(timeout=timeout) as client:
+                async with provider_client(
+                    self._base_url,
+                    provider=self.name,
+                    timeout=timeout,
+                    private_hosts=self._private_hosts,
+                ) as client:
                     async for delta in self._stream_request(
                         client,
                         url,
@@ -495,11 +507,11 @@ class OpenRouterAdapter(ProviderAdapter):
     ) -> AsyncIterator[Delta]:
         """Validate the HTTP status and parse SSE lines into deltas."""
         if response.status_code in (401, 403):
-            body = await self._read_body_snippet(response)
             headers = self._response_headers(response)
             full_body = await self._read_body(
                 response, _transport.RESPONSE_BODY_MAX_CHARS
             )
+            body = full_body[:500]
             raise ProviderAuthError(
                 f"OpenRouter auth failed ({response.status_code}): {body}",
                 provider=self.name,
@@ -509,11 +521,11 @@ class OpenRouterAdapter(ProviderAdapter):
                 is_retryable=self._should_retry_hint(headers),
             )
         if response.status_code == 429:
-            body = await self._read_body_snippet(response)
             headers = self._response_headers(response)
             full_body = await self._read_body(
                 response, _transport.RESPONSE_BODY_MAX_CHARS
             )
+            body = full_body[:500]
             raise ProviderRateLimitError(
                 f"OpenRouter rate limit ({response.status_code}): {body}",
                 provider=self.name,
@@ -523,11 +535,11 @@ class OpenRouterAdapter(ProviderAdapter):
                 is_retryable=self._should_retry_hint(headers),
             )
         if response.status_code >= 400:
-            body = await self._read_body_snippet(response)
             headers = self._response_headers(response)
             full_body = await self._read_body(
                 response, _transport.RESPONSE_BODY_MAX_CHARS
             )
+            body = full_body[:500]
             raise ProviderResponseError(
                 f"OpenRouter error ({response.status_code}): {body}",
                 provider=self.name,
@@ -550,18 +562,9 @@ class OpenRouterAdapter(ProviderAdapter):
                 yield delta
 
     @staticmethod
-    async def _read_body_snippet(response: httpx.Response) -> str:
-        """Read a short error-body snippet without raising."""
-        return await OpenRouterAdapter._read_body(response, 500)
-
-    @staticmethod
     async def _read_body(response: httpx.Response, limit: int) -> str:
-        """Read up to *limit* chars of the response body without raising."""
-        try:
-            body = await response.aread()
-            return body.decode("utf-8", errors="replace")[:limit]
-        except Exception:
-            return "<unreadable body>"
+        """Read up to *limit* chars of a bounded error body without raising."""
+        return await read_error_text(response, limit)
 
     @staticmethod
     def _response_headers(response: httpx.Response) -> dict[str, str]:

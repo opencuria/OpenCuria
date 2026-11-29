@@ -16,7 +16,8 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.models import HarnessSession
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import WorkspaceStatus
-from apps.runners.models import Runner, RunnerSystemMetrics, Workspace
+from apps.runners.models import Runner, RunnerSystemMetrics
+from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 
 
@@ -41,7 +42,7 @@ def auth_context(db):
         key_prefix=token[:12],
         permissions=[
             APIKeyPermission.RUNNERS_READ.value,
-            APIKeyPermission.RUNNERS_CREATE.value,
+            APIKeyPermission.RUNNERS_WRITE.value,
             APIKeyPermission.WORKSPACES_READ.value,
         ],
     )
@@ -185,8 +186,8 @@ class TestRunnerMetrics:
         Membership.objects.create(
             user=member, organization=org, role=MembershipRole.MEMBER
         )
-        own = Workspace.objects.create(runner=runner, created_by=member, name="own")
-        other = Workspace.objects.create(
+        own = create_workspace(runner=runner, created_by=member, name="own")
+        other = create_workspace(
             runner=runner, created_by=auth_context["user"], name="other"
         )
         _metrics(runner, minutes_ago=1, cpu=5.0)
@@ -238,7 +239,7 @@ class TestListWorkspaces:
             api_token_hash=uuid.uuid4().hex,
             organization=auth_context["organization"],
         )
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=runner, created_by=auth_context["user"]
         )
         root = HarnessSession.objects.create(
@@ -268,7 +269,7 @@ class TestListWorkspaces:
             api_token_hash=hash_token("runner-token-3"),
             organization=auth_context["organization"],
         )
-        Workspace.objects.create(
+        create_workspace(
             runner=runner,
             name="Workspace API Fixture",
             created_by=auth_context["user"],
@@ -289,7 +290,7 @@ class TestListWorkspaces:
             api_token_hash=hash_token("runner-token-detail"),
             organization=auth_context["organization"],
         )
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=runner,
             name="Workspace Detail Fixture",
             status=WorkspaceStatus.RUNNING,
@@ -315,7 +316,7 @@ class TestListWorkspaces:
             organization=auth_context["organization"],
         )
         observed_at = timezone.now() - timedelta(hours=2)
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=runner,
             status=WorkspaceStatus.STOPPED,
             created_by=auth_context["user"],
@@ -365,7 +366,7 @@ class TestLegacyAgentStackRemoved:
             api_token_hash="x",
             organization=auth_context["organization"],
         )
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=runner,
             name="Legacy Prompt Workspace",
             status=WorkspaceStatus.RUNNING,

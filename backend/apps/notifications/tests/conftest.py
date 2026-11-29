@@ -11,7 +11,8 @@ from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.accounts.models import User
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.organizations.models import Membership, Organization
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 
 from ..schemas import DeviceRegistrationIn
 from ..services import NotificationService
@@ -69,7 +70,7 @@ def setup(db, push_settings):
     runner = Runner.objects.create(
         name="Push runner", organization=org, api_token_hash="test"
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         name="Push workspace", runner=runner, created_by=user, status="running"
     )
     session = HarnessSession.objects.create(

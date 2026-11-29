@@ -16,6 +16,7 @@ from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.models import ImageInstance, Task, Workspace
 from apps.runners.services import get_runner_service
+from apps.runners.tests.factories import capture_version_fields
 from apps.runners.tests.test_image_versions import make_line
 from common.utils import generate_api_token, hash_token
 
@@ -73,7 +74,7 @@ def _credential(organization, owner):
 
 def _image(runner, owner):
     return ImageInstance.objects.create(
-        is_legacy=True,
+        **capture_version_fields(runner, owner),
         runner=runner,
         origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
         created_by=owner,

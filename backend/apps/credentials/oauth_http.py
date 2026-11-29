@@ -3,22 +3,30 @@
 This synchronous boundary owns endpoint resolution, connections and response
 limits. OAuth discovery, client authentication and grant policy live in callers;
 no settings, credentials or database state are needed here.
+
+Every request ends after ``REQUEST_SECONDS`` of wall-clock time, and requests
+inside :func:`flow_deadline` also end with their flow, so a slow endpoint holds
+a worker thread for a bounded time only. Callers never hold database
+transactions or row locks across these requests.
 """
 
 from __future__ import annotations
 
 import json
 import ssl
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlparse
 
-import httpcore
 import httpx
 
 from common.public_egress import (
     NonPublicAddressError,
-    PinnedBackend,
     UnresolvableHostError,
+    pinned_transport,
     resolve_public_addresses,
 )
 
@@ -26,6 +34,38 @@ from .oauth_errors import OAuthError
 
 HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 MAX_RESPONSE = 256 * 1024
+#: Wall-clock budget of one request: connect, headers and body together.
+REQUEST_SECONDS = 10.0
+#: Wall-clock budget of one browser flow step (discovery plus registration).
+FLOW_SECONDS = 30.0
+
+_flow_deadline: ContextVar[float | None] = ContextVar(
+    "mcp_oauth_flow_deadline", default=None
+)
+
+
+@contextmanager
+def flow_deadline(seconds: float = FLOW_SECONDS) -> Iterator[None]:
+    """Bound all requests made inside the block by one shared deadline."""
+    deadline = time.monotonic() + seconds
+    outer = _flow_deadline.get()
+    token = _flow_deadline.set(deadline if outer is None else min(outer, deadline))
+    try:
+        yield
+    finally:
+        _flow_deadline.reset(token)
+
+
+def _request_deadline() -> float:
+    """Return the monotonic end of the next request, or raise if the flow ended."""
+    now = time.monotonic()
+    deadline = now + REQUEST_SECONDS
+    flow = _flow_deadline.get()
+    if flow is None:
+        return deadline
+    if flow <= now:
+        raise OAuthError("OAuth endpoint request timed out")
+    return min(deadline, flow)
 
 
 def _public_addresses(host: str, port: int) -> tuple[str, ...]:
@@ -75,17 +115,19 @@ def request(
     json_body: Any = None,
     headers: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, str], Any]:
-    """Bounded pinned HTTP; no redirects/proxies and sanitized transport errors."""
+    """Bounded pinned HTTP; no redirects/proxies and sanitized transport errors.
+
+    Raises:
+        OAuthError: On any failure, including a passed request or flow deadline.
+    """
+    deadline = _request_deadline()
     _, addresses = validate_endpoint(url)
     parsed = urlparse(url)
-    transport = httpx.HTTPTransport(trust_env=False)
-    # httpx lacks a public custom-network-backend hook; replace its core pool
-    # explicitly so DNS is not looked up again after address validation.
-    transport._pool = httpcore.ConnectionPool(
-        network_backend=PinnedBackend(parsed.hostname, addresses),
-        max_connections=1,
-        max_keepalive_connections=0,
+    transport = pinned_transport(
+        parsed.hostname,
+        addresses,
         ssl_context=ssl.create_default_context(),
+        deadline=deadline,
     )
     try:
         with httpx.Client(

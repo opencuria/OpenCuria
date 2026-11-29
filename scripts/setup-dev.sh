@@ -47,6 +47,16 @@ setup_node_component() {
   )
 }
 
+write_backend_env() {
+  local env_file="$REPO_ROOT/backend/.env"
+
+  # The backend uses production settings unless DJANGO_ENV says otherwise.
+  if ! grep -qs '^DJANGO_ENV=' "$env_file"; then
+    print_section "Selecting development settings in backend/.env"
+    printf 'DJANGO_ENV=development\n' >>"$env_file"
+  fi
+}
+
 run_backend_migrations() {
   print_section "Applying backend migrations"
   (
@@ -95,6 +105,7 @@ install_system_deps
 setup_python_component backend
 setup_python_component runner
 setup_node_component .
+write_backend_env
 run_backend_migrations
 
 print_section "Setup complete"

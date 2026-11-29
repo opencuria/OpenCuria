@@ -22,18 +22,11 @@ class WorkspaceConfigurationRepository:
 
     @staticmethod
     @contextmanager
-    def creating(
-        runner_id: uuid.UUID, image_id: uuid.UUID | None
-    ) -> Iterator[ImageInstance | None]:
+    def creating(runner_id: uuid.UUID, image_id: uuid.UUID) -> Iterator[ImageInstance]:
         """Lock runner then image selection until creation commits or rolls back."""
         with transaction.atomic():
             lock_runner(runner_id)
-            selected = (
-                ImageGenerationRepository.validate_selection(image_id)
-                if image_id is not None
-                else None
-            )
-            yield selected
+            yield ImageGenerationRepository.validate_selection(image_id)
 
     @staticmethod
     @contextmanager
@@ -63,11 +56,11 @@ class WorkspaceConfigurationRepository:
     ) -> Workspace:
         """Persist workspace-owned state inside the creation scope."""
         workspace = WorkspaceRepository.create(**workspace_fields)
-        selected = workspace_fields.get("base_image_instance")
-        if selected is not None:
-            WorkspaceProcessRepository.restore_definitions(
-                workspace, selected.process_definitions, created_by=user
-            )
+        WorkspaceProcessRepository.restore_definitions(
+            workspace,
+            workspace_fields["base_image_instance"].process_definitions,
+            created_by=user,
+        )
         WorkspaceRepository.set_credentials(workspace, credentials)
         if credentials_present:
             WorkspaceRepository.update_credentials_present(workspace, True)

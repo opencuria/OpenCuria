@@ -44,6 +44,9 @@ def builder(tmp_path, monkeypatch):
     r._ssh_states = {}
     r._host_key_cache = {}
     r._libvirt_conn = lambda: connection
+    # The test driver has no nwfilter support; tests/test_network_filter.py
+    # covers the egress filter.
+    r._sync_workspace_filter = MagicMock()
     r._get_ssh_public_key = MagicMock(return_value="ssh-ed25519 test")
     base = tmp_path / "images" / "ubuntu.img"
     qcow(base)

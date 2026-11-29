@@ -144,6 +144,8 @@ class FakeGitRuntime:
         command: list[str],
         workdir: str | None = None,
         env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
         argv = [str(c) for c in command]
         # The service wraps git argv in a fixed sourcing wrapper; unwrap
@@ -451,6 +453,8 @@ class _ScriptedMetadataRuntime(FakeGitRuntime):
         command: list[str],
         workdir: str | None = None,
         env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
         argv = [str(c) for c in command]
         inner = git_ops.unwrap_git_exec_argv(argv) or argv
@@ -459,7 +463,7 @@ class _ScriptedMetadataRuntime(FakeGitRuntime):
             "--absolute-git-dir", "--git-common-dir",
         ]:
             code, output = await super().exec_command_wait(
-                instance_id, command, workdir, env
+                instance_id, command, workdir, env, max_output=max_output
             )
             if code != 0:
                 return code, output
@@ -475,7 +479,7 @@ class _ScriptedMetadataRuntime(FakeGitRuntime):
                 self.calls.append((argv, workdir, dict(env or {})))
                 return 1, ""
         return await super().exec_command_wait(
-            instance_id, command, workdir, env
+            instance_id, command, workdir, env, max_output=max_output
         )
 
 
@@ -3006,7 +3010,9 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
 
         class AskpassRuntime(FakeGitRuntime):
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None
+                self, instance_id, command, workdir=None, env=None,
+                *,
+                max_output: int,
             ):
                 argv = [str(c) for c in command]
                 self.calls.append((argv, workdir, dict(env or {})))
@@ -3035,7 +3041,7 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
                     # askpass path is exercised (no token value in argv).
                     return 0, ""
                 return await super().exec_command_wait(
-                    instance_id, command, workdir, env
+                    instance_id, command, workdir, env, max_output=max_output
                 )
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -3087,7 +3093,9 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
                 self.calls: list[tuple[list[str], str | None, dict | None]] = []
 
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None
+                self, instance_id, command, workdir=None, env=None,
+                *,
+                max_output: int,
             ):
                 argv = [str(c) for c in command]
                 self.calls.append((argv, workdir, dict(env or {})))
@@ -3136,7 +3144,9 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
                 self.calls: list = []
 
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None
+                self, instance_id, command, workdir=None, env=None,
+                *,
+                max_output: int,
             ):
                 argv = [str(c) for c in command]
                 self.calls.append((argv, workdir, dict(env or {})))
@@ -3175,7 +3185,9 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
                 self.calls: list = []
 
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None
+                self, instance_id, command, workdir=None, env=None,
+                *,
+                max_output: int,
             ):
                 argv = [str(c) for c in command]
                 self.calls.append((argv, workdir, dict(env or {})))
@@ -3209,7 +3221,9 @@ class GitAuthEnvTests(unittest.IsolatedAsyncioTestCase):
                 self.calls: list = []
 
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None
+                self, instance_id, command, workdir=None, env=None,
+                *,
+                max_output: int,
             ):
                 argv = [str(c) for c in command]
                 self.calls.append((argv, workdir, dict(env or {})))

@@ -69,38 +69,6 @@ SCOPE_PERSONAL = "personal"
 SCOPE_ORGANIZATION = "organization"
 SCOPE_BUILTIN = "builtin"
 
-PLAYWRIGHT_PLUGIN_SLUG = "playwright"
-#: Headed Chromium on the shared workspace desktop (KasmVNC :1) so the
-#: browser is visible in the desktop viewer. ``--headless`` must stay
-#: out: headed is the playwright-mcp default and needs DISPLAY.
-PLAYWRIGHT_MCP_ARGS = [
-    "-y",
-    "@playwright/mcp@latest",
-    "--isolated",
-    "--no-sandbox",
-    "--executable-path",
-    "/usr/bin/google-chrome-stable",
-    "--output-dir",
-    "/workspace/.opencuria/playwright",
-]
-#: Windows guests drive Microsoft Edge; the Linux Chrome path and sandbox
-#: flag do not apply there.
-PLAYWRIGHT_MCP_WINDOWS_ARGS = [
-    "-y",
-    "@playwright/mcp@latest",
-    "--isolated",
-    "--browser",
-    "msedge",
-    "--output-dir",
-    "/workspace/.opencuria/playwright",
-]
-#: Display bindings are supplied by the runner, never static environment.
-PLAYWRIGHT_MCP_ENV = {}
-PLAYWRIGHT_MCP_RESOURCES = {"desktop": {"activation": "first_tool"}}
-
-#: Seeded global plugin exposing OpenCuria's own MCP server to agents.
-OPENCURIA_PLUGIN_ID = uuid.UUID("128eb61c-0bc6-4c64-8a1b-2c9dc4e440b6")
-
 
 # ---------------------------------------------------------------------------
 # Validation helpers
@@ -1406,29 +1374,18 @@ class PluginService:
         user: Any,
         admin: bool,
     ) -> None:
-        """Store entered values as credentials and link them to the plugin.
+        """Store entered values as new credentials and link them to the plugin.
 
-        A value updates the linked credential when the caller may edit it,
-        otherwise it becomes a new credential: personal for personal
-        plugins, an organization credential for organization plugins.
+        A value always becomes a new credential (personal for personal
+        plugins, an organization credential for organization plugins) and
+        replaces the linked one; existing credential values change only
+        through the credentials API, never through a plugin.
         """
         credential_svc = CredentialSvc()
         personal = plugin.owner_id is not None
         for item in prepared:
             value = item.get("value")
             if value is None:
-                continue
-            linked = item.get("credential")
-            if linked is not None and credential_svc.can_edit(
-                linked, user=user, org_id=org_id, is_admin=admin
-            ):
-                item["credential"] = credential_svc.update_credential(
-                    credential_id=linked.id,
-                    org_id=org_id,
-                    user=user,
-                    is_admin=admin,
-                    value=value,
-                )
                 continue
             label = item["service"].env_var_name or item["key"]
             name = f"{plugin.name}: {label}"[:255]

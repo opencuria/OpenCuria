@@ -95,63 +95,6 @@ def test_session_message_part_crud(harness_workspace) -> None:
 
 
 @pytest.mark.django_db
-def test_timeline_migration_backfills_and_scrubs_patch_metadata(
-    harness_workspace,
-) -> None:
-    """The additive data migration is bounded/idempotent and removes file copies."""
-    import importlib
-    from types import SimpleNamespace
-
-    from django.apps import apps as django_apps
-    from django.db import connection
-
-    session = HarnessSessionRepository.create(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-    )
-    message = HarnessMessageRepository.create(session_id=session.id, role="assistant")
-    legacy_patch = HarnessPart.objects.create(
-        message=message,
-        type="patch",
-        position=0,
-        title="Patch file",
-        output="--- a/f\n+++ b/f\n-old\n+new",
-        meta={"path": "f", "old_content": "old", "new_content": "new"},
-    )
-    oversized_patch_output = "x" * 600_000
-    oversized_patch = HarnessPart.objects.create(
-        message=message,
-        type="patch",
-        position=1,
-        title="Oversized patch",
-        output=oversized_patch_output,
-        meta={"path": "huge.py"},
-    )
-    migration = importlib.import_module(
-        "apps.harness.migrations.0026_backfill_harnesspart_display"
-    )
-    schema_editor = SimpleNamespace(connection=connection)
-    migration.backfill_part_display(django_apps, schema_editor)
-    migration.backfill_part_display(django_apps, schema_editor)
-    legacy_patch.refresh_from_db()
-    assert "old_content" not in legacy_patch.meta
-    assert "new_content" not in legacy_patch.meta
-    assert legacy_patch.display["path"] == "f"
-    assert legacy_patch.display["additions"] == 1
-    assert legacy_patch.display["deletions"] == 1
-    assert legacy_patch.display["preview"] == [
-        {"type": "del", "oldNo": 1, "newNo": None, "content": "old"},
-        {"type": "add", "oldNo": None, "newNo": 1, "content": "new"},
-    ]
-    oversized_patch.refresh_from_db()
-    assert oversized_patch.output == oversized_patch_output
-    assert oversized_patch.display["preview"] == []
-    assert oversized_patch.display["additions"] == 0
-    assert migration.Migration.atomic is False
-    assert "apps.harness.timeline" not in open(migration.__file__).read()
-
-
-@pytest.mark.django_db
 def test_reasoning_stream_append_does_not_read_the_growing_output(harness_workspace):
     """Reasoning projection refresh reads display only, never full output."""
     from django.db import connection

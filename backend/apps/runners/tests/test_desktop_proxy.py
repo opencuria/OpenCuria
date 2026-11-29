@@ -23,15 +23,17 @@ from apps.runners import kasmvnc_client
 from apps.runners.desktop_proxy import (
     _get_desktop_proxy_target,
     _proxy_websocket,
-    _sign_cookie,
     _user_can_access_workspace,
-    _verify_cookie,
     _ws_proxy_loop,
     build_vnc_redirect_url,
     desktop_proxy_app,
     inject_kasm_idle_guard,
 )
-from apps.runners.desktop_tickets import issue_desktop_ticket
+from apps.runners.desktop_tickets import (
+    issue_desktop_cookie,
+    issue_desktop_ticket,
+    read_desktop_cookie,
+)
 from apps.runners.models import Runner
 from apps.runners.services.infra.desktop_tunnels import (
     _WS_TUNNELS,
@@ -40,6 +42,7 @@ from apps.runners.services.infra.desktop_tunnels import (
     register_ws_tunnel,
     unregister_ws_tunnel,
 )
+from apps.runners.tests.factories import create_workspace
 from apps.runners.voice_viewer_bridge import VOICE_VIEWER_BRIDGE
 from common.utils import hash_token
 
@@ -118,7 +121,7 @@ def _scope(
 ) -> dict:
     headers = []
     if cookie:
-        value = _sign_cookie(workspace_id, "1", int(time.time()))
+        value = issue_desktop_cookie(workspace_id, 1)
         headers.append((b"cookie", f"desktop_auth={value}".encode()))
     return {
         "type": kind,
@@ -180,7 +183,8 @@ async def test_proxy_returns_not_found_for_member_without_workspace_access(
         status="online",
         organization=organization,
     )
-    workspace = runner.workspaces.create(
+    workspace = create_workspace(
+        runner=runner,
         name="desktop-proxy-workspace",
         status="running",
         created_by=owner,
@@ -241,13 +245,16 @@ async def test_desktop_access_is_limited_to_owner_and_organization_admins(
         status="online",
         organization=organization,
     )
-    workspace = runner.workspaces.create(
-        name="desktop-access-workspace", status="running", created_by=owner
+    workspace = create_workspace(
+        runner=runner,
+        name="desktop-access-workspace",
+        status="running",
+        created_by=owner,
     )
     workspace_id = str(workspace.id)
 
     assert await _user_can_access_workspace(str(owner.id), workspace_id) is True
-    assert await _user_can_access_workspace(str(admin.id), workspace_id) is True
+    assert await _user_can_access_workspace(str(admin.id), workspace_id) is False
     assert await _user_can_access_workspace(str(member.id), workspace_id) is False
     assert await _user_can_access_workspace(str(outsider.id), workspace_id) is False
     assert await _user_can_access_workspace("not-a-user", workspace_id) is False
@@ -375,9 +382,10 @@ async def test_proxy_never_asks_the_workspace_for_unpinned_requests(
 
 @pytest.mark.asyncio
 async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redirect(
-    monkeypatch,
+    monkeypatch, settings
 ):
     """Mini and fullscreen viewers must never ask KasmVNC to resize X11."""
+    settings.DESKTOP_COOKIE_SECURE = True
     workspace_id = str(uuid.uuid4())
     client_id = str(uuid.uuid4())
     _authorize(monkeypatch)
@@ -415,12 +423,54 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
     ]
     cookie = headers[b"set-cookie"].decode()
     value = cookie.split(";", 1)[0].removeprefix("desktop_auth=")
-    assert _verify_cookie(value) == (workspace_id, "1")
+    assert read_desktop_cookie(value, workspace_id) == 1
     assert f"Path=/ws/desktop/{workspace_id}/" in cookie
     assert "HttpOnly" in cookie and "Secure" in cookie
 
     replay = await _call_http(scope)
     assert replay[0]["status"] == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("secure", "scheme"), [(True, "http"), (False, "https")])
+async def test_cookie_secure_flag_follows_the_public_url_not_the_request(
+    monkeypatch, settings, secure, scheme
+):
+    """Behind the bundled proxy the request scope says http even for https."""
+    settings.DESKTOP_COOKIE_SECURE = secure
+    workspace_id = str(uuid.uuid4())
+    _authorize(monkeypatch)
+    _runner_sio(monkeypatch, _runner_answer(b"<html></html>"))
+    ticket = issue_desktop_ticket(workspace_id, 1)
+    scope = _scope(
+        workspace_id, "/", cookie=False, query=f"ticket={ticket}".encode()
+    )
+    scope["scheme"] = scheme
+
+    events = await _call_http(scope)
+
+    cookie = dict(events[0]["headers"])[b"set-cookie"].decode()
+    assert ("Secure" in cookie) is secure
+
+
+def test_desktop_cookies_are_bound_to_their_purpose_workspace_and_user():
+    """Only a cookie signed for this purpose and workspace yields an int user."""
+    import hmac
+
+    from django.conf import settings
+
+    workspace_id = str(uuid.uuid4())
+    cookie = issue_desktop_cookie(workspace_id, 5)
+    assert read_desktop_cookie(cookie, workspace_id) == 5
+    assert read_desktop_cookie(cookie, str(uuid.uuid4())) is None
+    ticket = issue_desktop_ticket(workspace_id, 5)
+    assert read_desktop_cookie(ticket, workspace_id) is None
+    payload = f"{workspace_id}:{'0' * 100}5:{int(time.time())}"
+    raw_mac = hmac.new(
+        settings.SECRET_KEY.encode(), payload.encode(), hashlib.sha256
+    ).hexdigest()[:32]
+    assert read_desktop_cookie(f"{payload}:{raw_mac}", workspace_id) is None
+    assert read_desktop_cookie(cookie + "x", workspace_id) is None
 
 
 @pytest.mark.asyncio

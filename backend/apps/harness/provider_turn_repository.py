@@ -59,7 +59,6 @@ class ProviderTurnRepository:
             account_ids=dict(account_ids),
             dependency_account_ids=[],
             holder_tokens=[str(uuid.uuid4())],
-            holds=1,
         )
 
     @classmethod
@@ -224,8 +223,7 @@ class ProviderTurnRepository:
                 return False
             holders.remove(holder)
             turn.holder_tokens = holders
-            turn.holds = len(holders)
-            fields = ["holder_tokens", "holds"]
+            fields = ["holder_tokens"]
             if not holders and not turn.monitor_required:
                 turn.active = False
                 turn.completed_at = timezone.now()
@@ -288,8 +286,7 @@ class ProviderTurnRepository:
                 return True
             holders.append(holder)
             turn.holder_tokens = holders
-            turn.holds = len(holders)
-            turn.save(update_fields=["holder_tokens", "holds"])
+            turn.save(update_fields=["holder_tokens"])
             return True
 
     @staticmethod

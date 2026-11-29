@@ -14,6 +14,8 @@ import os
 import re
 from typing import Any
 
+from .redaction import redact_credentials
+from .runtime.base import PROBE_OUTPUT_LIMIT
 from .runtime.diagnostics import WORKSPACE_UNREACHABLE
 
 # --- protocol limits ----------------------------------------------------------
@@ -33,9 +35,15 @@ GIT_DIFF_CONTEXT_LINES = 3
 GIT_MAX_DIFF_BYTES = 200 * 1024  # 200 KiB
 #: Max files with inline patch text per diff response.
 GIT_MAX_DIFF_FILES_WITH_PATCH = 100
+#: Inline patch text per diff response, so the reply fits one Socket.IO
+#: message even when JSON escaping inflates it (later files omit patches).
+GIT_MAX_DIFF_TOTAL_BYTES = 2 * 1024 * 1024
 
 #: stderr bytes returned in structured errors (after redaction).
 GIT_MAX_STDERR_BYTES = 8 * 1024
+
+#: Output one guest git command may produce (status of huge trees, patches).
+GIT_MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 
 #: Command timeouts (seconds).
 GIT_READ_TIMEOUT_S = 30.0
@@ -219,21 +227,8 @@ class GitError(Exception):
 
 
 def _redact(text: str) -> str:
-    """Redact credential-looking material from git output/errors."""
-    if not text:
-        return ""
-    redacted = re.sub(
-        r"(?i)(ghp_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|"
-        r"github_pat_[A-Za-z0-9_]+|x-access-token:[^@\s]+)",
-        "***",
-        text,
-    )
-    # Redact userinfo (user or user:secret) in URLs but keep host/path
-    # for diagnostics.  `[^/@\s]+` excluding `/` prevents swallowing the
-    # host when the secret itself contains `@` (e.g. `user:p@ss@host`).
-    redacted = re.sub(r"(https?://)[^/@\s]+@", r"\1***@", redacted)
-    # Repeat once for `user:secret@` where the secret held an `@`.
-    redacted = re.sub(r"(https?://\*\*\*@)[^/@\s]+@", r"\1", redacted)
+    """Redact credential-looking material from git output/errors (bounded)."""
+    redacted = redact_credentials(text)
     if len(redacted.encode("utf-8", "ignore")) > GIT_MAX_STDERR_BYTES:
         raw = redacted.encode("utf-8", "ignore")[:GIT_MAX_STDERR_BYTES]
         redacted = raw.decode("utf-8", "ignore") + "…[truncated]"
@@ -618,6 +613,7 @@ async def github_askpass_context(runtime, instance_id: str):
         instance_id,
         command=["sh", "-c", "test -s /root/.opencuria-env.sh"],
         workdir="/workspace",
+        max_output=PROBE_OUTPUT_LIMIT,
     )
     token_present = False
     if exit_code == 0:
@@ -632,6 +628,7 @@ async def github_askpass_context(runtime, instance_id: str):
                 "opencuria-git-token-probe",
             ],
             workdir="/workspace",
+            max_output=PROBE_OUTPUT_LIMIT,
         )
         token_present = exit_code2 == 0
     if not token_present:
@@ -652,7 +649,8 @@ async def github_askpass_context(runtime, instance_id: str):
         + " > \"$p\" && chmod 700 \"$p\" && echo \"$p\"",
     ]
     exit_code, output = await runtime.exec_command_wait(
-        instance_id, command=create_cmd, workdir="/workspace"
+        instance_id, command=create_cmd, workdir="/workspace",
+        max_output=PROBE_OUTPUT_LIMIT,
     )
     created = output.strip().splitlines()[-1].strip() if output.strip() else ""
     if exit_code != 0 or not created.startswith("/tmp/opencuria-git-askpass-"):
@@ -668,6 +666,7 @@ async def github_askpass_context(runtime, instance_id: str):
                 instance_id,
                 command=["rm", "-f", created],
                 workdir="/workspace",
+                max_output=PROBE_OUTPUT_LIMIT,
             )
 
 
@@ -1061,11 +1060,18 @@ def parse_diff_z(output: str) -> list[dict[str, Any]]:
 
     patches = split_patch_per_file(patch)
     with_patch = 0
+    budget = GIT_MAX_DIFF_TOTAL_BYTES
     for path in sorted(patches):
         entry = entry_for(path)
-        if patches[path] and with_patch < GIT_MAX_DIFF_FILES_WITH_PATCH:
-            entry["patch"] = _truncate_text(patches[path])
-            with_patch += 1
+        if not patches[path] or with_patch >= GIT_MAX_DIFF_FILES_WITH_PATCH:
+            continue
+        text = _truncate_text(patches[path])
+        size = len(text.encode("utf-8", "ignore"))
+        if size > budget:
+            continue
+        entry["patch"] = text
+        budget -= size
+        with_patch += 1
     return [entries[path] for path in sorted(entries)]
 
 
@@ -1425,6 +1431,7 @@ __all__ = [
     "GIT_DIFF_CONTEXT_LINES",
     "GIT_MAX_DIFF_BYTES",
     "GIT_MAX_DIFF_FILES_WITH_PATCH",
+    "GIT_MAX_DIFF_TOTAL_BYTES",
     "GIT_MAX_STDERR_BYTES",
     "GIT_READ_TIMEOUT_S",
     "GIT_NETWORK_TIMEOUT_S",

@@ -50,7 +50,6 @@ class SsoProviderOut(Schema):
     authorization_endpoint: str | None = None
     client_id: str | None = None
     scope: str | None = None
-    supports_pkce: bool = True
 
 
 class AuthProvidersOut(Schema):

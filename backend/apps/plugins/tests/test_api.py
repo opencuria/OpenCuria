@@ -23,9 +23,10 @@ from apps.credentials.models import (
 )
 from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
+from apps.plugins.catalog import OPENCURIA_PLUGIN_ID
 from apps.plugins.models import Plugin, WorkspacePluginActivation
-from apps.plugins.services import OPENCURIA_PLUGIN_ID
 from apps.runners.models import Runner, Workspace
+from apps.runners.tests.factories import create_image, create_workspace
 from common.utils import generate_api_token, hash_token
 
 
@@ -162,7 +163,7 @@ def _create_workspace(ctx) -> Workspace:
         api_token_hash=hash_token(uuid.uuid4().hex),
         organization=ctx["org"],
     )
-    return Workspace.objects.create(runner=runner, name="w", created_by=ctx["user"])
+    return create_workspace(runner=runner, name="w", created_by=ctx["user"])
 
 
 def _minimal_plugin_body(
@@ -722,16 +723,18 @@ def test_workspace_selection_create_validation_is_atomic(client: Client):
     )
     from apps.runners.models import Task
 
+    runner = Runner.objects.create(
+        name="atomic-runner",
+        api_token_hash=hash_token(uuid.uuid4().hex),
+        organization=ctx["org"],
+    )
+    base = create_image(runner, ctx["user"])
     workspace_count = Workspace.objects.count()
     task_count = Task.objects.count()
     with pytest.raises(PluginSelectionError) as error:
         WorkspaceConfigurationService().create(
-            workspace_fields={},
-            runner=Runner.objects.create(
-                name="atomic-runner",
-                api_token_hash=hash_token(uuid.uuid4().hex),
-                organization=ctx["org"],
-            ),
+            workspace_fields={"base_image_instance": base},
+            runner=runner,
             user=ctx["user"],
             organization_id=ctx["org"].id,
             credentials=[],
@@ -1339,9 +1342,7 @@ def test_personal_credential_delete_cross_org_fanout(client: Client):
         api_token_hash=hash_token(uuid.uuid4().hex),
         organization=ctx_b["org"],
     )
-    ws_b = Workspace.objects.create(
-        runner=runner_b, name="wb", created_by=ctx_a["user"]
-    )
+    ws_b = create_workspace(runner=runner_b, name="wb", created_by=ctx_a["user"])
     assert str(Workspace.objects.get(id=ws_b.id).runner.organization_id) == str(
         ctx_b["org"].id
     )

@@ -119,7 +119,6 @@ class RunRecoveryRepository:
             active=True, assistant_message__session_id__in=session_ids
         ).update(
             active=False,
-            holds=0,
             holder_tokens=[],
             monitor_required=False,
             completed_at=at,

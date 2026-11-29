@@ -6,9 +6,10 @@ import { useNotificationStore } from '@/stores/notifications'
 import CreateRunnerDialog from './CreateRunnerDialog.vue'
 
 const runnerStore = vi.hoisted(() => ({ createRunner: vi.fn() }))
+const config = vi.hoisted(() => ({ wsBaseUrl: 'https://opencuria.example.com' }))
 vi.mock('@/stores/runners', () => ({ useRunnerStore: () => runnerStore }))
 vi.mock('@/services/config', () => ({
-  getConfig: () => ({ apiBaseUrl: '/api/v1', wsBaseUrl: 'https://opencuria.example.com' }),
+  getConfig: () => ({ apiBaseUrl: '/api/v1', wsBaseUrl: config.wsBaseUrl }),
 }))
 
 const dialogStubs = {
@@ -26,6 +27,7 @@ describe('CreateRunnerDialog token copy', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    config.wsBaseUrl = 'https://opencuria.example.com'
     runnerStore.createRunner.mockResolvedValue({ id: 'runner-1', name: 'Runner', api_token: 'secret-runner-token' })
   })
 
@@ -61,6 +63,23 @@ describe('CreateRunnerDialog token copy', () => {
       'curl -fsSL https://opencuria.dev/install.sh' +
         ' | sudo bash -s -- runner --url https://opencuria.example.com' +
         ' --token secret-runner-token',
+    )
+  })
+
+  it('passes the plain HTTP consent on to runners of an HTTP control plane', async () => {
+    config.wsBaseUrl = 'http://203.0.113.7'
+    const wrapper = mount(CreateRunnerDialog, { global: { stubs: dialogStubs } })
+
+    await wrapper.find('#create-runner-form').trigger('submit')
+    await flushPromises()
+    const copy = wrapper
+      .findAllComponents({ name: 'CopyButton' })
+      .find((button) => button.props('label') === 'install command')
+
+    expect(copy?.props('text')).toBe(
+      'curl -fsSL https://opencuria.dev/install.sh' +
+        ' | sudo bash -s -- runner --url http://203.0.113.7' +
+        ' --token secret-runner-token --insecure-http',
     )
   })
 

@@ -19,7 +19,8 @@ from apps.harness.provider_accounts import ProviderAccountService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.utils import generate_api_token, hash_token
@@ -53,7 +54,7 @@ def scheduled_run_setup(db):
         api_token_hash=uuid.uuid4().hex,
         status=RunnerStatus.ONLINE,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=owner,
         name="Scheduled chat workspace",

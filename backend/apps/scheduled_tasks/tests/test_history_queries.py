@@ -14,7 +14,8 @@ from apps.accounts.models import User
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.mcp_app.tools.scheduled_tasks import _run as mcp_run
 from apps.organizations.models import Organization
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.api import _run_out
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.repositories import ScheduledTaskRepository
@@ -29,7 +30,7 @@ def history_task(db: None) -> ScheduledTask:
     runner = Runner.objects.create(
         organization=organization, api_token_hash=uuid.uuid4().hex
     )
-    workspace = Workspace.objects.create(runner=runner, created_by=owner)
+    workspace = create_workspace(runner=runner, created_by=owner)
     return ScheduledTask.objects.create(
         organization=organization,
         owner=owner,

@@ -115,6 +115,7 @@ async def test_proxy_forwards_viewer_bytes_to_the_qemu_display() -> None:
         desktop_kind=AsyncMock(return_value="qemu"),
         open_display=open_display,
         display_file=novnc_file,
+        max_frame_bytes=8 * 1024 * 1024,
     )
     workspace = uuid.uuid4()
     try:
@@ -149,6 +150,7 @@ async def test_guest_desktops_keep_their_upstream_and_files() -> None:
         desktop_kind=AsyncMock(return_value="guest"),
         open_display=AsyncMock(side_effect=AssertionError("no QEMU display")),
         display_file=novnc_file,
+        max_frame_bytes=8 * 1024 * 1024,
     )
     assert await proxy._display_stream(uuid.uuid4()) is None
 
@@ -278,7 +280,9 @@ async def test_session_task_requests_run_one_at_a_time() -> None:
     active = 0
     peak = 0
 
-    async def exec_with_input(instance_id, command, data, workdir=None):
+    async def exec_with_input(
+        instance_id, command, data, workdir=None, *, max_output: int
+    ):
         nonlocal active, peak
         active += 1
         peak = max(peak, active)

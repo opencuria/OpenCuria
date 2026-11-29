@@ -401,3 +401,30 @@ async def test_combined_diff_cancellation_releases_repo_lock(
         git.execute_git_operation(workspace_id, "working_diff", "/workspace/repo"), 5
     )
     assert result["ok"], result
+
+
+def test_inline_patches_share_one_reply_budget(service) -> None:
+    """Huge diffs keep every file's metadata but stop inlining patch text."""
+    repo, _, _, _ = service
+    line = "x" * 1023 + "\n"
+    for index in range(4):
+        (repo / f"big-{index}.txt").write_text(line * 180)  # ~180 KiB each
+    _git(repo, "add", ".")
+
+    rows = git_ops.parse_diff_z(
+        _git(repo, "diff", "--cached", "--raw", "--numstat", "--patch", "-z")
+    )
+
+    assert [row["new_path"] for row in rows] == [f"big-{i}.txt" for i in range(4)]
+    assert all(row["additions"] == 180 for row in rows)
+    budget = git_ops.GIT_MAX_DIFF_TOTAL_BYTES
+    try:
+        git_ops.GIT_MAX_DIFF_TOTAL_BYTES = 400 * 1024
+        limited = git_ops.parse_diff_z(
+            _git(repo, "diff", "--cached", "--raw", "--numstat", "--patch", "-z")
+        )
+    finally:
+        git_ops.GIT_MAX_DIFF_TOTAL_BYTES = budget
+    assert ["patch" in row for row in limited] == [True, True, False, False]
+    assert sum(len(row.get("patch", "")) for row in limited) <= 400 * 1024
+    assert all(row["additions"] == 180 for row in limited)

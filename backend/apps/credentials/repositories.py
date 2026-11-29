@@ -581,6 +581,13 @@ class McpOAuthRepository:
         return McpOAuthAuthorizationState.objects.create(**values)
 
     @staticmethod
+    def purge_finished_states(*, now) -> int:
+        """Delete consumed and expired authorization states; return the count."""
+        return McpOAuthAuthorizationState.objects.filter(
+            Q(consumed_at__isnull=False) | Q(expires_at__lte=now)
+        ).delete()[0]
+
+    @staticmethod
     def consume_state(*, state_hash: str, now):
         return (
             _lock_queryset_self(McpOAuthAuthorizationState.objects.all())
@@ -682,6 +689,18 @@ class McpOAuthRepository:
         for key, value in values.items():
             setattr(credential, key, value)
         credential.save(update_fields=[*values, "updated_at"])
+
+    @staticmethod
+    def replace_grant(credential_id: uuid.UUID, *, expected: str, **values) -> bool:
+        """Compare-and-swap a connected grant; False if it changed meanwhile."""
+        return bool(
+            Credential.objects.filter(
+                pk=credential_id,
+                service__credential_type="mcp_oauth",
+                oauth_status="connected",
+                encrypted_value=expected,
+            ).update(**values, updated_at=timezone.now())
+        )
 
     @staticmethod
     def update_oauth(credential_id: uuid.UUID, **values) -> int:

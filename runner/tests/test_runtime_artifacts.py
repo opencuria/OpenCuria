@@ -31,7 +31,9 @@ class FakeArtifactRuntime:
         self.install_rc = 0
         self.output = "2.1.321\n"
 
-    async def _exec(self, instance_id, command, workdir=None, env=None):
+    async def _exec(
+        self, instance_id, command, workdir=None, env=None, *, max_output: int
+    ):
         if command[0] == "sh" and command[1] == "-c":
             if "uname" in command[2]:
                 if getattr(self, "platform_probe_failure", False):
@@ -455,7 +457,7 @@ async def test_cancelled_archive_upload_is_settled_then_temp_is_removed(setup_ma
         entered.set()
         await finish_upload.wait()
 
-    async def cleanup(_instance, command, workdir=None, env=None):
+    async def cleanup(_instance, command, workdir=None, env=None, *, max_output):
         assert command[0:2] == ["sh", "-c"]
         if "uname -s" in command[2]:
             return 0, "linux-x64\n"
@@ -464,10 +466,12 @@ async def test_cancelled_archive_upload_is_settled_then_temp_is_removed(setup_ma
 
     runtime.platform = "linux-x64"
     runtime.put_archive.side_effect = upload
-    async def platform_exec(_instance, command, workdir=None, env=None):
+    async def platform_exec(_instance, command, workdir=None, env=None, *, max_output):
         if "uname" in command[2]:
             return 0, "linux-x64\n"
-        return await cleanup(_instance, command, workdir=workdir, env=env)
+        return await cleanup(
+            _instance, command, workdir=workdir, env=env, max_output=max_output
+        )
 
     runtime.exec_command_wait.side_effect = platform_exec
     request = asyncio.create_task(

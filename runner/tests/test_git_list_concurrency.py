@@ -49,12 +49,16 @@ class ControlledRuntime(FakeGitRuntime):
         command: list[str],
         workdir: str | None = None,
         env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
         path = command[2] if command[:2] == ["realpath", "-m"] else ""
         discovery = path.startswith("/workspace/repo-") and not path.endswith("/.git")
         head = command[3:4] == ["opencuria-git-head"]
         if not (discovery if self.phase == "discovery" else head):
-            return await super().exec_command_wait(instance_id, command, workdir, env)
+            return await super().exec_command_wait(
+                instance_id, command, workdir, env, max_output=max_output
+            )
         path = path if discovery else str(workdir)
         self.started.append(path)
         self.active += 1
@@ -71,7 +75,9 @@ class ControlledRuntime(FakeGitRuntime):
                 if self.phase == "discovery":
                     raise RuntimeError(f"failed {path}")
                 raise git_ops.GitError("git_failed", f"failed {path}")
-            return await super().exec_command_wait(instance_id, command, workdir, env)
+            return await super().exec_command_wait(
+                instance_id, command, workdir, env, max_output=max_output
+            )
         finally:
             self.active -= 1
             self.finished.append(path)

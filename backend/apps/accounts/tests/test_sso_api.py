@@ -39,6 +39,13 @@ def test_auth_providers_reports_keycloak_enabled(client: Client):
     assert payload["sso"]["authorization_endpoint"].endswith(
         "/realms/opencuria/protocol/openid-connect/auth"
     )
+    assert set(payload["sso"]) == {
+        "enabled",
+        "provider",
+        "authorization_endpoint",
+        "client_id",
+        "scope",
+    }
 
 
 @override_settings(SSO_ENABLED=False)

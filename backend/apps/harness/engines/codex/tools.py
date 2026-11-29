@@ -50,7 +50,7 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
 
     def _permission_log_action(self, action: str) -> str:
         """Keep provider secrets out of dispatch diagnostic logs."""
-        return redact_action(action, self._secrets())
+        return redact_action(super()._permission_log_action(action), self._secrets())
 
     async def _resolve_ask(
         self,

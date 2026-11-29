@@ -10,7 +10,8 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin, PluginSkill
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from common.utils import generate_api_token, hash_token
 
@@ -34,7 +35,7 @@ def schedule_api_setup(db):
     runner = Runner.objects.create(
         organization=org, api_token_hash=uuid.uuid4().hex, status=RunnerStatus.ONLINE
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=owner,
         name="owner workspace",
@@ -159,13 +160,13 @@ def test_patch_moves_schedule_to_another_owned_workspace(
         lambda self, organization_id, session, provider=None: "openrouter/test",
     )
     org, owner, stranger, workspace = schedule_api_setup
-    other = Workspace.objects.create(
+    other = create_workspace(
         runner=workspace.runner,
         created_by=owner,
         name="second workspace",
         status=WorkspaceStatus.RUNNING,
     )
-    foreign = Workspace.objects.create(
+    foreign = create_workspace(
         runner=workspace.runner,
         created_by=stranger,
         name="foreign workspace",

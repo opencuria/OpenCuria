@@ -64,7 +64,6 @@ def image_artifact_to_out(artifact, extras: dict | None = None) -> ImageArtifact
         id=artifact.id,
         revision_id=artifact.revision_id,
         generation=artifact.generation,
-        is_legacy=artifact.is_legacy,
         is_current=bool(
             runner_build and runner_build.current_generation_id == artifact.id
         ),

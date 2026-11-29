@@ -25,12 +25,16 @@ const submitting = ref(false)
 
 const INSTALL_SCRIPT_URL = 'https://opencuria.dev/install.sh'
 
-/** One-line runner setup for a KVM host, pointing at this control plane. */
+/**
+ * One-line runner setup for a KVM host, pointing at this control plane. A plain
+ * HTTP control plane was accepted at installation; its runners need the same flag.
+ */
 const installCommand = computed(() => {
   const backendUrl = getConfig().wsBaseUrl || window.location.origin
+  const insecure = /^(http|ws):\/\//.test(backendUrl) ? ' --insecure-http' : ''
   return (
     `curl -fsSL ${INSTALL_SCRIPT_URL} | sudo bash -s -- runner ` +
-    `--url ${backendUrl} --token ${createdToken.value}`
+    `--url ${backendUrl} --token ${createdToken.value}${insecure}`
   )
 })
 

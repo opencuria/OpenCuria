@@ -36,10 +36,14 @@ class ControlledRuntime(FakeGitRuntime):
         command: list[str],
         workdir: str | None = None,
         env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
         inner = git_ops.unwrap_git_exec_argv(command) or command
         if inner[:3] != ["git", "diff", "--no-index"]:
-            return await super().exec_command_wait(instance_id, command, workdir, env)
+            return await super().exec_command_wait(
+                instance_id, command, workdir, env, max_output=max_output
+            )
         path = inner[-1]
         self.started.append(path)
         self.active += 1
@@ -54,7 +58,9 @@ class ControlledRuntime(FakeGitRuntime):
                 raise git_ops.GitError("git_failed", f"failed {path}")
             if path == "08 unreadable.txt":
                 return 2, "unreadable file"
-            return await super().exec_command_wait(instance_id, command, workdir, env)
+            return await super().exec_command_wait(
+                instance_id, command, workdir, env, max_output=max_output
+            )
         finally:
             self.active -= 1
             self.finished.append(path)

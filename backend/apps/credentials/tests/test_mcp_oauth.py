@@ -39,8 +39,9 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin, PluginCredentialRequirement, PluginMcpServer
 from apps.plugins.services import PluginService
 from apps.runners.enums import RunnerStatus
-from apps.runners.models import ImageInstance, Runner, Workspace
+from apps.runners.models import ImageInstance, Runner
 from apps.runners.services import RunnerService
+from apps.runners.tests.factories import capture_version_fields, create_workspace
 from common import public_egress
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.utils import decrypt_value, encrypt_value, hash_token
@@ -92,7 +93,7 @@ def context(db, settings):
         api_token_hash=hash_token(uuid.uuid4().hex),
         organization=org,
     )
-    workspace = Workspace.objects.create(runner=runner, name="ws", created_by=user)
+    workspace = create_workspace(runner=runner, name="ws", created_by=user)
     return user, org, service, plugin, server, workspace
 
 
@@ -646,10 +647,7 @@ def test_auth_handler_resolves_each_request_and_never_leaks_on_redirect(
             lambda *args: asyncio.sleep(0, result=func(*args))
         ),
     )
-    monkeypatch.setattr(
-        "apps.credentials.mcp_oauth.access_token_for_request",
-        lambda *args: f"token-{args[0]}",
-    )
+    monkeypatch.setattr("apps.credentials.mcp_oauth.resolve_access_token", resolve)
     auth = McpOAuthHTTPAuth(uuid.uuid4(), service.id, server.url)
 
     async def run_flow():
@@ -966,7 +964,7 @@ def test_clone_from_image_can_attach_selected_oauth_plugin(context):
     runner.sid = "oauth-clone-sid"
     runner.save(update_fields=["status", "sid"])
     artifact = ImageInstance.objects.create(
-        is_legacy=True,
+        **capture_version_fields(runner, user),
         runner=runner,
         origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
         origin_workspace=workspace,

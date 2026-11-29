@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+import socketio
 from django.test import override_settings
 
 from common import realtime
@@ -51,7 +52,8 @@ def test_server_is_lazy_shared_and_preserves_transport_settings(
         cors_allowed_origins=["https://chat.example.com"],
         logger=False,
         engineio_logger=False,
-        max_http_buffer_size=200 * 1024 * 1024,
+        serializer=realtime.BoundedPacket,
+        max_http_buffer_size=realtime.SOCKETIO_MAX_FRAME_BYTES,
         monitor_clients=True,
         ping_interval=25,
         ping_timeout=20,
@@ -113,3 +115,56 @@ async def test_owner_events_reach_the_workspace_room_and_the_user_room(transport
         to=["workspace:workspace", "user:7"],
         namespace="/frontend",
     )
+
+
+def test_frame_limit_is_shared_with_uvicorn_and_the_runner() -> None:
+    """One 16 MiB limit: Engine.IO, Uvicorn --ws-max-size and the runner."""
+    from pathlib import Path
+
+    assert realtime.SOCKETIO_MAX_FRAME_BYTES == 16 * 1024 * 1024
+    root = Path(__file__).resolve().parents[3]
+    entrypoint = (root / "backend" / "entrypoint.sh").read_text()
+    assert "--ws-max-size $((16 * 1024 * 1024))" in entrypoint
+    runner = (root / "runner" / "src" / "interfaces" / "websocket.py").read_text()
+    assert "SOCKETIO_MAX_FRAME_BYTES = 16 * 1024 * 1024" in runner
+
+
+def test_real_server_uses_the_bounded_packet_and_limit(monkeypatch) -> None:
+    monkeypatch.setattr(realtime, "_sio", None)
+    monkeypatch.setattr(realtime.socketio, "AsyncRedisManager", Mock())
+    server = realtime.get_sio_server()
+    try:
+        assert server.packet_class is realtime.BoundedPacket
+        assert server.eio.max_http_buffer_size == realtime.SOCKETIO_MAX_FRAME_BYTES
+    finally:
+        monkeypatch.setattr(realtime, "_sio", None)
+
+
+def test_packets_announcing_too_many_attachments_are_rejected() -> None:
+    placeholder = '{"_placeholder":true,"num":0}'
+    with pytest.raises(ValueError, match="1000000 attachments"):
+        realtime.BoundedPacket(encoded_packet=f'51000000-/frontend,["e",{placeholder}]')
+    with pytest.raises(ValueError, match="9 attachments"):
+        realtime.BoundedPacket(encoded_packet=f'59-/frontend,["e",{placeholder}]')
+    accepted = realtime.BoundedPacket(
+        encoded_packet=f'51-/frontend,["e",{placeholder}]'
+    )
+    assert accepted.attachment_count == 1
+    assert accepted.packet_type == socketio.packet.BINARY_EVENT
+    plain = realtime.BoundedPacket(encoded_packet='2/frontend,["e",{"a":1}]')
+    assert (plain.namespace, plain.data) == ("/frontend", ["e", {"a": 1}])
+
+
+def test_oversized_messages_fail_the_emit_not_the_connection() -> None:
+    limit = realtime.SOCKETIO_MAX_FRAME_BYTES
+    small = realtime.BoundedPacket(socketio.packet.EVENT, data=["e", "x" * 1024])
+    assert small.encode().startswith('2["e"')
+    with pytest.raises(ValueError, match="frame limit"):
+        realtime.BoundedPacket(socketio.packet.EVENT, data=["e", "x" * limit]).encode()
+    # JSON escapes count: 3 MiB of control characters become 18 MiB.
+    with pytest.raises(ValueError, match="frame limit"):
+        realtime.BoundedPacket(
+            socketio.packet.EVENT, data=["e", "\x01" * (3 * 1024 * 1024)]
+        ).encode()
+    with pytest.raises(ValueError, match="frame limit"):
+        realtime.BoundedPacket(socketio.packet.EVENT, data=["e", b"x" * limit]).encode()

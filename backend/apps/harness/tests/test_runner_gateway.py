@@ -13,7 +13,7 @@ from apps.harness.access import runner_accessor
 from apps.harness.repositories import HarnessSessionRepository
 from apps.harness.runner_gateway import RunnerHarnessGateway
 from apps.runners.exceptions import HarnessActionError
-from apps.runners.models import Workspace
+from apps.runners.tests.factories import create_workspace
 
 
 class _StreamAccessor:
@@ -125,7 +125,7 @@ def test_busy_workspace_batch_is_scoped_and_includes_children(
 ):
     """Busy children count once, idle/foreign/missing workspaces stay absent."""
     gateway = RunnerHarnessGateway()
-    idle = Workspace.objects.create(
+    idle = create_workspace(
         runner=harness_workspace.runner, created_by=harness_workspace.created_by
     )
     root = HarnessSessionRepository.create(

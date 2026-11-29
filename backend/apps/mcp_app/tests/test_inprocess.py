@@ -5,11 +5,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import uuid
-from importlib import import_module
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.apps import apps as django_apps
 
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.tools.base import ToolRegistry
@@ -17,21 +15,18 @@ from apps.mcp_app.context import ContextError
 from apps.mcp_app.inprocess import agent_context
 from apps.mcp_app.tools import TOOLS
 from apps.organizations.models import Membership
+from apps.plugins.catalog import OPENCURIA_PLUGIN_ID
 from apps.plugins.models import OrgPluginActivation, WorkspacePluginActivation
 from apps.plugins.runtime_snapshot import PreparedPluginRuntime
-from apps.plugins.services import OPENCURIA_PLUGIN_ID
 from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
 )
 
 from .conftest import World
 
-seed = import_module("apps.plugins.migrations.0010_seed_opencuria_plugin")
-
 
 def _enable_plugin(world: World) -> None:
-    """Seed the plugin (DB flushes drop migration data) and switch it on."""
-    seed.seed_opencuria_plugin(django_apps, None)
+    """Switch the seeded built-in plugin on (flushes re-run the seeding)."""
     OrgPluginActivation.objects.create(
         organization=world.org, plugin_id=OPENCURIA_PLUGIN_ID
     )

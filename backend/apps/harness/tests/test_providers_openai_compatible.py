@@ -217,9 +217,22 @@ def test_openai_compatible_requires_base_url() -> None:
         OpenAICompatibleAdapter(base_url="https://")
     with pytest.raises(ValueError, match="base_url"):
         OpenAICompatibleAdapter(base_url="http:///x")
-    # localhost/self-hosted stays allowed (admin-configured provider).
+    for bad in (
+        "https://user:pw@x.example/v1",
+        "https://x.example/v1?x=",
+        "https://x.example/v1#f",
+        "http://127.0.0.1:11434",
+        "http://169.254.169.254/latest",
+        "http://[::1]:8080",
+    ):
+        with pytest.raises(ValueError, match="base_url"):
+            OpenAICompatibleAdapter(base_url=bad)
+    # Host names are resolved and checked per request; private IP literals
+    # need the operator allowlist.
     OpenAICompatibleAdapter(base_url="http://localhost:8080/v1")
-    OpenAICompatibleAdapter(base_url="http://127.0.0.1:11434")
+    OpenAICompatibleAdapter(
+        base_url="http://127.0.0.1:11434", private_hosts=["127.0.0.1"]
+    )
 
 
 def test_validate_base_url_reuses_adapter_rule() -> None:

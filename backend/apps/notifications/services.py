@@ -30,6 +30,8 @@ from .schemas import ActivityRegistrationIn, DeviceRegistrationIn
 
 log = structlog.get_logger(__name__)
 REGISTRATION_MAX_AGE = timedelta(days=30)
+#: Registering another device evicts the member's least recently seen one.
+MAX_DEVICES_PER_MEMBER = 10
 OUTBOX_RETENTION = timedelta(days=2)
 ALERT_LABELS = {
     "completed": "Agent finished",
@@ -110,7 +112,9 @@ class NotificationService:
             else "",
             push_token_hash=hash_token(data.push_token) if data.push_token else "",
         )
-        return self.repo.register(device_id, user.id, org_id, **fields)
+        return self.repo.register(
+            device_id, user.id, org_id, max_devices=MAX_DEVICES_PER_MEMBER, **fields
+        )
 
     def register_activity(
         self,

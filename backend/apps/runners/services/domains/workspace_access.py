@@ -1,4 +1,4 @@
-"""Authorize workspace access and desktop viewing."""
+"""Authorize workspace access: workspaces are private to their owner."""
 
 from __future__ import annotations
 
@@ -38,10 +38,19 @@ class WorkspaceAccessService:
         self,
         workspace_id: uuid.UUID,
         *,
-        user,
+        user: User,
         organization_id: uuid.UUID,
     ) -> Workspace:
-        """Return a workspace only when it belongs to the active org and owner."""
+        """Return a workspace only to its owner while they are an active member.
+
+        This is the single owner rule of REST, desktop, files, git and processes.
+        Authorization is independent of runner availability.
+        """
+        membership = OrganizationService().get_active_membership(
+            user.id, organization_id
+        )
+        if membership is None:
+            raise WorkspaceNotFoundError(str(workspace_id))
         workspace = self.runner_lifecycle.get_workspace(workspace_id)
         if workspace.runner.organization_id != organization_id:
             raise WorkspaceNotFoundError(str(workspace_id))
@@ -71,47 +80,6 @@ class WorkspaceAccessService:
             and OrganizationService().get_active_membership(user_id, organization_id)
             is not None
         )
-
-    def can_user_view_workspace_desktop(
-        self, user_id: int | str, workspace_id: str
-    ) -> bool:
-        """Return whether the user owns the workspace or administers its org."""
-        found = self._workspace_membership(user_id, workspace_id)
-        if found is None:
-            return False
-        workspace, membership = found
-        return self._is_desktop_viewer(
-            workspace, user_id=membership.user_id, role=membership.role
-        )
-
-    def get_workspace_for_desktop_user(
-        self,
-        workspace_id: uuid.UUID,
-        *,
-        user: User,
-        organization_id: uuid.UUID,
-    ) -> Workspace:
-        """Require org membership and owner/admin access to a desktop workspace.
-
-        Authorization is independent of runner availability: taking control
-        can abort backend computer-use work even when the runner is offline.
-        """
-        organizations = OrganizationService()
-        organizations.require_membership(user, organization_id)
-        role = organizations.get_user_role(user, organization_id)
-        workspace = self.runner_lifecycle.get_workspace(workspace_id)
-        if workspace.runner.organization_id != organization_id or not (
-            self._is_desktop_viewer(workspace, user_id=user.id, role=role)
-        ):
-            raise WorkspaceNotFoundError(str(workspace_id))
-        return workspace
-
-    @staticmethod
-    def _is_desktop_viewer(
-        workspace: Workspace, *, user_id: int, role: str | None
-    ) -> bool:
-        """Apply the owner/admin rule within the workspace's organization."""
-        return role == "admin" or workspace.created_by_id == user_id
 
     def resolve_desktop_viewer(
         self, user_id: int | str, workspace_id: str

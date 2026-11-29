@@ -1,7 +1,10 @@
 # Bundled reverse proxy for compose.yml (profile "proxy"). An https:// PUBLIC_URL
-# gets a Let's Encrypt certificate; http:// serves plain HTTP on port 80.
+# gets a Let's Encrypt certificate and HSTS; http:// serves plain HTTP on port 80.
 # Caddy streams request bodies and upgrades WebSockets without extra settings.
 {$PUBLIC_URL}
+
+@https protocol https
+header @https Strict-Transport-Security "max-age=31536000"
 
 @backend path /api/* /ws/*
 reverse_proxy @backend backend:8000

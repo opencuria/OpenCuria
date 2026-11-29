@@ -187,7 +187,9 @@ async def _native_run(case: ImageCase) -> tuple[Any, list[dict[str, Any]]]:
     try:
         async with httpx.AsyncClient() as client:
             adapter = OpenAICompatibleAdapter(
-                f"http://127.0.0.1:{port}/v1", client=client
+                f"http://127.0.0.1:{port}/v1",
+                client=client,
+                private_hosts=["127.0.0.1"],
             )
             resolver = StaticModelResolver(adapter)
             harness = HarnessRunner(

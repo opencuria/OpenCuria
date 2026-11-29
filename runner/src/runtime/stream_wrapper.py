@@ -26,7 +26,13 @@ helper used elsewhere (``_shell_quote``), keeping user values opaque.
 
 from __future__ import annotations
 
+import re
 import shlex
+from collections.abc import Mapping
+
+#: Names a guest command environment may set: POSIX shell identifiers only.
+#: Every runner path that exports caller-supplied variables uses this rule.
+ENV_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 #: Static wrapper body. Positional params: $1 = pidfile, $2 = workdir,
 #: $3..$N-2 = "KEY=VALUE" env assignments (already shlex-quoted by the
@@ -59,6 +65,21 @@ exec setsid --wait sh -c 'echo $$ > "$1"; shift; exec "$@"' opencuria-stream-inn
 """
 
 
+def is_env_key(key: object) -> bool:
+    """Whether *key* is a shell identifier (``ENV_KEY_RE``, full match)."""
+    return isinstance(key, str) and ENV_KEY_RE.fullmatch(key) is not None
+
+
+def validated_env(env: Mapping[str, object] | None) -> dict[str, str]:
+    """Return *env* with string values; raise ``ValueError`` on an invalid key."""
+    result: dict[str, str] = {}
+    for key, value in (env or {}).items():
+        if not is_env_key(key):
+            raise ValueError(f"Invalid env key: {key!r}")
+        result[key] = str(value)
+    return result
+
+
 def stream_wrapper_prefix() -> list[str]:
     """Return the static wrapper argv prefix (``sh -c <body> opencuria-stream``)."""
     return ["sh", "-c", _STREAM_WRAPPER_BODY, "opencuria-stream"]
@@ -73,15 +94,15 @@ def stream_wrapper_argv(
     """Build the full argv for a stream process (no shell interpolation).
 
     ``command`` is appended verbatim as positional argv — values are never
-    joined, quoted, or interpreted.  ``pidfile``/``workdir``/env keys and
-    values are validated by the caller; env assignments are shlex-quoted
-    here so the wrapper's ``export "$1"`` receives exactly one
-    ``KEY=VALUE`` word per entry.
+    joined, quoted, or interpreted.  ``pidfile`` and ``workdir`` are
+    validated by the caller; env keys must be identifiers (``ValueError``
+    otherwise) and each assignment travels as exactly one ``KEY=VALUE``
+    argv word for the wrapper's ``export "$1"``.
     """
     if not command:
         raise ValueError("command must not be empty")
     argv = [*stream_wrapper_prefix(), pidfile, workdir or ""]
-    for key, value in (env or {}).items():
+    for key, value in validated_env(env).items():
         argv.append(f"{key}={value}")
     argv.append("--")
     argv.extend(command)

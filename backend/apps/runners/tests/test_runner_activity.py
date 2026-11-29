@@ -22,6 +22,7 @@ from apps.runners.models import (
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.storage import StorageService
 from apps.runners.storage_schemas import RunnerStorageOut
+from apps.runners.tests.factories import capture_version_fields, create_workspace
 from common.exceptions import AuthenticationError
 
 pytestmark = pytest.mark.django_db
@@ -114,7 +115,7 @@ def test_automatic_recovery_and_closed_capture_are_separate_from_attention(
         name="OpenCuria",
         status="failed",
         origin_type="workspace_capture",
-        is_legacy=True,
+        **capture_version_fields(runner, None),
     )
     CaptureRequest.objects.create(
         workspace=workspace,
@@ -124,7 +125,7 @@ def test_automatic_recovery_and_closed_capture_are_separate_from_attention(
         resume_suppressed=True,
         diagnostic="Interrupted child acknowledged",
     )
-    blender = Workspace.objects.create(
+    blender = create_workspace(
         runner=runner,
         created_by=user,
         name="Blender",
@@ -188,7 +189,7 @@ def test_failed_capture_with_retained_child_stays_visible_and_counted_once(
         name="Capture",
         status="failed",
         origin_type="workspace_capture",
-        is_legacy=True,
+        **capture_version_fields(runner, None),
     )
     CaptureRequest.objects.create(
         workspace=workspace,
@@ -214,7 +215,7 @@ def test_capture_replacement_is_part_of_the_same_workflow(
         name="Capture",
         status="ready",
         origin_type="workspace_capture",
-        is_legacy=True,
+        **capture_version_fields(runner, None),
     )
     capture = CaptureRequest.objects.create(
         workspace=workspace,
@@ -336,13 +337,13 @@ def test_storage_names_workspaces_for_their_owner_only(
         runner=runner,
         name="Base",
         created_by=admin,
-        is_legacy=True,
+        **capture_version_fields(runner, admin),
         runner_ref="/images/base",
     )
     workspace.name = "secret-project"
     workspace.base_image_instance = image
     workspace.save(update_fields=["name", "base_image_instance"])
-    own = Workspace.objects.create(
+    own = create_workspace(
         runner=runner,
         created_by=admin,
         name="admin-box",
@@ -359,7 +360,7 @@ def test_storage_names_workspaces_for_their_owner_only(
 
     payload = str(result)
     assert "secret-project" not in payload
-    [generation] = result["generations"]
+    [generation] = [g for g in result["generations"] if g["id"] == str(image.id)]
     names = {ws["id"]: ws["name"] for ws in generation["dependencies"]}
     assert names == {str(workspace.id): "", str(own.id): "admin-box"}
     targets = {activity["target_name"] for activity in result["activities"]}

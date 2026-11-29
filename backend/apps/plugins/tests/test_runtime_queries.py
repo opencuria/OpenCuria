@@ -22,6 +22,7 @@ from apps.plugins.runtime import (
     build_workspace_plugin_snapshot,
 )
 from apps.runners.models import Runner, Workspace
+from apps.runners.tests.factories import create_workspace
 from common.utils import encrypt_value
 
 
@@ -35,7 +36,7 @@ def runtime_catalogue(
     foreign = Organization.objects.create(name="Foreign", slug="foreign")
     owner = get_user_model().objects.create_user(email="runtime@example.test")
     runner = Runner.objects.create(organization=org, api_token_hash=uuid.uuid4().hex)
-    workspace = Workspace.objects.create(runner=runner, created_by=owner)
+    workspace = create_workspace(runner=runner, created_by=owner)
     services = [
         CredentialService.objects.create(
             name="Token", slug="runtime-token", credential_type="env"

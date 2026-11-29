@@ -137,12 +137,13 @@ def test_failed_initial_child_rolls_back_entire_reservation(
         raise RuntimeError("command preparation failed")
 
     monkeypatch.setattr(OperationRepository, "prepare", fail)
+    base = stopped_workspace.base_image_instance
     with pytest.raises(RuntimeError, match="command preparation failed"):
         CaptureService.allocate(
             stopped_workspace.id, "capture", has_busy_agent=has_busy_agent
         )
-    assert not CapturedImage.objects.exists()
-    assert not ImageInstance.objects.exists()
+    assert list(CapturedImage.objects.all()) == [base.captured_image]
+    assert list(ImageInstance.objects.all()) == [base]
     assert not CaptureRequest.objects.exists()
     assert not Task.objects.exists()
     assert not LifecycleCommand.objects.exists()

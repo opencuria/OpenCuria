@@ -10,7 +10,8 @@ from django.test import Client
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from apps.runners.tests.test_image_versions import make_line
 from common.utils import generate_api_token, hash_token
 
@@ -68,13 +69,13 @@ def workspace_access_setup(db):
         sid="workspace-access-runner-sid",
         organization=org,
     )
-    owner_workspace = Workspace.objects.create(
+    owner_workspace = create_workspace(
         runner=runner,
         name="Owner Workspace",
         status=WorkspaceStatus.RUNNING,
         created_by=owner,
     )
-    admin_workspace = Workspace.objects.create(
+    admin_workspace = create_workspace(
         runner=runner,
         name="Admin Workspace",
         status=WorkspaceStatus.RUNNING,
@@ -90,6 +91,62 @@ def workspace_access_setup(db):
         "admin_workspace": admin_workspace,
         "image": line,
     }
+
+
+@pytest.mark.django_db
+def test_runner_filter_stays_inside_the_active_organization(workspace_access_setup):
+    """A runner of another organization lists nothing, even the caller's own."""
+    owner = workspace_access_setup["owner"]
+    other_org = Organization.objects.create(
+        name="Former Org", slug=f"former-org-{uuid.uuid4().hex[:8]}"
+    )
+    other_runner = Runner.objects.create(
+        name="former-runner",
+        api_token_hash=hash_token("former-runner-token"),
+        organization=other_org,
+    )
+    create_workspace(runner=other_runner, created_by=owner, name="Former")
+    client = _make_client(
+        user=owner,
+        org=workspace_access_setup["org"],
+        permissions=[APIKeyPermission.WORKSPACES_READ.value],
+    )
+
+    foreign = client.get(f"/api/v1/workspaces/?runner_id={other_runner.id}")
+    own = client.get(
+        "/api/v1/workspaces/"
+        f"?runner_id={workspace_access_setup['owner_workspace'].runner_id}"
+    )
+
+    assert foreign.status_code == 200
+    assert foreign.json() == []
+    assert [entry["id"] for entry in own.json()] == [
+        str(workspace_access_setup["owner_workspace"].id)
+    ]
+
+
+@pytest.mark.django_db
+def test_former_member_loses_access_to_own_workspaces(workspace_access_setup):
+    """Owning a workspace is not enough once the membership is gone."""
+    from apps.runners.exceptions import WorkspaceNotFoundError
+    from apps.runners.services import RunnerService
+
+    owner = workspace_access_setup["owner"]
+    org = workspace_access_setup["org"]
+    workspace = workspace_access_setup["owner_workspace"]
+    access = RunnerService(sio_server=None).workspace_access
+    assert access.get_workspace_for_user(
+        workspace.id, user=owner, organization_id=org.id
+    ) == workspace
+
+    Membership.objects.filter(user=owner, organization=org).delete()
+
+    with pytest.raises(WorkspaceNotFoundError):
+        access.get_workspace_for_user(workspace.id, user=owner, organization_id=org.id)
+    client = _make_client(
+        user=owner, org=org, permissions=[APIKeyPermission.WORKSPACES_READ.value]
+    )
+    assert client.get(f"/api/v1/workspaces/{workspace.id}/").status_code == 404
 
 
 @pytest.mark.django_db
@@ -285,7 +342,7 @@ def test_take_desktop_control_aborts_computeruse(workspace_access_setup, monkeyp
 
 @pytest.mark.django_db
 def test_realtime_access_rules_share_one_membership_lookup(workspace_access_setup):
-    """Owners reach their workspace; org admins additionally reach desktops."""
+    """Only owners reach their workspace and its desktop; admins do not."""
     from apps.runners.exceptions import WorkspaceNotFoundError
     from apps.runners.services import RunnerService
 
@@ -302,12 +359,6 @@ def test_realtime_access_rules_share_one_membership_lookup(workspace_access_setu
         service.workspace_access.can_user_access_workspace(user.id, workspace_id)
         for user in (owner, admin, member, outsider)
     ] == [True, False, False, False]
-    assert [
-        service.workspace_access.can_user_view_workspace_desktop(
-            str(user.id), workspace_id
-        )
-        for user in (owner, admin, member, outsider)
-    ] == [True, True, False, False]
     assert service.workspace_access.resolve_desktop_viewer(
         str(admin.id), workspace_id
     ) == (
@@ -328,9 +379,6 @@ def test_realtime_access_rules_share_one_membership_lookup(workspace_access_setu
     )
     assert not service.workspace_access.can_user_access_workspace(
         owner.id, workspace_id
-    )
-    assert not service.workspace_access.can_user_view_workspace_desktop(
-        str(admin.id), workspace_id
     )
     with pytest.raises(WorkspaceNotFoundError):
         service.workspace_access.resolve_desktop_viewer(str(owner.id), workspace_id)
@@ -371,12 +419,12 @@ def test_active_workspace_owner_requires_creator_org_and_active_membership(
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("actor_key", "status"),
-    [("owner", 200), ("foreign_admin", 200), ("foreign_member", 404)],
+    [("owner", 200), ("foreign_admin", 404), ("foreign_member", 404)],
 )
 def test_desktop_ticket_follows_desktop_access(
     workspace_access_setup, actor_key: str, status: int
 ):
-    """Only the owner and org admins get a ticket, bound to them and the workspace."""
+    """Only the owner gets a ticket, bound to them and the workspace."""
     from apps.runners.desktop_tickets import redeem_desktop_ticket
 
     actor = workspace_access_setup[actor_key]

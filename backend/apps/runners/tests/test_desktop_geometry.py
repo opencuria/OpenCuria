@@ -13,7 +13,8 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.desktop import validate_desktop_dimension
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 
 
@@ -62,7 +63,7 @@ def desktop_api(db):
         sid="desktop-sid",
         organization=org,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         name="Desktop Workspace",
         status=WorkspaceStatus.RUNNING,

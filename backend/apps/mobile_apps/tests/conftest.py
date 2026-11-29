@@ -24,6 +24,7 @@ from apps.mobile_apps.export import ExportFiles
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models import Runner, Workspace
+from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"icon-pixels"
@@ -173,7 +174,7 @@ def build_world() -> AppWorld:
     runner = Runner.objects.create(
         organization=org, api_token_hash=uuid.uuid4().hex, status=RunnerStatus.ONLINE
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner, created_by=owner, name="app-dev", status=WorkspaceStatus.RUNNING
     )
     return AppWorld(org=org, owner=owner, stranger=stranger, workspace=workspace)

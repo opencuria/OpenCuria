@@ -757,7 +757,6 @@ export interface RunnerStorageGeneration {
   size_source: string;
   origin_type: string;
   revision_id: string | null;
-  is_legacy: boolean;
   is_current: boolean;
   is_pending: boolean;
   observed_state: string;

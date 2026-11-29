@@ -11,11 +11,17 @@ import uuid
 
 from django.http import HttpRequest
 from ninja import Router
+from ninja.throttling import AnonRateThrottle
 
 from apps.accounts.api_auth import JWTAuth
 from apps.accounts.auth_backends import DjangoJWTBackend, get_auth_backend
 from apps.accounts.sso import KeycloakSsoService, get_sso_provider_config
-from common.exceptions import AuthenticationError, NotFoundError, ServiceError
+from common.exceptions import (
+    AuthenticationError,
+    NotFoundError,
+    ServiceError,
+    TooManyAttemptsError,
+)
 
 from .schemas import (
     APIKeyCreatedOut,
@@ -34,10 +40,24 @@ from .services import APIKeyService
 auth_router = Router(tags=["auth"])
 
 
+class CredentialRateThrottle(AnonRateThrottle):
+    """Limit one credential endpoint per client address.
+
+    ``NINJA_NUM_PROXIES`` decides which ``X-Forwarded-For`` entry is the client.
+    """
+
+    RATE = "10/m"
+
+    def __init__(self, endpoint: str) -> None:
+        self.scope = f"auth-{endpoint}"
+        super().__init__(self.RATE)
+
+
 @auth_router.post(
     "/login/",
-    response={200: TokenOut, 401: dict},
+    response={200: TokenOut, 401: dict, 429: dict},
     auth=None,
+    throttle=CredentialRateThrottle("login"),
     summary="Login with email and password",
 )
 def login(request: HttpRequest, payload: LoginIn):
@@ -49,6 +69,8 @@ def login(request: HttpRequest, payload: LoginIn):
             email=payload.email,
             password=payload.password,
         )
+    except TooManyAttemptsError as e:
+        return 429, {"detail": e.message, "code": e.code}
     except AuthenticationError as e:
         return 401, {"detail": e.message, "code": e.code}
 
@@ -63,6 +85,7 @@ def login(request: HttpRequest, payload: LoginIn):
     "/refresh/",
     response={200: TokenOut, 401: dict},
     auth=None,
+    throttle=CredentialRateThrottle("refresh"),
     summary="Refresh access token",
 )
 def refresh(request: HttpRequest, payload: RefreshIn):
@@ -97,7 +120,6 @@ def providers(request: HttpRequest):
             authorization_endpoint=provider.authorization_endpoint,
             client_id=provider.client_id,
             scope=provider.scope,
-            supports_pkce=provider.supports_pkce,
         )
     return AuthProvidersOut(password_enabled=True, sso=sso)
 
@@ -106,6 +128,7 @@ def providers(request: HttpRequest):
     "/sso/callback/",
     response={200: TokenOut, 401: dict, 403: dict},
     auth=None,
+    throttle=CredentialRateThrottle("sso-callback"),
     summary="Exchange SSO authorization code for opencuria tokens",
 )
 def sso_callback(request: HttpRequest, payload: SsoCallbackIn):
@@ -267,7 +290,7 @@ def list_api_key_permissions(request: HttpRequest):
         APIKeyPermission.WORKSPACES_PROCESSES_READ: "List and view background processes",
         APIKeyPermission.WORKSPACES_PROCESSES_RUN: "Start and stop background processes",
         APIKeyPermission.RUNNERS_READ: "List and view runners",
-        APIKeyPermission.RUNNERS_CREATE: "Register new runners",
+        APIKeyPermission.RUNNERS_WRITE: "Register runners and change their settings",
         APIKeyPermission.ORGANIZATIONS_READ: "List and view organizations",
         APIKeyPermission.ORGANIZATIONS_WRITE: "Create organizations",
         APIKeyPermission.CREDENTIALS_READ: "View credentials (metadata only)",

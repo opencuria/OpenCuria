@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -11,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from apps.runners import desktop_proxy
+from apps.runners.desktop_tickets import issue_desktop_cookie
 from apps.runners.enums import ProcessStatus, WorkspaceStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.services import RunnerRepositories, RunnerService
@@ -69,12 +69,8 @@ async def test_capture_blocks_interactive_dispatch(
         workspace.created_by_id = user.id
         workspace.runner.organization_id = org_id
         monkeypatch.setattr(
-            "apps.organizations.services.OrganizationService.require_membership",
-            lambda self, user, organization_id: None,
-        )
-        monkeypatch.setattr(
-            "apps.organizations.services.OrganizationService.get_user_role",
-            lambda self, user, organization_id: "member",
+            "apps.organizations.services.OrganizationService.get_active_membership",
+            lambda self, user_id, organization_id: SimpleNamespace(user_id=user_id),
         )
         service.interactive_sessions._viewer_rpc = AsyncMock()
         kwargs = {
@@ -181,7 +177,7 @@ async def test_normal_terminal_input_dispatches(interaction_service):
 @pytest.mark.parametrize("scope_type", ["http", "websocket"])
 async def test_new_proxy_requests_blocked_after_auth(monkeypatch, scope_type):
     workspace_id = str(uuid.uuid4())
-    cookie = desktop_proxy._sign_cookie(workspace_id, "1", int(time.time()))
+    cookie = issue_desktop_cookie(workspace_id, 1)
     access = AsyncMock(return_value=True)
     monkeypatch.setattr(desktop_proxy, "_user_can_access_workspace", access)
     monkeypatch.setattr(

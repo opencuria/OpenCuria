@@ -20,6 +20,7 @@ from apps.runners.services import get_runner_service
 from apps.runners.services.domains.workspace_lifecycle import (
     WorkspaceLifecycleService,
 )
+from apps.runners.tests.factories import build_version_fields
 from apps.runners.tests.test_image_versions import make_line
 
 from .conftest import fails, ok
@@ -208,7 +209,8 @@ async def test_member_creates_a_personal_plugin_enabled_in_the_workspace(world):
         1,
     )
 
-    # A new value replaces the stored one; a credential can be named instead.
+    # A new value is stored as a new credential (existing values never change);
+    # a credential can be named instead.
     await ok(
         ctx,
         "plugin_update",
@@ -221,7 +223,7 @@ async def test_member_creates_a_personal_plugin_enabled_in_the_workspace(world):
             }
         ],
     )
-    assert (await sync_to_async(secret)())[1:] == ("sk-rotated", 1)
+    assert (await sync_to_async(secret)())[1:] == ("sk-rotated", 2)
     per_user = await ok(
         ctx,
         "plugin_update",
@@ -361,10 +363,8 @@ async def test_workspace_summary_preserves_image_name_and_live_presence(
     def describe() -> dict:
         definition = ImageDefinition.objects.create(name=recipe_name)
         image = ImageInstance.objects.create(
-            is_legacy=True,
+            **build_version_fields(world.runner, definition=definition),
             runner=world.runner,
-            origin_type="definition_build",
-            origin_definition=definition,
             name="Build name",
             status="ready",
         )

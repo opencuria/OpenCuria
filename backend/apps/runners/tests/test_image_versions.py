@@ -15,7 +15,6 @@ from apps.runners.models import (
     ImageInstance,
     LifecycleCommand,
     Runner,
-    Workspace,
     WorkspaceRecreateRequest,
 )
 from apps.runners.repositories import ImageGenerationRepository
@@ -25,6 +24,7 @@ from apps.runners.services.image_retention import ImageRetentionService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from apps.runners.tests.conftest import has_busy_agent
+from apps.runners.tests.factories import create_workspace
 from apps.runners.tests.test_capture_pipeline import result
 from apps.runners.tests.test_services import service as service
 from apps.runners.tests.test_services import sio_mock as sio_mock
@@ -56,7 +56,7 @@ def make_line(runner, user, versions=("ready",), name="Image"):
 
 
 def qemu_workspace(runner, user, base, status=WorkspaceStatus.RUNNING):
-    return Workspace.objects.create(
+    return create_workspace(
         runner=runner,
         created_by=user,
         name="Versioned",
@@ -318,15 +318,6 @@ def test_stopped_workspace_ends_stopped_and_stop_failure_is_reported(
     done = drive(service, runner, request, "workspace:error", error="stuck")
     assert done[0]["phase"] == "completed"
     assert "stopping it failed" in done[0]["diagnostic"]
-
-
-def test_legacy_workspace_without_base_image_cannot_recreate(runner, user):
-    ws = qemu_workspace(runner, user, None)
-    _, (v1,) = make_line(runner, user)
-    with pytest.raises(ConflictError, match="latest version of its image"):
-        RecreateService.allocate(ws.id, v1.id, has_busy_agent=has_busy_agent)
-    assert not WorkspaceRecreateRequest.objects.exists()
-    assert ws.pending_base_image_instance_id is None
 
 
 def test_heartbeat_does_not_override_status_during_recreate(service, runner, user):

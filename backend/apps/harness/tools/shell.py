@@ -34,6 +34,7 @@ __all__ = [
     "BLOCKED_ENV_PREFIXES",
     "truncate_output",
     "detect_external_directory",
+    "shell_permission_action",
 ]
 
 # Output truncation for bash, mirroring OpenCode's max_lines/max_bytes.
@@ -155,6 +156,40 @@ def detect_external_directory(
             if _is_external_path(candidate, guest):
                 return True
     return False
+
+
+def shell_permission_action(
+    args: dict[str, object],
+    *,
+    cwd: str = HARNESS_WORKSPACE_ROOT,
+    guest: GuestPlatform = LINUX_GUEST,
+) -> str:
+    """Return what a ``bash``/``process_start`` call runs, for permission rules.
+
+    That is the bare command when it runs in the session directory *cwd*
+    without extra environment. Otherwise it is the equivalent
+    ``cd DIR && env K=V command``, so allow rules and approvals written for
+    the bare command never cover a call whose directory or environment
+    changes what that command does.
+    """
+    command = str(args.get("command", "") or "")
+    prefix: list[str] = []
+    workdir = str(args.get("workdir", "") or "").strip()
+    if workdir:
+        try:
+            target = sanitize_exec_workdir(workdir, guest)
+            session = sanitize_exec_workdir(cwd, guest)
+        except ValueError:
+            target, session = workdir, cwd
+        if target != session:
+            prefix.append(f"cd {shlex.quote(workdir)} &&")
+    env = args.get("env")
+    if isinstance(env, dict) and env:
+        assignments = " ".join(
+            f"{key}={shlex.quote(str(value))}" for key, value in env.items()
+        )
+        prefix.append(f"env {assignments}")
+    return " ".join([*prefix, command]) if prefix else command
 
 
 class BashArgs(BaseModel):

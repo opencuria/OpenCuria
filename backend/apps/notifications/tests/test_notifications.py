@@ -313,6 +313,45 @@ def test_token_rotation_and_account_switch_retire_previous_binding(setup, device
     assert not MobileDevice.objects.filter(id=device.id).exists()
 
 
+def test_new_devices_evict_the_least_recently_seen_beyond_the_cap(setup, device):
+    """One member cannot flood the shared push outbox with devices."""
+    from ..services import MAX_DEVICES_PER_MEMBER
+
+    org, user, *_ = setup
+    service = NotificationService()
+    MobileDevice.objects.filter(id=device.id).update(
+        last_seen_at=timezone.now() - timedelta(days=1)
+    )
+    PushDelivery.objects.create(device=device, event_key="old", kind="alert")
+    other = User.objects.create_user(email="other-member@example.com")
+    Membership.objects.create(user=other, organization=org)
+    others = service.register(
+        other,
+        org.id,
+        uuid.uuid4(),
+        DeviceRegistrationIn(
+            platform="android", app_id="com.opencuria.mobile.dev", push_token="other"
+        ),
+    )
+
+    for index in range(MAX_DEVICES_PER_MEMBER):
+        service.register(
+            user,
+            org.id,
+            uuid.uuid4(),
+            DeviceRegistrationIn(
+                platform="android",
+                app_id="com.opencuria.mobile.dev",
+                push_token=f"token-{index}",
+            ),
+        )
+
+    assert MobileDevice.objects.filter(user=user).count() == MAX_DEVICES_PER_MEMBER
+    assert not MobileDevice.objects.filter(id=device.id).exists()
+    assert not PushDelivery.objects.filter(event_key="old").exists()
+    assert MobileDevice.objects.filter(id=others.id).exists()
+
+
 def test_outbox_claim_recovery_and_fencing(setup, device):
     finish(setup[4])
     NotificationService().record_finished(setup[4].id)

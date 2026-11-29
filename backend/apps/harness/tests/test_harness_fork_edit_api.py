@@ -26,7 +26,8 @@ from apps.harness.repositories import (
 from apps.harness.tests.helpers import parts_for_session
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 
 
@@ -57,13 +58,13 @@ def fork_edit_setup(db):
         sid=f"fork-api-{uuid.uuid4().hex[:8]}",
         organization=org,
     )
-    owned = Workspace.objects.create(
+    owned = create_workspace(
         runner=runner,
         name="Owned",
         status=WorkspaceStatus.RUNNING,
         created_by=owner,
     )
-    foreign = Workspace.objects.create(
+    foreign = create_workspace(
         runner=runner,
         name="Foreign",
         status=WorkspaceStatus.RUNNING,

@@ -139,11 +139,13 @@ async def test_metadata_shutdown_releases_holds_and_drains_callback_cleanup():
     entered = [asyncio.Event() for _ in range(3)]
     finished = []
     holds = {"answer", "title", "summary"}
-    state = SimpleNamespace(active=True, holds=3, monitor_required=True)
+    state = SimpleNamespace(
+        active=True, holder_tokens=sorted(holds), monitor_required=True
+    )
 
     def finish_once(turn_id, holder):
         holds.discard(holder)
-        state.holds = len(holds)
+        state.holder_tokens = sorted(holds)
         state.active = bool(holds) or state.monitor_required
 
     def clear_monitor(turn_id):
@@ -305,7 +307,7 @@ async def test_shutdown_persists_native_interruption_and_releases_real_provider_
     assert stored_message.finish == "error"
     assert "aborted by user" not in stored_message.error.lower()
     assert "interrupted" in stored_message.error.lower()
-    assert not turn.active and turn.holds == 0
+    assert not turn.active and turn.holder_tokens == []
     assert service._provider_turn_roots == {}
     assert service.run_registry.get(str(session.id)) is None
 
@@ -327,11 +329,13 @@ async def test_unconfirmed_external_cleanup_retains_durable_answer_snapshot():
     )
     service = HarnessService()
     holds = {"external-answer", "title"}
-    state = SimpleNamespace(active=True, holds=2, monitor_required=False)
+    state = SimpleNamespace(
+        active=True, holder_tokens=sorted(holds), monitor_required=False
+    )
 
     def finish(turn_id, holder):
         holds.discard(holder)
-        state.holds = len(holds)
+        state.holder_tokens = sorted(holds)
         state.active = bool(holds)
 
     service._provider_turns = SimpleNamespace(
@@ -359,7 +363,7 @@ async def test_unconfirmed_external_cleanup_retains_durable_answer_snapshot():
     await service.shutdown_runs()
     assert task.cancelled()
     assert holds == {"external-answer"}
-    assert state.active and state.holds == 1
+    assert state.active and state.holder_tokens == ["external-answer"]
     assert not context.get("provider_turn_finished")
     notify_account_revoked(account)
     await asyncio.sleep(0)

@@ -8,7 +8,7 @@ from django.utils import timezone
 from apps.runners.inventory_repository import InventoryRepository
 from apps.runners.models import ImageInstance, InventoryResource, Task
 from apps.runners.repositories import ImageGenerationRepository
-from apps.runners.tests.conftest import capture_version_fields
+from apps.runners.tests.factories import capture_version_fields
 from apps.runners.tests.test_inventory_persistence import scan
 from common.exceptions import ConflictError
 

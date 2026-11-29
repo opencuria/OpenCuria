@@ -10,6 +10,7 @@ import pytest
 
 from src.journal import Journal
 from src.runtime.base import WorkspaceConfig
+from src.runtime.network_filter import GuestNetwork
 
 
 def qemu_modules():
@@ -65,7 +66,7 @@ def qemu_ready(tmp_path):
     r._host_key_cache = {}
     r._destroy_workspace_network = AsyncMock()
     r._create_workspace_network = AsyncMock(
-        return_value=("10.100.1.1", "10.100.1.2")
+        return_value=GuestNetwork("net", "10.100.1.1", "10.100.1.2")
     )
     r._wait_for_ssh = AsyncMock(return_value="10.100.1.2")
     r._wait_for_cloud_init = AsyncMock()

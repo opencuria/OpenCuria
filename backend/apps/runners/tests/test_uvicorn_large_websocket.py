@@ -9,7 +9,7 @@ import pytest
 import uvicorn
 import websockets
 
-WEBSOCKET_MAX_BYTES = 200 * 1024 * 1024
+from common.realtime import SOCKETIO_MAX_FRAME_BYTES as WEBSOCKET_MAX_BYTES
 
 
 async def echo_asgi(scope, receive, send):

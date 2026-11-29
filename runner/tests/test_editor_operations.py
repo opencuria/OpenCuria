@@ -40,6 +40,8 @@ class EditorRuntime(FakeGitRuntime):
         command,
         workdir=None,
         env=None,
+        *,
+        max_output: int,
     ):
         inner = git_ops.unwrap_git_exec_argv(command) or command
         if inner[:2] == ["python3", "-c"]:
@@ -75,6 +77,7 @@ class EditorRuntime(FakeGitRuntime):
             command,
             workdir,
             env,
+            max_output=max_output,
         )
 
     async def put_archive(self, instance_id, path, data):

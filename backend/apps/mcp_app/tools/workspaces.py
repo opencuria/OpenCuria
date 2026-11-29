@@ -520,6 +520,45 @@ async def _status_result(
     return data
 
 
+def _quoted(names: list[str]) -> str:
+    return ", ".join(f"'{name}'" for name in names)
+
+
+def _credentials_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
+    """Attaching credentials a workspace does not have yet needs approval.
+
+    They become readable by everything that runs in that workspace.
+    """
+    refs = list(args.get("credentials") or [])
+    if not refs:
+        return None
+    try:
+        if "workspace" in args:
+            workspace = resolve.workspace(ctx, args["workspace"])
+            where = f"workspace '{workspace.name}'"
+            attached = {
+                credential.id
+                for credential in CredentialSvc().list_workspace_credentials(
+                    workspace.id
+                )
+            }
+        else:
+            where = f"new workspace '{args['name'].strip()}'"
+            attached = set()
+        wanted = resolve.credential_ids(ctx, refs)
+        names = {
+            credential.id: credential.name
+            for credential in resolve.list_credentials(ctx)
+        }
+    except ToolError:
+        target = args.get("workspace") or args.get("name")
+        return f"attach credentials {_quoted(refs)} to workspace '{target}'"
+    added = [names[cid] for cid in wanted if cid not in attached]
+    if not added:
+        return None
+    return f"attach credentials {_quoted(added)} to {where}"
+
+
 @tool(
     "workspace_create",
     title="Create workspace",
@@ -554,6 +593,7 @@ async def _status_result(
         to wait for it, or poll workspace_get until status is 'running'.
         Call workspace_options first to see images, credentials and plugins.
     """,
+    approval=_credentials_approval,
 )
 async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     def plan() -> dict[str, Any]:
@@ -622,6 +662,7 @@ async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
         change. Resource changes apply on the next start; credential changes
         are synced into a running workspace.
     """,
+    approval=_credentials_approval,
 )
 async def workspace_update(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     changes = set(args) - {"workspace"}

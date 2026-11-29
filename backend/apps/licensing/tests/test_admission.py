@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
-from importlib import import_module
 
 import pytest
-from django.apps import apps as django_apps
 from django.utils import timezone
 
 from apps.licensing.models import (
@@ -20,6 +18,7 @@ from apps.runners.enums import WorkspaceStatus
 from apps.runners.guest_os import LINUX
 from apps.runners.models import Task, Workspace
 from apps.runners.services.recreate import RecreateService
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
@@ -131,41 +130,6 @@ def test_running_cap_on_create(runner, member):
     assert _row(create(runner, member)).kind == "unlicensed"
 
 
-def test_existing_windows_workspaces_get_a_row_and_count_as_running(runner, member):
-    """The licensing migration covers workspaces created before licensing."""
-    migration = import_module(
-        "apps.licensing.migrations.0002_license_existing_windows_workspaces"
-    )
-    legacy = {
-        status: Workspace.objects.create(
-            runner=runner,
-            created_by=member,
-            name="Legacy",
-            status=status,
-            base_image_instance=image(runner, member),
-        )
-        for status in (WorkspaceStatus.RUNNING, WorkspaceStatus.DELETED)
-    }
-    linux = Workspace.objects.create(
-        runner=runner,
-        created_by=member,
-        name="Linux",
-        status=WorkspaceStatus.RUNNING,
-        base_image_instance=image(runner, member, LINUX),
-    )
-
-    migration.license_existing_windows_workspaces(django_apps, None)
-    migration.license_existing_windows_workspaces(django_apps, None)
-
-    assert _row(legacy[WorkspaceStatus.RUNNING]).kind == "unlicensed"
-    assert _row(legacy[WorkspaceStatus.DELETED]) is None
-    assert _row(linux) is None
-    _policy(runner.organization, mode="unlicensed", max_running=1)
-    with pytest.raises(ConflictError) as error:
-        create(runner, member)
-    assert error.value.code == "windows_running_limit"
-
-
 def test_device_seat_always_starts_after_a_mode_change(runner, admin, member, licenses):
     key = _key(licenses, runner.organization, admin, 1)
     workspace = settle(create(runner, member), WorkspaceStatus.STOPPED)
@@ -252,7 +216,7 @@ def test_workspace_without_a_row_is_admitted_like_a_create(
     runner, admin, member, licenses
 ):
     key = _key(licenses, runner.organization, admin, 1)
-    legacy = Workspace.objects.create(
+    legacy = create_workspace(
         runner=runner,
         created_by=member,
         name="Legacy",

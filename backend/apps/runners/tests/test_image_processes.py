@@ -24,6 +24,7 @@ from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from apps.runners.tests.conftest import has_busy_agent
+from apps.runners.tests.factories import capture_version_fields, create_workspace
 from common.exceptions import ConflictError
 
 PROCESS_DEFINITIONS = [
@@ -35,7 +36,7 @@ PROCESS_DEFINITIONS = [
 def _make_image(runner, user, *, source=None, process_definitions=None, runtime="qemu"):
     """Create a ready legacy image with an explicit process snapshot."""
     return ImageInstance.objects.create(
-        is_legacy=True,
+        **capture_version_fields(runner, user),
         runner=runner,
         origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
         origin_workspace=source,
@@ -85,7 +86,7 @@ def test_capture_snapshots_every_persistent_definition_without_runtime_state(
     runner, user, source_status
 ):
     """Capture records definitions before stopping, regardless of source status."""
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=user,
         name="Capture source",
@@ -147,7 +148,7 @@ def test_capture_snapshots_every_persistent_definition_without_runtime_state(
 def test_capture_snapshots_are_generation_specific_and_detached_from_source_mutations(
     runner, user
 ):
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=user,
         name="Versioned capture source",
@@ -252,7 +253,7 @@ def test_capture_snapshots_are_generation_specific_and_detached_from_source_muta
 async def test_workspace_creation_restores_snapshot_as_fresh_exited_processes(
     runner, user, creation_method
 ):
-    source = Workspace.objects.create(
+    source = create_workspace(
         runner=runner,
         created_by=user,
         name="Deleted process source",
@@ -403,7 +404,7 @@ def test_workspace_configuration_rolls_back_workspace_processes_and_task_on_task
 
 @pytest.mark.django_db
 def test_denied_capture_creates_no_snapshot_or_capture_artifacts(runner, user):
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=user,
         name="Busy capture source",
@@ -438,7 +439,7 @@ def test_denied_capture_creates_no_snapshot_or_capture_artifacts(runner, user):
 
 @pytest.mark.django_db
 def test_image_process_snapshot_is_write_once(runner, user):
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=user,
         name="Immutable snapshot source",
@@ -466,7 +467,7 @@ def test_image_process_snapshot_is_write_once(runner, user):
 
 
 def _running_qemu_workspace(runner, user, name):
-    return Workspace.objects.create(
+    return create_workspace(
         runner=runner,
         created_by=user,
         name=name,

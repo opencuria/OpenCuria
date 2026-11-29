@@ -69,7 +69,6 @@ class StorageGenerationOut(Schema):
     size_bytes: int | None
     origin_type: str
     revision_id: str | None
-    is_legacy: bool
     build_job__current_generation_id: str | None
     is_current: bool
     is_pending: bool
@@ -103,5 +102,4 @@ class RunnerStorageOut(Schema):
     generations: list[StorageGenerationOut]
     capture_requests: list[dict[str, Any]]
     operations: list[dict[str, Any]]
-    pin_diagnostics: list[dict[str, Any]]
     activities: list[RunnerActivityOut] = []

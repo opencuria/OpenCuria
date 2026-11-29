@@ -591,11 +591,39 @@ def test_dispatcher_flags_windows_external_paths_for_the_guest() -> None:
     from apps.harness.access.guest import WINDOWS_GUEST
     from apps.harness.tools.invocation import _detect_external_directory
 
-    args = {"command": 'type "C:\\Users\\root\\x"'}
-    assert _detect_external_directory("bash", args, WINDOWS_GUEST) is True
-    assert _detect_external_directory("process_start", args, WINDOWS_GUEST) is True
-    assert _detect_external_directory("read", args, WINDOWS_GUEST) is False
-    assert _detect_external_directory("bash", args) is False
+    action = 'type "C:\\Users\\root\\x"'
+    assert _detect_external_directory("bash", action, WINDOWS_GUEST) is True
+    assert _detect_external_directory("process_start", action, WINDOWS_GUEST) is True
+    assert _detect_external_directory("read", action, WINDOWS_GUEST) is False
+    assert _detect_external_directory("bash", action) is False
+
+
+def test_shell_permission_action_covers_workdir_and_env() -> None:
+    """Rules for a bare command never cover another directory or environment."""
+    from apps.harness.tools.shell import shell_permission_action
+
+    assert shell_permission_action({"command": "git status"}) == "git status"
+    assert (
+        shell_permission_action({"command": "git status", "workdir": "/workspace/"})
+        == "git status"
+    )
+    assert (
+        shell_permission_action(
+            {"command": "git status", "workdir": "/workspace/app"},
+            cwd="/workspace/app",
+        )
+        == "git status"
+    )
+    assert (
+        shell_permission_action({"command": "git status", "workdir": "/tmp/repo x"})
+        == "cd '/tmp/repo x' && git status"
+    )
+    assert (
+        shell_permission_action(
+            {"command": "git status", "env": {"NODE_OPTIONS": "--require /x.js"}}
+        )
+        == "env NODE_OPTIONS='--require /x.js' git status"
+    )
 
 
 async def test_file_tools_map_windows_paths_on_windows_guests() -> None:

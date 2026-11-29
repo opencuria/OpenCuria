@@ -17,7 +17,7 @@ from apps.runners.services.recreate import RecreateService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from apps.runners.tests.conftest import has_busy_agent
-from apps.runners.tests.test_image_deletion_coordinator import image
+from apps.runners.tests.factories import create_image, create_workspace
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -31,6 +31,7 @@ def create(runner, user, **resources):
             "runner": runner,
             "name": "Capacity admission",
             "created_by": user,
+            "base_image_instance": create_image(runner, user),
             **resources,
         },
         runner=runner,
@@ -76,7 +77,7 @@ def test_parallel_admission_reserves_capacity(runner, user, dimension, operation
         actions = [lambda: create(runner, user)] * 2
     elif operation in {"resume", "mixed"}:
         stopped = [
-            Workspace.objects.create(runner=runner, created_by=user, status="stopped")
+            create_workspace(runner=runner, created_by=user, status="stopped")
             for _ in range(2 if operation == "resume" else 1)
         ]
         before = len(stopped)
@@ -90,7 +91,7 @@ def test_parallel_admission_reserves_capacity(runner, user, dimension, operation
         setattr(runner, f"qemu_max_active_{dimension}", default * 3)
         runner.save()
         running = [
-            Workspace.objects.create(runner=runner, created_by=user, status="running")
+            create_workspace(runner=runner, created_by=user, status="running")
             for _ in range(2)
         ]
         before = 2
@@ -175,7 +176,7 @@ def test_stopped_workflow_checks_capacity_before_any_destructive_child(
 ):
     runner.qemu_max_active_vcpus = runner.qemu_default_vcpus
     runner.save()
-    base = image(runner, user)
+    base = create_image(runner, user)
     stopped_workspace.base_image_instance = base
     stopped_workspace.save()
     with pytest.raises(ConflictError, match="vCPU limit exceeded"):
@@ -615,7 +616,7 @@ def test_legacy_null_resources_keep_confirmed_sizes_on_resume(
     setattr(runner, f"qemu_default_{dimension}", default * 4)
     setattr(runner, f"qemu_max_active_{dimension}", default * 6)
     runner.save()
-    Workspace.objects.create(
+    create_workspace(
         runner=runner,
         created_by=user,
         status="running",

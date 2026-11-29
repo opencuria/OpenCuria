@@ -5,20 +5,17 @@ Tests for repository layer.
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
 
 import pytest
-from django.utils import timezone
 
-from apps.accounts.models import User
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus, TaskStatus, TaskType, WorkspaceStatus
-from apps.runners.models import Runner, Task, Workspace
 from apps.runners.repositories import (
     RunnerRepository,
     TaskRepository,
     WorkspaceRepository,
 )
+from apps.runners.tests.factories import create_image
 from common.utils import hash_token
 
 
@@ -56,6 +53,7 @@ class TestWorkspaceRepository:
             workspace_id=uuid.uuid4(),
             runner=runner,
             name="Workspace",
+            base_image_instance=create_image(runner, user),
             created_by=user,
         )
         assert ws.status == WorkspaceStatus.CREATING

@@ -19,7 +19,7 @@ asyncssh = pytest.importorskip("asyncssh")
 pytest.importorskip("libvirt")
 
 from src.runtime import qemu_runtime
-from src.runtime.base import ProcessHandle
+from src.runtime.base import CommandOutputLimitError, ProcessHandle
 from src.runtime.qemu_runtime import QemuRuntime
 
 # Preserve the real connector before the fixture patches only the runtime's
@@ -227,6 +227,19 @@ class _LocalSSHSession(asyncssh.SSHServerSession):
                         self._channel.exit(0)
                     return
 
+            if "endless-output" in self._command:
+                datatype = (
+                    asyncssh.EXTENDED_DATA_STDERR
+                    if "stderr" in self._command
+                    else None
+                )
+                while not self._closed.is_set():
+                    self._channel.write("A" * 65536, datatype)
+                    await asyncio.sleep(0)
+                return
+            if "hang-forever" in self._command:
+                await self._closed.wait()
+                return
             if "once-token" in self._command:
                 self._channel.write("once-token-ran\n")
             else:
@@ -359,7 +372,7 @@ async def test_channel_resource_shortage_does_not_close_parent_or_streams(
     assert shared_connection is not None
 
     with pytest.raises(asyncssh.ChannelOpenError):
-        await runtime.exec_command_wait("vm", ["refused-command"])
+        await runtime.exec_command_wait("vm", ["refused-command"], max_output=4096)
     assert control.refused_sessions == 1
     await control.wait_for(lambda: len(control.connections) == 1)
     assert control.active_sessions == 2
@@ -376,7 +389,9 @@ async def test_parallel_get_ssh_reconnects_after_real_disconnect_without_replay(
     ssh_harness,
 ) -> None:
     runtime, control = ssh_harness
-    exit_code, output = await runtime.exec_command_wait("vm", ["once-token"])
+    exit_code, output = await runtime.exec_command_wait(
+        "vm", ["once-token"], max_output=4096
+    )
     assert exit_code == 0
     assert "once-token-ran" in output
     assert sum("once-token" in command for command in control.commands) == 1
@@ -399,7 +414,9 @@ async def test_parallel_get_ssh_reconnects_after_real_disconnect_without_replay(
 
 async def test_reconnect_rejects_a_real_changed_host_key(ssh_harness) -> None:
     runtime, control = ssh_harness
-    exit_code, output = await runtime.exec_command_wait("vm", ["once-token"])
+    exit_code, output = await runtime.exec_command_wait(
+        "vm", ["once-token"], max_output=4096
+    )
     assert exit_code == 0
     assert "once-token-ran" in output
     state = runtime._ssh_state("vm")
@@ -435,7 +452,7 @@ async def test_keepalive_survives_exec_channel_refusals(ssh_harness) -> None:
     shared_connection.set_keepalive(0.02, 1)
 
     with pytest.raises(asyncssh.ChannelOpenError):
-        await runtime.exec_command_wait("vm", ["refused-command"])
+        await runtime.exec_command_wait("vm", ["refused-command"], max_output=4096)
     await control.wait_for(lambda: control.refused_sessions == 1)
     await _wait_until(lambda: len(control.connections) == 1)
 
@@ -454,7 +471,9 @@ async def test_keepalive_detects_a_real_blackholed_transport_without_replay(
     control.port = await relay.start()
     control.relays.append(relay)
 
-    exit_code, output = await runtime.exec_command_wait("vm", ["once-token"])
+    exit_code, output = await runtime.exec_command_wait(
+        "vm", ["once-token"], max_output=4096
+    )
     assert exit_code == 0
     assert "once-token-ran" in output
     old_connection = runtime._ssh_state("vm").connection
@@ -470,8 +489,58 @@ async def test_keepalive_detects_a_real_blackholed_transport_without_replay(
 
     replacement = await runtime._get_ssh("vm")
     assert replacement is not old_connection
-    exit_code, output = await runtime.exec_command_wait("vm", ["after-blackhole"])
+    exit_code, output = await runtime.exec_command_wait(
+        "vm", ["after-blackhole"], max_output=4096
+    )
     assert exit_code == 0
     assert "command-ran" in output
     await _wait_until(lambda: control.connection_count == 2)
     assert sum("once-token" in command for command in control.commands) == 1
+
+
+@pytest.mark.parametrize("stdin", [None, b"secret"])
+@pytest.mark.parametrize("command", ["endless-output", "endless-output-stderr"])
+async def test_endless_guest_output_closes_the_channel_at_the_limit(
+    ssh_harness, command: str, stdin: bytes | None
+) -> None:
+    """A guest flooding stdout or stderr cannot grow runner memory."""
+    runtime, control = ssh_harness
+    await runtime.exec_command_wait("vm", ["warm-up"], max_output=4096)
+    await control.wait_for(lambda: control.active_sessions == 0)
+    closed = control.closed_sessions
+    if stdin is None:
+        call = runtime.exec_command_wait("vm", [command], max_output=256 * 1024)
+    else:
+        call = runtime.exec_with_input(
+            "vm", [command], stdin, max_output=256 * 1024
+        )
+    with pytest.raises(CommandOutputLimitError, match="exceeded 262144 bytes"):
+        await asyncio.wait_for(call, 5)
+    await control.wait_for(lambda: control.closed_sessions == closed + 1)
+    assert control.active_sessions == 0
+    exit_code, output = await runtime.exec_command_wait(
+        "vm", ["once-token"], max_output=4096
+    )
+    assert (exit_code, output) == (0, "once-token-ran\n")
+
+
+async def test_deadline_closes_a_hanging_guest_command(ssh_harness) -> None:
+    """Cancelling the caller ends the guest command instead of leaking it."""
+    runtime, control = ssh_harness
+    await runtime.exec_command_wait("vm", ["warm-up"], max_output=4096)
+    await control.wait_for(lambda: control.active_sessions == 0)
+    closed = control.closed_sessions
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(
+            runtime.exec_command_wait("vm", ["hang-forever"], max_output=4096), 0.2
+        )
+    await control.wait_for(lambda: control.closed_sessions == closed + 1)
+    assert control.active_sessions == 0
+
+
+async def test_output_within_the_limit_is_returned(ssh_harness) -> None:
+    runtime, _control = ssh_harness
+    exit_code, output = await runtime.exec_command_wait(
+        "vm", ["once-token"], max_output=len("once-token-ran\n")
+    )
+    assert (exit_code, output) == (0, "once-token-ran\n")

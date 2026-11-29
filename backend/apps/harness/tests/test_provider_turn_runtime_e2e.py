@@ -140,8 +140,9 @@ class LocalOpenRouter:
 
 
 @pytest.fixture
-def local_openrouter():
-    """Start/stop an isolated real local HTTP provider."""
+def local_openrouter(settings):
+    """Start/stop an isolated real local HTTP provider the operator allows."""
+    settings.PROVIDER_PRIVATE_HOSTS = ["127.0.0.1"]
     server = LocalOpenRouter()
     try:
         yield server
@@ -456,7 +457,7 @@ async def test_follower_inherits_snapshot_and_remains_revocable_after_root_finis
     accounts.select_account(org.id, provider_member.id, "openrouter", other.id)
     assert observed["account_ids"]["openrouter"] == str(account.id)
     turn = ProviderTurn.objects.get(assistant_message_id=answer.id)
-    assert turn.active and turn.holds == 1
+    assert turn.active and len(turn.holder_tokens) == 1
     await sync_to_async(accounts.delete_account)(org.id, provider_member.id, account.id)
     for _ in range(100):
         turn.refresh_from_db()
@@ -547,4 +548,4 @@ async def test_persistent_subagent_inherits_root_accounts_after_settings_change(
         if not root_turn.active:
             break
         await asyncio.sleep(0.03)
-    assert root_turn.holds == 0 and not root_turn.active
+    assert root_turn.holder_tokens == [] and not root_turn.active

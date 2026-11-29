@@ -99,7 +99,8 @@ def test_read_clipboard_preserves_bodyless_path_for_authorized_admin_and_member(
 
 
 @pytest.mark.django_db
-def test_org_admin_can_read_another_members_workspace(clipboard_api):
+def test_org_admin_cannot_read_another_members_clipboard(clipboard_api):
+    """Workspaces are private: administering the org grants no clipboard access."""
     client, headers, service, _, org, workspace = clipboard_api
     other = type(workspace.created_by).objects.create_user(
         email=f"clipboard-owner-{uuid.uuid4().hex[:8]}@example.com", password="secret"
@@ -107,10 +108,10 @@ def test_org_admin_can_read_another_members_workspace(clipboard_api):
     workspace.created_by = other
     workspace.save(update_fields=["created_by"])
 
-    response = _post(client, workspace.id, headers())
+    response = _post(client, workspace.id, headers(), {"copy_selection": True})
 
-    assert response.status_code == 200, response.content
-    service.interactive_sessions.read_desktop_clipboard.assert_awaited_once()
+    assert response.status_code == 404, response.content
+    service.runner_transport.call_runner.assert_not_awaited()
 
 
 @pytest.mark.django_db
@@ -249,11 +250,8 @@ def selection_service(monkeypatch):
     )
     service.runner_lifecycle.get_workspace = Mock(return_value=workspace)
     monkeypatch.setattr(
-        "apps.organizations.services.OrganizationService.require_membership", Mock()
-    )
-    monkeypatch.setattr(
-        "apps.organizations.services.OrganizationService.get_user_role",
-        Mock(return_value="member"),
+        "apps.organizations.services.OrganizationService.get_active_membership",
+        Mock(return_value=SimpleNamespace(role="member")),
     )
     service.workspaces.get_by_id.return_value = workspace
     service.workspaces.touch_activity = Mock()

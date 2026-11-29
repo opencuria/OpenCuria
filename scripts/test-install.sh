@@ -75,8 +75,10 @@ case "${group}" in
     case "${sub}" in
       pull) [[ ! -f "${FAKE}/pull_fails" ]] || { echo "pull access denied" >&2; exit 1; } ;;
       up)
-        grep -q '^DB_PASSWORD=.' .env ||
-          { echo "required variable DB_PASSWORD is missing a value" >&2; exit 1; }
+        for key in DB_PASSWORD REDIS_PASSWORD; do
+          grep -q "^${key}=." .env ||
+            { echo "required variable ${key} is missing a value" >&2; exit 1; }
+        done
         for c in db redis backend execution webapp recovery proxy; do
           case "${c}" in
             db) image=postgres:16-alpine ;; redis) image=redis:7-alpine ;;
@@ -471,6 +473,12 @@ test_fresh_full_install() {
   expect_out "OpenCuria is ready."
   [[ "$(env_of /opt/opencuria/runner/.env RUNNER_BACKEND_URL)" == http://127.0.0.1:8000 ]] ||
     fail "runner does not use the local control plane"
+  [[ "$(env_of /opt/opencuria/runner/.env RUNNER_ALLOW_INSECURE_BACKEND)" == false ]] ||
+    fail "the local runner allows a plain HTTP remote control plane"
+  [[ "$(env_of /opt/opencuria/.env PUBLIC_URL)" == https://opencuria.example.com ]] ||
+    fail "wrong PUBLIC_URL"
+  [[ "$(env_of /opt/opencuria/.env REDIS_PASSWORD)" =~ ^[A-Za-z0-9]{32}$ ]] ||
+    fail "no generated Redis password"
   grep -q -- "--runner-name" "${FAKE}/bootstrap" || fail "bootstrap did not register the runner"
 }
 
@@ -692,6 +700,12 @@ test_update_rejects_incomplete_env() {
   run update
   expect_status 1
   expect_out "/opt/opencuria/.env has no CREDENTIAL_ENCRYPTION_KEY"
+  reset_host
+  install_full
+  sed -i '/^REDIS_PASSWORD=/d' /opt/opencuria/.env
+  run update
+  expect_status 1
+  expect_out "/opt/opencuria/.env has no REDIS_PASSWORD"
 }
 
 test_update_recreates_missing_database() {
@@ -858,7 +872,7 @@ test_runner_without_token_explains() {
 
 test_server_only_install_and_docker_bootstrap() {
   rm -f "${BIN}/docker"
-  run server --domain 203.0.113.7 --admin-email admin@example.com -y
+  run server --domain 203.0.113.7 --insecure-http --admin-email admin@example.com -y
   expect_status 0
   expect_out "Installing Docker"
   expect_out "Password:"
@@ -872,7 +886,7 @@ test_server_only_install_and_docker_bootstrap() {
 
 test_fresh_install_refuses_busy_ports() {
   touch "${FAKE}/port_busy"
-  run server --admin-email admin@example.com -y
+  run server --domain oc.example.com --admin-email admin@example.com -y
   expect_status 1
   expect_out "Port 80 is already in use"
 }
@@ -885,6 +899,50 @@ test_custom_dir_is_found_from_the_unit() {
   expect_status 0
   expect_out "Found the installation in /srv/oc"
   expect_no_path /srv/oc
+}
+
+test_plain_http_control_plane_needs_consent() {
+  run server --admin-email admin@example.com -y
+  expect_status 1
+  expect_out "No domain: the control plane would serve plain HTTP"
+  expect_out "pass --insecure-http to accept plain HTTP"
+  run server --domain 203.0.113.7 --admin-email admin@example.com -y
+  expect_status 1
+  expect_out "203.0.113.7 gets no HTTPS certificate"
+  expect_no_path /opt/opencuria/.env
+  run_tty '2\n\nno\n'
+  expect_status 1
+  expect_out "Use plain HTTP anyway?"
+  expect_no_path /opt/opencuria/.env
+  run_tty '2\n\nyes\nadmin@example.com\n\n\n'
+  expect_status 0
+  [[ "$(env_of /opt/opencuria/.env PUBLIC_URL)" == http://* ]] || fail "no plain HTTP URL"
+}
+
+test_insecure_http_reaches_the_target_installer() {
+  touch "${FAKE}/alt_source"
+  run server --domain 203.0.113.7 --insecure-http --admin-email admin@example.com -y
+  expect_status 0
+  expect_out "--domain 203.0.113.7 --admin-email admin@example.com --insecure-http --yes"
+}
+
+test_runner_plain_http_url_needs_consent() {
+  run runner --url http://cp.example.com --token abcdefghijklmnop1234 -y
+  expect_status 1
+  expect_out "The runner would send its token unencrypted to http://cp.example.com"
+  expect_no_path /opt/opencuria/runner/.env
+  run runner --url ws://cp.example.com:8000 --token abcdefghijklmnop1234 --insecure-http -y
+  expect_status 0
+  [[ "$(env_of /opt/opencuria/runner/.env RUNNER_ALLOW_INSECURE_BACKEND)" == true ]] ||
+    fail "the runner does not allow the accepted plain HTTP URL"
+  run update
+  expect_status 0
+  [[ "$(env_of /opt/opencuria/runner/.env RUNNER_ALLOW_INSECURE_BACKEND)" == true ]] ||
+    fail "the update dropped the accepted plain HTTP URL"
+  run runner --url https://cp.example.com --token abcdefghijklmnop1234 -y
+  expect_status 0
+  [[ "$(env_of /opt/opencuria/runner/.env RUNNER_ALLOW_INSECURE_BACKEND)" == false ]] ||
+    fail "an https:// runner still allows plain HTTP"
 }
 
 test_invalid_arguments() {

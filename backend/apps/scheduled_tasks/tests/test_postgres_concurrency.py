@@ -20,6 +20,7 @@ from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus, WorkspaceOperation, WorkspaceStatus
 from apps.runners.models import Runner, Workspace
 from apps.runners.repositories import WorkspaceRepository
+from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask
 from apps.scheduled_tasks.repositories import ScheduledTaskRepository
 
@@ -45,7 +46,7 @@ def schedule_graph(db: Any) -> tuple[Organization, User, Workspace]:
     )
     organization.workspace_auto_stop_timeout_minutes = 5
     organization.save(update_fields=["workspace_auto_stop_timeout_minutes"])
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=owner,
         name="Concurrency workspace",
@@ -225,7 +226,7 @@ def test_manual_reservation_is_allowed_after_scheduled_and_blocks_later_schedule
     assert manual_reserved is True
 
     # A fresh workspace isolates the reverse ordering: user activity wins admission.
-    manual_first_workspace = Workspace.objects.create(
+    manual_first_workspace = create_workspace(
         runner=workspace.runner,
         created_by=owner,
         name="Manual-first workspace",

@@ -4,13 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
-from importlib import import_module
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
-from django.apps import apps
-from django.db import connection
 from django.utils import timezone
 
 from apps.runners.models import (
@@ -25,6 +21,7 @@ from apps.runners.repositories import TaskRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.tests.conftest import has_busy_agent
+from apps.runners.tests.factories import capture_version_fields
 from apps.runners.tests.test_capture_disposition import interrupted_capture
 from apps.runners.tests.test_image_generations import definition as definition
 from apps.runners.tests.test_image_generations import request
@@ -59,7 +56,7 @@ def operation(kind, runner, workspace, user, definition):
                 runner=runner,
                 name="Matrix image",
                 status="capturing" if kind == "create_image_artifact" else "deleting",
-                is_legacy=True,
+                **capture_version_fields(runner, None),
                 creating_task=task if kind == "create_image_artifact" else None,
                 deleting_task=task if kind == "delete_image" else None,
                 origin_workspace=workspace if kind == "create_image_artifact" else None,
@@ -417,19 +414,6 @@ def test_unreproducible_input_fails_without_fence(runner, workspace):
     assert workspace.current_task_id is None and "never logged" not in task.error
 
 
-def test_removed_migration_normalizes_only_terminal_label(runner, workspace):
-    Workspace.objects.filter(pk=workspace.id).update(
-        status="removed", credentials_present=True
-    )
-    migration = import_module(
-        "apps.runners.migrations.0031_normalize_workspace_deleted"
-    )
-    migration.normalize_removed(apps, SimpleNamespace(connection=connection))
-    migration.normalize_removed(apps, SimpleNamespace(connection=connection))
-    workspace.refresh_from_db()
-    assert workspace.status == "deleted" and workspace.credentials_present is True
-
-
 def test_direct_delivery_boundary(runner, workspace):
     task = TaskRepository.create(
         task_id=uuid.uuid4(),
@@ -501,6 +485,7 @@ def test_exhausted_deletion_retry(runner, user):
     from apps.runners.deletion_repository import DeletionRepository as Repo
     from apps.runners.models import ImageDeletionRequest
     from apps.runners.tests.test_image_deletion_coordinator import (
+        dispatched,
         image,
         observe,
         resource,
@@ -533,4 +518,4 @@ def test_exhausted_deletion_retry(runner, user):
     assert parent.approval["images"] == prior_approval and not parent.children
     Repo.tick()
     parent.refresh_from_db()
-    assert parent.children and Task.objects.count() == 4
+    assert parent.children and dispatched().count() == 4

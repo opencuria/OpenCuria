@@ -159,13 +159,8 @@ class Workspace(models.Model):
     base_image_instance = models.ForeignKey(
         "runners.ImageInstance",
         on_delete=models.PROTECT,
-        null=True,
-        blank=True,
         related_name="dependent_workspaces",
-        help_text=(
-            "The concrete runtime image this workspace was created from. "
-            "Legacy workspaces created before image-instance tracking may be null."
-        ),
+        help_text="The concrete runtime image this workspace was created from.",
     )
     pending_base_image_instance = models.ForeignKey(
         "runners.ImageInstance",
@@ -266,8 +261,7 @@ class Workspace(models.Model):
     @property
     def guest_os(self) -> str:
         """Operating system of the guest, inherited from the workspace image."""
-        image = self.base_image_instance
-        return image.guest_os if image is not None else LINUX
+        return self.base_image_instance.guest_os
 
     def __str__(self) -> str:
         return f"Workspace({self.name}, {self.status})"
@@ -622,7 +616,6 @@ class ImageBuildJob(models.Model):
         on_delete=models.CASCADE,
         related_name="image_builds",
     )
-    legacy_task_references = models.JSONField(default=dict, blank=True)
     current_generation = models.ForeignKey(
         "ImageInstance",
         on_delete=models.PROTECT,
@@ -838,8 +831,6 @@ class ImageInstance(models.Model):
         db_default=LINUX,
         help_text="Operating system of the guest; fixed when the version is created.",
     )
-    is_legacy = models.BooleanField(default=False)
-    legacy_task_references = models.JSONField(default=dict, blank=True)
 
     runner_ref = models.CharField(
         max_length=512,
@@ -924,29 +915,24 @@ class ImageInstance(models.Model):
                 name="unique_captured_image_version",
             ),
             models.CheckConstraint(
-                condition=models.Q(is_legacy=True)
-                | (
-                    models.Q(
-                        origin_type="definition_build",
-                        origin_definition__isnull=False,
-                        build_job__isnull=False,
-                        revision__isnull=False,
-                        generation__gte=1,
-                        generation__isnull=False,
-                        origin_workspace__isnull=True,
-                        captured_image__isnull=True,
-                    )
+                condition=models.Q(
+                    origin_type="definition_build",
+                    origin_definition__isnull=False,
+                    build_job__isnull=False,
+                    revision__isnull=False,
+                    generation__gte=1,
+                    generation__isnull=False,
+                    origin_workspace__isnull=True,
+                    captured_image__isnull=True,
                 )
-                | (
-                    models.Q(
-                        origin_type="workspace_capture",
-                        origin_definition__isnull=True,
-                        build_job__isnull=True,
-                        revision__isnull=True,
-                        captured_image__isnull=False,
-                        generation__gte=1,
-                        generation__isnull=False,
-                    )
+                | models.Q(
+                    origin_type="workspace_capture",
+                    origin_definition__isnull=True,
+                    build_job__isnull=True,
+                    revision__isnull=True,
+                    captured_image__isnull=False,
+                    generation__gte=1,
+                    generation__isnull=False,
                 ),
                 name="image_origin_valid",
             ),
@@ -964,7 +950,6 @@ class ImageInstance(models.Model):
                 "revision_id",
                 "generation",
                 "guest_os",
-                "is_legacy",
             )
             previous = (
                 type(self)
@@ -972,9 +957,9 @@ class ImageInstance(models.Model):
                 .values(*identity_fields, "runner_ref", "process_definitions")
                 .first()
             )
-            if previous and previous["process_definitions"] != self.process_definitions:
-                raise ValueError("Image process definitions are immutable")
-            if previous and not previous["is_legacy"]:
+            if previous is not None:
+                if previous["process_definitions"] != self.process_definitions:
+                    raise ValueError("Image process definitions are immutable")
                 if any(previous[key] != getattr(self, key) for key in identity_fields):
                     raise ValueError("Image generation identity is immutable")
                 if previous["runner_ref"] and previous["runner_ref"] != self.runner_ref:

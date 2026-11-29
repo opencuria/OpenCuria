@@ -5,6 +5,7 @@ from __future__ import annotations
 import builtins
 import io
 import json
+import shlex
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,13 +33,20 @@ from src.runtime.guest_os import (
     validate_guest_os,
 )
 from src.runtime.managed_process import GUEST_TOKEN_CODE
+from src.runtime.network_filter import GuestNetwork
 from src.runtime.qemu_runtime import QemuRuntime, _domain_xml, _start_with_fresh_nvram
 
 _NS = f"{{{METADATA_NS}}}"
 
 
+NET0 = GuestNetwork(name="net0", gateway="10.0.0.1", address="10.0.0.2")
+
+
 def _xml(
-    guest=None, network: str | None = "net0", vcpus: int = 4, vdagent: bool = True
+    guest=None,
+    network: GuestNetwork | None = NET0,
+    vcpus: int = 4,
+    vdagent: bool = True,
 ) -> ET.Element:
     return ET.fromstring(
         _domain_xml(
@@ -62,7 +70,7 @@ def test_linux_definition_is_unchanged_by_the_strategy() -> None:
         memory_mb=2048,
         disk_path="/d.qcow2",
         cloud_init_iso="/s.iso",
-        network="net0",
+        network=NET0,
     )
     assert plain == _domain_xml(
         name="opencuria-workspace-ws",
@@ -70,7 +78,7 @@ def test_linux_definition_is_unchanged_by_the_strategy() -> None:
         memory_mb=2048,
         disk_path="/d.qcow2",
         cloud_init_iso="/s.iso",
-        network="net0",
+        network=NET0,
         guest=guest_for(LINUX),
         serial_log="/ignored.log",
     )
@@ -169,7 +177,7 @@ async def test_windows_guests_follow_the_host_libvirt(
     conn = MagicMock()
     conn.getLibVersion.return_value = version
     runtime._libvirt_conn = MagicMock(return_value=conn)
-    runtime._create_workspace_network = AsyncMock(return_value=("10.0.0.1", "10.0.0.2"))
+    runtime._create_workspace_network = AsyncMock(return_value=NET0)
     runtime._create_cloud_init_iso = AsyncMock(return_value=tmp_path / "seed.iso")
 
     await runtime._define_and_start_guest(
@@ -188,7 +196,8 @@ async def test_windows_guests_follow_the_host_libvirt(
 
 def test_guests_without_network_have_no_interface() -> None:
     assert _xml(guest_for(WINDOWS), network=None).find("./devices/interface") is None
-    assert _xml(network="net0").find("./devices/interface/source").get("network") == "net0"
+    source = _xml(network=NET0).find("./devices/interface/source")
+    assert source.get("network") == "net0"
 
 
 def test_seed_files_follow_the_guest() -> None:
@@ -551,7 +560,7 @@ async def test_windows_terminals_start_through_a_single_token_launcher(tmp_path)
     assert launcher.startswith("/tmp/opencuria-cmd-") and " " not in launcher
     text = bytes(script).decode()
     assert text.startswith('#!/bin/bash\nrm -f "$0"\n')
-    assert "'/bin/bash' '-lc' 'echo '\\''a b'\\'''" in text
+    assert shlex.join(["/bin/bash", "-lc", "echo 'a b'"]) in text
 
 
 async def test_linux_terminals_keep_the_inline_command(tmp_path) -> None:
@@ -564,7 +573,9 @@ async def test_linux_terminals_keep_the_inline_command(tmp_path) -> None:
 
     await runtime.exec_pty("ws", 80, 24)
 
-    assert "'/bin/bash' '-l'" in ssh.create_process.await_args.args[0]
+    assert ssh.create_process.await_args.args[0].endswith(
+        "&& cd -- /workspace && /bin/bash -l"
+    )
     runtime.exec_with_input.assert_not_awaited()
 
 

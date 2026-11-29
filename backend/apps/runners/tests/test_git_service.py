@@ -17,6 +17,7 @@ from apps.runners.exceptions import (
 from apps.runners.services import RunnerService
 from apps.runners.services.domains.git_operations import GitOperationsService
 from apps.runners.services.infra.rpc_registry import PendingGitRequest
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import NotFoundError
 
 
@@ -402,9 +403,8 @@ class TestGitDispatchGuards:
     @pytest.mark.asyncio
     async def test_offline_runner(self, service, offline_runner, user):
         """Dispatch to an offline runner raises RunnerOfflineError."""
-        from apps.runners.models import Workspace
 
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=offline_runner,
             name="offline ws",
             status=WorkspaceStatus.RUNNING,
@@ -650,9 +650,8 @@ class TestHandleGitReply:
     ):
         """Same-runner reply for another workspace never resolves the waiter."""
         from apps.runners.enums import WorkspaceStatus
-        from apps.runners.models import Workspace
 
-        other_workspace = Workspace.objects.create(
+        other_workspace = create_workspace(
             runner=runner,
             name="other ws",
             status=WorkspaceStatus.RUNNING,
@@ -682,9 +681,8 @@ class TestHandleGitReply:
     ):
         """Internal callers also fail closed on workspace mismatch."""
         from apps.runners.enums import WorkspaceStatus
-        from apps.runners.models import Workspace
 
-        other_workspace = Workspace.objects.create(
+        other_workspace = create_workspace(
             runner=runner,
             name="other ws internal",
             status=WorkspaceStatus.RUNNING,

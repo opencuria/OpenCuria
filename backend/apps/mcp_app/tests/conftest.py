@@ -17,6 +17,7 @@ from apps.mcp_app.server import call_tool
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models import Runner, Workspace
+from apps.runners.tests.factories import create_image, create_workspace
 
 
 @dataclass
@@ -55,11 +56,13 @@ def _build_world() -> World:
         api_token_hash=uuid.uuid4().hex,
         status=RunnerStatus.ONLINE,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=user,
         name="billing-api",
         status=WorkspaceStatus.RUNNING,
+        # An ownerless capture: the member cannot start new workspaces from it.
+        base_image_instance=create_image(runner),
     )
     return World(org=org, user=user, runner=runner, workspace=workspace)
 

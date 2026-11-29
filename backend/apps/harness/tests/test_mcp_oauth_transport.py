@@ -110,9 +110,10 @@ def pinned(monkeypatch):
 def oauth_token(monkeypatch):
     from apps.credentials import mcp_oauth
 
-    monkeypatch.setattr(
-        mcp_oauth, "access_token_for_request", lambda *args: TOKEN, raising=True
-    )
+    async def resolve(*_args):
+        return TOKEN
+
+    monkeypatch.setattr(mcp_oauth, "resolve_access_token", resolve, raising=True)
 
 
 async def test_streamable_oauth_server_is_reached_from_the_backend_only(

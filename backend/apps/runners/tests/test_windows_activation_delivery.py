@@ -24,6 +24,7 @@ from apps.runners.operations import SECRET_PAYLOAD_KEYS, WINDOWS_ACTIVATION_KEY
 from apps.runners.repositories import TaskRepository
 from apps.runners.services import RunnerService, get_runner_service
 from apps.runners.services.recovery import RecoveryService
+from apps.runners.tests.factories import capture_version_fields, create_workspace
 from common.utils import encrypt_value, generate_api_token, hash_token
 
 pytestmark = pytest.mark.django_db
@@ -62,7 +63,7 @@ def emit(monkeypatch):
 
 def _image(runner, owner, guest_os: str) -> ImageInstance:
     return ImageInstance.objects.create(
-        is_legacy=True,
+        **capture_version_fields(runner, owner),
         runner=runner,
         origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
         created_by=owner,
@@ -75,7 +76,7 @@ def _image(runner, owner, guest_os: str) -> ImageInstance:
 
 def _workspace(runner, owner, *, status=WorkspaceStatus.STOPPED, key=None):
     """A Windows workspace holding a seat of ``key`` (or an unlicensed row)."""
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=owner,
         name="Windows",
@@ -230,7 +231,7 @@ def test_transport_delivers_live_activation_only(runner, user, key):
 
 def test_recovery_resolves_activation_for_every_redelivery(runner, user, key):
     windows = _workspace(runner, user, key=key)
-    linux = Workspace.objects.create(
+    linux = create_workspace(
         runner=runner,
         created_by=user,
         name="Linux",

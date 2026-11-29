@@ -251,6 +251,7 @@ class RunExecution:
                     session_id=key,
                     turn_id=str(assistant.id),
                     runtime_options=computer_options,
+                    mode=session.mode,
                 )
                 mcp_runtime.register_tools(tools)
                 accessor = await mcp_runtime.execution_accessor(accessor)

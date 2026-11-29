@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
+import signal
 import tempfile
 
 import pytest
+
+from src.runtime.base import CommandOutputLimitError
 
 GUEST_WORKSPACE = "/workspace"
 
@@ -41,18 +45,51 @@ class LocalFileRuntime:
         command: list[str],
         workdir: str | None = None,
         env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
-        """Match the runtime's combined stdout/stderr result contract."""
+        """Match the runtime's bounded combined stdout/stderr contract."""
         self.calls.append(list(command))
         process = await asyncio.create_subprocess_exec(
             *command,
             cwd=workdir,
             env={**os.environ, **self.env, **(env or {})},
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            # Like a closed SSH channel, a failed read ends the whole command.
+            start_new_session=True,
         )
         self.processes.append(process)
-        stdout, stderr = await process.communicate()
+        remaining = max_output
+
+        async def drain(stream: asyncio.StreamReader) -> bytes:
+            nonlocal remaining
+            data = bytearray()
+            while chunk := await stream.read(65536):
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise CommandOutputLimitError(max_output)
+                data += chunk
+            return bytes(data)
+
+        readers = [
+            asyncio.ensure_future(drain(process.stdout)),
+            asyncio.ensure_future(drain(process.stderr)),
+        ]
+        try:
+            stdout, stderr = await asyncio.gather(*readers)
+        except BaseException:
+            for reader in readers:
+                reader.cancel()
+            await asyncio.gather(*readers, return_exceptions=True)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            # Discard what the killed group left in the pipes, then reap it.
+            await asyncio.gather(process.stdout.read(), process.stderr.read())
+            await process.wait()
+            raise
+        await process.wait()
         self.output_bytes.append(len(stdout) + len(stderr))
         assert process.returncode is not None
         return process.returncode, (stdout + stderr).decode()

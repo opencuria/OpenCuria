@@ -12,7 +12,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 from src.models import WorkspaceInfo
-from src.services.files import FILE_READ_ABSOLUTE_MAX_SIZE, FileManager
+from src.runtime.base import CommandOutputLimitError
+from src.services.files import (
+    FILE_READ_ABSOLUTE_MAX_SIZE,
+    FileManager,
+    file_read_output_limit,
+)
 
 from tests.directory_download_runtime import LocalFileRuntime, workspace_tempdir
 
@@ -169,3 +174,59 @@ async def test_large_read_response_allocation_budget() -> None:
 
     assert result["content"] == encoded.strip()
     assert peak < 2.25 * len(response)
+
+
+async def test_hostile_guest_base64_cannot_grow_runner_memory(directory: Path) -> None:
+    """A replaced ``base64`` floods output: the read fails at the runner bound."""
+    tools = directory / "bin"
+    tools.mkdir()
+    flood = tools / "base64"
+    flood.write_text("#!/bin/sh\nexec yes AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n")
+    flood.chmod(0o755)
+    source = directory / "small.txt"
+    source.write_bytes(b"hello\n")
+    runtime = LocalFileRuntime(env={"PATH": f"{tools}:/usr/bin:/bin"})
+    manager, workspace_id = _manager(runtime)
+
+    with pytest.raises(CommandOutputLimitError):
+        await asyncio.wait_for(
+            manager.read_file(workspace_id, str(source), max_size=1024), 30
+        )
+    assert all(process.returncode is not None for process in runtime.processes)
+
+
+async def test_read_limit_covers_the_largest_allowed_read() -> None:
+    """The output bound fits headers plus wrapped base64 of the read limit."""
+    content = bytes(range(256)) * 4096 + b"tail"
+    output = f"{len(content)}\napplication/octet-stream\n" + base64.encodebytes(
+        content
+    ).decode()
+    assert len(output) <= file_read_output_limit(len(content))
+    assert file_read_output_limit(FILE_READ_ABSOLUTE_MAX_SIZE) < 2 * (
+        FILE_READ_ABSOLUTE_MAX_SIZE
+    )
+
+
+async def test_read_without_guest_answer_hits_the_runner_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A guest that never answers cannot hold the read (and its channel)."""
+    cancelled = asyncio.Event()
+
+    async def hang(*args: object, **kwargs: object) -> tuple[int, str]:
+        if kwargs["command"][0] == "realpath":
+            return 0, "/workspace/file\n"
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+        raise AssertionError("unreachable")
+
+    runtime = AsyncMock()
+    runtime.exec_command_wait.side_effect = hang
+    monkeypatch.setattr("src.services.files.FILE_READ_TIMEOUT", 0.05)
+    manager, workspace_id = _manager(runtime)
+
+    with pytest.raises(RuntimeError, match="timed out"):
+        await manager.read_file(workspace_id, "/workspace/file")
+    assert cancelled.is_set()

@@ -156,9 +156,9 @@ class PluginCredentialRequirementIn(Schema):
 
     Name an existing service (``service_id``) or create one
     (``new_service``). ``credential_id`` links the credential the plugin
-    always uses; ``value`` stores a new value as that credential (or
-    updates the linked one). Without either, each workspace attaches its
-    own credential of the service.
+    always uses; ``value`` stores a new credential and links it instead
+    (existing credentials never change). Without either, each workspace
+    attaches its own credential of the service.
     """
 
     key: str

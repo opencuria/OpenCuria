@@ -19,6 +19,7 @@ from apps.harness.access.guest import (
     guest_of,
 )
 from apps.harness.access.runner_accessor import create_harness_accessor
+from apps.runners.tests.factories import capture_version_fields
 
 
 @pytest.mark.parametrize(
@@ -166,7 +167,7 @@ async def test_create_harness_accessor_serves_the_image_guest(
 
     def attach_windows_image() -> None:
         image = ImageInstance.objects.create(
-            is_legacy=True,
+            **capture_version_fields(harness_workspace.runner, None),
             runner=harness_workspace.runner,
             origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
             name="Windows 11",

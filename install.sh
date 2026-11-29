@@ -51,6 +51,7 @@ DIR_SET=0
 VERSION="latest"
 VERSION_SET=0
 ASSUME_YES=0
+INSECURE_HTTP=0 # --insecure-http: plain HTTP control plane or runner connection
 
 # Run state
 MODE="" # components to install or update: full, server or runner
@@ -58,6 +59,7 @@ TTY=0
 SRC_DIR=""
 WORK_DIR=""
 PUBLIC_URL=""
+RUNNER_INSECURE=false # RUNNER_ALLOW_INSECURE_BACKEND of the runner
 CURRENT_STEP="Preparing"
 ROOT_SHARE_DIR=""
 DATABASE_RESET=0
@@ -104,8 +106,11 @@ or a commit) unless --version or --dev selects another.
 
 Options:
   --domain NAME          Public domain; HTTPS via Let's Encrypt (DNS must point
-                         here, ports 80/443 open). An IP address or no domain
-                         serves plain HTTP on port 80.
+                         here, ports 80/443 open). Required unless
+                         --insecure-http is given.
+  --insecure-http        Accept plain HTTP: a control plane on this host's IP
+                         address, or a runner connecting to an http:// URL.
+                         Passwords and tokens then cross the network unencrypted.
   --admin-email EMAIL    First admin account (new control planes)
   --admin-password PASS  Its password (default: generated and printed once)
   --url URL              Runner: control plane URL, e.g. https://opencuria.example.com
@@ -185,6 +190,22 @@ confirm() {
   [[ "${TTY}" -eq 1 ]] || return 0
   read -r -p "$1 [Y/n]: " reply </dev/tty || true
   [[ ! "${reply}" =~ ^[Nn] ]]
+}
+
+# allow_plain_http REASON: continue only with --insecure-http or an explicit
+# "yes" on the terminal; plain HTTP exposes passwords and tokens in transit.
+allow_plain_http() {
+  local reply=""
+  [[ "${INSECURE_HTTP}" -eq 0 ]] || return 0
+  if [[ "${TTY}" -eq 1 ]]; then
+    warn "$1: passwords and tokens would cross the network unencrypted."
+    read -r -p "Use plain HTTP anyway? [y/N]: " reply </dev/tty || true
+    if [[ "${reply}" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+      INSECURE_HTTP=1
+      return 0
+    fi
+  fi
+  die "$1. Use a domain for HTTPS (--domain) or an https:// URL (--url), or pass --insecure-http to accept plain HTTP."
 }
 
 # -- helpers ---------------------------------------------------------------
@@ -472,6 +493,7 @@ parse_args() {
       --dir) INSTALL_DIR="${2?--dir needs a value}" DIR_SET=1; shift ;;
       --version) VERSION="${2?--version needs a value}" VERSION_SET=1; shift ;;
       --dev) VERSION=dev VERSION_SET=1 ;;
+      --insecure-http) INSECURE_HTTP=1 ;;
       -y | --yes) ASSUME_YES=1 ;;
       -h | --help) usage; exit 0 ;;
       *) die "Unknown argument: $1 (see --help)" ;;
@@ -556,7 +578,7 @@ EOF
 
 validate_server_env() {
   local env_file="${INSTALL_DIR}/.env" key
-  for key in PUBLIC_URL DJANGO_SECRET_KEY DB_PASSWORD CREDENTIAL_ENCRYPTION_KEY; do
+  for key in PUBLIC_URL DJANGO_SECRET_KEY DB_PASSWORD REDIS_PASSWORD CREDENTIAL_ENCRYPTION_KEY; do
     [[ -n "$(env_value "${env_file}" "${key}")" ]] ||
       die "${env_file} has no ${key}. Restore the file from your backup, or uninstall OpenCuria to start over."
   done
@@ -579,14 +601,20 @@ collect_server_settings() {
       die "Found the control plane database (Docker volume ${DB_VOLUME}) but not ${INSTALL_DIR}/.env, which holds its password and encryption key. Restore .env from your backup, or uninstall OpenCuria to start over."
     fi
     if [[ "${DOMAIN_SET}" -eq 0 ]]; then
-      ask DOMAIN "Domain pointing to this host (empty: plain HTTP on $(detect_ip))"
+      ask DOMAIN "Domain pointing to this host, for HTTPS"
     fi
     DOMAIN="${DOMAIN#http://}"
     DOMAIN="${DOMAIN#https://}"
     DOMAIN="${DOMAIN%/}"
-    [[ -n "${DOMAIN}" ]] || DOMAIN="$(detect_ip)"
+    if [[ -z "${DOMAIN}" ]]; then
+      allow_plain_http "No domain: the control plane would serve plain HTTP on $(detect_ip)"
+      DOMAIN="$(detect_ip)"
+    fi
     [[ "${DOMAIN}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] ||
       die "Invalid domain: ${DOMAIN}"
+    if [[ "$(public_url_for "${DOMAIN}")" == http://* ]]; then
+      allow_plain_http "${DOMAIN} gets no HTTPS certificate: the control plane would serve plain HTTP"
+    fi
   fi
 
   if [[ "${SERVER_READY}" -eq 0 ]]; then
@@ -627,6 +655,16 @@ collect_runner_settings() {
   BACKEND_URL="${BACKEND_URL%/}"
   [[ "${BACKEND_URL}" =~ ^(https?|wss?)://[A-Za-z0-9.:_-]+$ ]] ||
     die "Invalid control plane URL: '${BACKEND_URL}' (use https://host[:port], --url)."
+  RUNNER_INSECURE=false
+  if [[ "${BACKEND_URL}" =~ ^(http|ws):// ]] && ! loopback_url "${BACKEND_URL}"; then
+    # An update keeps the plain HTTP connection accepted at installation.
+    if [[ "${keep}" -eq 1 && "${BACKEND_URL}" == "${current_url}" &&
+      "$(env_value "${env_file}" RUNNER_ALLOW_INSECURE_BACKEND)" == true ]]; then
+      INSECURE_HTTP=1
+    fi
+    allow_plain_http "The runner would send its token unencrypted to ${BACKEND_URL}"
+    RUNNER_INSECURE=true
+  fi
 
   if [[ -z "${RUNNER_TOKEN}" ]]; then
     # The local runner of a full installation keeps its token.
@@ -674,6 +712,13 @@ check_backend_reachable() {
     die "Cannot reach the control plane at ${url} from this host."
 }
 
+# loopback_url URL: whether URL points at this host (localhost or 127.0.0.0/8).
+loopback_url() {
+  local host="${1#*://}"
+  host="${host%%:*}"
+  [[ "${host}" == localhost || "${host}" =~ ^127\.[0-9.]+$ ]]
+}
+
 public_url_for() {
   if [[ "$1" =~ ^[0-9.]+$ || "$1" != *.* ]]; then
     printf 'http://%s' "$1"
@@ -702,7 +747,7 @@ summarize_plan() {
     warn "The database volume ${DB_VOLUME} is missing: a new, empty database is created."
   fi
   if [[ "${INSTALLED_VERSION}" == dev && "${VERSION}" != dev ]]; then
-    warn "Leaving dev for ${VERSION}: the database keeps the migrations dev applied. Downgrades are not supported; if ${VERSION} lacks them, the control plane may not start."
+    warn "Leaving dev for ${VERSION}: downgrades are not supported; if dev migrated the database further, the control plane refuses to start. Installations from before 1.0 need a fresh install."
   fi
   if [[ "${MODE}" != server && "${RUNNER_FILES}" -eq 1 ]]; then
     warn "Updating restarts the runner; running agent commands are interrupted."
@@ -740,6 +785,7 @@ run_versioned_installer() {
   if [[ -n "${ADMIN_PASSWORD}" ]]; then args+=(--admin-password "${ADMIN_PASSWORD}"); fi
   if [[ -n "${BACKEND_URL}" ]]; then args+=(--url "${BACKEND_URL}"); fi
   if [[ -n "${RUNNER_TOKEN}" ]]; then args+=(--token "${RUNNER_TOKEN}"); fi
+  if [[ "${INSECURE_HTTP}" -eq 1 ]]; then args+=(--insecure-http); fi
   if [[ "${ASSUME_YES}" -eq 1 ]]; then args+=(--yes); fi
   # Ctrl-C reaches both shells; the versioned installer reports it.
   trap : INT TERM
@@ -783,6 +829,7 @@ PUBLIC_URL=$(public_url_for "${DOMAIN}")
 DJANGO_ALLOWED_HOSTS=${DOMAIN},127.0.0.1
 DJANGO_SECRET_KEY=$(random_string 64)
 DB_PASSWORD=$(random_string 32)
+REDIS_PASSWORD=$(random_string 32)
 CREDENTIAL_ENCRYPTION_KEY=$(fernet_key)
 EOF
 }
@@ -920,6 +967,7 @@ install_runner() {
 
   chmod 600 "${dir}/.env"
   set_env_value "${dir}/.env" RUNNER_BACKEND_URL "${BACKEND_URL}"
+  set_env_value "${dir}/.env" RUNNER_ALLOW_INSECURE_BACKEND "${RUNNER_INSECURE}"
   set_env_value "${dir}/.env" RUNNER_API_TOKEN "${RUNNER_TOKEN}"
   set_env_value "${dir}/.env" OPENCURIA_TAG "${VERSION}" # the installer's, not the runner's
 

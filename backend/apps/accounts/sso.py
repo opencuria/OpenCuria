@@ -34,7 +34,6 @@ class SsoProviderConfig:
     jwks_uri: str
     client_id: str
     scope: str
-    supports_pkce: bool = True
 
 
 def get_sso_provider_config() -> SsoProviderConfig | None:

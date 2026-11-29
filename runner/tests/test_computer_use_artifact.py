@@ -106,7 +106,7 @@ async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
     class Guest:
         uploads = 0
 
-        async def exec_command_wait(self, instance, command):
+        async def exec_command_wait(self, instance, command, *, max_output: int):
             process = await asyncio.create_subprocess_exec(
                 *command,
                 stdout=asyncio.subprocess.PIPE,

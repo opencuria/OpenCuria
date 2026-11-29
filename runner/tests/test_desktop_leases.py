@@ -707,7 +707,9 @@ class DesktopLeaseTests(unittest.IsolatedAsyncioTestCase):
         guest = {"xvnc": True, "kills": stop_kills_xvnc}
         commands: list[list[str]] = []
 
-        async def exec_command_wait(instance_id, command, workdir=None, env=None):
+        async def exec_command_wait(
+            instance_id, command, workdir=None, env=None, *, max_output: int
+        ):
             commands.append(list(command))
             argv = " ".join(command)
             if command == ["bash", "-lc", DESKTOP_STOP_COMMAND]:

@@ -4,10 +4,10 @@ WSGI config for opencuria backend.
 
 from __future__ import annotations
 
-import os
-
 from django.core.wsgi import get_wsgi_application
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+from config.settings import select_settings_module
+
+select_settings_module()
 
 application = get_wsgi_application()

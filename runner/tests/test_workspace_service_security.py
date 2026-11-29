@@ -29,7 +29,7 @@ async def test_create_workspace_clones_with_persistent_credentials(
         'test "$GITHUB_TOKEN" = secret || exit 99\n'
         f'printf "%s\\n" "$@" >> {shlex.quote(str(clone_args))}\n'
         "echo clone-output\n"
-        "echo clone-error >&2\n"
+        'echo "fatal: $3 denied" >&2\n'
         + ("sleep 60\n" if clone_exit_code is None else f"exit {clone_exit_code}\n")
     )
     git.chmod(0o700)
@@ -39,6 +39,8 @@ async def test_create_workspace_clones_with_persistent_credentials(
         command: list[str],
         workdir: str,
         env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
         if "OPENCURIA_STDOUT" not in command[-1]:
             return 0, ""
@@ -74,7 +76,10 @@ async def test_create_workspace_clones_with_persistent_credentials(
     log = Mock()
     log.bind.return_value = log
     monkeypatch.setattr("src.services.workspace_lifecycle.logger", log)
-    repos = ["repo 'name'; touch injected", "another-repo"]
+    repos = [
+        "repo 'name'; touch injected",
+        "https://deploy:glpat-s3cret@gitlab.example.com/o/r.git",
+    ]
 
     workspace_id, credentials_present = await service.lifecycle.create_workspace(
         repos=repos,
@@ -94,12 +99,19 @@ async def test_create_workspace_clones_with_persistent_credentials(
         ssh_key = archive.extractfile("ssh/id_ed25519").read().decode("utf-8")
     assert "GITHUB_TOKEN=secret" in env_file
     assert "mock" in ssh_key
-    assert clone_args.read_text().splitlines() == ["clone", repos[0], "clone", repos[1]]
+    assert clone_args.read_text().splitlines() == [
+        "clone", "--", repos[0], "clone", "--", repos[1],
+    ]
     assert not (tmp_path / "injected").exists()
     assert service.registry.get_cached(workspace_id).status == "running"
     assert log.warning.call_count == (0 if clone_exit_code == 0 else len(repos))
     if clone_exit_code != 0:
-        assert log.warning.call_args.kwargs["output"] == "clone-output\nclone-error\n"
+        assert log.warning.call_args.kwargs["output"] == (
+            "clone-output\nfatal: https://***@gitlab.example.com/o/r.git denied\n"
+        )
+    logged = repr([*log.info.call_args_list, *log.warning.call_args_list])
+    assert "s3cret" not in logged
+    assert "https://***@gitlab.example.com/o/r.git" in logged
 
 
 @pytest.mark.asyncio
@@ -112,7 +124,9 @@ async def test_inject_workspace_credentials_materializes_file_credentials() -> N
         async def put_archive(self, instance_id, target_dir, archive_data):
             self.archives.append((instance_id, target_dir, archive_data))
 
-        async def exec_command_wait(self, instance_id, command, workdir):
+        async def exec_command_wait(
+            self, instance_id, command, workdir, *, max_output: int
+        ):
             self.commands.append(command)
             return 0, ""
 

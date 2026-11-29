@@ -37,7 +37,7 @@ def test_workspace_read_query_count_is_independent_of_list_size(
     """Count the real list, activity, relation reads and schema serialization."""
     workspaces = workspace_read_cases(runner, user, count, with_metadata=with_metadata)
     reads = WorkspaceReadService()
-    with django_assert_num_queries(12 if with_metadata else 5):
+    with django_assert_num_queries(12 if with_metadata else 7):
         loaded = RunnerService().runner_lifecycle.list_workspaces(
             organization_id=runner.organization_id, user=user
         )

@@ -9,9 +9,10 @@ from django.contrib.auth import get_user_model
 
 from apps.runners.enums import TaskType
 from apps.runners.guest_os import WINDOWS
-from apps.runners.models import CapturedImage, ImageInstance, Runner, Workspace
+from apps.runners.models import ImageInstance, Runner, Workspace
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from apps.runners.tests.factories import create_image
 
 
 def product_key(number: int) -> str:
@@ -30,23 +31,7 @@ def make_user(email_prefix: str, *, first_name: str = "") -> Any:
 
 def image(runner: Runner, owner: Any, guest_os: str = WINDOWS) -> ImageInstance:
     """A ready captured image (v1 of a new line) owned by ``owner``."""
-    line = CapturedImage.objects.create(
-        organization=runner.organization,
-        runner=runner,
-        created_by=owner,
-        name=f"{guest_os} image",
-    )
-    return ImageInstance.objects.create(
-        runner=runner,
-        origin_type="workspace_capture",
-        captured_image=line,
-        generation=1,
-        name=f"{guest_os} image",
-        created_by=owner,
-        status="ready",
-        runner_ref=f"/images/{uuid.uuid4()}.qcow2",
-        guest_os=guest_os,
-    )
+    return create_image(runner, owner, guest_os=guest_os)
 
 
 def create(

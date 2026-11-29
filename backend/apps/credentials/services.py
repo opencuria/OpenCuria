@@ -1079,10 +1079,17 @@ class CredentialOAuthSvc:
     def complete_authorization(
         self, *, raw_state: str, binding: str, code: str = "", error: str = ""
     ) -> uuid.UUID:
-        """Validate and commit callbacks only while authorization rows are locked."""
+        """Exchange a callback code, then commit it under locked revalidation.
+
+        No transaction or row lock is held while the token endpoint answers:
+        the pre-checks below only avoid sending the code to a changed
+        registration, and :meth:`OAuthGrantService.persist` rechecks
+        everything under lock before it writes.
+        """
 
         from common.utils import decrypt_value
 
+        from . import oauth_http
         from .mcp_oauth import (
             _consume_callback_state,
             _post_token,
@@ -1093,69 +1100,68 @@ class CredentialOAuthSvc:
         # Commit one-use state consumption independently so failed callbacks
         # cannot replay an authorization code.
         state = _consume_callback_state(raw_state, binding)
-        with self.oauth.grant_transaction():
-            if error:
-                raise OAuthError("Authorization was denied")
-            if not isinstance(code, str) or not code or len(code) > 8192:
-                raise OAuthError("OAuth callback is invalid")
+        if error:
+            raise OAuthError("Authorization was denied")
+        if not isinstance(code, str) or not code or len(code) > 8192:
+            raise OAuthError("OAuth callback is invalid")
 
-            service = self.oauth.get_service(state.service_id, lock=True)
-            registration = self.oauth.get_registration(state.registration_id, lock=True)
-            membership = self.organizations.get_active_membership(
-                state.user_id, state.organization_id, lock=True
+        service = self.oauth.get_service(state.service_id)
+        registration = self.oauth.get_registration(state.registration_id)
+        membership = self.organizations.get_active_membership(
+            state.user_id, state.organization_id
+        )
+        target = (
+            self.oauth.get_reconnect_target(state.credential_id)
+            if state.reconnect_existing and state.credential_id
+            else None
+        )
+        if membership is None or (
+            state.organization_credential and membership.role != "admin"
+        ):
+            raise AuthenticationError("OAuth authorization is no longer permitted")
+        if (
+            service is None
+            or registration is None
+            or service.credential_type != CredentialType.MCP_OAUTH
+            or service.oauth_server_url != state.server_url
+            or not self.oauth.service_visible_to_org(
+                state.service_id, state.organization_id
             )
-            target = (
-                self.oauth.get_reconnect_target(state.credential_id, lock=True)
-                if state.reconnect_existing and state.credential_id
-                else None
+            or not registration_metadata_safe(
+                registration,
+                expected_url=state.server_url,
+                expected_issuer=state.issuer,
+                expected_callback=state.redirect_uri,
             )
-            if membership is None or (
-                state.organization_credential and membership.role != "admin"
-            ):
-                raise AuthenticationError("OAuth authorization is no longer permitted")
+            or registration_fingerprint(registration) != state.registration_fingerprint
+        ):
+            raise AuthenticationError("OAuth endpoint or registration changed")
+        if state.reconnect_existing:
             if (
-                service is None
-                or registration is None
-                or service.credential_type != CredentialType.MCP_OAUTH
-                or service.oauth_server_url != state.server_url
+                target is None
+                or target.service_id != state.service_id
+                or target.oauth_server_url != state.credential_server_url_snapshot
+                or not self.grants.owner_matches_state(state, target)
                 or not self.oauth.service_visible_to_org(
-                    state.service_id, state.organization_id
+                    target.service_id, state.organization_id
                 )
-                or not registration_metadata_safe(
-                    registration,
-                    expected_url=state.server_url,
-                    expected_issuer=state.issuer,
-                    expected_callback=state.redirect_uri,
-                )
-                or registration_fingerprint(registration)
-                != state.registration_fingerprint
             ):
-                raise AuthenticationError("OAuth endpoint or registration changed")
-            if state.reconnect_existing:
-                if (
-                    target is None
-                    or target.service_id != state.service_id
-                    or target.oauth_server_url != state.credential_server_url_snapshot
-                    or not self.grants.owner_matches_state(state, target)
-                    or not self.oauth.service_visible_to_org(
-                        target.service_id, state.organization_id
-                    )
-                ):
-                    raise NotFoundError("Credential", str(state.credential_id))
-            elif not self.oauth.service_active_for_org(
-                state.service_id, state.organization_id, lock=True
-            ):
-                raise ConflictError(
-                    "OAuth service is inactive for this organization",
-                    code="service_inactive",
-                )
-
-            secret = (
-                decrypt_value(registration.encrypted_client_secret)
-                if registration.encrypted_client_secret
-                else ""
+                raise NotFoundError("Credential", str(state.credential_id))
+        elif not self.oauth.service_active_for_org(
+            state.service_id, state.organization_id
+        ):
+            raise ConflictError(
+                "OAuth service is inactive for this organization",
+                code="service_inactive",
             )
-            auth, post_secret = _token_auth(registration, secret)
+
+        secret = (
+            decrypt_value(registration.encrypted_client_secret)
+            if registration.encrypted_client_secret
+            else ""
+        )
+        auth, post_secret = _token_auth(registration, secret)
+        with oauth_http.flow_deadline():
             token = _post_token(
                 registration.token_endpoint,
                 {
@@ -1169,13 +1175,13 @@ class CredentialOAuthSvc:
                 auth=auth,
                 post_client_secret=post_secret,
             )
-            payload = authorization_grant_payload(state, token)
-            try:
-                return self.grants.persist(
-                    state=state, encrypted_value=encrypt_value(json.dumps(payload))
-                )
-            except ValueError as exc:
-                raise AuthenticationError(str(exc)) from None
+        payload = authorization_grant_payload(state, token)
+        try:
+            return self.grants.persist(
+                state=state, encrypted_value=encrypt_value(json.dumps(payload))
+            )
+        except ValueError as exc:
+            raise AuthenticationError(str(exc)) from None
 
     def disconnect(
         self, *, credential_id: uuid.UUID, user, organization_id: uuid.UUID

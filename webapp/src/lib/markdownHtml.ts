@@ -1,0 +1,38 @@
+/**
+ * Sanitizer for HTML rendered from untrusted markdown: agent output, prompts,
+ * tool results and workspace files.
+ *
+ * Besides scripts, it removes everything that lets content style or place
+ * itself outside its message on the app origin: style sheets and attributes,
+ * the app's own utility classes (`fixed inset-0 z-50`), popovers, dialogs and
+ * forms that submit elsewhere, and `data-*` hooks the app reads. Only the
+ * `language-*` classes of code blocks survive. Links keep web, mail, phone,
+ * file and blob URLs; `data:` URLs stay limited to media.
+ */
+import DOMPurify, { type Config } from 'dompurify'
+
+const LANGUAGE_CLASS = /^language-[\w#+.-]+$/
+
+const CONFIG: Config = {
+  ADD_DATA_URI_TAGS: ['img'],
+  ALLOWED_URI_REGEXP: /^(?:(?:https?|ftp|mailto|tel|file|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i,
+  ALLOW_DATA_ATTR: false,
+  FORBID_TAGS: ['style', 'form', 'dialog'],
+  FORBID_ATTR: ['style', 'popover', 'popovertarget', 'popovertargetaction'],
+}
+
+// An own instance, so the class hook never applies to other sanitizers.
+const purifier = DOMPurify()
+purifier.addHook('uponSanitizeAttribute', (_node, event) => {
+  if (event.attrName !== 'class') return
+  event.attrValue = event.attrValue
+    .split(/\s+/)
+    .filter((name) => LANGUAGE_CLASS.test(name))
+    .join(' ')
+  event.keepAttr = event.attrValue !== ''
+})
+
+/** Return `html` (rendered markdown) safe to insert into the app. */
+export function sanitizeMarkdownHtml(html: string): string {
+  return purifier.sanitize(html, CONFIG)
+}

@@ -175,12 +175,14 @@ class InteractiveSessionsService:
         terminal_id: str,
         runner_id: str | None = None,
     ) -> None:
-        """Bind a confirmed PTY to its requester, or close it when none is left."""
-        task = await sync_to_async(self.tasks.get_by_id)(uuid.UUID(task_id))
-        if task:
-            if not self.ownership.validate_task_runner(task, runner_id):
-                return
-            await sync_to_async(self.tasks.complete)(task)
+        """Bind a confirmed PTY to its requester, or close it when none is left.
+
+        Only this runner's start task for this workspace may announce a PTY.
+        """
+        task = await self._runner_task(task_id, workspace_id, runner_id)
+        if task is None:
+            return
+        await sync_to_async(self.tasks.complete)(task)
 
         start = self.state.terminal_starts.pop(task_id, None)
         owners = self._terminal_owners(start, workspace_id)
@@ -256,13 +258,39 @@ class InteractiveSessionsService:
     def _route_accepts(
         self, terminal_id: str, workspace_id: str, runner_id: str | None
     ) -> bool:
-        """Reject runner events that contradict a known terminal route."""
+        """Accept runner events only for a known route of that workspace and runner.
+
+        Clients ignore terminals they did not start, and lease expiry closes
+        runner PTYs without a route.
+        """
         route = self.state.terminals.get(terminal_id)
-        if route is None:
-            return True
-        if route.workspace_id != workspace_id:
+        if route is None or route.workspace_id != workspace_id:
             return False
         return not (runner_id and route.runner_id and route.runner_id != runner_id)
+
+    async def _runner_task(
+        self, task_id: object, workspace_id: str, runner_id: str | None
+    ) -> Task | None:
+        """Return the task only when it belongs to this runner and workspace."""
+        try:
+            task_uuid = uuid.UUID(str(task_id))
+        except (ValueError, TypeError, AttributeError):
+            task_uuid = None
+        task = (
+            await sync_to_async(self.tasks.get_by_id)(task_uuid)
+            if task_uuid is not None
+            else None
+        )
+        if task is None or str(task.workspace_id) != str(workspace_id):
+            logger.warning(
+                "Runner event rejected: task %s is not a task of workspace %s",
+                task_id,
+                workspace_id,
+            )
+            return None
+        if not self.ownership.validate_task_runner(task, runner_id):
+            return None
+        return task
 
     async def handle_terminal_closed(
         self,
@@ -467,7 +495,7 @@ class InteractiveSessionsService:
     ) -> Workspace:
         """Apply shared REST and proxy workspace authorization."""
         workspace = await sync_to_async(
-            self.workspace_access.get_workspace_for_desktop_user
+            self.workspace_access.get_workspace_for_user
         )(workspace_id, user=user, organization_id=organization_id)
         self.ownership.ensure_workspace_available(workspace)
         if not workspace.runner.is_online:
@@ -497,7 +525,7 @@ class InteractiveSessionsService:
         Returns the ids of the aborted agent sessions.
         """
         workspace = await sync_to_async(
-            self.workspace_access.get_workspace_for_desktop_user
+            self.workspace_access.get_workspace_for_user
         )(workspace_id, user=user, organization_id=organization_id)
         await sync_to_async(self.ownership.ensure_workspace_available)(workspace)
         return await self.harness().abort_busy_computeruse(workspace.id)
@@ -550,7 +578,7 @@ class InteractiveSessionsService:
         The ticket replaces access tokens in viewer URLs; the proxy re-checks
         workspace access when redeeming it and on every later request.
         """
-        await sync_to_async(self.workspace_access.get_workspace_for_desktop_user)(
+        await sync_to_async(self.workspace_access.get_workspace_for_user)(
             workspace_id, user=user, organization_id=organization_id
         )
         return issue_desktop_ticket(workspace_id, user.id)
@@ -823,6 +851,40 @@ class InteractiveSessionsService:
                 "Unable to copy the desktop selection. Try again."
             ) from None
 
+    async def _accept_desktop_event(
+        self,
+        workspace_id: str,
+        runner_id: str,
+        *,
+        epoch: str,
+        generation: int,
+        active: bool = True,
+    ) -> bool:
+        """Accept a desktop event only from the workspace's runner, in order.
+
+        Every runner desktop event passes this one check, so a runner of any
+        tenant can never record or clear another workspace's desktop state.
+        """
+        if not await self.ownership.desktop_event_owned_by_runner(
+            workspace_id, runner_id
+        ):
+            return False
+        if self.session_store.desktop_state_is_stale(
+            workspace_id,
+            epoch=epoch,
+            generation=generation,
+            runner_id=runner_id,
+            active=active,
+        ):
+            logger.info(
+                "Ignoring stale desktop event: workspace=%s generation=%s epoch=%s",
+                workspace_id,
+                generation,
+                epoch,
+            )
+            return False
+        return True
+
     async def handle_desktop_started(
         self,
         task_id: str | None,
@@ -839,18 +901,15 @@ class InteractiveSessionsService:
         epoch: str,
     ) -> None:
         """Handle desktop:started after a viewer lease is acquired."""
-        if self.session_store.desktop_state_is_stale(
-            workspace_id,
-            epoch=epoch,
-            generation=generation,
-            runner_id=runner_id,
+        if not await self._accept_desktop_event(
+            workspace_id, runner_id, epoch=epoch, generation=generation
         ):
             return
 
         task = None
         if task_id:
-            task = await sync_to_async(self.tasks.get_by_id)(uuid.UUID(task_id))
-            if task and not self.ownership.validate_task_runner(task, runner_id):
+            task = await self._runner_task(task_id, workspace_id, runner_id)
+            if task is None:
                 return
 
         recorded = self.session_store.record_active_desktop(
@@ -922,15 +981,8 @@ class InteractiveSessionsService:
         workspace owner (not just the in-memory cache) so a stray runner
         cannot hijack another runner's desktop even with an empty cache.
         """
-        if not await self.ownership.desktop_event_owned_by_runner(
-            workspace_id, runner_id
-        ):
-            return
-        if self.session_store.desktop_state_is_stale(
-            workspace_id,
-            epoch=epoch,
-            generation=generation,
-            runner_id=runner_id,
+        if not await self._accept_desktop_event(
+            workspace_id, runner_id, epoch=epoch, generation=generation
         ):
             return
 
@@ -987,15 +1039,8 @@ class InteractiveSessionsService:
         the in-memory cache) so a foreign runner can never clear another
         runner's desktop state, even with an empty cache.
         """
-        if not await self.ownership.desktop_event_owned_by_runner(
-            workspace_id, runner_id
-        ):
-            return
-        if self.session_store.desktop_state_is_stale(
-            workspace_id,
-            epoch=epoch,
-            generation=generation,
-            runner_id=runner_id,
+        if not await self._accept_desktop_event(
+            workspace_id, runner_id, epoch=epoch, generation=generation
         ):
             return
 
@@ -1068,24 +1113,13 @@ class InteractiveSessionsService:
         the in-memory cache) so a foreign runner can never clear another
         runner's desktop state, even with an empty cache.
         """
-        if not await self.ownership.desktop_event_owned_by_runner(
-            workspace_id, runner_id
-        ):
-            return
-
-        if self.session_store.desktop_state_is_stale(
+        if not await self._accept_desktop_event(
             workspace_id,
+            runner_id,
             epoch=epoch,
             generation=generation,
-            runner_id=runner_id,
             active=False,
         ):
-            logger.info(
-                "Ignoring stale desktop stop: workspace=%s generation=%s epoch=%s",
-                workspace_id,
-                generation,
-                epoch,
-            )
             return
 
         task = None

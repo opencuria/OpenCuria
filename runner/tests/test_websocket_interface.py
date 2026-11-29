@@ -13,7 +13,7 @@ import pytest
 import socketio
 from src.config import RunnerSettings
 from tests.command_support import make_interface as WebSocketInterface
-from src.interfaces.websocket import SOCKETIO_MAX_HTTP_BUFFER_SIZE
+from src.interfaces.websocket import SOCKETIO_MAX_FRAME_BYTES
 from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import RuntimeStatus, RuntimeWorkspaceInfo
 from src.service import WorkspaceService
@@ -175,14 +175,14 @@ class WebSocketReconnectTests(unittest.IsolatedAsyncioTestCase):
 
 class WebSocketTransportSettingsTests(unittest.TestCase):
     def test_socketio_client_raises_http_buffer_size(self) -> None:
-        """aiohttp inbound WS messages must accept 200 MiB like the backend."""
+        """aiohttp inbound WS messages accept the backend's 16 MiB frames."""
         interface = WebSocketInterface(
             DummyService(), RunnerSettings(state_dir=tempfile.mkdtemp())
         )
-        self.assertEqual(SOCKETIO_MAX_HTTP_BUFFER_SIZE, 200 * 1024 * 1024)
+        self.assertEqual(SOCKETIO_MAX_FRAME_BYTES, 16 * 1024 * 1024)
         self.assertEqual(
             interface._sio.eio.websocket_extra_options["max_msg_size"],
-            SOCKETIO_MAX_HTTP_BUFFER_SIZE,
+            SOCKETIO_MAX_FRAME_BYTES,
         )
 
 

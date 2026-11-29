@@ -257,6 +257,42 @@ def test_links_stop_working_when_access_ends(file_world):
     assert call("GET", "/api/v1/workspace-files/content/forged/a.txt")[0] == 404
 
 
+def test_former_members_cannot_create_links_to_their_workspaces(file_world):
+    """Owning a workspace is not enough once the organization membership is gone."""
+    (file_world.root / "a.txt").write_text("secret")
+    client = file_world.client(
+        permissions=[
+            APIKeyPermission.WORKSPACES_READ.value,
+            APIKeyPermission.WORKSPACES_UPDATE.value,
+            APIKeyPermission.WORKSPACES_GIT_READ.value,
+        ]
+    )
+    Membership.objects.filter(user=file_world.owner).delete()
+    workspace_url = f"/api/v1/workspaces/{file_world.workspace.id}"
+
+    responses = [
+        client.post(
+            f"{workspace_url}/files/links/",
+            data=json.dumps({"paths": ["/workspace/a.txt"]}),
+            content_type="application/json",
+        ),
+        client.get(
+            f"{workspace_url}/git/file-link/",
+            {"repo_path": "/workspace", "path": "a.txt", "revision": "head"},
+        ),
+        client.post(
+            f"{workspace_url}/files/uploads/",
+            data=json.dumps(
+                {"directory": "/workspace", "filename": "b.txt", "size": 1}
+            ),
+            content_type="application/json",
+        ),
+    ]
+
+    assert [response.status_code for response in responses] == [404, 404, 404]
+    assert file_world.accessor.commands == []
+
+
 def test_symlink_swapped_after_signing_is_refused(file_world):
     (file_world.root / "a.txt").write_text("fine")
     url = _api(file_world.links("/workspace/a.txt")["/workspace/a.txt"]["content_url"])

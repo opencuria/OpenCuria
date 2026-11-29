@@ -15,7 +15,6 @@ from ninja import Router
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from apps.organizations.services import OrganizationService
 from apps.runners.git_presenters import git_error_to_response
 from apps.runners.services import get_runner_service
 from common.request_context import get_organization_id
@@ -61,8 +60,6 @@ async def git_commit_message(
                 code="permission_denied",
             )
     org_id = get_organization_id(request)
-    await sync_to_async(OrganizationService().require_membership)(request.user, org_id)
-
     try:
         await sync_to_async(
             get_runner_service().workspace_access.get_workspace_for_user

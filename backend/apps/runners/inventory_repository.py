@@ -31,6 +31,9 @@ SIZES = (
     "reclaimable_bytes",
 )
 
+#: Snapshots kept per runner besides its newest complete one.
+KEEP_SNAPSHOTS = 3
+
 
 @dataclass(frozen=True)
 class InventoryObservation:
@@ -51,7 +54,6 @@ class InventoryInspectionData:
     resources: list[InventoryObservation]
     workspaces: list[Workspace]
     images: list[ImageInstance]
-    pin_resources: list[InventoryResource]
 
 
 class InventoryRepository:
@@ -124,14 +126,9 @@ class InventoryRepository:
                         candidates = [
                             i
                             for i in images
-                            if (
-                                item["kind"] == "image"
-                                or ((i.is_legacy) and (item["kind"] == "disk"))
-                                or invalid_publication
-                            )
+                            if (item["kind"] == "image" or invalid_publication)
                             and (
-                                (i.is_legacy)
-                                or invalid_publication
+                                invalid_publication
                                 or (
                                     str(i.id) == metadata.get("artifact_id")
                                     and i.creating_task_id is not None
@@ -159,7 +156,7 @@ class InventoryRepository:
                             and not invalid_publication
                         ):
                             image = None
-                        if image and (image.is_legacy or invalid_publication):
+                        if image and invalid_publication:
                             # Exact references establish association, not publication.
                             # Shared aliases cannot identify a unique physical object.
                             matches = [
@@ -190,13 +187,7 @@ class InventoryRepository:
                             physical_id=physical_id,
                             kind=item["kind"],
                             managed=item["managed"],
-                            state=(
-                                "unknown"
-                                if (image)
-                                and (image.is_legacy)
-                                and (item["kind"] == "disk")
-                                else item.get("state", "unknown")
-                            ),
+                            state=item.get("state", "unknown"),
                             **sizes,
                             provenance=item.get("provenance", ""),
                             metadata=metadata,
@@ -263,48 +254,34 @@ class InventoryRepository:
                                 source=resources[item["resource_id"]],
                                 target=resources[target_id],
                             )
-                    if (
-                        runtime.complete
-                        and timezone.now() - timedelta(minutes=5)
-                        < collected
-                        <= timezone.now()
-                    ):
-                        for item in raw:
-                            source = resources[item["resource_id"]]
-                            if (
-                                source.kind != "workspace"
-                                or not source.workspace_id
-                                or not source.managed
-                            ):
-                                continue
-                            dependencies = [
-                                resources[ref].image_id
-                                for ref in item.get("dependencies", [])
-                                if resources[ref].image_id
-                            ]
-                            if len(set(dependencies)) != 1:
-                                continue
-                            ws = workspaces.get(str(source.workspace_id))
-                            image_id = dependencies[0]
-                            image = next(i for i in images if i.id == image_id)
-                            if (
-                                ws.base_image_instance_id is None
-                                and not ws.current_task_id
-                            ):
-                                Workspace.objects.filter(
-                                    pk=ws.id,
-                                    base_image_instance__isnull=True,
-                                    current_task__isnull=True,
-                                ).update(base_image_instance_id=image_id)
                 if snapshot.complete:
                     InventoryRefresh.objects.filter(
                         runner=runner,
                         requested_at__lt=snapshot.received_at,
                         fulfilled_at__isnull=True,
                     ).update(fulfilled_at=timezone.now())
+                InventoryRepository._prune(runner)
                 return True
         except (ValueError, TypeError, KeyError, IntegrityError, Runner.DoesNotExist):
             return False
+
+    @staticmethod
+    def _prune(runner: Runner) -> None:
+        """Keep the newest snapshots and the newest complete scan of *runner*."""
+        keep = list(
+            InventorySnapshot.objects.filter(runner=runner)
+            .order_by("-id")
+            .values_list("id", flat=True)[:KEEP_SNAPSHOTS]
+        )
+        complete = (
+            InventoryRuntime.objects.filter(snapshot__runner=runner, complete=True)
+            .order_by("-id")
+            .values_list("snapshot_id", flat=True)
+            .first()
+        )
+        if complete is not None:
+            keep.append(complete)
+        InventorySnapshot.objects.filter(runner=runner).exclude(id__in=keep).delete()
 
     @staticmethod
     def request_refresh(runner: Runner) -> dict:
@@ -384,14 +361,5 @@ class InventoryRepository:
                     "origin_definition",
                     "captured_image",
                 )
-            ),
-            pin_resources=(
-                list(
-                    InventoryResource.objects.filter(
-                        runtime__snapshot=latest, kind="workspace"
-                    ).select_related("workspace")
-                )
-                if latest
-                else []
             ),
         )

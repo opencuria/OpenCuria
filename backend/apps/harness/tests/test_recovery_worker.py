@@ -93,7 +93,7 @@ def test_restart_closes_unowned_work_and_preserves_external_attempts(
     assert parts[0].state == "error"
     assert all(row.status == "rejected" for row in requests[0])
     assert not turns[0].active and turns[0].holder_tokens == []
-    assert turns[0].holds == 0 and not turns[0].monitor_required
+    assert turns[0].holder_tokens == [] and not turns[0].monitor_required
     assert sessions[1].status == "busy"
     assert messages[1].completed_at is None and parts[1].state == "running"
     assert all(row.status == "pending" for row in requests[1])

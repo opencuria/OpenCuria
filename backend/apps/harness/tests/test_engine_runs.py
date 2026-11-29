@@ -305,7 +305,7 @@ async def test_sweep_isolates_offline_runner_and_does_not_need_runner_without_le
         request.refresh_from_db()
         assert request.status == "rejected" and request.resolved_at is not None
     snapshot.refresh_from_db()
-    assert not snapshot.active and snapshot.holds == 0
+    assert not snapshot.active and snapshot.holder_tokens == []
     assert snapshot.holder_tokens == [] and not snapshot.monitor_required
 
 

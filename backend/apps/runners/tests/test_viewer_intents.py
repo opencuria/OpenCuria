@@ -124,22 +124,26 @@ async def test_service_auth_rejects_other_owner_and_org(monkeypatch):
     service = RunnerService(sio_server=Mock())
     service.runner_lifecycle.get_workspace = Mock(return_value=workspace)
     service.ownership.ensure_workspace_available = Mock()
-    monkeypatch.setattr(OrganizationService, "require_membership", Mock())
-    role = Mock(return_value="member")
-    monkeypatch.setattr(OrganizationService, "get_user_role", role)
-    user = SimpleNamespace(id=1)
+    membership = Mock(return_value=SimpleNamespace(role="admin"))
+    monkeypatch.setattr(OrganizationService, "get_active_membership", membership)
+    admin = SimpleNamespace(id=1)
     with pytest.raises(WorkspaceNotFoundError):
         await service.interactive_sessions._viewer_workspace(
-            uuid.uuid4(), user=user, organization_id=org
+            uuid.uuid4(), user=admin, organization_id=org
         )
-    role.return_value = "admin"
+    owner = SimpleNamespace(id=2)
     assert (
         await service.interactive_sessions._viewer_workspace(
-            uuid.uuid4(), user=user, organization_id=org
+            uuid.uuid4(), user=owner, organization_id=org
         )
         is workspace
     )
     with pytest.raises(WorkspaceNotFoundError):
         await service.interactive_sessions._viewer_workspace(
-            uuid.uuid4(), user=user, organization_id=uuid.uuid4()
+            uuid.uuid4(), user=owner, organization_id=uuid.uuid4()
+        )
+    membership.return_value = None
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.interactive_sessions._viewer_workspace(
+            uuid.uuid4(), user=owner, organization_id=org
         )

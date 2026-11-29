@@ -34,6 +34,7 @@ from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext
 from apps.harness.tools.files import EditTool, WriteTool
+from apps.runners.tests.factories import create_workspace
 
 
 class ScriptProvider(ProviderAdapter):
@@ -413,7 +414,7 @@ async def test_resolve_question_via_service(db) -> None:
 
     from apps.organizations.models import Membership, MembershipRole, Organization
     from apps.runners.enums import RunnerStatus, WorkspaceStatus
-    from apps.runners.models import Runner, Workspace
+    from apps.runners.models import Runner
     from common.utils import hash_token
 
     user_model = get_user_model()
@@ -432,7 +433,7 @@ async def test_resolve_question_via_service(db) -> None:
         sid=f"q-{uuid.uuid4().hex[:8]}",
         organization=org,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         name="Q WS",
         status=WorkspaceStatus.RUNNING,

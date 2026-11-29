@@ -27,7 +27,8 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins import runtime as plugin_runtime
 from apps.plugins.models import Plugin
 from apps.plugins.services import PluginService
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import encrypt_value, hash_token
 
@@ -62,7 +63,7 @@ def org_ctx(db):
         api_token_hash=hash_token(uuid.uuid4().hex),
         organization=org,
     )
-    workspace = Workspace.objects.create(runner=runner, name="rt-ws", created_by=user)
+    workspace = create_workspace(runner=runner, name="rt-ws", created_by=user)
     return {"user": user, "org": org, "workspace": workspace}
 
 
@@ -775,8 +776,8 @@ def test_plugin_runtime_rejects_internal_provider_attachments(
 def test_seeded_servers_carry_their_windows_deviations(org_ctx):
     """Global Playwright and Computer Use resolve per guest OS; org copies do not."""
     from apps.plugins.bundled import computer_use
+    from apps.plugins.catalog import PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_WINDOWS_ARGS
     from apps.plugins.runtime_snapshot import McpServerUnavailableError
-    from apps.plugins.services import PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_WINDOWS_ARGS
     from apps.runners.services.workspace_configuration import (
         WorkspaceConfigurationService,
     )

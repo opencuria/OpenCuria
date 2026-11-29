@@ -23,6 +23,7 @@ from apps.plugins.models import (
 )
 from apps.plugins.services import PluginService
 from apps.runners.models import Runner, Workspace
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import encrypt_value
 
@@ -35,7 +36,7 @@ def readiness(db: None) -> tuple:
     foreign = Organization.objects.create(name="Foreign", slug="foreign")
     owner = get_user_model().objects.create_user(email="readiness@example.test")
     runner = Runner.objects.create(organization=org, api_token_hash="unused")
-    workspace = Workspace.objects.create(runner=runner, created_by=owner)
+    workspace = create_workspace(runner=runner, created_by=owner)
     services = [
         CredentialService.objects.create(
             name="Token", slug="readiness-token", credential_type="env"

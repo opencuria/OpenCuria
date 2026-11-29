@@ -17,7 +17,7 @@ from ..model_catalog_service import (
     get_cached_account_catalog,
     selected_catalog_connections,
 )
-from ..provider_accounts import ProviderAccountService
+from ..provider_accounts import ProviderAccountService, provider_private_hosts
 from .base import ChatOptions, Delta, LLMMessage, ProviderAdapter, ToolSchema
 from .bedrock import DEFAULT_REGION, BedrockAdapter, resolve_bedrock_model_id
 from .chatgpt import ChatGPTAdapter
@@ -180,7 +180,11 @@ class ProviderResolver:
         if provider_id == "openrouter":
             api_key = str(credentials.get("api_key", "") or "")
             base_url = str(config.get("base_url") or DEFAULT_BASE_URL)
-            return OpenRouterAdapter(api_key=api_key, base_url=base_url)
+            return OpenRouterAdapter(
+                api_key=api_key,
+                base_url=base_url,
+                private_hosts=provider_private_hosts(),
+            )
         elif provider_id == "chatgpt":
             return ChatGPTAdapter(
                 credentials=credentials,
@@ -200,7 +204,11 @@ class ProviderResolver:
                     "Provider 'openai-compatible' needs base_url in config"
                 )
             api_key = str(credentials.get("api_key", "") or "")
-            return OpenAICompatibleAdapter(base_url=base_url, api_key=api_key)
+            return OpenAICompatibleAdapter(
+                base_url=base_url,
+                api_key=api_key,
+                private_hosts=provider_private_hosts(),
+            )
         raise ValueError(f"Unknown provider: {provider_id!r}")
 
     def _chatgpt_credentials_callback(self, connection: Any) -> Callable:

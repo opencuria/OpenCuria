@@ -11,6 +11,7 @@ from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.models import Task, Workspace
 from apps.runners.services import RunnerService
+from apps.runners.tests.factories import create_workspace
 
 
 @pytest.fixture
@@ -18,7 +19,7 @@ def activity_workspaces(runner, user) -> dict[uuid.UUID, bool]:
     """Mix empty, idle, busy-root and busy-child workspaces."""
     expected = {}
     for kind in ("empty", "idle", "busy_root", "busy_child"):
-        workspace = Workspace.objects.create(runner=runner, created_by=user, name=kind)
+        workspace = create_workspace(runner=runner, created_by=user, name=kind)
         expected[workspace.id] = kind.startswith("busy")
         if kind == "empty":
             continue

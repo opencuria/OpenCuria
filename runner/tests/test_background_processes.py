@@ -38,7 +38,9 @@ class FakeRuntime:
         self.last_start_shell = ""
         self.ignore_term = False
 
-    async def _dispatch(self, instance_id, command=None, workdir=None, env=None):
+    async def _dispatch(
+        self, instance_id, command=None, workdir=None, env=None, *, max_output: int
+    ):
         self.calls.append(((instance_id, command, workdir), {"env": env}))
         argv = list(command or [])
         shell = argv[-1] if argv else ""

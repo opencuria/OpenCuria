@@ -30,7 +30,8 @@ from apps.harness.repositories import (
 )
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 
 
@@ -88,13 +89,13 @@ def conv_setup(db):
         sid=f"conv-{uuid.uuid4().hex[:8]}",
         organization=org,
     )
-    owned = Workspace.objects.create(
+    owned = create_workspace(
         runner=runner,
         name="Owned Workspace",
         status=WorkspaceStatus.RUNNING,
         created_by=owner,
     )
-    foreign = Workspace.objects.create(
+    foreign = create_workspace(
         runner=runner,
         name="Foreign Workspace",
         status=WorkspaceStatus.RUNNING,
@@ -207,7 +208,7 @@ def test_list_conversations_query_count_is_independent_of_workspaces(
     """Engine enrichment must not re-read every workspace's root/child sessions."""
     roots = {}
     for index in range(workspace_count):
-        workspace = Workspace.objects.create(
+        workspace = create_workspace(
             runner=conv_setup["owned"].runner,
             name=f"Feed workspace {index}",
             created_by=conv_setup["owner"],

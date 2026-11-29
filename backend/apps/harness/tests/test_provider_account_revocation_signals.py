@@ -55,7 +55,6 @@ def test_membership_delete_revokes_only_that_members_shared_account_turn(
         initiated_by=member,
         account_ids={"openrouter": str(account.id)},
         holder_tokens=[str(uuid.uuid4())],
-        holds=1,
     )
     outsider_turn = ProviderTurn.objects.create(
         assistant_message=HarnessMessage.objects.create(
@@ -65,7 +64,6 @@ def test_membership_delete_revokes_only_that_members_shared_account_turn(
         initiated_by=outsider,
         account_ids={"openrouter": str(account.id)},
         holder_tokens=[str(uuid.uuid4())],
-        holds=1,
     )
     notifications = []
     monkeypatch.setattr(signals, "_notify", notifications.append)
@@ -108,7 +106,6 @@ def test_membership_delete_revokes_turns_using_personal_accounts(
         initiated_by=member,
         account_ids={"openrouter": str(account.id)},
         holder_tokens=[str(uuid.uuid4())],
-        holds=1,
     )
     notifications = []
     monkeypatch.setattr(signals, "_notify", notifications.append)

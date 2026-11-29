@@ -14,7 +14,8 @@ from django.test import Client
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 
 
@@ -60,7 +61,7 @@ def _make_context(*, email_prefix: str = "git-api"):
         sid="git-sid",
         organization=org,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         name="Git Workspace",
         status=WorkspaceStatus.RUNNING,
@@ -978,7 +979,7 @@ def test_git_commit_message_requires_organization_membership(
     client: Client, monkeypatch, org_header: str | None
 ) -> None:
     """Missing, malformed or non-member org context never prompts the model."""
-    from common.exceptions import AuthenticationError, NotFoundError
+    from common.exceptions import AuthenticationError
 
     user, org, _, workspace = _make_context()
     token = _create_api_key(user=user, permissions=_commit_message_perms())
@@ -990,16 +991,21 @@ def test_git_commit_message_requires_organization_membership(
     elif org_header is not None:
         headers["HTTP_X_ORGANIZATION_ID"] = org_header
 
-    # The current adapter lets these errors escape before its git error mapper.
-    # Preserve that behavior here; changing it is separate from moving ownership.
-    error_type = NotFoundError if org_header == "non_member" else AuthenticationError
-    with pytest.raises(error_type):
-        client.post(
+    def post():
+        return client.post(
             f"/api/v1/workspaces/{workspace.id}/git/commit-message/",
             data=json.dumps({"repo_path": "/workspace/repo"}),
             content_type="application/json",
             **headers,
         )
+
+    if org_header == "non_member":
+        # The workspace owner rule includes membership and answers 404.
+        assert post().status_code == 404
+    else:
+        # A missing or malformed header escapes before the git error mapper.
+        with pytest.raises(AuthenticationError):
+            post()
 
     generate.assert_not_awaited()
 

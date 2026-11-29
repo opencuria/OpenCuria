@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership
-from apps.runners.models import LifecycleCommand, Task, Workspace
+from apps.runners.models import LifecycleCommand, Task
 from apps.runners.operations import OperationRepository
 from apps.runners.repositories import TaskRepository
 from apps.runners.services import RunnerService
@@ -22,6 +22,7 @@ from apps.runners.services.runner_diagnostics import (
     failure_message,
     recovered_message,
 )
+from apps.runners.tests.factories import create_workspace
 from apps.runners.tests.test_workspace_access_controls import _make_client
 
 pytestmark = pytest.mark.django_db
@@ -122,7 +123,7 @@ def test_known_refusal_resolves_without_intervention(
 
 
 def test_failed_create_keeps_reason_until_next_operation(runner, user):
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner, name="Fresh", status="creating", created_by=user
     )
     _task, data = lifecycle(runner, workspace, "create_workspace")

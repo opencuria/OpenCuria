@@ -937,7 +937,9 @@ class HarnessServiceSandboxTests(unittest.IsolatedAsyncioTestCase):
 
         class UnusedRuntime:
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None
+                self, instance_id, command, workdir=None, env=None,
+                *,
+                max_output: int,
             ):
                 raise AssertionError(
                     "external paths must be rejected before runtime access"
@@ -987,7 +989,9 @@ class HarnessServiceQuoteInjectionTests(unittest.IsolatedAsyncioTestCase):
 
         class FakeRuntime:
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None
+                self, instance_id, command, workdir=None, env=None,
+                *,
+                max_output: int,
             ):
                 if command[:2] == ["realpath", "-m"]:
                     return 0, command[2] + "\n"
@@ -1036,7 +1040,9 @@ class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
                 self.archives: list[tuple[str, bytes]] = []
 
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None
+                self, instance_id, command, workdir=None, env=None,
+                *,
+                max_output: int,
             ):
                 self.calls += 1
                 self.commands.append(command)
@@ -1164,7 +1170,9 @@ class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
 
         class FailingRuntime:
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None
+                self, instance_id, command, workdir=None, env=None,
+                *,
+                max_output: int,
             ):
                 return 127, "realpath: command not found"
 

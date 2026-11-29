@@ -12,6 +12,7 @@ from apps.runners.models import CapturedImage, ImageInstance, Workspace
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.tests.conftest import has_busy_agent
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
@@ -38,7 +39,7 @@ def _line(runner, user, *guest_oses: str) -> list[ImageInstance]:
 
 
 def _workspace(runner, user, image: ImageInstance) -> Workspace:
-    return Workspace.objects.create(
+    return create_workspace(
         runner=runner,
         created_by=user,
         name="Workspace",

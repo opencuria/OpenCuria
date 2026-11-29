@@ -150,7 +150,6 @@ async def test_pending_question_is_answered_with_chat_respond(world):
         "chat_respond",
         chat_id=str(session.id),
         request_id=str(request.id),
-        permission="once",
     )
     assert "pass answers" in wrong_kind
 
@@ -488,7 +487,7 @@ async def test_external_chat_actions_preserve_owner_denial_contract(
     arguments = (
         {"prompt": "hello"}
         if tool == "chat_send"
-        else {"request_id": str(uuid.uuid4()), "permission": "once"}
+        else {"request_id": str(uuid.uuid4()), "answers": ["yes"]}
     )
     error = await fails(world.ctx(), tool, chat_id=str(session.id), **arguments)
 

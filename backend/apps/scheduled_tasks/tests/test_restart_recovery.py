@@ -13,7 +13,8 @@ from apps.harness.models import (
 from apps.harness.permissions.models import PermissionRequest
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models import Runner
+from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.recovery import ScheduledTaskRecoveryService
 
@@ -27,7 +28,7 @@ def recovery_schedule(db):
     runner = Runner.objects.create(
         organization=org, api_token_hash=uuid.uuid4().hex, status=RunnerStatus.ONLINE
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner, created_by=owner, name="recovery", status=WorkspaceStatus.RUNNING
     )
     return ScheduledTask.objects.create(

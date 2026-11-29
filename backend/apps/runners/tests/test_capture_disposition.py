@@ -1,12 +1,8 @@
 """Interrupted capture children must release reservations without losing images."""
 
-from importlib import import_module
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from django.apps import apps
-from django.db import connection
 
 from apps.credentials.services import CredentialSvc
 from apps.runners.disposition_repository import DispositionRepository
@@ -135,34 +131,3 @@ def test_stop_disposition_does_not_overwrite_finished_or_deleting_image(
     )
     image.refresh_from_db()
     assert image.status == status and image.runner_ref == "/preserved.qcow2"
-
-
-@pytest.mark.parametrize(
-    "phase,image_status,creating_task,runner_ref,expected",
-    [
-        ("disposed", "capturing", False, "", "failed"),
-        ("intervention", "capturing", False, "", "capturing"),
-        ("disposed", "ready", False, "/retained.qcow2", "ready"),
-        ("disposed", "capturing", True, "", "capturing"),
-        ("disposed", "capturing", False, "/ambiguous.qcow2", "capturing"),
-    ],
-)
-def test_data_repair_only_closes_disposed_unstarted_reservations(
-    service, runner, workspace, phase, image_status, creating_task, runner_ref, expected
-):
-    request, command, _ = interrupted_capture(service, runner, workspace, "stop")
-    CaptureRequest.objects.filter(pk=request.id).update(phase="failed")
-    LifecycleCommand.objects.filter(pk=command.pk).update(phase=phase)
-    image = request.image
-    image.status = image_status
-    image.runner_ref = runner_ref
-    image.creating_task = request.child if creating_task else None
-    image.save()
-    migration = import_module(
-        "apps.runners.migrations.0026_fail_disposed_capture_reservations"
-    )
-    for _ in range(2):
-        migration.close_reservations(apps, SimpleNamespace(connection=connection))
-        image.refresh_from_db()
-        assert image.status == expected
-        assert image.runner_ref == runner_ref

@@ -2,7 +2,9 @@
 
 The built-in OpenCuria plugin (MCP transport ``builtin``) connects a harness
 run to the server over in-memory streams. The agent acts as the workspace
-owner, bounded by the owner's role in the workspace's organization.
+owner, bounded by the owner's role in the workspace's organization and by
+its own chat: it never drives that chat's tree, never works in a looser mode
+and asks the user before the tools' high-impact calls (``ToolSpec.approval``).
 """
 
 from __future__ import annotations
@@ -10,20 +12,31 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 import anyio
 from asgiref.sync import sync_to_async
-from mcp.shared.memory import MessageStream, create_client_server_memory_streams
+from mcp.shared.memory import create_client_server_memory_streams
 
+from apps.harness.mcp_client.builtin import BuiltinServer
 from apps.organizations.services import OrganizationService
 from apps.runners.services import get_runner_service
 
 from .context import ContextError, ToolContext
-from .server import create_mcp_server
+from .server import approval_reason, create_mcp_server
 
 
-def agent_context(workspace_id: uuid.UUID, organization_id: uuid.UUID) -> ToolContext:
+def agent_context(
+    workspace_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    *,
+    session_id: str = "",
+    mode: str = "",
+) -> ToolContext:
     """Return the context the agent in *workspace_id* calls tools with.
+
+    *session_id* is the calling chat; any *mode* but ``build`` counts as
+    ``plan`` (fail closed).
 
     Raises:
         ContextError: When the workspace is gone or belongs to another
@@ -41,28 +54,44 @@ def agent_context(workspace_id: uuid.UUID, organization_id: uuid.UUID) -> ToolCo
     membership = next((m for m in memberships if m["id"] == org_id), None)
     if membership is None:
         raise ContextError("The workspace owner is not a member of its organization.")
+    try:
+        session = uuid.UUID(str(session_id)) if session_id else None
+    except ValueError:
+        session = None
     return ToolContext(
         user=owner,
         organization_id=org_id,
         organization_name=membership["name"],
         role=str(membership["role"]),
         workspace_id=workspace.id,
+        session_id=session,
+        mode="build" if mode == "build" else "plan",
     )
 
 
 @asynccontextmanager
 async def connect(
-    workspace_id: uuid.UUID, organization_id: uuid.UUID
-) -> AsyncIterator[MessageStream]:
-    """Yield client ``(read, write)`` streams of a server bound to the agent."""
-    ctx = await sync_to_async(agent_context)(workspace_id, organization_id)
+    workspace_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    *,
+    session_id: str = "",
+    mode: str = "",
+) -> AsyncIterator[BuiltinServer]:
+    """Yield the client streams and approval policy of a server for one run."""
+    ctx = await sync_to_async(agent_context)(
+        workspace_id, organization_id, session_id=session_id, mode=mode
+    )
     server = create_mcp_server(ctx)
+
+    async def check(name: str, arguments: dict[str, Any]) -> str | None:
+        return await approval_reason(ctx, name, arguments)
+
     async with create_client_server_memory_streams() as (client, (read, write)):
         async with anyio.create_task_group() as task_group:
             task_group.start_soon(
                 lambda: server.run(read, write, server.create_initialization_options())
             )
             try:
-                yield client
+                yield BuiltinServer(streams=client, approval_reason=check)
             finally:
                 task_group.cancel_scope.cancel()

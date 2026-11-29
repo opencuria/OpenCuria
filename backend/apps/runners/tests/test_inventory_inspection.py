@@ -16,9 +16,10 @@ from apps.runners.models import (
     ImageInstance,
     InventoryRuntime,
     InventorySnapshot,
+    Workspace,
 )
 from apps.runners.services.inventory_inspection import InventoryInspectionService
-from apps.runners.tests.conftest import capture_version_fields
+from apps.runners.tests.factories import build_version_fields, capture_version_fields
 from apps.runners.tests.test_inventory_persistence import scan
 
 pytestmark = pytest.mark.django_db
@@ -46,7 +47,6 @@ def test_inspection_without_observations_preserves_empty_contract(runner) -> Non
         ],
         "generations": [],
         "workspace_owners": {},
-        "pin_diagnostics": [],
         "operations": [],
         "capture_requests": [],
         "recreate_requests": [],
@@ -72,7 +72,7 @@ def test_inspection_freshness_uses_both_clocks(
 
 
 def test_inspection_never_reconciles_or_writes(runner, workspace) -> None:
-    """Reading unproven physical ownership diagnoses it without repairing pins."""
+    """Reading the cached graph issues only SELECTs and never repairs pins."""
     assert InventoryRepository.record(
         str(runner.id),
         runner.sid,
@@ -92,14 +92,11 @@ def test_inspection_never_reconciles_or_writes(runner, workspace) -> None:
 
     assert queries.captured_queries
     assert all(query["sql"].startswith("SELECT") for query in queries)
-    assert detail["pin_diagnostics"] == [
-        {
-            "workspace_id": str(workspace.id),
-            "diagnostic": "Legacy dependency unproven or ambiguous; no pin guessed",
-        }
-    ]
-    workspace.refresh_from_db()
-    assert workspace.base_image_instance_id is None
+    [generation] = detail["generations"]
+    assert generation["dependencies"][0]["id"] == str(workspace.id)
+    assert Workspace.objects.get(pk=workspace.pk).base_image_instance_id == (
+        workspace.base_image_instance_id
+    )
 
 
 def test_repository_inputs_project_without_lazy_orm_queries(
@@ -116,11 +113,9 @@ def test_repository_inputs_project_without_lazy_orm_queries(
     job = ImageBuildJob.objects.create(runner=runner, image_definition=definition)
     built = ImageInstance.objects.create(
         runner=runner,
-        build_job=job,
-        origin_definition=definition,
         name="Built",
         created_by=user,
-        is_legacy=True,
+        **build_version_fields(runner, build_job=job),
         runner_ref="base",
     )
     captured = ImageInstance.objects.create(
@@ -173,6 +168,6 @@ def test_repository_inputs_project_without_lazy_orm_queries(
     images = {row["id"]: row for row in detail["generations"]}
     assert images[str(built.id)]["definition_name"] == "Build line"
     assert images[str(captured.id)]["line_name"] == "Captured line"
-    for image in images.values():
+    for image in (images[str(built.id)], images[str(captured.id)]):
         assert image["dependencies"][0]["id"] == str(workspace.id)
         assert image["dependencies"][0]["allocated_bytes"] == 123

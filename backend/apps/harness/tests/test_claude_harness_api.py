@@ -29,6 +29,7 @@ from apps.harness.provider_accounts import ProviderAccountService
 from apps.harness.providers.base import Usage
 from apps.harness.repositories import HarnessMessageRepository
 from apps.harness.tests.conftest import FakeAccessor
+from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 
 
@@ -128,7 +129,7 @@ def claude_api_setup(db, monkeypatch):
 
     from apps.organizations.models import Membership, MembershipRole, Organization
     from apps.runners.enums import RunnerStatus, WorkspaceStatus
-    from apps.runners.models import Runner, Workspace
+    from apps.runners.models import Runner
 
     org = Organization.objects.create(
         name=f"Claude Harness API {uuid.uuid4().hex[:8]}",
@@ -153,7 +154,7 @@ def claude_api_setup(db, monkeypatch):
         sid=f"claude-harness-api-{uuid.uuid4().hex[:8]}",
         organization=org,
     )
-    owned = Workspace.objects.create(
+    owned = create_workspace(
         runner=runner,
         name="Claude API Owned",
         status=WorkspaceStatus.RUNNING,

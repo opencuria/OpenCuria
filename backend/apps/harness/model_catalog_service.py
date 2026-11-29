@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 import structlog
 
-from .provider_accounts import ProviderAccountService
+from .provider_accounts import ProviderAccountService, provider_private_hosts
 from .providers import models_catalog as provider_catalog
 from .providers.bedrock import DEFAULT_REGION
 from .providers.models_catalog import ProviderModel
@@ -86,7 +86,10 @@ def _fetch_openrouter_catalog_for_connection(
         return []
     base_url = str((connection.config or {}).get("base_url") or DEFAULT_BASE_URL)
     models = provider_catalog.fetch_openrouter_models(
-        api_key=api_key, base_url=base_url, client=client
+        api_key=api_key,
+        base_url=base_url,
+        client=client,
+        private_hosts=provider_private_hosts(),
     )
     return [_namespace_openrouter_model(model) for model in models]
 

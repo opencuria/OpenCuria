@@ -172,14 +172,14 @@ def test_take_desktop_control_checks_availability_before_gateway():
     workspace = types.SimpleNamespace(
         id=uuid.uuid4(), status="running", active_operation=None, current_task_id=None
     )
-    svc.workspace_access.get_workspace_for_desktop_user = MagicMock(
+    svc.workspace_access.get_workspace_for_user = MagicMock(
         return_value=workspace
     )
     context = {"user": types.SimpleNamespace(id=1), "organization_id": uuid.uuid4()}
     assert asyncio.run(
         svc.interactive_sessions.take_desktop_control(workspace.id, **context)
     ) == [uuid.UUID(int=1)]
-    svc.workspace_access.get_workspace_for_desktop_user.assert_called_once_with(
+    svc.workspace_access.get_workspace_for_user.assert_called_once_with(
         workspace.id, **context
     )
     assert gateway.calls == [("abort_computeruse", workspace.id)]

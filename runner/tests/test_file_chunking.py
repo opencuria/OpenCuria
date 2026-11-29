@@ -281,7 +281,9 @@ class _CapProbeRuntime:
         self.commands: list[list[str]] = []
         self.archives: list[tuple[str, str, bytes]] = []
 
-    async def exec_command_wait(self, instance_id, command, workdir=None, env=None):
+    async def exec_command_wait(
+        self, instance_id, command, workdir=None, env=None, *, max_output: int
+    ):
         self.commands.append(list(command))
         if command[:2] == ["realpath", "-m"]:
             return 0, command[2] + "\n"

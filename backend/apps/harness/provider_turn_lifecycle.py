@@ -108,7 +108,7 @@ class ProviderTurnLifecycle:
             if not turn_id:
                 continue
             state = await sync_to_async(self.ports.provider_turn_service.get)(turn_id)
-            if state is not None and state.active and not state.holds:
+            if state is not None and state.active and not state.holder_tokens:
                 await sync_to_async(
                     self.ports.provider_turn_service.clear_monitor_required
                 )(turn_id)
@@ -202,7 +202,7 @@ class ProviderTurnLifecycle:
         if (
             state is None
             or not state.active
-            or (not state.monitor_required and not state.holds)
+            or (not state.monitor_required and not state.holder_tokens)
         ):
             monitor = root.get("provider_monitor_task")
             if (
@@ -294,7 +294,7 @@ class ProviderTurnLifecycle:
                         state = await sync_to_async(
                             self.ports.provider_turn_service.get
                         )(turn_id)
-                        if state is None or not state.active or not state.holds:
+                        if state is None or not state.active or not state.holder_tokens:
                             await sync_to_async(
                                 self.ports.provider_turn_service.clear_monitor_required
                             )(turn_id)

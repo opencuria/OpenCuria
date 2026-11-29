@@ -62,18 +62,18 @@ def _desktop_request(
     "actor,expected_status",
     [
         ("owner", 200),
-        ("admin", 200),
+        ("admin", 404),
         ("member", 404),
-        ("nonmember", None),
+        ("nonmember", 404),
         ("other_org_admin", 404),
-        ("missing_org", None),
+        ("missing_org", 404),
         ("missing_workspace", 404),
     ],
 )
 def test_desktop_action_access_contract(
     desktop_access, action, actor, expected_status, interface
 ):
-    """All actions share owner/admin access and conceal foreign workspaces."""
+    """Desktops are private to their owner, like every other workspace surface."""
     service, gateway, workspace, user, org = desktop_access
     target_id = workspace.id
     if actor in {"admin", "member", "nonmember"}:
@@ -102,9 +102,7 @@ def test_desktop_action_access_contract(
         context = {"user": user, "organization_id": org.id}
         call = async_to_sync(methods[action])
         if expected_status != 200:
-            resource = "Organization" if expected_status is None else "Workspace"
-            identifier = org.id if expected_status is None else target_id
-            with pytest.raises(NotFoundError, match=f"{resource} '{identifier}'"):
+            with pytest.raises(NotFoundError, match=f"Workspace '{target_id}'"):
                 call(target_id, *args, **context)
             service.runner_transport.call_runner.assert_not_awaited()
             gateway.abort_busy_computeruse.assert_not_awaited()
@@ -131,14 +129,6 @@ def test_desktop_action_access_contract(
             APIKeyPermission.HARNESS_RUN.value,
         ],
     )
-
-    if expected_status is None:
-        # The existing membership gate runs before the route's error mapping.
-        with pytest.raises(NotFoundError, match=f"Organization '{org.id}'"):
-            _desktop_request(client, target_id, action)
-        service.runner_transport.call_runner.assert_not_awaited()
-        gateway.abort_busy_computeruse.assert_not_awaited()
-        return
 
     response = _desktop_request(client, target_id, action)
 

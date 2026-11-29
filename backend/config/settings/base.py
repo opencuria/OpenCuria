@@ -10,19 +10,23 @@ import os
 from pathlib import Path
 
 from corsheaders.defaults import default_headers
-from dotenv import load_dotenv
-
-# Load .env file
-load_dotenv()
 
 # Build paths: BASE_DIR = backend/
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "insecure-dev-key-change-in-production")
+# SECRET_KEY and CREDENTIAL_ENCRYPTION_KEY are set per environment.
 MCP_OAUTH_CALLBACK_URL = os.getenv("MCP_OAUTH_CALLBACK_URL", "").strip()
 MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv(
     "MCP_OAUTH_FRONTEND_RETURN_URL", ""
 ).strip()
+
+# Host names (or IP literals) of self-hosted model servers on private networks
+# that provider base URLs may use; every other provider host must be public.
+PROVIDER_PRIVATE_HOSTS = [
+    host.strip().lower()
+    for host in os.getenv("PROVIDER_PRIVATE_HOSTS", "").split(",")
+    if host.strip()
+]
 
 # Hosting-owned push key files, validated and loaded at startup.
 # Leave all APNs values or the FCM path empty to disable that provider.
@@ -188,6 +192,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Socket.IO CORS — default allows all in dev, restricted in production.py
 SIO_CORS_ALLOWED_ORIGINS = "*"
+
+# Mark the desktop viewer cookie Secure (production: the public URL is https).
+DESKTOP_COOKIE_SECURE = False
 
 # A chat's Computer Use REPL and desktop reservation close after this idle time.
 COMPUTER_USE_SESSION_IDLE_SECONDS = float(

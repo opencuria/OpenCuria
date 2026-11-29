@@ -50,6 +50,13 @@ class AuthenticationError(ServiceError):
         super().__init__(message=message, code="authentication_error")
 
 
+class TooManyAttemptsError(ServiceError):
+    """Raised when a caller exhausted its attempts; APIs answer HTTP 429."""
+
+    def __init__(self, message: str = "Too many attempts. Try again later.") -> None:
+        super().__init__(message=message, code="too_many_attempts")
+
+
 class ServiceUnavailableError(ServiceError):
     """Raised when a required backend process is temporarily unreachable.
 

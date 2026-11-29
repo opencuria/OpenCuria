@@ -7,7 +7,8 @@ decides and the runner executes. Installation: [install](../README.md#install).
 ## Requirements
 
 - Linux with KVM, QEMU 5.1+ and libvirt 6.9+ (free page reporting returns unused
-  guest RAM to the host).
+  guest RAM to the host) with its nwfilter driver and `ebtables` (Debian/Ubuntu:
+  `libvirt-daemon-system`, `iptables`).
 - Image definitions use an `ubuntu:<version>` base; the cloud image is downloaded
   into `RUNNER_QEMU_IMAGE_CACHE_DIR` on first use.
 - Custom workspace images need Git 2.31+.
@@ -26,7 +27,8 @@ in `src/config.py`.
 
 | Setting | Purpose |
 | --- | --- |
-| `RUNNER_API_TOKEN`, `RUNNER_BACKEND_URL` | Backend connection |
+| `RUNNER_API_TOKEN`, `RUNNER_BACKEND_URL` | Backend connection: `https://`/`wss://`; plain `http://`/`ws://` only to loopback or with `RUNNER_ALLOW_INSECURE_BACKEND=true` |
+| `RUNNER_WORKSPACE_ALLOWED_CIDRS` | Comma-separated IPv4 networks guests may reach besides the internet (empty by default) |
 | `RUNNER_STATE_DIR` | Lifecycle journal; the systemd unit uses `/var/lib/opencuria-runner` |
 | `RUNNER_QEMU_IMAGE_CACHE_DIR`, `_DISK_DIR`, `_SNAPSHOT_DIR` | Storage; built images go to `/var/lib/opencuria/base-images` |
 | `RUNNER_QEMU_VCPUS`, `_MEMORY_MB`, `_DISK_SIZE_GB` | Default workspace resources |
@@ -34,6 +36,20 @@ in `src/config.py`.
 | `RUNNER_WINDOWS_ISO`, `_ISO_SHA256` | Windows 11 installation ISO (local path or http(s) URL) and optional checksum |
 | `RUNNER_QEMU_WINDOWS_INSTALL_TIMEOUT`, `RUNNER_QEMU_GENERALIZE_TIMEOUT` | Windows base installation and sysprep limits |
 | `RUNNER_TERMINAL_*` | Terminal lease, idle timeout and per-workspace limit |
+
+## Workspace network
+
+Every guest NIC uses the libvirt nwfilter `opencuria-workspace` (defined by the
+runner on start, based on `clean-traffic`): guests reach the internet, DNS and
+DHCP on their gateway, and answer the runner's SSH and desktop connections. Traffic
+to this host's addresses, private (10/8, 172.16/12, 192.168/16), shared
+(100.64/10), link-local (169.254/16, cloud metadata), loopback, multicast and
+reserved IPv4 space is dropped, as is IPv6. Add LAN services guests need (package
+mirrors, Git servers, KMS hosts) to `RUNNER_WORKSPACE_ALLOWED_CIDRS`. The rules are
+stateless bridge rules: guest replies pass only from ports 22/6901 to the host's
+ephemeral ports, so keep host services off that port range on guest-facing
+addresses. Still block instance credentials (cloud metadata) for the runner host at
+the provider where possible.
 
 ## Operations
 

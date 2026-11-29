@@ -12,9 +12,14 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from src.models import WorkspaceInfo
-from src.services.harness_exec import HarnessExecService
 
+from src.models import WorkspaceInfo
+from src.runtime.base import CommandOutputLimitError
+from src.services.harness_exec import (
+    HARNESS_OUTPUT_LIMIT,
+    HARNESS_STREAM_LIMIT,
+    HarnessExecService,
+)
 from tests.directory_download_runtime import LocalFileRuntime
 
 
@@ -175,8 +180,8 @@ async def test_real_wrapper_preserves_large_streams_and_exit(
     """Use the actual sh/mktemp/base64 wrapper with independent large streams."""
     runtime = LocalFileRuntime()
     service, workspace_id = _service(runtime, tmp_path)
-    stdout = b"build progress\n" * 100_000 + "完成 🌍".encode()
-    stderr = b"diagnostic\n" * 100_000 + b"\xff"
+    stdout = b"build progress\n" * 65_000 + "完成 🌍".encode()
+    stderr = b"diagnostic\n" * 90_000 + b"\xff"
     (tmp_path / "out").write_bytes(stdout)
     (tmp_path / "err").write_bytes(stderr)
 
@@ -251,3 +256,54 @@ async def test_runtime_cancellation_propagates(tmp_path: Path) -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+async def test_oversized_streams_keep_their_tail_and_report_the_cut(
+    tmp_path: Path,
+) -> None:
+    """A command printing gigabytes returns the last MiB per stream, marked."""
+    runtime = LocalFileRuntime()
+    service, workspace_id = _service(runtime, tmp_path)
+    extra = 4096
+
+    code, stdout, stderr = await service.exec_harness_command(
+        workspace_id,
+        [
+            "sh",
+            "-c",
+            'head -c "$1" /dev/zero | tr "\\0" a; printf END; '
+            'head -c "$1" /dev/zero | tr "\\0" b >&2; exit 3',
+            "test",
+            str(HARNESS_STREAM_LIMIT + extra),
+        ],
+        workdir=str(tmp_path),
+    )
+
+    assert code == 3
+    notice = f"[… {extra + 3} earlier bytes of output omitted]\n"
+    assert stdout == notice + "a" * (HARNESS_STREAM_LIMIT - 3) + "END"
+    assert stderr == f"[… {extra} earlier bytes of output omitted]\n" + (
+        "b" * HARNESS_STREAM_LIMIT
+    )
+    assert runtime.output_bytes[0] <= HARNESS_OUTPUT_LIMIT
+
+
+async def test_hostile_guest_tools_cannot_exceed_the_runner_bound(
+    tmp_path: Path,
+) -> None:
+    """Replaced tail/base64 binaries flood output: the command fails instead."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name in ("tail", "base64"):
+        tool = tools / name
+        tool.write_text("#!/bin/sh\nexec yes AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n")
+        tool.chmod(0o755)
+    runtime = LocalFileRuntime(env={"PATH": f"{tools}:/usr/bin:/bin"})
+    service, workspace_id = _service(runtime, tmp_path)
+
+    with pytest.raises(CommandOutputLimitError):
+        await asyncio.wait_for(
+            service.exec_harness_command(workspace_id, ["true"], workdir=str(tmp_path)),
+            30,
+        )
+    assert all(process.returncode is not None for process in runtime.processes)

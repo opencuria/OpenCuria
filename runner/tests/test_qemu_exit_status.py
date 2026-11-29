@@ -132,6 +132,27 @@ async def test_process_wait_propagates_cancellation() -> None:
         await runtime.process_wait(ProcessHandle("vm", process))
 
 
+class _Reader:
+    def __init__(self, *chunks: bytes) -> None:
+        self._chunks = list(chunks)
+
+    async def read(self, size: int) -> bytes:
+        return self._chunks.pop(0)[:size] if self._chunks else b""
+
+
+def _exec_process(
+    status: int | Exception | None, stdout: bytes = b"", stderr: bytes = b""
+) -> _ExitStatus:
+    return _ExitStatus(
+        status,
+        stdin=SimpleNamespace(write_eof=lambda: None),
+        stdout=_Reader(stdout),
+        stderr=_Reader(stderr),
+        wait_closed=AsyncMock(),
+        close=lambda: None,
+    )
+
+
 @pytest.mark.parametrize(
     "unknown_status",
     [None, asyncssh.Error(1, "status unavailable"), OSError("status unavailable")],
@@ -140,32 +161,27 @@ async def test_exec_command_wait_rejects_unknown_exit_without_replaying(
     unknown_status: int | Exception | None,
 ) -> None:
     ssh = SimpleNamespace(
-        run=AsyncMock(return_value=_ExitStatus(unknown_status, stdout="", stderr=""))
+        create_process=AsyncMock(return_value=_exec_process(unknown_status))
     )
     runtime = _runtime_with_ssh(ssh)
 
     with pytest.raises(RuntimeError, match="exit status is unknown"):
-        await runtime.exec_command_wait("vm", ["echo", "test"])
+        await runtime.exec_command_wait("vm", ["echo", "test"], max_output=1024)
 
     runtime._get_ssh.assert_awaited_once_with("vm")
-    ssh.run.assert_awaited_once()
+    ssh.create_process.assert_awaited_once()
 
 
 @pytest.mark.parametrize("exit_status", [0, 17])
 async def test_exec_command_wait_preserves_known_exit_status(exit_status: int) -> None:
-    ssh = SimpleNamespace(
-        run=AsyncMock(
-            return_value=SimpleNamespace(
-                exit_status=exit_status, stdout="stdout", stderr="stderr"
-            )
-        )
-    )
+    process = _exec_process(exit_status, b"stdout", b"std\xfferr")
+    ssh = SimpleNamespace(create_process=AsyncMock(return_value=process))
     runtime = _runtime_with_ssh(ssh)
 
-    result = await runtime.exec_command_wait("vm", ["command"])
+    result = await runtime.exec_command_wait("vm", ["command"], max_output=1024)
 
-    assert result == (exit_status, "stdoutstderr")
-    ssh.run.assert_awaited_once()
+    assert result == (exit_status, "stdoutstd\ufffderr")
+    ssh.create_process.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

@@ -14,6 +14,7 @@ from apps.credentials.models import Credential, CredentialService
 from apps.organizations.models import Membership, MembershipRole
 from apps.plugins.models import Plugin, WorkspacePluginActivation
 from apps.runners.models import ImageDefinition, ImageInstance
+from apps.runners.tests.factories import build_version_fields
 from apps.runners.tests.test_image_versions import make_line
 from apps.runners.tests.test_image_versions_api import headers
 
@@ -117,8 +118,9 @@ def test_workspace_presence_auto_stop_and_optional_metadata(
     assert data["delete_last_error"] == "last removal failed"
     assert data["delete_attempt_count"] == 2
     assert data["repos"] == workspace.repos
-    assert data["base_image"] is data["pending_base_image"] is None
-    assert data["base_image_name"] is None
+    assert data["base_image"]["id"] == str(workspace.base_image_instance_id)
+    assert data["base_image_name"] == workspace.base_image_instance.name
+    assert data["pending_base_image"] is None
     assert data["credential_ids"] == data["plugin_ids"] == []
 
 
@@ -140,13 +142,11 @@ def test_workspace_base_and_pending_image_versions(workspace, user, runner, auth
 
 
 def test_workspace_base_image_name_prefers_recipe(workspace, auth):
-    """A legacy recipe image keeps its recipe's user-facing name."""
+    """A recipe image shows its recipe's user-facing name."""
     definition = ImageDefinition.objects.create(name="Recipe name")
     image = ImageInstance.objects.create(
-        is_legacy=True,
+        **build_version_fields(workspace.runner, definition=definition),
         runner=workspace.runner,
-        origin_type="definition_build",
-        origin_definition=definition,
         name="Immutable build name",
         status="ready",
     )
@@ -156,7 +156,7 @@ def test_workspace_base_image_name_prefers_recipe(workspace, auth):
     data = _read_both(workspace, auth)
 
     assert data["base_image_name"] == "Recipe name"
-    assert data["base_image"]["line_kind"] is None
+    assert data["base_image"]["line_kind"] == "definition"
 
 
 def test_workspace_read_keeps_owner_and_permission_boundaries(

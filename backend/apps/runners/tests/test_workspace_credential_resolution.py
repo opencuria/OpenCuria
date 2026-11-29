@@ -15,6 +15,7 @@ from apps.credentials.models import (
 from apps.credentials.services import CredentialSvc, ResolvedCredentials
 from apps.runners.models import ImageInstance
 from apps.runners.services import RunnerService
+from apps.runners.tests.factories import capture_version_fields
 from common.exceptions import ConflictError, NotFoundError
 
 
@@ -26,7 +27,7 @@ async def test_create_workspace_resolves_credentials_without_api_pre_resolution(
     socket_server = AsyncMock()
     service = RunnerService(sio_server=socket_server)
     artifact = ImageInstance.objects.create(
-        is_legacy=True,
+        **capture_version_fields(runner, user),
         runner=runner,
         origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
         created_by=user,
@@ -128,7 +129,7 @@ async def test_create_workspace_credentials_require_user_and_organization(runner
     socket_server = AsyncMock()
     service = RunnerService(sio_server=socket_server)
     artifact = ImageInstance.objects.create(
-        is_legacy=True,
+        **capture_version_fields(runner, user),
         runner=runner,
         origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
         created_by=user,
@@ -168,7 +169,7 @@ async def test_create_workspace_validates_credential_ownership(runner, user):
     socket_server = AsyncMock()
     service = RunnerService(sio_server=socket_server)
     artifact = ImageInstance.objects.create(
-        is_legacy=True,
+        **capture_version_fields(runner, user),
         runner=runner,
         origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
         created_by=user,
@@ -260,7 +261,7 @@ async def test_create_workspace_announces_the_new_workspace_to_its_owner(
     """Other clients of the owner list a new workspace without a subscription."""
     service = RunnerService(sio_server=AsyncMock())
     artifact = ImageInstance.objects.create(
-        is_legacy=True,
+        **capture_version_fields(runner, user),
         runner=runner,
         origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
         created_by=user,

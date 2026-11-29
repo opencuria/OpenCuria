@@ -221,7 +221,7 @@ async def test_delayed_task_completion_cannot_overwrite_a_newer_desktop(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("event", ["process", "stopped", "viewer_released"])
+@pytest.mark.parametrize("event", ["started", "process", "stopped", "viewer_released"])
 @pytest.mark.parametrize("cached", [False, True])
 @pytest.mark.parametrize("missing_workspace", [False, True])
 async def test_events_require_real_workspace_ownership(
@@ -242,6 +242,58 @@ async def test_events_require_real_workspace_ownership(
     assert service.session_store.get_desktop_info(str(workspace.id)) == (
         state if cached else None
     )
+    emit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_foreign_desktop_started_cannot_poison_the_owner_cache(
+    service, runner, workspace, state, send, emit
+):
+    """A self-registered runner of another tenant cannot claim this desktop."""
+    foreign_runner = str(uuid.uuid4())
+    service.session_store.set_runner_desktop_epoch(foreign_runner, state["epoch"])
+    await send("started", sender=foreign_runner)
+
+    assert service.session_store.get_desktop_info(str(workspace.id)) is None
+    assert str(workspace.id) not in service.session_store.state.desktop_runners
+    emit.assert_not_awaited()
+    await send("process")
+    assert service.session_store.get_desktop_info(str(workspace.id)) == state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("task_of", ["unknown", "other-workspace", "other-runner"])
+async def test_desktop_started_requires_the_runners_task_for_the_workspace(
+    service, runner, workspace, organization, send, emit, task_of
+):
+    from apps.runners.models import Runner
+    from apps.runners.tests.factories import create_workspace
+
+    task_id = str(uuid.uuid4())
+    if task_of != "unknown":
+        other_runner = (
+            runner
+            if task_of == "other-workspace"
+            else Runner.objects.create(
+                name="other", organization=organization, api_token_hash="other"
+            )
+        )
+        other_workspace = (
+            create_workspace(runner=runner, created_by=workspace.created_by)
+            if task_of == "other-workspace"
+            else workspace
+        )
+        task = Task.objects.create(
+            runner=other_runner,
+            workspace=other_workspace,
+            type=TaskType.START_DESKTOP,
+            status=TaskStatus.IN_PROGRESS,
+        )
+        task_id = str(task.id)
+
+    await send("started", task_id=task_id)
+
+    assert service.session_store.get_desktop_info(str(workspace.id)) is None
     emit.assert_not_awaited()
 
 

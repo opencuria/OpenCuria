@@ -24,7 +24,7 @@ import structlog
 
 from ..services.capture_fence import CaptureFence, live_interaction
 from . import codex_artifact, computer_use_artifact
-from .base import RuntimeBackend
+from .base import COMMAND_OUTPUT_LIMIT, PROBE_OUTPUT_LIMIT, RuntimeBackend
 
 logger = structlog.get_logger(__name__)
 
@@ -275,7 +275,8 @@ class RuntimeArtifactManager:
         try:
             code, output = await asyncio.wait_for(
                 runtime.exec_command_wait(
-                    instance_id, ["sh", "-c", _GUEST_PLATFORM_PROBE]
+                    instance_id, ["sh", "-c", _GUEST_PLATFORM_PROBE],
+                    max_output=PROBE_OUTPUT_LIMIT,
                 ),
                 timeout=30,
             )
@@ -500,6 +501,7 @@ class RuntimeArtifactManager:
                 runtime.exec_command_wait(
                     instance_id,
                     ["sh", "-c", 'rm -f -- "$1"', "opencuria-artifact-cleanup", source],
+                    max_output=PROBE_OUTPUT_LIMIT,
                 ),
                 timeout=10,
             )
@@ -648,7 +650,10 @@ class RuntimeArtifactManager:
 
             # A complete verified installation needs no guest upload or package-manager work.
             code, output = await asyncio.wait_for(
-                runtime.exec_command_wait(instance_id, command("verify")), 30
+                runtime.exec_command_wait(
+                    instance_id, command("verify"), max_output=COMMAND_OUTPUT_LIMIT
+                ),
+                30,
             )
             if code != 0 or output.strip() != package.VERSION:
 
@@ -672,7 +677,11 @@ class RuntimeArtifactManager:
                 try:
                     await asyncio.shield(upload)
                     code, output = await self._complete_guest_operation(
-                        runtime.exec_command_wait(instance_id, command("install")),
+                        runtime.exec_command_wait(
+                            instance_id,
+                            command("install"),
+                            max_output=COMMAND_OUTPUT_LIMIT,
+                        ),
                         timeout=660,
                     )
                     if code != 0 or output.strip() != package.VERSION:
@@ -699,7 +708,10 @@ class RuntimeArtifactManager:
             if self.capture_fence is not None:
                 self.capture_fence.check_current(workspace_id)
             code, output = await asyncio.wait_for(
-                runtime.exec_command_wait(instance_id, command("verify")), 30
+                runtime.exec_command_wait(
+                    instance_id, command("verify"), max_output=COMMAND_OUTPUT_LIMIT
+                ),
+                30,
             )
             if code != 0 or output.strip() != package.VERSION:
                 raise ArtifactProvisionError("Computer Use runtime verification failed")
@@ -848,7 +860,11 @@ class RuntimeArtifactManager:
                     # A first launch of a large native binary can wait for an
                     # antivirus scan (Windows guests), so both share one bound.
                     code, output = await self._complete_guest_operation(
-                        runtime.exec_command_wait(instance_id, install_command),
+                        runtime.exec_command_wait(
+                            instance_id,
+                            install_command,
+                            max_output=COMMAND_OUTPUT_LIMIT,
+                        ),
                         timeout=180,
                     )
                     if code != 0 or output.strip() != version:
@@ -886,7 +902,11 @@ class RuntimeArtifactManager:
                     )
                 try:
                     code, output = await asyncio.wait_for(
-                        runtime.exec_command_wait(instance_id, verify_command),
+                        runtime.exec_command_wait(
+                            instance_id,
+                            verify_command,
+                            max_output=COMMAND_OUTPUT_LIMIT,
+                        ),
                         timeout=30,
                     )
                 except Exception as exc:

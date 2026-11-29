@@ -42,7 +42,7 @@ class APIKeyPermission(str, enum.Enum):
 
     # Runners
     RUNNERS_READ = "runners:read"
-    RUNNERS_CREATE = "runners:create"
+    RUNNERS_WRITE = "runners:write"
 
     # Organizations
     ORGANIZATIONS_READ = "organizations:read"

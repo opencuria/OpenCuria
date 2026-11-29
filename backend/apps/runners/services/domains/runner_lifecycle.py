@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from django.utils import timezone
@@ -33,6 +34,48 @@ if TYPE_CHECKING:
     from ..ports import HarnessGateway
 
 logger = logging.getLogger(__name__)
+
+#: Runners report every 60 s; faster samples are dropped.
+METRICS_MIN_INTERVAL = timedelta(seconds=30)
+_MAX_COUNTER = 2**63 - 1
+_VM_METRIC_KEYS = frozenset(
+    {
+        "cpu_usage_percent",
+        "ram_used_bytes",
+        "ram_total_bytes",
+        "disk_used_bytes",
+        "disk_total_bytes",
+        "guest_disk_used_bytes",
+        "guest_disk_free_bytes",
+        "guest_disk_total_bytes",
+    }
+)
+
+
+def _counter(value: object) -> float | None:
+    """Return a finite, non-negative metric value, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or not 0 <= value <= _MAX_COUNTER:
+        return None
+    return value
+
+
+def _runner_vm_metrics(
+    vm_metrics: object, workspace_ids: set[str]
+) -> dict[str, dict[str, float]] | None:
+    """Keep known numeric VM counters of the runner's own workspaces."""
+    if not isinstance(vm_metrics, dict):
+        return None
+    return {
+        workspace_id: {
+            key: value
+            for key, value in metric.items()
+            if key in _VM_METRIC_KEYS and _counter(value) is not None
+        }
+        for workspace_id, metric in vm_metrics.items()
+        if workspace_id in workspace_ids and isinstance(metric, dict)
+    }
 
 
 class RunnerLifecycleService:
@@ -146,25 +189,32 @@ class RunnerLifecycleService:
     def record_runner_system_metrics(self, runner: Runner, metrics: dict) -> None:
         """Persist one host metrics sample and prune samples older than 24 h.
 
-        Guest filesystem usage contained in the VM metrics is stored on each
-        workspace and pushed to its subscribed frontend clients.
+        Samples carry server time and at most one per ``METRICS_MIN_INTERVAL``
+        is kept, so retention bounds the rows of every runner. VM metrics keep
+        only known counters of the runner's own workspaces. Guest filesystem
+        usage among them is stored on each workspace and pushed to its
+        subscribed frontend clients.
         """
-        reported_at = metrics.get("timestamp")
-        vm_metrics = metrics.get("vm_metrics")
-        if not isinstance(vm_metrics, dict):
-            vm_metrics = None
+        now = timezone.now()
+        latest = self.runner_metrics.get_latest(runner.id)
+        if latest is not None and now - latest.timestamp < METRICS_MIN_INTERVAL:
+            return
+        vm_metrics = _runner_vm_metrics(
+            metrics.get("vm_metrics"), self.workspaces.ids_for_runner(runner.id)
+        )
         self.runner_metrics.create(
             runner=runner,
-            timestamp=(
-                datetime.fromisoformat(reported_at.replace("Z", "+00:00"))
-                if reported_at
-                else timezone.now()
-            ),
-            cpu_usage_percent=float(metrics.get("cpu_usage_percent", 0.0)),
-            ram_used_bytes=int(metrics.get("ram_used_bytes", 0)),
-            ram_total_bytes=int(metrics.get("ram_total_bytes", 0)),
-            disk_used_bytes=int(metrics.get("disk_used_bytes", 0)),
-            disk_total_bytes=int(metrics.get("disk_total_bytes", 0)),
+            timestamp=now,
+            cpu_usage_percent=float(_counter(metrics.get("cpu_usage_percent")) or 0),
+            **{
+                key: int(_counter(metrics.get(key)) or 0)
+                for key in (
+                    "ram_used_bytes",
+                    "ram_total_bytes",
+                    "disk_used_bytes",
+                    "disk_total_bytes",
+                )
+            },
             vm_metrics=vm_metrics,
         )
         self.runner_metrics.purge_old(runner_id=runner.id)

@@ -682,31 +682,22 @@ class ScheduledTaskService:
             raise
 
     @staticmethod
-    def _task_for_run(task: ScheduledTask, run: ScheduledTaskRun) -> Any:
-        """Use the durable run snapshot, falling back for legacy ledger rows."""
-        snapshot = getattr(run, "configuration_snapshot", None) or {}
-        if not snapshot:
-            return task
-        values = {
-            "id": task.id,
-            "workspace_id": uuid.UUID(
-                snapshot.get("workspace_id", str(task.workspace_id))
-            ),
-            "organization_id": uuid.UUID(
-                snapshot.get("organization_id", str(task.organization_id))
-            ),
-            "owner_id": snapshot.get("owner_id", task.owner_id),
-            "prompt": snapshot.get("prompt", task.prompt),
-            "name": snapshot.get("name", task.name),
-            "mode": snapshot.get("mode", task.mode),
-            "model": snapshot.get("model", task.model),
-            "reasoning_effort": snapshot.get(
-                "reasoning_effort", task.reasoning_effort
-            ),
-            "harness_id": snapshot.get("harness_id", getattr(task, "harness_id", "native")),
-            "skill_ids": snapshot.get("skill_ids", list(task.skill_ids or [])),
-        }
-        return SimpleNamespace(**values)
+    def _task_for_run(task: ScheduledTask, run: ScheduledTaskRun) -> SimpleNamespace:
+        """Run the occurrence with the configuration its run row captured."""
+        snapshot = run.configuration_snapshot
+        return SimpleNamespace(
+            id=task.id,
+            owner_id=task.owner_id,
+            workspace_id=uuid.UUID(snapshot["workspace_id"]),
+            organization_id=uuid.UUID(snapshot["organization_id"]),
+            prompt=snapshot["prompt"],
+            name=snapshot["name"],
+            mode=snapshot["mode"],
+            model=snapshot["model"],
+            reasoning_effort=snapshot["reasoning_effort"],
+            harness_id=snapshot["harness_id"],
+            skill_ids=list(snapshot["skill_ids"]),
+        )
 
     async def _create_and_start_run(
         self, task: ScheduledTask, run: ScheduledTaskRun, service: HarnessService

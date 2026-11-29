@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import libvirt
 
 from src.runtime.base import WorkspaceConfig
+from src.runtime.network_filter import GuestNetwork
 from src.runtime.qemu_runtime import QemuRuntime
 
 
@@ -137,7 +138,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
             qemu_vcpus=2, qemu_memory_mb=4096, qemu_disk_size_gb=50
         )
         self.runtime._create_workspace_network = AsyncMock(
-            return_value=("10.100.0.1", "10.100.0.2")
+            return_value=GuestNetwork("net", "10.100.0.1", "10.100.0.2")
         )
         self.runtime._create_overlay_disk = AsyncMock(
             return_value=self.runtime._disk_path(self.workspace_id)
@@ -363,7 +364,7 @@ class QemuRuntimeBuildImageTests(unittest.IsolatedAsyncioTestCase):
             return_value=Path("/tmp/ubuntu-24.04-server-cloudimg-amd64.img")
         )
         runtime._create_workspace_network = AsyncMock(
-            return_value=("10.0.0.1", "10.0.0.2")
+            return_value=GuestNetwork("net", "10.0.0.1", "10.0.0.2")
         )
         runtime._create_overlay_disk = AsyncMock(return_value=Path("/tmp/build.qcow2"))
         runtime._create_cloud_init_iso = AsyncMock(return_value=Path("/tmp/build.iso"))
@@ -516,7 +517,7 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
         )
         domain.blockInfo.assert_called_once_with("vda", 0)
         self.runtime.exec_command_wait.assert_awaited_once_with(
-            "workspace", ["df", "-Pk", "/workspace"]
+            "workspace", ["df", "-Pk", "/workspace"], max_output=64 * 1024
         )
 
     async def test_usage_omits_guest_disk_when_guest_probe_fails(self) -> None:

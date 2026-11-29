@@ -4,11 +4,29 @@ All settings are loaded from environment variables with the prefix RUNNER_
 and optionally from a .env file in the runner directory.
 """
 
+import ipaddress
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from .runtime.network_filter import parse_allowed_networks
+
+#: Schemes the Socket.IO client accepts for the backend URL.
+_SECURE_SCHEMES = frozenset({"https", "wss"})
+_PLAIN_SCHEMES = frozenset({"http", "ws"})
+
+
+def is_loopback_host(host: str) -> bool:
+    """Whether *host* names this machine (``localhost`` or a loopback IP)."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class RunnerSettings(BaseSettings):
@@ -24,9 +42,11 @@ class RunnerSettings(BaseSettings):
 
     state_dir: str = str(Path.home() / ".local/share/opencuria/runner")
 
-    # Backend connection
+    # Backend connection. The runner token travels on every (re)connect, so
+    # plain http:// or ws:// is accepted only for a loopback backend or with
+    # allow_insecure_backend set explicitly.
     backend_url: str = "wss://api.opencuria.example.com"
-    # backend_url: str = "http://localhost:8000"
+    allow_insecure_backend: bool = False
     api_token: str = ""
     socketio_path: str = "/ws/runner"
 
@@ -55,6 +75,11 @@ class RunnerSettings(BaseSettings):
     qemu_windows_install_timeout: float = Field(default=14400, gt=0)
     qemu_generalize_timeout: float = Field(default=3600, gt=0)
 
+    # Workspace guests reach the internet but not this host or private,
+    # link-local or multicast networks. Comma-separated IPv4 CIDRs they may
+    # reach as well, e.g. a LAN package mirror, Git server or KMS host.
+    workspace_allowed_cidrs: str = ""
+
     credential_sync_timeout: float = Field(default=120, gt=0)
     workspace_repo_clone_timeout: float = Field(default=1800, gt=0)
 
@@ -79,6 +104,38 @@ class RunnerSettings(BaseSettings):
     # Logging
     log_level: str = "INFO"
     log_format: Literal["json", "console"] = "console"
+
+    @field_validator("workspace_allowed_cidrs")
+    @classmethod
+    def _valid_allowed_cidrs(cls, value: str) -> str:
+        """Fail at startup on a malformed allowed network."""
+        parse_allowed_networks(value)
+        return value
+
+    @property
+    def workspace_allowed_networks(self) -> tuple[ipaddress.IPv4Network, ...]:
+        """Networks guests may reach besides the internet."""
+        return parse_allowed_networks(self.workspace_allowed_cidrs)
+
+    @model_validator(mode="after")
+    def _require_secure_backend(self) -> "RunnerSettings":
+        """Reject backend URLs that would send the runner token in cleartext."""
+        parts = urlsplit(self.backend_url)
+        scheme = parts.scheme.lower()
+        if scheme not in _SECURE_SCHEMES | _PLAIN_SCHEMES or not parts.hostname:
+            raise ValueError(
+                "RUNNER_BACKEND_URL must be an https:// or wss:// URL with a host"
+            )
+        if (
+            scheme in _PLAIN_SCHEMES
+            and not is_loopback_host(parts.hostname)
+            and not self.allow_insecure_backend
+        ):
+            raise ValueError(
+                "RUNNER_BACKEND_URL uses plain HTTP to a remote host; use https:// "
+                "or set RUNNER_ALLOW_INSECURE_BACKEND=true"
+            )
+        return self
 
 
 def get_settings() -> RunnerSettings:

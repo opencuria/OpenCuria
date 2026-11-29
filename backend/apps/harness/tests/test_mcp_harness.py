@@ -79,6 +79,9 @@ class FakeMcpConnection:
         if tool is not None:
             tool._connection = self
 
+    async def approval_reason(self, name: str, args: dict[str, Any]) -> str | None:
+        return None
+
     async def call_tool(self, name: str, args: dict[str, Any]) -> ToolResult:
         self.calls.append((name, dict(args)))
         if self._fail:
@@ -300,6 +303,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
             session_id="",
             turn_id="",
             runtime_options=None,
+            mode="",
         ):
             seen["skills"] = prepared.snapshot.plugin_skills
 
@@ -431,6 +435,7 @@ async def test_harness_service_mcp_partial_discovery_failure(harness_workspace):
             session_id="",
             turn_id="",
             runtime_options=None,
+            mode="",
         ):
             return None
 

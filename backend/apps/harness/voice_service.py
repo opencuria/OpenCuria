@@ -19,7 +19,7 @@ from apps.runners.services import get_runner_service
 from common.exceptions import ConflictError
 
 from .access.runner_accessor import create_harness_accessor
-from .provider_accounts import ProviderAccountService
+from .provider_accounts import ProviderAccountService, provider_private_hosts
 from .providers.base import ChatOptions, LLMMessage
 from .providers.model_ref import parse_model_ref
 from .providers.openrouter import DEFAULT_BASE_URL
@@ -152,7 +152,10 @@ class VoiceService:
             ).strip()
             if base_url and (credentials.get("api_key") or provider != "openrouter"):
                 result[provider] = VoiceAccount(
-                    provider, str(credentials.get("api_key") or ""), base_url
+                    provider,
+                    str(credentials.get("api_key") or ""),
+                    base_url,
+                    provider_private_hosts(),
                 )
         return result
 

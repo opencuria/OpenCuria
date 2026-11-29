@@ -89,7 +89,7 @@ class RecreateRepository:
         return image
 
     @staticmethod
-    def source_line(ws: Workspace) -> ImageLine | None:
+    def source_line(ws: Workspace) -> ImageLine:
         """Load the pinned target's lineage, or the current base's when unpinned."""
         source = ws.pending_base_image_instance or ws.base_image_instance
         return ImageLineRepository.line_of(source)

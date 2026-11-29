@@ -294,7 +294,6 @@ class HarnessRunRepository:
                 assistant_message_id=row.assistant_message_id, active=True
             ).update(
                 active=False,
-                holds=0,
                 holder_tokens=[],
                 monitor_required=False,
                 completed_at=moment,

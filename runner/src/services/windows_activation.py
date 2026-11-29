@@ -22,6 +22,7 @@ from typing import Any
 import structlog
 
 from ..models import WorkspaceInfo
+from ..runtime.base import COMMAND_OUTPUT_LIMIT
 
 logger = structlog.get_logger(__name__)
 
@@ -104,6 +105,7 @@ class WindowsActivationService:
             info.instance_id,
             ["sh", "-c", command],
             json.dumps(request).encode(),
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         return _parse_result(code, stdout)
 

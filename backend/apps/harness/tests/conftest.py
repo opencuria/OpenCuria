@@ -17,6 +17,7 @@ from apps.harness.access.runner_accessor import RunnerAccessorError
 from apps.harness.models import HarnessSession, ProviderConnection
 from apps.harness.repositories import HarnessSessionRepository
 from apps.organizations.models import Organization
+from apps.runners.tests.factories import create_workspace
 
 # Allow sync ORM calls from async test functions (Django safety check).
 os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = "true"
@@ -439,7 +440,7 @@ def harness_workspace(db, organization):
     from django.contrib.auth import get_user_model
 
     from apps.runners.enums import RunnerStatus, WorkspaceStatus
-    from apps.runners.models import Runner, Workspace
+    from apps.runners.models import Runner
     from common.utils import hash_token
 
     user_model = get_user_model()
@@ -459,7 +460,7 @@ def harness_workspace(db, organization):
         sid=f"harness-sid-{_uuid.uuid4().hex[:8]}",
         organization=organization,
     )
-    return Workspace.objects.create(
+    return create_workspace(
         runner=runner,
         name="Harness Workspace",
         status=WorkspaceStatus.RUNNING,

@@ -46,7 +46,6 @@ function image(patch: Partial<RunnerStorageGeneration> = {}): RunnerStorageGener
     size_source: 'unknown',
     origin_type: 'definition_build',
     revision_id: 'revision-secret',
-    is_legacy: false,
     is_current: true,
     is_pending: false,
     observed_state: 'unknown',

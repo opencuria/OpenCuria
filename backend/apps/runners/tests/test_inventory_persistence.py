@@ -9,7 +9,7 @@ from django.utils import timezone
 from apps.runners.inventory_repository import InventoryRepository
 from apps.runners.models import InventoryEdge, InventorySnapshot
 from apps.runners.services.inventory_inspection import InventoryInspectionService
-from apps.runners.tests.conftest import capture_version_fields
+from apps.runners.tests.factories import build_version_fields, capture_version_fields
 
 pytestmark = pytest.mark.django_db
 
@@ -156,61 +156,6 @@ def test_foreign_runner_hidden_from_admin(runner, user, organization):
         StorageService().detail(user, other.id, runner.id)
 
 
-def test_backfill_only_unique_physical_dependency_not_existing_conflicting_pin(
-    runner, workspace, user
-):
-    from apps.runners.models import ImageInstance
-    from apps.runners.tests.test_image_deletion_coordinator import observe
-    workspace.save()
-    first = ImageInstance.objects.create(
-        runner=runner,
-        created_by=user,
-        name="base",
-        runner_ref="/images/actual",
-        is_legacy=True,
-    )
-    second = ImageInstance.objects.create(
-        runner=runner,
-        created_by=user,
-        name="other",
-        runner_ref="/images/other",
-        is_legacy=True,
-    )
-    resources = [
-        {
-            "resource_id": first.runner_ref,
-            "kind": "image",
-            "managed": True,
-            "state": "ready",
-        },
-        {
-            "resource_id": second.runner_ref,
-            "kind": "image",
-            "managed": True,
-            "state": "ready",
-        },
-        {
-            "resource_id": "domain",
-            "kind": "workspace",
-            "managed": True,
-            "state": "running",
-            "metadata": {"workspace_id": str(workspace.id)},
-            "dependencies": [first.runner_ref, second.runner_ref],
-        },
-    ]
-    observe(runner, resources)
-    workspace.refresh_from_db()
-    assert workspace.base_image_instance_id is None
-    resources[-1]["dependencies"] = [first.runner_ref]
-    observe(runner, resources)
-    workspace.refresh_from_db()
-    assert workspace.base_image_instance_id == first.id
-    resources[-1]["dependencies"] = [second.runner_ref]
-    observe(runner, resources)
-    workspace.refresh_from_db()
-    assert workspace.base_image_instance_id == first.id
-
-
 def test_enriched_generation_db_pin_without_physical_observation(runner, workspace):
     from apps.runners.models import ImageInstance
 
@@ -220,7 +165,7 @@ def test_enriched_generation_db_pin_without_physical_observation(runner, workspa
         origin_type="workspace_capture",
         origin_workspace=workspace,
         created_by=workspace.created_by,
-        is_legacy=True,
+        **capture_version_fields(runner, workspace.created_by),
         runner_ref="/cache/old.qcow2",
     )
     workspace.base_image_instance = image
@@ -250,48 +195,19 @@ def test_enriched_generation_db_pin_without_physical_observation(runner, workspa
 def test_recursive_physical_consumers_and_logical_pins_ignore_provenance(
     runner, workspace
 ):
-    from apps.runners.models import ImageInstance
     from apps.runners.storage_schemas import RunnerStorageOut
+    from apps.runners.tests.test_image_deletion_coordinator import image, resource
 
-    root = ImageInstance.objects.create(
-        runner=runner,
-        name="Root",
-        is_legacy=True,
-        origin_type="workspace_capture",
-        runner_ref="root",
-    )
-    child = ImageInstance.objects.create(
-        runner=runner,
-        name="Child",
-        is_legacy=True,
-        origin_type="workspace_capture",
-        runner_ref="child",
-    )
-    unrelated = ImageInstance.objects.create(
-        runner=runner,
-        name="Independent capture",
-        is_legacy=True,
-        origin_type="workspace_capture",
-        runner_ref="independent",
-        origin_workspace=workspace,
-    )
+    root = image(runner, None, "root")
+    child = image(runner, None, "child")
+    unrelated = image(runner, None, "independent", origin_workspace=workspace)
     workspace.base_image_instance = child
     workspace.save(update_fields=["base_image_instance"])
     payload = scan(
         resources=[
-            {"resource_id": "root", "kind": "image", "managed": True},
-            {
-                "resource_id": "child",
-                "kind": "image",
-                "managed": True,
-                "dependencies": ["root"],
-            },
-            {
-                "resource_id": "independent",
-                "kind": "image",
-                "managed": True,
-                "provenance": "root",
-            },
+            resource(root),
+            resource(child, [root.runner_ref]),
+            {**resource(unrelated), "provenance": root.runner_ref},
         ]
     )
     assert InventoryRepository.record(str(runner.id), runner.sid, payload)
@@ -314,7 +230,7 @@ def test_workspace_state_authority_not_disk_order(runner, workspace, reverse, st
         runner=runner,
         name="base",
         runner_ref="base",
-        is_legacy=True,
+        **capture_version_fields(runner, None),
     )
     workspace.base_image_instance = image
     workspace.save()
@@ -381,8 +297,7 @@ def test_current_pointer_is_not_default_after_retirement(
         runner=runner,
         name="base",
         runner_ref="base",
-        is_legacy=True,
-        build_job=job,
+        **build_version_fields(runner, build_job=job),
         status=image_status,
     )
     job.current_generation = image
@@ -391,69 +306,13 @@ def test_current_pointer_is_not_default_after_retirement(
     assert generation["is_current"] is expected
 
 
-@pytest.mark.parametrize("physical", ["/cache/base.qcow2", "/other/base.qcow2"])
-def test_exact_legacy_disk_reference_is_association_not_publication(
-    runner, workspace, physical
-):
-    from apps.runners.deletion_repository import DeletionRepository
+def test_shared_physical_alias_is_unverified_not_missing(runner):
     from apps.runners.models import ImageInstance, InventoryResource
 
     image = ImageInstance.objects.create(
         runner=runner,
-        name="Legacy",
-        is_legacy=True,
-        runner_ref="/cache/base.qcow2",
-        size_bytes=17,
-    )
-    workspace.base_image_instance = image
-    workspace.save()
-    payload = scan(
-        resources=[
-            {
-                "resource_id": physical,
-                "aliases": [image.runner_ref],
-                "kind": "disk",
-                "managed": physical.startswith("/cache/"),
-                "state": "unknown",
-                "allocated_bytes": 99,
-            },
-            {
-                "resource_id": "domain",
-                "kind": "workspace",
-                "managed": True,
-                "state": "stopped",
-                "metadata": {"workspace_id": str(workspace.id)},
-                "dependencies": [physical],
-            },
-        ]
-    )
-    assert InventoryRepository.record(str(runner.id), runner.sid, payload)
-    assert (
-        InventoryResource.objects.get(
-            physical_id=physical
-        ).image_id
-        == image.id
-    )
-    generation = InventoryInspectionService.inspect(runner)["generations"][0]
-    assert generation["observed_state"] == "unknown"
-    assert generation["dependencies"][0]["id"] == str(workspace.id)
-    image.refresh_from_db()
-    workspace.refresh_from_db()
-    assert image.size_bytes == 17
-    assert image.is_legacy
-    assert workspace.base_image_instance_id == image.id
-    graph = DeletionRepository.preview(runner.organization_id, "image", image.id)
-    assert any(b.startswith("unknown_or_foreign:") for b in graph["blockers"])
-    assert not any(b.startswith("missing_image:") for b in graph["blockers"])
-
-
-def test_legacy_shared_physical_alias_is_unverified_not_missing(runner):
-    from apps.runners.models import ImageInstance, InventoryResource
-
-    image = ImageInstance.objects.create(
-        runner=runner,
-        name="Legacy",
-        is_legacy=True,
+        name="Base",
+        **capture_version_fields(runner, None),
         runner_ref="/base.qcow2",
     )
     payload = scan(
@@ -509,14 +368,14 @@ def test_qemu_uuid_manifest_requires_artifact_and_operation(runner, operation_ma
     assert generation["observed_state"] == ("ready" if operation_matches else "unknown")
 
 
-def test_shared_legacy_database_reference_cannot_guess_identity(runner):
+def test_shared_database_reference_cannot_guess_identity(runner):
     from apps.runners.models import ImageInstance, InventoryResource
 
     for name in ["one", "two"]:
         ImageInstance.objects.create(
             runner=runner,
             name=name,
-            is_legacy=True,
+            **capture_version_fields(runner, None),
             runner_ref="/base.qcow2",
         )
     assert InventoryRepository.record(
@@ -599,7 +458,9 @@ def test_sanitized_storage_identity_serialization(runner, workspace, identity):
             if identity and isinstance(identity["file_identity"], str)
             else None
         )
-        assert observed["workspace"]["base_image_instance_id"] is None
+        assert observed["workspace"]["base_image_instance_id"] == str(
+            workspace.base_image_instance_id
+        )
         assert "metadata" not in observed and "private_recipe" not in observed
         assert "secret" not in str(observed)
         assert observed["allocated_bytes"] is None
@@ -652,3 +513,56 @@ def test_exact_base_pin_serialized_without_physical_base(runner, workspace):
         assert runtime["resources"][0]["workspace"]["base_image_instance_id"] == str(
             image.id
         )
+
+
+def test_only_the_newest_snapshots_and_last_complete_scan_are_kept(runner):
+    """A runner's periodic scans never accumulate in the shared database."""
+    from apps.runners.inventory_repository import KEEP_SNAPSHOTS
+
+    epoch = str(uuid.uuid4())
+    assert InventoryRepository.record(str(runner.id), runner.sid, scan(1, True, epoch))
+    complete = InventorySnapshot.objects.get()
+    for sequence in range(2, KEEP_SNAPSHOTS + 7):
+        partial = scan(sequence, False, epoch)
+        assert InventoryRepository.record(str(runner.id), runner.sid, partial)
+
+    kept = list(
+        InventorySnapshot.objects.filter(runner=runner)
+        .order_by("sequence")
+        .values_list("sequence", flat=True)
+    )
+    newest = list(range(KEEP_SNAPSHOTS + 7 - KEEP_SNAPSHOTS, KEEP_SNAPSHOTS + 7))
+    assert kept == [complete.sequence, *newest]
+    assert InventoryInspectionService.inspect(runner)["runtimes"]
+
+
+@pytest.mark.parametrize(
+    "oversize",
+    ["resources", "errors", "filesystems", "aliases", "metadata"],
+)
+def test_oversized_scans_are_rejected(runner, oversize):
+    from apps.runners.services import storage
+
+    payload = scan(resources=[{"resource_id": "r", "kind": "disk", "managed": True}])
+    runtime = payload["runtimes"][0]
+    if oversize == "resources":
+        runtime["resources"] = [
+            {"resource_id": str(i), "kind": "disk", "managed": True}
+            for i in range(storage.MAX_INVENTORY_RESOURCES + 1)
+        ]
+    elif oversize in {"errors", "filesystems"}:
+        runtime[oversize] = ["x"] * (storage.MAX_SCAN_NOTES + 1)
+    elif oversize == "aliases":
+        runtime["resources"][0]["aliases"] = [
+            str(i) for i in range(storage.MAX_RESOURCE_REFERENCES + 1)
+        ]
+    else:
+        runtime["resources"][0]["metadata"] = {
+            "pad": "x" * storage.MAX_JSON_FIELD_BYTES
+        }
+
+    assert not storage.StorageService.record_inventory(
+        str(runner.id), runner.sid, payload
+    )
+    assert InventorySnapshot.objects.count() == 0
+    assert storage.StorageService.record_inventory(str(runner.id), runner.sid, scan())

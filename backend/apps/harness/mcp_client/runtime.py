@@ -134,6 +134,8 @@ class McpRuntime:
         self._children: dict[Any, McpRuntime] = {}
         #: Every child in creation order (live and retired); closed in reverse.
         self._child_order: list[McpRuntime] = []
+        #: The run's mode (``build``/``plan``), passed on to added servers.
+        self._mode = ""
 
     async def execution_accessor(self, accessor: Any) -> Any:
         """Give all three engines the binding before their processes start."""
@@ -158,6 +160,7 @@ class McpRuntime:
         session_id: str = "",
         turn_id: str = "",
         runtime_options: dict[str, Any] | None = None,
+        mode: str = "",
     ) -> None:
         """Open connections using the harness's already resolved credentials.
 
@@ -193,6 +196,7 @@ class McpRuntime:
                     session_id=session_id,
                     turn_id=turn_id,
                     runtime_options=runtime_options,
+                    mode=mode,
                 )
             )
         keep = self._session_host and bool(session_id)
@@ -203,10 +207,13 @@ class McpRuntime:
             return
         owner_id = owner_id or str(uuid4())
         owner_task = asyncio.current_task()
+        self._mode = mode
         run_context = {
             "session_id": session_id,
             "turn_id": turn_id or owner_id,
             **dict(runtime_options or {}),
+            # The run's mode; the built-in server never grants a looser one.
+            "mode": mode,
         }
         await self._stack.__aenter__()
         try:
@@ -599,6 +606,7 @@ class McpRuntime:
                     session_id=session_id,
                     turn_id=turn_id,
                     runtime_options=runtime_options,
+                    mode=self._mode,
                 )
             except Exception as exc:
                 _record_skip(
@@ -765,6 +773,7 @@ async def _open_desktop_scope(
     session_id: str,
     turn_id: str,
     runtime_options: dict[str, Any] | None,
+    mode: str = "",
 ) -> AsyncIterator[DesktopScopeResources]:
     """Compose one child runtime and tear it down in the task that opened it.
 
@@ -785,6 +794,7 @@ async def _open_desktop_scope(
             session_id=session_id,
             turn_id=turn_id,
             runtime_options=runtime_options,
+            mode=mode,
         )
         runtime.register_tools(resources.tools)
         yield resources

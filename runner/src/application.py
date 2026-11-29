@@ -8,7 +8,8 @@ from collections.abc import Awaitable, Callable
 from .commands import LifecycleCommands
 from .config import RunnerSettings
 from .interfaces.websocket import (
-    SOCKETIO_MAX_HTTP_BUFFER_SIZE,
+    SOCKETIO_MAX_FRAME_BYTES,
+    BoundedPacket,
     WebSocketInterface,
     _ReconnectingAsyncClient,
 )
@@ -34,7 +35,8 @@ class RunnerApplication:
             reconnection_delay=2,
             reconnection_delay_max=30,
             logger=False,
-            websocket_extra_options={"max_msg_size": SOCKETIO_MAX_HTTP_BUFFER_SIZE},
+            serializer=BoundedPacket,
+            websocket_extra_options={"max_msg_size": SOCKETIO_MAX_FRAME_BYTES},
         )
         journal = Journal(settings.state_dir, defer_recovery=True)
         try:

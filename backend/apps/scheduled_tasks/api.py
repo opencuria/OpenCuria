@@ -202,7 +202,6 @@ async def create_scheduled_task(request: HttpRequest, payload: ScheduledTaskIn):
         return _permission_denied(APIKeyPermission.HARNESS_RUN)
     try:
         org_id = get_organization_id(request)
-        await sync_to_async(_require_membership)(request, org_id)
         workspace = await _owned_workspace(request, org_id, payload.workspace_id)
         task = await sync_to_async(_service().create)(
             organization_id=org_id,

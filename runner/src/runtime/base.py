@@ -20,6 +20,28 @@ from .managed_process import (
     validate_guest_token,
 )
 
+#: Output limits of guest commands (stdout and stderr together, bytes). Guest
+#: binaries are untrusted: every caller states how much output it can use, and
+#: more fails the command instead of growing runner memory.
+PROBE_OUTPUT_LIMIT = 64 * 1024
+COMMAND_OUTPUT_LIMIT = 1024 * 1024
+#: Desktop clipboard text read back from a guest.
+CLIPBOARD_OUTPUT_LIMIT = 2 * 1024 * 1024
+
+
+class CommandOutputLimitError(RuntimeError):
+    """A guest command wrote more output than its caller accepts."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"Command output exceeded {limit} bytes")
+        self.limit = limit
+
+
+def base64_output_limit(raw_bytes: int) -> int:
+    """Bytes ``base64`` prints for *raw_bytes* (76-column lines with newlines)."""
+    encoded = (raw_bytes + 2) // 3 * 4
+    return encoded + (encoded + 75) // 76
+
 
 @dataclass(frozen=True)
 class WorkspaceConfig:
@@ -199,10 +221,15 @@ class RuntimeBackend(abc.ABC):
         command: list[str],
         workdir: str | None = None,
         env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
         """Execute a command and wait for completion.
 
-        Returns (exit_code, combined_output).
+        Returns (exit_code, stdout followed by stderr). More than *max_output*
+        bytes of output close the command's channel and raise
+        :class:`CommandOutputLimitError`; so does cancelling the caller (without
+        the error), so a deadline around the call also ends the command.
         """
 
     async def exec_with_input(
@@ -211,8 +238,13 @@ class RuntimeBackend(abc.ABC):
         command: list[str],
         data: bytes,
         workdir: str | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str, str]:
-        """Run a command with ``data`` on stdin (secrets never in argv)."""
+        """Run a command with ``data`` on stdin (secrets never in argv).
+
+        Output is bounded like :meth:`exec_command_wait`.
+        """
         raise NotImplementedError("Runtime does not support stdin execution")
 
     @abc.abstractmethod
@@ -240,7 +272,9 @@ class RuntimeBackend(abc.ABC):
     async def probe_managed_token(self, instance_id: str) -> dict[str, str]:
         """Read boot + PID1 starttime before a managed launch is committed."""
         code, output = await self.exec_command_wait(
-            instance_id, ["python3", "-c", TOKEN_PROBE_CODE],
+            instance_id,
+            ["python3", "-c", TOKEN_PROBE_CODE],
+            max_output=PROBE_OUTPUT_LIMIT,
         )
         if code != 0:
             raise RuntimeError("Managed guest token probe failed")
@@ -317,7 +351,9 @@ class RuntimeBackend(abc.ABC):
     ) -> bool:
         """Fence late starts and verify group termination; raise if unknown."""
         code, _ = await self.exec_command_wait(
-            instance_id, managed_close_argv(control_path),
+            instance_id,
+            managed_close_argv(control_path),
+            max_output=PROBE_OUTPUT_LIMIT,
         )
         if code != 0:
             raise RuntimeError("Managed stream termination unverified")

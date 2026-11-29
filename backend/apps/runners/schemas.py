@@ -458,7 +458,6 @@ class ImageArtifactOut(Schema):
     artifact_kind: str = "captured"
     revision_id: uuid.UUID | None = None
     generation: int | None = None
-    is_legacy: bool = False
     is_current: bool = False
     build_job_id: uuid.UUID | None = None
     source_definition_name: str | None = None
