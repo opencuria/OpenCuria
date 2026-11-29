@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from apps.harness.models import ProviderConnection
-from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.provider_accounts.validation import validate_credentials
 from apps.harness.providers import egress
 from apps.harness.providers.base import LLMMessage, ProviderResponseError
 from apps.harness.providers.models_catalog import fetch_openrouter_models
@@ -95,7 +95,7 @@ async def _complete(adapter: OpenAICompatibleAdapter) -> list:
 def test_save_time_validation_rejects_ssrf_shapes(url: str) -> None:
     for provider in ("openrouter", "openai-compatible"):
         with pytest.raises(ValueError, match="base_url"):
-            ProviderAccountService.validate_credentials(
+            validate_credentials(
                 provider, {"base_url": url}, None, {"base_url": url}, {"api_key": "k"}
             )
 
@@ -109,11 +109,11 @@ def test_operator_allowlist_admits_private_literals(settings) -> None:
     )
     url = "http://10.0.0.5:11434/v1"
     with pytest.raises(ValueError, match="private or local"):
-        ProviderAccountService.validate_credentials(
+        validate_credentials(
             "openai-compatible", {"base_url": url}, None, {"base_url": url}, {}
         )
     settings.PROVIDER_PRIVATE_HOSTS = ["10.0.0.5"]
-    ProviderAccountService.validate_credentials(
+    validate_credentials(
         "openai-compatible", {"base_url": url}, None, {"base_url": url}, {}
     )
 
@@ -254,11 +254,11 @@ def test_changing_base_url_requires_the_api_key_again(provider: str) -> None:
     moved = {"base_url": "https://attacker.example/v1"}
 
     with pytest.raises(ValueError, match="api_key is required when base_url"):
-        ProviderAccountService.validate_credentials(
+        validate_credentials(
             provider, dict(moved), existing, dict(moved), dict(secrets)
         )
 
-    ProviderAccountService.validate_credentials(
+    validate_credentials(
         provider,
         {**moved, "api_key": "new-key"},
         existing,
@@ -267,6 +267,4 @@ def test_changing_base_url_requires_the_api_key_again(provider: str) -> None:
     )
     # Other edits keep the stored key.
     same = {"base_url": "https://api.example/v1/"}
-    ProviderAccountService.validate_credentials(
-        provider, {"label": "x"}, existing, dict(same), dict(secrets)
-    )
+    validate_credentials(provider, {"label": "x"}, existing, dict(same), dict(secrets))

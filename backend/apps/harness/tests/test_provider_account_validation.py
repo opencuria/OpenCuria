@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.provider_accounts.validation import validate_credentials
 
 
 @pytest.mark.parametrize(
@@ -14,9 +14,7 @@ from apps.harness.provider_accounts.service import ProviderAccountService
 def test_account_normalizes_manual_models(models: list, expected: list[str]) -> None:
     """Model IDs are trimmed, deduplicated in order, and stringified."""
     config = {"base_url": "https://provider.example/v1/", "models": models}
-    ProviderAccountService.validate_credentials(
-        "openai-compatible", {"models": models}, None, config, {}
-    )
+    validate_credentials("openai-compatible", {"models": models}, None, config, {})
     assert config == {"base_url": "https://provider.example/v1", "models": expected}
 
 
@@ -38,6 +36,4 @@ def test_account_rejects_invalid_configuration(config: dict, error: str) -> None
     if not config:
         values = {}
     with pytest.raises(ValueError, match=error):
-        ProviderAccountService.validate_credentials(
-            "openai-compatible", config, None, values, {}
-        )
+        validate_credentials("openai-compatible", config, None, values, {})

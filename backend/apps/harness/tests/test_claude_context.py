@@ -10,7 +10,8 @@ import pytest
 
 from apps.harness.access.file_types import FileContent
 from apps.harness.media import context as media
-from apps.harness.media.context import MediaLimitError, build_user_content
+from apps.harness.media.budget import MediaLimitError
+from apps.harness.media.context import build_user_content
 from apps.harness.media.limits import (
     MAX_CLAUDE_TOOL_ARGUMENT_BYTES,
     MAX_USER_CONTENT_BYTES,

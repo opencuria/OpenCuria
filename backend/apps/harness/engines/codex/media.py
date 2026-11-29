@@ -13,7 +13,8 @@ from typing import Any
 from ...access.base import WorkspaceAccessor, sanitize_harness_path
 from ...access.file_types import guess_mime_type
 from ...access.guest import guest_of
-from ...media.context import _read_media_no_follow, build_user_content
+from ...media.budget import read_media_no_follow
+from ...media.context import build_user_content
 from ...media.formats import content_blocks, data_url_block
 from ...media.limits import MAX_CLAUDE_DOCUMENT_BYTES, MAX_USER_CONTENT_BYTES
 from ..base import RunOptions
@@ -180,7 +181,7 @@ async def image_attachments(
             return []
         if not await authorize_read(path):
             return []
-        stored = await _read_media_no_follow(accessor, path, max_size=6_000_000)
+        stored = await read_media_no_follow(accessor, path, max_size=6_000_000)
         mime = guess_mime_type(path)
         if stored.truncated or len(stored.content) > 6_000_000:
             return []

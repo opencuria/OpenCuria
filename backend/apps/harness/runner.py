@@ -39,7 +39,8 @@ from .compaction import (
 )
 from .constants import DEFAULT_MAX_DEPTH
 from .engines import base as engine_contracts
-from .media.context import AuthorizeRead, hydrate_image_messages
+from .media.budget import AuthorizeRead
+from .media.context import hydrate_image_messages
 from .permissions.evaluator import PermissionEvaluator
 from .prompts.composer import compose_system_prompt
 from .prompts.max_steps import MAX_STEPS_TOOL_ERROR

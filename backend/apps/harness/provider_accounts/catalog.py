@@ -19,7 +19,8 @@ from ..providers import models_catalog as provider_catalog
 from ..providers.bedrock_converse import DEFAULT_REGION
 from ..providers.models_catalog import ProviderModel
 from ..providers.openrouter import DEFAULT_BASE_URL
-from .service import ProviderAccountService, provider_private_hosts
+from .service import ProviderAccountService
+from .validation import provider_private_hosts
 
 log = structlog.get_logger(__name__)
 

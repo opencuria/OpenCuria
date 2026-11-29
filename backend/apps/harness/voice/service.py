@@ -19,7 +19,8 @@ from apps.runners.services import get_runner_service
 from common.exceptions import ConflictError
 
 from ..access.runner_accessor import create_harness_accessor
-from ..provider_accounts.service import ProviderAccountService, provider_private_hosts
+from ..provider_accounts.service import ProviderAccountService
+from ..provider_accounts.validation import provider_private_hosts
 from ..providers.base import ChatOptions, LLMMessage
 from ..providers.model_ref import parse_model_ref
 from ..providers.openrouter import DEFAULT_BASE_URL

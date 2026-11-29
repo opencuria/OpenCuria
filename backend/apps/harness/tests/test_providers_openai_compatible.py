@@ -7,6 +7,7 @@ import json
 import httpx
 import pytest
 
+from apps.harness.provider_accounts.validation import validate_credentials
 from apps.harness.providers.base import (
     ChatOptions,
     LLMMessage,
@@ -29,8 +30,11 @@ def _completion_body(text: str = "hello", usage: dict | None = None) -> bytes:
     body: dict = {
         "id": "chatcmpl-1",
         "choices": [
-            {"index": 0, "message": {"role": "assistant", "content": text},
-             "finish_reason": "stop"}
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": text},
+                "finish_reason": "stop",
+            }
         ],
     }
     if usage is not None:
@@ -81,8 +85,7 @@ async def test_openai_compatible_payload_text_usage_and_no_temperature() -> None
         base_url="https://grounding.example/v1", client=client
     )
     deltas = [
-        delta
-        async for delta in adapter.chat_stream("uitars-7b", _messages(), [], None)
+        delta async for delta in adapter.chat_stream("uitars-7b", _messages(), [], None)
     ]
     assert len(deltas) == 1
     assert deltas[0].text == "done"
@@ -157,47 +160,33 @@ async def test_openai_compatible_errors() -> None:
     client, _ = _mock_client(b"nope", status_code=401)
     adapter = OpenAICompatibleAdapter(base_url="https://x.example/v1", client=client)
     with pytest.raises(ProviderAuthError):
-        _ = [
-            delta
-            async for delta in adapter.chat_stream("m", _messages(), [], None)
-        ]
+        _ = [delta async for delta in adapter.chat_stream("m", _messages(), [], None)]
 
     client, _ = _mock_client(b"slow", status_code=429)
     adapter = OpenAICompatibleAdapter(base_url="https://x.example/v1", client=client)
     with pytest.raises(ProviderRateLimitError):
-        _ = [
-            delta
-            async for delta in adapter.chat_stream("m", _messages(), [], None)
-        ]
+        _ = [delta async for delta in adapter.chat_stream("m", _messages(), [], None)]
 
     client, _ = _mock_client(b"boom", status_code=500)
     adapter = OpenAICompatibleAdapter(base_url="https://x.example/v1", client=client)
     with pytest.raises(ProviderResponseError):
-        _ = [
-            delta
-            async for delta in adapter.chat_stream("m", _messages(), [], None)
-        ]
+        _ = [delta async for delta in adapter.chat_stream("m", _messages(), [], None)]
 
     client, _ = _mock_client(b"not json")
     adapter = OpenAICompatibleAdapter(base_url="https://x.example/v1", client=client)
     with pytest.raises(ProviderResponseError):
-        _ = [
-            delta
-            async for delta in adapter.chat_stream("m", _messages(), [], None)
-        ]
+        _ = [delta async for delta in adapter.chat_stream("m", _messages(), [], None)]
 
     client, _ = _mock_client(json.dumps({"error": {"message": "bad req"}}).encode())
     adapter = OpenAICompatibleAdapter(base_url="https://x.example/v1", client=client)
     with pytest.raises(ProviderResponseError):
-        _ = [
-            delta
-            async for delta in adapter.chat_stream("m", _messages(), [], None)
-        ]
+        _ = [delta async for delta in adapter.chat_stream("m", _messages(), [], None)]
 
 
 @pytest.mark.asyncio
 async def test_openai_compatible_timeout() -> None:
     """Transport timeouts surface as ProviderTimeoutError."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout("connect timed out")
 
@@ -237,13 +226,10 @@ def test_openai_compatible_requires_base_url() -> None:
 
 def test_validate_base_url_reuses_adapter_rule() -> None:
     """Service validation reuses the pure provider helper (single rule)."""
-    from apps.harness.provider_accounts.service import ProviderAccountService
     from apps.harness.providers.openai_compatible import validate_base_url
 
     config = {"base_url": "https://x.example/v1/"}
-    ProviderAccountService.validate_credentials(
-        "openai-compatible", {}, None, config, {}
-    )
+    validate_credentials("openai-compatible", {}, None, config, {})
     assert config["base_url"] == "https://x.example/v1"
     assert validate_base_url("http://localhost:8080/v1/") == (
         "http://localhost:8080/v1"
@@ -252,9 +238,7 @@ def test_validate_base_url_reuses_adapter_rule() -> None:
         with pytest.raises(ValueError, match="base_url"):
             validate_base_url(bad)
         with pytest.raises(ValueError, match="base_url"):
-            ProviderAccountService.validate_credentials(
-                "openai-compatible", {}, None, {"base_url": bad}, {}
-            )
+            validate_credentials("openai-compatible", {}, None, {"base_url": bad}, {})
 
 
 @pytest.mark.asyncio
@@ -274,8 +258,7 @@ async def test_openai_compatible_bad_response_shapes_rejected() -> None:
         )
         with pytest.raises(ProviderResponseError):
             _ = [
-                delta
-                async for delta in adapter.chat_stream("m", _messages(), [], None)
+                delta async for delta in adapter.chat_stream("m", _messages(), [], None)
             ]
 
 
@@ -337,8 +320,7 @@ async def test_openai_compatible_empty_text_with_usage_accepted() -> None:
         base_url="https://x.example/v1", client=tool_client
     )
     tool_deltas = [
-        delta
-        async for delta in tool_adapter.chat_stream("m", _messages(), [], None)
+        delta async for delta in tool_adapter.chat_stream("m", _messages(), [], None)
     ]
     assert tool_deltas[0].tool_calls == (
         {"id": "call-1", "name": "click", "arguments": '{"x": 1}'},

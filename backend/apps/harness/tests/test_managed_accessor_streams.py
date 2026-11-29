@@ -44,9 +44,9 @@ async def test_managed_owner_reaches_runner_payload() -> None:
     owner = {"lease_id": "lease", "epoch": "epoch"}
     stream = await client.open_process(["mcp"], owner=owner)
     assert transport.calls[0][1]["owner"] == owner
-    assert client._byte_streams[stream.connection_id].managed
+    assert client._streams._byte_streams[stream.connection_id].managed
     await stream.aclose()
-    assert stream.connection_id not in client._byte_streams
+    assert stream.connection_id not in client._streams._byte_streams
 
 
 async def test_helper_profile_reaches_runner_with_same_owner() -> None:
@@ -60,7 +60,7 @@ async def test_helper_profile_reaches_runner_with_same_owner() -> None:
     assert payload["owner"] == owner
     assert payload["process_profile"] == "helper"
     assert payload["env"] == {}
-    assert client._byte_streams[stream.connection_id].managed
+    assert client._streams._byte_streams[stream.connection_id].managed
     await stream.aclose()
 
 
@@ -99,11 +99,11 @@ async def test_uncertain_managed_close_preserves_retry_identity(result: dict) ->
     transport.close_result = result
     with pytest.raises(StreamClosedError, match="not confirmed"):
         await stream.aclose()
-    assert stream.connection_id in client._byte_streams
+    assert stream.connection_id in client._streams._byte_streams
     assert not stream._closed_locally
     transport.close_result = {"ok": True, "closed": True}
     await stream.aclose()
-    assert stream.connection_id not in client._byte_streams
+    assert stream.connection_id not in client._streams._byte_streams
 
 
 async def test_cancelled_close_joins_rpc_before_propagating() -> None:
@@ -123,7 +123,7 @@ async def test_cancelled_close_joins_rpc_before_propagating() -> None:
         await closing
     # A cancelled caller may retry; confirmed identity remains available until then.
     await stream.aclose()
-    assert stream.connection_id not in client._byte_streams
+    assert stream.connection_id not in client._streams._byte_streams
 
 
 async def test_concurrent_close_is_idempotent() -> None:

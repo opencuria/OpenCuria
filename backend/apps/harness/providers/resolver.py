@@ -17,7 +17,8 @@ from ..provider_accounts.catalog import (
     get_cached_account_catalog,
     selected_catalog_connections,
 )
-from ..provider_accounts.service import ProviderAccountService, provider_private_hosts
+from ..provider_accounts.service import ProviderAccountService
+from ..provider_accounts.validation import provider_private_hosts
 from .base import ChatOptions, Delta, LLMMessage, ProviderAdapter, ToolSchema
 from .bedrock import BedrockAdapter
 from .bedrock_converse import DEFAULT_REGION, resolve_bedrock_model_id

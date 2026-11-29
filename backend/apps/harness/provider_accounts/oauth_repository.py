@@ -47,7 +47,7 @@ class ProviderOAuthRepository:
                 suffix = 2
                 while label.casefold() in used:
                     tail = f" {suffix}"
-                    label = f"{base_label[:255 - len(tail)]}{tail}"
+                    label = f"{base_label[: 255 - len(tail)]}{tail}"
                     suffix += 1
             return ProviderOAuthFlow.objects.create(
                 organization_id=organization_id,

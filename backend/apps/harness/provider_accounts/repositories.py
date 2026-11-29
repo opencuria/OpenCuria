@@ -174,9 +174,7 @@ class ProviderAccountRepository:
                 organization_id=organization_id,
                 user_id=user_id,
                 provider=provider,
-            ).update(
-                account_id=account_id, is_revoked=False, updated_at=timezone.now()
-            )
+            ).update(account_id=account_id, is_revoked=False, updated_at=timezone.now())
 
     @staticmethod
     def initialize_selection(

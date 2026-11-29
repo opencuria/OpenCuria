@@ -51,6 +51,11 @@ def _tool_socket_identity(
     }
 
 
+def _part_display(part: HarnessPart | None) -> dict[str, Any]:
+    """Return the part's bounded display preview for a live delta, if any."""
+    return {"display": dict(part.display or {})} if part is not None else {}
+
+
 def tail_remainder(existing: str, tail: str) -> str:
     """Return the genuinely-new suffix of a runner final ``output``.
 
@@ -130,178 +135,71 @@ class RunTimeline:
           identifies the part to rebind instead of creating a second row.
         """
         etype = str(event.get("type", ""))
-        workspace_id = str(session.workspace_id)
-        session_id = str(session.id)
-        message_id = str(assistant.id)
+        step = event.get("step")
         if etype == "part_updated":
             part_id = await self._persist_part_updated(session, assistant, event)
-            await self._emit(
-                FRONTEND_EVENT_PART,
+            await self._publish(
+                session,
+                assistant,
                 {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
                     "delta": event.get("delta", {}),
-                    "step": event.get("step"),
+                    "step": step,
                     **({"part_id": part_id} if part_id is not None else {}),
                 },
-                workspace_id,
             )
-        elif etype == "tool_queued":
+        elif etype in ("tool_queued", "tool_started"):
             await self.close_stream_parts(session)
-            part = await self.tool_calls.record_queued(session, assistant, event)
-            identity = _tool_socket_identity(event, part, state="pending")
-            await self._emit(
-                FRONTEND_EVENT_PART,
+            if etype == "tool_queued":
+                part = await self.tool_calls.record_queued(session, assistant, event)
+                state = "pending"
+            else:
+                part = await self.tool_calls.record_started(session, assistant, event)
+                if part is None:
+                    return
+                state = "running"
+            identity = _tool_socket_identity(event, part, state=state)
+            await self._publish(
+                session,
+                assistant,
                 {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
                     "delta": {
                         "tool_started": identity["tool"],
                         "title": identity["title"],
                         "call_id": identity["call_id"],
                         "state": identity["state"],
                     },
-                    "step": event.get("step"),
+                    "step": step,
                     "part_id": str(part.id),
                 },
-                workspace_id,
             )
         elif etype == "step_start":
             part = await sync_to_async(self.parts.create)(
                 message_id=assistant.id,
                 type="step-start",
                 state="running",
-                meta={"step": event.get("step")},
+                meta={"step": step},
             )
-            self._run_context(session_id).get("step_parts", {})[
-                str(event.get("step"))
-            ] = str(part.id)
-            await self._emit(
-                FRONTEND_EVENT_PART,
-                {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
-                    "delta": {"step_start": event.get("step")},
-                    "step": event.get("step"),
-                    "part_id": str(part.id),
-                },
-                workspace_id,
+            self._run_context(str(session.id)).get("step_parts", {})[str(step)] = str(
+                part.id
+            )
+            await self._publish(
+                session,
+                assistant,
+                {"delta": {"step_start": step}, "step": step, "part_id": str(part.id)},
             )
         elif etype == "step_finish":
-            tokens = event.get("tokens", {}) or {}
-            context = (
-                {"context": event["context"]}
-                if isinstance(event.get("context"), dict)
-                else {}
-            )
-            usage = Usage(
-                prompt_tokens=int(tokens.get("prompt_tokens", 0)),
-                completion_tokens=int(tokens.get("completion_tokens", 0)),
-                total_tokens=int(tokens.get("total_tokens", 0)),
-                cost=float(event.get("cost", 0.0) or 0.0),
-            )
-            await sync_to_async(self.messages.add_usage)(
-                assistant,
-                prompt_tokens=usage.prompt_tokens,
-                completion_tokens=usage.completion_tokens,
-                total_tokens=usage.total_tokens,
-                cost=float(event.get("cost", 0.0) or 0.0),
-            )
-            # Close the matching step-start part; a step without one is
-            # not an error.
-            step_part_id = (
-                self._run_context(session_id)
-                .get("step_parts", {})
-                .pop(str(event.get("step")), None)
-            )
-            if step_part_id is not None:
-                step_part = await sync_to_async(self.parts.get_by_id)(step_part_id)
-                if step_part is not None:
-                    await sync_to_async(self.parts.mark_state)(step_part, "completed")
-            # Close the per-step reasoning and text parts (DB-side; the
-            # frontend already closes them live on step_finish). Resetting
-            # the ids makes the next step start fresh parts so the final
-            # answer stays after tools in created_at order ("Worked for"
-            # above the answer after idle fetchParts).
-            run_ctx = self._run_context(session_id)
-            reasoning_part_id = run_ctx.pop("reasoning_part_id", None)
-            if reasoning_part_id is not None:
-                reasoning_part = await sync_to_async(self.parts.get_by_id)(
-                    reasoning_part_id
-                )
-                if reasoning_part is not None:
-                    await sync_to_async(self.parts.mark_state)(
-                        reasoning_part, "completed"
-                    )
-            text_part_id = run_ctx.pop("text_part_id", None)
-            if text_part_id is not None:
-                text_part = await sync_to_async(self.parts.get_by_id)(text_part_id)
-                if text_part is not None:
-                    await sync_to_async(self.parts.mark_state)(text_part, "completed")
-            part = await sync_to_async(self.parts.create)(
-                message_id=assistant.id,
-                type="step-finish",
-                state="completed",
-                meta={
-                    "step": event.get("step"),
-                    "tokens": tokens,
-                    "cost": event.get("cost", 0.0),
-                    **context,
-                },
-            )
-            await self._emit(
-                FRONTEND_EVENT_PART,
-                {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
-                    "delta": {
-                        "step_finish": event.get("step"),
-                        "cost": event.get("cost", 0.0),
-                        "tokens": tokens,
-                        **context,
-                    },
-                    "step": event.get("step"),
-                    "part_id": str(part.id),
-                },
-                workspace_id,
-            )
-        elif etype == "tool_started":
-            await self.close_stream_parts(session)
-            part = await self.tool_calls.record_started(session, assistant, event)
-            if part is None:
-                return
-            identity = _tool_socket_identity(event, part, state="running")
-            await self._emit(
-                FRONTEND_EVENT_PART,
-                {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
-                    "delta": {
-                        "tool_started": identity["tool"],
-                        "title": identity["title"],
-                        "call_id": identity["call_id"],
-                        "state": identity["state"],
-                    },
-                    "step": event.get("step"),
-                    "part_id": str(part.id),
-                },
-                workspace_id,
-            )
+            await self._record_step_finish(session, assistant, event)
         elif etype == "tool_completed":
             part = await self.tool_calls.record_finished(
-                assistant, event, state="completed", workspace_id=workspace_id
+                assistant,
+                event,
+                state="completed",
+                workspace_id=str(session.workspace_id),
             )
-            await self._emit(
-                FRONTEND_EVENT_PART,
+            await self._publish(
+                session,
+                assistant,
                 {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
                     "delta": {
                         "tool_completed": _socket_text(
                             event.get("tool")
@@ -317,119 +215,58 @@ class RunTimeline:
                             limit=255,
                         ),
                         "state": "completed",
-                        **(
-                            {"display": dict(part.display or {})}
-                            if part is not None
-                            else {}
-                        ),
+                        **_part_display(part),
                     },
-                    "step": event.get("step"),
+                    "step": step,
                     "part_id": str(part.id) if part is not None else None,
                 },
-                workspace_id,
             )
         elif etype == "tool_error":
             part = await self.tool_calls.record_finished(
-                assistant, event, state="error", workspace_id=workspace_id
+                assistant, event, state="error", workspace_id=str(session.workspace_id)
             )
-            await self._emit(
-                FRONTEND_EVENT_PART,
+            await self._publish(
+                session,
+                assistant,
                 {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
                     "delta": {
                         "tool_error": "Tool failed",
                         "call_id": _socket_text(event.get("call_id", ""), limit=255),
                         "state": "error",
-                        **(
-                            {"display": dict(part.display or {})}
-                            if part is not None
-                            else {}
-                        ),
+                        **_part_display(part),
                     },
-                    "step": event.get("step"),
+                    "step": step,
                     "part_id": str(part.id) if part is not None else None,
                 },
-                workspace_id,
             )
         elif etype in ("retry_scheduled", "retry_attempt"):
-            # Lightweight forward without a DB part, mirroring
-            # step_start/step_finish (no persisted part, frontend-only).
-            await self._emit(
-                FRONTEND_EVENT_PART,
-                {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
-                    "delta": {etype: event.get("attempt")},
-                    "step": event.get("step"),
-                },
-                workspace_id,
+            # Frontend-only forward, like step_start/step_finish deltas.
+            await self._publish(
+                session,
+                assistant,
+                {"delta": {etype: event.get("attempt")}, "step": step},
             )
         elif etype == "todo_updated":
-            await self._emit(
-                FRONTEND_EVENT_TODO,
-                {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
-                    "todos": event.get("todos", []),
-                    "step": event.get("step"),
-                },
-                workspace_id,
+            await self._publish(
+                session,
+                assistant,
+                {"todos": event.get("todos", []), "step": step},
+                event_name=FRONTEND_EVENT_TODO,
             )
         elif etype == "subtask_started":
-            # A non-text part opens: close any running text/reasoning stream
-            # first so nothing merges across the boundary (text/tool/text
-            # stays three rows in observed order).
-            await self.close_stream_parts(session)
-            part = await sync_to_async(self.parts.create)(
-                message_id=assistant.id,
-                type="subtask",
-                state="running",
-                title=str(event.get("description", "")),
-                meta={
-                    "subtask_id": event.get("subtask_id", ""),
-                    "agent": event.get("agent", ""),
-                    "child_session_id": event.get("child_session_id", ""),
-                    "model": event.get("model", ""),
-                    "reasoning_effort": event.get("reasoning_effort", ""),
-                },
-            )
-            self._run_context(session_id).get("subtask_parts", {})[
-                str(event.get("subtask_id", ""))
-            ] = str(part.id)
-            await self._emit(
-                FRONTEND_EVENT_SUBTASK_STARTED,
-                {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
-                    "subtask_id": event.get("subtask_id", ""),
-                    "child_session_id": event.get("child_session_id", ""),
-                    "agent": event.get("agent", ""),
-                    "description": event.get("description", ""),
-                    "part_id": str(part.id),
-                    "model": event.get("model", ""),
-                    "reasoning_effort": event.get("reasoning_effort", ""),
-                },
-                workspace_id,
-            )
+            await self._record_subtask_started(session, assistant, event)
         elif etype == "subtask_finished":
             await self._finish_subtask_part(session, assistant, event)
-            await self._emit(
-                FRONTEND_EVENT_SUBTASK_FINISHED,
+            await self._publish(
+                session,
+                assistant,
                 {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
                     "subtask_id": event.get("subtask_id", ""),
                     "child_session_id": event.get("child_session_id", ""),
                     "status": event.get("status", ""),
                     "summary": event.get("summary", ""),
                 },
-                workspace_id,
+                event_name=FRONTEND_EVENT_SUBTASK_FINISHED,
             )
         elif etype == "patch":
             await self.close_stream_parts(session)
@@ -442,26 +279,23 @@ class RunTimeline:
                 output=str(event.get("unified_diff", "") or ""),
                 meta={
                     "path": event.get("path", ""),
-                    "step": event.get("step"),
+                    "step": step,
                     "tool": event.get("tool", ""),
                 },
             )
-            await self._emit(
-                FRONTEND_EVENT_PART,
+            # The bounded preview lets clients render the card without
+            # refetching the whole timeline for every file edit.
+            await self._publish(
+                session,
+                assistant,
                 {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
-                    # The bounded preview lets clients render the card without
-                    # refetching the whole timeline for every file edit.
                     "delta": {
                         "patch": event.get("path", ""),
                         "display": dict(part.display or {}),
                     },
-                    "step": event.get("step"),
+                    "step": step,
                     "part_id": str(part.id),
                 },
-                workspace_id,
             )
         elif etype == "compaction":
             await self.close_stream_parts(session)
@@ -477,17 +311,137 @@ class RunTimeline:
                     "tail_start_id": str(event.get("tail_start_id", "") or ""),
                 },
             )
-            await self._emit(
-                FRONTEND_EVENT_PART,
-                {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
-                    "delta": {"compaction": True},
-                    "part_id": str(part.id),
-                },
-                workspace_id,
+            await self._publish(
+                session,
+                assistant,
+                {"delta": {"compaction": True}, "part_id": str(part.id)},
             )
+
+    async def _publish(
+        self,
+        session: HarnessSession,
+        assistant: HarnessMessage,
+        payload: dict[str, Any],
+        *,
+        event_name: str = FRONTEND_EVENT_PART,
+    ) -> None:
+        """Emit a live event addressed to the session's current assistant."""
+        workspace_id = str(session.workspace_id)
+        await self._emit(
+            event_name,
+            {
+                "workspace_id": workspace_id,
+                "session_id": str(session.id),
+                "message_id": str(assistant.id),
+                **payload,
+            },
+            workspace_id,
+        )
+
+    async def _complete_part(self, part_id: str | None) -> None:
+        """Mark a persisted part completed if it still exists."""
+        if part_id is None:
+            return
+        part = await sync_to_async(self.parts.get_by_id)(part_id)
+        if part is not None:
+            await sync_to_async(self.parts.mark_state)(part, "completed")
+
+    async def _record_step_finish(
+        self, session: HarnessSession, assistant: HarnessMessage, event: dict[str, Any]
+    ) -> None:
+        """Account usage, close the step's parts and persist the step-finish part."""
+        step = event.get("step")
+        tokens = event.get("tokens", {}) or {}
+        context = (
+            {"context": event["context"]}
+            if isinstance(event.get("context"), dict)
+            else {}
+        )
+        usage = Usage(
+            prompt_tokens=int(tokens.get("prompt_tokens", 0)),
+            completion_tokens=int(tokens.get("completion_tokens", 0)),
+            total_tokens=int(tokens.get("total_tokens", 0)),
+            cost=float(event.get("cost", 0.0) or 0.0),
+        )
+        await sync_to_async(self.messages.add_usage)(
+            assistant,
+            prompt_tokens=usage.prompt_tokens,
+            completion_tokens=usage.completion_tokens,
+            total_tokens=usage.total_tokens,
+            cost=usage.cost,
+        )
+        run_ctx = self._run_context(str(session.id))
+        # Close the matching step-start part; a step without one is not an
+        # error. Closing the step's reasoning and text parts (the frontend
+        # closes them live) makes the next step start fresh parts, so the
+        # final answer stays after tools in created_at order.
+        await self._complete_part(run_ctx.get("step_parts", {}).pop(str(step), None))
+        await self._complete_part(run_ctx.pop("reasoning_part_id", None))
+        await self._complete_part(run_ctx.pop("text_part_id", None))
+        part = await sync_to_async(self.parts.create)(
+            message_id=assistant.id,
+            type="step-finish",
+            state="completed",
+            meta={
+                "step": step,
+                "tokens": tokens,
+                "cost": event.get("cost", 0.0),
+                **context,
+            },
+        )
+        await self._publish(
+            session,
+            assistant,
+            {
+                "delta": {
+                    "step_finish": step,
+                    "cost": event.get("cost", 0.0),
+                    "tokens": tokens,
+                    **context,
+                },
+                "step": step,
+                "part_id": str(part.id),
+            },
+        )
+
+    async def _record_subtask_started(
+        self, session: HarnessSession, assistant: HarnessMessage, event: dict[str, Any]
+    ) -> None:
+        """Persist a running subtask part and announce the child session."""
+        # A non-text part opens: close any running text/reasoning stream
+        # first so nothing merges across the boundary (text/tool/text
+        # stays three rows in observed order).
+        await self.close_stream_parts(session)
+        part = await sync_to_async(self.parts.create)(
+            message_id=assistant.id,
+            type="subtask",
+            state="running",
+            title=str(event.get("description", "")),
+            meta={
+                "subtask_id": event.get("subtask_id", ""),
+                "agent": event.get("agent", ""),
+                "child_session_id": event.get("child_session_id", ""),
+                "model": event.get("model", ""),
+                "reasoning_effort": event.get("reasoning_effort", ""),
+            },
+        )
+        self._run_context(str(session.id)).get("subtask_parts", {})[
+            str(event.get("subtask_id", ""))
+        ] = str(part.id)
+        await self._publish(
+            session,
+            assistant,
+            {
+                "subtask_id": event.get("subtask_id", ""),
+                "child_session_id": event.get("child_session_id", ""),
+                "agent": event.get("agent", ""),
+                "description": event.get("description", ""),
+                "part_id": str(part.id),
+                "model": event.get("model", ""),
+                "reasoning_effort": event.get("reasoning_effort", ""),
+            },
+            event_name=FRONTEND_EVENT_SUBTASK_STARTED,
+        )
 
     async def _persist_part_updated(
         self,
@@ -568,12 +522,7 @@ class RunTimeline:
 
     async def _complete_stream_part(self, run_ctx: dict[str, Any], slot: str) -> None:
         """Complete+clear one running text/reasoning stream slot (best-effort)."""
-        part_id = run_ctx.pop(slot, None)
-        if part_id is None:
-            return
-        part = await sync_to_async(self.parts.get_by_id)(part_id)
-        if part is not None:
-            await sync_to_async(self.parts.mark_state)(part, "completed")
+        await self._complete_part(run_ctx.pop(slot, None))
 
     async def close_stream_parts(self, session: HarnessSession) -> None:
         """Close open text/reasoning streams before a non-text part boundary."""
@@ -662,32 +611,25 @@ class RunTimeline:
         output: str,
     ) -> None:
         """Publish a terminal tool or subtask part after a user abort."""
-        workspace_id = str(session.workspace_id)
-        session_id = str(session.id)
-        message_id = str(assistant.id)
         if part.type == "subtask":
             meta = part.meta or {}
-            await self._emit(
-                FRONTEND_EVENT_SUBTASK_FINISHED,
+            await self._publish(
+                session,
+                assistant,
                 {
-                    "workspace_id": workspace_id,
-                    "session_id": session_id,
-                    "message_id": message_id,
                     "subtask_id": str(meta.get("subtask_id", "")),
                     "child_session_id": str(meta.get("child_session_id", "")),
                     "agent": str(meta.get("agent", "")),
                     "status": "aborted",
                     "summary": _socket_text(output, limit=240),
                 },
-                workspace_id,
+                event_name=FRONTEND_EVENT_SUBTASK_FINISHED,
             )
             return
-        await self._emit(
-            FRONTEND_EVENT_PART,
+        await self._publish(
+            session,
+            assistant,
             {
-                "workspace_id": workspace_id,
-                "session_id": session_id,
-                "message_id": message_id,
                 "delta": {
                     "tool_error": _socket_text(output, limit=240) or "Tool failed",
                     "title": _socket_text(part.title or "", limit=240),
@@ -696,7 +638,6 @@ class RunTimeline:
                 },
                 "part_id": str(part.id),
             },
-            workspace_id,
         )
 
     async def append_tail_text(
