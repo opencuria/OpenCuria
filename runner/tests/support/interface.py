@@ -1,12 +1,54 @@
-"""Explicit in-memory transport adapter for persistent executor contract tests."""
+"""In-memory transport adapters and operation command factories."""
 
+from __future__ import annotations
+
+import uuid
 from functools import partial
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
+from src.application import RunnerApplication
 from src.operations.executor import COMMANDS, OperationExecutor
+from src.operations.journal import Journal
+
+WORKSPACE = str(uuid.UUID(int=101))
+OPERATION = str(uuid.UUID(int=102))
 
 
-def make_executor(socket, journal, reconciler=None, observer=None):
+def command(operation_id: str = OPERATION, target: str = WORKSPACE) -> dict:
+    """Return the envelope the backend sends for one durable operation."""
+    return {
+        "operation_id": operation_id,
+        "task_id": operation_id,
+        "target": target,
+        "runner_id": "runner",
+        "attempt": 1,
+        "workspace_id": target,
+    }
+
+
+def snapshot(state=None, *, workspace_id: str = WORKSPACE, complete: bool = True):
+    """Return a runner inventory with at most one workspace resource."""
+    resources = []
+    if state is not None:
+        resources.append(
+            {"kind": "workspace", "state": state, "metadata": {"workspace_id": workspace_id}}
+        )
+    return {"complete": complete, "runtimes": [{"resources": resources}]}
+
+
+class Socket:
+    """Socket.IO stand-in that records handlers and emits."""
+
+    def __init__(self, handler=None) -> None:
+        self.handlers = {"/": {event: handler or AsyncMock() for event in COMMANDS}}
+        self.emit = AsyncMock()
+
+    def on(self, event, handler) -> None:
+        self.handlers["/"][event] = handler
+
+
+def make_executor(socket, journal, reconciler=None, observer=None) -> OperationExecutor:
     """Wire fake transport callbacks and typed handlers without modifying emit."""
     handlers = dict(socket.handlers["/"])
 
@@ -30,8 +72,132 @@ def make_executor(socket, journal, reconciler=None, observer=None):
     return executor
 
 
+def executor_for(tmp_path, observation=None, handler=None):
+    """Executor over a fresh journal whose observer reports *observation*."""
+    observer = SimpleNamespace(
+        inventory_for_runner=AsyncMock(return_value=observation or snapshot())
+    )
+    socket = Socket(handler)
+    journal = Journal(str(tmp_path), defer_recovery=True)
+    return make_executor(socket, journal, observer=observer), socket, observer
+
+
 def make_interface(service, settings):
     """Construct the same application graph used by the runner entry point."""
-    from src.application import RunnerApplication
-
     return RunnerApplication(service, settings).interface
+
+
+class FakeWorkspaceService:
+    """Workspace service double for transport tests (desktop leases simulated)."""
+
+    def __init__(self) -> None:
+        self.registry = SimpleNamespace(
+            cached_workspaces=Mock(return_value={}),
+            sync_from_runtime=AsyncMock(),
+            get_workspace_heartbeat_statuses=AsyncMock(return_value=[]),
+        )
+        self.lifecycle = SimpleNamespace(
+            create_workspace=AsyncMock(side_effect=self._create_workspace),
+            inject_credentials=AsyncMock(side_effect=self._inject_credentials),
+        )
+        self.recover_desktop_sessions_from_runtime = AsyncMock()
+        self.refresh_credential_presence = AsyncMock()
+        # WebSocket terminal and image handlers call the managers directly.
+        self.terminal_manager = AsyncMock()
+        self.images = AsyncMock()
+        self.images.create_workspace_from_image_artifact = AsyncMock(
+            side_effect=self._create_workspace_from_image_artifact
+        )
+        # WebSocket desktop handlers use the manager directly, as the real
+        # WorkspaceService composition does.
+        self.desktop = self._FakeDesktop()
+
+    class _FakeDesktop:
+        def __init__(self) -> None:
+            self.epoch = "runner-desktop-epoch"
+            self.sessions = {}
+            self.desktop_action = AsyncMock(side_effect=self._desktop_action)
+
+        async def _desktop_action(self, workspace_id, action, args=None):
+            args = args or {}
+            session = self.sessions.get(workspace_id)
+            generation = getattr(session, "generation", 0)
+            if action == "hold":
+                generation += 1
+                session = SimpleNamespace(
+                    port=6901,
+                    viewer_held=args.get("kind") == "viewer",
+                    computeruse_run_ids=set(),
+                    generation=generation,
+                )
+                self.sessions[workspace_id] = session
+                return {
+                    "ok": True,
+                    "port": session.port,
+                    "viewer": session.viewer_held,
+                    "computer_use": False,
+                    "generation": generation,
+                    "epoch": self.epoch,
+                }
+            if action == "release":
+                if session is not None and args.get("kind") == "viewer":
+                    session.viewer_held = False
+                process_alive = bool(
+                    session
+                    and (session.viewer_held or session.computeruse_run_ids)
+                )
+                if not process_alive:
+                    self.sessions.pop(workspace_id, None)
+                return {
+                    "ok": True,
+                    "stopped": not process_alive,
+                    "process_alive": process_alive,
+                    "viewer_held": bool(session and session.viewer_held),
+                    "computer_use_active": bool(
+                        session and session.computeruse_run_ids
+                    ),
+                    "generation": generation,
+                    "epoch": self.epoch,
+                }
+            raise AssertionError(f"Unexpected desktop action in task handler: {action}")
+
+        def get_desktop_generation(self, workspace_id):
+            return getattr(self.get_desktop_session(workspace_id), "generation", 0)
+
+        def get_desktop_guest_ip(self, workspace_id):
+            return "127.0.0.1"
+
+        def get_desktop_network_name(self, workspace_id):
+            return "workspace-net"
+
+        def get_desktop_session(self, workspace_id):
+            return self.sessions.get(workspace_id)
+
+        def get_desktop_state_payload(self, workspace_id):
+            session = self.get_desktop_session(workspace_id)
+            if session is None:
+                return None
+            return {
+                "workspace_id": str(workspace_id),
+                "port": session.port,
+                "guest_ip": self.get_desktop_guest_ip(workspace_id),
+                "viewer": session.viewer_held,
+                "computer_use": bool(session.computeruse_run_ids),
+                "generation": session.generation,
+                "epoch": self.epoch,
+            }
+
+    async def _create_workspace_from_image_artifact(self, **kwargs):
+        return kwargs["new_workspace_id"], bool(
+            kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
+        )
+
+    async def _create_workspace(self, **kwargs):
+        return kwargs.get("workspace_id") or uuid.uuid4(), bool(
+            kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
+        )
+
+    async def _inject_credentials(self, workspace_id, **kwargs):
+        return bool(
+            kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
+        )
