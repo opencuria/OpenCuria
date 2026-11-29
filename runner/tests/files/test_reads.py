@@ -260,7 +260,3 @@ class PathValidationTests(unittest.TestCase):
     def test_sanitize_exec_workdir_rejects_newlines(self) -> None:
         with self.assertRaises(ValueError):
             sanitize_exec_workdir("/tmp\n")
-
-
-if __name__ == "__main__":
-    unittest.main()

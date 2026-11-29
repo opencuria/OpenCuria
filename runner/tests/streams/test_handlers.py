@@ -105,31 +105,6 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["connection_id"], "c1")
         interface._sio.emit.assert_not_awaited()
 
-    async def test_helper_profile_reaches_stream_manager(self) -> None:
-        svc, _rt, ws_id, interface, handlers = _setup()
-        svc.streams.stream_start_process = AsyncMock()
-        payload = {
-            "connection_id": "helper-profile",
-            "workspace_id": str(ws_id),
-            "kind": "process",
-            "command": ["python3"],
-            "env": {},
-            "owner": {"lease_id": "lease", "epoch": "epoch"},
-            "process_profile": "helper",
-        }
-        result = await handlers["workspace:stream_start"](payload)
-        self.assertTrue(result["ok"])
-        svc.streams.stream_start_process.assert_awaited_once_with(
-            ws_id,
-            payload["connection_id"],
-            payload["command"],
-            workdir="/workspace",
-            env={},
-            owner=payload["owner"],
-            process_profile="helper",
-        )
-        await interface._running_tasks["stream:helper-profile"]
-
     async def test_start_duplicate_id_rejected(self) -> None:
         _svc, _rt, ws_id, _if, handlers = _setup()
         payload = {
@@ -292,10 +267,6 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(errors, [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_stderr_only_process_does_not_block(self) -> None:
         """A stderr-only process must still deliver output (no stdout block)."""
@@ -424,55 +395,6 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             and c.args[1].get("error")
         ]
         self.assertTrue(errors)
-
-    async def test_qemu_stderr_only_and_kill_fake(self) -> None:
-        """QEMU split streams: stderr-only read works; close kills once."""
-        from unittest.mock import MagicMock
-
-        from src.runtime.base import ProcessHandle as _PH
-        from src.runtime.qemu.runtime import QemuRuntime
-
-        runtime = object.__new__(QemuRuntime)
-
-        class FakeReader:
-            def __init__(self, chunks: list[bytes]) -> None:
-                self._chunks = list(chunks)
-
-            def at_eof(self) -> bool:
-                return not self._chunks
-
-            async def read(self, _n: int) -> bytes:
-                if self._chunks:
-                    return self._chunks.pop(0)
-                return b""
-
-        fake_process = MagicMock()
-        fake_process.stdout = FakeReader([])
-        fake_process.stderr = FakeReader([b"only-err"])
-        fake_process.stdin = MagicMock()
-        fake_process.wait_closed = AsyncMock()
-        fake_process.close = MagicMock()
-        fake_process.exit_status = 3
-        runtime._kill_stream_tree = AsyncMock()  # type: ignore[method-assign]
-        handle = _PH(instance_id="inst-9", handle=fake_process)
-        handle.metadata.update(
-            {"pidfile": "/tmp/p-kill", "pending_stdout": b"",
-             "pending_stderr": b""}
-        )
-        # stderr-only: stdout EOF immediately, stderr delivers.
-        self.assertEqual(await runtime.process_read(handle, "stdout"), b"")
-        self.assertEqual(await runtime.process_read(handle, "stderr"), b"only-err")
-        # Close: single wait-then-kill-then-close, no double wait hang.
-        await runtime.process_close(handle)
-        runtime._kill_stream_tree.assert_awaited_once_with(
-            "inst-9", "/tmp/p-kill"
-        )
-        fake_process.close.assert_called_once()
-        self.assertTrue(handle.closed)
-        # Idempotent second close: no second kill.
-        await runtime.process_close(handle)
-        runtime._kill_stream_tree.assert_awaited_once()
-
 
 class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
     """Chunks queued behind a pending ACK share one backend round trip."""

@@ -355,7 +355,3 @@ class LiveClipboardSelectionTests(unittest.TestCase):
         result = self._run_helper()
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
         self.assertEqual(result.stdout, selected.encode("utf-8"))
-
-
-if __name__ == "__main__":
-    unittest.main()

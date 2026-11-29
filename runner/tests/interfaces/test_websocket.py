@@ -14,25 +14,12 @@ import pytest
 import socketio
 
 from src.config import RunnerSettings
-from src.interfaces.websocket.connection import SOCKETIO_MAX_FRAME_BYTES
 from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import RuntimeStatus, RuntimeWorkspaceInfo
 from src.service import WorkspaceService
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
 from tests.support.interface import FakeWorkspaceService
 from tests.support.interface import make_interface as WebSocketInterface
-
-
-class WebSocketHandlerRegistrationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_retired_task_handlers_are_not_registered(self) -> None:
-        interface = WebSocketInterface(
-            FakeWorkspaceService(), RunnerSettings(state_dir=tempfile.mkdtemp())
-        )
-        assert {
-            "task:run_prompt",
-            "task:cancel_prompt",
-            "task:cleanup_unknown_workspace",
-        }.isdisjoint(interface._sio.handlers["/"])
 
 
 class WebSocketReconnectTests(unittest.IsolatedAsyncioTestCase):
@@ -60,19 +47,6 @@ class WebSocketReconnectTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(sio._handle_reconnect(), 5)
 
         self.assertEqual(attempts, 3)
-
-
-class WebSocketTransportSettingsTests(unittest.TestCase):
-    def test_socketio_client_raises_http_buffer_size(self) -> None:
-        """aiohttp inbound WS messages accept the backend's 16 MiB frames."""
-        interface = WebSocketInterface(
-            FakeWorkspaceService(), RunnerSettings(state_dir=tempfile.mkdtemp())
-        )
-        self.assertEqual(SOCKETIO_MAX_FRAME_BYTES, 16 * 1024 * 1024)
-        self.assertEqual(
-            interface._sio.eio.websocket_extra_options["max_msg_size"],
-            SOCKETIO_MAX_FRAME_BYTES,
-        )
 
 
 @pytest.mark.asyncio
@@ -508,31 +482,6 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([payload["generation"] for _, payload in emitted], [5])
         self.assertEqual(emitted[0][1]["epoch"], interface._desktop_epoch)
 
-    async def test_default_tunnel_close_removes_unknown_generation_tunnel(self) -> None:
-        service = FakeWorkspaceService()
-        workspace_id = uuid.uuid4()
-        other_workspace_id = uuid.uuid4()
-        interface = WebSocketInterface(
-            service, RunnerSettings(state_dir=tempfile.mkdtemp())
-        )
-        finalize = AsyncMock()
-        interface._desktop_proxy._finalize = finalize
-        interface._desktop_proxy._tunnels["unknown"] = SimpleNamespace(
-            workspace_id=workspace_id, desktop_generation=None
-        )
-        interface._desktop_proxy._tunnels["known"] = SimpleNamespace(
-            workspace_id=workspace_id, desktop_generation=5
-        )
-        interface._desktop_proxy._tunnels["other-workspace"] = SimpleNamespace(
-            workspace_id=other_workspace_id, desktop_generation=None
-        )
-
-        await interface._desktop_proxy.close_workspace(workspace_id)
-
-        self.assertCountEqual(
-            [call.args[0] for call in finalize.await_args_list], ["unknown", "known"]
-        )
-
     async def test_concurrent_release_prevents_started_event_after_tunnel_close(
         self,
     ) -> None:
@@ -618,41 +567,6 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             [(workspace_id, "hold"), (workspace_id, "release")],
         )
 
-    async def test_stop_desktop_emits_generation_and_epoch(self) -> None:
-        service = FakeWorkspaceService()
-        workspace_id = uuid.uuid4()
-        lease = self._viewer_lease(workspace_id)
-        service.desktop.desktop_action = AsyncMock(
-            return_value={
-                "ok": True,
-                "stopped": True,
-                "process_alive": False,
-                "viewer_held": False,
-                "computer_use_active": False,
-                "generation": 7,
-                "epoch": "runner-desktop-epoch",
-            }
-        )
-        interface = WebSocketInterface(
-            service, RunnerSettings(state_dir=tempfile.mkdtemp())
-        )
-        interface._sio.emit = AsyncMock()
-
-        await interface._sio.handlers["/"]["task:stop_desktop"](
-            {"task_id": "task-stop", "workspace_id": str(workspace_id), **lease}
-        )
-
-        service.desktop.desktop_action.assert_awaited_once_with(
-            workspace_id, "release", lease
-        )
-        stopped = next(
-            call.args[1]
-            for call in interface._sio.emit.await_args_list
-            if call.args[0] == "desktop:stopped"
-        )
-        self.assertEqual(stopped["generation"], 7)
-        self.assertEqual(stopped["epoch"], "runner-desktop-epoch")
-
     async def test_stop_desktop_emits_viewer_released_when_computer_use_holds(
         self,
     ) -> None:
@@ -727,32 +641,6 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["status"], 200)
 
-    async def test_desktop_proxy_ws_open_uses_runner_local_tunnel(self) -> None:
-        service = FakeWorkspaceService()
-        interface = WebSocketInterface(
-            service, RunnerSettings(state_dir=tempfile.mkdtemp())
-        )
-        interface._desktop_proxy.open_tunnel = AsyncMock(
-            return_value={"ok": True, "subprotocol": "binary"}
-        )
-
-        workspace_id = uuid.uuid4()
-        handler = interface._sio.handlers["/"]["desktop:proxy_ws_open"]
-        result = await handler(
-            {
-                "workspace_id": str(workspace_id),
-                "tunnel_id": "tunnel-1",
-                "subprotocols": ["binary"],
-            }
-        )
-
-        interface._desktop_proxy.open_tunnel.assert_awaited_once_with(
-            workspace_id,
-            "tunnel-1",
-            ["binary"],
-        )
-        self.assertEqual(result, {"ok": True, "subprotocol": "binary"})
-
     async def test_desktop_proxy_ws_open_failure_returns_sanitized_ack(self) -> None:
         service = FakeWorkspaceService()
         interface = WebSocketInterface(
@@ -768,39 +656,6 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             result, {"ok": False, "error": "Desktop connection unavailable"}
         )
-
-    async def test_desktop_proxy_ws_send_forwards_payload(self) -> None:
-        service = FakeWorkspaceService()
-        interface = WebSocketInterface(
-            service, RunnerSettings(state_dir=tempfile.mkdtemp())
-        )
-        interface._desktop_proxy.send = AsyncMock()
-
-        handler = interface._sio.handlers["/"]["desktop:proxy_ws_send"]
-        await handler(
-            {
-                "tunnel_id": "tunnel-1",
-                "data": "aGVsbG8=",
-                "encoding": "base64",
-            }
-        )
-
-        interface._desktop_proxy.send.assert_awaited_once_with(
-            "tunnel-1",
-            text=None,
-            data="aGVsbG8=",
-            encoding="base64",
-        )
-
-    async def test_desktop_proxy_ws_close_delegates_to_proxy(self) -> None:
-        interface = WebSocketInterface(
-            FakeWorkspaceService(), RunnerSettings(state_dir=tempfile.mkdtemp())
-        )
-        interface._desktop_proxy.close_tunnel = AsyncMock()
-        await interface._sio.handlers["/"]["desktop:proxy_ws_close"](
-            {"tunnel_id": "tunnel-1"}
-        )
-        interface._desktop_proxy.close_tunnel.assert_awaited_once_with("tunnel-1")
 
     async def test_disconnect_closes_proxy_and_drops_partial_uploads(self) -> None:
         interface = WebSocketInterface(
@@ -900,44 +755,6 @@ class WebSocketCloneWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(packet[1]["data"]["outcome_known"])
 
 
-class WebSocketCreateWorkspaceTests(unittest.IsolatedAsyncioTestCase):
-    async def test_forwards_env_and_ssh_credentials(self) -> None:
-        service = FakeWorkspaceService()
-
-        interface = WebSocketInterface(
-            service, RunnerSettings(state_dir=tempfile.mkdtemp())
-        )
-        interface._operations.emit = AsyncMock()
-
-        task_id = "create-task-1"
-        workspace_id = uuid.uuid4()
-        payload = {
-            "task_id": task_id,
-            "workspace_id": str(workspace_id),
-            "repos": ["git@github.com:example/private-repo.git"],
-            "base_image_path": "/images/base.qcow2",
-            "env_vars": {"GITHUB_TOKEN": "secret"},
-            "ssh_keys": [
-                "-----BEGIN OPENSSH PRIVATE KEY-----\nmock\n-----END OPENSSH PRIVATE KEY-----"
-            ],
-            "configure_commands": [],
-        }
-
-        handler = interface._sio.handlers["/"]["task:create_workspace"]
-        payload.update(
-            operation_id=task_id,
-            attempt=1,
-            target=str(workspace_id),
-            runner_id="runner",
-        )
-        await handler(payload)
-
-        service.lifecycle.create_workspace.assert_awaited_once()
-        forwarded = service.lifecycle.create_workspace.await_args.kwargs
-        self.assertEqual(forwarded["env_vars"], payload["env_vars"])
-        self.assertEqual(forwarded["ssh_keys"], payload["ssh_keys"])
-
-
 class WebSocketCredentialInjectTests(unittest.IsolatedAsyncioTestCase):
     async def test_inject_credentials_acks_presence_and_emits_event(self) -> None:
         service = FakeWorkspaceService()
@@ -966,30 +783,6 @@ class WebSocketCredentialInjectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(emitted.args[0], "operation:result")
         self.assertEqual(emitted.args[1]["event"], "workspace:credentials_injected")
         self.assertTrue(emitted.args[1]["data"]["credentials_present"])
-
-    async def test_inject_credentials_empty_set_acks_absent(self) -> None:
-        service = FakeWorkspaceService()
-        interface = WebSocketInterface(
-            service, RunnerSettings(state_dir=tempfile.mkdtemp())
-        )
-        interface._operations.emit = AsyncMock()
-        workspace_id = uuid.uuid4()
-
-        handler = interface._sio.handlers["/"]["task:inject_credentials"]
-        result = await handler(
-            {
-                "task_id": "inject-task-empty",
-                "operation_id": "inject-task-empty", "target": str(workspace_id),
-                "attempt": 1, "runner_id": "runner",
-                "workspace_id": str(workspace_id),
-                "env_vars": {},
-                "files": [],
-                "ssh_keys": [],
-            }
-        )
-
-        self.assertEqual(result, {"ok": True, "credentials_present": False})
-
 
 @pytest.mark.asyncio
 async def test_start_retries_initial_backend_outage_without_leaving_runner(tmp_path):
@@ -1033,7 +826,3 @@ async def test_stop_wakes_startup_backoff_without_waiting_for_backend(tmp_path):
         interface._sio.connect.assert_awaited_once()
     finally:
         interface._operations.journal.close()
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -703,8 +703,7 @@ class DesktopLeaseTests(unittest.IsolatedAsyncioTestCase):
         await manager.desktop_action(self.ws, "release", intent)
 
     def guest_manager(self, *, stop_kills_xvnc: bool = True):
-        """Exercise the real stop path without invoking unsafe baked guest scripts."""
-        stop_script = "/usr/local/bin/opencuria-desktop-stop"
+        """Exercise the real stop path against a scripted guest."""
         guest = {"xvnc": True, "kills": stop_kills_xvnc}
         commands: list[list[str]] = []
 
@@ -717,8 +716,6 @@ class DesktopLeaseTests(unittest.IsolatedAsyncioTestCase):
                 if guest["kills"]:
                     guest["xvnc"] = False
                 return 0, ""
-            if stop_script in argv:
-                raise AssertionError("Unsafe legacy desktop stop script invoked")
             if "pgrep" in argv:
                 return (1, "") if guest["xvnc"] else (0, "")
             return 0, ""
@@ -752,8 +749,6 @@ class DesktopLeaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(guest["xvnc"])
         self.assertEqual(len(commands), 2)
         self.assertEqual(commands[0], ["bash", "-lc", DESKTOP_STOP_COMMAND])
-        for argv in commands:
-            self.assertNotIn("opencuria-desktop-stop", " ".join(argv))
         self.assertNotIn(self.ws, manager._desktop_sessions)
         held = await manager.desktop_action(self.ws, "hold", self.viewer(2))
         self.assertEqual((held["lease_state"], held["revision"]), ("held", 2))

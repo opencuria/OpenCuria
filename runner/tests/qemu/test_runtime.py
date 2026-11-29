@@ -30,7 +30,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
     async def test_recreation_refreshes_identity_even_when_network_is_unchanged(
         self,
     ) -> None:
-        """Reset must invalidate both legacy and newly captured cloud-init caches."""
+        """Every recreation writes a fresh instance identity into the seed."""
         seeds: list[tuple[str, str]] = []
 
         async def create_iso(*args: str, **kwargs: object) -> SimpleNamespace:
@@ -528,7 +528,3 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertIsNone(usage)
                 self.runtime._get_domain.assert_not_called()
-
-
-if __name__ == "__main__":
-    unittest.main()

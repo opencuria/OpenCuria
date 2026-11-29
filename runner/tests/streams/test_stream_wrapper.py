@@ -62,10 +62,6 @@ class StreamWrapperTests(unittest.TestCase):
         self.assertIn("'a'\"'\"'b\"c; rm -rf /'", quoted)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class StreamWrapperLocalProcessTests(unittest.TestCase):
     """Real local subprocess: pidfile = session-leader PID/PGID, killable."""
 

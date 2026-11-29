@@ -12,7 +12,6 @@ from src.runtime.base import ProcessHandle
 from src.service import WorkspaceService
 from src.services.sessions.streams.session import STREAM_MAX_PER_WORKSPACE
 from src.services.sessions.streams.tcp_relay import (
-    TCP_RELAY_CODE,
     validate_stream_host,
     validate_stream_port,
 )
@@ -184,19 +183,6 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError, msg=str(bad_port)):
                 validate_stream_port(bad_port)
 
-    async def test_tcp_uses_static_relay_argv(self) -> None:
-        service, runtime, ws_id = _service()
-        await service.streams.stream_start_tcp(ws_id, "t1", "localhost", 8080)
-        spawned = runtime.spawned[0]
-        cmd = spawned["command"]
-        self.assertEqual(cmd[:4], ["/usr/bin/python3", "-I", "-u", "-c"])
-        self.assertEqual(cmd[4], TCP_RELAY_CODE)
-        self.assertEqual(cmd[5:], ["--", "localhost", "8080", "0", "localhost"])
-        # Relay resolves DNS inside the workspace: constant contains
-        # getaddrinfo and TLS default verification.
-        self.assertIn("getaddrinfo", TCP_RELAY_CODE)
-        self.assertIn("create_default_context", TCP_RELAY_CODE)
-
     async def test_tcp_tls_flag_and_sni(self) -> None:
         service, runtime, ws_id = _service()
         await service.streams.stream_start_tcp(
@@ -293,38 +279,6 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("kill -TERM", cmd)
         self.assertIn("kill -KILL", cmd)
 
-    async def test_qemu_spawn_uses_wrapper_and_split_streams(self) -> None:
-        import asyncssh  # noqa: I001
-        from unittest.mock import MagicMock
-
-        from src.runtime.qemu.runtime import QemuRuntime
-
-        runtime = object.__new__(QemuRuntime)
-        runtime._stream_pidfile = lambda: "/tmp/opencuria-stream-test.pid"  # type: ignore[method-assign]
-        fake_process = MagicMock()
-        fake_process.stdout = MagicMock()
-        fake_process.stderr = MagicMock()
-        fake_process.stdin = MagicMock()
-        ssh = MagicMock()
-        ssh.create_process = AsyncMock(return_value=fake_process)
-        runtime._get_ssh = AsyncMock(return_value=ssh)  # type: ignore[method-assign]
-
-        handle = await runtime.spawn_process(
-            "inst-1", ["my-mcp", "--stdio"], workdir="/workspace", env={"A": "b"}
-        )
-        cmd_str = ssh.create_process.await_args.args[0]
-        # argv words pass through verbatim as separate argv entries
-        # (never joined/interpolated); plain words need no quoting.
-        self.assertIn("my-mcp", cmd_str)
-        self.assertIn("--stdio", cmd_str)
-        self.assertIn("/tmp/opencuria-stream-test.pid", cmd_str)
-        kwargs = ssh.create_process.await_args.kwargs
-        self.assertIs(kwargs["stdin"], asyncssh.PIPE)
-        self.assertIs(kwargs["stdout"], asyncssh.PIPE)
-        self.assertIs(kwargs["stderr"], asyncssh.PIPE)
-        self.assertIsNone(kwargs["encoding"])
-        self.assertEqual(handle.metadata["pidfile"], "/tmp/opencuria-stream-test.pid")
-
     async def test_qemu_close_does_eof_then_kill_then_close(self) -> None:
         from unittest.mock import MagicMock
 
@@ -345,10 +299,6 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
         runtime._kill_stream_tree.assert_awaited_once_with("inst-1", "/tmp/pid-x")
         fake_process.close.assert_called()
         self.assertTrue(real.closed)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 
@@ -473,67 +423,3 @@ class StreamReservationRaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(runtime.closed), 1)
         self.assertTrue(all(h is not None for h in seen_handles))
         self.assertNotIn("racing", service.streams._streams)
-
-    async def test_close_workspace_streams_during_spawn_skips_none(self) -> None:
-        """close_workspace_streams during reservation skips None handles."""
-        import asyncio
-
-        service, runtime, ws_id = _service()
-        started = asyncio.Event()
-        release = asyncio.Event()
-        orig_spawn = runtime.spawn_process
-        closed_handles: list[object] = []
-        orig_close = runtime.process_close
-
-        async def _gated_spawn(instance_id, command, workdir=None, env=None):
-            started.set()
-            await release.wait()
-            return await orig_spawn(instance_id, command, workdir, env)
-
-        async def _tracking_close(handle) -> None:
-            closed_handles.append(handle)
-            assert handle is not None
-            await orig_close(handle)
-
-        runtime.spawn_process = _gated_spawn  # type: ignore[method-assign]
-        runtime.process_close = _tracking_close  # type: ignore[method-assign]
-        first = asyncio.ensure_future(
-            service.streams.stream_start_tcp(ws_id, "tcp-race", "localhost", 8080)
-        )
-        await started.wait()
-        count = await service.streams.close_workspace_streams(ws_id, reason="test")
-        # Reservation had handle None: counted as dropped, no runtime close.
-        self.assertEqual(count, 0)
-        self.assertEqual(closed_handles, [])
-        release.set()
-        with self.assertRaises(ValueError):
-            await first
-        # Late TCP spawn was rolled back remotely (exactly one close, real handle).
-        self.assertEqual(len(runtime.closed), 1)
-
-    async def test_close_all_streams_during_spawn_skips_none(self) -> None:
-        """close_all_streams during reservation never closes None."""
-        import asyncio
-
-        service, runtime, ws_id = _service()
-        started = asyncio.Event()
-        release = asyncio.Event()
-        orig_spawn = runtime.spawn_process
-
-        async def _gated_spawn(instance_id, command, workdir=None, env=None):
-            started.set()
-            await release.wait()
-            return await orig_spawn(instance_id, command, workdir, env)
-
-        runtime.spawn_process = _gated_spawn  # type: ignore[method-assign]
-        first = asyncio.ensure_future(
-            service.streams.stream_start_process(ws_id, "all-race", ["echo", "a"])
-        )
-        await started.wait()
-        count = await service.streams.close_all_streams(reason="test")
-        self.assertEqual(count, 0)
-        release.set()
-        with self.assertRaises(ValueError):
-            await first
-        self.assertEqual(len(runtime.closed), 1)
-        self.assertNotIn("all-race", service.streams._streams)

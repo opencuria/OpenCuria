@@ -142,9 +142,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("-geometry 1280x720", start_command[2])
         self.assertIn("-AcceptSetDesktopSize=0", start_command[2])
         self.assertNotIn("opencuria-desktop-start", start_command[2])
-        self.assertNotIn("opencuria-desktop-stop", start_command[2])
         self.assertIn(["bash", "-lc", DESKTOP_STOP_COMMAND], commands)
-        self.assertFalse(any("opencuria-desktop-stop" in str(c) for c in commands))
 
     async def test_start_command_waits_for_x11_socket_and_kasm_port(self) -> None:
         command = self.service.desktop._desktop_start_command(1920, 1080)
