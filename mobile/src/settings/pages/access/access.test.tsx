@@ -16,11 +16,13 @@ import type {
   ApiKey,
   ApiKeyPermission,
   Credential,
+} from "@opencuria/client/types/credentials";
+import type {
   CredentialService,
-  OpenCuriaClient,
   Plugin,
   PluginUpdateIn,
-} from "@opencuria/client";
+} from "@opencuria/chat-core/plugins";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ResourceStore } from "../../resources";
 import type { SettingsChoice } from "../../SettingsContext";
 import { mockClient, renderSettingsPage, testUser } from "../../testUtils";

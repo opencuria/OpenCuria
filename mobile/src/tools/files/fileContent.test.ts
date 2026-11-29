@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { TEXT_PREVIEW_MAX_BYTES } from "@opencuria/chat-core/workspaceFiles";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import {
   BinaryFileError,
   delimiterFor,

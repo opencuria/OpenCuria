@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
 import { Select, SelectItem } from '@/components/ui/select'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
 import type { Plugin, PluginCredentialRequirement } from '@opencuria/chat-core/plugins'
 
 const catalog = vi.hoisted(() => ({

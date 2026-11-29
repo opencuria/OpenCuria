@@ -1,4 +1,4 @@
-import type { TokenPair } from "./types";
+import type { TokenPair } from "./types/account";
 
 export type FetchLike = typeof fetch;
 

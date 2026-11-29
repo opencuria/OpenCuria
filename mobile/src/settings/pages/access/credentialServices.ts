@@ -1,8 +1,6 @@
 import { slugify } from "@opencuria/chat-core/pluginForms";
-import type {
-  CredentialService,
-  CredentialServiceCreateInput,
-} from "@opencuria/client";
+import type { CredentialService } from "@opencuria/chat-core/plugins";
+import type { CredentialServiceCreateInput } from "@opencuria/client/types/credentials";
 
 export type CredentialServiceType =
   CredentialServiceCreateInput["credential_type"];

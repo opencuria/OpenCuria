@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { useHarnessStore } from '@/stores/harness'
-import { ApiRequestError } from '@/services/api'
+import { ApiRequestError } from '@opencuria/client/api'
 import {
   abortHarnessSession,
   listHarnessParts,

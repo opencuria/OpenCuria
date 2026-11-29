@@ -30,7 +30,8 @@ import {
   X,
 } from '@lucide/vue'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
-import type { FileNode, Skill } from '@/types'
+import type { FileNode } from '@/types'
+import type { SelectableSkill } from '@opencuria/chat-core/plugins'
 import { subscribeToWorkspace } from '@/services/socket'
 import {
   resolveCatalogModel,
@@ -43,10 +44,7 @@ import {
   type ProviderModel,
 } from '@opencuria/chat-core/harnessModels'
 import { loadEngineModelsCached, providerCatalogContext } from '@/lib/providerCatalog'
-import {
-  HARNESS_ENGINE_CONNECTION_CHANGED_EVENT,
-  listHarnessEngines,
-} from '@/services/harness.api'
+import { HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, listHarnessEngines } from '@/services/harness.api'
 import {
   loadRecentModels,
   recentCatalogModels,
@@ -118,7 +116,7 @@ const props = defineProps<{
   restoreLastSelection?: boolean
   /** Persisted session model, never the editable composer selection. */
   sessionModel?: string
-  skillOptions?: Skill[]
+  skillOptions?: SelectableSkill[]
   /**
    * External mention navigation state mirrored from the parent sheet stack.
    * When `mentionControlled` is true the input renders no popup itself and

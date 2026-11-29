@@ -5,9 +5,11 @@ import { nextTick } from 'vue'
 
 import GitMergeDialog from './GitMergeDialog.vue'
 import * as gitApi from '@/services/git.api'
-import { ApiRequestError } from '@/services/api'
+import { ApiRequestError } from '@opencuria/client/api'
 import { useGitStore } from '@/stores/git'
-import { makeRawChange, makeRepoSnapshot,
+import {
+  makeRawChange,
+  makeRepoSnapshot,
   setupGitRepos,
 } from '@/stores/git.fixtures'
 

@@ -10,20 +10,14 @@ import {
 } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import {
-  KeyboardController,
-  KeyboardEvents,
-} from "react-native-keyboard-controller";
+import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 import { CircleDot, SquarePen } from "lucide-react-native";
 import type { PointerMode } from "@opencuria/chat-core/visualRecording";
-import type { HarnessConversation } from "@opencuria/client";
+import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import { PublishedAppCard } from "../apps/PublishedAppCard";
 import { appScope } from "../apps/appPresentation";
 import { useApps } from "../apps/useApps";
-import {
-  CompanionSheet,
-  type SheetDetent,
-} from "../apps/companion/CompanionSheet";
+import { CompanionSheet, type SheetDetent } from "../apps/companion/CompanionSheet";
 import { CompanionChatList } from "../apps/companion/CompanionChatList";
 import {
   DEFAULT_MENU_TRIGGERS,
@@ -38,18 +32,12 @@ import {
   type CompanionMenuTriggers,
   type CompanionRegion,
 } from "../apps/companion/companionNative";
-import {
-  lastCompanionChat,
-  rememberCompanionChat,
-} from "../apps/companion/companionMemory";
+import { lastCompanionChat, rememberCompanionChat } from "../apps/companion/companionMemory";
 import { useAppSurface } from "../apps/companion/useAppSurface";
 import { PointerOverlay } from "../components/PointerOverlay";
 import { RecordingBar, recordingBarRegion } from "../components/RecordingBar";
 import { recordingHint } from "../components/RecordingOverlay";
-import {
-  WorkspaceChatSheets,
-  WorkspaceChatView,
-} from "../components/WorkspaceChatView";
+import { WorkspaceChatSheets, WorkspaceChatView } from "../components/WorkspaceChatView";
 import { useChromeTopInset, useHiddenBottom } from "../ui/chromeInset";
 import type { NativeMenuAction } from "../ui/NativeMenu";
 import { SheetStack } from "../ui/SheetStack";

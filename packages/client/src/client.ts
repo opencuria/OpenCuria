@@ -33,10 +33,12 @@ import type {
   MobileDeviceRegistration,
   PushCapabilities,
   AuthUser,
-  HarnessConversation,
+  TokenPair,
+} from "./types/account";
+import type { HarnessConversation } from "@opencuria/chat-core/harness";
+import type {
   ImageCaptureInput,
   ImageCaptureResult,
-  TokenPair,
   Workspace,
   WorkspaceCreateInput,
   WorkspaceCreateResult,
@@ -44,7 +46,7 @@ import type {
   WorkspaceTask,
   WorkspaceUpdateInput,
   WorkspaceUpdateResult,
-} from "./types";
+} from "./types/workspaces";
 
 export interface CreateClientOptions {
   apiBaseUrl: string;

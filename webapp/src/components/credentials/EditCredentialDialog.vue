@@ -13,7 +13,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useCredentialStore } from '@/stores/credentials'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
 
 const props = defineProps<{
   credential: Credential | null

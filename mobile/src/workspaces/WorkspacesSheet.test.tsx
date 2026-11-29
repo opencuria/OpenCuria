@@ -8,7 +8,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import type { OpenCuriaClient, Workspace } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { WorkspacesSheet } from "./WorkspacesSheet";
 

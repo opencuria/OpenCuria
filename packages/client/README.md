@@ -4,7 +4,7 @@ Framework-neutral REST, Socket.IO and workspace-file client for web and Expo. ES
 source only; no browser globals, Vue or storage access.
 
 ```ts
-import { createClient } from '@opencuria/client'
+import { createClient } from '@opencuria/client/client'
 
 const client = createClient({
   apiBaseUrl: 'https://curia.example/api/v1',
@@ -21,9 +21,10 @@ client.realtime.connect()
 const release = client.realtime.subscribeWorkspace(workspaces[0].id)
 ```
 
-- Groups: `api`, `auth`, `workspaces`, `conversations`, `harness`, `skills`, `files`,
-  `desktop`, `voice`; exact signatures in `src/index.ts`. The webapp builds its chat bindings
-  with `createHarnessApi` from `@opencuria/client/harness`.
+- Import modules directly (`@opencuria/client/<module>`); REST payload types live in
+  `src/types/<domain>.ts`. Groups: `api`, `auth`, `workspaces`, `conversations`,
+  `harness`, `skills`, `files`, `desktop`, `voice` (`src/client.ts`). The webapp builds
+  its chat bindings with `createHarnessApi` from `@opencuria/client/harness`.
 - Errors are `ApiRequestError` (`status`, `code`, `data`). A 401 refreshes once and
   retries; only a failed refresh expires the session.
 - Requests time out after 30 s (`requestTimeoutMs`) and are never replayed.

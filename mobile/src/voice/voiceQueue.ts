@@ -1,22 +1,13 @@
 import { File } from "expo-file-system";
-import {
-  chatInputCacheKey,
-  type ChatInputScope,
-} from "@opencuria/chat-core/chatInputCache";
+import { chatInputCacheKey, type ChatInputScope } from "@opencuria/chat-core/chatInputCache";
 import {
   appendDictation,
   voiceRecordingDuration,
   type DictationRecordingKind,
 } from "@opencuria/chat-core/voiceInput";
-import {
-  VoiceTranscriptionQueue,
-  type VoiceTranscriptText,
-} from "@opencuria/chat-core/voiceTranscriptions";
-import type { OpenCuriaClient } from "@opencuria/client";
-import type {
-  ComposerVoiceNotice,
-  ComposerVoiceReceiver,
-} from "../components/ComposerVoice";
+import { VoiceTranscriptionQueue, type VoiceTranscriptText } from "@opencuria/chat-core/voiceTranscriptions";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { ComposerVoiceNotice, ComposerVoiceReceiver } from "../components/ComposerVoice";
 import { attachVisualClip } from "./visualClips";
 import { AppVoiceConnectivity } from "./voiceConnectivity";
 import {

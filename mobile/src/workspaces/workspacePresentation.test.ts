@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Workspace } from "@opencuria/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import {
   autoStopLabel,
   formatMemory,

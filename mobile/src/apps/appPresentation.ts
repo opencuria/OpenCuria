@@ -1,4 +1,4 @@
-import type { PublishedApp } from "@opencuria/client";
+import type { PublishedApp } from "@opencuria/client/types/apps";
 import { describeServerUrl } from "../screens/serverConfig";
 import type { InstalledApp } from "./appInstaller";
 

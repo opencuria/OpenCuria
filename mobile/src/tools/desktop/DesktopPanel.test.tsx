@@ -9,7 +9,7 @@ import {
   screen,
   within,
 } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../../ui/theme";
 import { currentToast, dismissToast } from "../../ui/toast";
 import { DesktopPanel } from "./DesktopPanel";

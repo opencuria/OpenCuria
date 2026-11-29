@@ -12,7 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useCredentialStore } from '@/stores/credentials'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
 
 const props = defineProps<{
   credential: Credential | null

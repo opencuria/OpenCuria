@@ -1,8 +1,5 @@
-import type {
-  Credential,
-  CredentialService,
-  CredentialUpdateInput,
-} from "@opencuria/client";
+import type { Credential, CredentialUpdateInput } from "@opencuria/client/types/credentials";
+import type { CredentialService } from "@opencuria/chat-core/plugins";
 import type { NativeFormTone } from "../../../ui/NativeForm.types";
 
 /** Short credential type label: "ENV", "File", "SSH key" or "OAuth". */

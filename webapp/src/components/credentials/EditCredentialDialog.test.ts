@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import EditCredentialDialog from './EditCredentialDialog.vue'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())

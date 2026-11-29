@@ -76,7 +76,7 @@ describe('VoiceInputControl', () => {
     await record(wrapper)
     expect(getVoiceConfig).toHaveBeenCalledWith('workspace-1', expect.any(AbortSignal))
     expect(voice.start).toHaveBeenCalledExactlyOnceWith({
-      workspaceId: 'workspace-1', model: config.default_model,
+      workspaceId: 'workspace-1',
       maxDurationMs: config.max_duration_ms, maxAudioBytes: config.max_audio_bytes,
     })
     expect(wrapper.emitted('busy')?.slice(-1)[0]).toEqual([true])
@@ -112,7 +112,7 @@ describe('VoiceInputControl', () => {
     expect(wrapper.emitted('busy')?.slice(-1)[0]).toEqual([false])
   })
 
-  it('stops into the composer for editing and refreshes saved models for the next recording', async () => {
+  it('stops into the composer for editing and refreshes saved limits for the next recording', async () => {
     const wrapper = create()
     await record(wrapper)
     await wrapper.get('[data-testid="voice-stop"]').trigger('click')
@@ -120,10 +120,10 @@ describe('VoiceInputControl', () => {
     deliverResult('Edit me.')
     expect(wrapper.emitted('result')).toEqual([['Edit me.', undefined, false]])
     voice.state.value = 'idle'
-    vi.mocked(getVoiceConfig).mockResolvedValueOnce({ ...config, default_model: 'openrouter/new-saved-model' })
+    vi.mocked(getVoiceConfig).mockResolvedValueOnce({ ...config, max_duration_ms: 30_000 })
     await nextTick()
     await record(wrapper)
-    expect(voice.start).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'openrouter/new-saved-model' }))
+    expect(voice.start).toHaveBeenLastCalledWith(expect.objectContaining({ maxDurationMs: 30_000 }))
   })
 
   it('asks the composer to send once transcription finishes, including after a retry', async () => {

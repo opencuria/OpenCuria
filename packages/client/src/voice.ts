@@ -5,7 +5,7 @@ import type {
   VoiceSettings,
   VoiceTranscribeInput,
   VoiceTranscript,
-} from "./types";
+} from "./types/voice";
 
 function segment(value: string): string {
   return encodeURIComponent(value);

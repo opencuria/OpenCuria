@@ -5,7 +5,7 @@ import type {
   RunnerStorageGeneration,
   RunnerStorageResource,
   RunnerStorageWorkspace,
-} from '@opencuria/client/types'
+} from '@opencuria/client/types/runners'
 import type { RunnerTopologyNode } from '@/lib/runnerTopology'
 import RunnerNodeInspector from './RunnerNodeInspector.vue'
 

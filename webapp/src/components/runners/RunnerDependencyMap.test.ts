@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it } from 'vitest'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
-import type { RunnerStorageGeneration, RunnerStorageRuntime } from '@opencuria/client/types'
+import type { RunnerStorageGeneration, RunnerStorageRuntime } from '@opencuria/client/types/runners'
 
 const generations = [
   {

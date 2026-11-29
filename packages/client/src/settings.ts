@@ -4,54 +4,66 @@ import type {
   ApiKeyCreateInput,
   ApiKeyCreated,
   ApiKeyPermission,
-  CapturedImage,
-  CapturedImageWorkspaceInput,
-  ChatGptOAuthStart,
-  ChatGptOAuthStartInput,
-  ChatGptOAuthStatus,
-  ComputerUseConfig,
   Credential,
   CredentialCreateInput,
   CredentialPublicKey,
-  CredentialService,
   CredentialServiceCreateInput,
   CredentialUpdateInput,
-  DeletionGraph,
-  DeletionRequest,
-  DeletionTarget,
+} from "./types/credentials";
+import type {
+  CapturedImage,
   ImageDefinition,
   ImageDefinitionInput,
-  OperationDisposition,
-  OperationInspection,
-  Organization,
-  Plugin,
-  PluginCreateIn,
-  PluginUpdateIn,
+  RunnerImageBuild,
+} from "./types/images";
+import type { CapturedImageWorkspaceInput, WorkspaceCreateResult } from "./types/workspaces";
+import type {
+  ChatGptOAuthStart,
+  ChatGptOAuthStartInput,
+  ComputerUseConfig,
+  SubagentConfig,
+} from "./types/harness";
+import type {
+  ChatGptOAuthStatus,
   ProviderAccount,
   ProviderAccountInput,
   ProviderAccountProvider,
+} from "@opencuria/chat-core/providerAccounts";
+import type {
+  CredentialService,
+  Plugin,
+  PluginCreateIn,
+  PluginUpdateIn,
+  SelectableSkill,
+} from "@opencuria/chat-core/plugins";
+import type {
+  DeletionGraph,
+  DeletionRequest,
+  DeletionTarget,
+  OperationDisposition,
+  OperationInspection,
   RunnerCreateInput,
   RunnerCreateResult,
-  RunnerImageBuild,
   Runner,
   RunnerStorage,
   RunnerSystemMetrics,
   RunnerUpdateInput,
+} from "./types/runners";
+import type { Organization, WorkspacePolicyInput } from "./types/account";
+import type {
   ScheduledTask,
   ScheduledTaskInput,
   ScheduledTaskPatch,
   ScheduledTaskRun,
-  Skill,
-  SubagentConfig,
-  VoiceSettings,
+} from "@opencuria/chat-core/scheduledTasks";
+import type { VoiceSettings } from "./types/voice";
+import type {
   WindowsLicensing,
   WindowsLicensingInput,
   WindowsProductKey,
   WindowsProductKeyCreateInput,
   WindowsProductKeyUpdateInput,
-  WorkspaceCreateResult,
-  WorkspacePolicyInput,
-} from "./types";
+} from "./types/windowsLicensing";
 
 /**
  * Run now may wait for a stopped workspace to start; the server allows two
@@ -539,7 +551,7 @@ export function createDeletionsApi(getApi: () => ApiClient) {
 /** Skills of the plugins the user can use; edit them in their plugin. */
 export function createSkillsApi(getApi: () => ApiClient) {
   return {
-    list: (signal?: AbortSignal) => getApi().get<Skill[]>("/skills/", signal),
+    list: (signal?: AbortSignal) => getApi().get<SelectableSkill[]>("/skills/", signal),
   };
 }
 

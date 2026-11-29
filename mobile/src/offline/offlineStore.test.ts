@@ -3,12 +3,10 @@ import { File, __directories, __files } from "expo-file-system";
 import type {
   HarnessMessage,
   HarnessSession,
-} from "@opencuria/chat-core/harness";
-import type {
-  AuthUser,
   HarnessConversation,
-  Workspace,
-} from "@opencuria/client";
+} from "@opencuria/chat-core/harness";
+import type { AuthUser } from "@opencuria/client/types/account";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { createLocalFiles } from "../platform/localFiles";
 import {
   MAX_CHAT_MEDIA_BYTES,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useApiKeyStore } from '@/stores/apiKeys'
-import type { ApiKey } from '@/types'
+import type { ApiKey } from '@opencuria/client/types/credentials'
 import { TriangleAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import {

@@ -61,7 +61,6 @@ vi.mock('@/services/api', () => ({
   post: vi.fn(async () => ({})),
   patch: vi.fn(async () => ({})),
   del: vi.fn(async () => ({})),
-  ApiRequestError: class ApiRequestError extends Error {},
 }))
 
 const authMock = {

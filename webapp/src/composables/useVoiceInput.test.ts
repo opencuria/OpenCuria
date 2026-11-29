@@ -6,7 +6,8 @@ import { fileToBase64 } from '@/lib/chatUpload'
 import { monitorVoiceAudio } from '@/lib/voiceAudio'
 import { startPointing } from '@/lib/voicePointing'
 import { VOICE_LEVEL_HISTORY, VOICE_MAX_DURATION_MS } from '@opencuria/chat-core/voiceInput'
-import { saveVoiceRecording, transcribeVoice, type VoiceTranscript } from '@/services/voice.api'
+import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
+import { type VoiceTranscript } from '@opencuria/client/types/voice'
 
 vi.mock('@/lib/voiceAudio', () => ({ monitorVoiceAudio: vi.fn(() => null) }))
 vi.mock('@/lib/chatUpload', () => ({ fileToBase64: vi.fn() }))
@@ -59,7 +60,7 @@ const transcript: VoiceTranscript = {
   text: 'Clean text.',
   segments: [{ start_ms: 0, end_ms: 500, text: 'Clean text.' }], timing: 'provider',
 }
-const options = { workspaceId: 'workspace-1', model: 'openai/whisper-1' }
+const options = { workspaceId: 'workspace-1' }
 const pointed = {
   pointers: [{ t_ms: 100, event: 'move' as const, x: 1, y: 2, target: { kind: 'image' as const, path: '/workspace/a.png', width: 10, height: 10 } }],
   frames: [],
@@ -264,7 +265,7 @@ describe('useVoiceInput microphone lifecycle', () => {
     expect(file.size).toBe(new Blob(['firstfinal']).size)
     expect(transcribeVoice).toHaveBeenCalledWith('workspace-1', {
       audio_base64: 'encoded-audio', mime_type: 'audio/webm;codecs=opus',
-      model: options.model, duration_ms: 1200,
+      duration_ms: 1200,
     }, expect.any(AbortSignal))
     expect(onResult).toHaveBeenCalledExactlyOnceWith('Clean text.', undefined)
     expect(voice.audio.value).toBeNull()

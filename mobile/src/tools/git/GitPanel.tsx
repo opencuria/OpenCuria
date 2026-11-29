@@ -36,12 +36,9 @@ import {
   Sparkles,
   Undo2,
 } from "lucide-react-native";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { formatTimeAgo } from "@opencuria/chat-core/conversationGroups";
-import {
-  computeGitGraphLayout,
-  filterReachableCommits,
-} from "@opencuria/chat-core/gitGraph";
+import { computeGitGraphLayout, filterReachableCommits } from "@opencuria/chat-core/gitGraph";
 import {
   GIT_STATUS_LABELS,
   bulkUnstagedGitPaths,
@@ -51,14 +48,8 @@ import {
   stagedGitChanges,
   unstagedGitChanges,
 } from "@opencuria/chat-core/gitModel";
-import {
-  groupRefTags,
-  type GitRefGroup,
-} from "@opencuria/chat-core/gitRefGroups";
-import {
-  selectedGitRepo,
-  type GitController,
-} from "@opencuria/chat-core/gitController";
+import { groupRefTags, type GitRefGroup } from "@opencuria/chat-core/gitRefGroups";
+import { selectedGitRepo, type GitController } from "@opencuria/chat-core/gitController";
 import { insertStashCommits } from "@opencuria/chat-core/gitStash";
 import type {
   GitCommit,

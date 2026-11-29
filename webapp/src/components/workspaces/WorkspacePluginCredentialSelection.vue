@@ -30,7 +30,7 @@ import {
   workspaceSelectionSummary,
   type WorkspaceSelectionSummary,
 } from '@opencuria/chat-core/workspaceConfiguration'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
 import {
   credentialSourceLabel,
   type Plugin,

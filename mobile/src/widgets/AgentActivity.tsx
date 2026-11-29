@@ -7,7 +7,7 @@ import {
   widgetURL,
 } from "@expo/ui/swift-ui/modifiers";
 import { createLiveActivity, type LiveActivityEnvironment } from "expo-widgets";
-import type { AgentActivitySnapshot } from "@opencuria/client";
+import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
 
 /** Pure SwiftUI layout, compiled into Expo's isolated widget extension. */
 function layout(

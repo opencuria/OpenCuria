@@ -1,7 +1,7 @@
 import { ref, watch, onMounted, onUnmounted, type Ref } from 'vue'
 import { usePolling } from './usePolling'
 import * as api from '@/services/runnerStorage.api'
-import type { RunnerStorage, DeletionRequest } from '@opencuria/client/types'
+import type { RunnerStorage, DeletionRequest } from '@opencuria/client/types/runners'
 export function useRunnerStorage(runnerId: Ref<string>) {
   const data = ref<RunnerStorage | null>(null)
   const deletions = ref<DeletionRequest[]>([])

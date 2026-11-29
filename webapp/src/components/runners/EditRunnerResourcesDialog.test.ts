@@ -3,7 +3,7 @@ import { enableAutoUnmount, flushPromises, shallowMount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
-import type { Runner } from '@/types'
+import type { Runner } from '@opencuria/client/types/runners'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())

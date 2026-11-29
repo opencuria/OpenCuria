@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import ImageDefinitionModal from './ImageDefinitionModal.vue'
-import type { ImageDefinition } from '@/types'
+import type { ImageDefinition } from '@opencuria/client/types/images'
 
 const slot = { template: '<div><slot /></div>' }
 const stubs = {

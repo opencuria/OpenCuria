@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import CreateWorkspaceFromImageArtifactDialog from './CreateWorkspaceFromImageArtifactDialog.vue'
-import type { ImageArtifact } from '@/types'
+import type { ImageArtifact } from '@opencuria/client/types/images'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),

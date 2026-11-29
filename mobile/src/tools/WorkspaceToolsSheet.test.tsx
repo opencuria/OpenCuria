@@ -1,7 +1,7 @@
 import React from "react";
 import { Text } from "react-native";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
 import { WorkspaceToolsSheet } from "./WorkspaceToolsSheet";
 import type { WorkspaceToolProps } from "./types";

@@ -2,7 +2,7 @@ import type {
   Runner,
   RunnerSystemMetrics,
   RunnerUpdateInput,
-} from "@opencuria/client";
+} from "@opencuria/client/types/runners";
 import type { NativeFormTone } from "../../../ui/NativeForm.types";
 import { formatRelative } from "../../format";
 

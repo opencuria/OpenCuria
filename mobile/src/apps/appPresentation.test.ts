@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PublishedApp } from "@opencuria/client";
+import type { PublishedApp } from "@opencuria/client/types/apps";
 import type { InstalledApp } from "./appInstaller";
 import {
   appActionTitle,

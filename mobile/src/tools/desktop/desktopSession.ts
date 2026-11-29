@@ -7,7 +7,7 @@ import {
 } from "react";
 import { AppState } from "react-native";
 import { randomUUID } from "expo-crypto";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { desktopViewerTransport } from "@opencuria/client/desktop";
 import {
   createDesktopViewerCoordinator,

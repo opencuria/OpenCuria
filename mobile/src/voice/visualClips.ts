@@ -5,7 +5,7 @@ import {
   type PointingResult,
 } from "@opencuria/chat-core/visualRecording";
 import type { VoiceTranscriptText } from "@opencuria/chat-core/voiceTranscriptions";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ChatVoiceClip, VoiceClipFiles } from "./voiceClipStore";
 
 /** The frames and timeline a recording kept next to its audio. */

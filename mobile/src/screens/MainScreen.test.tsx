@@ -7,12 +7,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import type {
-  HarnessConversation,
-  HarnessSession,
-  ProviderModel,
-  Workspace,
-} from "@opencuria/client";
+import type { HarnessConversation, HarnessSession } from "@opencuria/chat-core/harness";
+import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
 import { useSession } from "./SessionContext";

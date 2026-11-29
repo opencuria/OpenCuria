@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { retentionLabel } from '@opencuria/chat-core/imageVersions'
 import { formatDate } from '@/lib/utils'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
-import type { ImageArtifact } from '@/types'
+import type { ImageArtifact } from '@opencuria/client/types/images'
 
 defineProps<{
   versions: ImageArtifact[]

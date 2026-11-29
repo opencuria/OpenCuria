@@ -28,7 +28,7 @@ import {
   type SecretSource,
   type VariableRow,
 } from "@opencuria/chat-core/pluginForms";
-import type { Credential } from "@opencuria/client";
+import type { Credential } from "@opencuria/client/types/credentials";
 import type {
   NativeFormEmptyState,
   NativeFormRow,

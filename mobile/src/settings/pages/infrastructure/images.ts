@@ -1,7 +1,7 @@
 import type { ImageStatusTone } from "@opencuria/chat-core/imageDefinitionLifecycle";
 import { retentionLabel } from "@opencuria/chat-core/imageVersions";
 import { formatStorageBytes } from "@opencuria/chat-core/workspaceDisk";
-import type { CapturedImage, ImageArtifact } from "@opencuria/client";
+import type { CapturedImage, ImageArtifact } from "@opencuria/client/types/images";
 import type { NativeFormTone } from "../../../ui/NativeForm.types";
 import { count, formatDate } from "../../format";
 

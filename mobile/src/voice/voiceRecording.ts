@@ -2,10 +2,7 @@ import { useSyncExternalStore } from "react";
 import { Linking, Platform } from "react-native";
 import { randomUUID } from "expo-crypto";
 import { File } from "expo-file-system";
-import {
-  chatInputCacheKey,
-  type ChatInputScope,
-} from "@opencuria/chat-core/chatInputCache";
+import { chatInputCacheKey, type ChatInputScope } from "@opencuria/chat-core/chatInputCache";
 import type { PointerMode } from "@opencuria/chat-core/visualRecording";
 import { VisualRecorder } from "@opencuria/chat-core/visualRecorder";
 import {
@@ -19,7 +16,7 @@ import {
   voiceRecordingLimits,
   voiceRecordingProblem,
 } from "@opencuria/chat-core/voiceInput";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ComposerVoiceNotice } from "../components/ComposerVoice";
 import { lightTapHaptic } from "../ui/haptics";
 import type { ChatVoiceClip } from "./voiceClipStore";

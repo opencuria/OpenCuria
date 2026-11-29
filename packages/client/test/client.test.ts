@@ -1,13 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  ApiClient,
-  ApiRequestError,
-  createClient,
-  FileTransferError,
-  type RealtimeSocket,
-  type SocketFactory,
-} from "../src/index";
-import type { FileFindResultEvent } from "../src/types";
+import { ApiClient, ApiRequestError } from "../src/api";
+import { createClient } from "../src/client";
+import { FileTransferError } from "../src/files";
+import type { RealtimeSocket, SocketFactory } from "../src/realtime";
+import type { FileFindResultEvent } from "../src/types/workspaces";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import type { Organization } from "@opencuria/client";
+import type { Organization } from "@opencuria/client/types/account";
 import { ThemeProvider } from "../ui/theme";
 import {
   DeletionPage,

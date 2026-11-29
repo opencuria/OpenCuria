@@ -1,10 +1,7 @@
 import React from "react";
 import { render } from "@testing-library/react-native";
-import type {
-  AuthUser,
-  OpenCuriaClient,
-  Organization,
-} from "@opencuria/client";
+import type { AuthUser, Organization } from "@opencuria/client/types/account";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
 import { ResourceStore } from "./resources";
 import {

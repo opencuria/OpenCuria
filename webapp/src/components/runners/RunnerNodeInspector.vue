@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ArrowUpRight, ChevronDown, MoreHorizontal, RotateCw, Trash2, X } from '@lucide/vue'
-import type { DeletionTarget, RunnerStorageGeneration } from '@opencuria/client/types'
+import type { DeletionTarget, RunnerStorageGeneration } from '@opencuria/client/types/runners'
 import type { RunnerTopologyNode } from '@/lib/runnerTopology'
 import {
   currentRunnerDefault,

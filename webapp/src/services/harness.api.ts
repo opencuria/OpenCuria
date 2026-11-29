@@ -4,13 +4,6 @@ import { createHarnessApi } from '@opencuria/client/harness'
 import { createAgentSettingsApi, createProviderAccountsApi } from '@opencuria/client/settings'
 import { getApiClient } from './api'
 
-export type {
-  AgentConfig,
-  AgentConfigInput as AgentConfigIn,
-  ProviderConfig as HarnessProviderConfig,
-  RecentModelUsage,
-} from '@opencuria/client'
-
 export const {
   listConversations: listHarnessConversations,
   listSessions: listHarnessSessions,
@@ -49,8 +42,6 @@ export const {
 export const HARNESS_ENGINE_CONNECTION_CHANGED_EVENT = 'harness:engine-connection-changed'
 /** Shared model-catalog and engine-availability refresh signal. */
 export const PROVIDER_ACCOUNTS_CHANGED_EVENT = HARNESS_ENGINE_CONNECTION_CHANGED_EVENT
-
-export type { ComputerUseConfig, ProviderAccount, ProviderAccountInput } from '@opencuria/client'
 
 /** Notify mounted chat surfaces after an account or selection mutation. */
 export function notifyProviderAccountsChanged(): void {

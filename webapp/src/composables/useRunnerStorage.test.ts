@@ -3,7 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 import { useRunnerStorage } from './useRunnerStorage'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
-import type { RunnerStorage } from '@opencuria/client/types'
+import type { RunnerStorage } from '@opencuria/client/types/runners'
 const api = vi.hoisted(() => ({
   getRunnerStorage: vi.fn(),
   listDeletions: vi.fn(),

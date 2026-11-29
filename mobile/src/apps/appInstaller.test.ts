@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppManifest } from "@opencuria/client";
+import type { AppManifest } from "@opencuria/client/types/apps";
 import { AppInstaller, appLayout } from "./appInstaller";
 import type { AppFileSystem } from "./appStorage";
 

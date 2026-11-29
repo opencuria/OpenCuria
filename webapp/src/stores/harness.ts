@@ -45,11 +45,8 @@ import {
   withdrawHarnessScheduledMessage,
   withdrawHarnessSteer,
 } from '@/services/harness.api'
-import { ApiRequestError } from '@/services/api'
-import {
-  ChatTimelineController,
-  StaleChatRequestError,
-} from '@opencuria/chat-core/chatTimelineController'
+import { ApiRequestError } from '@opencuria/client/api'
+import { ChatTimelineController, StaleChatRequestError } from '@opencuria/chat-core/chatTimelineController'
 import {
   applyPartDelta,
   applySubtaskFinished,
@@ -61,10 +58,7 @@ import {
   sortHarnessParts,
 } from '@opencuria/chat-core/harnessReducer'
 import { shouldMarkViewedSessionRead } from '@opencuria/chat-core/harnessReadState'
-import {
-  createOptimisticPrompt,
-  withoutOptimisticPrompt,
-} from '@opencuria/chat-core/optimisticPrompts'
+import { createOptimisticPrompt, withoutOptimisticPrompt } from '@opencuria/chat-core/optimisticPrompts'
 import {
   collectAncestorSessions,
   collectDescendantSessionIds,

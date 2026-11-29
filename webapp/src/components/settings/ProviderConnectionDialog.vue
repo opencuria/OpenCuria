@@ -30,6 +30,8 @@ import {
   unsharePayload,
   type ProviderAccountForm,
   type ProviderAccountProvider,
+  type ProviderAccount,
+  type ProviderAccountInput,
 } from '@opencuria/chat-core/providerAccounts'
 import {
   cancelChatGptOAuth,
@@ -40,8 +42,6 @@ import {
   selectProviderAccount,
   startChatGptOAuth,
   updateProviderAccount,
-  type ProviderAccount,
-  type ProviderAccountInput,
 } from '@/services/harness.api'
 
 const props = withDefaults(

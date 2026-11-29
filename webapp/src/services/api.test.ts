@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiRequestError, get, post, postDuringClipboardGesture } from './api'
+import { ApiRequestError } from '@opencuria/client/api'
+import { get, post, postDuringClipboardGesture } from './api'
 import { connectOAuthService, reconnectOAuthCredential } from './credentials.api'
 
 afterEach(() => {

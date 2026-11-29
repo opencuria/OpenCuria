@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { RunnerSystemMetrics } from '@/types'
+import type { RunnerSystemMetrics } from '@opencuria/client/types/runners'
 import { getRunnerMetricsHistory, getRunnerMetricsLatest } from '@/services/runners.api'
 import { resourcePercent, sampleOutdated, useRunnerMetrics } from './useRunnerMetrics'
 

@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 import ProviderConnectionDialog from './ProviderConnectionDialog.vue'
 import * as harnessApi from '@/services/harness.api'
-import type { ProviderAccount } from '@/services/harness.api'
+import type { ProviderAccount } from '@opencuria/chat-core/providerAccounts'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =

@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import WorkspaceStatusPanel from './WorkspaceStatusPanel.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
-import { WorkspaceStatus, type RunnerSystemMetrics, type Workspace } from '@/types'
+import { WorkspaceStatus, type Workspace } from '@/types'
+import { type RunnerSystemMetrics } from '@opencuria/client/types/runners'
 
 vi.mock('@/services/runners.api', () => ({ getRunnerMetricsLatest: vi.fn() }))
 vi.mock('@/stores/runners', () => ({ useRunnerStore: () => ({ runnerById: () => undefined }) }))

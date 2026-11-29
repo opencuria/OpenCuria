@@ -1,5 +1,5 @@
 import React from "react";
-import type { Workspace } from "@opencuria/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { CaptureImageSheet } from "../../../workspaces/CaptureImageSheet";
 import { CreateWorkspaceSheet } from "../../../workspaces/CreateWorkspaceSheet";
 import { useWorkspaceCatalog } from "../../../workspaces/useWorkspaceCatalog";

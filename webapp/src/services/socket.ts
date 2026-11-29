@@ -1,13 +1,13 @@
 /** Browser state and frontend commands over the shared realtime transport. */
 import { FileTransferError } from '@opencuria/client/files'
 import { RealtimeClient } from '@opencuria/client/realtime'
-import type { FileListResult, FileFindResult } from '@opencuria/client/types'
+import type { FileListResult, FileFindResult, WorkspaceDiskUsage } from '@opencuria/client/types/workspaces'
 import { getActivePinia } from 'pinia'
 import { ref } from 'vue'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { getConfig } from './config'
 import { getApiClient } from './api'
-import type { ProcessRemovedEvent, ProcessStatusChangedEvent, WorkspaceDiskUsage } from '@/types'
+import type { ProcessRemovedEvent, ProcessStatusChangedEvent } from '@/types'
 import type {
   HarnessPartUpdatedEvent,
   HarnessPermissionRequiredEvent,

@@ -10,16 +10,13 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import { createClient, type OpenCuriaClient } from "@opencuria/client";
-import type { AuthUser, Organization, TokenPair } from "@opencuria/client";
+import { createClient, type OpenCuriaClient } from "@opencuria/client/client";
+import type { AuthUser, Organization, TokenPair } from "@opencuria/client/types/account";
 import { appScope } from "../apps/appPresentation";
 import { isUnreachable, watchNetwork } from "../offline/connectivity";
 import { offlineStore } from "../offline/offlineStore";
 import { clearVoiceClips } from "../voice/voiceClipStore";
-import {
-  NativeSessionStorage,
-  type NativeAuthSession,
-} from "../platform/storage";
+import { NativeSessionStorage, type NativeAuthSession } from "../platform/storage";
 import { describeServerUrl, normalizeServerUrl } from "./serverConfig";
 
 const storage = new NativeSessionStorage();

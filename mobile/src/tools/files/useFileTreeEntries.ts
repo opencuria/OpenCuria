@@ -1,7 +1,7 @@
 // Behaviour adapted from t3code (https://github.com/pingdotgg/t3code), MIT License,
 // Copyright (c) 2026 T3 Tools Inc. See mobile/modules/opencuria-highlights/LICENSE.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ProjectEntry } from "./fileTree";
 
 export const WORKSPACE_ROOT = "/workspace";

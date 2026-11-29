@@ -19,7 +19,8 @@ import { createSecureUuid } from '@/lib/secureUuid'
 import { monitorVoiceAudio, type VoiceAudioMonitor } from '@/lib/voiceAudio'
 import type { PointingResult } from '@opencuria/chat-core/visualRecording'
 import { startPointing } from '@/lib/voicePointing'
-import { saveVoiceRecording, transcribeVoice, type VoiceTranscript } from '@/services/voice.api'
+import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
+import type { VoiceTranscript } from '@opencuria/client/types/voice'
 
 // The meter scales RMS by 12; ignore low background energy when pacing visuals.
 const VISUAL_AUDIO_ACTIVITY_LEVEL = 0.03
@@ -83,7 +84,6 @@ export function useVoiceInput(onResult: (text: string, path?: string) => void) {
   let pointingResult: PointingResult | null = null
   let transcript: VoiceTranscript | null = null
   let workspaceId = ''
-  let model = ''
   let recordingId = ''
   let origin = 0
   let durationMs = 0
@@ -159,7 +159,6 @@ export function useVoiceInput(onResult: (text: string, path?: string) => void) {
 
   async function start(options: {
     workspaceId: string
-    model: string
     maxDurationMs?: number
     maxAudioBytes?: number
   }): Promise<void> {
@@ -181,7 +180,6 @@ export function useVoiceInput(onResult: (text: string, path?: string) => void) {
     const current = generation
     microphoneOwner = owner
     workspaceId = options.workspaceId
-    model = options.model
     const limits = voiceRecordingLimits({
       max_duration_ms: options.maxDurationMs,
       max_audio_bytes: options.maxAudioBytes,
@@ -292,7 +290,6 @@ export function useVoiceInput(onResult: (text: string, path?: string) => void) {
               {
                 audio_base64: encoded,
                 mime_type: recording.type,
-                model,
                 duration_ms: durationMs,
               },
               signal,

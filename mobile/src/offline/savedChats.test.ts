@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   HarnessMessage,
   HarnessSession,
+  HarnessConversation,
 } from "@opencuria/chat-core/harness";
-import type { HarnessConversation, Workspace } from "@opencuria/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { ChatControllerSnapshot } from "../state/chatController";
 import type { OfflineAccount, SavedTranscript } from "./offlineStore";
 import {

@@ -13,6 +13,7 @@ import {
   providerAccountsSummary,
   providerModelCount,
   type ProviderAccountProvider,
+  type ProviderAccount,
 } from '@opencuria/chat-core/providerAccounts'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 import {
@@ -20,7 +21,7 @@ import {
   loadProviderModelsCached,
   loadEngineModelsCached,
 } from '@/lib/providerCatalog'
-import { ApiRequestError } from '@/services/api'
+import { ApiRequestError } from '@opencuria/client/api'
 import { getVoiceSettings, type VoiceConfig } from '@/services/voice.api'
 import { useAutosave } from '@/composables/useAutosave'
 import AutosaveStatus from './AutosaveStatus.vue'
@@ -29,9 +30,8 @@ import {
   getProviderConfig,
   listProviderAccounts,
   saveProviderConfig,
-  type HarnessProviderConfig,
-  type ProviderAccount,
 } from '@/services/harness.api'
+import { type ProviderConfig } from '@opencuria/client/types/harness'
 
 const authStore = useAuthStore()
 const isAdmin = computed(() => authStore.isAdmin)
@@ -43,7 +43,7 @@ let loadRevision = 0
 let loadStateRevision = 0
 const loading = ref(true)
 const error = ref<string | null>(null)
-const config = ref<HarnessProviderConfig | null>(null)
+const config = ref<ProviderConfig | null>(null)
 const accounts = ref<ProviderAccount[]>([])
 const catalog = ref<ProviderModel[]>([])
 const externalCatalog = ref<ProviderModel[]>([])
@@ -101,7 +101,7 @@ const defaultsDirty = computed(
     voiceCleanupModel.value.trim() !== (config.value?.voice_cleanup_model ?? ''),
 )
 
-function applyConfig(next: HarnessProviderConfig | null): void {
+function applyConfig(next: ProviderConfig | null): void {
   config.value = next
   smallModel.value = next?.small_model || ''
   smallEffort.value = next?.small_effort || ''

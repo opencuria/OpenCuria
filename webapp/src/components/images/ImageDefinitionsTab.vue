@@ -46,10 +46,9 @@ import type {
   ImageArtifact,
   ImageDefinition,
   ImageDefinitionInput,
-  Runner,
   RunnerImageBuild,
-} from '@/types'
-import type { DeletionTarget } from '@opencuria/client/types'
+} from '@opencuria/client/types/images'
+import type { Runner, DeletionTarget } from '@opencuria/client/types/runners'
 import ImageDefinitionModal from './ImageDefinitionModal.vue'
 import ImageDeletionDialog from './ImageDeletionDialog.vue'
 import ImageRunnerBuildRow from './ImageRunnerBuildRow.vue'

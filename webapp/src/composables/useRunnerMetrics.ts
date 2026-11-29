@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { getRunnerMetricsHistory, getRunnerMetricsLatest } from '@/services/runners.api'
-import type { RunnerSystemMetrics } from '@/types'
+import type { RunnerSystemMetrics } from '@opencuria/client/types/runners'
 import { usePolling } from './usePolling'
 
 export const RUNNER_METRICS_STALE_MS = 180_000

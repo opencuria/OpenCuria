@@ -43,7 +43,7 @@ import { CloudAlert, Layers, Plus, X } from '@lucide/vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { OPEN_SETTINGS_EVENT, type SettingsTabId } from '@/components/settings/settingsTabs'
 import { useWorkspaceImageReadiness } from '@/composables/useWorkspaceImageReadiness'
-import type { ImageArtifact, RunnerImageBuild } from '@/types'
+import type { ImageArtifact, RunnerImageBuild } from '@opencuria/client/types/images'
 
 type SelectableImageOption = WorkspaceImageOption<RunnerImageBuild, ImageArtifact>
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createClient, FileTransferError } from "../src/index";
+import { createClient } from "../src/client";
+import { FileTransferError } from "../src/files";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

@@ -13,7 +13,7 @@ import {
   fileTransferLimitMessage,
   type WorkspaceFileLink,
 } from "@opencuria/chat-core/workspaceFiles";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 
 const MEBIBYTE = 1024 * 1024;
 /** LRU budget for media that is not on screen. */

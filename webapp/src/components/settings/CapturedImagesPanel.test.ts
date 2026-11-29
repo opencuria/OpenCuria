@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 import CapturedImagesPanel from './CapturedImagesPanel.vue'
-import type { CapturedImage, ImageArtifact } from '@/types'
+import type { CapturedImage, ImageArtifact } from '@opencuria/client/types/images'
 
 const { requestDeletion } = vi.hoisted(() => ({
   requestDeletion: vi.fn(async () => ({

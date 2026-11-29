@@ -1,8 +1,5 @@
-import type {
-  AgentActivitySnapshot,
-  OpenCuriaClient,
-  PushCapabilities,
-} from "@opencuria/client";
+import type { AgentActivitySnapshot, PushCapabilities } from "@opencuria/client/types/account";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { NotificationPreferences } from "./storage";
 import type { NativeNotifications } from "./native";
 import type { LiveActivities, LiveActivityHandle } from "./liveActivity";

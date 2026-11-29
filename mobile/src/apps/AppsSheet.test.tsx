@@ -8,11 +8,8 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import type {
-  AppManifest,
-  OpenCuriaClient,
-  PublishedApp,
-} from "@opencuria/client";
+import type { AppManifest, PublishedApp } from "@opencuria/client/types/apps";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
 import type { AppInstaller, InstalledApp } from "./appInstaller";
 import { appRows, appScope } from "./appPresentation";

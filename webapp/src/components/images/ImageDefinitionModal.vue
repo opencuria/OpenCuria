@@ -26,7 +26,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import type { ImageDefinition, ImageDefinitionInput } from '@/types'
+import type { ImageDefinition, ImageDefinitionInput } from '@opencuria/client/types/images'
 import {
   BASE_DISTRO_PRESETS,
   baseDistroLabel,

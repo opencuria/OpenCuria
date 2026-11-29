@@ -1,15 +1,15 @@
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import { defineComponent, ref } from 'vue'
-import type { Runner } from '@/types'
-import { RunnerStatus } from '@/types'
 import type {
+  Runner,
   RunnerStorage,
   RunnerStorageGeneration,
   RunnerStorageResource,
   DeletionRequest,
   RunnerActivity,
-} from '@opencuria/client/types'
+} from '@opencuria/client/types/runners'
+import { RunnerStatus } from '@/types'
 import RunnerStorageDetail from './RunnerStorageDetail.vue'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import RunnerStorageDonut from './RunnerStorageDonut.vue'

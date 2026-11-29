@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { File, __directories, __files } from "expo-file-system";
 import { chatInputCacheKey } from "@opencuria/chat-core/chatInputCache";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ChatVoiceClip } from "./voiceClipStore";
 import { sharedVoiceQueue, type VoiceQueuePort } from "./voiceQueue";
 

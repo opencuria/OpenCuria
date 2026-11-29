@@ -3,7 +3,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 
 import { isModelProviderConnected } from "@opencuria/chat-core/workspaceSetup";
-import type { HarnessConversation } from "@opencuria/client";
+import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import { WorkspaceChatView } from "../components/WorkspaceChatView";
 import { Drawer } from "../ui/Drawer";
 import type { NativeMenuAction } from "../ui/NativeMenu";

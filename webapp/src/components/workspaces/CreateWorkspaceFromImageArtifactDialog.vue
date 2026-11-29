@@ -19,7 +19,7 @@ import { useNotificationStore } from '@/stores/notifications'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
 import { readWorkspaceDraft, removeWorkspaceDraft, saveWorkspaceDraft } from '@/lib/workspaceDraft'
 import type { WorkspaceDraftFields } from '@/lib/workspaceDraft'
-import type { ImageArtifact } from '@/types'
+import type { ImageArtifact } from '@opencuria/client/types/images'
 
 const props = defineProps<{
   imageArtifact: ImageArtifact

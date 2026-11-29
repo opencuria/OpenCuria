@@ -11,7 +11,7 @@ import type {
   Plugin,
   PluginCredentialRequirement,
   PluginMcpServer,
-} from "@opencuria/client";
+} from "@opencuria/chat-core/plugins";
 import type { NativeFormTone } from "../../../ui/NativeForm.types";
 import { count } from "../../format";
 import { credentialTypeLabel } from "./credentials";

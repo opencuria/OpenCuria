@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { __values } from "../../platform/test-mocks/expo-secure-store";
 import { createGitController } from "./gitController";
 

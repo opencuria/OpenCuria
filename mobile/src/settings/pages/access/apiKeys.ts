@@ -1,4 +1,4 @@
-import type { ApiKey, ApiKeyPermission } from "@opencuria/client";
+import type { ApiKey, ApiKeyPermission } from "@opencuria/client/types/credentials";
 import { wallClockDate, wallClockValue } from "../../../ui/wallClock";
 import { count, formatDate } from "../../format";
 

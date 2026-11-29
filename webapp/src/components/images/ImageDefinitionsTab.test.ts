@@ -3,10 +3,12 @@ import { defineComponent } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ImageDefinitionsTab from './ImageDefinitionsTab.vue'
-import { RunnerStatus, type ImageDefinition, type Runner, type RunnerImageBuild } from '@/types'
+import { RunnerStatus } from '@/types'
+import { type ImageDefinition, type RunnerImageBuild } from '@opencuria/client/types/images'
+import { type Runner } from '@opencuria/client/types/runners'
 import * as workspacesApi from '@/services/workspaces.api'
 import * as runnersApi from '@/services/runners.api'
-import { ApiRequestError } from '@opencuria/client'
+import { ApiRequestError } from '@opencuria/client/api'
 
 const auth = vi.hoisted(() => ({ isAdmin: true }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))

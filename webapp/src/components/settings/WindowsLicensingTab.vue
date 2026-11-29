@@ -53,7 +53,7 @@ import type {
   WindowsProductKey,
   WindowsProductKeyCreateInput,
   WindowsProductKeyUpdateInput,
-} from '@opencuria/client'
+} from '@opencuria/client/types/windowsLicensing'
 
 const MODES: { value: WindowsLicenseMode; label: string; description: string }[] = [
   {

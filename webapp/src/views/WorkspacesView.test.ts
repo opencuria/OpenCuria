@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspacesView from './WorkspacesView.vue'
 import WorkspaceCard from '@/components/workspaces/WorkspaceCard.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
-import { WorkspaceStatus, type Runner, type RunnerSystemMetrics, type Workspace } from '@/types'
+import { WorkspaceStatus, type Workspace } from '@/types'
+import { type Runner, type RunnerSystemMetrics } from '@opencuria/client/types/runners'
 
 const workspaceStore = {
   workspaces: [] as Workspace[],

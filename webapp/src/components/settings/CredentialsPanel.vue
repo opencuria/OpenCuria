@@ -24,7 +24,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
 import { readWorkspaceDraft, removeWorkspaceDraft } from '@/lib/workspaceDraft'
 import { CLOSE_SETTINGS_EVENT } from './settingsTabs'
 

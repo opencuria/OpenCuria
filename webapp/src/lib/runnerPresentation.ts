@@ -1,4 +1,4 @@
-import type { RunnerStorageGeneration } from '@opencuria/client/types'
+import type { RunnerStorageGeneration } from '@opencuria/client/types/runners'
 
 export function currentRunnerDefault(image: RunnerStorageGeneration): boolean {
   return (

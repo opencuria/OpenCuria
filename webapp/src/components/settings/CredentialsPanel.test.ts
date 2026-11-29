@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import CredentialsPanel from './CredentialsPanel.vue'
 import CredentialCard from '@/components/credentials/CredentialCard.vue'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
 import { saveWorkspaceDraft } from '@/lib/workspaceDraft'
 
 const credentials = vi.hoisted(() => ({

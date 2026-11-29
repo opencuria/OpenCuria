@@ -8,7 +8,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
-import type { Runner, RunnerCreateResult, RunnerUpdateInput } from '@/types'
+import type { Runner, RunnerCreateResult, RunnerUpdateInput } from '@opencuria/client/types/runners'
 import { RunnerStatus } from '@/types'
 import * as runnersApi from '@/services/runners.api'
 import { useNotificationStore } from './notifications'

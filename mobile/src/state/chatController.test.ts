@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  ApiRequestError,
-  createClient,
-  type OpenCuriaClient,
-} from "@opencuria/client";
+import { ApiRequestError } from "@opencuria/client/api";
+import { createClient, type OpenCuriaClient } from "@opencuria/client/client";
 import type {
   HarnessMessage,
   HarnessPermissionRequest,

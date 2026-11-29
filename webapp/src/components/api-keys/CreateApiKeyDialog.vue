@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useApiKeyStore } from '@/stores/apiKeys'
-import type { ApiKeyCreated } from '@/types'
+import type { ApiKeyCreated } from '@opencuria/client/types/credentials'
 import { AlertTriangle, KeyRound, Shield } from '@lucide/vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { Button } from '@/components/ui/button'

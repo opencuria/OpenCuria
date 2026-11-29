@@ -23,7 +23,8 @@ import {
   ShieldAlert,
   SquarePen,
 } from "lucide-react-native";
-import type { HarnessConversation, Workspace } from "@opencuria/client";
+import type { HarnessConversation } from "@opencuria/chat-core/harness";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import {
   conversationTitle,
   countableWorkspaces,

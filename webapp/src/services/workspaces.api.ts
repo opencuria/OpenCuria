@@ -11,10 +11,9 @@ import type {
   WorkspaceUpdateOut,
   WorkspaceProcess,
   Task,
-  ImageCaptureInput,
-  ImageCaptureResult,
   WorkspaceRecreateOut,
 } from '@/types'
+import type { ImageCaptureInput, ImageCaptureResult } from '@opencuria/client/types/workspaces'
 import { createDesktopApi } from '@opencuria/client/desktop'
 import { createImagesApi } from '@opencuria/client/settings'
 import type { DesktopStatus, DesktopViewerIntent } from '@opencuria/client/desktop'

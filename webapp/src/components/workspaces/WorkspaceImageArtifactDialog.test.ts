@@ -2,7 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, it, expect, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import WorkspaceImageArtifactDialog from './WorkspaceImageArtifactDialog.vue'
-import type { CapturedImage } from '@/types'
+import type { CapturedImage } from '@opencuria/client/types/images'
 
 const api = vi.hoisted(() => ({
   createImageArtifact: vi.fn(),

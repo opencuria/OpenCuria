@@ -13,7 +13,7 @@ import {
   type PluginFormModel,
   keepUsableCredentials,
 } from "@opencuria/chat-core/pluginForms";
-import type { Credential } from "@opencuria/client";
+import type { Credential } from "@opencuria/client/types/credentials";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { errorRows } from "../../../ui/formStates";
 import { showToast } from "../../../ui/toast";

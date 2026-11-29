@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AgentActivitySnapshot, OpenCuriaClient } from "@opencuria/client";
+import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { NotificationController } from "./controller";
 import type { NativeNotifications } from "./native";
 import type { LiveActivityHandle } from "./liveActivity";

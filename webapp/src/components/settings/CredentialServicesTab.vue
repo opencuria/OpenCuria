@@ -29,7 +29,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import type { CredentialServiceCreateInput } from '@/types'
+import type { CredentialServiceCreateInput } from '@opencuria/client/types/credentials'
 import type { CredentialService } from '@opencuria/chat-core/plugins'
 
 const authStore = useAuthStore()

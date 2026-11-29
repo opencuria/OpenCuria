@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CapturedImage,
-  Credential,
   ImageDefinition,
-  OpenCuriaClient,
-  Plugin,
-  Runner,
   RunnerImageBuild,
-} from "@opencuria/client";
+} from "@opencuria/client/types/images";
+import type { Credential } from "@opencuria/client/types/credentials";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Plugin } from "@opencuria/chat-core/plugins";
+import type { Runner } from "@opencuria/client/types/runners";
 import { errorText } from "./workspaceOperations";
 
 /** Server catalogs the workspace forms choose from. */

@@ -2,6 +2,9 @@
 // TypeScript type definitions mirroring backend Pydantic schemas & enums.
 // ---------------------------------------------------------------------------
 
+import type { WorkspaceWindowsLicense } from '@opencuria/client/types/windowsLicensing'
+import type { ImageVersionRef, WorkspaceDiskUsage } from '@opencuria/client/types/workspaces'
+
 // --- Enums ---
 
 export enum RunnerStatus {
@@ -50,34 +53,6 @@ export enum TaskType {
   CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT = 'create_workspace_from_image_artifact',
   BUILD_IMAGE = 'build_image',
 }
-
-// --- Shared REST DTOs (one definition for web and mobile) ---
-
-export type {
-  ApiKey,
-  ApiKeyCreated,
-  ApiKeyCreateInput,
-  ApiKeyPermission,
-  CapturedImage,
-  CapturedImageWorkspaceInput,
-  Credential,
-  CredentialCreateInput,
-  CredentialServiceCreateInput,
-  CredentialUpdateInput,
-  ImageArtifact,
-  ImageCaptureInput,
-  ImageCaptureResult,
-  ImageDefinition,
-  ImageDefinitionInput,
-  Runner,
-  RunnerCreateResult,
-  RunnerImageBuild,
-  RunnerSystemMetrics,
-  RunnerUpdateInput,
-  Skill,
-  VmSystemMetrics,
-} from '@opencuria/client/types'
-import type { ImageArtifact, WorkspaceWindowsLicense } from '@opencuria/client/types'
 
 // --- Auth ---
 
@@ -144,17 +119,7 @@ export interface Organization {
   created_at: string
 }
 
-// --- Runner ---
-
 // --- Workspace ---
-
-/** Last observed filesystem usage inside a workspace (`/workspace`). */
-export interface WorkspaceDiskUsage {
-  used_bytes: number
-  free_bytes: number
-  total_bytes: number
-  observed_at: string
-}
 
 export interface Workspace {
   intervention_required: boolean
@@ -194,20 +159,6 @@ export interface Workspace {
   guest_os: 'linux' | 'windows'
   /** License state of a Windows workspace; `null` for Linux. */
   windows_license: WorkspaceWindowsLicense | null
-}
-
-/** The image version a workspace is (or is being) based on. */
-export interface ImageVersionRef {
-  id: string
-  line_kind: 'captured' | 'definition' | null
-  line_id: string | null
-  name: string
-  version: number | null
-  message: string
-  status: ImageArtifact['status']
-  latest_id: string | null
-  latest_version: number | null
-  update_available: boolean
 }
 
 export interface WorkspaceRecreateOut {
@@ -297,8 +248,6 @@ export interface FileNode {
   children?: FileNode[]
   isExpanded?: boolean
 }
-
-export type { FileEntry as FileEntryRaw } from '@opencuria/client/types'
 
 // --- Background processes ---
 

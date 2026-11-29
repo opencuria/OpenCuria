@@ -4,11 +4,8 @@ import type {
   RunnerActivity,
   RunnerStorage,
   RunnerStorageGeneration,
-} from "@opencuria/client";
-import type {
-  NativeFormRow,
-  NativeFormSection,
-} from "../../../ui/NativeForm.types";
+} from "@opencuria/client/types/runners";
+import type { NativeFormRow, NativeFormSection } from "../../../ui/NativeForm.types";
 import { errorRows } from "../../../ui/formStates";
 import { showToast } from "../../../ui/toast";
 import { count, formatRelative } from "../../format";

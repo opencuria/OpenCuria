@@ -1,12 +1,9 @@
 import React from "react";
 import { Text } from "react-native";
 import { act, render, screen, waitFor } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { appScope } from "../apps/appPresentation";
-import {
-  AppsWidgetProvider,
-  useAppsWidgetRequests,
-} from "./AppsWidgetProvider";
+import { AppsWidgetProvider, useAppsWidgetRequests } from "./AppsWidgetProvider";
 
 const mockOpenApp = jest.fn();
 const mockCloseOpenApp = jest.fn();

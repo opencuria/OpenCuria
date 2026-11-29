@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react-native";
 import type { VisualSurfaceSpec } from "@opencuria/chat-core/visualRecorder";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { useRecordingSurface } from "./useRecordingSurface";
 import {
   activeRecording,

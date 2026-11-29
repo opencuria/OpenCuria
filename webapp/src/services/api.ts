@@ -8,8 +8,6 @@ import { ApiClient, ApiRequestError, type FetchLike } from '@opencuria/client/ap
 import { clearQuestionInputCaches } from '@/lib/questionInputCache'
 import { getConfig } from './config'
 
-export { ApiRequestError }
-
 const ACCESS_TOKEN_KEY = 'kern_access_token'
 const REFRESH_TOKEN_KEY = 'kern_refresh_token'
 const ORGANIZATION_ID_KEY = 'kern_active_org_id'

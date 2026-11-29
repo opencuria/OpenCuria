@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useNotificationStore } from '@/stores/notifications'
 import PublicKeyDialog from './PublicKeyDialog.vue'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
 
 const credentialStore = vi.hoisted(() => ({ getPublicKey: vi.fn() }))
 vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => credentialStore }))

@@ -1,4 +1,4 @@
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { GitController, type GitNotice } from "@opencuria/chat-core/gitController";
 import { NativeGitSelectionStorage } from "../../platform/gitSelection";
 import { showToast } from "../../ui/toast";

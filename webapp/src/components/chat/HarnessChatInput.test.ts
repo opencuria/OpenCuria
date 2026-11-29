@@ -9,6 +9,7 @@ import HarnessMentionSheet from './HarnessMentionSheet.vue'
 import type { VueWrapper } from '@vue/test-utils'
 import { OPEN_SETTINGS_EVENT } from '@/components/settings/settingsTabs'
 import * as harnessApi from '@/services/harness.api'
+import type { RecentModelUsage } from '@opencuria/client/types/harness'
 import type { HarnessEngine, ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { resetProviderCatalogCache } from '@/lib/providerCatalog'
 import { recordRecentModelUsage, resetRecentModelsCache } from '@/lib/recentModels'
@@ -295,7 +296,7 @@ describe('HarnessChatInput', () => {
 
   it('does not replace a manual agent selection when saved preferences arrive late', async () => {
     enableCodex()
-    let resolveRecents!: (rows: harnessApi.RecentModelUsage[]) => void
+    let resolveRecents!: (rows: RecentModelUsage[]) => void
     vi.mocked(harnessApi.listRecentModels).mockImplementationOnce(
       () => new Promise(resolve => { resolveRecents = resolve }),
     )
@@ -313,7 +314,7 @@ describe('HarnessChatInput', () => {
 
   it('keeps text entered while the saved agent selection is loading', async () => {
     enableCodex()
-    let resolveRecents!: (rows: harnessApi.RecentModelUsage[]) => void
+    let resolveRecents!: (rows: RecentModelUsage[]) => void
     vi.mocked(harnessApi.listRecentModels).mockImplementationOnce(
       () => new Promise(resolve => { resolveRecents = resolve }),
     )

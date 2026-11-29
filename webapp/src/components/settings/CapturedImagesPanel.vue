@@ -32,8 +32,8 @@ import {
 } from '@lucide/vue'
 import { cn } from '@/lib/utils'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
-import type { CapturedImage, ImageArtifact } from '@/types'
-import type { DeletionTarget } from '@opencuria/client/types'
+import type { CapturedImage, ImageArtifact } from '@opencuria/client/types/images'
+import type { DeletionTarget } from '@opencuria/client/types/runners'
 
 const imageStore = useImageStore()
 

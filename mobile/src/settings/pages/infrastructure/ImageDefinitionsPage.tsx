@@ -4,7 +4,7 @@ import {
   getDefinitionStatus,
   visibleImageDefinitions,
 } from "@opencuria/chat-core/imageDefinitionLifecycle";
-import type { ImageDefinition } from "@opencuria/client";
+import type { ImageDefinition } from "@opencuria/client/types/images";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { useResource } from "../../resources";
 import { route } from "../../routes";

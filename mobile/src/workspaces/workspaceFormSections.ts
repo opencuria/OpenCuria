@@ -16,7 +16,8 @@ import {
   type QemuResourceLimits,
   type QemuResources,
 } from "@opencuria/chat-core/workspaceCreation";
-import type { Credential, Plugin } from "@opencuria/client";
+import type { Credential } from "@opencuria/client/types/credentials";
+import type { Plugin } from "@opencuria/chat-core/plugins";
 import { errorRows } from "../ui/formStates";
 import type { NativeFormRow, NativeFormSection } from "../ui/NativeForm.types";
 import type { WorkspaceCatalog } from "./useWorkspaceCatalog";

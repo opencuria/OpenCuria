@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import HarnessWorkRow from './HarnessWorkRow.vue'
 import { pinHarnessPartDetailKey, requestHarnessPartDetailKey } from '@/lib/harnessPartDetail'
 import { useHarnessStore } from '@/stores/harness'
-import type { HarnessTimeline } from '@opencuria/client'
+import type { HarnessTimeline } from '@opencuria/client/types/harness'
 import { getHarnessPart, listHarnessParts } from '@/services/harness.api'
 import type { HarnessPart, HarnessSession } from '@opencuria/chat-core/harness'
 

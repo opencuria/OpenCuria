@@ -12,14 +12,8 @@ import { KeyboardController } from "react-native-keyboard-controller";
 import { appendUploadMentions } from "@opencuria/chat-core/chatUploads";
 import { runNotice } from "@opencuria/chat-core/composerSheets";
 import { messageRenderKey } from "@opencuria/chat-core/optimisticPrompts";
-import {
-  formatSendTime,
-  sendLaterTaskInput,
-} from "@opencuria/chat-core/sendLater";
-import {
-  filterMentionCandidates,
-  mentionFileSearchQuery,
-} from "@opencuria/chat-core/harnessMentions";
+import { formatSendTime, sendLaterTaskInput } from "@opencuria/chat-core/sendLater";
+import { filterMentionCandidates, mentionFileSearchQuery } from "@opencuria/chat-core/harnessMentions";
 import { isWorkspaceReadyForChat } from "@opencuria/chat-core/workspaceReadiness";
 import {
   harnessAgentDefaults,
@@ -33,26 +27,16 @@ import type {
   HarnessMessage,
   HarnessSession,
   HarnessSessionMode,
-} from "@opencuria/chat-core/harness";
-import type {
-  AgentConfig,
   HarnessConversation,
-  HarnessEngine,
-  ProviderModel,
-  ScheduledTask,
-  Skill,
-  Workspace,
-} from "@opencuria/client";
-import type { ComposerAttachment } from "../components/ChatComposer";
-import type { ComposerSubmission } from "../components/ChatComposer";
-import type {
-  ComposerNotice,
-  ComposerQueue,
-} from "../components/ComposerSheets";
-import {
-  modelSheetEngines,
-  type ModelSheetEngine,
-} from "../components/ModelSheet";
+} from "@opencuria/chat-core/harness";
+import type { AgentConfig } from "@opencuria/chat-core/harnessAgents";
+import type { HarnessEngine, ProviderModel } from "@opencuria/chat-core/harnessModels";
+import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
+import type { SelectableSkill } from "@opencuria/chat-core/plugins";
+import type { Workspace } from "@opencuria/client/types/workspaces";
+import type { ComposerAttachment, ComposerSubmission } from "../components/ChatComposer";
+import type { ComposerNotice, ComposerQueue } from "../components/ComposerSheets";
+import { modelSheetEngines, type ModelSheetEngine } from "../components/ModelSheet";
 import { subagentHeader } from "../components/subagentHeader";
 import type { ChatMediaResolver } from "../components/useWorkspaceMedia";
 import { appScope } from "../apps/appPresentation";
@@ -210,7 +194,7 @@ export function useWorkspaceChat(options: WorkspaceChatOptions = {}) {
 
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [conversations, setConversations] = useState<HarnessConversation[]>([]);
-  const [skills, setSkills] = useState<Skill[]>([]);
+  const [skills, setSkills] = useState<SelectableSkill[]>([]);
   const [engines, setEngines] = useState<HarnessEngine[]>([]);
   const [models, setModels] = useState<ProviderModel[]>([]);
   const [engineModels, setEngineModels] = useState<

@@ -9,7 +9,8 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { HardDrive } from '@lucide/vue'
-import type { VmSystemMetrics, Workspace } from '@/types'
+import type { VmSystemMetrics } from '@opencuria/client/types/runners'
+import type { Workspace } from '@/types'
 import { WorkspaceStatus } from '@/types'
 import { Button } from '@/components/ui/button'
 import UsageMeter from '@/components/common/UsageMeter.vue'

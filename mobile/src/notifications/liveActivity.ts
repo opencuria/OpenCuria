@@ -1,4 +1,4 @@
-import type { AgentActivitySnapshot } from "@opencuria/client";
+import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
 
 export interface LiveActivityHandle {
   id: string;

@@ -1,4 +1,4 @@
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import {
   base64ToBytes,
   createUtf8StreamDecoder,

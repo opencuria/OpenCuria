@@ -11,7 +11,8 @@ import {
   type WorkspaceSettingsInput,
 } from "@opencuria/chat-core/workspaceCreation";
 import { formatTimeAgo } from "@opencuria/chat-core/conversationGroups";
-import type { OpenCuriaClient, Workspace } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import type {
   NativeFormQuickAction,
   NativeFormRow,
@@ -21,10 +22,7 @@ import type { ModalPrimaryAction } from "../ui/ModalFrame.types";
 import { useTheme } from "../ui/theme";
 import { showToast } from "../ui/toast";
 import { ToastHost } from "../ui/ToastHost";
-import {
-  SettingsNavigationContext,
-  type SettingsNavigation,
-} from "../settings/SettingsContext";
+import { SettingsNavigationContext, type SettingsNavigation } from "../settings/SettingsContext";
 import { SettingsNavigator } from "../settings/SettingsNavigator";
 import { SettingsPage } from "../settings/SettingsPage";
 import { CaptureImageSheet } from "./CaptureImageSheet";

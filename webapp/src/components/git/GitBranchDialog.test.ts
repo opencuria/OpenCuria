@@ -154,7 +154,7 @@ describe('GitBranchDialog', () => {
   })
 
   it('stays open when the operation fails', async () => {
-    const { ApiRequestError } = await import('@/services/api')
+    const { ApiRequestError } = await import('@opencuria/client/api')
     await initStore()
     const wrapper = mountDialog()
     await wrapper.find('[data-testid="git-branch-name"]').setValue('feature/fails')

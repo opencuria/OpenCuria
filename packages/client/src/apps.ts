@@ -5,7 +5,7 @@ import type {
   AppManifest,
   PublishedApp,
   PublishedAppDetail,
-} from "./types";
+} from "./types/apps";
 
 /** Opening an app waits at most this long for its gateway session. */
 const GATEWAY_SESSION_TIMEOUT_MS = 5000;

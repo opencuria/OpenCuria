@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import PluginEditorDialog from './PluginEditorDialog.vue'
 import { Select, SelectItem } from '@/components/ui/select'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
 import type {
   CredentialService,
   Plugin,

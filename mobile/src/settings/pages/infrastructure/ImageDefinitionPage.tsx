@@ -10,7 +10,8 @@ import {
   visibleImageDefinitions,
   type RunnerBuildActionId,
 } from "@opencuria/chat-core/imageDefinitionLifecycle";
-import type { Runner, RunnerImageBuild } from "@opencuria/client";
+import type { Runner } from "@opencuria/client/types/runners";
+import type { RunnerImageBuild } from "@opencuria/client/types/images";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import type { NativeMenuAction } from "../../../ui/NativeMenu";
 import type { NativeSymbol } from "../../../ui/controls.types";

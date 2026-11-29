@@ -1,5 +1,5 @@
 import { requireOptionalNativeModule } from "expo";
-import type { AgentActivitySnapshot } from "@opencuria/client";
+import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
 import type { LiveActivity } from "expo-widgets";
 import type { LiveActivities, LiveActivityHandle } from "./liveActivity";
 import { notificationLink } from "./target";

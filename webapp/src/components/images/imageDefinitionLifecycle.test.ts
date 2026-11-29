@@ -12,7 +12,7 @@ import {
   isDefinitionSelectableForWorkspace,
   visibleImageDefinitions,
 } from '@opencuria/chat-core/imageDefinitionLifecycle'
-import type { ImageDefinition } from '@/types'
+import type { ImageDefinition } from '@opencuria/client/types/images'
 
 function makeDefinition(overrides: Partial<ImageDefinition> = {}): ImageDefinition {
   return {

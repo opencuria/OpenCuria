@@ -76,7 +76,6 @@ async function start(): Promise<void> {
     }
     await voice.start({
       workspaceId: props.workspaceId,
-      model: config.default_model,
       maxDurationMs: config.max_duration_ms,
       maxAudioBytes: config.max_audio_bytes,
     })

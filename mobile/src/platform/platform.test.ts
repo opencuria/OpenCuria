@@ -16,7 +16,7 @@ import {
   MEBIBYTE,
   type WorkspaceFileLink,
 } from "@opencuria/chat-core/workspaceFiles";
-import { FileTransferError } from "@opencuria/client";
+import { FileTransferError } from "@opencuria/client/files";
 import { NativeSessionStorage } from "./storage";
 import { MediaCache, NativeMediaError } from "./media";
 import {

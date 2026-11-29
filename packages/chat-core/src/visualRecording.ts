@@ -4,7 +4,7 @@
  * files and the screen of an open app). Clients observe pointers and capture
  * frames; this module keeps the rules: limits, frame cadence, which pointer
  * samples are worth keeping, coordinates in target units and the manifest the
- * server stores next to the transcript (`backend/apps/harness/voice_schemas.py`).
+ * server stores next to the transcript (`backend/apps/harness/voice/schemas.py`).
  * `visualRecorder.ts` combines them into one recording session.
  */
 import {

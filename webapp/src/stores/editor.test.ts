@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { useEditorStore } from './editor'
-import { ApiRequestError } from '@/services/api'
+import { ApiRequestError } from '@opencuria/client/api'
 import { readEditorFile, saveEditorFile } from '@/services/editor.api'
 import { readGitFileContent, runGitOperation } from '@/services/git.api'
 import {

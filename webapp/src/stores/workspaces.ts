@@ -11,18 +11,14 @@ import { ref } from 'vue'
 import type {
   Workspace,
   WorkspaceDetail,
-  WorkspaceDiskUsage,
   WorkspaceCreateIn,
   WorkspaceUpdateIn,
-  ImageCaptureInput,
 } from '@/types'
+import type { WorkspaceDiskUsage, ImageCaptureInput } from '@opencuria/client/types/workspaces'
 import { WorkspaceOperation, WorkspaceStatus } from '@/types'
 import * as workspacesApi from '@/services/workspaces.api'
 import { isWorkspaceReadyForChat } from '@opencuria/chat-core/workspaceReadiness'
-import {
-  isWorkspaceLifecycleBusy,
-  workspaceOperationLabel,
-} from '@opencuria/chat-core/workspaceLifecycle'
+import { isWorkspaceLifecycleBusy, workspaceOperationLabel } from '@opencuria/chat-core/workspaceLifecycle'
 import { useNotificationStore } from './notifications'
 import { useImageStore } from './images'
 

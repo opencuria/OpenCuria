@@ -7,13 +7,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import type {
-  OpenCuriaClient,
-  ScheduledTask,
-  ScheduledTaskRun,
-  Skill,
-  Workspace,
-} from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { ScheduledTask, ScheduledTaskRun } from "@opencuria/chat-core/scheduledTasks";
+import type { SelectableSkill } from "@opencuria/chat-core/plugins";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { ScheduledTasksSheet } from "./ScheduledTasksSheet";
 import type { AgentCatalog } from "./scheduledTaskForm";
@@ -110,7 +107,7 @@ function run(overrides: Partial<ScheduledTaskRun>): ScheduledTaskRun {
   };
 }
 
-const skills: Skill[] = [
+const skills: SelectableSkill[] = [
   {
     id: "skill-review",
     name: "Code review checklist",

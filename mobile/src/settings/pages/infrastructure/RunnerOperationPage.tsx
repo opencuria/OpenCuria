@@ -1,10 +1,7 @@
 import React, { useState } from "react";
 import { Alert } from "react-native";
-import type { OperationDisposition } from "@opencuria/client";
-import type {
-  NativeFormRow,
-  NativeFormSection,
-} from "../../../ui/NativeForm.types";
+import type { OperationDisposition } from "@opencuria/client/types/runners";
+import type { NativeFormRow, NativeFormSection } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
 import { errorMessage, useResource } from "../../resources";
 import { loadFailure, refreshError } from "../../sections";

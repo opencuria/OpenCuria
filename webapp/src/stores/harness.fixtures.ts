@@ -1,6 +1,6 @@
 /** Shared harness fixtures for store and component tests. */
 
-import type { HarnessTimeline } from '@opencuria/client/types'
+import type { HarnessTimeline } from '@opencuria/client/types/harness'
 
 /** Every timeline field besides the session and its messages, empty. */
 export const emptyTimeline = {

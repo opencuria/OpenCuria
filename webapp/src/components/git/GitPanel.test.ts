@@ -144,7 +144,7 @@ describe('GitPanel', () => {
   })
 
   it('shows an error state with retry', async () => {
-    const { ApiRequestError } = await import('@/services/api')
+    const { ApiRequestError } = await import('@opencuria/client/api')
     getRepos.mockRejectedValue(new ApiRequestError(500, 'boom', 'error'))
     const wrapper = mountPanel()
     await flushPromises()
@@ -246,7 +246,7 @@ describe('GitPanel', () => {
   })
 
   it('shows a silent auto-fetch failure without a toast', async () => {
-    const { ApiRequestError } = await import('@/services/api')
+    const { ApiRequestError } = await import('@opencuria/client/api')
     const { toast } = await import('vue-sonner')
     // Mount-time silent auto-fetch fails: no error toast.
     runOp.mockRejectedValueOnce(new ApiRequestError(500, 'fetch failed', 'fetch_failed'))

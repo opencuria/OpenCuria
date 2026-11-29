@@ -1,10 +1,7 @@
 import React, { createContext, useContext } from "react";
-import type {
-  AuthUser,
-  OpenCuriaClient,
-  Organization,
-  Workspace,
-} from "@opencuria/client";
+import type { AuthUser, Organization } from "@opencuria/client/types/account";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { ResourceStore } from "./resources";
 
 export interface SettingsChoiceOption {

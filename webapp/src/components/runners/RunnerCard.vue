@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
-import type { Runner, RunnerSystemMetrics } from '@/types'
+import type { Runner, RunnerSystemMetrics } from '@opencuria/client/types/runners'
 import { RunnerStatus } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'

@@ -5,7 +5,7 @@ import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SegmentedControl } from "@expo/ui/community/segmented-control";
 import { X } from "lucide-react-native";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { MediaCache } from "../platform";
 import { IconButton } from "../ui/controls";
 import { NativeSegmentedPicker } from "../ui/selection";

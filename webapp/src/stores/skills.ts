@@ -8,11 +8,11 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-import type { Skill } from '@/types'
+import type { SelectableSkill } from '@opencuria/chat-core/plugins'
 import * as skillsApi from '@/services/skills.api'
 
 export const useSkillStore = defineStore('skills', () => {
-  const skills = ref<Skill[]>([])
+  const skills = ref<SelectableSkill[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
 

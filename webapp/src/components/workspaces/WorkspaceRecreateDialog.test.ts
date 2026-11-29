@@ -1,7 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceRecreateDialog from './WorkspaceRecreateDialog.vue'
-import type { ImageVersionRef, Workspace } from '@/types'
+import type { ImageVersionRef } from '@opencuria/client/types/workspaces'
+import type { Workspace } from '@/types'
 
 const store = vi.hoisted(() => ({ recreateWorkspace: vi.fn(async () => true) }))
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => store }))

@@ -229,7 +229,7 @@ describe('GitCommitDetailsView', () => {
   })
 
   it('shows a root error state with retry', async () => {
-    const { ApiRequestError } = await import('@/services/api')
+    const { ApiRequestError } = await import('@opencuria/client/api')
     const store = await initStore()
     const hash = store.currentRepo!.commits[0]!.hash
     getDetails.mockRejectedValueOnce(new ApiRequestError(404, 'unknown commit', 'unknown_commit'))

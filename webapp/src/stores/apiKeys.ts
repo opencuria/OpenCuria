@@ -7,7 +7,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-import type { ApiKey, ApiKeyCreateInput, ApiKeyCreated, ApiKeyPermission } from '@/types'
+import type { ApiKey, ApiKeyCreateInput, ApiKeyCreated, ApiKeyPermission } from '@opencuria/client/types/credentials'
 import * as authApi from '@/services/auth.api'
 import { useNotificationStore } from './notifications'
 

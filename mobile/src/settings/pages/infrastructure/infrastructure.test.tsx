@@ -10,11 +10,10 @@ import {
 import type {
   CapturedImage,
   ImageDefinition,
-  Runner,
   RunnerImageBuild,
-  RunnerStorage,
-  Workspace,
-} from "@opencuria/client";
+} from "@opencuria/client/types/images";
+import type { Runner, RunnerStorage } from "@opencuria/client/types/runners";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ResourceStore } from "../../resources";
 import type { SettingsChoice } from "../../SettingsContext";
 import { mockClient, renderSettingsPage } from "../../testUtils";

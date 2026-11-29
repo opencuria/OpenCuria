@@ -4,7 +4,7 @@ import type {
   RunnerStorageResource,
   RunnerStorageRuntime,
   RunnerStorageWorkspace,
-} from '@opencuria/client/types'
+} from '@opencuria/client/types/runners'
 
 export interface RunnerTopologyNode {
   key: string

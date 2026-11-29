@@ -484,7 +484,7 @@ describe('GitChangesSection', () => {
   })
 
   it('keeps the abort dialog open when abort fails', async () => {
-    const { ApiRequestError } = await import('@/services/api')
+    const { ApiRequestError } = await import('@opencuria/client/api')
     const merging = makeRepoSnapshot({
       mergeState: { merging: true, rebasing: false, cherry_picking: false },
       changes: [

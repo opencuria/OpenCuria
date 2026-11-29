@@ -20,7 +20,7 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import * as api from '@/services/runnerStorage.api'
 import { sharedWorkspaceLabel } from '@opencuria/chat-core/imageVersions'
-import type { DeletionTarget, DeletionGraph, DeletionRequest } from '@opencuria/client/types'
+import type { DeletionTarget, DeletionGraph, DeletionRequest } from '@opencuria/client/types/runners'
 const props = defineProps<{ target: DeletionTarget | null; name?: string }>()
 const emit = defineEmits<{ close: []; requested: [request: DeletionRequest] }>()
 const isAdmin = () => useAuthStore().isAdmin

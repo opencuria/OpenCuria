@@ -1,8 +1,8 @@
 import React from "react";
 import { act, render, waitFor } from "@testing-library/react-native";
 import { AppState } from "react-native";
-import { createClient } from "@opencuria/client";
-import type { CreateClientOptions } from "@opencuria/client";
+import { createClient } from "@opencuria/client/client";
+import type { CreateClientOptions } from "@opencuria/client/client";
 import * as SecureStore from "expo-secure-store";
 import {
   OFFLINE_AFTER_MS,
@@ -11,7 +11,7 @@ import {
   useSession,
 } from "./SessionContext";
 
-jest.mock("@opencuria/client", () => ({ createClient: jest.fn() }));
+jest.mock("@opencuria/client/client", () => ({ createClient: jest.fn() }));
 jest.mock("expo-secure-store", () => ({
   getItemAsync: jest.fn().mockResolvedValue(null),
   setItemAsync: jest.fn().mockResolvedValue(undefined),

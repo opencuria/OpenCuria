@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useCredentialStore } from '@/stores/credentials'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,

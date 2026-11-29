@@ -12,7 +12,7 @@ import {
   type WorkspaceImageOption,
 } from "@opencuria/chat-core/workspaceCreation";
 import { imageOsBadge } from "@opencuria/chat-core/imageDefinitionLifecycle";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { NativeFormRow, NativeFormSection } from "../ui/NativeForm.types";
 import { errorRows } from "../ui/formStates";
 import { NativeModal } from "../ui/primitives";

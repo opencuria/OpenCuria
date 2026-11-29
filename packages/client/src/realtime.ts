@@ -18,7 +18,7 @@ import type {
   FileFindResult,
   FileFindResultEvent,
   FileListResult,
-} from "./types";
+} from "./types/workspaces";
 
 export interface RealtimeEventMap {
   "workspace:status_changed": {

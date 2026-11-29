@@ -5,7 +5,8 @@ import ApiKeyCard from '@/components/api-keys/ApiKeyCard.vue'
 import ImageDefinitionModal from '@/components/images/ImageDefinitionModal.vue'
 import ImageDefinitionsTab from '@/components/images/ImageDefinitionsTab.vue'
 import { updateImageDefinition } from '@/services/workspaces.api'
-import type { ApiKey, ImageDefinition } from '@/types'
+import type { ApiKey } from '@opencuria/client/types/credentials'
+import type { ImageDefinition } from '@opencuria/client/types/images'
 
 const stores = vi.hoisted(() => ({
   keys: {

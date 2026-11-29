@@ -7,7 +7,8 @@
  * snapshot is never mutated and unrelated transcript rows retain their identity.
  */
 
-import { ApiRequestError, type OpenCuriaClient } from "@opencuria/client";
+import { ApiRequestError } from "@opencuria/client/api";
+import { type OpenCuriaClient } from "@opencuria/client/client";
 import type {
   HarnessId,
   HarnessMessage,
@@ -41,20 +42,11 @@ import {
   sortHarnessParts,
 } from "@opencuria/chat-core/harnessReducer";
 import { shouldMarkViewedSessionRead } from "@opencuria/chat-core/harnessReadState";
-import {
-  collectAncestorSessions,
-  collectDescendantSessionIds,
-} from "@opencuria/chat-core/harnessSubtaskActivity";
+import { collectAncestorSessions, collectDescendantSessionIds } from "@opencuria/chat-core/harnessSubtaskActivity";
 import { assertHarnessSessionSelection } from "@opencuria/chat-core/harnessModels";
-import {
-  createOptimisticPrompt,
-  withoutOptimisticPrompt,
-} from "@opencuria/chat-core/optimisticPrompts";
-import {
-  ChatTimelineController,
-  type TimelineRange,
-} from "@opencuria/chat-core/chatTimelineController";
-import type { HarnessTimeline } from "@opencuria/client";
+import { createOptimisticPrompt, withoutOptimisticPrompt } from "@opencuria/chat-core/optimisticPrompts";
+import { ChatTimelineController, type TimelineRange } from "@opencuria/chat-core/chatTimelineController";
+import type { HarnessTimeline } from "@opencuria/client/types/harness";
 
 const EMPTY_MESSAGES = Object.freeze([]) as unknown as HarnessMessage[];
 

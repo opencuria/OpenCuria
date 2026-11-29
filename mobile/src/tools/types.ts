@@ -1,4 +1,4 @@
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { MediaCache } from "../platform";
 
 /** The workspace tools sheet's sections, in header order. */

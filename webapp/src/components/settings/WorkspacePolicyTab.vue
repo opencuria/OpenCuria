@@ -14,7 +14,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import SettingsSection from './SettingsSection.vue'
 import { useAutosave } from '@/composables/useAutosave'
 import AutosaveStatus from './AutosaveStatus.vue'
-import type { Organization } from '@opencuria/client'
+import type { Organization } from '@opencuria/client/types/account'
 import { formatMinutesAsDuration } from '@opencuria/chat-core/workspaceLifecycle'
 
 const authStore = useAuthStore()

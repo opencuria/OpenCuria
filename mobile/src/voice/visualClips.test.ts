@@ -7,7 +7,7 @@ import {
   __uploads,
 } from "expo-file-system";
 import { recordingFramePath } from "@opencuria/chat-core/visualRecording";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { createLocalFiles } from "../platform/localFiles";
 import { attachVisualClip } from "./visualClips";
 import { VoiceClipFiles, type ChatVoiceClip } from "./voiceClipStore";

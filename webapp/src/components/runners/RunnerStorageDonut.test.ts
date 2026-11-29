@@ -9,7 +9,7 @@ import type {
   RunnerStorageResource,
   RunnerStorageRuntime,
   RunnerStorageWorkspace,
-} from '@opencuria/client/types'
+} from '@opencuria/client/types/runners'
 
 const ws: RunnerStorageWorkspace = {
   id: 'ws',

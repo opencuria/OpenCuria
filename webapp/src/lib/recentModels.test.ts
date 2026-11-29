@@ -15,6 +15,7 @@ import {
   useRecentModels,
 } from './recentModels'
 import * as harnessApi from '@/services/harness.api'
+import type { RecentModelUsage } from '@opencuria/client/types/harness'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 
 vi.mock('@/services/harness.api', async () => {
@@ -134,7 +135,7 @@ describe('recentModels', () => {
   })
 
   it('does not reuse preferences or pending responses across organizations', async () => {
-    let resolveFirst!: (rows: harnessApi.RecentModelUsage[]) => void
+    let resolveFirst!: (rows: RecentModelUsage[]) => void
     listMock.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
     const first = loadRecentModels()
     localStorage.setItem('kern_active_org_id', 'other-org')
@@ -154,7 +155,7 @@ describe('recentModels', () => {
   })
 
   it('keeps a successful send newer than an in-flight preferences load', async () => {
-    let resolve!: (rows: harnessApi.RecentModelUsage[]) => void
+    let resolve!: (rows: RecentModelUsage[]) => void
     listMock.mockImplementationOnce(() => new Promise(done => { resolve = done }))
     const loading = loadRecentModels()
     recordRecentModelUsage('new', 'high', 'codex', 'plan')

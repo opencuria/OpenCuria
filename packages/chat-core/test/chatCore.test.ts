@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import * as publicApi from "@opencuria/chat-core";
 import * as reducerApi from "@opencuria/chat-core/harnessReducer";
+import { isWorkspaceReadyForChat } from "@opencuria/chat-core/workspaceReadiness";
 import {
   detectMentionQuery,
   filterMentionCandidates,
@@ -13,7 +13,7 @@ import {
 import type { HarnessMessage } from "@opencuria/chat-core/harness";
 
 describe("public package exports", () => {
-  it("preserves source export metadata for package consumers", async () => {
+  it("exposes source modules as subpaths", async () => {
     const { readFile } = await import("node:fs/promises");
     const manifestUrl = new URL("../package.json", import.meta.url);
     const manifest = JSON.parse(await readFile(manifestUrl, "utf8")) as {
@@ -31,47 +31,43 @@ describe("public package exports", () => {
       private: true,
       license: "AGPL-3.0-only",
       type: "module",
-      exports: { ".": "./src/index.ts", "./*": "./src/*.ts" },
+      exports: { "./*": "./src/*.ts" },
     });
   });
 
-  it("exposes framework-neutral chat APIs and direct source subpaths", () => {
-    expect(publicApi.applyPartDelta).toBe(reducerApi.applyPartDelta);
-    expect(publicApi.parseComposerSegments).toBeTypeOf("function");
-    expect(publicApi.isWorkspaceReadyForChat).toBeTypeOf("function");
+  it("treats only running, online and idle workspaces as ready for chat", () => {
     expect(
-      publicApi.isWorkspaceReadyForChat({
+      isWorkspaceReadyForChat({
         status: "running",
         runner_online: true,
       }),
     ).toBe(true);
     expect(
-      publicApi.isWorkspaceReadyForChat({
+      isWorkspaceReadyForChat({
         status: "stopped",
         runner_online: true,
       }),
     ).toBe(false);
     expect(
-      publicApi.isWorkspaceReadyForChat({
+      isWorkspaceReadyForChat({
         status: "running",
         runner_online: true,
         active_operation: "capturing_image",
       }),
     ).toBe(false);
     expect(
-      publicApi.isWorkspaceReadyForChat({
+      isWorkspaceReadyForChat({
         status: "running",
         runner_online: true,
         intervention_required: true,
       }),
     ).toBe(false);
     expect(
-      publicApi.isWorkspaceReadyForChat(
+      isWorkspaceReadyForChat(
         { status: "running", runner_online: true },
         true,
       ),
     ).toBe(false);
-    expect(publicApi.toolDisplayLabel).toBeTypeOf("function");
   });
 });
 

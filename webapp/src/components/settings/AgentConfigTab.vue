@@ -30,6 +30,7 @@ import {
   type AgentConfigId,
   type AgentState,
   type EffortStrategy,
+  type AgentConfigInput,
 } from '@opencuria/chat-core/harnessAgents'
 import { invalidateAgentConfigs, loadAgentConfigsCached } from '@/lib/agentConfigs'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
@@ -38,7 +39,6 @@ import {
   getSubagentConfig,
   saveSubagentConfig,
   saveAgentConfigs,
-  type AgentConfigIn,
 } from '@/services/harness.api'
 import { useAutosave } from '@/composables/useAutosave'
 import AutosaveStatus from './AutosaveStatus.vue'
@@ -115,7 +115,7 @@ function setSubagentEffort(agent: AgentConfigId, effort: string): void {
   }
 }
 
-const changedConfigs = computed<AgentConfigIn[]>(() =>
+const changedConfigs = computed<AgentConfigInput[]>(() =>
   changedAgentConfigs(loaded.value, state.value),
 )
 

@@ -1,16 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
-import {
-  isScheduleRunActive,
-  scheduleRunWorkspaceId,
-} from "@opencuria/chat-core/scheduledTasks";
-import type {
-  OpenCuriaClient,
-  ScheduledTask,
-  ScheduledTaskRun,
-  Skill,
-  Workspace,
-} from "@opencuria/client";
+import { isScheduleRunActive, scheduleRunWorkspaceId } from "@opencuria/chat-core/scheduledTasks";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { ScheduledTask, ScheduledTaskRun } from "@opencuria/chat-core/scheduledTasks";
+import type { SelectableSkill } from "@opencuria/chat-core/plugins";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ModelSheet, modelSheetEngines } from "../components/ModelSheet";
 import { errorRows } from "../ui/formStates";
 import type {
@@ -65,7 +59,7 @@ export interface ScheduledTaskSheetProps {
   visible: boolean;
   client: OpenCuriaClient;
   workspaces: Workspace[];
-  skills: Skill[];
+  skills: SelectableSkill[];
   catalog: AgentCatalog;
   /** Initial values of a new task. */
   prefill?: TaskPrefill;

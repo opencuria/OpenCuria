@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiRequestError } from './api'
+import { ApiRequestError } from '@opencuria/client/api'
 import { createHarnessSession, listHarnessParts, sendHarnessMessage } from './harness.api'
 
 const config = vi.hoisted(() => ({ apiBaseUrl: '/api/v1' }))

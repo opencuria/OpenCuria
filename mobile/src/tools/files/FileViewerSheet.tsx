@@ -19,12 +19,9 @@ import {
 import { useVideoPlayer, VideoView } from "expo-video";
 import * as Clipboard from "expo-clipboard";
 import * as Sharing from "expo-sharing";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { previewLines, type Size } from "@opencuria/chat-core/visualRecording";
-import type {
-  VisualSurface,
-  VisualSurfaceSpec,
-} from "@opencuria/chat-core/visualRecorder";
+import type { VisualSurface, VisualSurfaceSpec } from "@opencuria/chat-core/visualRecorder";
 import { ChatMarkdown } from "../../components/ChatMarkdown";
 import type { ChatMediaResolver } from "../../components/useWorkspaceMedia";
 import type { MediaCache } from "../../platform";

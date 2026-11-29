@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { ApiRequestError } from './api'
+import { ApiRequestError } from '@opencuria/client/api'
 import { getGitRepos, readGitFileContent, runGitOperation } from './git.api'
 
 afterEach(() => {

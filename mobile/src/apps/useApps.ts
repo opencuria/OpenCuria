@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 import Constants from "expo-constants";
-import type { OpenCuriaClient, PublishedApp } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { PublishedApp } from "@opencuria/client/types/apps";
 import { showToast } from "../ui/toast";
 import { errorText } from "../workspaces/workspaceOperations";
 import { AppIconCache, appIconSource } from "./appIcons";

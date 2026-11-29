@@ -9,9 +9,9 @@ import * as harnessApi from '@/services/harness.api'
 import * as providerCatalog from '@/lib/providerCatalog'
 import { getVoiceSettings } from '@/services/voice.api'
 import { useAuthStore } from '@/stores/auth'
-import { ApiRequestError } from '@/services/api'
+import { ApiRequestError } from '@opencuria/client/api'
 import { toast } from 'vue-sonner'
-import type { ProviderAccount } from '@/services/harness.api'
+import type { ProviderAccount } from '@opencuria/chat-core/providerAccounts'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 
 enableAutoUnmount(afterEach)

@@ -1,4 +1,4 @@
-import type { AppFileRequest, AppManifest } from "@opencuria/client";
+import type { AppFileRequest, AppManifest } from "@opencuria/client/types/apps";
 import type { AppLaunchRequest } from "./appRuntime";
 import {
   joinUri,
