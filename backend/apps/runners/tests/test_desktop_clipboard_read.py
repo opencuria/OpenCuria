@@ -14,7 +14,7 @@ from django.test import Client
 from pydantic import ValidationError
 
 from apps.accounts.models import APIKey, APIKeyPermission
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.schemas import DesktopClipboardReadIn
 from apps.runners.services import RunnerRepositories, RunnerService

@@ -24,7 +24,7 @@ from .provider_accounts.catalog import (
     selected_catalog_connections,
 )
 from .provider_accounts.service import ProviderAccountService
-from .providers.model_ref import parse_model_ref
+from .providers.model_ref import namespaced_model_id, parse_model_ref
 from .providers.models_catalog import (
     ProviderModel,
     normalize_reasoning_effort,
@@ -88,6 +88,36 @@ class AgentConfigService:
                     }
                 )
         return rows
+
+    def configs_by_agent(self, org_id: uuid.UUID) -> dict[str, dict[str, Any]]:
+        """Return the configured rows keyed by agent name (best-effort)."""
+        try:
+            return {str(row.get("agent", "")): row for row in self.list_configs(org_id)}
+        except Exception:
+            return {}
+
+    def defaults_for(self, org_id: uuid.UUID, agent_name: str) -> dict[str, Any]:
+        """Return model/effort defaults for *agent_name* (best-effort).
+
+        Keys: ``model``, ``effort``, ``inherit_model``, ``effort_strategy``.
+        Missing rows fall back to ``""``/inherit for subagents.
+        """
+        agent = (agent_name or "").strip().lower() or "build"
+        row = self.configs_by_agent(org_id).get(agent)
+        if row is None:
+            return {
+                "model": "",
+                "effort": "",
+                "inherit_model": True,
+                "effort_strategy": "inherit",
+            }
+        return {
+            "model": str(row.get("model") or "").strip(),
+            "effort": normalize_reasoning_effort(str(row.get("effort") or "")),
+            "inherit_model": bool(row.get("inherit_model", False)),
+            "effort_strategy": str(row.get("effort_strategy") or "fixed").strip()
+            or "fixed",
+        }
 
     def save_configs(
         self, org_id: uuid.UUID, items: list[dict[str, Any]]
@@ -291,6 +321,53 @@ class ProviderConfigService:
             user_id=user_id,
             account_ids=account_ids,
         )
+
+    def find_model(
+        self,
+        organization_id: uuid.UUID,
+        model_id: str,
+        *,
+        user_id: int | None = None,
+        account_ids: dict[str, str] | None = None,
+    ) -> ProviderModel | None:
+        """Return the catalog entry for a plain or namespaced id (best-effort)."""
+        try:
+            models = self.list_models(
+                organization_id, user_id=user_id, account_ids=account_ids
+            )
+        except Exception:
+            return None
+        target = (model_id or "").strip()
+        candidates = {target, namespaced_model_id(target)}
+        return next((model for model in models if model.id in candidates), None)
+
+    def model_limits(
+        self,
+        organization_id: uuid.UUID,
+        model_id: str,
+        user_id: int | None = None,
+        account_ids: dict[str, str] | None = None,
+    ) -> tuple[int, int]:
+        """Return ``(context_length, max_output_tokens)``; zeros when unknown."""
+        model = self.find_model(
+            organization_id, model_id, user_id=user_id, account_ids=account_ids
+        )
+        if model is None:
+            return 0, 0
+        return model.context_length, model.max_output_tokens
+
+    def model_efforts(
+        self,
+        organization_id: uuid.UUID,
+        model_id: str,
+        user_id: int | None = None,
+        account_ids: dict[str, str] | None = None,
+    ) -> list[str]:
+        """Return the catalog reasoning efforts of *model_id*; empty when unknown."""
+        model = self.find_model(
+            organization_id, model_id, user_id=user_id, account_ids=account_ids
+        )
+        return list(getattr(model, "reasoning_efforts", None) or [])
 
     def provider_connected_for_model(
         self,

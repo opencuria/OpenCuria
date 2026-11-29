@@ -19,6 +19,7 @@ from apps.harness.compaction import (
 )
 from apps.harness.engines.base import RunOptions
 from apps.harness.harness_service import HarnessService
+from apps.harness.interactions.repositories import QuestionRequestRepository
 from apps.harness.models import QuestionRequest
 from apps.harness.providers.base import (
     Delta,
@@ -28,7 +29,6 @@ from apps.harness.providers.base import (
     Usage,
 )
 from apps.harness.providers.resolver import StaticModelResolver
-from apps.harness.repositories import QuestionRequestRepository
 from apps.harness.runner import HarnessRunner
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tools import default_tool_registry

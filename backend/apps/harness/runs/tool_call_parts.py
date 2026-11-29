@@ -18,7 +18,7 @@ from asgiref.sync import sync_to_async
 from ..media.attachments import select_persisted_tool_attachments
 from ..media.tool_media import ToolMediaStore
 from ..models import HarnessMessage, HarnessPart, HarnessSession
-from ..repositories import HarnessPartRepository
+from ..sessions.part_repository import HarnessPartRepository
 
 log = structlog.get_logger(__name__)
 

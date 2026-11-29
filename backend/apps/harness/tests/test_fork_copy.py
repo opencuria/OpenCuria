@@ -14,7 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
-from apps.harness.repositories import HarnessMessageRepository
+from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.part_display import build_part_display
 
 

@@ -102,7 +102,7 @@ def test_strip_replaces_images_with_same_schema_text_and_fresh_digests() -> None
 def test_checkpoints_are_stored_and_restored_without_images(harness_workspace):
     """Checkpoints are saved without media and restore exactly as stored."""
     from apps.harness.models import HarnessMessage, HarnessRun
-    from apps.harness.repositories import HarnessSessionRepository
+    from apps.harness.sessions.session_repository import HarnessSessionRepository
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,

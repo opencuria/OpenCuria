@@ -16,7 +16,8 @@ from apps.harness.engines.catalog import (
 )
 from apps.harness.engines.repositories import HarnessEngineRepository
 from apps.harness.models import HarnessMessage, HarnessMessageRole, HarnessSession
-from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common.utils import decrypt_value
 
 

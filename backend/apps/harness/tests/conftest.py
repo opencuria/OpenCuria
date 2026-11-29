@@ -15,7 +15,7 @@ from apps.harness.access.base import ExecResult, WorkspaceAccessor
 from apps.harness.access.file_types import DirEntry, FileContent
 from apps.harness.access.runner_accessor import RunnerAccessorError
 from apps.harness.models import HarnessSession, ProviderConnection
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.organizations.models import Organization
 from apps.runners.tests.factories import create_workspace
 

@@ -13,10 +13,8 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.core.exceptions import SynchronousOnlyOperation
 
-from apps.harness.harness_service import (
-    FRONTEND_EVENT_STATUS,
-    HarnessService,
-)
+from apps.harness.harness_service import HarnessService
+from apps.harness.interactions.repositories import QuestionRequestRepository
 from apps.harness.interactions.service import (
     FRONTEND_EVENT_PERMISSION,
     FRONTEND_EVENT_QUESTION,
@@ -36,15 +34,12 @@ from apps.harness.providers.base import (
     ToolSchema,
     Usage,
 )
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessPartRepository,
-    HarnessSessionRepository,
-    QuestionRequestRepository,
-)
-from apps.harness.runs.events import assistant_run_finished
+from apps.harness.runs.events import FRONTEND_EVENT_STATUS, assistant_run_finished
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART, tail_remainder
 from apps.harness.sessions.access import SessionAccessService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tests.helpers import (
     attach_run_context,

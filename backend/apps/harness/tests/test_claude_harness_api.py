@@ -27,7 +27,7 @@ from apps.harness.models import (
 )
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Usage
-from apps.harness.repositories import HarnessMessageRepository
+from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.tests.conftest import FakeAccessor
 from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token

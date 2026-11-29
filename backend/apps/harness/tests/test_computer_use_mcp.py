@@ -106,7 +106,7 @@ async def test_run_end_stop_fences_after_interrupts_and_rebinding_starts_a_turn(
 def test_stop_automation_finds_only_current_busy_desktop_runs(harness_workspace):
     """Root plugin usage participates in stop automation, without old-turn matches."""
     from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
-    from apps.harness.repositories import HarnessSessionRepository
+    from apps.harness.sessions.session_repository import HarnessSessionRepository
 
     workspace = harness_workspace
 

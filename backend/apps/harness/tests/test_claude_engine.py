@@ -452,7 +452,7 @@ def test_oversized_transcript_retains_explicit_recovery_contract(monkeypatch) ->
     from apps.harness.engines.claude.errors import ClaudeTranscriptError
 
     monkeypatch.setattr(
-        "apps.harness.engines.claude.engine.MAX_RESTORED_TRANSCRIPT_BYTES", 16
+        "apps.harness.engines.claude.session_files.MAX_RESTORED_TRANSCRIPT_BYTES", 16
     )
     with pytest.raises(ClaudeTranscriptError, match="Fork this conversation"):
         ClaudeEngine._jsonl_bytes([{"text": "x" * 17}])
@@ -1343,7 +1343,7 @@ def test_project_key_follows_the_guest_native_cwd() -> None:
     from claude_agent_sdk import project_key_for_directory
 
     from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST
-    from apps.harness.engines.claude.engine import claude_project_key
+    from apps.harness.engines.claude.session_files import claude_project_key
 
     assert claude_project_key("/workspace", LINUX_GUEST) == (
         project_key_for_directory("/workspace")

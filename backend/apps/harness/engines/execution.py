@@ -29,7 +29,7 @@ from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntim
 
 from ..interactions.service import InteractionService
 from ..permissions.service import PermissionService
-from ..repositories import HarnessMessageRepository
+from ..sessions.message_repository import HarnessMessageRepository
 
 log = structlog.get_logger("apps.harness.harness_service")
 

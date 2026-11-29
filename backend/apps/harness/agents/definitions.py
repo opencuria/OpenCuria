@@ -57,6 +57,17 @@ EXPLORE_BASH_RULES: dict[str, str] = {
 }
 
 
+SESSION_MODES: tuple[str, ...] = ("plan", "build")
+
+
+def normalize_mode(mode: str | None) -> str:
+    """Return the lowercase session mode or raise ``ValueError``."""
+    normalized = (mode or "").strip().lower()
+    if normalized not in SESSION_MODES:
+        raise ValueError(f"Invalid mode '{mode}'; expected plan|build")
+    return normalized
+
+
 def canonical_subagent_type(value: str) -> str:
     """Normalize supported SDK task labels and reject unknown child types."""
     normalized = (value or "").strip().lower().replace("_", "-")

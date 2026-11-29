@@ -16,7 +16,9 @@ from django.contrib.auth import get_user_model
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import ProviderTurn
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
+from apps.harness.runs.finalization import RunFinalization
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.organizations.models import Membership, MembershipRole
 
 
@@ -442,7 +444,7 @@ async def test_follower_inherits_snapshot_and_remains_revocable_after_root_finis
         pass
 
     if follower == "title":
-        monkeypatch.setattr(service, "_schedule_summary", no_follower)
+        monkeypatch.setattr(RunFinalization, "schedule_summary", no_follower)
     else:
         monkeypatch.setattr(service.metadata, "generate_title", no_follower)
 

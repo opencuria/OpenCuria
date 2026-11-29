@@ -20,8 +20,8 @@ from ..models import (
     HarnessSessionStatus,
 )
 from ..providers.model_ref import parse_model_ref
-from ..repositories import HarnessSessionRepository
 from ..sessions.access import SessionAccessService
+from ..sessions.session_repository import HarnessSessionRepository
 from ..sessions.settings import SessionSettingsService
 from .settings_snapshot import RunSettingsSnapshot
 
@@ -30,8 +30,6 @@ log = structlog.get_logger(__name__)
 EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
-FRONTEND_EVENT_STATUS = "harness.session_status"
-FRONTEND_EVENT_STEER_QUEUE = "harness.steer_queue"
 
 
 @dataclass(frozen=True)

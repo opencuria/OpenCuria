@@ -16,13 +16,11 @@ import pytest
 
 from apps.harness.media.tool_media import ToolMediaStore
 from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessPartRepository,
-    HarnessSessionRepository,
-)
 from apps.harness.runs.timeline import RunTimeline
 from apps.harness.runs.tool_call_parts import ToolCallParts
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.conftest import FakeAccessor
 
 BACKEND_ROOT = Path(__file__).resolve().parents[3]

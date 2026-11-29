@@ -12,13 +12,25 @@ from apps.plugins.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import NotFoundError
 
-from ..engines.catalog import normalize_claude_effort, normalize_claude_model
+from ..agents.definitions import normalize_mode
+from ..engines.catalog import (
+    DEFAULT_CLAUDE_MODEL,
+    normalize_claude_effort,
+    normalize_claude_model,
+)
 from ..engines.codex.catalog import codex_provider
 from ..engines.service import EngineCatalogService
 from ..models import HarnessSession
 from ..providers.models_catalog import normalize_reasoning_effort
-from ..repositories import HarnessSessionRepository
+from ..services import AgentConfigService, ProviderConfigService
 from .events import ConversationEvents
+from .session_repository import HarnessSessionRepository
+
+# Shown verbatim by web, mobile and MCP clients when a native run has no model.
+MODEL_REQUIRED_MESSAGE = (
+    "No model selected. Choose a model, or connect a provider under "
+    "Settings → Provider & Models."
+)
 
 
 class SessionSettingsService:
@@ -48,9 +60,7 @@ class SessionSettingsService:
 
     def set_mode(self, session_id: uuid.UUID, mode: str) -> HarnessSession:
         """Persist a mode change (plan|build) and align primary agent_name."""
-        normalized = (mode or "").strip().lower()
-        if normalized not in ("plan", "build"):
-            raise ValueError(f"Invalid mode '{mode}'; expected plan|build")
+        normalized = normalize_mode(mode)
         session = self._editable_session(session_id)
         updated = self.sessions.set_mode(session, normalized)
         if updated.parent_id is None:
@@ -76,6 +86,64 @@ class SessionSettingsService:
             provider=provider,
             account_ids=account_ids,
         )
+
+    def resolve_run_model(
+        self,
+        organization_id: uuid.UUID,
+        session: HarnessSession,
+        *,
+        user_id: int | None = None,
+        account_ids: dict[str, str] | None = None,
+        check_native_provider: bool = True,
+    ) -> str:
+        """Normalize the run's model and effort in place; return the model id.
+
+        An empty native session model (Auto) is filled from the agent config,
+        whose provider must be connected for the initiating user.
+
+        Raises:
+            ValueError: When no model is selected or configured, or its
+                provider is not connected.
+        """
+        session_model = (session.model or "").strip()
+        if getattr(session, "harness_id", "native") == "codex":
+            session.model, session.reasoning_effort = (
+                self.validate_codex_config(
+                    session,
+                    session_model,
+                    session.reasoning_effort,
+                    user_id=user_id,
+                    account_ids=account_ids,
+                )
+            )
+            return session.model
+        if getattr(session, "harness_id", "native") == "claude":
+            session.model = normalize_claude_model(
+                session_model or DEFAULT_CLAUDE_MODEL
+            )
+            session.reasoning_effort = normalize_claude_effort(
+                session.reasoning_effort or "high"
+            )
+            return session.model
+        if not check_native_provider:
+            return session_model
+        config_service = ProviderConfigService()
+        agent_name = (session.agent_name or session.mode or "build").strip().lower()
+        agent_defaults = AgentConfigService().defaults_for(organization_id, agent_name)
+        agent_model = "" if agent_defaults["inherit_model"] else agent_defaults["model"]
+        model = session_model or agent_model
+        if not model:
+            raise ValueError(MODEL_REQUIRED_MESSAGE)
+        account_user_id = user_id or getattr(session, "created_by_id", None)
+        config_service.provider_connected_for_model(
+            organization_id, model, user_id=account_user_id, account_ids=account_ids
+        )
+        if not (session.reasoning_effort or "").strip():
+            agent_effort = (
+                "" if agent_defaults["inherit_model"] else agent_defaults["effort"]
+            )
+            session.reasoning_effort = normalize_reasoning_effort(agent_effort)
+        return model
 
     def set_model(self, session_id: uuid.UUID, model: str) -> HarnessSession:
         """Persist a model override for subsequent runs."""

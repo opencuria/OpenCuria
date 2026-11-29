@@ -17,6 +17,7 @@ from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
+from apps.harness.services import AgentConfigService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models import Runner
@@ -181,7 +182,7 @@ def test_rest_run_now_default_model_and_effort_and_unauthorized_actions(
         "validate_provider_for_run",
         lambda self, organization_id, session, provider=None, **_context: (
             session.model
-            or HarnessService._agent_defaults(organization_id, "build")["model"]
+            or AgentConfigService().defaults_for(organization_id, "build")["model"]
         ),
     )
     authorized = _client(

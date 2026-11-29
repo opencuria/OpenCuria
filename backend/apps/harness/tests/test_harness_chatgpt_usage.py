@@ -14,8 +14,8 @@ import pytest
 from apps.harness.harness_service import HarnessService
 from apps.harness.providers.chatgpt import ChatGPTAdapter
 from apps.harness.providers.chatgpt_oauth import CODEX_API_ENDPOINT
-from apps.harness.repositories import HarnessSessionRepository
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tests.helpers import parts_for_session
 from apps.runners.models import Workspace

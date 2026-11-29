@@ -21,8 +21,9 @@ from ..media.attachments import (
 )
 from ..models import HarnessPart, HarnessSession
 from ..providers.base import LLMMessage
-from ..repositories import HarnessMessageRepository, HarnessPartRepository
 from ..tools.truncate import truncate_tool_output
+from .message_repository import HarnessMessageRepository
+from .part_repository import HarnessPartRepository
 
 # Bound raw tool-output retention while amortizing queries and executor hops.
 HISTORY_PART_BATCH_SIZE = 8
@@ -51,6 +52,30 @@ class ProviderHistoryService:
         """Inject the same persistence ports used by the session lifecycle."""
         self.messages = messages or HarnessMessageRepository
         self.parts = parts or HarnessPartRepository
+
+    def last_assistant_step_tokens(
+        self, session_id: uuid.UUID, exclude_message_id: uuid.UUID
+    ) -> tuple[int, int, int]:
+        """Return last-step prompt/completion/total from the prior assistant turn."""
+        prev = self.messages.get_latest_assistant(
+            session_id, exclude_id=exclude_message_id
+        )
+        if prev is None:
+            return 0, 0, 0
+        part = self.parts.get_latest_for_message(prev.id, type="step-finish")
+        if part is not None:
+            tokens = dict(dict(part.meta or {}).get("tokens") or {})
+            return (
+                int(tokens.get("prompt_tokens", 0) or 0),
+                int(tokens.get("completion_tokens", 0) or 0),
+                int(tokens.get("total_tokens", 0) or 0),
+            )
+        message_tokens = dict(prev.tokens or {})
+        return (
+            int(message_tokens.get("prompt", 0) or 0),
+            int(message_tokens.get("completion", 0) or 0),
+            int(message_tokens.get("total", 0) or 0),
+        )
 
     async def build(
         self,

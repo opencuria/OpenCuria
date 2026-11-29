@@ -21,17 +21,15 @@ from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import NotFoundError
 
 from ..engines.codex.catalog import codex_provider
+from ..interactions.repositories import QuestionRequestRepository
 from ..models import HarnessMessage, HarnessPart, HarnessSession, HarnessSessionStatus
 from ..permissions.repositories import PermissionRequestRepository
-from ..repositories import (
-    HarnessMessageRepository,
-    HarnessPartRepository,
-    HarnessSessionRepository,
-    QuestionRequestRepository,
-)
 from ..todos.repositories import TodoRepository
 from .access import SessionAccessService
 from .events import ConversationEvents
+from .message_repository import HarnessMessageRepository
+from .part_repository import HarnessPartRepository
+from .session_repository import HarnessSessionRepository
 
 log = structlog.get_logger(__name__)
 

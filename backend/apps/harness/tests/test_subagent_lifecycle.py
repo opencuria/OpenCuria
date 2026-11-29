@@ -10,7 +10,7 @@ import pytest
 
 from apps.harness.models import HarnessSession
 from apps.harness.providers.base import Delta, ProviderError
-from apps.harness.repositories import HarnessMessageRepository
+from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tests.helpers import parts_for_session
 from apps.harness.tests.test_harness_service import (

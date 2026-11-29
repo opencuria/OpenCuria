@@ -25,9 +25,9 @@ from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessSession
 from apps.harness.provider_accounts.catalog import clear_models_cache
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.harness.repositories import HarnessMessageRepository
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.organizations.models import Membership
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError

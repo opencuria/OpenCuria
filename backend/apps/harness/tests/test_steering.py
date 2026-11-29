@@ -10,10 +10,7 @@ from typing import Any
 import pytest
 
 from apps.harness.engines.base import RunOptions
-from apps.harness.harness_service import (
-    FRONTEND_EVENT_STEER_QUEUE,
-    HarnessService,
-)
+from apps.harness.harness_service import HarnessService
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import (
@@ -25,18 +22,17 @@ from apps.harness.providers.base import (
     Usage,
 )
 from apps.harness.providers.resolver import StaticModelResolver
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessPartRepository,
-    HarnessSessionRepository,
-)
 from apps.harness.runner import HarnessRunner
 from apps.harness.runs.steering import (
     MAX_PENDING_STEERS,
     NO_ACTIVE_RUN_CODE,
     SteeringChannel,
 )
+from apps.harness.runs.steering_service import FRONTEND_EVENT_STEER_QUEUE
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tests.helpers import parts_for_session
 from apps.harness.tools import default_tool_registry
@@ -436,7 +432,7 @@ async def test_steer_that_arrives_too_late_starts_a_follow_up_run(
     async def end_feed_then_steer(index: int) -> None:
         if index == 0:
             # Simulates a message landing once the engine stopped reading.
-            service._steering_channel(session.id).end_feed()
+            service._steering().channel(session.id).end_feed()
             await service.steer_run(
                 session, "after the fact", user_id=harness_workspace.created_by_id
             )

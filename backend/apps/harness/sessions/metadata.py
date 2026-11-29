@@ -22,9 +22,10 @@ from ..engines.base import RunOptions
 from ..models import HarnessPart
 from ..provider_turns.service import ProviderTurnService
 from ..providers.base import ProviderAdapter
-from ..repositories import HarnessMessageRepository, HarnessSessionRepository
 from ..services import ProviderConfigService
 from ..small_model_service import build_small_model_runner
+from .message_repository import HarnessMessageRepository
+from .session_repository import HarnessSessionRepository
 
 log = structlog.get_logger(__name__)
 

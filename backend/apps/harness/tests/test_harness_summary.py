@@ -24,17 +24,15 @@ from apps.harness.permissions.service import PermissionService
 from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.harness.providers.openrouter import OpenRouterAdapter
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessPartRepository,
-    HarnessSessionRepository,
-)
 from apps.harness.schemas import session_to_out
 from apps.harness.services import ProviderConfigService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.metadata import (
     SessionMetadataService,
     _normalize_generated_summary,
 )
+from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.todos.domain import TodoItem
 from apps.harness.todos.repositories import TodoRepository
 

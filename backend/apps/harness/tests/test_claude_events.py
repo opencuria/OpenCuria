@@ -435,7 +435,7 @@ async def test_cancel_cleanup_bounds_stalled_step_finish_sink(
     import asyncio
     import time
 
-    from apps.harness.engines.claude import engine as claude_engine_module
+    from apps.harness.engines.claude import teardown
 
     engine, events = engine_events
     await engine._emit_assistant(
@@ -455,7 +455,7 @@ async def test_cancel_cleanup_bounds_stalled_step_finish_sink(
                 raise
 
     engine._emit = emit
-    monkeypatch.setattr(claude_engine_module, "CANCEL_CLEANUP_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(teardown, "CANCEL_CLEANUP_TIMEOUT_S", 0.05)
     started = time.monotonic()
     await engine._shield_cancelled_cleanup(client=None)
     elapsed = time.monotonic() - started
@@ -1049,9 +1049,9 @@ async def test_tool_hook_waits_until_buffered_reasoning_is_projected(
 async def test_tool_hook_proceeds_when_its_call_never_streams(
     fake_accessor, monkeypatch
 ) -> None:
-    from apps.harness.engines.claude import engine as engine_module
+    from apps.harness.engines.claude import stream_projection
 
-    monkeypatch.setattr(engine_module, "TOOL_PROJECTION_TIMEOUT_S", 0.01)
+    monkeypatch.setattr(stream_projection, "TOOL_PROJECTION_TIMEOUT_S", 0.01)
     engine, events = _policy_engine(fake_accessor, {"read": "allow"})
     await engine._emit_partial(
         _stream_event({"type": "message_start", "message": {"id": "api-silent"}})

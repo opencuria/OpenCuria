@@ -8,13 +8,16 @@ receiver from their ``AppConfig.ready()``, so dependencies point one way.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import structlog
 from django.dispatch import Signal
 
-from ..models import HarnessMessage
+from ..models import HarnessMessage, HarnessSession
 
 log = structlog.get_logger(__name__)
+
+FRONTEND_EVENT_STATUS = "harness.session_status"
 
 assistant_run_finished = Signal()
 """Sent with ``message_id`` once an assistant run has settled.
@@ -30,7 +33,7 @@ session_activity_changed = Signal()
 async def publish_session_activity(event: str, data: dict) -> None:
     """Publish lifecycle changes without putting consumers on the token hot path."""
     if event not in {
-        "harness.session_status",
+        FRONTEND_EVENT_STATUS,
         "harness.permission_required",
         "harness.question_required",
     }:
@@ -62,3 +65,34 @@ async def publish_assistant_run_finished(
                 receiver=getattr(receiver, "__qualname__", repr(receiver)),
                 exc_info=result,
             )
+
+
+def session_status_payload(
+    session: HarnessSession,
+    status: str,
+    *,
+    model: str = "",
+    assistant_id: str = "",
+    user_message_id: str = "",
+    context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Shape a ``harness.session_status`` payload.
+
+    Missing message ids fall back to the run *context* so a fresh turn is never
+    attached to an older answer.
+    """
+    context = context or {}
+    assistant_id = assistant_id or str(context.get("message_id", "") or "")
+    user_message_id = user_message_id or str(context.get("user_message_id", "") or "")
+    payload: dict[str, Any] = {
+        "workspace_id": str(session.workspace_id),
+        "session_id": str(session.id),
+        "status": status,
+        "model": (model or session.model or "").strip(),
+        "reasoning_effort": session.reasoning_effort or "",
+    }
+    if assistant_id:
+        payload["message_id"] = assistant_id
+    if user_message_id:
+        payload["user_message_id"] = user_message_id
+    return payload

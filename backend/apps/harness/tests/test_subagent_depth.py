@@ -16,9 +16,9 @@ from apps.harness.models import HarnessSession, Todo
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Delta, LLMMessage, ToolSchema
-from apps.harness.repositories import HarnessSessionRepository
 from apps.harness.runner import HarnessRunner
 from apps.harness.services import SubagentConfigService
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tests.test_tools_task import FakeProvider, _text_step, _tool_step
 from apps.harness.tools.base import ToolContext, ToolError

@@ -20,7 +20,7 @@ from apps.harness.provider_accounts.oauth import ProviderOAuthService
 from apps.harness.provider_accounts.oauth_repository import ProviderOAuthRepository
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.provider_turns.repositories import ProviderTurnRepository
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 
 @pytest.mark.django_db(transaction=True)

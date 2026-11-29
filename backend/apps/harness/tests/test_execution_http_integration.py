@@ -18,7 +18,7 @@ from cryptography.fernet import Fernet
 from django.db import connection
 
 from apps.accounts.services import APIKeyService
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common.tests.test_runner_reply_relay import relay_redis as relay_redis
 
 

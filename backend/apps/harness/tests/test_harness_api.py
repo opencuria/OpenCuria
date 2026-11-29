@@ -12,16 +12,14 @@ from django.test import Client
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.harness_service import HarnessService
+from apps.harness.interactions.repositories import QuestionRequestRepository
 from apps.harness.models import HarnessMessage, HarnessSession, Todo
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessPartRepository,
-    QuestionRequestRepository,
-)
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.part_repository import HarnessPartRepository
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models import Runner

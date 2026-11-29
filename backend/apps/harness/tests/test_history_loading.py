@@ -19,11 +19,12 @@ from apps.harness.compaction import CHECKPOINT_PREFIX
 from apps.harness.media.tool_media import tool_media_notice, tool_media_path
 from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.providers.base import LLMMessage
-from apps.harness.repositories import HarnessPartRepository, HarnessSessionRepository
 from apps.harness.sessions.history import (
     HISTORY_PART_BATCH_SIZE,
     ProviderHistoryService,
 )
+from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 
 def _session(workspace: Any) -> HarnessSession:

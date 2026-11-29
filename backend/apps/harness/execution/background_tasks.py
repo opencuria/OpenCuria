@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from collections.abc import Awaitable, Callable
 
 import structlog
+from asgiref.sync import ThreadSensitiveContext
 
 log = structlog.get_logger(__name__)
 
@@ -26,6 +28,34 @@ class BackgroundTaskSupervisor:
     def closing(self) -> bool:
         """Admission stays closed after shutdown begins, including after drain."""
         return self._shutdown is not None
+
+    def spawn(self, coro: Awaitable[None]) -> asyncio.Task[None]:
+        """Start and track *coro* detached from the request's asgiref executor.
+
+        ``sync_to_async`` inherits the request's ``CurrentThreadExecutor``
+        via contextvars. When the response is sent that executor is marked
+        broken, so a fire-and-forget run would fail with
+        ``CurrentThreadExecutor already quit or is broken``. A fresh
+        context plus ``ThreadSensitiveContext`` gives the task its own
+        ORM thread for the rest of the run.
+        """
+        entered = False
+
+        async def owned() -> None:
+            nonlocal entered
+            entered = True
+            async with ThreadSensitiveContext():
+                await coro
+
+        task = asyncio.create_task(owned(), context=contextvars.Context())
+
+        def close_unstarted(done: asyncio.Task) -> None:
+            if done.cancelled() and not entered and hasattr(coro, "close"):
+                coro.close()
+
+        task.add_done_callback(close_unstarted)
+        self.track(task)
+        return task
 
     def track(self, task: asyncio.Task) -> None:
         """Take ownership of a task before the caller can suspend."""

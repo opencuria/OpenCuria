@@ -10,11 +10,9 @@ from apps.harness.models import (
     HarnessSession,
     Todo,
 )
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessPartRepository,
-    HarnessSessionRepository,
-)
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.helpers import parts_for_message
 from apps.harness.todos.domain import TodoItem
 from apps.harness.todos.repositories import TodoRepository

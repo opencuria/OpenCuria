@@ -92,7 +92,7 @@ async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_mod
     from asgiref.sync import sync_to_async
 
     from apps.harness.harness_service import HarnessService
-    from apps.harness.repositories import HarnessSessionRepository
+    from apps.harness.sessions.session_repository import HarnessSessionRepository
     from apps.harness.tests.test_harness_service import FakeProvider, _session
 
     current = await sync_to_async(_session)(harness_workspace)
@@ -125,7 +125,7 @@ async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_mod
 
 async def test_omitted_edit_overrides_retain_submission_defaults(monkeypatch):
     from apps.harness.execution.commands import RemoteHarnessService
-    from apps.harness.repositories import HarnessMessageRepository
+    from apps.harness.sessions.message_repository import HarnessMessageRepository
 
     current = session()
     result = SimpleNamespace(id=uuid.uuid4())

@@ -10,8 +10,8 @@ from unittest.mock import Mock
 import pytest
 
 from apps.harness.access import runner_accessor
-from apps.harness.repositories import HarnessSessionRepository
 from apps.harness.runner_gateway import RunnerHarnessGateway
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.runners.exceptions import HarnessActionError
 from apps.runners.tests.factories import create_workspace
 

@@ -17,8 +17,9 @@ from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
 from apps.harness.models import HarnessPart, QuestionRequest
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.provider_turns.models import ProviderTurn
-from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
 from apps.harness.runs.recovery import RunRecoveryService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 
 @pytest.mark.django_db(transaction=True)

@@ -13,13 +13,15 @@ from apps.harness.agents.definitions import get_agent
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import ProviderTurn
 from apps.harness.providers.base import Delta, ProviderAdapter
-from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
+from apps.harness.runs.finalization import RunFinalization
 from apps.harness.services import ProviderConfigService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.metadata import (
     SessionMetadataService,
     _normalize_generated_title,
     title_from_prompt,
 )
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 PROMPT = "Please fix the login bug and add regression tests"
 TITLE = "Login bug and regression tests"
@@ -206,7 +208,7 @@ async def test_fast_answer_cannot_release_title_snapshot_before_reservation(
     service = HarnessService(
         emit=AsyncMock(), provider_factory=lambda _org: TitleProvider()
     )
-    monkeypatch.setattr(service, "_schedule_summary", AsyncMock())
+    monkeypatch.setattr(RunFinalization, "schedule_summary", AsyncMock())
     title_entered = asyncio.Event()
     allow_title = asyncio.Event()
     generate = service.metadata.generate_title

@@ -30,7 +30,8 @@ from ..permissions.scopes import (
 )
 from ..permissions.service import PermissionService
 from ..redaction import redact_action, redact_title
-from ..repositories import HarnessSessionRepository, QuestionRequestRepository
+from ..sessions.session_repository import HarnessSessionRepository
+from .repositories import QuestionRequestRepository
 
 log = structlog.get_logger(__name__)
 

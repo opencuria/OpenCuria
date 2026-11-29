@@ -19,9 +19,10 @@ from common.exceptions import (
     ServiceUnavailableError,
 )
 
-from ..repositories import HarnessMessageRepository, HarnessSessionRepository
 from ..runs.settings_snapshot import RunSettingsSnapshot
 from ..runs.steering import SteerEntry
+from ..sessions.message_repository import HarnessMessageRepository
+from ..sessions.session_repository import HarnessSessionRepository
 from .command_models import EXECUTION_HEARTBEAT_SECONDS, HarnessCommand
 from .command_repository import (
     ExecutionHeartbeatRepository,

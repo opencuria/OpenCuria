@@ -6,8 +6,9 @@ from asgiref.sync import sync_to_async
 from apps.harness.access.runner_accessor import create_harness_accessor
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessSession
-from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
 from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
 from apps.runners.models import Workspace
 from common.exceptions import ConflictError
@@ -201,7 +202,7 @@ def test_interaction_target_is_none_for_missing_workspace():
 
 @pytest.mark.django_db(transaction=True)
 async def test_pending_question_cannot_resume_during_capture(harness_workspace):
-    from apps.harness.repositories import QuestionRequestRepository
+    from apps.harness.interactions.repositories import QuestionRequestRepository
 
     session = session_for(harness_workspace)
     question = QuestionRequestRepository.create(
@@ -322,8 +323,8 @@ async def test_capture_between_abort_join_and_gate_cleanup_keeps_tree_cleanup(
     harness_workspace, monkeypatch
 ):
     """A capture winning after idle must not strand a stopped child's user gates."""
+    from apps.harness.interactions.repositories import QuestionRequestRepository
     from apps.harness.permissions.repositories import PermissionRequestRepository
-    from apps.harness.repositories import QuestionRequestRepository
     from apps.harness.tests.test_subagent_depth import _service
     from apps.harness.tests.test_subagent_lifecycle import checkpoint, start
     from apps.harness.tests.test_subagent_nested_lifecycle import (

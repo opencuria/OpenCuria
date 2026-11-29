@@ -18,8 +18,8 @@ from ..models import (
     HarnessSession,
     HarnessSessionStatus,
 )
-from ..repositories import HarnessSessionRepository
 from ..sessions.conversations import ConversationService
+from ..sessions.session_repository import HarnessSessionRepository
 from .state import RunRegistry
 
 log = structlog.get_logger(__name__)
@@ -57,7 +57,7 @@ class RunCancellation:
         while True:
             pending: dict[asyncio.Task, str] = {}
             for key, run in tuple(self.ports.run_registry.records.items()):
-                self._cancel_owned_task(key)
+                self.cancel_owned_task(key)
                 for task in (run.task, run.admission):
                     if task is not None and task is not current and not task.done():
                         pending[task] = key
@@ -98,15 +98,15 @@ class RunCancellation:
             if run.task is not None or run.admission is not None:
                 continue
             self.ports.run_registry.clear_abort(key)
-            self._drop_run_tracking(key)
+            self.drop_run_tracking(key)
 
-    def _remember_run(self, session: HarnessSession) -> None:
+    def remember_run(self, session: HarnessSession) -> None:
         """Index a live session under its parent before the next await."""
         key = str(session.id)
         parent = str(session.parent_id) if session.parent_id else None
         self.ports.run_registry.link_parent(key, parent)
 
-    def _forget_run(self, key: str) -> None:
+    def forget_run(self, key: str) -> None:
         """Drop a finished session once nothing still points at it."""
         registry = self.ports.run_registry
         parent = registry.get_parent(key)
@@ -117,9 +117,9 @@ class RunCancellation:
         registry.unlink_parent(key)
         parent_run = registry.get(parent) if parent else None
         if parent_run is not None and not parent_run.is_running:
-            self._forget_run(parent)
+            self.forget_run(parent)
 
-    def _drop_run_tracking(self, key: str) -> None:
+    def drop_run_tracking(self, key: str) -> None:
         """Release local task bookkeeping without publishing a terminal status."""
         workspace_id = str(
             self.ports.run_registry.get_context(key).get("workspace_id") or ""
@@ -143,9 +143,9 @@ class RunCancellation:
             current = None
         if current is not None and self.ports.run_registry.get_task(key) is current:
             self.ports.run_registry.release_task(key)
-        self._forget_run(key)
+        self.forget_run(key)
 
-    def _descendant_keys(self, root: str) -> set[str]:
+    def descendant_keys(self, root: str) -> set[str]:
         """Return *root* and in-memory descendant session ids."""
         keys = {root}
         changed = True
@@ -157,7 +157,7 @@ class RunCancellation:
                     changed = True
         return keys
 
-    def _owned_run_task(self, key: str) -> asyncio.Task | None:
+    def owned_run_task(self, key: str) -> asyncio.Task | None:
         """Return the run owner for *key*.
 
         Child admissions are the parent tool task (``harness-tool-*``).
@@ -184,9 +184,9 @@ class RunCancellation:
             return None
         return admission
 
-    def _cancel_owned_task(self, key: str) -> None:
+    def cancel_owned_task(self, key: str) -> None:
         """Cancel *key*'s run unless it is already stopping or finalizing."""
-        task = self._owned_run_task(key)
+        task = self.owned_run_task(key)
         if task is None or task.done():
             task = None
         elif not task.cancelling() and not self.ports.run_registry.finalizing(key):
@@ -208,7 +208,7 @@ class RunCancellation:
         """Mark user-stop intent and cancel every owned run in *keys*."""
         for key in keys:
             self.ports.run_registry.request_abort(key)
-            self._cancel_owned_task(key)
+            self.cancel_owned_task(key)
 
     async def _join_owned_task(self, key: str, task: asyncio.Task) -> None:
         """Wait for *task* without abandoning it if this stop is cancelled."""
@@ -230,13 +230,13 @@ class RunCancellation:
     async def _join_abort_tree(self, root: str, closure: set[str]) -> None:
         """Cancel and join every live owner in *closure* until it is stable."""
         while True:
-            closure.update(self._descendant_keys(root))
+            closure.update(self.descendant_keys(root))
             self._arm_abort_keys(closure)
             pending: list[tuple[str, asyncio.Task]] = []
             seen: set[int] = set()
             for key in closure:
                 candidates = (
-                    self._owned_run_task(key),
+                    self.owned_run_task(key),
                     self._startup_admission(key),
                 )
                 for task in candidates:
@@ -274,7 +274,7 @@ class RunCancellation:
         unresolved_ids = {str(item.session_id) for item in unresolved}
         for row in rows:
             key = str(row.id)
-            task = self._owned_run_task(key)
+            task = self.owned_run_task(key)
             if key in unresolved_ids or (task is not None and not task.done()):
                 continue
             if row.status != HarnessSessionStatus.IDLE:
@@ -287,7 +287,7 @@ class RunCancellation:
                 fresh = row
         return fresh
 
-    async def _abort_run_tree(self, session: HarnessSession) -> HarnessSession:
+    async def abort_run_tree(self, session: HarnessSession) -> HarnessSession:
         """Cancel and join an authorized stop tree, including descendants.
 
         Intent is published and every registered run is cancelled before
@@ -302,7 +302,7 @@ class RunCancellation:
             session.id
         )
         closure = {str(child_id) for child_id in descendant_ids}
-        closure.update(self._descendant_keys(root))
+        closure.update(self.descendant_keys(root))
         durable_attempts = await sync_to_async(
             self.ports.run_service_for_engine().repository.list_open_for_sessions,
             thread_sensitive=True,
@@ -329,7 +329,7 @@ class RunCancellation:
             session.id
         )
         closure.update(str(child_id) for child_id in descendant_ids)
-        closure.update(self._descendant_keys(root))
+        closure.update(self.descendant_keys(root))
         self._arm_abort_keys(closure)
         await self._join_abort_tree(root, closure)
         await self.ports.interactions.reject_sessions(closure)
@@ -344,7 +344,7 @@ class RunCancellation:
             )
         return settled
 
-    def _on_run_task_done(self, task: asyncio.Task[None], key: str) -> None:
+    def on_run_task_done(self, task: asyncio.Task[None], key: str) -> None:
         """Drop the run task and retrieve any leftover exception."""
         if self.ports.run_registry.get_task(key) is task:
             self.ports.run_registry.release_task(key)
@@ -358,7 +358,7 @@ class RunCancellation:
                 error=str(exc),
             )
 
-    def _user_abort_requested(self, session: HarnessSession) -> bool:
+    def user_abort_requested(self, session: HarnessSession) -> bool:
         """Inherit explicit stop intent from any ancestor still in the tree."""
         key = str(session.id)
         cursor = str(session.parent_id) if session.parent_id else None
@@ -374,9 +374,9 @@ class RunCancellation:
             cursor = self.ports.run_registry.get_parent(cursor)
         return self.ports.run_registry.is_aborted(key)
 
-    def _parent_stop_in_progress(self, session: HarnessSession) -> bool:
+    def parent_stop_in_progress(self, session: HarnessSession) -> bool:
         """True when user stop must end *session* instead of returning a tool error."""
-        if self._user_abort_requested(session):
+        if self.user_abort_requested(session):
             return True
         parent_task = self.ports.run_registry.get_task(str(session.id))
         return parent_task is not None and bool(parent_task.cancelling())

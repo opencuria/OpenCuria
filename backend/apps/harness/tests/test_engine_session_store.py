@@ -10,7 +10,7 @@ from asgiref.sync import sync_to_async
 from apps.harness.engines.repositories import HarnessEngineRepository
 from apps.harness.engines.session_store import HarnessClaudeSessionStore
 from apps.harness.models import HarnessSession
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 
 @pytest.mark.django_db(transaction=True)

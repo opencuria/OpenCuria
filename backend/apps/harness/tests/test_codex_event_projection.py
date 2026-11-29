@@ -17,9 +17,10 @@ from apps.harness.engines.codex.engine import CodexEngine
 from apps.harness.engines.codex.events import CodexEventProjector
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
-from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
 from apps.harness.schemas import timeline_to_out
 from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.conftest import TINY_PNG
 from apps.harness.tests.helpers import attach_run_context
 from apps.harness.tests.test_codex_core_safety import auth
@@ -212,9 +213,9 @@ async def test_child_start_keeps_identity_separate_from_task_instructions(
 
     async def emit(event: dict[str, Any], parent: str | None) -> None:
         if parent:
-            await service._on_external_child_event(root_key, parent, event)
+            await service._child_projection().on_child_event(root_key, parent, event)
         else:
-            await service._on_external_root_event(session, assistant, event)
+            await service._child_projection().on_root_event(session, assistant, event)
 
     projector = CodexEventProjector(
         emit=emit,

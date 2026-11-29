@@ -125,7 +125,7 @@ async def test_managed_task_happy_path_keeps_codex_owner_skills_and_snapshot(
     import uuid
 
     from apps.harness.provider_turns.service import ProviderTurnService
-    from apps.harness.repositories import HarnessMessageRepository
+    from apps.harness.sessions.message_repository import HarnessMessageRepository
 
     data = codex_setup
     parent = await sync_to_async(create_session)(data)

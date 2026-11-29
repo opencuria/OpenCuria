@@ -24,9 +24,9 @@ from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionAllowlist, PermissionRequest
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
-from apps.harness.repositories import HarnessMessageRepository
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.tests.conftest import FakeAccessor
 from apps.harness.tests.helpers import attach_run_context
 from apps.runners.tests.factories import create_workspace

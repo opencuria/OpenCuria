@@ -1,8 +1,6 @@
 """Tests for AgentConfig runtime (service validation + strategy + subagent routing)."""
 from __future__ import annotations
 
-import uuid
-
 import pytest
 
 from apps.harness.agents.effort_strategy import resolve_strategy_effort
@@ -52,14 +50,18 @@ def test_agent_config_service_validation(harness_workspace) -> None:
 @pytest.mark.django_db(transaction=True)
 async def test_run_subagent_inherit_uses_parent_model(harness_workspace, monkeypatch) -> None:
     """Inherit-mode subagent reuses parent model; lowest strategy resolves catalog."""
+
     from apps.harness.harness_service import HarnessService
     from apps.harness.permissions.evaluator import PermissionEvaluator
     from apps.harness.permissions.service import PermissionService
-    from apps.harness.providers.base import ProviderAdapter, Delta, ChatOptions, LLMMessage, ToolSchema, Usage
-    from apps.harness.repositories import HarnessSessionRepository
+    from apps.harness.providers.base import (
+        Delta,
+        ProviderAdapter,
+        Usage,
+    )
     from apps.harness.services import AgentConfigService, ProviderConfigService
+    from apps.harness.sessions.session_repository import HarnessSessionRepository
     from apps.harness.tools.subagents import TaskArgs
-    from collections.abc import AsyncIterator
 
     class FakeProvider(ProviderAdapter):
         name = "fake"

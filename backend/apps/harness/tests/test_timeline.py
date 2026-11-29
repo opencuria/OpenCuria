@@ -210,12 +210,10 @@ async def test_patch_event_persists_full_diff_before_emitting_preview(
     from asgiref.sync import sync_to_async
 
     from apps.harness.media.tool_media import ToolMediaStore
-    from apps.harness.repositories import (
-        HarnessMessageRepository,
-        HarnessPartRepository,
-        HarnessSessionRepository,
-    )
     from apps.harness.runs.timeline import RunTimeline
+    from apps.harness.sessions.message_repository import HarnessMessageRepository
+    from apps.harness.sessions.part_repository import HarnessPartRepository
+    from apps.harness.sessions.session_repository import HarnessSessionRepository
 
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
@@ -281,11 +279,9 @@ def test_patch_updates_and_forks_rebuild_the_same_projection(
     harness_workspace: Any,
 ) -> None:
     """Every repository write uses the shared projector and keeps full details."""
-    from apps.harness.repositories import (
-        HarnessMessageRepository,
-        HarnessPartRepository,
-        HarnessSessionRepository,
-    )
+    from apps.harness.sessions.message_repository import HarnessMessageRepository
+    from apps.harness.sessions.part_repository import HarnessPartRepository
+    from apps.harness.sessions.session_repository import HarnessSessionRepository
 
     messages = []
     for _ in range(2):

@@ -8,12 +8,10 @@ import uuid
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessSessionRepository,
-)
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import ConversationEvents
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common import realtime
 from common.exceptions import NotFoundError
 

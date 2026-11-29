@@ -26,7 +26,8 @@ from ..models import (
 from ..provider_turns.service import ProviderTurnService
 from ..providers.base import ChatOptions, LLMMessage
 from ..providers.models_catalog import normalize_reasoning_effort
-from ..repositories import HarnessMessageRepository, HarnessSessionRepository
+from ..sessions.message_repository import HarnessMessageRepository
+from ..sessions.session_repository import HarnessSessionRepository
 from ..tools.base import ToolRegistry
 from ..tools.skill import SkillCatalog, SkillTool
 from .state import RunRegistry
@@ -51,8 +52,6 @@ async def _refresh_plugins(
 EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
-FRONTEND_EVENT_STATUS = "harness.session_status"
-FRONTEND_EVENT_STEER_QUEUE = "harness.steer_queue"
 
 
 @dataclass(frozen=True)

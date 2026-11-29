@@ -280,7 +280,7 @@ def test_repository_checkpoint_rollback_closing_and_missing_generation(
     from asgiref.sync import async_to_sync
 
     from apps.harness.models import HarnessMessage, HarnessRun, HarnessRunStatus
-    from apps.harness.repositories import HarnessSessionRepository
+    from apps.harness.sessions.session_repository import HarnessSessionRepository
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,

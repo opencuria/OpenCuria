@@ -341,7 +341,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
 
 
 def _create_harness_session(harness_workspace):  # type: ignore[no-untyped-def]
-    from apps.harness.repositories import HarnessSessionRepository
+    from apps.harness.sessions.session_repository import HarnessSessionRepository
 
     return HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,

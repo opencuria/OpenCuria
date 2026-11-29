@@ -6,7 +6,7 @@ import pytest
 from django.utils import timezone
 
 from apps.credentials.services import CredentialSvc
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.runners.enums import ProcessStatus
 from apps.runners.models import WorkspaceProcess
 from apps.runners.services import RunnerService

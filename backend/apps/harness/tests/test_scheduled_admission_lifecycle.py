@@ -2,7 +2,7 @@ import pytest
 
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessSessionStatus
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.runners.enums import WorkspaceOperation
 
 

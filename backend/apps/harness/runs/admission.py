@@ -25,9 +25,11 @@ from ..provider_accounts.events import (
     unregister_revocation_listener,
 )
 from ..provider_turns.service import ProviderTurnService
-from ..repositories import HarnessMessageRepository, HarnessSessionRepository
 from ..sessions.history import ProviderHistoryService
+from ..sessions.message_repository import HarnessMessageRepository
 from ..sessions.metadata import SessionMetadataService
+from ..sessions.session_repository import HarnessSessionRepository
+from .events import FRONTEND_EVENT_STATUS
 from .preparation import PreparedRun, RunPreparation
 from .state import RunRegistry
 from .steering import SteeringChannel
@@ -38,8 +40,6 @@ EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 CommitResult = TypeVar("CommitResult")
 
 
-FRONTEND_EVENT_STATUS = "harness.session_status"
-FRONTEND_EVENT_STEER_QUEUE = "harness.steer_queue"
 
 
 @dataclass(frozen=True)

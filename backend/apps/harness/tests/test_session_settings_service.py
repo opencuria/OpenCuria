@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from apps.harness.models import HarnessSession
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
 from apps.plugins.services import PluginService
 from apps.runners.models import Workspace

@@ -25,6 +25,7 @@ AUTH_ENV_KEYS = frozenset({"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"})
 MAX_SKILL_COUNT = 128
 MAX_SKILL_BODY_BYTES = 64 * 1024
 MAX_MANAGED_FILE_BYTES = 64 * 1024 * 1024
+MAX_MANAGED_PROMPT_BYTES = 256 * 1024
 # ``engine_state`` key holding the CLI's cumulative cost after the last turn.
 CLI_TOTAL_COST_KEY = "cli_total_cost_usd"
 

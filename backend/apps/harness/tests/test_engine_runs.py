@@ -23,7 +23,8 @@ from apps.harness.models import (
 )
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.provider_turns.models import ProviderTurn
-from apps.harness.repositories import HarnessMessageRepository, HarnessSessionRepository
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common.exceptions import ConflictError
 
 

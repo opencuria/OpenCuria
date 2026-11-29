@@ -1,0 +1,374 @@
+"""Run settlement: idle status, provider-turn release, summaries and cleanup.
+
+Every run ends here, whether it finished, failed, was interrupted or never
+started. Settlement is shielded from cancellation so tracking is always
+released and clients always see the idle status.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+import anyio
+import structlog
+from asgiref.sync import sync_to_async
+
+from ..models import (
+    HarnessMessage,
+    HarnessRunStatus,
+    HarnessSession,
+    HarnessSessionStatus,
+)
+from ..sessions.events import ConversationEvents
+from ..sessions.message_repository import HarnessMessageRepository
+from ..sessions.metadata import SessionMetadataService
+from ..sessions.session_repository import HarnessSessionRepository
+from .events import FRONTEND_EVENT_STATUS, publish_assistant_run_finished
+from .state import RunRegistry
+from .timeline import RunTimeline, tail_remainder
+
+log = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class RunFinalizationPorts:
+    """Run ownership, persistence, provider-turn and emission collaborators."""
+
+    close_steering: Callable[[str], list[Any]]
+    closing: Callable[[], bool]
+    conversation_events: ConversationEvents
+    drop_run_tracking: Callable[[str], None]
+    emit_frontend: Callable[[str, dict[str, Any], str], Awaitable[None]]
+    finish_provider_hold: Callable[..., Awaitable[None]]
+    finish_provider_turn: Callable[[dict[str, Any]], Awaitable[None]]
+    forget_run: Callable[[str], None]
+    maybe_finish_provider_monitor: Callable[[dict[str, Any]], Awaitable[None]]
+    messages: type[HarnessMessageRepository]
+    metadata: SessionMetadataService
+    process_cleanup: Callable[..., Any] | None
+    provider_turn_roots: dict[str, dict[str, Any]]
+    provider_turn_service: Any
+    run_registry: RunRegistry
+    schedule_steer_followup: Callable[[HarnessSession, list[Any]], None]
+    session_status_payload: Callable[..., dict[str, Any]]
+    sessions: type[HarnessSessionRepository]
+    spawn_background: Callable[..., asyncio.Task]
+    timeline: RunTimeline
+    user_abort_requested: Callable[[HarnessSession], bool]
+    watch_provider_followup: Callable[..., None]
+
+
+class RunFinalization:
+    """Settle finished, failed and never-started runs and their followers."""
+
+    def __init__(self, ports: RunFinalizationPorts) -> None:
+        self.ports = ports
+
+    async def finalize_owned_engine_error(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Publish idle bookkeeping after atomic engine finalization."""
+        key = str(session.id)
+        try:
+            with anyio.CancelScope(shield=True):
+                await publish_assistant_run_finished(assistant.id, session_id=key)
+                await self.ports.emit_frontend(
+                    FRONTEND_EVENT_STATUS,
+                    self.ports.session_status_payload(
+                        session,
+                        "idle",
+                        model=assistant.model or "",
+                        assistant=assistant,
+                    ),
+                    str(session.workspace_id),
+                )
+                if session.parent_id is None:
+                    await self.ports.conversation_events.emit(session.workspace_id)
+                    await self.schedule_summary(session, assistant)
+        finally:
+            context = self.ports.run_registry.get_context(key)
+            await self.ports.finish_provider_turn(context)
+            root = self.ports.provider_turn_roots.get(
+                str(context.get("provider_turn_id")), context
+            )
+            await self.ports.maybe_finish_provider_monitor(root)
+            leftovers = self.ports.close_steering(key)
+            followup = bool(leftovers) and not self.ports.user_abort_requested(session)
+            self.ports.drop_run_tracking(key)
+            if followup:
+                self.ports.schedule_steer_followup(session, leftovers)
+
+    async def record_interruption(
+        self, session: HarnessSession, assistant: HarnessMessage, *, phase: str
+    ) -> None:
+        """Persist interruption provenance even inside a cancelled MCP scope."""
+        key = str(session.id)
+        user_abort = self.ports.user_abort_requested(session)
+        error = "aborted by user" if user_abort else "Run interrupted unexpectedly"
+        with anyio.CancelScope(shield=True):
+            await sync_to_async(self.ports.messages.complete)(
+                assistant, finish="aborted" if user_abort else "error", error=error
+            )
+            await self.ports.timeline.fail_open_parts(
+                assistant, state="error", output=error, session=session
+            )
+        if not user_abort:
+            log.warning(
+                "harness_run_interrupted",
+                session_id=key,
+                parent_session_id=str(session.parent_id or ""),
+                phase=phase,
+            )
+
+    async def finalize_unstarted(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Settle an admitted background task cancelled before execution entry."""
+        context = self.ports.run_registry.get_context(str(session.id))
+        ownership = context.get("ownership")
+        if ownership is not None:
+            # Execution never entered, so no runner lease or CLI process could
+            # have been created. Fence the durable attempt and shell together.
+            user_abort = self.ports.user_abort_requested(session)
+            finalized = await ownership.finalize_turn(
+                status=HarnessRunStatus.INTERRUPTED,
+                finish="aborted" if user_abort else "error",
+                error=(
+                    "aborted by user" if user_abort else "Run interrupted unexpectedly"
+                ),
+                assistant_content=assistant.content or "",
+            )
+            if finalized:
+                await self.finalize(session, assistant)
+            else:
+                self.ports.drop_run_tracking(str(session.id))
+            return
+        try:
+            await self.record_interruption(session, assistant, phase="startup")
+        finally:
+            await self.finalize(session, assistant)
+
+    async def finalize(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Release tracking and publish idle after the owning run has settled."""
+        key = str(session.id)
+        self.ports.run_registry.ensure(key).begin_finalization()
+        try:
+            with anyio.CancelScope(shield=True):
+                await sync_to_async(self.ports.sessions.mark_status)(
+                    session, HarnessSessionStatus.IDLE
+                )
+                # Receiver failures are isolated and logged; they must never
+                # prevent idle emission or tracking cleanup.
+                await publish_assistant_run_finished(assistant.id, session_id=key)
+                if session.parent_id is None:
+                    await self.schedule_summary(session, assistant)
+                context = self.ports.run_registry.get_context(key)
+                await self.ports.finish_provider_turn(context)
+                turn_id = context.get("provider_turn_id")
+                if turn_id:
+                    state = await sync_to_async(self.ports.provider_turn_service.get)(
+                        turn_id
+                    )
+                    if (
+                        state is not None
+                        and state.active
+                        and state.cancel_requested
+                        and not state.holder_tokens
+                    ):
+                        await sync_to_async(
+                            self.ports.provider_turn_service.clear_monitor_required
+                        )(turn_id)
+                        state = await sync_to_async(
+                            self.ports.provider_turn_service.get
+                        )(turn_id)
+                    if state is None or not state.active:
+                        root = self.ports.provider_turn_roots.get(str(turn_id), context)
+                        await self.ports.maybe_finish_provider_monitor(root)
+                await self.ports.emit_frontend(
+                    FRONTEND_EVENT_STATUS,
+                    self.ports.session_status_payload(
+                        session,
+                        "idle",
+                        model=assistant.model or "",
+                        assistant=assistant,
+                    ),
+                    str(session.workspace_id),
+                )
+                if session.parent_id is None:
+                    await self.ports.conversation_events.emit(session.workspace_id)
+        finally:
+            leftovers = self.ports.close_steering(key)
+            followup = bool(leftovers) and not self.ports.user_abort_requested(session)
+            self.ports.run_registry.release_context(key)
+            self.ports.run_registry.release_event_lock(key)
+            self.ports.run_registry.clear_abort(key)
+            # Keep task ownership until all persistence/emission awaits have finished.
+            if self.ports.run_registry.get_task(key) is asyncio.current_task():
+                self.ports.run_registry.release_task(key)
+            self.ports.forget_run(key)
+            if followup:
+                self.ports.schedule_steer_followup(session, leftovers)
+
+    async def cleanup_session_processes(
+        self,
+        *,
+        workspace_id: str,
+        session_id: str,
+        reason: str,
+    ) -> None:
+        """Stop all running temp processes of one finished session.
+
+        Run execution calls this from its ``finally`` block, so success,
+        error and user stop (including child runs, which clean their own
+        session scope) all pass through here. A cancellation arriving during
+        cleanup is remembered and re-raised afterwards; per-process stop
+        failures are logged, never raised. Finished process rows stay in the
+        database so their history remains queryable.
+        """
+        cleanup = self.ports.process_cleanup
+        if cleanup is None:
+            return
+        parsed_workspace: uuid.UUID | None = None
+        parsed_session: uuid.UUID | None = None
+        try:
+            parsed_workspace = uuid.UUID(str(workspace_id))
+            parsed_session = uuid.UUID(str(session_id))
+        except (ValueError, TypeError, AttributeError):
+            log.warning(
+                "harness_process_cleanup_skipped",
+                workspace_id=str(workspace_id),
+                session_id=str(session_id),
+                reason="invalid_id",
+            )
+            return
+
+        async def _run() -> Any:
+            result = cleanup(
+                parsed_workspace,
+                parsed_session,
+                reason=reason,
+            )
+            if asyncio.isfuture(result) or asyncio.iscoroutine(result):
+                return await result
+            return result
+
+        task: asyncio.Task[Any] = asyncio.ensure_future(_run())
+        cancelled = False
+        while True:
+            try:
+                await asyncio.shield(task)
+                break
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                cancelled = cancelled or bool(current and current.cancelling())
+                if task.done():
+                    if task.cancelled():
+                        log.warning(
+                            "harness_process_cleanup_interrupted",
+                            workspace_id=str(workspace_id),
+                            session_id=str(session_id),
+                            reason=reason,
+                        )
+                    break
+                continue
+            except Exception:
+                break
+        if task.done() and not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                log.exception(
+                    "harness_process_cleanup_failed",
+                    workspace_id=str(workspace_id),
+                    session_id=str(session_id),
+                    reason=reason,
+                    error=str(exc),
+                )
+        if cancelled:
+            raise asyncio.CancelledError()
+
+    async def schedule_summary(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Reserve the answer snapshot before spawning its summary follower."""
+        if self.ports.closing():
+            return
+        context = self.ports.run_registry.get_context(str(session.id))
+        turn_id = context.get("provider_turn_id")
+        if context.get("provider_revocation_message"):
+            return
+        if not await self.ports.metadata.is_enabled(session.organization_id):
+            return
+        holder = f"summary:{uuid.uuid4()}"
+        if turn_id and not await sync_to_async(
+            self.ports.provider_turn_service.add_hold
+        )(turn_id, holder):
+            return
+        self._spawn_summary(session, assistant, holder=holder)
+
+    def _spawn_summary(
+        self,
+        session: HarnessSession,
+        assistant: HarnessMessage,
+        *,
+        holder: str | None = None,
+    ) -> None:
+        """Generate the user-goal recap with the completed answer's accounts."""
+        context = self.ports.run_registry.get_context(str(session.id))
+        turn_id = context.get("provider_turn_id")
+        reserved = holder is not None
+        holder = holder or f"summary:{uuid.uuid4()}"
+
+        async def generate() -> None:
+            if turn_id and not reserved:
+                if not await sync_to_async(self.ports.provider_turn_service.add_hold)(
+                    turn_id, holder
+                ):
+                    return
+            await self.ports.metadata.generate_summary(
+                session_id=session.id,
+                assistant_id=assistant.id,
+                workspace_id=session.workspace_id,
+                organization_id=session.organization_id,
+                provider_turn_id=turn_id,
+                account_ids=dict(context.get("account_ids") or {}),
+                initiated_by_id=context.get("initiated_by_id"),
+            )
+
+        task = self.ports.spawn_background(generate())
+        if turn_id:
+            self.ports.watch_provider_followup(context, task, holder)
+            task.add_done_callback(
+                lambda _task: self.ports.spawn_background(
+                    self.ports.finish_provider_hold(turn_id, holder)
+                )
+            )
+
+    async def finish_recordings(
+        self, runtime: Any, session: Any, assistant: Any
+    ) -> None:
+        """Retain confirmed recordings after success, failure and interruption."""
+        from ..computer_use.recordings import append_video_to_output
+
+        paths = await runtime.finish()
+        if not paths:
+            return
+        await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
+            assistant
+        )
+        for path in paths:
+            existing = assistant.content or ""
+            output = append_video_to_output(existing, path)
+            remainder = tail_remainder(existing, output)
+            if remainder:
+                await sync_to_async(self.ports.messages.append_content)(
+                    assistant, remainder
+                )
+                await self.ports.timeline.append_tail_text(
+                    session, assistant, remainder
+                )

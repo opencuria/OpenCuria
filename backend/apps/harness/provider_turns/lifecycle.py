@@ -97,13 +97,13 @@ class ProviderTurnLifecycle:
         for context, holder, _ in followers:
             turn_id = context.get("provider_turn_id")
             if turn_id:
-                await self._finish_provider_hold(turn_id, holder)
+                await self.finish_hold(turn_id, holder)
         for context in contexts:
             # An external process whose cleanup is unconfirmed still owns its
             # durable answer snapshot. Recovery, not process shutdown, releases
             # that holder after the runner confirms the lease is closed.
             if context.get("cleanup_confirmed", True):
-                await self._finish_provider_turn(context)
+                await self.finish_turn(context)
             turn_id = context.get("provider_turn_id")
             if not turn_id:
                 continue
@@ -112,9 +112,9 @@ class ProviderTurnLifecycle:
                 await sync_to_async(
                     self.ports.provider_turn_service.clear_monitor_required
                 )(turn_id)
-            await self._maybe_finish_provider_monitor(context)
+            await self.maybe_finish_monitor(context)
 
-    def _provider_turn_context(self, session: HarnessSession) -> dict[str, Any]:
+    def context(self, session: HarnessSession) -> dict[str, Any]:
         """Find the snapshot context at this session or its live ancestor."""
         key = str(session.id)
         seen: set[str] = set()
@@ -130,7 +130,7 @@ class ProviderTurnLifecycle:
             key, parent = parent, self.ports.run_registry.get_parent(parent)
         return {}
 
-    async def _register_provider_use(
+    async def register_use(
         self, turn_id: uuid.UUID | str | None, account_id: uuid.UUID | str | None
     ) -> None:
         """Fence a provider request just before its async network operation."""
@@ -139,10 +139,10 @@ class ProviderTurnLifecycle:
                 turn_id, account_id
             )
 
-    async def _provider_turn_revocation_message(self, session: HarnessSession) -> str:
+    async def revocation_message(self, session: HarnessSession) -> str:
         """Read durable revocation only at run control/terminal boundaries."""
         with anyio.CancelScope(shield=True):
-            context = self._provider_turn_context(session)
+            context = self.context(session)
             if context.get("provider_revocation_message"):
                 return str(context["provider_revocation_message"])
             turn_id = context.get("provider_turn_id")
@@ -155,7 +155,7 @@ class ProviderTurnLifecycle:
                 )
             return ""
 
-    async def _finish_provider_turn(self, context: dict[str, Any]) -> None:
+    async def finish_turn(self, context: dict[str, Any]) -> None:
         """Idempotently release this run's named answer holder."""
         turn_id = context.get("provider_turn_id")
         holder = context.get("provider_turn_holder")
@@ -181,7 +181,7 @@ class ProviderTurnLifecycle:
                 turn_id, holder
             )
 
-    async def _finish_provider_hold(
+    async def finish_hold(
         self, turn_id: uuid.UUID | str, holder: str
     ) -> None:
         """Idempotently release a named title/summary holder."""
@@ -191,9 +191,9 @@ class ProviderTurnLifecycle:
         root = self.ports.provider_turn_roots.get(str(turn_id))
         if root is not None:
             root.setdefault("provider_followup_tasks", {}).pop(holder, None)
-            await self._maybe_finish_provider_monitor(root)
+            await self.maybe_finish_monitor(root)
 
-    async def _maybe_finish_provider_monitor(self, root: dict[str, Any]) -> None:
+    async def maybe_finish_monitor(self, root: dict[str, Any]) -> None:
         """Stop the root monitor only after the durable answer has no holders."""
         turn_id = root.get("provider_turn_id")
         if not turn_id:
@@ -217,14 +217,14 @@ class ProviderTurnLifecycle:
                 unregister_revocation_listener(watched, event=event)
             self.ports.provider_turn_roots.pop(str(turn_id), None)
 
-    def _watch_provider_followup(
+    def watch_followup(
         self, context: dict[str, Any], task: asyncio.Task, holder: str
     ) -> None:
         """Keep follow-up tasks visible to revocation after root cleanup."""
         tasks = context.setdefault("provider_followup_tasks", {})
         tasks[holder] = task
 
-    async def _monitor_provider_turn(
+    async def monitor_turn(
         self,
         *,
         session: HarnessSession,
@@ -315,7 +315,7 @@ class ProviderTurnLifecycle:
         finally:
             unregister_revocation_listener(watched_accounts, event=event)
             if turn_id:
-                await self._maybe_finish_provider_monitor(context)
+                await self.maybe_finish_monitor(context)
                 state = await sync_to_async(self.ports.provider_turn_service.get)(
                     turn_id
                 )

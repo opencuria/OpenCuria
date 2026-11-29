@@ -15,12 +15,11 @@ import pytest
 
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessPartRepository,
-    HarnessSessionRepository,
-)
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
+from apps.harness.sessions.history import ProviderHistoryService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 
 def _session(harness_workspace) -> HarnessSession:  # type: ignore[no-untyped-def]
@@ -52,7 +51,9 @@ def _service(events: list[dict[str, Any]] | None = None) -> HarnessService:
 def test_last_assistant_step_tokens_reads_prior_turn(harness_workspace) -> None:
     """The newest step-finish of the previous assistant turn is the baseline."""
     session = _session(harness_workspace)
-    assert HarnessService._last_assistant_step_tokens(session.id, uuid.uuid4()) == (
+    assert ProviderHistoryService().last_assistant_step_tokens(
+        session.id, uuid.uuid4()
+    ) == (
         0,
         0,
         0,
@@ -63,7 +64,9 @@ def test_last_assistant_step_tokens_reads_prior_turn(harness_workspace) -> None:
         previous, prompt_tokens=7, completion_tokens=8, total_tokens=15, cost=0.0
     )
     current = _assistant(session)
-    assert HarnessService._last_assistant_step_tokens(session.id, current.id) == (
+    assert ProviderHistoryService().last_assistant_step_tokens(
+        session.id, current.id
+    ) == (
         7,
         8,
         15,
@@ -82,13 +85,17 @@ def test_last_assistant_step_tokens_reads_prior_turn(harness_workspace) -> None:
                 }
             },
         )
-    assert HarnessService._last_assistant_step_tokens(session.id, current.id) == (
+    assert ProviderHistoryService().last_assistant_step_tokens(
+        session.id, current.id
+    ) == (
         40,
         2,
         42,
     )
     # The excluded (current) turn never serves as its own baseline.
-    assert HarnessService._last_assistant_step_tokens(session.id, previous.id) == (
+    assert ProviderHistoryService().last_assistant_step_tokens(
+        session.id, previous.id
+    ) == (
         0,
         0,
         0,
@@ -117,7 +124,9 @@ async def test_collect_suffix_child_ids_dedupes_subtask_children(
         message_id=first.id, type="tool", meta={"child_session_id": str(uuid.uuid4())}
     )
 
-    child_ids = await _service()._collect_suffix_child_ids([first.id, second.id])
+    child_ids = (
+        await _service()._session_lifecycle().suffix_child_ids([first.id, second.id])
+    )
 
     assert child_ids == [child_a, child_b]
 

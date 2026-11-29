@@ -17,8 +17,8 @@ from apps.harness.models import HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
-from apps.harness.repositories import HarnessSessionRepository
 from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.helpers import attach_run_context
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import OrgPluginActivation, Plugin, PluginSkill
@@ -187,7 +187,7 @@ def test_create_session_returns_skill_ids_in_body(session_setup, fake_harness_se
 @pytest.mark.django_db(transaction=True)
 def test_timeline_returns_per_message_skill_ids(session_setup, fake_harness_service):
     """Timeline echoes the per-turn skill snapshot on each user message."""
-    from apps.harness.repositories import HarnessMessageRepository
+    from apps.harness.sessions.message_repository import HarnessMessageRepository
 
     org_skill_id = str(session_setup["org_skill"].id)
     personal_skill_id = str(session_setup["personal_skill"].id)
@@ -237,7 +237,7 @@ def test_followup_drops_deleted_skill_from_inherited_selection(
     session_setup, fake_harness_service
 ):
     """A skill deleted after selection must not reject every later prompt."""
-    from apps.harness.repositories import HarnessMessageRepository
+    from apps.harness.sessions.message_repository import HarnessMessageRepository
 
     org_skill_id = str(session_setup["org_skill"].id)
     personal_skill_id = str(session_setup["personal_skill"].id)
@@ -275,7 +275,7 @@ def test_edit_drops_deleted_skill_from_inherited_selection(
     session_setup, fake_harness_service
 ):
     """Editing a message reruns without skills deleted since selection."""
-    from apps.harness.repositories import HarnessMessageRepository
+    from apps.harness.sessions.message_repository import HarnessMessageRepository
 
     org_skill_id = str(session_setup["org_skill"].id)
     selection = [org_skill_id, str(session_setup["personal_skill"].id)]
@@ -349,7 +349,7 @@ def test_followup_still_rejects_explicit_unavailable_skill(
 @pytest.mark.django_db(transaction=True)
 async def test_fork_copies_per_message_skill_ids(session_setup, fake_harness_service):
     """Fork keeps the per-message skill snapshot of the copied prefix."""
-    from apps.harness.repositories import HarnessMessageRepository
+    from apps.harness.sessions.message_repository import HarnessMessageRepository
 
     skill_id = str(session_setup["org_skill"].id)
     owner = session_setup["owner"]

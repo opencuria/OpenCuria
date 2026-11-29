@@ -321,7 +321,7 @@ def test_checkpoint_rejects_corruption_duplicate_and_wrong_home():
 @pytest.mark.django_db(transaction=True)
 def test_encrypted_checkpoint_replacement_and_ownership_fence(harness_workspace):
     from apps.harness.models import HarnessMessage, HarnessRun, HarnessTranscriptBatch
-    from apps.harness.repositories import HarnessSessionRepository
+    from apps.harness.sessions.session_repository import HarnessSessionRepository
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,

@@ -17,6 +17,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.harness_service import HarnessService
+from apps.harness.interactions.repositories import QuestionRequestRepository
 from apps.harness.models import Todo
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionRequest
@@ -30,13 +31,10 @@ from apps.harness.providers.base import (
     ToolSchema,
     Usage,
 )
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessPartRepository,
-    HarnessSessionRepository,
-    QuestionRequestRepository,
-)
 from apps.harness.sessions.conversations import ConversationService, _forked_title
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.helpers import parts_for_session
 from apps.harness.todos.repositories import TodoRepository
 from common.exceptions import ConflictError

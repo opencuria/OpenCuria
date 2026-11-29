@@ -255,10 +255,8 @@ async def test_shutdown_persists_native_interruption_and_releases_real_provider_
     from asgiref.sync import sync_to_async
 
     from apps.harness.providers.base import Delta, ProviderAdapter
-    from apps.harness.repositories import (
-        HarnessMessageRepository,
-        HarnessSessionRepository,
-    )
+    from apps.harness.sessions.message_repository import HarnessMessageRepository
+    from apps.harness.sessions.session_repository import HarnessSessionRepository
 
     running, title_running = asyncio.Event(), asyncio.Event()
 

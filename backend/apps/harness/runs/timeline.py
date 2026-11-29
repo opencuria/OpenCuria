@@ -19,7 +19,8 @@ from asgiref.sync import sync_to_async
 from ..media.tool_media import ToolMediaStore
 from ..models import HarnessMessage, HarnessPart, HarnessSession
 from ..providers.base import Usage
-from ..repositories import HarnessMessageRepository, HarnessPartRepository
+from ..sessions.message_repository import HarnessMessageRepository
+from ..sessions.part_repository import HarnessPartRepository
 from .tool_call_parts import ToolCallParts
 
 FRONTEND_EVENT_PART = "harness.part_updated"
@@ -117,7 +118,7 @@ class RunTimeline:
           ``part_id`` of the running stream part.
         - ``harness.subtask_started/finished`` carry ``message_id`` too.
         - ``harness.session_status`` busy/idle carries ``message_id`` of the
-          *current* assistant (see ``HarnessService._session_status_payload``).
+          *current* assistant (see ``runs.events.session_status_payload``).
         - provider-position handling: the runner emits
           ``tool_queued`` ``{type, step, call_id, tool, title, arguments}``
           in observed order. We persist all tool details, but live

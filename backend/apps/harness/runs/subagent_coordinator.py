@@ -19,7 +19,8 @@ from ..models import (
     HarnessSession,
 )
 from ..providers.models_catalog import normalize_reasoning_effort
-from ..repositories import HarnessMessageRepository, HarnessSessionRepository
+from ..sessions.message_repository import HarnessMessageRepository
+from ..sessions.session_repository import HarnessSessionRepository
 from ..sessions.settings import SessionSettingsService
 from ..tools.subagents import TaskArgs, validate_subagent_delegation
 from .state import RunRegistry
@@ -51,7 +52,7 @@ class SubagentCoordinator:
     def __init__(self, ports: SubagentCoordinatorPorts) -> None:
         self.ports = ports
 
-    async def _run_subagent_tool(
+    async def run_tool(
         self,
         *,
         parent: HarnessSession,

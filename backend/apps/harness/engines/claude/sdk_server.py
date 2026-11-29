@@ -5,7 +5,7 @@ agent works add tools mid-run, so this server keeps the list mutable: the
 engine swaps the definitions and asks the CLI to reconnect, which re-reads
 ``tools/list``. Tool calls behave exactly like the SDK's own server (argument
 validation, error results, content mapping); the helpers come from the
-pinned SDK (``catalog.SDK_VERSION``) and are covered by tests.
+pinned SDK (``catalog.CLAUDE_AGENT_SDK_VERSION``) and are covered by tests.
 """
 
 from __future__ import annotations

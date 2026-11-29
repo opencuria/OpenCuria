@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 
 from apps.harness.models import HarnessMessage, ProviderTurn
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.organizations.models import Membership, MembershipRole
 
 

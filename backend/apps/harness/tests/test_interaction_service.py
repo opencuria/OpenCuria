@@ -8,14 +8,12 @@ from typing import Any
 
 import pytest
 
+from apps.harness.interactions.repositories import QuestionRequestRepository
 from apps.harness.interactions.service import InteractionService
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessSessionRepository,
-    QuestionRequestRepository,
-)
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common.exceptions import NotFoundError
 
 pytestmark = pytest.mark.django_db(transaction=True)
