@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Git graph section — async commit expansion now lazy-loads details.
+ * Git graph section: commit history with lanes; expanding a commit lazy-loads its details.
  *
  * Stash entries render like vscode-git-graph: exactly one synthetic
  * single-parent row per stash, spliced directly above its base commit
@@ -18,9 +18,8 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { CSSProperties } from 'vue'
-import type { GitCommit, GitRefTag } from '@opencuria/chat-core/gitTypes'
 import type { GitRefGroup } from '@opencuria/chat-core/gitRefGroups'
-import { GIT_GRAPH_COLORS } from '@/lib/gitGraph'
+import { gitBranchColor } from '@/lib/gitGraph'
 import {
   GIT_GRAPH_GRID_Y,
   GIT_GRAPH_NODE_R,
@@ -31,7 +30,6 @@ import {
 } from '@opencuria/chat-core/gitGraph'
 import { insertStashCommits } from '@opencuria/chat-core/gitStash'
 import { useGitStore } from '@/stores/git'
-import { copyToClipboard } from '@/lib/clipboard'
 import { formatRelativeTime } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
@@ -41,38 +39,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from '@/components/ui/context-menu'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
+import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import {
-  Archive,
-  Check,
-  ChevronDown,
-  Copy,
-  GitBranch,
-  GitBranchPlus,
-  GitCommitHorizontal,
-  GitMerge,
-  Loader2,
-  Pencil,
-  Trash2,
-} from '@lucide/vue'
+import { Archive, Check, ChevronDown, GitBranch, GitBranchPlus, Loader2 } from '@lucide/vue'
+import { findScrollViewport, useGitGraphWindow } from '@/composables/useGitGraphWindow'
 import GitBranchDialog from './GitBranchDialog.vue'
 import GitCommitDetailsView from './GitCommitDetailsView.vue'
+import GitCommitMenu from './GitCommitMenu.vue'
 import GitDeleteBranchDialog from './GitDeleteBranchDialog.vue'
 import GitDropStashDialog from './GitDropStashDialog.vue'
 import GitMergeDialog from './GitMergeDialog.vue'
+import GitRefGroupBadge from './GitRefGroupBadge.vue'
 
 const store = useGitStore()
 
@@ -81,18 +59,12 @@ const HEADER_HEIGHT = 29
 const DATE_COL_WIDTH = 72
 const NUM_COLUMNS = 3
 
-function branchColor(colour: number): string {
-  return GIT_GRAPH_COLORS[colour % GIT_GRAPH_COLORS.length] ?? 'var(--muted-foreground)'
-}
-
 /** Branch filter: null shows all branches. */
 const filterBranch = ref<string | null>(null)
 
 const activeFilter = computed(() => {
   const branches = store.currentRepo?.branches ?? []
-  return branches.some((b) => b.name === filterBranch.value)
-    ? filterBranch.value
-    : null
+  return branches.some((b) => b.name === filterBranch.value) ? filterBranch.value : null
 })
 
 const repo = computed(() => store.currentRepo)
@@ -181,7 +153,7 @@ function isExpanded(hash: string): boolean {
 
 function rowStyle(index: number): CSSProperties {
   return {
-    '--git-graph-color': branchColor(vertexColours.value[index] ?? 0),
+    '--git-graph-color': gitBranchColor(vertexColours.value[index] ?? 0),
   } as CSSProperties
 }
 
@@ -213,53 +185,6 @@ function groupsFor(hash: string): GitRefGroup[] {
     ]
   }
   return groups
-}
-
-/** Badge styling per group: lane colour via the local branch (remote-only falls back to muted). */
-function groupStyle(group: GitRefGroup, colour: number): CSSProperties {
-  if (!group.local) {
-    return { borderColor: 'var(--border)', color: 'var(--muted-foreground)' }
-  }
-  return tagStyle({ name: group.local.name, remote: false, current: group.local.current }, colour)
-}
-
-/** Tooltip listing the full ref names behind one badge. */
-function groupTitle(group: GitRefGroup): string {
-  if (group.isHead || !group.local) {
-    const names = group.local ? [group.local.name] : []
-    return [...names, ...group.remotes.map((r) => r.full)].join(' · ')
-  }
-  return [group.local.name, ...group.remotes.map((r) => r.full)].join(' · ')
-}
-
-/** Stable test id per badge: local name wins, else the full remote ref. */
-function groupTestId(group: GitRefGroup): string {
-  if (group.local) return `git-branch-tag-${group.local.name}`
-  return `git-ref-tag-${group.remotes[0]?.full ?? group.key}`
-}
-
-/** Label for remote-only badges (full ref name, e.g. origin/main). */
-function remoteOnlyLabel(group: GitRefGroup): string {
-  return group.remotes[0]?.full ?? group.key
-}
-
-function tagStyle(tag: GitRefTag, colour: number): CSSProperties {
-  if (tag.remote) {
-    return { borderColor: 'var(--border)', color: 'var(--muted-foreground)' }
-  }
-  const color = branchColor(colour)
-  if (tag.current) {
-    return {
-      backgroundColor: color,
-      borderColor: color,
-      color: 'var(--git-branch-active-foreground)',
-    }
-  }
-  return {
-    borderColor: color,
-    color,
-    backgroundColor: `color-mix(in oklch, ${color} 12%, transparent)`,
-  }
 }
 
 // --- Actions & dialogs ---
@@ -314,11 +239,6 @@ function openDeleteBranch(name: string): void {
 const dropStashDialogOpen = ref(false)
 const dropStashSelector = ref('')
 
-/** Selector (`stash@{n}`) for a synthetic stash row, else null. */
-function stashSelectorFor(commit: GitCommit): string | null {
-  return commit.stash?.selector ?? null
-}
-
 function openDropStash(selector: string): void {
   dropStashSelector.value = selector
   dropStashDialogOpen.value = true
@@ -334,218 +254,35 @@ function openCreateBranchFromStash(selector: string): void {
   branchDialogOpen.value = true
 }
 
-function copyStashSelector(selector: string): void {
-  void copyToClipboard(selector, 'stash selector')
-}
-
-function copyHash(hash: string): void {
-  void copyToClipboard(hash, 'commit hash')
-}
-
 async function loadMore(): Promise<void> {
   if (store.historyLoading || store.busyOperation !== null) return
   await store.loadMoreHistory(activeFilter.value ?? undefined)
 }
 
-// --- Window virtualization ----------------------------------------------------
-// The layout is always computed for ALL commits via computeGitGraphLayout
-// (pure TS, cheap) so branch lines stay continuous across the whole graph.
-// Only the visible window (+ overscan) is rendered into the DOM: table rows,
-// graph nodes and branch path segments. Spacer <tr>s preserve the table
-// height; the SVG overlay keeps full height and only renders visible items.
-
-const OVERSCAN_ROWS = 20
-/** Assumed viewport height when no layout info exists (e.g. jsdom tests). */
-const DEFAULT_VIEWPORT_HEIGHT = 480
-
-/** Scroll metrics of the ScrollArea viewport (fallback: window scroll). */
-const scrollTop = ref(0)
-const viewportHeight = ref(0)
-const scrollHost = ref<HTMLElement | null>(null)
-let scrollCleanup: (() => void) | null = null
-
-function readScrollMetrics(): void {
-  const host = scrollHost.value
-  if (host) {
-    scrollTop.value = host.scrollTop
-    viewportHeight.value = host.clientHeight
-  } else {
-    scrollTop.value = window.scrollY
-    viewportHeight.value = window.innerHeight
-  }
-}
-
-function onScroll(): void {
-  readScrollMetrics()
-}
-
-function findScrollViewport(root: HTMLElement | null): HTMLElement | null {
-  if (!root) return null
-  if (root.dataset.slot === 'scroll-area-viewport') return root
-  return root.querySelector('[data-slot="scroll-area-viewport"]')
-}
-
-function attachScrollTracking(): void {
-  detachScrollTracking()
-  readScrollMetrics()
-  const root = sectionRoot.value
-  const viewport = findScrollViewport(root)
-  if (viewport) {
-    scrollHost.value = viewport
-    viewport.addEventListener('scroll', onScroll, { passive: true })
-    const canObserve = typeof ResizeObserver !== 'undefined'
-    const observer = canObserve ? new ResizeObserver(() => readScrollMetrics()) : null
-    observer?.observe(viewport)
-    readScrollMetrics()
-    scrollCleanup = () => {
-      viewport.removeEventListener('scroll', onScroll)
-      observer?.disconnect()
-      scrollHost.value = null
-    }
-    return
-  }
-  window.addEventListener('scroll', onScroll, { passive: true })
-  scrollCleanup = () => window.removeEventListener('scroll', onScroll)
-}
-
-function detachScrollTracking(): void {
-  scrollCleanup?.()
-  scrollCleanup = null
-}
-
-function rowHeightAt(index: number): number {
-  return index === expandedIndex.value && expandedIndex.value > -1
-    ? GIT_GRAPH_GRID_Y + expandY.value
-    : GIT_GRAPH_GRID_Y
-}
-
-/** Cumulative offset (px) of the top of row `index`. */
-function rowOffsetTop(index: number): number {
-  const expanded = expandedIndex.value
-  const extra = expanded > -1 && index > expanded ? expandY.value : 0
-  return index * GIT_GRAPH_GRID_Y + extra
-}
-
-/** Inclusive visible window [start, end] over commit indices. */
-const visibleRange = computed(() => {
-  const total = commits.value.length
-  if (total === 0) return { start: 0, end: -1 }
-  // jsdom reports clientHeight 0 (no layout) — assume a typical viewport so
-  // long histories still virtualize instead of rendering everything.
-  const height = viewportHeight.value > 0 ? viewportHeight.value : DEFAULT_VIEWPORT_HEIGHT
-  const top = Math.max(0, scrollTop.value - HEADER_HEIGHT)
-  const bottom = top + height
-  // Binary search: first index whose row bottom exceeds `top`.
-  let lo = 0
-  let hi = total - 1
-  let first = 0
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1
-    if (rowOffsetTop(mid) + rowHeightAt(mid) > top) {
-      first = mid
-      hi = mid - 1
-    } else {
-      lo = mid + 1
-    }
-  }
-  let last = first
-  while (last + 1 < total && rowOffsetTop(last + 1) < bottom) last++
-  return {
-    start: Math.max(0, first - OVERSCAN_ROWS),
-    end: Math.min(total - 1, last + OVERSCAN_ROWS),
-  }
+const sectionRoot = ref<HTMLElement | null>(null)
+const {
+  scrollHost,
+  readScrollMetrics,
+  attachScrollTracking,
+  detachScrollTracking,
+  topSpacerHeight,
+  bottomSpacerHeight,
+  visibleRows,
+  visibleBranches,
+  visibleNodes,
+} = useGitGraphWindow({
+  commits,
+  expandedIndex,
+  expandY,
+  vertexColours,
+  renderedBranches,
+  renderedNodes,
+  root: sectionRoot,
+  headerHeight: HEADER_HEIGHT,
 })
-
-const topSpacerHeight = computed(() => rowOffsetTop(visibleRange.value.start))
-const bottomSpacerHeight = computed(() => {
-  const total = commits.value.length
-  const { end } = visibleRange.value
-  if (total === 0 || end < 0) return 0
-  const totalHeight = rowOffsetTop(total - 1) + rowHeightAt(total - 1)
-  return Math.max(0, totalHeight - (rowOffsetTop(end) + rowHeightAt(end)))
-})
-
-interface VisibleRow {
-  commit: GitCommit
-  index: number
-  colour: number
-}
-
-const visibleRows = computed<VisibleRow[]>(() => {
-  const { start, end } = visibleRange.value
-  if (end < start) return []
-  const rows: VisibleRow[] = []
-  for (let i = start; i <= end; i++) {
-    const commit = commits.value[i]
-    if (!commit) continue
-    rows.push({ commit, index: i, colour: vertexColours.value[i] ?? 0 })
-  }
-  return rows
-})
-
-// --- SVG overlay: DOM only renders the visible window -------------------------
-// Branch path segments are filtered by the row span they cover (parsed from
-// the path's y-extent, incl. expandY shift); nodes are filtered by hash set
-// (layout order may differ from display order after child-before-parent
-// reorder, so index-based filtering would be wrong).
-
-const visibleNodeHashes = computed(() => {
-  const { start, end } = visibleRange.value
-  const set = new Set<string>()
-  for (let i = start; i <= end; i++) {
-    const hash = commits.value[i]?.hash
-    if (hash) set.add(hash)
-  }
-  return set
-})
-
-interface VisibleBranchPath {
-  key: string
-  d: string
-  colour: number
-}
-
-/** Parse an SVG path's y-extent (min/max) to decide window visibility. */
-function pathYRange(d: string): { min: number; max: number } | null {
-  const matches = d.match(/-?\d+(?:\.\d+)?/g)
-  if (!matches || matches.length < 4) return null
-  let min = Number.POSITIVE_INFINITY
-  let max = Number.NEGATIVE_INFINITY
-  // Path commands alternate x,y pairs.
-  for (let i = 1; i < matches.length; i += 2) {
-    const y = Number(matches[i])
-    if (Number.isNaN(y)) continue
-    if (y < min) min = y
-    if (y > max) max = y
-  }
-  if (!Number.isFinite(min) || !Number.isFinite(max)) return null
-  return { min, max }
-}
-
-const visibleBranches = computed<VisibleBranchPath[]>(() => {
-  const { start, end } = visibleRange.value
-  if (end < start) return []
-  const top = rowOffsetTop(start) - OVERSCAN_ROWS * GIT_GRAPH_GRID_Y
-  const bottom = rowOffsetTop(end) + rowHeightAt(end) + OVERSCAN_ROWS * GIT_GRAPH_GRID_Y
-  const out: VisibleBranchPath[] = []
-  renderedBranches.value.forEach((branch, branchIndex) => {
-    if (!branch.d) return
-    const range = pathYRange(branch.d)
-    // No parseable extent → keep (safe fallback, never drop lines).
-    if (!range || (range.max >= top && range.min <= bottom)) {
-      out.push({ key: `branch-${branchIndex}`, d: branch.d, colour: branch.colour })
-    }
-  })
-  return out
-})
-
-const visibleNodes = computed(() =>
-  renderedNodes.value.filter((node) => visibleNodeHashes.value.has(node.hash)),
-)
 
 // --- Infinite scroll -----------------------------------------------------------
 
-const sectionRoot = ref<HTMLElement | null>(null)
 const sentinel = ref<HTMLElement | null>(null)
 let sentinelObserver: IntersectionObserver | null = null
 /** In-flight guard: store.historyLoading flips async, so guard locally too. */
@@ -612,12 +349,6 @@ watch(
   () => commits.value.length,
   () => readScrollMetrics(),
 )
-
-// --- Remote-branch checkout -----------------------------------------------------
-
-function copyRefName(name: string): void {
-  void copyToClipboard(name, 'branch name')
-}
 </script>
 
 <template>
@@ -637,14 +368,8 @@ function copyRefName(name: string): void {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
-          <DropdownMenuItem
-            data-testid="git-graph-filter-all"
-            @click="filterBranch = null"
-          >
-            <Check
-              :size="13"
-              :class="{ invisible: activeFilter !== null }"
-            />
+          <DropdownMenuItem data-testid="git-graph-filter-all" @click="filterBranch = null">
+            <Check :size="13" :class="{ invisible: activeFilter !== null }" />
             All branches
           </DropdownMenuItem>
           <DropdownMenuSeparator />
@@ -654,10 +379,7 @@ function copyRefName(name: string): void {
             :data-testid="`git-graph-filter-branch-${branch.name}`"
             @click="filterBranch = branch.name"
           >
-            <Check
-              :size="13"
-              :class="{ invisible: activeFilter !== branch.name }"
-            />
+            <Check :size="13" :class="{ invisible: activeFilter !== branch.name }" />
             {{ branch.name }}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -705,12 +427,7 @@ function copyRefName(name: string): void {
               stroke-width="4"
               fill="none"
             />
-            <path
-              :d="path.d"
-              :stroke="branchColor(path.colour)"
-              stroke-width="2"
-              fill="none"
-            />
+            <path :d="path.d" :stroke="gitBranchColor(path.colour)" stroke-width="2" fill="none" />
           </template>
           <circle
             v-for="node in visibleNodes"
@@ -718,8 +435,14 @@ function copyRefName(name: string): void {
             :cx="node.cx"
             :cy="node.cy"
             :r="hoveredHash === node.hash ? GIT_GRAPH_NODE_R + 1 : GIT_GRAPH_NODE_R"
-            :fill="nodeIsStash(node.hash) ? 'var(--card)' : node.isCurrent ? 'var(--card)' : branchColor(node.colour)"
-            :stroke="branchColor(node.colour)"
+            :fill="
+              nodeIsStash(node.hash)
+                ? 'var(--card)'
+                : node.isCurrent
+                  ? 'var(--card)'
+                  : gitBranchColor(node.colour)
+            "
+            :stroke="gitBranchColor(node.colour)"
             :stroke-opacity="node.isCurrent || nodeIsStash(node.hash) ? undefined : 0.75"
             :stroke-width="node.isCurrent || nodeIsStash(node.hash) ? 2 : 1"
             class="pointer-events-auto cursor-pointer"
@@ -760,11 +483,7 @@ function copyRefName(name: string): void {
             </tr>
           </thead>
           <tbody>
-            <tr
-              v-if="topSpacerHeight > 0"
-              data-testid="git-graph-spacer-top"
-              aria-hidden="true"
-            >
+            <tr v-if="topSpacerHeight > 0" data-testid="git-graph-spacer-top" aria-hidden="true">
               <td :colspan="NUM_COLUMNS" :style="{ height: `${topSpacerHeight}px`, padding: 0 }" />
             </tr>
             <template v-for="{ commit, index, colour } in visibleRows" :key="commit.hash">
@@ -793,104 +512,17 @@ function copyRefName(name: string): void {
                           <Archive :size="10" class="shrink-0" />
                           <span class="truncate">{{ stashBadgeLabel(commit.stash.selector) }}</span>
                         </span>
-                        <template v-for="group in groupsFor(commit.hash)" :key="group.key">
-                          <span
-                            v-if="group.isHead"
-                            class="inline-flex h-[18px] shrink-0 items-center gap-0.5 overflow-hidden rounded-[5px] border px-1 text-[11px] leading-[16px]"
-                            :style="groupStyle(group, colour)"
-                            :data-testid="`git-ref-tag-${group.local!.name}`"
-                          >
-                            <GitBranch :size="10" class="shrink-0" />
-                            <span class="truncate">{{ group.local!.name }}</span>
-                          </span>
-                          <DropdownMenu v-else>
-                            <DropdownMenuTrigger as-child>
-                              <button
-                                type="button"
-                                class="inline-flex h-[18px] shrink-0 cursor-pointer items-center gap-0.5 overflow-hidden rounded-[5px] border px-1 text-[11px] leading-[16px]"
-                                :class="{ 'font-medium': group.local?.current }"
-                                :style="groupStyle(group, colour)"
-                                :title="groupTitle(group)"
-                                :data-testid="groupTestId(group)"
-                                @click.stop
-                              >
-                                <GitBranch :size="10" class="shrink-0" />
-                                <span v-if="group.local" class="truncate">{{ group.local.name }}</span>
-                                <span v-else class="truncate">{{ remoteOnlyLabel(group) }}</span>
-                                <span
-                                  v-for="chip in (group.local ? group.remotes : [])"
-                                  :key="chip.full"
-                                  class="inline-flex h-full shrink-0 items-center border-l border-[rgba(128,128,128,0.45)] px-1 text-[11px] font-medium"
-                                  :data-remote="chip.remote"
-                                  :data-testid="`git-remote-chip-${chip.full}`"
-                                  :title="chip.full"
-                                >{{ chip.remote }}</span>
-                              </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="start">
-                              <template v-if="group.local">
-                                <DropdownMenuItem
-                                  :disabled="group.local.current"
-                                  :data-testid="`git-tag-checkout-${group.local.name}`"
-                                  @click="void store.checkoutBranch(group.local.name)"
-                                >
-                                  <Check :size="13" />
-                                  Checkout
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  :data-testid="`git-tag-rename-${group.local.name}`"
-                                  @click="openRenameBranch(group.local.name)"
-                                >
-                                  <Pencil :size="13" />
-                                  Rename Branch
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  :disabled="group.local.current || isBusy"
-                                  :data-testid="`git-tag-delete-${group.local.name}`"
-                                  @click="openDeleteBranch(group.local.name)"
-                                >
-                                  <Trash2 :size="13" />
-                                  Delete Branch
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  :disabled="group.local.current || isDetached"
-                                  :data-testid="`git-tag-merge-into-current-${group.local.name}`"
-                                  @click="openMerge('into-current', group.local.name)"
-                                >
-                                  <GitMerge :size="13" />
-                                  Merge into Current Branch
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  :disabled="group.local.current || isDetached"
-                                  :data-testid="`git-tag-merge-current-into-${group.local.name}`"
-                                  @click="openMerge('current-into', group.local.name)"
-                                >
-                                  <GitMerge :size="13" />
-                                  Merge Current into '{{ group.local.name }}'
-                                </DropdownMenuItem>
-                              </template>
-                              <template v-for="chip in group.remotes" :key="chip.full">
-                                <DropdownMenuSeparator v-if="group.local" />
-                                <DropdownMenuItem
-                                  :disabled="isBusy"
-                                  :data-testid="`git-remote-checkout-${chip.full}`"
-                                  @click="void store.checkoutRemoteBranch(chip.full)"
-                                >
-                                  <Check :size="13" />
-                                  Checkout{{ group.local ? ` tracking '${chip.full}'` : '' }}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  :data-testid="`git-remote-copy-${chip.full}`"
-                                  @click="copyRefName(chip.full)"
-                                >
-                                  <Copy :size="13" />
-                                  Copy name
-                                </DropdownMenuItem>
-                              </template>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </template>
+                        <GitRefGroupBadge
+                          v-for="group in groupsFor(commit.hash)"
+                          :key="group.key"
+                          :group="group"
+                          :colour="colour"
+                          :busy="isBusy"
+                          :detached="isDetached"
+                          @rename="openRenameBranch"
+                          @delete="openDeleteBranch"
+                          @merge="openMerge"
+                        />
                         <span
                           class="block min-w-0 flex-1 truncate text-xs text-foreground"
                           :class="{ 'font-medium': isHead(commit.hash) }"
@@ -910,71 +542,13 @@ function copyRefName(name: string): void {
                     </td>
                   </tr>
                 </ContextMenuTrigger>
-                <ContextMenuContent>
-                  <template v-if="stashSelectorFor(commit)">
-                    <ContextMenuItem
-                      :data-testid="`git-stash-apply-${commit.hash}`"
-                      @click="void store.applyStash(stashSelectorFor(commit)!)"
-                    >
-                      <Check :size="13" />
-                      Apply Stash
-                    </ContextMenuItem>
-                    <ContextMenuItem
-                      :data-testid="`git-stash-pop-${commit.hash}`"
-                      @click="void store.popStash(stashSelectorFor(commit)!)"
-                    >
-                      <Check :size="13" />
-                      Pop Stash
-                    </ContextMenuItem>
-                    <ContextMenuItem
-                      :data-testid="`git-stash-branch-${commit.hash}`"
-                      @click="openCreateBranchFromStash(stashSelectorFor(commit)!)"
-                    >
-                      <GitBranchPlus :size="13" />
-                      Create Branch From Stash
-                    </ContextMenuItem>
-                    <ContextMenuSeparator />
-                    <ContextMenuItem
-                      :data-testid="`git-stash-copy-${commit.hash}`"
-                      @click="copyStashSelector(stashSelectorFor(commit)!)"
-                    >
-                      <Copy :size="13" />
-                      Copy Stash Name
-                    </ContextMenuItem>
-                    <ContextMenuItem
-                      :data-testid="`git-stash-drop-${commit.hash}`"
-                      @click="openDropStash(stashSelectorFor(commit)!)"
-                    >
-                      <Trash2 :size="13" />
-                      Drop Stash
-                    </ContextMenuItem>
-                  </template>
-                  <template v-else>
-                  <ContextMenuItem
-                    :data-testid="`git-commit-checkout-${commit.hash}`"
-                    @click="void store.checkoutCommit(commit.hash)"
-                  >
-                    <GitCommitHorizontal :size="13" />
-                    Checkout Commit
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    :disabled="isUnborn"
-                    :data-testid="`git-commit-create-branch-${commit.hash}`"
-                    @click="openCreateBranch(commit.hash)"
-                  >
-                    <GitBranchPlus :size="13" />
-                    Create Branch Here
-                  </ContextMenuItem>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem
-                    :data-testid="`git-commit-copy-${commit.hash}`"
-                    @click="void copyHash(commit.hash)"
-                  >
-                    <Copy :size="13" />
-                    Copy Commit Hash
-                  </ContextMenuItem>
-                  </template>
-                </ContextMenuContent>
+                <GitCommitMenu
+                  :commit="commit"
+                  :unborn="isUnborn"
+                  @create-branch="openCreateBranch"
+                  @create-branch-from-stash="openCreateBranchFromStash"
+                  @drop-stash="openDropStash"
+                />
               </ContextMenu>
               <tr
                 v-if="isExpanded(commit.hash)"
@@ -995,15 +569,20 @@ function copyRefName(name: string): void {
               data-testid="git-graph-spacer-bottom"
               aria-hidden="true"
             >
-              <td :colspan="NUM_COLUMNS" :style="{ height: `${bottomSpacerHeight}px`, padding: 0 }" />
+              <td
+                :colspan="NUM_COLUMNS"
+                :style="{ height: `${bottomSpacerHeight}px`, padding: 0 }"
+              />
             </tr>
           </tbody>
         </table>
-        <div
-          v-if="store.currentRepo?.hasMore"
-          class="flex justify-center px-2 py-2"
-        >
-          <div ref="sentinel" data-testid="git-history-sentinel" class="h-px w-full" aria-hidden="true" />
+        <div v-if="store.currentRepo?.hasMore" class="flex justify-center px-2 py-2">
+          <div
+            ref="sentinel"
+            data-testid="git-history-sentinel"
+            class="h-px w-full"
+            aria-hidden="true"
+          />
           <Button
             variant="outline"
             size="sm"
@@ -1022,7 +601,9 @@ function copyRefName(name: string): void {
         class="px-3 py-4 text-center text-xs text-muted-foreground"
         data-testid="git-graph-empty"
       >
-        {{ isUnborn ? 'No commits yet — commit something to start the history' : 'No commits to show' }}
+        {{
+          isUnborn ? 'No commits yet — commit something to start the history' : 'No commits to show'
+        }}
       </p>
     </ScrollArea>
 
@@ -1032,16 +613,14 @@ function copyRefName(name: string): void {
       :branch-name="branchDialogBranch"
       :from-hash="branchDialogFromHash"
       :stash-selector="stashBranchSelector"
-      @update:open="(v) => { if (!v) stashBranchSelector = '' }"
+      @update:open="
+        (v) => {
+          if (!v) stashBranchSelector = ''
+        }
+      "
     />
-    <GitDropStashDialog
-      v-model:open="dropStashDialogOpen"
-      :selector="dropStashSelector"
-    />
-    <GitDeleteBranchDialog
-      v-model:open="deleteDialogOpen"
-      :branch="deleteBranchName"
-    />
+    <GitDropStashDialog v-model:open="dropStashDialogOpen" :selector="dropStashSelector" />
+    <GitDeleteBranchDialog v-model:open="deleteDialogOpen" :branch="deleteBranchName" />
     <GitMergeDialog
       v-model:open="mergeDialogOpen"
       :direction="mergeDirection"
