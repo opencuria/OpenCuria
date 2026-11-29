@@ -99,7 +99,7 @@ onUnmounted(() => {
 watch(editOpen, (value) => {
   if (!value) clearEdit()
 })
-function clearCreate(_workspaceId?: string | null): void {
+function clearCreate(): void {
   createOpen.value = false
   createDraftId.value = undefined
 }
