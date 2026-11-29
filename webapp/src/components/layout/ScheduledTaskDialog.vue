@@ -245,7 +245,7 @@ function applyTask(task: ScheduledTask): void {
     workspace_id: task.workspace_id,
     prompt: task.prompt,
     mode: task.mode,
-    harness_id: task.harness_id ?? 'native',
+    harness_id: task.harness_id,
     model: task.model,
     reasoning_effort: task.reasoning_effort,
     skill_ids: [...task.skill_ids],

@@ -49,8 +49,8 @@ describe('ImageVersionBadge', () => {
     expect(w.find('[data-testid="image-version-update"]').exists()).toBe(false)
   })
 
-  it('falls back to the legacy base image name', () => {
-    expect(render({ base_image_name: 'Legacy base' }).text()).toContain('Legacy base')
+  it('falls back to the base image name', () => {
+    expect(render({ base_image_name: 'Ubuntu' }).text()).toContain('Ubuntu')
     expect(render({}).text()).toContain('—')
   })
 })

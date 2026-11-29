@@ -379,7 +379,7 @@ describe('runner cockpit progressive disclosure and safety', () => {
     await flushPromises()
     const inspector = w.get('[aria-label="Selected resource"]')
     expect(inspector.text()).toContain('Capture')
-    for (const text of ['History', 'Revision', 'Definition', 'Unknown legacy recipe'])
+    for (const text of ['History', 'Revision', 'Definition'])
       expect(inspector.text()).not.toContain(text)
   })
   it.each([

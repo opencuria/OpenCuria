@@ -73,11 +73,11 @@ export interface WorkspaceDetailSheetProps {
 function settingsInput(workspace: Workspace): WorkspaceSettingsInput {
   return {
     name: workspace.name,
-    credential_ids: workspace.credential_ids ?? [],
-    plugin_ids: workspace.plugin_ids ?? [],
-    qemu_vcpus: workspace.qemu_vcpus ?? null,
-    qemu_memory_mb: workspace.qemu_memory_mb ?? null,
-    qemu_disk_size_gb: workspace.qemu_disk_size_gb ?? null,
+    credential_ids: workspace.credential_ids,
+    plugin_ids: workspace.plugin_ids,
+    qemu_vcpus: workspace.qemu_vcpus,
+    qemu_memory_mb: workspace.qemu_memory_mb,
+    qemu_disk_size_gb: workspace.qemu_disk_size_gb,
     desktop_width: workspace.desktop_width,
     desktop_height: workspace.desktop_height,
   };

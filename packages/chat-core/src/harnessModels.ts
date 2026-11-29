@@ -219,12 +219,11 @@ export function assertHarnessSessionSelection(
   session: Pick<HarnessSession, "harness_id" | "model">,
   selection: { harnessId?: HarnessId; model?: string },
 ): void {
-  const engine = session.harness_id ?? "native";
-  if (selection.harnessId && selection.harnessId !== engine) {
+  if (selection.harnessId && selection.harnessId !== session.harness_id) {
     throw new Error("Conversation harness cannot be changed");
   }
   if (
-    engine === "codex" &&
+    session.harness_id === "codex" &&
     selection.model &&
     sessionProvider(selection.model) !== sessionProvider(session.model)
   ) {

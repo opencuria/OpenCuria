@@ -1,5 +1,5 @@
 /**
- * Reducers for harness streaming events (M7, pure functions).
+ * Reducers for harness streaming events (pure functions).
  *
  * The harness pinia store (`stores/harness.ts`) delegates all
  * `harness.part_updated` / `todo_updated` / `subtask_started/finished`
@@ -812,10 +812,8 @@ export function reconcileOptimisticPrompts(
 const STREAM_PART_TYPES = new Set(["text", "reasoning"]);
 
 /**
- * Coerce leftover running/pending text and reasoning parts to completed.
- *
- * Idle fetches of older sessions can still have those parts stuck in
- * `running` because the backend used to leave them open after a turn.
+ * Coerce leftover running/pending text and reasoning parts to completed:
+ * an idle session streams nothing, so an interrupted turn shows as final.
  */
 export function settleOpenStreamParts(
   messages: HarnessMessage[],

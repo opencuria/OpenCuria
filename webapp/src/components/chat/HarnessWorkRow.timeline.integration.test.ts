@@ -31,6 +31,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-timeline',
     workspace_id: 'workspace-1',
+    harness_id: 'native',
     title: 'Timeline',
     mode: 'build',
     agent_name: 'build',
@@ -49,7 +50,7 @@ describe('timeline detail hydration integration', () => {
   })
 
   it('opens a completed tool from a backend-faithful timeline while its session is busy', async () => {
-    // The timeline endpoint (unlike the legacy parts endpoint) nests parts
+    // The timeline endpoint nests parts
     // under their message and does not repeat either parent id on each part.
     const timeline = {
       session: makeSession(),

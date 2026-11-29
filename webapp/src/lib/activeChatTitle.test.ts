@@ -7,6 +7,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'workspace-1',
+    harness_id: 'native',
     title: 'The full initial prompt',
     mode: 'build',
     agent_name: 'build',

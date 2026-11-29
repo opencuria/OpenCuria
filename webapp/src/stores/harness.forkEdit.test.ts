@@ -8,6 +8,7 @@ import { ApiRequestError } from '@/services/api'
 import { editHarnessMessage, forkHarnessSession, listHarnessParts } from '@/services/harness.api'
 import { useRecentModels } from '@/lib/recentModels'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
+import { emptyTimeline } from '@/stores/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -44,6 +45,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -73,7 +75,7 @@ describe('harness store fork/edit', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    partsMock.mockResolvedValue({ session: makeSession(), messages: [] })
+    partsMock.mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
   })
 
   it('forks through an assistant answer and activates the copied session', async () => {
@@ -202,13 +204,13 @@ describe('harness store fork/edit', () => {
       makeMessage({ id: 'new-user', position: 2 }),
       makeMessage({ id: 'new-answer', role: 'assistant', content: '', position: 3 }),
     ]
-    partsMock.mockResolvedValueOnce({ session: busy, messages: newMessages })
+    partsMock.mockResolvedValueOnce({ ...emptyTimeline, session: busy, messages: newMessages })
     finishEdit(busy)
     // Must fetch a new snapshot instead of joining Stop's stale one.
     await edit
     expect(partsMock).toHaveBeenCalledTimes(2)
 
-    finishOldFetch({ session: idle, messages: original })
+    finishOldFetch({ ...emptyTimeline, session: idle, messages: original })
     await oldFetch
     // Also ignore delayed events for every discarded turn.
     store.handlePartUpdated(

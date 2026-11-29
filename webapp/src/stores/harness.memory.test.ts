@@ -9,6 +9,7 @@ import {
   listHarnessTodos,
 } from '@/services/harness.api'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
+import { emptyTimeline } from '@/stores/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -32,6 +33,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -58,7 +60,7 @@ describe('harness transcript memory policy', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    partsMock.mockImplementation(async (sessionId) => ({
+    partsMock.mockImplementation(async (sessionId) => ({ ...emptyTimeline,
       session: makeSession({ id: sessionId }),
       messages: [makeMessage(sessionId, `transcript for ${sessionId}`)],
     }))
@@ -138,7 +140,7 @@ describe('harness transcript memory policy', () => {
     const concurrentFetch = store.fetchParts('session-1', false)
     expect(partsMock).toHaveBeenCalledTimes(1)
 
-    finishFetch({
+    finishFetch({ ...emptyTimeline,
       session: makeSession(),
       messages: [makeMessage('session-1', 'server snapshot')],
     })
@@ -153,7 +155,7 @@ describe('harness transcript memory policy', () => {
     const store = useHarnessStore()
     const oversizedContent = 'x'.repeat(8.5 * 1024 * 1024)
     store.sessions = [makeSession({ id: 'large' })]
-    partsMock.mockResolvedValueOnce({
+    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession({ id: 'large' }),
       messages: [makeMessage('large', oversizedContent)],
     })
@@ -295,7 +297,7 @@ describe('harness transcript memory policy', () => {
 
     const fetch = store.fetchParts('session-1', false)
     store.reset()
-    resolve({ session: makeSession(), messages: [makeMessage('session-1', 'stale')] })
+    resolve({ ...emptyTimeline, session: makeSession(), messages: [makeMessage('session-1', 'stale')] })
     await fetch
 
     expect(store.messagesBySession['session-1']).toBeUndefined()
@@ -321,7 +323,7 @@ describe('harness transcript memory policy', () => {
     const oldFetch = store.fetchParts('session-1', false)
     sessionsMock.mockResolvedValueOnce([makeSession({ id: 'new-session', workspace_id: 'ws-2' })])
     await store.fetchSessions('ws-2')
-    resolve({ session: makeSession(), messages: [makeMessage('session-1', 'stale old data')] })
+    resolve({ ...emptyTimeline, session: makeSession(), messages: [makeMessage('session-1', 'stale old data')] })
     await oldFetch
 
     expect(store.activeSessionId).toBeNull()

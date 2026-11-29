@@ -512,8 +512,8 @@ async function rebuild(definition: string) {
                   {{
                     image.origin_type === 'workspace_capture'
                       ? image.owner_label || 'Capture'
-                      : image.definition_name || 'Legacy definition'
-                  }}<template v-if="image.generation == null"> · Legacy</template></span
+                      : image.definition_name || 'Unknown definition'
+                  }}</span
                 ><span
                   v-if="image.message"
                   class="mt-0.5 block truncate text-xs text-muted-foreground"

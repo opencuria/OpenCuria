@@ -11,6 +11,7 @@ import {
   withdrawHarnessScheduledMessage,
 } from '@/services/harness.api'
 import type { HarnessScheduledMessage, HarnessSession } from '@opencuria/chat-core/harness'
+import { emptyTimeline } from '@/stores/harness.fixtures'
 
 const notifyError = vi.hoisted(() => vi.fn())
 
@@ -46,6 +47,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -86,7 +88,7 @@ describe('harness store scheduled messages', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    partsMock.mockResolvedValue({ session: makeSession(), messages: [] })
+    partsMock.mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
   })
 
   describe('snapshots', () => {
@@ -106,9 +108,9 @@ describe('harness store scheduled messages', () => {
       expect('session-1' in store.scheduledMessages).toBe(false)
     })
 
-    it('hydrates from the timeline and tolerates a missing field', async () => {
+    it('hydrates from the timeline', async () => {
       const store = ready()
-      partsMock.mockResolvedValueOnce({
+      partsMock.mockResolvedValueOnce({ ...emptyTimeline,
         session: makeSession(),
         messages: [],
         scheduled_messages: [makeScheduled('a')],
@@ -116,11 +118,7 @@ describe('harness store scheduled messages', () => {
       await store.fetchParts('session-1')
       expect(store.activeScheduledMessages.map((message) => message.id)).toEqual(['a'])
 
-      partsMock.mockResolvedValueOnce({ session: makeSession(), messages: [] })
-      await store.fetchParts('session-1')
-      expect(store.activeScheduledMessages.map((message) => message.id)).toEqual(['a'])
-
-      partsMock.mockResolvedValueOnce({
+      partsMock.mockResolvedValueOnce({ ...emptyTimeline,
         session: makeSession(),
         messages: [],
         scheduled_messages: [],
@@ -136,7 +134,7 @@ describe('harness store scheduled messages', () => {
 
       const flight = store.fetchParts('session-1')
       store.handleScheduledMessages('session-1', [makeScheduled('fresh')])
-      resolveParts({
+      resolveParts({ ...emptyTimeline,
         session: makeSession(),
         messages: [],
         scheduled_messages: [makeScheduled('stale')],
@@ -299,6 +297,12 @@ describe('harness store scheduled messages', () => {
     it('sends as a user turn: updates the session, drops the message and loads the turn', async () => {
       const store = ready()
       store.handleScheduledMessages('session-1', [makeScheduled('a'), makeScheduled('b')])
+      partsMock.mockResolvedValueOnce({
+        ...emptyTimeline,
+        session: makeSession({ status: 'busy' }),
+        messages: [],
+        scheduled_messages: [makeScheduled('b')],
+      })
       let resolveSend: (session: HarnessSession) => void = () => {}
       sendNowMock.mockReturnValueOnce(new Promise((resolve) => (resolveSend = resolve)))
 

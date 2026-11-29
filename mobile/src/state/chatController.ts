@@ -2020,7 +2020,7 @@ export class ChatController {
       if (scope.has(request.session_id) && knownGates.has(id))
         this.permissionsById.delete(id);
     }
-    for (const request of timeline.permissions ?? []) {
+    for (const request of timeline.permissions) {
       if (scope.has(request.session_id)) {
         const owner =
           request.session_id === sessionId
@@ -2039,7 +2039,7 @@ export class ChatController {
       if (scope.has(request.session_id) && knownGates.has(id))
         this.questionsById.delete(id);
     }
-    for (const request of timeline.questions ?? []) {
+    for (const request of timeline.questions) {
       if (scope.has(request.session_id)) {
         const owner =
           request.session_id === sessionId

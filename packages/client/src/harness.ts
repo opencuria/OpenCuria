@@ -304,7 +304,7 @@ export function createHarnessApi(getApi: () => ApiClient) {
       model: string,
       effort = "",
       signal?: AbortSignal,
-      selection: Pick<RecentModelUsage, "harness_id" | "mode"> = {},
+      selection: Partial<Pick<RecentModelUsage, "harness_id" | "mode">> = {},
     ) =>
       request<RecentModelUsage>(
         "PUT",

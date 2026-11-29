@@ -97,6 +97,15 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     credential_ids: ['cred-1'],
     plugin_ids: ['plugin-1'],
     credentials_present: true,
+    intervention_required: false,
+    lifecycle_diagnostic: '',
+    disk_usage: null,
+    base_image_name: null,
+    base_image: null,
+    pending_base_image: null,
+    repos: [],
+    guest_os: 'linux',
+    windows_license: null,
     ...overrides,
   }
 }

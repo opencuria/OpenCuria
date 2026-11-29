@@ -230,7 +230,6 @@ describe('selected runner resource inspector', () => {
       'History',
       'Revision',
       'Definition',
-      'Unknown legacy recipe',
       'Build new generation',
       'Delete runner assignment',
     ])

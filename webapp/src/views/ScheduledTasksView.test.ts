@@ -42,6 +42,7 @@ const task = (id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask
   workspace_id: 'ws-1',
   prompt: 'Check',
   mode: 'build',
+  harness_id: 'native',
   model: '',
   reasoning_effort: '',
   skill_ids: [],
@@ -263,15 +264,5 @@ describe('ScheduledTasksView', () => {
       (item) => item.taskId === 'a',
     )
     expect(moved?.start).toBe(9 * 60)
-  })
-
-  it('opens the settings of a legacy ?task= link and drops the query', async () => {
-    const { wrapper, router } = await mountView('/scheduled-tasks?task=a')
-    await flushPromises()
-    const store = useScheduledTaskStore()
-    expect(store.dialogOpen).toBe(true)
-    expect(store.selectedTaskId).toBe('a')
-    expect(router.currentRoute.value.query.task).toBeUndefined()
-    wrapper.unmount()
   })
 })

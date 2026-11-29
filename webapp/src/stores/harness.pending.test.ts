@@ -14,6 +14,7 @@ import type {
   HarnessQuestionRequest,
   HarnessSession,
 } from '@opencuria/chat-core/harness'
+import { emptyTimeline } from '@/stores/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -44,6 +45,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -89,7 +91,7 @@ describe('harness store pending gate hydration', () => {
     setActivePinia(createPinia())
     window.sessionStorage.clear()
     vi.clearAllMocks()
-    listPartsMock.mockResolvedValue({ session: makeSession(), messages: [] })
+    listPartsMock.mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
     resolveQuestionMock.mockResolvedValue({ request_id: 'q-1', status: 'answered' })
   })
 
@@ -97,7 +99,7 @@ describe('harness store pending gate hydration', () => {
     const store = useHarnessStore()
     store.sessions = [makeSession()]
     store.setActiveSession('session-1')
-    listPartsMock.mockResolvedValueOnce({
+    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession(),
       messages: [],
       permissions: [makePermission()],
@@ -119,7 +121,7 @@ describe('harness store pending gate hydration', () => {
     store.handlePermissionRequired(
       makePermission({ request_id: 'other-perm', session_id: 'session-2' }),
     )
-    listPartsMock.mockResolvedValueOnce({
+    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession(),
       messages: [],
       permissions: [makePermission()],
@@ -157,7 +159,7 @@ describe('harness store pending gate hydration', () => {
     saveQuestionInputCache(childDraftKey, draft)
     // Stopped elsewhere while the socket was down: the root's authoritative
     // timeline (which covers descendants) no longer lists the subagent gates.
-    listPartsMock.mockResolvedValueOnce({
+    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession({ status: 'idle' }),
       messages: [],
       permissions: [],
@@ -183,7 +185,7 @@ describe('harness store pending gate hydration', () => {
     store.handlePermissionRequired(
       makePermission({ request_id: 'fresh-perm', session_id: 'child-1' }),
     )
-    respond({ session: makeSession(), messages: [], permissions: [], questions: [] })
+    respond({ ...emptyTimeline, session: makeSession(), messages: [], permissions: [], questions: [] })
     await fetching
 
     expect(store.activePermissionRequests.map((row) => row.request_id)).toEqual(['fresh-perm'])
@@ -300,7 +302,7 @@ describe('harness store pending gate hydration', () => {
     for (const cacheKey of [pendingKey, staleKey, otherSessionKey]) {
       saveQuestionInputCache(cacheKey, draft)
     }
-    listPartsMock.mockResolvedValueOnce({
+    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession(),
       messages: [],
       questions: [makeQuestion({ request_id: 'pending' })],

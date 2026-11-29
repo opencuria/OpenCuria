@@ -97,7 +97,7 @@ function recordComposerModelUsage(
   session: HarnessSession,
   model: string,
   effort: string,
-  harnessId = session.harness_id ?? 'native',
+  harnessId = session.harness_id,
 ): void {
   recordRecentModelUsage(
     session.model || model,
@@ -518,7 +518,7 @@ export const useHarnessStore = defineStore('harness', () => {
           for (const id of Object.keys(nextPermissions)) {
             if (settled(id, nextPermissions[id])) delete nextPermissions[id]
           }
-          for (const request of response.permissions ?? []) {
+          for (const request of response.permissions) {
             nextPermissions[request.request_id] = { ...request, status: 'pending' }
           }
           pendingPermissions.value = nextPermissions
@@ -526,7 +526,7 @@ export const useHarnessStore = defineStore('harness', () => {
           for (const id of Object.keys(nextQuestions)) {
             if (settled(id, nextQuestions[id])) delete nextQuestions[id]
           }
-          for (const request of response.questions ?? []) {
+          for (const request of response.questions) {
             nextQuestions[request.request_id] = { ...request, status: 'pending' }
           }
           pendingQuestions.value = nextQuestions
@@ -538,14 +538,11 @@ export const useHarnessStore = defineStore('harness', () => {
             )
           }
           // A socket snapshot that landed while this request was in flight is
-          // newer than the response; an absent field (older backend) is no news.
-          if (response.steers && (steerRevisions.get(sessionId) ?? 0) === steerRevision) {
+          // newer than the response.
+          if ((steerRevisions.get(sessionId) ?? 0) === steerRevision) {
             setQueuedSteers(sessionId, response.steers)
           }
-          if (
-            response.scheduled_messages &&
-            (scheduledRevisions.get(sessionId) ?? 0) === scheduledRevision
-          ) {
+          if ((scheduledRevisions.get(sessionId) ?? 0) === scheduledRevision) {
             setScheduledMessages(sessionId, response.scheduled_messages)
           }
           if (hydrateChildren) {
@@ -711,7 +708,7 @@ export const useHarnessStore = defineStore('harness', () => {
         session,
         options.model ?? '',
         options.reasoningEffort ?? '',
-        session.harness_id ?? previousSession?.harness_id,
+        session.harness_id,
       )
       return true
     } catch (e: unknown) {

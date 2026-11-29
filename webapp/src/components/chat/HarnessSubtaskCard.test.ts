@@ -134,6 +134,7 @@ describe('HarnessSubtaskCard', () => {
       {
         id: 'session-child',
         workspace_id: 'workspace-1',
+        harness_id: 'native',
         parent_id: 'session-parent',
         title: 'Find desktop VNC renderer',
         mode: 'build',
@@ -229,6 +230,7 @@ describe('HarnessSubtaskCard', () => {
       {
         id: 'session-parent',
         workspace_id: 'workspace-1',
+        harness_id: 'native',
         parent_id: null,
         title: 'parent',
         mode: 'build',
@@ -241,6 +243,7 @@ describe('HarnessSubtaskCard', () => {
       {
         id: 'session-child',
         workspace_id: 'workspace-1',
+        harness_id: 'native',
         parent_id: 'session-parent',
         title: 'child',
         mode: 'build',

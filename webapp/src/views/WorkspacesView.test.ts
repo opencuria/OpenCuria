@@ -52,6 +52,15 @@ function makeWorkspace(id: string, overrides: Partial<Workspace> = {}): Workspac
     credential_ids: [],
     plugin_ids: [],
     credentials_present: false,
+    intervention_required: false,
+    lifecycle_diagnostic: '',
+    disk_usage: null,
+    base_image_name: null,
+    base_image: null,
+    pending_base_image: null,
+    repos: [],
+    guest_os: 'linux',
+    windows_license: null,
     ...overrides,
   }
 }

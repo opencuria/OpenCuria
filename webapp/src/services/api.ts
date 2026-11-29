@@ -41,8 +41,8 @@ export function getApiClient(): ApiClient {
         localStorage.removeItem(ORGANIZATION_ID_KEY)
         window.location.href = '/login'
       },
-      // Resolve fetch when a request is made, so test spies/polyfills installed
-      // after module import retain the same behavior as the former wrapper.
+      // Resolve fetch per request, so spies and polyfills installed after
+      // module import are used.
       fetch: ((...args) => globalThis.fetch(...args)) as FetchLike,
       credentials: 'same-origin',
     })

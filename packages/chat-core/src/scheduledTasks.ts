@@ -25,7 +25,7 @@ export interface ScheduledTask {
   workspace_id: string;
   prompt: string;
   mode: "plan" | "build";
-  harness_id?: HarnessId;
+  harness_id: HarnessId;
   model: string;
   reasoning_effort: string;
   skill_ids: string[];

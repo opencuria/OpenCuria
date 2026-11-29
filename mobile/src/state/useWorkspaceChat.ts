@@ -917,7 +917,7 @@ export function useWorkspaceChat(options: WorkspaceChatOptions = {}) {
     const selected = chat.activeSession;
     if (selected) {
       setMode(selected.mode);
-      setHarness(selected.harness_id ?? "native");
+      setHarness(selected.harness_id);
       setModel(selected.model ?? "");
       setEffort(selected.reasoning_effort ?? "");
       setSkillIds(selected.skill_ids ?? []);

@@ -313,18 +313,6 @@ describe('ProviderConnectionDialog account management', () => {
     const wrapper = mountDialog('claude-agent', [], true)
     await wrapper.find('[data-testid="add-provider-account"]').trigger('click')
     expect(wrapper.find('[data-testid="account-shared"]').exists()).toBe(false)
-
-    const legacy: ProviderAccount = {
-      ...personal,
-      id: 'claude-org',
-      provider: 'claude-agent',
-      scope: 'organization',
-      auth_type: 'api_token',
-    }
-    const legacyWrapper = mountDialog('claude-agent', [legacy], true)
-    await legacyWrapper.find('[data-testid="edit-account-claude-org"]').trigger('click')
-    expect(legacyWrapper.find('[data-testid="account-shared"]').exists()).toBe(false)
-    expect(legacyWrapper.find('[data-testid="unshare-account"]').exists()).toBe(true)
   })
 
   it('tells admins that Codex cannot use a shared account', async () => {

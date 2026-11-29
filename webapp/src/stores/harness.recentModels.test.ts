@@ -44,12 +44,13 @@ vi.mock('@/stores/harnessConversations', async () => {
 const createMock = vi.mocked(createHarnessSession)
 const sendMock = vi.mocked(sendHarnessMessage)
 const saveMock = vi.mocked(saveRecentModel)
-saveMock.mockResolvedValue({ model: 'x', effort: '', last_used_at: '' })
+saveMock.mockResolvedValue({ model: 'x', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' })
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',

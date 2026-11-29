@@ -195,7 +195,7 @@ export interface ImageVersionRef {
   update_available: boolean;
 }
 
-/** Workspace as returned by `GET /workspaces/`; newer fields are optional for older servers. */
+/** Workspace as returned by `GET /workspaces/`. */
 export interface Workspace {
   id: string;
   name: string;
@@ -206,28 +206,28 @@ export interface Workspace {
   has_active_session: boolean;
   created_at: string;
   updated_at: string;
-  intervention_required?: boolean;
-  lifecycle_diagnostic?: string;
-  qemu_vcpus?: number | null;
-  qemu_memory_mb?: number | null;
-  qemu_disk_size_gb?: number | null;
-  disk_usage?: WorkspaceDiskUsage | null;
-  desktop_width?: number;
-  desktop_height?: number;
-  last_activity_at?: string;
-  auto_stop_at?: string | null;
-  delete_last_error?: string;
-  credential_ids?: string[];
-  plugin_ids?: string[];
-  credentials_present?: boolean;
-  base_image_name?: string | null;
-  base_image?: ImageVersionRef | null;
-  pending_base_image?: ImageVersionRef | null;
-  repos?: string[];
-  /** Guest OS of the workspace's image; older servers omit it (Linux). */
-  guest_os?: "linux" | "windows";
+  intervention_required: boolean;
+  lifecycle_diagnostic: string;
+  qemu_vcpus: number | null;
+  qemu_memory_mb: number | null;
+  qemu_disk_size_gb: number | null;
+  disk_usage: WorkspaceDiskUsage | null;
+  desktop_width: number;
+  desktop_height: number;
+  last_activity_at: string;
+  auto_stop_at: string | null;
+  delete_last_error: string;
+  credential_ids: string[];
+  plugin_ids: string[];
+  credentials_present: boolean;
+  base_image_name: string | null;
+  base_image: ImageVersionRef | null;
+  pending_base_image: ImageVersionRef | null;
+  repos: string[];
+  /** Guest OS of the workspace's image. */
+  guest_os: "linux" | "windows";
   /** License state of a Windows workspace; `null` for Linux. */
-  windows_license?: WorkspaceWindowsLicense | null;
+  windows_license: WorkspaceWindowsLicense | null;
   [key: string]: unknown;
 }
 
@@ -1007,34 +1007,28 @@ export interface VoiceRecordingInput extends VoiceTranscript {
 export interface RecentModelUsage {
   model: string;
   effort: string;
-  /** Absent on older backends. */
-  harness_id?: HarnessId;
-  mode?: HarnessSessionMode;
+  harness_id: HarnessId;
+  mode: HarnessSessionMode;
   last_used_at: string;
 }
 
 export interface HarnessTimeline {
   session: HarnessSession;
   messages: HarnessMessage[];
-  permissions?: HarnessPermissionRequest[];
-  questions?: HarnessQuestionRequest[];
-  /** Queued (not yet delivered) steers; absent on older backends. */
-  steers?: HarnessSteer[];
-  /** Messages scheduled for later; absent on older backends. */
-  scheduled_messages?: HarnessScheduledMessage[];
-  /**
-   * Messages preceding the returned ones; absent on older backends, which
-   * always return every message.
-   */
-  older_count?: number;
-  /** Todos of the session; absent on older backends. */
-  todos?: HarnessTodo[];
+  permissions: HarnessPermissionRequest[];
+  questions: HarnessQuestionRequest[];
+  /** Queued (not yet delivered) steers. */
+  steers: HarnessSteer[];
+  /** Messages scheduled for later. */
+  scheduled_messages: HarnessScheduledMessage[];
+  /** Messages preceding the returned ones. */
+  older_count: number;
+  todos: HarnessTodo[];
 }
 
 /**
  * Messages a timeline request returns, by message position. `limit` keeps the
  * newest ones of the range from `since` (inclusive) to `before` (exclusive).
- * Older backends ignore the range and return every message.
  */
 export interface HarnessTimelineRange {
   limit?: number;

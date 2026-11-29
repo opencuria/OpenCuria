@@ -16,6 +16,7 @@ import { onEvent } from '@/services/socket'
 import { armComposerTransition, clearComposerTransition } from '@/lib/composerTransition'
 import type { HarnessScheduledMessage, HarnessSession } from '@opencuria/chat-core/harness'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
+import { emptyTimeline } from '@/stores/harness.fixtures'
 
 enableAutoUnmount(afterEach)
 
@@ -99,6 +100,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-root',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'root',
     mode: 'build',
@@ -126,7 +128,7 @@ describe('HarnessChatPanel route navigation', () => {
       routes: [{ path: '/workspaces/:id', component: { template: '<div />' } }],
     })
     await router.push('/workspaces/ws-1?session=session-root')
-    vi.mocked(listHarnessParts).mockImplementation(async (sessionId) => ({
+    vi.mocked(listHarnessParts).mockImplementation(async (sessionId) => ({ ...emptyTimeline,
       session: makeSession({ id: sessionId }),
       messages: [
         {
@@ -143,7 +145,7 @@ describe('HarnessChatPanel route navigation', () => {
   afterEach(() => {
     wrapper?.unmount()
     wrapper = undefined
-    vi.mocked(listHarnessParts).mockResolvedValue({ session: makeSession(), messages: [] })
+    vi.mocked(listHarnessParts).mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
   })
 
   async function openChat(sessions = [makeSession()]): Promise<void> {
@@ -157,7 +159,7 @@ describe('HarnessChatPanel route navigation', () => {
   }
 
   it('passes persisted Codex context and its runtime limit to the composer', async () => {
-    vi.mocked(listHarnessParts).mockResolvedValue({
+    vi.mocked(listHarnessParts).mockResolvedValue({ ...emptyTimeline,
       session: makeSession({ harness_id: 'codex' }),
       messages: [
         {

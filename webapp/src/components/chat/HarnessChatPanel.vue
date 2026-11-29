@@ -563,8 +563,7 @@ function syncSessionComposer(sessionId: string): void {
   const session = harness.sessions.find((item) => item.id === sessionId)
   if (!session) return
   composerMode.value = session.mode
-  const harnessId = session.harness_id ?? 'native'
-  composerHarnessId.value = harnessId
+  composerHarnessId.value = session.harness_id
   harness.loadSessionIntoComposer(session.model, session.reasoning_effort ?? '')
 }
 
@@ -590,7 +589,7 @@ watch(
     return session
       ? [
           session.id,
-          session.harness_id ?? 'native',
+          session.harness_id,
           session.mode,
           session.model,
           session.reasoning_effort,

@@ -33,6 +33,7 @@ const task = (id: string, nextRun = '2026-10-05T10:00:00Z'): ScheduledTask => ({
   workspace_id: 'ws-1',
   prompt: 'test',
   mode: 'build',
+  harness_id: 'native',
   model: '',
   reasoning_effort: '',
   skill_ids: [],

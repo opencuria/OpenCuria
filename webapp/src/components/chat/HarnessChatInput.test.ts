@@ -404,9 +404,9 @@ describe('HarnessChatInput', () => {
     async (variant) => {
       enableCodex()
       vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
-        { model: 'removed/model', effort: 'ultra', last_used_at: '' },
-        { model: 'openrouter/vendor/codex', effort: 'low', last_used_at: '' },
-        { model: 'chatgpt/gpt-6.1-sol', effort: 'ultra', last_used_at: '' },
+        { model: 'removed/model', effort: 'ultra', harness_id: 'native', mode: 'build', last_used_at: '' },
+        { model: 'openrouter/vendor/codex', effort: 'low', harness_id: 'native', mode: 'build', last_used_at: '' },
+        { model: 'chatgpt/gpt-6.1-sol', effort: 'ultra', harness_id: 'native', mode: 'build', last_used_at: '' },
       ])
       const wrapper = mountInput({ harnessId: 'codex', variant })
       await flushPromises()
@@ -438,7 +438,7 @@ describe('HarnessChatInput', () => {
   it('falls back to a supported effort if a remembered Codex effort is unavailable', async () => {
     enableCodex()
     vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
-      { model: 'openrouter/vendor/codex', effort: 'ultra', last_used_at: '' },
+      { model: 'openrouter/vendor/codex', effort: 'ultra', harness_id: 'native', mode: 'build', last_used_at: '' },
     ])
     const wrapper = mountInput({ harnessId: 'codex' })
     await flushPromises()

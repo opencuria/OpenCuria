@@ -9,6 +9,7 @@ import {
   getHarnessPart,
 } from '@/services/harness.api'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
+import { emptyTimeline } from '@/stores/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -37,6 +38,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -64,14 +66,14 @@ describe('harness store realtime reliability', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    partsMock.mockResolvedValue({ session: makeSession(), messages: [] })
+    partsMock.mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
     sessionsMock.mockResolvedValue([])
   })
 
   it('reconstructs assistant content from timeline text parts and lazily loads one detail', async () => {
     const store = useHarnessStore()
     store.sessions = [makeSession({ status: 'idle' })]
-    partsMock.mockResolvedValueOnce({
+    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession(),
       messages: [
         {
@@ -446,7 +448,7 @@ describe('harness store realtime reliability', () => {
         position: 1,
       }),
     ]
-    partsMock.mockResolvedValueOnce({
+    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession({ status: 'busy' }),
       messages: [
         makeMessage({ id: 'user-1', content: 'hi', position: 0 }),
@@ -482,7 +484,7 @@ describe('harness store realtime reliability', () => {
       makeMessage({ id: 'user-1', content: 'repeat', position: 0 }),
     ]
     sendMock.mockResolvedValueOnce(makeSession({ status: 'busy' }))
-    partsMock.mockResolvedValueOnce({
+    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession({ status: 'busy' }),
       messages: [
         makeMessage({ id: 'user-1', content: 'repeat', position: 0 }),
@@ -520,7 +522,7 @@ describe('harness store realtime reliability', () => {
   it('sorts fetched snapshots by position, not content length', async () => {
     const store = useHarnessStore()
     store.sessions = [makeSession({ status: 'idle' })]
-    partsMock.mockResolvedValueOnce({
+    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession({ status: 'idle' }),
       messages: [
         makeMessage({ id: 'b', content: 'longer content here', position: 1 }),
@@ -538,7 +540,7 @@ describe('idle snapshot reconciliation', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    partsMock.mockResolvedValue({ session: makeSession(), messages: [] })
+    partsMock.mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
   })
 
   it('requests a post-idle snapshot after an older busy fetch finishes', async () => {
@@ -553,7 +555,7 @@ describe('idle snapshot reconciliation', () => {
     )
     const busy = store.fetchParts('session-1')
     store.handleSessionStatus('session-1', 'idle', { message_id: 'answer-id' })
-    partsMock.mockResolvedValueOnce({
+    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession({ status: 'idle' }),
       messages: [
         makeMessage({ id: 'answer-id', role: 'assistant', content: 'final', position: 1 }),
@@ -561,7 +563,7 @@ describe('idle snapshot reconciliation', () => {
     })
     const settled = store.refreshPartsAfterIdle('session-1')
     expect(partsMock).toHaveBeenCalledTimes(1)
-    finishBusy({ session: makeSession({ status: 'busy' }), messages: [] })
+    finishBusy({ ...emptyTimeline, session: makeSession({ status: 'busy' }), messages: [] })
     await busy
     await settled
     expect(partsMock).toHaveBeenCalledTimes(2)

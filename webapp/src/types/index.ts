@@ -157,8 +157,8 @@ export interface WorkspaceDiskUsage {
 }
 
 export interface Workspace {
-  intervention_required?: boolean
-  lifecycle_diagnostic?: string
+  intervention_required: boolean
+  lifecycle_diagnostic: string
   id: string
   runner_id: string
   status: WorkspaceStatus
@@ -167,7 +167,7 @@ export interface Workspace {
   qemu_vcpus: number | null
   qemu_memory_mb: number | null
   qemu_disk_size_gb: number | null
-  disk_usage?: WorkspaceDiskUsage | null
+  disk_usage: WorkspaceDiskUsage | null
   desktop_width: number
   desktop_height: number
   created_by_id: number
@@ -186,14 +186,14 @@ export interface Workspace {
   credential_ids: string[]
   plugin_ids: string[]
   credentials_present: boolean
-  base_image_name?: string | null
-  base_image?: ImageVersionRef | null
-  pending_base_image?: ImageVersionRef | null
-  repos?: string[]
-  /** Guest OS of the workspace's image; older servers omit it (Linux). */
-  guest_os?: 'linux' | 'windows'
+  base_image_name: string | null
+  base_image: ImageVersionRef | null
+  pending_base_image: ImageVersionRef | null
+  repos: string[]
+  /** Guest OS of the workspace's image. */
+  guest_os: 'linux' | 'windows'
   /** License state of a Windows workspace; `null` for Linux. */
-  windows_license?: WorkspaceWindowsLicense | null
+  windows_license: WorkspaceWindowsLicense | null
 }
 
 /** The image version a workspace is (or is being) based on. */

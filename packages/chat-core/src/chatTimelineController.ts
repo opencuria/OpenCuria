@@ -31,11 +31,8 @@ export class StaleChatRequestError extends Error {
 
 export interface ChatTimelineSnapshot {
   messages: HarnessMessage[];
-  /**
-   * Messages preceding the returned ones. Absent when the transport ignored
-   * the range and returned every message.
-   */
-  older_count?: number;
+  /** Messages preceding the returned ones. */
+  older_count: number;
 }
 
 /**
@@ -300,7 +297,7 @@ export class ChatTimelineController<T extends ChatTimelineSnapshot> {
     snapshot: T,
     range: TimelineRange | undefined,
   ): HarnessMessage[] | null {
-    if (!range || snapshot.older_count === undefined) {
+    if (!range) {
       this.older.delete(sessionId);
       return snapshot.messages;
     }
@@ -400,7 +397,7 @@ export class ChatTimelineController<T extends ChatTimelineSnapshot> {
         ...shown,
       ]),
     );
-    this.older.set(sessionId, snapshot.older_count ?? 0);
+    this.older.set(sessionId, snapshot.older_count);
     this.touch(sessionId, true);
     this.ports.onChange?.(sessionId);
     return true;

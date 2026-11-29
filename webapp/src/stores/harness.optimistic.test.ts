@@ -5,6 +5,7 @@ import { useHarnessStore } from '@/stores/harness'
 import { createHarnessSession, listHarnessParts, sendHarnessMessage } from '@/services/harness.api'
 import { messageRenderKey } from '@opencuria/chat-core/optimisticPrompts'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
+import { emptyTimeline } from '@/stores/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -33,6 +34,7 @@ function session(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -71,7 +73,7 @@ describe('harness store optimistic prompts', () => {
     store.messagesBySession['session-1'] = [row('u1', 'user', 'hi', 0)]
     const accepted = deferred<HarnessSession>()
     sendMock.mockReturnValueOnce(accepted.promise)
-    partsMock.mockResolvedValueOnce({
+    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: session({ status: 'busy' }),
       messages: [
         row('u1', 'user', 'hi', 0),
@@ -113,7 +115,7 @@ describe('harness store optimistic prompts', () => {
     const store = useHarnessStore()
     const created = deferred<HarnessSession>()
     createMock.mockReturnValueOnce(created.promise)
-    partsMock.mockResolvedValueOnce({
+    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: session({ status: 'busy' }),
       messages: [row('u1', 'user', 'build it', 0), row('a1', 'assistant', '', 1)],
     })

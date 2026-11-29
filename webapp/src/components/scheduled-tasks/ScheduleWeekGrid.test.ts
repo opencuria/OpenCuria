@@ -18,6 +18,7 @@ const task = (id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask
   workspace_id: 'ws-1',
   prompt: 'Check',
   mode: 'build',
+  harness_id: 'native',
   model: '',
   reasoning_effort: '',
   skill_ids: [],

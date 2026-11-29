@@ -11,6 +11,7 @@ import {
   withdrawHarnessSteer,
 } from '@/services/harness.api'
 import type { HarnessMessage, HarnessSession, HarnessSteer } from '@opencuria/chat-core/harness'
+import { emptyTimeline } from '@/stores/harness.fixtures'
 
 const notifyError = vi.hoisted(() => vi.fn())
 
@@ -44,6 +45,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -82,7 +84,7 @@ describe('harness store steering', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    partsMock.mockResolvedValue({ session: makeSession(), messages: [] })
+    partsMock.mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
   })
 
   describe('queue snapshots', () => {
@@ -111,9 +113,9 @@ describe('harness store steering', () => {
       expect(store.queuedSteers['session-2']).toHaveLength(1)
     })
 
-    it('hydrates the queue from the parts response and tolerates a missing field', async () => {
+    it('hydrates the queue from the parts response', async () => {
       const store = ready()
-      partsMock.mockResolvedValueOnce({
+      partsMock.mockResolvedValueOnce({ ...emptyTimeline,
         session: makeSession(),
         messages: [],
         steers: [makeSteer('a')],
@@ -121,11 +123,7 @@ describe('harness store steering', () => {
       await store.fetchParts('session-1')
       expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['a'])
 
-      partsMock.mockResolvedValueOnce({ session: makeSession(), messages: [] })
-      await store.fetchParts('session-1')
-      expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['a'])
-
-      partsMock.mockResolvedValueOnce({ session: makeSession(), messages: [], steers: [] })
+      partsMock.mockResolvedValueOnce({ ...emptyTimeline, session: makeSession(), messages: [], steers: [] })
       await store.fetchParts('session-1')
       expect(store.activeQueuedSteers).toEqual([])
     })
@@ -137,7 +135,7 @@ describe('harness store steering', () => {
 
       const flight = store.fetchParts('session-1')
       store.handleSteerQueue('session-1', [makeSteer('fresh')])
-      resolveParts({ session: makeSession(), messages: [], steers: [] })
+      resolveParts({ ...emptyTimeline, session: makeSession(), messages: [], steers: [] })
       await flight
 
       expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['fresh'])
