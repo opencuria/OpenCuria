@@ -221,6 +221,32 @@ describe('ProviderConnectionDialog account management', () => {
     )
   })
 
+  it('asks for the saved API key again before sending it to a new base URL', async () => {
+    const wrapper = mountDialog('openrouter', [personal])
+    await wrapper.find('[data-testid="edit-account-private-uuid"]').trigger('click')
+    expect(wrapper.find('[data-testid="account-key-hint"]').text()).toBe(
+      'Leave blank to keep the saved key.',
+    )
+    await wrapper.find('#openrouter-base-url').setValue('https://proxy.example/v1')
+    expect(wrapper.find('[data-testid="account-key-hint"]').text()).toBe(
+      'Enter the key again to use it with the new base URL.',
+    )
+    await wrapper.find('[data-testid="save-provider-account"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Enter the API key again to use it with the new base URL.')
+    expect(harnessApi.updateProviderAccount).not.toHaveBeenCalled()
+
+    await wrapper.find('#openrouter-api-key').setValue('sk-or-new')
+    await wrapper.find('[data-testid="save-provider-account"]').trigger('click')
+    await flushPromises()
+    expect(harnessApi.updateProviderAccount).toHaveBeenCalledWith('openrouter', 'private-uuid', {
+      label: 'Personal',
+      shared: false,
+      api_key: 'sk-or-new',
+      base_url: 'https://proxy.example/v1',
+    })
+  })
+
   it('requires account labels and base URLs and never submits on invalid form', async () => {
     const wrapper = mountDialog('openai-compatible')
     await wrapper.find('[data-testid="add-provider-account"]').trigger('click')

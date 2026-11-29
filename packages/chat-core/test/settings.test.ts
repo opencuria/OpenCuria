@@ -11,6 +11,7 @@ import {
 import {
   chatGptOAuthOutcome,
   providerAccountForm,
+  providerAccountKeyRequired,
   providerAccountPayload,
   providerAccountShareable,
   providerAccountsSummary,
@@ -195,6 +196,58 @@ describe("provider accounts", () => {
         },
       ),
     ).toEqual({ error: "Account name is required." });
+  });
+
+  it("asks for the saved API key again when the base URL changes", () => {
+    const account = {
+      connected: true,
+      base_url: "https://models.example/v1/",
+      api_key_hint: "…1234",
+    };
+    const form = {
+      ...providerAccountForm("openai-compatible", {
+        label: "Models",
+        scope: "personal",
+        base_url: account.base_url,
+      }),
+    };
+    expect(
+      providerAccountPayload("openai-compatible", form, {
+        isAdmin: false,
+        account,
+      }),
+    ).toMatchObject({ payload: { api_key: "", base_url: account.base_url } });
+    const moved = { ...form, baseUrl: "https://other.example/v1" };
+    expect(
+      providerAccountKeyRequired("openai-compatible", moved, account),
+    ).toBe(true);
+    expect(
+      providerAccountPayload("openai-compatible", moved, {
+        isAdmin: false,
+        account,
+      }),
+    ).toEqual({
+      error: "Enter the API key again to use it with the new base URL.",
+    });
+    expect(
+      providerAccountPayload(
+        "openai-compatible",
+        { ...moved, apiKey: "sk-new" },
+        { isAdmin: false, account },
+      ),
+    ).toMatchObject({ payload: { api_key: "sk-new" } });
+    expect(
+      providerAccountKeyRequired(
+        "openrouter",
+        { apiKey: "", baseUrl: "" },
+        { base_url: "https://openrouter.ai/api/v1", api_key_hint: "…1" },
+      ),
+    ).toBe(false);
+    expect(
+      providerAccountKeyRequired("openai-compatible", moved, {
+        base_url: account.base_url,
+      }),
+    ).toBe(false);
   });
 
   it("keeps workspace-engine secrets personal", () => {

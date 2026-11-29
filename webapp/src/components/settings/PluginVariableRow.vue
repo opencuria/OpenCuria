@@ -119,7 +119,9 @@ function chooseCredential(credential: CredentialOption): void {
         autocomplete="new-password"
         :placeholder="saved ? `Saved · ${row.credentialName}` : 'Value'"
         :title="
-          saved ? `Saved as the credential “${row.credentialName}”. Type to replace it.` : undefined
+          saved
+            ? `Saved as the credential “${row.credentialName}”. A new value is saved as a new credential.`
+            : undefined
         "
         :aria-label="`${label} ${index + 1} secret value`"
         :disabled="disabled"

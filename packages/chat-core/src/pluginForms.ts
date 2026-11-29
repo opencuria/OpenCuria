@@ -157,7 +157,10 @@ export function emptyVariableRow(key = "", value = ""): VariableRow {
   };
 }
 
-/** A secret with a saved value: leaving the value empty keeps it. */
+/**
+ * A secret with a saved value: leaving the value empty keeps it; a new
+ * value is stored as a new credential, the saved one stays.
+ */
 export function isSavedSecret(row: VariableRow): boolean {
   return row.secret && row.source === "value" && !!row.credentialId;
 }

@@ -23,6 +23,7 @@ import { providerMeta } from './providerMeta'
 import {
   chatGptOAuthOutcome,
   providerAccountForm,
+  providerAccountKeyRequired,
   providerAccountPayload,
   providerAccountShareable,
   sharedAccountNote,
@@ -73,7 +74,16 @@ let dialogGeneration = 0
 const isEditing = computed(() => creating.value || selectedAccount.value !== null)
 const canEdit = computed(() => creating.value || Boolean(selectedAccount.value?.can_manage))
 const secretHint = computed(() => selectedAccount.value?.api_key_hint || '')
-// Older shared accounts of non-shareable providers keep the Unshare button.
+const keyRequired = computed(
+  () =>
+    Boolean(props.provider) &&
+    providerAccountKeyRequired(props.provider!, form.value, selectedAccount.value),
+)
+const keyHint = computed(() =>
+  keyRequired.value
+    ? 'Enter the key again to use it with the new base URL.'
+    : 'Leave blank to keep the saved key.',
+)
 const showShareToggle = computed(
   () => props.isAdmin && Boolean(props.provider) && providerAccountShareable(props.provider!),
 )
@@ -423,7 +433,13 @@ onBeforeUnmount(() => {
                 autocomplete="off"
                 :placeholder="secretHint ? `Saved key (${secretHint})` : 'sk-or-…'"
               />
-              <p class="text-xs text-muted-foreground">Leave blank to keep the saved key.</p>
+              <p
+                class="text-xs"
+                :class="keyRequired ? 'text-destructive' : 'text-muted-foreground'"
+                data-testid="account-key-hint"
+              >
+                {{ keyHint }}
+              </p>
             </div>
             <div class="space-y-2">
               <Label for="openrouter-base-url">Base URL</Label
@@ -494,7 +510,13 @@ onBeforeUnmount(() => {
                 autocomplete="off"
                 :placeholder="secretHint ? `Saved key (${secretHint})` : 'Optional API key'"
               />
-              <p class="text-xs text-muted-foreground">Leave blank to keep the saved key.</p>
+              <p
+                class="text-xs"
+                :class="keyRequired ? 'text-destructive' : 'text-muted-foreground'"
+                data-testid="account-key-hint"
+              >
+                {{ keyHint }}
+              </p>
             </div>
             <div class="space-y-2">
               <Label for="compat-models">Models (one per line)</Label
