@@ -340,7 +340,7 @@ class SubagentConfig(models.Model):
 class HarnessSession(models.Model):
     """One persistent agent conversation bound to a workspace.
 
-    Child sessions (subagents, M5) link to their parent via ``parent``.
+    Child sessions (subagents) link to their parent via ``parent``.
     The owning workspace is referenced by string FK (``runners.Workspace``)
     so the harness app never imports the runners models at module level.
     """
@@ -749,7 +749,7 @@ class TodoStatus(models.TextChoices):
 
 
 class Todo(models.Model):
-    """One persistent todo entry of a harness session (M5/M6)."""
+    """One persistent todo entry of a harness session."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey(

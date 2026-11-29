@@ -196,11 +196,7 @@ class AuthorizedToolDispatcher:
     ) -> list[ToolSchema]:
         """Return tool schemas excluding permission-denied tools.
 
-        The run *mode* is forwarded to both evaluators so
-        ``mode_rules`` slices apply here as well as in :meth:`_decide`
-        (Phase 3 wiring decision; ``mode_rules=None`` is a no-op).
-
-        Depth filtering (M5): ``task`` is withheld when
+        Depth filtering: ``task`` is withheld when
         ``depth >= max_depth`` and ``todowrite`` is withheld from any
         child run (``depth > 0``), mirroring OpenCode where subagents
         get no todowrite. Filtering happens before permission checks
@@ -238,13 +234,10 @@ class AuthorizedToolDispatcher:
     ) -> str:
         """Combine base and agent permission layers (deny wins).
 
-        The run *mode* is forwarded to both evaluators so per-mode
-        ``mode_rules`` (when configured) participate in the merged
-        decision (Phase 3 wiring decision). The permission *key* (not
-        the tool name) is evaluated: ``write`` and ``list`` share keys
-        with ``edit``/``read`` (see tools), so key-level rules apply
-        to them as well. ``external_directory`` only overrides when an
-        explicit reserved-key rule exists; otherwise normal tool rules
+        The permission *key* (not the tool name) is evaluated: ``write`` and
+        ``list`` share keys with ``edit``/``read`` (see tools), so key-level
+        rules apply to them as well. ``external_directory`` only overrides when
+        an explicit reserved-key rule exists; otherwise normal tool rules
         apply (paths outside /workspace are allowed by default).
         """
         key = self._permission_key(tool_name)

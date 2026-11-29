@@ -1,4 +1,4 @@
-"""Agentic loop for the harness (M4).
+"""Agentic loop for the native harness engine.
 
 :func:`HarnessRunner.run` drives one agent turn: it composes the system
 prompt, calls the provider with permission-filtered tool schemas,

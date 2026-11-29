@@ -13,8 +13,8 @@ Permission design (OpenCode-like defaults):
   allowed by default, without an additional plan-mode classifier. Explicit
   permission rules still apply; this is not a shell sandbox.
 - ``general`` (subagent): ``{"*": "allow"}`` plus ``question: deny``
-  — delegated subtasks may use every tool (M5 wires up child sessions)
-  but never prompt the user directly.
+  — delegated subtasks may use every tool but never prompt the user
+  directly.
 - ``explore`` (subagent, read-only): ``edit``/``write``/``process`` and
   ``mcp_*`` tools are denied. Bash is subject to a strict read-only command
   allowlist at the Claude hook boundary; web research remains available.

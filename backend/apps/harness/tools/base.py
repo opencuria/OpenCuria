@@ -43,7 +43,7 @@ class ToolError(Exception):
 class ToolContext:
     """Runtime context handed to every tool execution.
 
-    ``depth``/``max_depth`` implement the M5 subagent recursion limit
+    ``depth``/``max_depth`` implement the subagent recursion limit
     (OpenCode-style): the top-level turn runs at ``depth=0``; each
     ``task`` child runs at ``depth+1``. When ``depth >= max_depth`` the
     runner withholds the ``task`` tool (and denies direct calls), so

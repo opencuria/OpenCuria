@@ -162,7 +162,7 @@ class InteractionService:
     async def resolve_permission(
         self, *, session: HarnessSession, request_id: uuid.UUID, response: str
     ) -> dict[str, Any]:
-        """Resolve a permission request via the M3 service + wake the loop."""
+        """Resolve a permission request and wake the waiting run."""
         record = await sync_to_async(self.permissions.requests.get_by_id)(request_id)
         if record is None or record.status != "pending":
             raise NotFoundError("PermissionRequest", str(request_id))

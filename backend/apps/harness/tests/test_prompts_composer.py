@@ -204,18 +204,16 @@ async def test_shared_chat_paths_stay_workspace_relative_from_a_subdirectory() -
     assert composed.system.count("OpenCuria chat renders") == 1
 
 
-async def test_composer_skills_references_extension_point() -> None:
-    """Skills/references render only when provided (empty by default)."""
+async def test_composer_renders_selected_skills_only_when_provided() -> None:
+    """Selected skills render only when provided (empty by default)."""
     base = await compose_system_prompt(agent=get_agent("plan"), mode="plan")
     assert "Skills" not in base.system
     extended = await compose_system_prompt(
         agent=get_agent("plan"),
         mode="plan",
         skills=["python-expert"],
-        references=["@/workspace/a.py"],
     )
     assert "python-expert" in extended.system
-    assert "@/workspace/a.py" in extended.system
 
 
 async def test_composer_rejects_invalid_mode() -> None:

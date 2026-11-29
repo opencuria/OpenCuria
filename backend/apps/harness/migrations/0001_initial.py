@@ -640,15 +640,13 @@ class Migration(migrations.Migration):
                     "workspace_id",
                     models.UUIDField(
                         blank=True,
-                        help_text="Workspace UUID (plain field until M6).",
+                        help_text="Workspace UUID.",
                         null=True,
                     ),
                 ),
                 (
                     "session_id",
-                    models.UUIDField(
-                        help_text="Harness session UUID (FK to HarnessSession in M6)."
-                    ),
+                    models.UUIDField(help_text="Harness session UUID."),
                 ),
                 ("message_id", models.UUIDField(blank=True, null=True)),
                 ("call_id", models.CharField(blank=True, default="", max_length=255)),

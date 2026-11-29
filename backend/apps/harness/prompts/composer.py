@@ -14,11 +14,8 @@ Truncation limits (documented here so callers can reason about them):
 - ``MAX_CONTEXT_TOTAL_CHARS`` (64 KiB): total inlined context budget;
   the walk stops once the budget is exhausted.
 
-Skills/references hook: :func:`compose_system_prompt` accepts
-``skills`` and ``references`` lists (default empty). They are an
-explicit extension point for M5/M7 (skill loading, ``@file`` mentions);
-today they are only rendered as a section when non-empty. No loading
-logic lives here on purpose.
+Selected skills are rendered as a section only when non-empty; no loading
+logic lives here.
 """
 
 from __future__ import annotations
@@ -152,7 +149,6 @@ async def compose_system_prompt(
     cwd: str = HARNESS_WORKSPACE_ROOT,
     now: datetime | None = None,
     skills: list[str] | None = None,
-    references: list[str] | None = None,
     native_tool_contracts: bool = False,
     skill_catalog: list[tuple[str, str]] | None = None,
 ) -> ComposedPrompt:
@@ -172,7 +168,6 @@ async def compose_system_prompt(
         skill_catalog: ``(name, description)`` of the loadable plugin
             skills; only these lines enter the prompt (progressive
             disclosure through the ``skill`` tool).
-        references: Extension point (M5/M7): ``@file``-style references.
         native_tool_contracts: The CLI owns native tool names and descriptions.
 
     Returns:
@@ -272,7 +267,6 @@ async def compose_system_prompt(
         sections.append("\n".join(sub_lines))
 
     skills = skills or []
-    references = references or []
     if skill_catalog:
         sections.append(render_skill_catalog(skill_catalog))
     if skills:
@@ -280,8 +274,6 @@ async def compose_system_prompt(
             "# Selected skills\nThe user selected these skills for this chat; "
             "follow them.\n\n" + "\n\n".join(skill.strip() for skill in skills)
         )
-    if references:
-        sections.append("# References\n" + "\n".join(f"- {ref}" for ref in references))
 
     return ComposedPrompt(
         system="\n\n".join(sections), sources=sources, truncated=truncated
