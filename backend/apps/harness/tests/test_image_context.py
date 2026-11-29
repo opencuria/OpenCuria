@@ -13,6 +13,7 @@ from PIL import Image
 
 from apps.harness.engines.base import RunOptions
 from apps.harness.engines.codex.media import user_input
+from apps.harness.media import budget
 from apps.harness.media import context as media
 from apps.harness.media.image_preview import (
     MAX_IMAGE_EDGE,
@@ -193,6 +194,7 @@ async def test_aggregate_image_budget_falls_back_without_losing_paths(
 ) -> None:
     encoded_size = len(base64.b64encode(TINY_PNG))
     monkeypatch.setattr(media, "MAX_CLAUDE_IMAGE_BASE64_CHARS", encoded_size)
+    monkeypatch.setattr(budget, "MAX_CLAUDE_IMAGE_BASE64_CHARS", encoded_size)
     paths = [f"/workspace/{index}.png" for index in range(3)]
     blocks = await _input(
         harness,

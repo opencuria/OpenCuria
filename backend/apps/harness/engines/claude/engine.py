@@ -55,6 +55,7 @@ from .servers import SERVER_NAME
 from .session_files import ClaudeSessionFiles, claude_project_key
 from .stream_projection import ClaudeStreamProjection
 from .teardown import ClaudeRunTeardown
+from .tool_projection import ClaudeToolProjection
 from .tool_surface import ClaudeToolSurface
 from .transport import ClaudeWorkspaceTransport
 
@@ -70,6 +71,7 @@ class ClaudeEngine(
     ClaudePromptInput,
     ClaudeToolSurface,
     ClaudeStreamProjection,
+    ClaudeToolProjection,
     ClaudeRunTeardown,
 ):
     """Run one Claude Code session in the selected workspace."""

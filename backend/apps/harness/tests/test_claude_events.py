@@ -1049,9 +1049,9 @@ async def test_tool_hook_waits_until_buffered_reasoning_is_projected(
 async def test_tool_hook_proceeds_when_its_call_never_streams(
     fake_accessor, monkeypatch
 ) -> None:
-    from apps.harness.engines.claude import stream_projection
+    from apps.harness.engines.claude import tool_projection
 
-    monkeypatch.setattr(stream_projection, "TOOL_PROJECTION_TIMEOUT_S", 0.01)
+    monkeypatch.setattr(tool_projection, "TOOL_PROJECTION_TIMEOUT_S", 0.01)
     engine, events = _policy_engine(fake_accessor, {"read": "allow"})
     await engine._emit_partial(
         _stream_event({"type": "message_start", "message": {"id": "api-silent"}})
