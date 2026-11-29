@@ -80,10 +80,9 @@ EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 DEFAULT_TIMEOUT = 60.0
 
-#: Base64 characters per chunk event on the harness file channel. Mirrors the
-#: runner constant (``runner/src/chunking.py`` ``CHUNK_B64_SIZE``) and the
-#: shared client constant (``packages/chat-core/src/fileChunks.ts``
-#: ``FILE_CHUNK_B64_SIZE``).
+#: Base64 characters per chunk event on the harness file channel. Mirrors
+#: ``CHUNK_B64_SIZE`` in ``runner/src/interfaces/file_transfers.py`` and
+#: ``FILE_CHUNK_B64_SIZE`` in ``packages/chat-core/src/fileChunks.ts``.
 HARNESS_CHUNK_B64_SIZE = 256 * 1024
 
 #: Max buffered base64 chars for one chunked harness read. 100 MiB of raw

@@ -21,6 +21,7 @@ from apps.harness.repositories import (
     HarnessSessionRepository,
 )
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
+from apps.harness.tests.helpers import parts_for_message
 
 
 @pytest.fixture(autouse=True)
@@ -119,7 +120,7 @@ async def test_stream_is_committed_before_emit_and_preserves_kind_boundaries(
         ("existing one", "think\n", False),
         ("existing onetwo", "two", False),
     ]
-    parts = await sync_to_async(HarnessPartRepository.list_for_message)(message.id)
+    parts = await sync_to_async(parts_for_message)(message.id)
     assert [(row.type, row.state) for row in parts] == [
         ("text", "completed"),
         ("reasoning", "completed"),

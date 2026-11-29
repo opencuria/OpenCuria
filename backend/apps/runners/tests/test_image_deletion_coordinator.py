@@ -924,10 +924,10 @@ def test_force_real_qcow_overlay_domain_and_cloud_init(runner, user, tmp_path):
 import asyncio, json, sys
 from pathlib import Path
 from dataclasses import asdict
-sys.path.insert(0, 'tests')
-from test_storage_inventory import runtime, qcow, cloud_init_domain
+from tests.qemu.test_storage import cloud_init_domain
+from tests.support.qemu import make_runtime, qcow
 async def run():
-    r = runtime(Path(sys.argv[1]))
+    r = make_runtime(Path(sys.argv[1]))
     base = r._snapshot_dir / 'published.qcow2'
     source = r._disk_dir / 'source.qcow2'
     qcow(source)
