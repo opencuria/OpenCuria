@@ -19,7 +19,8 @@ from ..provider_accounts.catalog import (
 )
 from ..provider_accounts.service import ProviderAccountService, provider_private_hosts
 from .base import ChatOptions, Delta, LLMMessage, ProviderAdapter, ToolSchema
-from .bedrock import DEFAULT_REGION, BedrockAdapter, resolve_bedrock_model_id
+from .bedrock import BedrockAdapter
+from .bedrock_converse import DEFAULT_REGION, resolve_bedrock_model_id
 from .chatgpt import ChatGPTAdapter
 from .chatgpt_credentials import get_fresh_chatgpt_credentials
 from .model_ref import namespaced_model_id, parse_model_ref

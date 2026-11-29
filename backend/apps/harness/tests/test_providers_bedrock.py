@@ -18,9 +18,10 @@ from apps.harness.providers.base import (
     ProviderResponseError,
     ToolSchema,
 )
-from apps.harness.providers.bedrock import (
-    AUTH_SETTINGS_MESSAGE,
-    BedrockAdapter,
+from apps.harness.providers.bedrock import AUTH_SETTINGS_MESSAGE, BedrockAdapter
+from apps.harness.providers.bedrock_converse import (
+    build_converse_body,
+    convert_messages,
     resolve_bedrock_model_id,
 )
 
@@ -147,6 +148,16 @@ def _adapter(
     return adapter, capture
 
 
+def _lower(adapter: BedrockAdapter, messages: list[LLMMessage]) -> Any:
+    """Lower *messages* the way *adapter* does."""
+    return convert_messages(messages, provider=adapter.name)
+
+
+def _body(adapter: BedrockAdapter, *args: Any) -> dict[str, Any]:
+    """Build the Converse body the way *adapter* does."""
+    return build_converse_body(*args, region=adapter._region, provider=adapter.name)
+
+
 async def _collect(adapter: BedrockAdapter, **kwargs: Any) -> list[Any]:
     deltas = []
     async for delta in adapter.chat_stream(
@@ -178,7 +189,10 @@ def test_resolve_bedrock_model_id_eu_prefix() -> None:
     """EU regions prefix eligible models."""
     model = "anthropic.claude-3-haiku-20240307-v1:0"
     assert resolve_bedrock_model_id(model, "eu-central-1") == f"eu.{model}"
-    assert resolve_bedrock_model_id("amazon.titan-text", "eu-central-1") == "amazon.titan-text"
+    assert (
+        resolve_bedrock_model_id("amazon.titan-text", "eu-central-1")
+        == "amazon.titan-text"
+    )
 
 
 def test_resolve_bedrock_model_id_apac_prefixes() -> None:
@@ -226,7 +240,8 @@ def test_build_converse_body_messages_tools_and_system() -> None:
             parameters={"type": "object", "properties": {"path": {"type": "string"}}},
         )
     ]
-    body = adapter._build_converse_body(
+    body = _body(
+        adapter,
         "anthropic.claude-3-5-sonnet-20241022-v2:0",
         messages,
         tools,
@@ -253,7 +268,8 @@ def test_build_converse_body_messages_tools_and_system() -> None:
 def test_build_converse_body_assistant_text_before_tool_use() -> None:
     """Assistant text replays before toolUse (observed provider order)."""
     adapter, _ = _adapter()
-    _, messages = adapter._convert_messages(
+    _, messages = _lower(
+        adapter,
         [
             LLMMessage(
                 role="assistant",
@@ -266,7 +282,7 @@ def test_build_converse_body_assistant_text_before_tool_use() -> None:
                     }
                 ],
             )
-        ]
+        ],
     )
     assert messages[0]["role"] == "assistant"
     content = messages[0]["content"]
@@ -279,7 +295,8 @@ def test_build_converse_body_assistant_text_before_tool_use() -> None:
 def test_build_converse_body_thinking_budget_mapping() -> None:
     """Claude thinking uses effort budgets and bumps maxTokens above budget."""
     adapter, _ = _adapter()
-    body = adapter._build_converse_body(
+    body = _body(
+        adapter,
         "anthropic.claude-3-5-sonnet-20241022-v2:0",
         [LLMMessage(role="user", content="think")],
         [],
@@ -297,9 +314,7 @@ async def test_chat_stream_aioeventstream_protocol_with_chunk_timeout() -> None:
         {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Hi"}}},
         {"messageStop": {"stopReason": "end_turn"}},
     ]
-    adapter, _ = _adapter(
-        session=_MockSession(events, stream_cls=_AioEventStreamLike)
-    )
+    adapter, _ = _adapter(session=_MockSession(events, stream_cls=_AioEventStreamLike))
     deltas = await _collect(adapter)
     assert deltas[0].text == "Hi"
     assert deltas[-1].finish_reason == "stop"
@@ -458,11 +473,7 @@ async def test_chat_stream_validation_overflow_stream_event_non_retryable() -> N
     from apps.harness.providers.context_errors import is_context_overflow_error
 
     events = [
-        {
-            "validationException": {
-                "message": "This request exceeds the context window"
-            }
-        }
+        {"validationException": {"message": "This request exceeds the context window"}}
     ]
     adapter, _ = _adapter(session=_MockSession(events))
     with pytest.raises(ProviderResponseError) as exc:
@@ -658,7 +669,8 @@ def test_tool_schema_projection_anyof_merges_properties() -> None:
     assert set(projected["properties"]) == {"a"}
 
     adapter, _ = _adapter()
-    body = adapter._build_converse_body(
+    body = _body(
+        adapter,
         "anthropic.claude-3-5-sonnet-20241022-v2:0",
         [LLMMessage(role="user", content="hi")],
         [
@@ -680,36 +692,25 @@ def test_tool_choice_mapping_variants() -> None:
     adapter, _ = _adapter()
     user = [LLMMessage(role="user", content="hi")]
     tools = [ToolSchema(name="read", description="r", parameters={"type": "object"})]
-    assert (
-        adapter._build_converse_body("nova-micro", user, tools, ChatOptions())[
-            "toolConfig"
-        ]["toolChoice"]
-        == {"auto": {}}
-    )
-    assert (
-        adapter._build_converse_body(
-            "nova-micro", user, tools, ChatOptions(tool_choice="required")
-        )["toolConfig"]["toolChoice"]
-        == {"any": {}}
-    )
-    assert (
-        adapter._build_converse_body(
-            "nova-micro", user, tools, ChatOptions(tool_choice="read")
-        )["toolConfig"]["toolChoice"]
-        == {"tool": {"name": "read"}}
-    )
-    assert (
+    assert _body(adapter, "nova-micro", user, tools, ChatOptions())["toolConfig"][
+        "toolChoice"
+    ] == {"auto": {}}
+    assert _body(
+        adapter, "nova-micro", user, tools, ChatOptions(tool_choice="required")
+    )["toolConfig"]["toolChoice"] == {"any": {}}
+    assert _body(adapter, "nova-micro", user, tools, ChatOptions(tool_choice="read"))[
         "toolConfig"
-        not in adapter._build_converse_body(
-            "nova-micro", user, tools, ChatOptions(tool_choice="none")
-        )
+    ]["toolChoice"] == {"tool": {"name": "read"}}
+    assert "toolConfig" not in _body(
+        adapter, "nova-micro", user, tools, ChatOptions(tool_choice="none")
     )
 
 
 def test_tool_result_error_status_heuristic() -> None:
     """Runner failure text maps to status error; success stays success."""
     adapter, _ = _adapter()
-    _, messages = adapter._convert_messages(
+    _, messages = _lower(
+        adapter,
         [
             LLMMessage(
                 role="tool",
@@ -717,7 +718,7 @@ def test_tool_result_error_status_heuristic() -> None:
                 tool_call_id="t1",
             ),
             LLMMessage(role="tool", content="file body", tool_call_id="t2"),
-        ]
+        ],
     )
     results = [
         block["toolResult"]
@@ -735,7 +736,8 @@ def test_user_image_part_becomes_bedrock_image_block() -> None:
 
     raw = base64.b64encode(b"\x89PNGdata").decode()
     adapter, _ = _adapter()
-    _, messages = adapter._convert_messages(
+    _, messages = _lower(
+        adapter,
         [
             LLMMessage(
                 role="user",
@@ -748,7 +750,7 @@ def test_user_image_part_becomes_bedrock_image_block() -> None:
                     {"type": "text", "text": ""},
                 ],
             )
-        ]
+        ],
     )
     blocks = messages[0]["content"]
     assert {"text": "see"} in blocks
@@ -765,7 +767,8 @@ def test_user_unknown_image_mime_raises() -> None:
     raw = base64.b64encode(b"svg").decode()
     adapter, _ = _adapter()
     with pytest.raises(ProviderResponseError, match="does not support image"):
-        adapter._convert_messages(
+        _lower(
+            adapter,
             [
                 LLMMessage(
                     role="user",
@@ -776,7 +779,7 @@ def test_user_unknown_image_mime_raises() -> None:
                         }
                     ],
                 )
-            ]
+            ],
         )
 
 
@@ -786,7 +789,8 @@ def test_tool_image_part_becomes_bedrock_image_block() -> None:
 
     raw = base64.b64encode(b"\x89PNGdata").decode()
     adapter, _ = _adapter()
-    _, messages = adapter._convert_messages(
+    _, messages = _lower(
+        adapter,
         [
             LLMMessage(
                 role="assistant",
@@ -810,7 +814,7 @@ def test_tool_image_part_becomes_bedrock_image_block() -> None:
                 ],
                 tool_call_id="t1",
             ),
-        ]
+        ],
     )
     results = [
         block["toolResult"]
@@ -836,7 +840,8 @@ def test_tool_pdf_file_part_is_skipped_without_crash() -> None:
 
     raw = base64.b64encode(b"%PDF-data").decode()
     adapter, _ = _adapter()
-    _, messages = adapter._convert_messages(
+    _, messages = _lower(
+        adapter,
         [
             LLMMessage(
                 role="assistant",
@@ -862,7 +867,7 @@ def test_tool_pdf_file_part_is_skipped_without_crash() -> None:
                 ],
                 tool_call_id="t1",
             ),
-        ]
+        ],
     )
     results = [
         block["toolResult"]
@@ -883,7 +888,8 @@ def test_user_pdf_file_part_becomes_document_block() -> None:
 
     raw = base64.b64encode(b"%PDF-data").decode()
     adapter, _ = _adapter()
-    _, messages = adapter._convert_messages(
+    _, messages = _lower(
+        adapter,
         [
             LLMMessage(
                 role="user",
@@ -897,7 +903,7 @@ def test_user_pdf_file_part_becomes_document_block() -> None:
                     },
                 ],
             )
-        ]
+        ],
     )
     blocks = messages[0]["content"]
     assert {"text": "see"} in blocks
@@ -906,17 +912,24 @@ def test_user_pdf_file_part_becomes_document_block() -> None:
     assert docs[0]["name"] == "doc.pdf"
     assert docs[0]["source"]["bytes"] == b"%PDF-data"
 
+
 async def test_chat_stream_tool_position_before_later_text() -> None:
     """Converse block start anchors a tool before any following text block."""
     events = [
         {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "before"}}},
-        {"contentBlockStart": {"contentBlockIndex": 1, "start": {
-            "toolUse": {"toolUseId": "call", "name": "read"}
-        }}},
+        {
+            "contentBlockStart": {
+                "contentBlockIndex": 1,
+                "start": {"toolUse": {"toolUseId": "call", "name": "read"}},
+            }
+        },
         {"contentBlockDelta": {"contentBlockIndex": 2, "delta": {"text": "after"}}},
-        {"contentBlockDelta": {"contentBlockIndex": 1, "delta": {
-            "toolUse": {"input": "{}"}
-        }}},
+        {
+            "contentBlockDelta": {
+                "contentBlockIndex": 1,
+                "delta": {"toolUse": {"input": "{}"}},
+            }
+        },
         {"contentBlockStop": {"contentBlockIndex": 1}},
         {"messageStop": {"stopReason": "tool_use"}},
     ]

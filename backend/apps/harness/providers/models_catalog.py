@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 
 from .base import ProviderAuthError, ProviderResponseError, ProviderTimeoutError
-from .bedrock import DEFAULT_REGION, resolve_bedrock_model_id
+from .bedrock_converse import DEFAULT_REGION, resolve_bedrock_model_id
 from .egress import (
     MAX_CATALOG_BYTES,
     provider_sync_client,

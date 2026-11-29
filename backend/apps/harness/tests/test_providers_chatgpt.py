@@ -18,11 +18,8 @@ from apps.harness.providers.base import (
     ProviderResponseError,
     ToolSchema,
 )
-from apps.harness.providers.chatgpt import (
-    RECONNECT_MESSAGE,
-    USAGE_NOT_INCLUDED_MESSAGE,
-    ChatGPTAdapter,
-)
+from apps.harness.providers.chatgpt import RECONNECT_MESSAGE, ChatGPTAdapter
+from apps.harness.providers.chatgpt_events import USAGE_NOT_INCLUDED_MESSAGE
 from apps.harness.providers.chatgpt_oauth import CODEX_API_ENDPOINT
 
 

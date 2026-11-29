@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 
+from apps.harness.providers._openai_chat import map_finish_reason, map_usage
 from apps.harness.providers.base import (
     DEFAULT_CHUNK_TIMEOUT_SECONDS,
     DEFAULT_HEADER_TIMEOUT_SECONDS,
@@ -441,36 +442,39 @@ def test_message_to_dict_preserves_multimodal_content() -> None:
 
 def test_map_finish_reason_normalizes_variants() -> None:
     """Finish reasons normalize incl. hyphenated content-filter."""
-    assert OpenRouterAdapter._map_finish_reason(None) is None
-    assert OpenRouterAdapter._map_finish_reason("stop") == "stop"
-    assert OpenRouterAdapter._map_finish_reason("length") == "length"
-    assert OpenRouterAdapter._map_finish_reason("content_filter") == "content_filter"
-    assert OpenRouterAdapter._map_finish_reason("content-filter") == "content_filter"
-    assert OpenRouterAdapter._map_finish_reason("function_call") == "tool_calls"
-    assert OpenRouterAdapter._map_finish_reason("tool_calls") == "tool_calls"
-    assert OpenRouterAdapter._map_finish_reason("something_new") == "unknown"
+    assert map_finish_reason(None) is None
+    assert map_finish_reason("stop") == "stop"
+    assert map_finish_reason("length") == "length"
+    assert map_finish_reason("content_filter") == "content_filter"
+    assert map_finish_reason("content-filter") == "content_filter"
+    assert map_finish_reason("function_call") == "tool_calls"
+    assert map_finish_reason("tool_calls") == "tool_calls"
+    assert map_finish_reason("something_new") == "unknown"
 
 
 def test_map_usage_total_fallback_and_cost() -> None:
     """Reported total wins; else prompt+completion; cost preserved."""
-    usage = OpenRouterAdapter._map_usage(
-        {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 0, "cost": 0.5}
+    usage = map_usage(
+        {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 0, "cost": 0.5},
+        include_cost=True,
     )
     assert usage is not None
     assert usage.total_tokens == 15
     assert usage.cost == pytest.approx(0.5)
-    usage_reported = OpenRouterAdapter._map_usage(
+    usage_reported = map_usage(
         {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 99}
     )
     assert usage_reported is not None
     assert usage_reported.total_tokens == 99
-    assert OpenRouterAdapter._map_usage("nope") is None
+    assert map_usage("nope") is None
 
 
 def test_parse_chunk_hyphenated_content_filter() -> None:
     """A 'content-filter' finish_reason normalizes to 'content_filter'."""
     adapter = OpenRouterAdapter(api_key="k")
-    delta = adapter._parse_chunk('{"choices": [{"delta": {}, "finish_reason": "content-filter"}]}')
+    delta = adapter._parse_chunk(
+        '{"choices": [{"delta": {}, "finish_reason": "content-filter"}]}'
+    )
     assert delta is not None
     assert delta.finish_reason == "content_filter"
 

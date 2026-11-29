@@ -16,7 +16,7 @@ import httpx
 import structlog
 
 from ..providers import models_catalog as provider_catalog
-from ..providers.bedrock import DEFAULT_REGION
+from ..providers.bedrock_converse import DEFAULT_REGION
 from ..providers.models_catalog import ProviderModel
 from ..providers.openrouter import DEFAULT_BASE_URL
 from .service import ProviderAccountService, provider_private_hosts

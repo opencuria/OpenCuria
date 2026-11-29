@@ -20,6 +20,7 @@ import structlog
 
 from . import _streaming, _transport
 from ._lowering import project_openai_tool_schema
+from ._openai_chat import lower_message, map_finish_reason, map_usage
 from .base import (
     ChatOptions,
     Delta,
@@ -30,7 +31,6 @@ from .base import (
     ProviderResponseError,
     ProviderTimeoutError,
     ToolSchema,
-    Usage,
 )
 from .egress import (
     MAX_RESPONSE_BYTES,
@@ -52,48 +52,6 @@ def validate_base_url(base_url: str, *, private_hosts: Collection[str] = ()) -> 
     :func:`~.egress.validate_provider_base_url`). Raises ``ValueError``.
     """
     return validate_provider_base_url(base_url, private_hosts=private_hosts)
-
-
-def _message_to_dict(message: LLMMessage) -> dict[str, Any]:
-    """Lower an LLMMessage to the OpenAI chat wire format.
-
-    String content passes through; list content keeps text and
-    ``image_url`` parts (PNG data URLs included) verbatim.
-    Tool-role messages keep ``tool_call_id``; assistant tool calls
-    replay in OpenAI shape.
-    """
-    if message.role == "assistant" and message.tool_calls:
-        converted: list[dict[str, Any]] = []
-        for call in message.tool_calls:
-            if "function" in call and isinstance(call.get("function"), dict):
-                converted.append(call)
-                continue
-            arguments = call.get("arguments", "")
-            if isinstance(arguments, dict):
-                arguments = json.dumps(arguments)
-            converted.append(
-                {
-                    "id": call.get("id", ""),
-                    "type": "function",
-                    "function": {
-                        "name": call.get("name", ""),
-                        "arguments": arguments,
-                    },
-                }
-            )
-        data: dict[str, Any] = {"role": "assistant", "content": message.content}
-        data["tool_calls"] = converted
-        if message.tool_call_id is not None:
-            data["tool_call_id"] = message.tool_call_id
-        return data
-    data = {"role": message.role}
-    if message.content is not None:
-        data["content"] = message.content
-    if message.tool_calls:
-        data["tool_calls"] = list(message.tool_calls)
-    if message.tool_call_id is not None:
-        data["tool_call_id"] = message.tool_call_id
-    return data
 
 
 class OpenAICompatibleAdapter(ProviderAdapter):
@@ -135,7 +93,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         """Build the non-streaming chat-completions payload."""
         payload: dict[str, Any] = {
             "model": model,
-            "messages": [_message_to_dict(message) for message in messages],
+            "messages": [lower_message(message) for message in messages],
             "stream": False,
         }
         if tools:
@@ -197,7 +155,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                 "POST", url, json=payload, headers=headers, timeout=timeout
             ) as response:
                 status = response.status_code
-                response_headers = self._headers(response)
+                response_headers = _transport.response_headers(response)
                 if status >= 400:
                     error = await read_error_text(
                         response, _transport.RESPONSE_BODY_MAX_CHARS
@@ -246,35 +204,18 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                 raise _transport.map_httpx_error(
                     exc, provider=self.name, label="OpenAI-compatible"
                 ) from exc
-            if status in (401, 403):
-                raise ProviderAuthError(
-                    f"OpenAI-compatible auth failed ({status}): {error[:500]}",
-                    provider=self.name,
-                    status_code=status,
-                    response_headers=response_headers,
-                    response_body=error,
-                )
-            if status == 429:
-                raise ProviderRateLimitError(
-                    f"OpenAI-compatible rate limit ({status}): {error[:500]}",
-                    provider=self.name,
-                    status_code=status,
-                    response_headers=response_headers,
-                    response_body=error,
-                )
             if status >= 400:
-                raise ProviderResponseError(
-                    f"OpenAI-compatible error ({status}): {error[:500]}",
+                raise _transport.status_error(
+                    status,
+                    response_headers,
+                    error,
                     provider=self.name,
-                    status_code=status,
-                    response_headers=response_headers,
-                    response_body=error,
+                    label="OpenAI-compatible",
                 )
             if deadline is not None and (deadline - time.monotonic()) <= 0:
                 total = _streaming.positive_timeout(options.timeout_seconds) or 0.0
                 raise ProviderTimeoutError(
-                    "OpenAI-compatible request timed out after "
-                    f"{int(total * 1000)}ms",
+                    f"OpenAI-compatible request timed out after {int(total * 1000)}ms",
                     provider=self.name,
                 )
             yield self._parse_response(status, body)
@@ -314,17 +255,6 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                 logger.warning("provider_http_error")
             raise mapped from exc
 
-    @staticmethod
-    def _headers(response: httpx.Response) -> dict[str, str]:
-        """Return response headers with lowercased names and str values."""
-        headers: dict[str, str] = {}
-        try:
-            for name, value in response.headers.items():
-                headers[name.lower()] = str(value)
-        except Exception:
-            return {}
-        return headers
-
     def _parse_response(self, status_code: int, raw: bytes) -> Delta:
         """Parse a non-streaming chat-completions body into one delta."""
         try:
@@ -348,7 +278,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                 f"OpenAI-compatible error: {message}",
                 provider=self.name,
                 status_code=status_code,
-                response_body=message[:_transport.RESPONSE_BODY_MAX_CHARS],
+                response_body=message[: _transport.RESPONSE_BODY_MAX_CHARS],
             )
         choices = body.get("choices", [])
         text = ""
@@ -357,7 +287,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         if isinstance(choices, list) and choices:
             choice = choices[0] if isinstance(choices[0], dict) else {}
             raw_finish = choice.get("finish_reason")
-            finish_reason = self._map_finish_reason(raw_finish)
+            finish_reason = map_finish_reason(raw_finish)
             message = choice.get("message", {})
             if isinstance(message, dict):
                 content = message.get("content", "")
@@ -398,7 +328,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                                 "arguments": arguments,
                             }
                         )
-        usage = self._map_usage(body.get("usage"))
+        usage = map_usage(body.get("usage"))
         if not text and not tool_calls and usage is None and finish_reason is None:
             raise ProviderResponseError(
                 "OpenAI-compatible response had no choices or usage",
@@ -410,40 +340,4 @@ class OpenAICompatibleAdapter(ProviderAdapter):
             tool_calls=tuple(tool_calls),
             usage=usage,
             finish_reason=finish_reason,
-        )
-
-    @staticmethod
-    def _map_finish_reason(finish_reason: Any) -> str | None:
-        """Normalize an OpenAI-Chat finish reason."""
-        if finish_reason is None:
-            return None
-        if finish_reason == "stop":
-            return "stop"
-        if finish_reason == "length":
-            return "length"
-        if finish_reason in ("content_filter", "content-filter"):
-            return "content_filter"
-        if finish_reason in ("function_call", "tool_calls"):
-            return "tool_calls"
-        return "unknown"
-
-    @staticmethod
-    def _map_usage(raw_usage: Any) -> Usage | None:
-        """Map an OpenAI-Chat usage block (honor reported total)."""
-        if not isinstance(raw_usage, dict):
-            return None
-        prompt_tokens = int(raw_usage.get("prompt_tokens", 0) or 0)
-        completion_tokens = int(raw_usage.get("completion_tokens", 0) or 0)
-        reported_total = int(raw_usage.get("total_tokens", 0) or 0)
-        if reported_total > 0:
-            total_tokens = reported_total
-        elif prompt_tokens > 0 or completion_tokens > 0:
-            total_tokens = prompt_tokens + completion_tokens
-        else:
-            total_tokens = 0
-        return Usage(
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=total_tokens,
-            cost=0.0,
         )
