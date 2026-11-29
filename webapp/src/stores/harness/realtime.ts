@@ -17,8 +17,8 @@ import {
   applyTodoUpdate,
   ensureBusyAssistant,
   routeAssistantMessage,
-  sortHarnessParts,
 } from '@opencuria/chat-core/harnessReducer'
+import { sortHarnessParts } from '@opencuria/chat-core/harnessSnapshots'
 import { clearQuestionInputCache } from '@/lib/questionInputCache'
 import { useAuthStore } from '../auth'
 import type { HarnessActions, HarnessState } from './state'

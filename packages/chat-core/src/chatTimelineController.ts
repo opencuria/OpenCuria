@@ -14,7 +14,7 @@ import {
   settleOpenStreamParts,
   sortHarnessMessages,
   sortHarnessParts,
-} from "./harnessReducer";
+} from "./harnessSnapshots";
 import {
   collectAncestorSessions,
   collectDescendantSessionIds,

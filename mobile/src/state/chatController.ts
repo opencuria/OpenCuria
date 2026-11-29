@@ -39,8 +39,8 @@ import {
   ensureBusyAssistant,
   hasDeliveredSteer,
   routeAssistantMessage,
-  sortHarnessParts,
 } from "@opencuria/chat-core/harnessReducer";
+import { sortHarnessParts } from "@opencuria/chat-core/harnessSnapshots";
 import { shouldMarkViewedSessionRead } from "@opencuria/chat-core/harnessReadState";
 import { collectAncestorSessions, collectDescendantSessionIds } from "@opencuria/chat-core/harnessSubtaskActivity";
 import { assertHarnessSessionSelection } from "@opencuria/chat-core/harnessModels";

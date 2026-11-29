@@ -5,7 +5,7 @@ import {
   isOptimisticPrompt,
   mergeBusyFetchedMessages,
   reconcileOptimisticPrompts,
-} from "../src/harnessReducer";
+} from "../src/harnessSnapshots";
 import {
   createOptimisticPrompt,
   messageRenderKey,

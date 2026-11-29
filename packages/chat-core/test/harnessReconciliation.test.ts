@@ -6,7 +6,7 @@ import {
   settleOpenStreamParts,
   sortHarnessMessages,
   sortHarnessParts,
-} from "../src/harnessReducer";
+} from "../src/harnessSnapshots";
 
 function part(id: string, overrides: Partial<HarnessPart> = {}): HarnessPart {
   return {

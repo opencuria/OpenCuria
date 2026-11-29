@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 
 import { Skeleton } from '@/components/ui/skeleton'
 import { MessageSquare } from '@lucide/vue'
 import type { HarnessMessage } from '@opencuria/chat-core/harness'
-import { isOptimisticPrompt, sortHarnessMessages } from '@opencuria/chat-core/harnessReducer'
+import { isOptimisticPrompt, sortHarnessMessages } from '@opencuria/chat-core/harnessSnapshots'
 import { messageRenderKey } from '@opencuria/chat-core/optimisticPrompts'
 import { pinHarnessMessageKey } from '@/lib/harnessMessagePin'
 import HarnessMessageView from './HarnessMessageView.vue'

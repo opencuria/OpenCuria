@@ -59,10 +59,7 @@ import { elapsedMs, formatElapsed } from "@opencuria/chat-core/formatElapsed";
 import { getMessageCopyText } from "@opencuria/chat-core/harnessMessageCopy";
 import { formatSendTime } from "@opencuria/chat-core/sendLater";
 import { HARNESS_PAGE_SIZE } from "@opencuria/chat-core/harnessPagination";
-import {
-  isOptimisticPrompt,
-  sortHarnessMessages,
-} from "@opencuria/chat-core/harnessReducer";
+import { isOptimisticPrompt, sortHarnessMessages } from "@opencuria/chat-core/harnessSnapshots";
 import { messageRenderKey } from "@opencuria/chat-core/optimisticPrompts";
 import { toolAttachments } from "@opencuria/chat-core/harnessAttachments";
 import { resolveChildSessionId } from "@opencuria/chat-core/harnessSubtaskActivity";

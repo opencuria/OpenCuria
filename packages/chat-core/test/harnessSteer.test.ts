@@ -5,9 +5,9 @@ import type { HarnessMessage, HarnessPart } from "../src/harness";
 import {
   applyPartDelta,
   hasDeliveredSteer,
-  mergeBusyFetchedMessages,
   steerPartId,
 } from "../src/harnessReducer";
+import { mergeBusyFetchedMessages } from "../src/harnessSnapshots";
 
 function makePart(
   type: HarnessPart["type"],
