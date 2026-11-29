@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   MAX_RECENT_MODELS,
   loadRecentModels,
-  orderByRecency,
   recentCatalogModels,
   recentEffortFor,
   recordRecentModelUsage,
@@ -84,15 +83,6 @@ describe('recentModels', () => {
     await loadRecentModels()
     const models = [catalogModel('a'), catalogModel('b'), catalogModel('c')]
     expect(recentCatalogModels(models).map((item) => item.id)).toEqual(['b', 'a'])
-  })
-
-  it('orders ids by recency, unknown ids last in catalog order', async () => {
-    listMock.mockResolvedValue([
-      { model: 'b', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
-      { model: 'a', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
-    ])
-    await loadRecentModels()
-    expect(orderByRecency(['c', 'a', 'b', 'd'])).toEqual(['b', 'a', 'c', 'd'])
   })
 
   it('records usage optimistically (LRU) and persists fire-and-forget', async () => {

@@ -145,12 +145,6 @@ export function disposeMonacoModel(key: string): void {
   viewStates.delete(`${key}:diff`)
 }
 
-export function disposeMonacoModels(prefix?: string): void {
-  for (const key of [...models.keys()]) {
-    if (!prefix || key.startsWith(prefix)) disposeMonacoModel(key)
-  }
-}
-
 const stopModelDisposalListener = onEditorModelDisposal(disposeMonacoModel)
 if (import.meta.hot) import.meta.hot.dispose(stopModelDisposalListener)
 

@@ -30,7 +30,7 @@ vi.mock('@/services/git.api', () => ({
   runGitOperation: vi.fn(),
 }))
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
-vi.mock('@/lib/monaco', () => ({ disposeMonacoModel: vi.fn(), disposeMonacoModels: vi.fn() }))
+vi.mock('@/lib/monaco', () => ({ disposeMonacoModel: vi.fn() }))
 vi.mock('./MonacoEditor.vue', () => ({
   __esModule: true,
   default: {

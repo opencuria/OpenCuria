@@ -91,22 +91,6 @@ export function recentEffortFor(modelId: string): string {
 }
 
 /**
- * Order catalog ids by recency; unknown ids keep catalog order at the end.
- * Used to build the picker's default Recent slice.
- */
-export function orderByRecency(ids: string[]): string[] {
-  const rank = new Map(entries.value.map((entry, index) => [entry.id, index]))
-  return [...ids].sort((a, b) => {
-    const ra = rank.get(a)
-    const rb = rank.get(b)
-    if (ra == null && rb == null) return 0
-    if (ra == null) return 1
-    if (rb == null) return -1
-    return ra - rb
-  })
-}
-
-/**
  * Keep only catalog-known recents (in recency order), capped at 6.
  * Unknown/stale ids are dropped so removed models never render.
  */
