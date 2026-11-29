@@ -9,37 +9,43 @@ import {
   serverVariableList,
 } from "../src/plugins";
 import {
-  applySkillMarkdown,
   emptyMcpForm,
   emptyPluginForm,
   emptyRequirementForm,
   emptySkillForm,
   emptyVariableRow,
-  entryErrors,
   isSavedSecret,
-  formToCreateIn,
-  formToUpdateIn,
-  generalErrors,
   joinCommandLine,
   keepUsableCredentials,
-  mcpLabel,
-  parseMcpConfig,
-  parseSkillMarkdown,
-  pluginToForm,
   removeEntry,
   requirementKeyFor,
-  requirementLabel,
-  serverNameFrom,
   setMcpAuthentication,
   setMcpKind,
   setMcpOAuthRequirement,
   setRequirementService,
-  skillLabel,
   splitCommandLine,
   updateEntry,
-  validatePluginForm,
   type PluginFormModel,
 } from "../src/pluginForms";
+import {
+  applySkillMarkdown,
+  parseMcpConfig,
+  parseSkillMarkdown,
+  serverNameFrom,
+} from "../src/pluginFormImports";
+import {
+  formToCreateIn,
+  formToUpdateIn,
+  pluginToForm,
+} from "../src/pluginFormPayloads";
+import {
+  entryErrors,
+  generalErrors,
+  mcpLabel,
+  requirementLabel,
+  skillLabel,
+  validatePluginForm,
+} from "../src/pluginFormValidation";
 
 function service(overrides: Partial<CredentialService>): CredentialService {
   return {

@@ -10,8 +10,8 @@ import {
 import {
   emptyMcpForm,
   emptyPluginForm,
-  pluginToForm,
 } from "@opencuria/chat-core/pluginForms";
+import { pluginToForm } from "@opencuria/chat-core/pluginFormPayloads";
 import type {
   ApiKey,
   ApiKeyPermission,

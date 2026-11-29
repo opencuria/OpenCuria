@@ -42,7 +42,7 @@ const row = defineModel<VariableRow>({ required: true })
 const emit = defineEmits<{ remove: [] }>()
 
 const saved = computed(() => isSavedSecret(row.value))
-/** Other credentials to use; the saved one is "Keep or replace the saved value". */
+/** Other credentials to use; the saved one is "Keep the saved value or enter a new one". */
 const choices = computed(() =>
   props.credentials.filter(
     (credential) => !saved.value || credential.id !== row.value.credentialId,
@@ -158,7 +158,7 @@ function chooseCredential(credential: CredentialOption): void {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" class="w-80">
           <DropdownMenuItem @select="setSource('value')"
-            >{{ saved ? 'Keep or replace the saved value' : 'Enter a value'
+            >{{ saved ? 'Keep the saved value or enter a new one' : 'Enter a value'
             }}<Check v-if="row.source === 'value'" class="ml-auto"
           /></DropdownMenuItem>
           <DropdownMenuItem @select="setSource('per_user')"

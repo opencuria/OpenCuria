@@ -1,24 +1,16 @@
 import React, { useMemo, useState } from "react";
 import {
   PLACEHOLDER_EXAMPLE,
-  applySkillMarkdown,
   emptyRequirementForm,
   emptyVariableRow,
-  entryErrors,
   isSavedSecret,
   looksSecret,
-  mcpLabel,
-  parseMcpConfig,
-  parseSkillMarkdown,
   removeEntry,
-  requirementLabel,
   setMcpAuthentication,
   setMcpKind,
   setMcpOAuthRequirement,
   setRequirementService,
-  skillLabel,
   updateEntry,
-  validatePluginForm,
   type McpKind,
   type McpUrlTransport,
   type PluginFormModel,
@@ -28,6 +20,18 @@ import {
   type SecretSource,
   type VariableRow,
 } from "@opencuria/chat-core/pluginForms";
+import {
+  applySkillMarkdown,
+  parseMcpConfig,
+  parseSkillMarkdown,
+} from "@opencuria/chat-core/pluginFormImports";
+import {
+  entryErrors,
+  mcpLabel,
+  requirementLabel,
+  skillLabel,
+  validatePluginForm,
+} from "@opencuria/chat-core/pluginFormValidation";
 import type { Credential } from "@opencuria/client/types/credentials";
 import type {
   NativeFormEmptyState,
@@ -193,7 +197,7 @@ export function PluginSkillPage({
 /**
  * Environment variables (command) or headers (URL), one card each: name,
  * value and whether the value is a secret. Saved secrets keep their value
- * while the field stays empty.
+ * while the field stays empty; a new value is saved as a new credential.
  */
 function variableSections(
   mcp: PluginMcpForm,

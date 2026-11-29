@@ -2,17 +2,21 @@ import React, { useState } from "react";
 import {
   emptyMcpForm,
   emptySkillForm,
-  entryErrors,
+  type PluginFormModel,
+  keepUsableCredentials,
+} from "@opencuria/chat-core/pluginForms";
+import {
   formToCreateIn,
   formToUpdateIn,
+} from "@opencuria/chat-core/pluginFormPayloads";
+import {
+  entryErrors,
   generalErrors,
   mcpLabel,
   requirementLabel,
   skillLabel,
   validatePluginForm,
-  type PluginFormModel,
-  keepUsableCredentials,
-} from "@opencuria/chat-core/pluginForms";
+} from "@opencuria/chat-core/pluginFormValidation";
 import type { Credential } from "@opencuria/client/types/credentials";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { errorRows } from "../../../ui/formStates";

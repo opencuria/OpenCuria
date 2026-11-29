@@ -161,12 +161,6 @@ function closeRunningStreams(
   }
 }
 
-/** Read a finite step number from a part id or payload step. */
-function toStepNumber(value: unknown): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
-  return value;
-}
-
 /** Usage meta keys forwarded on step-finish parts. */
 const STEP_FINISH_META_KEYS = ["cost", "tokens", "step", "context"] as const;
 

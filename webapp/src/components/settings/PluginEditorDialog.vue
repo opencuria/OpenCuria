@@ -46,21 +46,25 @@ import {
   emptyPluginForm,
   emptyRequirementForm,
   emptySkillForm,
-  entryErrors,
-  formToCreateIn,
-  formToUpdateIn,
-  generalErrors,
-  mcpLabel,
-  parseMcpConfig,
-  pluginToForm,
-  requirementLabel,
   setRequirementService,
-  skillLabel,
   updateEntry,
-  validatePluginForm,
   keepUsableCredentials,
   type PluginFormModel,
 } from '@opencuria/chat-core/pluginForms'
+import { parseMcpConfig } from '@opencuria/chat-core/pluginFormImports'
+import {
+  formToCreateIn,
+  formToUpdateIn,
+  pluginToForm,
+} from '@opencuria/chat-core/pluginFormPayloads'
+import {
+  entryErrors,
+  generalErrors,
+  mcpLabel,
+  requirementLabel,
+  skillLabel,
+  validatePluginForm,
+} from '@opencuria/chat-core/pluginFormValidation'
 
 const props = defineProps<{ plugin: Plugin | null }>()
 const open = defineModel<boolean>('open', { default: false })

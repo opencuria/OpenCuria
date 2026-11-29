@@ -11,7 +11,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { applySkillMarkdown, type PluginSkillForm } from '@opencuria/chat-core/pluginForms'
+import type { PluginSkillForm } from '@opencuria/chat-core/pluginForms'
+import { applySkillMarkdown } from '@opencuria/chat-core/pluginFormImports'
 
 const props = defineProps<{
   index: number
