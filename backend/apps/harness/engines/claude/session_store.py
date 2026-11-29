@@ -9,13 +9,27 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from .claude.transcript_media import strip_transcript_media
-from .repositories import HarnessEngineRepository
+from ..repositories import HarnessEngineRepository
+from .transcript_media import strip_transcript_media
 
 _PROJECT_KEY_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,255}$")
 _SESSION_ID_PATTERN = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+
+
+def is_safe_subpath(value: str) -> bool:
+    """Accept the SDK's bounded, relative subagent transcript names."""
+    if not value or len(value) > 255 or "\x00" in value:
+        return False
+    if value.startswith(("/", "\\")) or ":" in value:
+        return False
+    parts = re.split(r"[\\/]", value)
+    return bool(
+        parts[0] == "subagents"
+        and all(part not in {"", ".", ".."} for part in parts)
+        and all(re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", part) for part in parts)
+    )
 
 
 class HarnessClaudeSessionStore:
@@ -74,24 +88,10 @@ class HarnessClaudeSessionStore:
             normalized_id != self.external_session_id.lower()
         ):
             raise ValueError("Claude session store session_id does not match harness")
-        if not isinstance(subpath, str) or subpath and not self._safe_subpath(subpath):
+        if not isinstance(subpath, str) or subpath and not is_safe_subpath(subpath):
             raise ValueError("Claude session store subpath is invalid")
         self.bind_project_key(project_key)
         return project_key, normalized_id, subpath
-
-    @staticmethod
-    def _safe_subpath(value: str) -> bool:
-        """Accept the SDK's bounded, relative subagent transcript names."""
-        if not value or len(value) > 255 or "\x00" in value:
-            return False
-        if value.startswith(("/", "\\")) or ":" in value:
-            return False
-        parts = re.split(r"[\\/]", value)
-        return bool(
-            parts[0] == "subagents"
-            and all(part not in {"", ".", ".."} for part in parts)
-            and all(re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", part) for part in parts)
-        )
 
     async def append(
         self, key: Mapping[str, Any], entries: list[dict[str, Any]]

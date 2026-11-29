@@ -53,7 +53,7 @@ async def prepare_external_runtime(
     user_id = context.get("initiated_by_id")
     turn_id = context.get("provider_turn_id")
     if engine_id == "claude":
-        from .session_store import HarnessClaudeSessionStore
+        from .claude.session_store import HarnessClaudeSessionStore
 
         account_id = accounts.get("claude-agent")
         await register_provider_use(turn_id, account_id)

@@ -15,6 +15,7 @@ from .errors import ClaudeTranscriptError
 from .runtime_state import (
     MAX_MANAGED_FILE_BYTES,
 )
+from .session_store import is_safe_subpath
 
 # A bounded total keeps every restored transcript file within the managed bound.
 MAX_RESTORED_TRANSCRIPT_BYTES = MAX_MANAGED_FILE_BYTES
@@ -132,7 +133,7 @@ class ClaudeSessionFiles:
         session_dir = f"{project_dir}/{external_id}"
         total = len(transcript)
         for subpath in subpaths:
-            if not isinstance(subpath, str) or not self._safe_subpath(subpath):
+            if not isinstance(subpath, str) or not is_safe_subpath(subpath):
                 continue
             entries = await self.session_store.load({**key, "subpath": subpath})
             if not isinstance(entries, list):
@@ -190,16 +191,3 @@ class ClaudeSessionFiles:
                 raise ClaudeTranscriptError("exceeds the restore limit")
             rows.append(row)
         return b"".join(rows)
-
-    @staticmethod
-    def _safe_subpath(value: str) -> bool:
-        if not value or len(value) > 255 or "\x00" in value:
-            return False
-        if value.startswith(("/", "\\")) or ":" in value:
-            return False
-        parts = re.split(r"[\\/]", value)
-        return bool(
-            parts[0] == "subagents"
-            and all(part not in {"", ".", ".."} for part in parts)
-            and all(re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", part) for part in parts)
-        )
