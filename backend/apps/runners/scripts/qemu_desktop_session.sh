@@ -587,7 +587,7 @@ do
         >"/root/.config/autostart/${name}.desktop"
 done
 
-# Generated copy of runner/src/services/sessions/desktop_session.sh.
+# Generated copy of runner/src/services/sessions/desktop/desktop_session.sh.
 # The runner refreshes this script on desktop start, including older images.
 cat >/root/.vnc/opencuria-session <<'DESKTOP_SESSION'
 #!/bin/bash
