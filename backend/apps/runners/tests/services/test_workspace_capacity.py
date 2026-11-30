@@ -472,9 +472,9 @@ def test_stopped_settings_reserve_disk_without_compute(
         "resume_workspace",
         "update_workspace",
         "remove_workspace",
-        "create_image_artifact",
+        "create_image_instance",
         "create_workspace",
-        "create_workspace_from_image_artifact",
+        "create_workspace_from_image_instance",
     ],
 )
 @pytest.mark.parametrize("status", ["running", "stopped"])

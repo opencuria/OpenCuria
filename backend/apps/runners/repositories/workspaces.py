@@ -377,7 +377,7 @@ class WorkspaceRepository:
             return set()
         creates = [
             TaskType.CREATE_WORKSPACE,
-            TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT,
+            TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
         ]
         latest = Task.objects.filter(
             workspace_id=OuterRef("pk"),

@@ -93,7 +93,7 @@ onMounted(async () => {
 async function handleSubmit(): Promise<void> {
   if (!isValid.value || !fields.value) return
   submitting.value = true
-  const ok = await workspaceStore.createImageArtifact(
+  const ok = await workspaceStore.createImageInstance(
     selectedWorkspaceId.value,
     fields.value.payload(),
   )
@@ -131,7 +131,7 @@ function handleClose(): void {
 
       <DialogBody>
         <form
-          id="create-image-artifact-form"
+          id="create-image-instance-form"
           class="flex flex-col gap-4"
           @submit.prevent="handleSubmit"
         >
@@ -172,7 +172,7 @@ function handleClose(): void {
 
       <DialogFooter>
         <Button variant="outline" type="button" @click="handleClose">Cancel</Button>
-        <Button type="submit" form="create-image-artifact-form" :disabled="!isValid || submitting">
+        <Button type="submit" form="create-image-instance-form" :disabled="!isValid || submitting">
           {{ submitting ? 'Capturing' : 'Capture Image' }}
         </Button>
       </DialogFooter>

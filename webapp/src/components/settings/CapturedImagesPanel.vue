@@ -16,8 +16,8 @@ import ImageDeletionDialog from '@/components/images/ImageDeletionDialog.vue'
 import ImageVersionList from '@/components/images/ImageVersionList.vue'
 import SettingsSection from './SettingsSection.vue'
 import SettingsRow from './SettingsRow.vue'
-import CreateImageArtifactDialog from '@/components/workspaces/CreateImageArtifactDialog.vue'
-import CreateWorkspaceFromImageArtifactDialog from '@/components/workspaces/CreateWorkspaceFromImageArtifactDialog.vue'
+import CreateImageInstanceDialog from '@/components/workspaces/CreateImageInstanceDialog.vue'
+import CreateWorkspaceFromImageInstanceDialog from '@/components/workspaces/CreateWorkspaceFromImageInstanceDialog.vue'
 import {
   Camera,
   ChevronDown,
@@ -32,7 +32,7 @@ import {
 } from '@lucide/vue'
 import { cn } from '@/lib/utils'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
-import type { CapturedImage, ImageArtifact } from '@opencuria/client/types/images'
+import type { CapturedImage, ImageInstance } from '@opencuria/client/types/images'
 import type { DeletionTarget } from '@opencuria/client/types/runners'
 
 const imageStore = useImageStore()
@@ -43,7 +43,7 @@ const editName = ref('')
 
 const images = computed(() => imageStore.capturedImages)
 
-function latestOf(image: CapturedImage): ImageArtifact | undefined {
+function latestOf(image: CapturedImage): ImageInstance | undefined {
   return image.versions.find((version) => version.id === image.latest_id)
 }
 
@@ -71,7 +71,7 @@ function deleteImage(image: CapturedImage): void {
   }
 }
 
-function deleteVersion(image: CapturedImage, version: ImageArtifact): void {
+function deleteVersion(image: CapturedImage, version: ImageInstance): void {
   pendingDelete.value = {
     target: { target_type: 'image', target_id: version.id },
     name: `${image.name} · v${version.version}`,
@@ -105,7 +105,7 @@ async function confirmRename(image: CapturedImage): Promise<void> {
       description="Versioned images captured from your workspaces. New workspaces always use the latest version."
     >
       <template #actions>
-        <CreateImageArtifactDialog />
+        <CreateImageInstanceDialog />
       </template>
 
       <div
@@ -211,9 +211,9 @@ async function confirmRename(image: CapturedImage): Promise<void> {
             </div>
 
             <template #actions>
-              <CreateWorkspaceFromImageArtifactDialog
+              <CreateWorkspaceFromImageInstanceDialog
                 v-if="latestOf(image)"
-                :image-artifact="latestOf(image)!"
+                :image-instance="latestOf(image)!"
                 :captured-image-id="image.id"
                 :disabled="!image.runner_online"
               >
@@ -221,7 +221,7 @@ async function confirmRename(image: CapturedImage): Promise<void> {
                   <Copy />
                   New workspace
                 </Button>
-              </CreateWorkspaceFromImageArtifactDialog>
+              </CreateWorkspaceFromImageInstanceDialog>
               <Button
                 variant="ghost"
                 size="icon-sm"

@@ -15,7 +15,7 @@ import {
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { workspaceStatusLabel } from '@opencuria/chat-core/workspaceLifecycle'
 import WorkspaceActions from './WorkspaceActions.vue'
-import WorkspaceImageArtifactDialog from './WorkspaceImageArtifactDialog.vue'
+import WorkspaceImageInstanceDialog from './WorkspaceImageInstanceDialog.vue'
 import WorkspaceRecreateDialog from './WorkspaceRecreateDialog.vue'
 import ImageVersionBadge from '@/components/images/ImageVersionBadge.vue'
 import WorkspaceGuestBadge from './WorkspaceGuestBadge.vue'
@@ -34,7 +34,7 @@ defineEmits<{
   click: []
 }>()
 
-const imageArtifactDialogOpen = ref(false)
+const imageInstanceDialogOpen = ref(false)
 const recreateDialogOpen = ref(false)
 const recreatePreferLatest = ref(false)
 
@@ -45,7 +45,7 @@ function openRecreate(preferLatest: boolean): void {
 const workspaceStore = useWorkspaceStore()
 
 function handleCaptureImage(): void {
-  imageArtifactDialogOpen.value = true
+  imageInstanceDialogOpen.value = true
 }
 
 const transitionLabel = computed(() =>
@@ -234,11 +234,11 @@ const disk = computed(() => {
     </CardContent>
   </Card>
 
-  <WorkspaceImageArtifactDialog
-    v-if="imageArtifactDialogOpen"
+  <WorkspaceImageInstanceDialog
+    v-if="imageInstanceDialogOpen"
     :workspace="workspace"
-    :open="imageArtifactDialogOpen"
-    @update:open="imageArtifactDialogOpen = $event"
+    :open="imageInstanceDialogOpen"
+    @update:open="imageInstanceDialogOpen = $event"
   />
   <WorkspaceRecreateDialog
     v-if="recreateDialogOpen"

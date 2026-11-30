@@ -175,7 +175,7 @@ async def test_rejected_update_keeps_streams_open(stopped, payload, code):
     runtime.reconfigure_workspace.assert_not_awaited()
 
 
-@pytest.mark.parametrize("source", ["base", "artifact"])
+@pytest.mark.parametrize("source", ["base", "image_instance"])
 async def test_rejected_create_leaves_no_reservation_or_allocation_lineage(
     tmp_path, source
 ):
@@ -183,7 +183,7 @@ async def test_rejected_create_leaves_no_reservation_or_allocation_lineage(
     refusal = OperationRejectedError(IMAGE_UNAVAILABLE, f"missing {SECRET_PATH}")
     runtime = SimpleNamespace(
         create_workspace=AsyncMock(side_effect=refusal),
-        create_workspace_from_image_artifact=AsyncMock(side_effect=refusal),
+        create_workspace_from_image_instance=AsyncMock(side_effect=refusal),
     )
     service = WorkspaceService(runtime, RunnerSettings())
     interface = make_interface(service, RunnerSettings(state_dir=str(tmp_path)))
@@ -193,8 +193,8 @@ async def test_rejected_create_leaves_no_reservation_or_allocation_lineage(
             event = "task:create_workspace"
             data = command(ws, base_image_path="/images/base.qcow2")
         else:
-            event = "task:create_workspace_from_image_artifact"
-            data = command(ws, image_artifact_id="artifact")
+            event = "task:create_workspace_from_image_instance"
+            data = command(ws, image_ref="captured")
 
         terminal, result = await run(interface, event, data)
 

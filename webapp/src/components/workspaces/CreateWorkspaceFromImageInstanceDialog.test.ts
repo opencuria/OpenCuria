@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
-import CreateWorkspaceFromImageArtifactDialog from './CreateWorkspaceFromImageArtifactDialog.vue'
-import type { ImageArtifact } from '@opencuria/client/types/images'
+import CreateWorkspaceFromImageInstanceDialog from './CreateWorkspaceFromImageInstanceDialog.vue'
+import type { ImageInstance } from '@opencuria/client/types/images'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const mocks = vi.hoisted(() => ({
@@ -43,14 +43,14 @@ vi.mock('@/stores/credentials', () => ({
   }),
 }))
 
-const imageArtifact: ImageArtifact = {
-  id: 'artifact-1',
+const imageInstance: ImageInstance = {
+  id: 'instance-1',
   source_workspace_id: 'source-1',
-  runner_artifact_id: 'runner-artifact',
+  runner_ref: 'runner-ref',
   name: 'Captured',
   size_bytes: 10,
   status: 'ready',
-  artifact_kind: 'captured',
+  kind: 'captured',
   source_runner_id: 'runner-1',
   source_runner_online: true,
   created_at: '',
@@ -71,10 +71,10 @@ beforeEach(() => {
   mocks.clone.mockResolvedValue('new-workspace')
 })
 
-describe('CreateWorkspaceFromImageArtifactDialog', () => {
-  it('submits selected plugin and credential IDs to the versioned image API without inheriting artifact associations', async () => {
-    const wrapper = mount(CreateWorkspaceFromImageArtifactDialog, {
-      props: { imageArtifact, capturedImageId: 'image-1' },
+describe('CreateWorkspaceFromImageInstanceDialog', () => {
+  it('submits selected plugin and credential IDs to the versioned image API without inheriting associations from the captured workspace', async () => {
+    const wrapper = mount(CreateWorkspaceFromImageInstanceDialog, {
+      props: { imageInstance, capturedImageId: 'image-1' },
       global: { stubs },
     })
     const vm = wrapper.vm as unknown as {
@@ -100,8 +100,8 @@ describe('CreateWorkspaceFromImageArtifactDialog', () => {
   })
 
   it('does not dispatch clone creation while required dependencies are missing', async () => {
-    const wrapper = mount(CreateWorkspaceFromImageArtifactDialog, {
-      props: { imageArtifact, capturedImageId: 'image-1' },
+    const wrapper = mount(CreateWorkspaceFromImageInstanceDialog, {
+      props: { imageInstance, capturedImageId: 'image-1' },
       global: { stubs },
     })
     const vm = wrapper.vm as unknown as {

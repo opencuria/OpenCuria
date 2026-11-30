@@ -119,7 +119,7 @@ class WorkspaceCreateIn(Schema):
     qemu_disk_size_gb: int | None = None
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
-    image_artifact_id: uuid.UUID
+    image_instance_id: uuid.UUID
 
     @field_validator("repos")
     @classmethod

@@ -18,7 +18,7 @@ from .windows_activation import windows_activation_payload
 #: Deliveries that boot a workspace and carry its Windows activation input.
 BOOT_EVENTS = {
     "task:create_workspace",
-    "task:create_workspace_from_image_artifact",
+    "task:create_workspace_from_image_instance",
     "task:resume_workspace",
 }
 

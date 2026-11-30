@@ -26,22 +26,22 @@ TERMINAL = {
     "workspace:error",
     "image:built",
     "image:build_failed",
-    "image_artifact:created",
-    "image_artifact:failed",
-    "image_artifact:deleted",
-    "image_artifact:delete_failed",
+    "image_instance:created",
+    "image_instance:failed",
+    "image_instance:deleted",
+    "image_instance:delete_failed",
 }
 COMMANDS = {
     "task:create_workspace",
-    "task:create_workspace_from_image_artifact",
+    "task:create_workspace_from_image_instance",
     "task:stop_workspace",
     "task:resume_workspace",
     "task:update_workspace",
     "task:remove_workspace",
     "task:inject_credentials",
     "task:build_image",
-    "task:create_image_artifact",
-    "task:delete_image_artifact",
+    "task:create_image_instance",
+    "task:delete_image_instance",
 }
 
 
@@ -189,7 +189,7 @@ class OperationExecutor:
             row
             and row[2] is None
             and identity.get("failure_event")
-            in {"image:build_failed", "image_artifact:failed"}
+            in {"image:build_failed", "image_instance:failed"}
         )
         needs_recovery = row and (
             unfinished_publication
@@ -429,7 +429,7 @@ class OperationExecutor:
                     },
                 )
         if (
-            event == "image_artifact:failed"
+            event == "image_instance:failed"
             and self.observer is not None
             and hasattr(self.observer, "workspace_incarnation")
         ):

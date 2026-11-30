@@ -20,10 +20,10 @@ import {
   workspaceReturnPath,
   type CredentialLink,
 } from '@/composables/useWorkspaceDraftHandoff'
-import type { ImageArtifact } from '@opencuria/client/types/images'
+import type { ImageInstance } from '@opencuria/client/types/images'
 
 const props = defineProps<{
-  imageArtifact: ImageArtifact
+  imageInstance: ImageInstance
   /** Create from the captured image so the backend always picks its latest version. */
   capturedImageId: string
   disabled?: boolean
@@ -74,7 +74,7 @@ function navigateToCredentials(link: CredentialLink): Promise<void> {
       name: name.value,
       credentialIds: [...selectedCredentialIds.value],
       pluginIds: [...selectedPluginIds.value],
-      imageValue: `captured:${props.imageArtifact.id}`,
+      imageValue: `captured:${props.imageInstance.id}`,
     },
     workspaceReturnPath(route.path),
     link,
@@ -97,9 +97,9 @@ function navigateToCredentials(link: CredentialLink): Promise<void> {
         <form id="clone-from-image-form" class="flex flex-col gap-4" @submit.prevent="handleSubmit">
           <div class="rounded-md border border-border bg-muted/50 p-3 text-sm">
             <div class="mb-1 font-medium text-foreground">
-              {{ props.imageArtifact.name }}
-              <span v-if="props.imageArtifact.version" class="text-muted-foreground"
-                >· v{{ props.imageArtifact.version }} (latest)</span
+              {{ props.imageInstance.name }}
+              <span v-if="props.imageInstance.version" class="text-muted-foreground"
+                >· v{{ props.imageInstance.version }} (latest)</span
               >
             </div>
             <div class="text-xs text-muted-foreground">

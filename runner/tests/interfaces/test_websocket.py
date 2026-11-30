@@ -685,7 +685,7 @@ async def test_image_deletion_uses_runtime_reference(
     interface = WebSocketInterface(service, RunnerSettings(state_dir=str(tmp_path)))
     interface._operations.emit = AsyncMock()
     try:
-        await interface._sio.handlers["/"]["task:delete_image_artifact"](
+        await interface._sio.handlers["/"]["task:delete_image_instance"](
             {
                 "task_id": "delete",
                 "operation_id": "delete",
@@ -693,17 +693,17 @@ async def test_image_deletion_uses_runtime_reference(
                 "runner_id": "runner",
                 "target": "image",
                 "image_instance_id": "image",
-                "image_artifact_id": "physical-reference",
+                "image_ref": "physical-reference",
             }
         )
         delete.assert_awaited_once_with(image_ref="physical-reference")
         event, result = interface._operations.journal.pending()[0]
         assert result["execution_finished"]
         if isinstance(outcome, Exception):
-            assert event == "image_artifact:delete_failed"
+            assert event == "image_instance:delete_failed"
             assert result["outcome_known"]
         else:
-            assert event == "image_artifact:deleted"
+            assert event == "image_instance:deleted"
             assert result["image_instance_id"] == "image"
             assert result["already_absent"] == (outcome == "already_absent")
     finally:
@@ -713,7 +713,7 @@ async def test_image_deletion_uses_runtime_reference(
 class WebSocketCloneWorkspaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_clone_failure_emits_workspace_id(self) -> None:
         service = FakeWorkspaceService()
-        service.images.create_workspace_from_image_artifact = AsyncMock(
+        service.images.create_workspace_from_image_instance = AsyncMock(
             side_effect=RuntimeError("boom")
         )
 
@@ -727,14 +727,14 @@ class WebSocketCloneWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         payload = {
             "task_id": task_id,
             "workspace_id": str(workspace_id),
-            "image_artifact_id": str(uuid.uuid4()),
+            "image_ref": str(uuid.uuid4()),
             "agent_type": "copilot",
             "env_vars": {},
             "ssh_keys": [],
         }
 
         handler = interface._sio.handlers["/"][
-            "task:create_workspace_from_image_artifact"
+            "task:create_workspace_from_image_instance"
         ]
         payload.update(
             operation_id=task_id,

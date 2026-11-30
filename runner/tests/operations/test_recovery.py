@@ -425,7 +425,7 @@ async def test_confirmed_workspace_checkpoint_prevents_recovery_shutdown(tmp_pat
 
 @pytest.mark.parametrize("event,valid", [
     ("task:create_workspace", True),
-    ("task:create_workspace_from_image_artifact", True),
+    ("task:create_workspace_from_image_instance", True),
     ("task:stop_workspace", False),
     ("task:remove_workspace", False),
 ])

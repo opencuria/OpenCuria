@@ -353,14 +353,14 @@ class DeletionProgressRepository:
                 else:
                     payload.update(
                         image_instance_id=str(image.id),
-                        image_artifact_id=image.runner_ref,
+                        image_ref=image.runner_ref,
                     )
                     ImageInstance.objects.filter(pk=image.id).update(
                         status="deleting", deleting_task=task
                     )
                 OperationRepository.prepare(
                     str(task.id),
-                    "task:remove_workspace" if ws else "task:delete_image_artifact",
+                    "task:remove_workspace" if ws else "task:delete_image_instance",
                     payload,
                 )
                 plan.children = {**plan.children, key: str(task.id)}

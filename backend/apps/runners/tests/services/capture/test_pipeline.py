@@ -36,8 +36,8 @@ def test_automatic_stop_capture_resume(service, runner, workspace):
         service,
         runner,
         req.child,
-        "image_artifact:created",
-        image_artifact_id="/capture.qcow2",
+        "image_instance:created",
+        image_ref="/capture.qcow2",
         name="capture",
         size_bytes=123,
     )
@@ -79,7 +79,7 @@ def test_safe_capture_failure_resumes_but_unknown_failure_does_not(
     CaptureService.tick()
     req = CaptureRequest.objects.get(workspace=workspace)
     assert result(
-        service, runner, req.child, "image_artifact:failed", error="safe refusal"
+        service, runner, req.child, "image_instance:failed", error="safe refusal"
     )
     CaptureService.tick()
     req.refresh_from_db()
@@ -95,7 +95,7 @@ def test_journal_interruption_failure_retains_fence(service, runner, stopped_wor
         service,
         runner,
         task,
-        "image_artifact:failed",
+        "image_instance:failed",
         error="Operation interrupted",
         outcome_known=False,
         execution_finished=True,
@@ -183,8 +183,8 @@ def test_capture_resume_child_retains_exact_qemu_resources(
         service,
         runner,
         req.child,
-        "image_artifact:created",
-        image_artifact_id="/capture.qcow2",
+        "image_instance:created",
+        image_ref="/capture.qcow2",
         name="capture",
         size_bytes=123,
     )
@@ -233,7 +233,7 @@ def test_full_success_holds_parent_until_recovery(
     frontend = Mock()
     monkeypatch.setattr(FrontendBusService, "forward_to_frontend", frontend)
     with django_capture_on_commit_callbacks(execute=True):
-        _, stop = async_to_sync(service.image_lifecycle.create_image_artifact)(
+        _, stop = async_to_sync(service.image_lifecycle.create_image_instance)(
             workspace.id, "capture"
         )
     request = CaptureRequest.objects.get(workspace=workspace)
@@ -243,9 +243,9 @@ def test_full_success_holds_parent_until_recovery(
         ("stop", "workspace:stopped", {"credentials_present": False}, "stopped"),
         (
             "capture",
-            "image_artifact:created",
+            "image_instance:created",
             {
-                "image_artifact_id": "/capture.qcow2",
+                "image_ref": "/capture.qcow2",
                 "name": "capture",
                 "size_bytes": 123,
             },
@@ -292,7 +292,7 @@ def test_full_success_holds_parent_until_recovery(
             (service.workspace_lifecycle.resume_workspace, {}),
             (service.workspace_lifecycle.update_workspace, {"qemu_vcpus": 2}),
             (service.workspace_lifecycle.update_workspace, {"credential_ids": []}),
-            (service.image_lifecycle.create_image_artifact, {"name": "overlap"}),
+            (service.image_lifecycle.create_image_instance, {"name": "overlap"}),
         ]:
             with pytest.raises(ConflictError):
                 async_to_sync(method)(workspace.id, **kwargs)
@@ -301,9 +301,9 @@ def test_full_success_holds_parent_until_recovery(
             "remove_workspace",
             "resume_workspace",
             "update_workspace",
-            "create_image_artifact",
+            "create_image_instance",
             "create_workspace",
-            "create_workspace_from_image_artifact",
+            "create_workspace_from_image_instance",
         ]:
             with pytest.raises(ConflictError):
                 TaskRepository.create(
@@ -363,8 +363,8 @@ def test_stopped_capture_final_clear_without_resume(service, runner, stopped_wor
         service,
         runner,
         child,
-        "image_artifact:created",
-        image_artifact_id="/capture.qcow2",
+        "image_instance:created",
+        image_ref="/capture.qcow2",
         name="capture",
         size_bytes=123,
     )
@@ -414,7 +414,7 @@ def test_safe_failure_final_diagnostics_and_recovery_event(
         service,
         runner,
         request.child,
-        "image_artifact:failed" if capture_failed else "image_artifact:created",
+        "image_instance:failed" if capture_failed else "image_instance:created",
         **(
             # Runners send sanitized text plus a code; users see the code's text.
             {
@@ -423,7 +423,7 @@ def test_safe_failure_final_diagnostics_and_recovery_event(
             }
             if capture_failed
             else {
-                "image_artifact_id": "/capture.qcow2",
+                "image_ref": "/capture.qcow2",
                 "name": "capture",
                 "size_bytes": 123,
             }

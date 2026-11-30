@@ -48,7 +48,7 @@ const isValid = computed(
 async function handleSubmit(): Promise<void> {
   if (!isValid.value || !fields.value) return
   submitting.value = true
-  const ok = await workspaceStore.createImageArtifact(props.workspace.id, fields.value.payload())
+  const ok = await workspaceStore.createImageInstance(props.workspace.id, fields.value.payload())
   submitting.value = false
   if (ok) handleClose()
   else

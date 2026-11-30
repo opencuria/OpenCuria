@@ -275,7 +275,7 @@ async def test_finished_capture_enospc_with_exact_scrub_checkpoint_stays_known(
     sio = Socket()
 
     async def handler(data):
-        result = CommandResult('image_artifact:failed', {'error': 'No space left on device /secret'})
+        result = CommandResult('image_instance:failed', {'error': 'No space left on device /secret'})
         return result
 
     sio.handlers["/"] = {event: handler for event in COMMANDS}
@@ -293,7 +293,7 @@ async def test_finished_capture_enospc_with_exact_scrub_checkpoint_stays_known(
     )
     journal.close()
     executor = make_executor(sio, Journal(str(tmp_path)), observer=observer)
-    await sio.handlers["/"]["task:create_image_artifact"](command())
+    await sio.handlers["/"]["task:create_image_instance"](command())
     result = executor.journal.pending()[0][1]
     assert result["execution_finished"] and result["outcome_known"]
     assert result["diagnostic_code"] == "insufficient_storage"

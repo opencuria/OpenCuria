@@ -7,7 +7,7 @@ import {
 import { sharedWorkspaceLabel } from "../src/imageVersions";
 import {
   compatibleRunners,
-  definitionArtifactForRunner,
+  definitionImageInstanceForRunner,
   fitQemuResources,
   isDesktopSizeValid,
   isWorkspaceSettingsChanged,
@@ -169,11 +169,11 @@ describe("workspace images and resources", () => {
     ],
     buildsByDefinition: {
       def: [
-        { runner_id: "r1", status: "active", image_artifact_id: "art-1" },
-        { runner_id: "r2", status: "active", image_artifact_id: "art-2" },
-        { runner_id: "r3", status: "active", image_artifact_id: "art-3" },
+        { runner_id: "r1", status: "active", image_instance_id: "art-1" },
+        { runner_id: "r2", status: "active", image_instance_id: "art-2" },
+        { runner_id: "r3", status: "active", image_instance_id: "art-3" },
       ],
-      old: [{ runner_id: "r1", status: "active", image_artifact_id: "art-x" }],
+      old: [{ runner_id: "r1", status: "active", image_instance_id: "art-x" }],
     },
     capturedImages: [
       {
@@ -196,8 +196,8 @@ describe("workspace images and resources", () => {
         (entry) => entry.id,
       ),
     ).toEqual(["r1", "r2"]);
-    expect(definitionArtifactForRunner(definition, "r2")).toBe("art-2");
-    expect(definitionArtifactForRunner(definition, "")).toBe("art-1");
+    expect(definitionImageInstanceForRunner(definition, "r2")).toBe("art-2");
+    expect(definitionImageInstanceForRunner(definition, "")).toBe("art-1");
     expect(
       compatibleRunners(options.captured[0], [runner("r1"), runner("r2")]).map(
         (entry) => entry.id,
@@ -218,7 +218,7 @@ describe("workspace images and resources", () => {
         },
       ],
       buildsByDefinition: {
-        win: [{ runner_id: "r1", status: "active", image_artifact_id: "a" }],
+        win: [{ runner_id: "r1", status: "active", image_instance_id: "a" }],
       },
       capturedImages: [],
       runners: [runner("r1")],

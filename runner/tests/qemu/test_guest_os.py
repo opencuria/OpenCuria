@@ -368,14 +368,14 @@ def _capture_runtime(tmp_path: Path, guest: str) -> QemuRuntime:
     return runtime
 
 
-_ARTIFACT = "11111111-1111-4111-8111-111111111111"
+_IMAGE = "11111111-1111-4111-8111-111111111111"
 _OPERATION = "22222222-2222-4222-8222-222222222222"
 
 
 async def test_windows_capture_generalizes_a_copy_and_keeps_the_source(tmp_path) -> None:
     runtime = _capture_runtime(tmp_path, WINDOWS)
-    await runtime.create_image_artifact(
-        "ws", "Captured", artifact_id=_ARTIFACT, operation_id=_OPERATION,
+    await runtime.create_image_instance(
+        "ws", "Captured", image_instance_id=_IMAGE, operation_id=_OPERATION,
         credential_clean=True,
     )
     copy_id = f"image-capture-{_OPERATION}"
@@ -392,8 +392,8 @@ async def test_failed_generalize_removes_the_copy_and_publishes_nothing(tmp_path
     runtime = _capture_runtime(tmp_path, WINDOWS)
     runtime._await_generalized.side_effect = OperationError(GENERALIZE_FAILED, "x")
     with pytest.raises(OperationError):
-        await runtime.create_image_artifact(
-            "ws", "Captured", artifact_id=_ARTIFACT, operation_id=_OPERATION,
+        await runtime.create_image_instance(
+            "ws", "Captured", image_instance_id=_IMAGE, operation_id=_OPERATION,
             credential_clean=True,
         )
     runtime._publish_capture.assert_not_awaited()
@@ -402,8 +402,8 @@ async def test_failed_generalize_removes_the_copy_and_publishes_nothing(tmp_path
 
 async def test_linux_capture_publishes_the_source_disk_unchanged(tmp_path) -> None:
     runtime = _capture_runtime(tmp_path, LINUX)
-    await runtime.create_image_artifact(
-        "ws", "Captured", artifact_id=_ARTIFACT, operation_id=_OPERATION,
+    await runtime.create_image_instance(
+        "ws", "Captured", image_instance_id=_IMAGE, operation_id=_OPERATION,
         credential_clean=True,
     )
     runtime._prepare_capture_copy.assert_not_awaited()
@@ -415,8 +415,8 @@ async def test_linux_capture_publishes_the_source_disk_unchanged(tmp_path) -> No
 async def test_capture_still_requires_scrub_proof(tmp_path) -> None:
     runtime = _capture_runtime(tmp_path, WINDOWS)
     with pytest.raises(RuntimeError, match="scrub proof"):
-        await runtime.create_image_artifact(
-            "ws", "Captured", artifact_id=_ARTIFACT, operation_id=_OPERATION
+        await runtime.create_image_instance(
+            "ws", "Captured", image_instance_id=_IMAGE, operation_id=_OPERATION
         )
     runtime._prepare_capture_copy.assert_not_awaited()
 

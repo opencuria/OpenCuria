@@ -521,7 +521,7 @@ export function createRunnersApi(getApi: () => ApiClient) {
 
 /** Deferred or forced removal of images, builds and definitions. */
 export function createDeletionsApi(getApi: () => ApiClient) {
-  const base = "/image-artifacts/deletions/";
+  const base = "/image-instances/deletions/";
   return {
     list: (signal?: AbortSignal) =>
       getApi().get<DeletionRequest[]>(base, signal),

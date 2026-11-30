@@ -14,7 +14,7 @@ const ubuntu = {
 };
 const readyBuilds = {
   "def-1": [
-    { runner_id: "runner-1", status: "active", image_artifact_id: "a1" },
+    { runner_id: "runner-1", status: "active", image_instance_id: "a1" },
   ],
 };
 

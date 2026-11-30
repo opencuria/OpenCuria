@@ -109,7 +109,7 @@ class WorkspaceCapacityRepository:
             | Q(
                 task__type__in=[
                     TaskType.CREATE_WORKSPACE,
-                    TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT,
+                    TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
                     TaskType.RESUME_WORKSPACE,
                 ],
                 task__status=TaskStatus.COMPLETED,

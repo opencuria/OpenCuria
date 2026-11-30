@@ -156,7 +156,7 @@ class Journal:
                 return False
             if identity.get("command") in {
                 "task:create_workspace",
-                "task:create_workspace_from_image_artifact",
+                "task:create_workspace_from_image_instance",
             }:
                 terminal = json.loads(result) if result else None
                 if (
@@ -204,7 +204,7 @@ class Journal:
                 "workspace_id",
                 "build_job_id",
                 "image_instance_id",
-                "image_artifact_id",
+                "image_ref",
                 "image_path",
             )
             if k in data
@@ -212,10 +212,10 @@ class Journal:
         failure = (
             "image:build_failed"
             if event == "task:build_image"
-            else "image_artifact:delete_failed"
-            if event == "task:delete_image_artifact"
-            else "image_artifact:failed"
-            if event == "task:create_image_artifact"
+            else "image_instance:delete_failed"
+            if event == "task:delete_image_instance"
+            else "image_instance:failed"
+            if event == "task:create_image_instance"
             else "workspace:error"
         )
         identity["failure_event"] = failure

@@ -11,24 +11,24 @@ import { Button } from '@/components/ui/button'
 import { retentionLabel } from '@opencuria/chat-core/imageVersions'
 import { formatDate } from '@/lib/utils'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
-import type { ImageArtifact } from '@opencuria/client/types/images'
+import type { ImageInstance } from '@opencuria/client/types/images'
 
 defineProps<{
-  versions: ImageArtifact[]
+  versions: ImageInstance[]
   /** Latest versions can only be removed together with the image. */
   canDelete?: boolean
 }>()
 
-const emit = defineEmits<{ delete: [version: ImageArtifact] }>()
+const emit = defineEmits<{ delete: [version: ImageInstance] }>()
 
-function badgeVariant(version: ImageArtifact): 'default' | 'secondary' | 'outline' | 'destructive' {
+function badgeVariant(version: ImageInstance): 'default' | 'secondary' | 'outline' | 'destructive' {
   if (version.status === 'failed') return 'destructive'
   if (version.retention === 'latest') return 'default'
   if (version.retention === 'expires_when_unused') return 'outline'
   return 'secondary'
 }
 
-function deletable(version: ImageArtifact): boolean {
+function deletable(version: ImageInstance): boolean {
   return (
     !version.is_latest &&
     !['capturing', 'building', 'pending_deletion', 'deleting', 'deleted'].includes(version.status)
@@ -36,7 +36,7 @@ function deletable(version: ImageArtifact): boolean {
 }
 
 /** "Sep 6, 07:07 AM · 2.1 GiB · Used by 2 workspaces"; unknown sizes are left out. */
-function details(version: ImageArtifact): string {
+function details(version: ImageInstance): string {
   const count = version.workspace_count ?? 0
   const used = count ? `Used by ${count} ${count === 1 ? 'workspace' : 'workspaces'}` : ''
   return [

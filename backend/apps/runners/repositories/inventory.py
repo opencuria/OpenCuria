@@ -133,7 +133,7 @@ class InventoryRepository:
                             and (
                                 invalid_publication
                                 or (
-                                    str(i.id) == metadata.get("artifact_id")
+                                    str(i.id) == metadata.get("image_instance_id")
                                     and i.creating_task_id is not None
                                     and str(i.creating_task_id)
                                     == metadata.get("operation_id")
@@ -146,11 +146,11 @@ class InventoryRepository:
                                 )
                                 or (
                                     not invalid_publication
-                                    and str(i.id) == metadata.get("artifact_id")
+                                    and str(i.id) == metadata.get("image_instance_id")
                                 )
                             )
                         ]
-                        asserted_id = metadata.get("artifact_id")
+                        asserted_id = metadata.get("image_instance_id")
                         image = candidates[0] if len(candidates) == 1 else None
                         if (
                             image

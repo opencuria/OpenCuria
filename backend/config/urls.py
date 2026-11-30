@@ -37,8 +37,8 @@ from apps.runners.api.git import git_router
 from apps.runners.api.image_definitions import image_definition_router
 from apps.runners.api.images import (
     captured_image_router,
-    image_artifact_router,
-    workspace_image_artifact_router,
+    image_instance_router,
+    workspace_image_instance_router,
 )
 from apps.runners.api.interactive_sessions import interactive_session_router
 from apps.runners.api.processes import process_router
@@ -84,13 +84,13 @@ api.add_router("/runners/", runner_router)
 api.add_router("/workspaces/", workspace_router)
 api.add_router("/workspaces/", interactive_session_router)
 api.add_router("/workspaces/", process_router)
-api.add_router("/workspaces/", workspace_image_artifact_router)
+api.add_router("/workspaces/", workspace_image_instance_router)
 api.add_router("/workspaces/", git_router)
 api.add_router("/workspaces/", commit_message_router)
 api.add_router("/workspaces/", voice_router)
 api.add_router("/workspaces/", workspace_file_router)
 api.add_router("/voice/", voice_settings_router)
-api.add_router("/image-artifacts/", image_artifact_router)
+api.add_router("/image-instances/", image_instance_router)
 api.add_router("/captured-images/", captured_image_router)
 api.add_router("/credential-services/", credential_service_router)
 api.add_router("/credential-services/", service_oauth_router)

@@ -61,7 +61,7 @@ def test_real_harness_admission_rollback_under_lifecycle_fence(
     monkeypatch.setattr(harness.conversation_events, "emit", notify)
     start = harness.start_run
     lifecycle = Task.objects.create(
-        runner=schedule.workspace.runner, type="create_image_artifact", status="failed"
+        runner=schedule.workspace.runner, type="create_image_instance", status="failed"
     )
     created = []
 

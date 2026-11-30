@@ -325,7 +325,7 @@ def test_shared_physical_alias_is_unverified_not_missing(runner):
 
 
 @pytest.mark.parametrize("operation_matches", [False, True])
-def test_qemu_uuid_manifest_requires_artifact_and_operation(runner, operation_matches):
+def test_qemu_uuid_manifest_requires_instance_and_operation(runner, operation_matches):
     from apps.runners.models.images import ImageInstance
     from apps.runners.models.workspaces import Task
 
@@ -345,7 +345,7 @@ def test_qemu_uuid_manifest_requires_artifact_and_operation(runner, operation_ma
                 "managed": True,
                 "state": "ready",
                 "metadata": {
-                    "artifact_id": str(image.id),
+                    "image_instance_id": str(image.id),
                     "operation_id": str(task.id)
                     if operation_matches
                     else str(uuid.uuid4()),

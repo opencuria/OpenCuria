@@ -1,4 +1,4 @@
-"""Workspace image artifacts: capture, delete and clone workspaces."""
+"""Workspace image instances: capture, delete and clone workspaces."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 import libvirt
 import structlog
 
-from ..base import ImageArtifactInfo
+from ..base import ImageInstanceInfo
 from ..diagnostics import IMAGE_INVALID, IMAGE_UNAVAILABLE, OperationRejectedError
 from .builds import QemuImageBuilds
 from .guest_os import LINUX, GuestOS
@@ -21,35 +21,35 @@ from .storage import storage_mutation, workspace_mutation
 logger = structlog.get_logger(__name__)
 
 
-class QemuImageArtifacts(QemuImageBuilds):
+class QemuImageInstances(QemuImageBuilds):
     """Capture workspaces as images and create workspaces from them."""
 
     @workspace_mutation
-    async def create_image_artifact(
+    async def create_image_instance(
         self,
         instance_id: str,
         name: str,
         *,
-        artifact_id: str | None = None,
+        image_instance_id: str | None = None,
         operation_id: str | None = None,
         credential_clean: bool = False,
-    ) -> ImageArtifactInfo:
+    ) -> ImageInstanceInfo:
         """Capture only a proven scrubbed, fully shut off guest; no live freeze.
 
         Guests that must be generalized (Windows) are never modified: a
         disposable copy on an overlay of the stopped disk is generalized and
         published instead, so the source keeps its identity and license.
         """
-        if not credential_clean or not artifact_id or not operation_id:
+        if not credential_clean or not image_instance_id or not operation_id:
             raise RuntimeError(
                 "Capture requires deterministic identity and scrub proof"
             )
-        artifact_id = str(uuid.UUID(artifact_id))
-        target = self._managed_image_path(artifact_id)
+        image_instance_id = str(uuid.UUID(image_instance_id))
+        target = self._managed_image_path(image_instance_id)
         guest = await self._resolve_guest(instance_id)
         manifest_fields = {
             "operation_id": operation_id,
-            "artifact_id": artifact_id,
+            "image_instance_id": image_instance_id,
             "instance_id": instance_id,
             "name": name,
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -72,8 +72,8 @@ class QemuImageArtifacts(QemuImageBuilds):
                 )
             finally:
                 await self._cleanup_build_instance(copy_id)
-        return ImageArtifactInfo(
-            artifact_id,
+        return ImageInstanceInfo(
+            image_instance_id,
             instance_id,
             name,
             datetime.fromisoformat(manifest["created_at"]),
@@ -140,9 +140,9 @@ class QemuImageArtifacts(QemuImageBuilds):
             raise RuntimeError("Interrupted capture resources remain present")
 
     @storage_mutation
-    async def delete_image_artifact(self, artifact_id: str) -> None:
+    async def delete_image_instance(self, image_ref: str) -> None:
         """Full graph rescan; unknown inspection never proves zero dependencies."""
-        target = await asyncio.to_thread(self._managed_image_path, artifact_id)
+        target = await asyncio.to_thread(self._managed_image_path, image_ref)
         scan = await self.inventory()
         if not scan.complete:
             raise RuntimeError("Incomplete inventory blocks deletion")
@@ -186,9 +186,9 @@ class QemuImageArtifacts(QemuImageBuilds):
         await asyncio.to_thread(unlink_publication)
 
     @workspace_mutation
-    async def create_workspace_from_image_artifact(
+    async def create_workspace_from_image_instance(
         self,
-        artifact_id: str,
+        image_ref: str,
         new_instance_id: str,
         *,
         qemu_vcpus: int | None = None,
@@ -197,8 +197,8 @@ class QemuImageArtifacts(QemuImageBuilds):
         guest_os: str | None = None,
     ) -> str:
         """Clone one guest, keeping readiness outside the storage graph lock."""
-        instance_id = await self._create_workspace_from_image_artifact(
-            artifact_id,
+        instance_id = await self._create_workspace_from_image_instance(
+            image_ref,
             new_instance_id,
             qemu_vcpus=qemu_vcpus,
             qemu_memory_mb=qemu_memory_mb,
@@ -210,9 +210,9 @@ class QemuImageArtifacts(QemuImageBuilds):
         return instance_id
 
     @storage_mutation
-    async def _create_workspace_from_image_artifact(
+    async def _create_workspace_from_image_instance(
         self,
-        artifact_id: str,
+        image_ref: str,
         new_instance_id: str,
         *,
         qemu_vcpus: int | None = None,
@@ -220,9 +220,9 @@ class QemuImageArtifacts(QemuImageBuilds):
         qemu_disk_size_gb: int | None = None,
         guest_os: str | None = None,
     ) -> str:
-        """Create a workspace from an image artifact.
+        """Create a workspace from an image instance.
 
-        Creates a new QCOW2 overlay backed by the artifact image
+        Creates a new QCOW2 overlay backed by the published image
         and starts a new VM.
         """
         await asyncio.to_thread(self._assert_workspace_domain_absent, new_instance_id)
@@ -239,10 +239,10 @@ class QemuImageArtifacts(QemuImageBuilds):
         self._validate_workspace_resources(
             qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb
         )
-        snapshot_path = self._managed_image_path(artifact_id)
+        snapshot_path = self._managed_image_path(image_ref)
         if not snapshot_path.exists():
             raise OperationRejectedError(
-                IMAGE_UNAVAILABLE, f"Image artifact {artifact_id} not found"
+                IMAGE_UNAVAILABLE, f"Image {image_ref} not found"
             )
 
         if not snapshot_path.with_suffix(".manifest.json").exists():
@@ -286,7 +286,7 @@ class QemuImageArtifacts(QemuImageBuilds):
 
         logger.info(
             "vm_workspace_cloned",
-            snapshot_id=artifact_id,
+            snapshot_id=image_ref,
             new_instance_id=new_instance_id,
         )
         return new_instance_id

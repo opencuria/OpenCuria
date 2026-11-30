@@ -77,8 +77,8 @@ class BarrierRuntime:
         self.state = "running"
         return self.instance_id
 
-    async def create_workspace_from_image_artifact(
-        self, artifact, workspace_id, **kwargs
+    async def create_workspace_from_image_instance(
+        self, image_ref, workspace_id, **kwargs
     ):
         return await self.create_workspace(None)
 
@@ -256,7 +256,7 @@ async def test_clone_preserves_creating_entry_and_identity_during_inventory(tmp_
     runtime.exists = False
     service.registry._cache.clear()
     task = asyncio.create_task(
-        service.images.create_workspace_from_image_artifact("base", ws_id, "qemu")
+        service.images.create_workspace_from_image_instance("base", ws_id, "qemu")
     )
     await runtime.entered.wait()
     canonical = service.registry.get_cached(ws_id)
@@ -305,7 +305,7 @@ async def test_incomplete_create_failure_is_preserved_for_recovery(tmp_path):
     interface._operations.journal.close()
 
 
-@pytest.mark.parametrize("creation", ["base", "artifact"])
+@pytest.mark.parametrize("creation", ["base", "image_instance"])
 async def test_duplicate_create_preserves_existing_physical_registry_identity(
     tmp_path, creation
 ):
@@ -313,7 +313,7 @@ async def test_duplicate_create_preserves_existing_physical_registry_identity(
     canonical = service.registry.get_cached(ws_id)
     canonical.credentials_present = False
     runtime.create_workspace = AsyncMock()
-    runtime.create_workspace_from_image_artifact = AsyncMock()
+    runtime.create_workspace_from_image_instance = AsyncMock()
     try:
         with pytest.raises(OperationRejectedError, match="already exists"):
             if creation == "base":
@@ -321,12 +321,12 @@ async def test_duplicate_create_preserves_existing_physical_registry_identity(
                     [], workspace_id=ws_id, base_image_path="/managed/base.qcow2"
                 )
             else:
-                await service.images.create_workspace_from_image_artifact("base", ws_id)
+                await service.images.create_workspace_from_image_instance("base", ws_id)
         assert service.registry.get_cached(ws_id) is canonical
         assert canonical.instance_id == runtime.instance_id
         assert canonical.credentials_present is False
         runtime.create_workspace.assert_not_awaited()
-        runtime.create_workspace_from_image_artifact.assert_not_awaited()
+        runtime.create_workspace_from_image_instance.assert_not_awaited()
     finally:
         interface._operations.journal.close()
 

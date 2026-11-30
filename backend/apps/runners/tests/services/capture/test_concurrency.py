@@ -80,7 +80,7 @@ def test_any_busy_session_refuses_capture_without_mutations(
         lambda: CaptureService.allocate(
             workspace.id, "capture", has_busy_agent=has_busy_agent
         ),
-        lambda: async_to_sync(service.image_lifecycle.create_image_artifact)(
+        lambda: async_to_sync(service.image_lifecycle.create_image_instance)(
             workspace.id, "capture"
         ),
     ]:

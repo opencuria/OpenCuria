@@ -57,15 +57,15 @@ def operation(kind, runner, workspace, user, definition):
             task_type=kind,
             operation_payload={"workspace_id": str(workspace.id)},
         )
-        if kind in {"create_image_artifact", "delete_image"}:
+        if kind in {"create_image_instance", "delete_image"}:
             image = ImageInstance.objects.create(
                 runner=runner,
                 name="Matrix image",
-                status="capturing" if kind == "create_image_artifact" else "deleting",
+                status="capturing" if kind == "create_image_instance" else "deleting",
                 **capture_version_fields(runner, None),
-                creating_task=task if kind == "create_image_artifact" else None,
+                creating_task=task if kind == "create_image_instance" else None,
                 deleting_task=task if kind == "delete_image" else None,
-                origin_workspace=workspace if kind == "create_image_artifact" else None,
+                origin_workspace=workspace if kind == "create_image_instance" else None,
                 runner_ref="/matrix.qcow2",
             )
     command = LifecycleCommand.objects.get(task=task)
@@ -259,7 +259,7 @@ def test_stale_heartbeat_matrix(runner, workspace, user, definition, kind):
         "update_workspace",
         "remove_workspace",
         "create_workspace",
-        "create_image_artifact",
+        "create_image_instance",
     ],
 )
 def test_newer_owner_matrix(runner, workspace, user, definition, kind):

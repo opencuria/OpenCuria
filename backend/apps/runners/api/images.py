@@ -1,4 +1,4 @@
-"""Captured images, image artifacts from workspaces and image deletion."""
+"""Captured images, image instances from workspaces and image deletion."""
 
 from __future__ import annotations
 
@@ -23,11 +23,11 @@ from ..exceptions import (
 from ..schemas.images import (
     CapturedImageOut,
     CapturedImageUpdateIn,
-    ImageArtifactCreateIn,
-    ImageArtifactCreateOut,
     ImageDeletionIn,
-    WorkspaceFromImageArtifactIn,
-    WorkspaceFromImageArtifactOut,
+    ImageInstanceCreateIn,
+    ImageInstanceCreateOut,
+    WorkspaceFromImageInstanceIn,
+    WorkspaceFromImageInstanceOut,
 )
 from ..services import get_runner_service
 from .common import (
@@ -38,10 +38,10 @@ from .image_presenters import (
     captured_image_to_out,
 )
 
-workspace_image_artifact_router = Router(tags=["image-artifacts"])
+workspace_image_instance_router = Router(tags=["image-instances"])
 
 
-image_artifact_router = Router(tags=["image-artifacts"])
+image_instance_router = Router(tags=["image-instances"])
 
 
 def _deletion_response(request, action, *args):
@@ -61,7 +61,7 @@ def _deletion_response(request, action, *args):
         return error_status(409, exc)
 
 
-@image_artifact_router.post(
+@image_instance_router.post(
     "/deletions/preview/",
     response={200: dict, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
 )
@@ -72,7 +72,7 @@ def preview_image_deletion(request: HttpRequest, payload: ImageDeletionIn):
     )
 
 
-@image_artifact_router.post(
+@image_instance_router.post(
     "/deletions/", response={200: dict, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut}
 )
 def request_image_deletion(request: HttpRequest, payload: ImageDeletionIn):
@@ -87,7 +87,7 @@ def request_image_deletion(request: HttpRequest, payload: ImageDeletionIn):
     )
 
 
-@image_artifact_router.get(
+@image_instance_router.get(
     "/deletions/",
     response={200: list[dict], 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
 )
@@ -95,7 +95,7 @@ def list_image_deletions(request: HttpRequest):
     return _deletion_response(request, "list")
 
 
-@image_artifact_router.post(
+@image_instance_router.post(
     "/deletions/{request_id}/cancel/",
     response={200: dict, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
 )
@@ -158,7 +158,7 @@ def rename_captured_image(
 @captured_image_router.post(
     "/{captured_image_id}/workspaces/",
     response={
-        202: WorkspaceFromImageArtifactOut,
+        202: WorkspaceFromImageInstanceOut,
         403: ErrorOut,
         404: ErrorOut,
         409: ErrorOut,
@@ -168,7 +168,7 @@ def rename_captured_image(
 async def create_workspace_from_captured_image(
     request: HttpRequest,
     captured_image_id: uuid.UUID,
-    payload: WorkspaceFromImageArtifactIn,
+    payload: WorkspaceFromImageInstanceIn,
 ):
     if not check_api_key_permission(request, APIKeyPermission.IMAGES_CLONE):
         return api_key_permission_denied(APIKeyPermission.IMAGES_CLONE.value)
@@ -186,8 +186,8 @@ async def create_workspace_from_captured_image(
             request.user, org_id, captured_image_id
         )
         provisioning = service.workspace_provisioning
-        workspace, task = await provisioning.create_workspace_from_image_artifact(
-            image_artifact_id=latest.id,
+        workspace, task = await provisioning.create_workspace_from_image_instance(
+            image_instance_id=latest.id,
             name=payload.name,
             credential_ids=payload.credential_ids,
             user=request.user,
@@ -199,7 +199,7 @@ async def create_workspace_from_captured_image(
         )([workspace.id])
         return Status(
             202,
-            WorkspaceFromImageArtifactOut(
+            WorkspaceFromImageInstanceOut(
                 workspace_id=workspace.id,
                 task_id=task.id,
                 status=workspace.status,
@@ -210,22 +210,22 @@ async def create_workspace_from_captured_image(
         return _captured_image_errors(exc)
 
 
-@workspace_image_artifact_router.post(
-    "/{workspace_id}/image-artifacts/",
-    response={202: ImageArtifactCreateOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
-    summary="Create an image artifact from a workspace",
+@workspace_image_instance_router.post(
+    "/{workspace_id}/image-instances/",
+    response={202: ImageInstanceCreateOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    summary="Capture an image instance from a workspace",
 )
-async def create_workspace_image_artifact(
-    request: HttpRequest, workspace_id: uuid.UUID, payload: ImageArtifactCreateIn
+async def create_workspace_image_instance(
+    request: HttpRequest, workspace_id: uuid.UUID, payload: ImageInstanceCreateIn
 ):
-    """Create an image artifact from a workspace."""
+    """Capture an image instance from a workspace."""
     if not check_api_key_permission(request, APIKeyPermission.IMAGES_CREATE):
         return api_key_permission_denied(APIKeyPermission.IMAGES_CREATE.value)
     org_id = get_organization_id(request)
     service = get_runner_service()
     try:
         await get_owned_workspace_async(request, org_id, workspace_id)
-        workspace, task = await service.image_lifecycle.create_image_artifact(
+        workspace, task = await service.image_lifecycle.create_image_instance(
             workspace_id=workspace_id,
             name=payload.name,
             organization_id=org_id,
@@ -233,7 +233,7 @@ async def create_workspace_image_artifact(
             message=payload.message,
         )
         return Status(
-            202, ImageArtifactCreateOut(task_id=task.id, workspace_id=workspace.id)
+            202, ImageInstanceCreateOut(task_id=task.id, workspace_id=workspace.id)
         )
     except ConflictError as e:
         return Status(409, ErrorOut(detail=e.message, code="conflict"))

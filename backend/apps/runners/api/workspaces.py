@@ -89,12 +89,12 @@ async def create_workspace(request: HttpRequest, payload: WorkspaceCreateIn):
 
     service = get_runner_service()
     try:
-        if not payload.image_artifact_id:
+        if not payload.image_instance_id:
             return Status(
                 409,
                 ErrorOut(
-                    detail="An image artifact must be selected to create a workspace",
-                    code="image_artifact_required",
+                    detail="An image version must be selected to create a workspace",
+                    code="image_instance_required",
                 ),
             )
         workspace, task = await service.workspace_provisioning.create_workspace(
@@ -107,7 +107,7 @@ async def create_workspace(request: HttpRequest, payload: WorkspaceCreateIn):
             desktop_height=payload.desktop_height,
             credential_ids=payload.credential_ids,
             runner_id=payload.runner_id,
-            image_artifact_id=payload.image_artifact_id,
+            image_instance_id=payload.image_instance_id,
             user=request.user,
             organization_id=org_id,
             plugin_ids=payload.plugin_ids,

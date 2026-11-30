@@ -144,7 +144,7 @@ class CaptureService:
         """Allocate the next workflow-selected child inside the current lock."""
         kind = {
             "stop": "stop_workspace",
-            "capture": "create_image_artifact",
+            "capture": "create_image_instance",
             "resume": "resume_workspace",
         }[phase]
         return CaptureRepository.create_child(request, ws, phase, kind)

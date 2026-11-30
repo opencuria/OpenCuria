@@ -267,9 +267,9 @@ class WorkspaceService:
             for resource in scan["resources"]:
                 meta = resource["metadata"]
                 op = meta.get("operation_id")
-                image = meta.get("artifact_id")
+                image = meta.get("image_instance_id")
                 failure = identity.get("failure_event")
-                capture = failure == "image_artifact:failed"
+                capture = failure == "image_instance:failed"
                 target = identity.get("workspace_id") if capture else image
                 if (
                     op != identity.get("operation_id")
@@ -299,13 +299,13 @@ class WorkspaceService:
                         **size_details,
                     }
                 if (
-                    failure == "image_artifact:failed"
+                    failure == "image_instance:failed"
                     and meta.get("credential_clean") is True
                 ):
                     await self._recover_image_publication(identity)
-                    return "image_artifact:created", {
+                    return "image_instance:created", {
                         **identity,
-                        "image_artifact_id": image,
+                        "image_ref": image,
                         "name": meta["name"],
                         "created_at": meta["created_at"],
                         "size_bytes": meta["size_bytes"],
@@ -330,14 +330,14 @@ class WorkspaceService:
         outliving the execution fence. Only disposable build guests are removed.
         """
         failure = identity.get("failure_event")
-        if failure in {"image:build_failed", "image_artifact:failed"}:
+        if failure in {"image:build_failed", "image_instance:failed"}:
             await self._recover_image_publication(identity)
         if failure == "image:build_failed":
             recover = getattr(self._runtime, "recover_interrupted_build", None)
             if recover is not None:
                 await recover(identity["operation_id"])
-        elif failure in {"workspace:error", "image_artifact:failed"}:
-            if failure == "image_artifact:failed":
+        elif failure in {"workspace:error", "image_instance:failed"}:
+            if failure == "image_instance:failed":
                 # A capture may have left its disposable generalize copy.
                 recover_copy = getattr(self._runtime, "recover_interrupted_capture", None)
                 if recover_copy is not None and identity.get("operation_id"):

@@ -31,8 +31,8 @@ def resume_child(service, runner, workspace):
         service,
         runner,
         request.child,
-        "image_artifact:created",
-        image_artifact_id="/capture.qcow2",
+        "image_instance:created",
+        image_ref="/capture.qcow2",
         name="capture",
         size_bytes=123,
     )

@@ -319,7 +319,7 @@ class ImageGenerationRepository:
             if (
                 not task
                 or not image
-                or task.type != TaskType.CREATE_IMAGE_ARTIFACT
+                or task.type != TaskType.CREATE_IMAGE_INSTANCE
                 or str(task.workspace_id) != str(workspace_id)
                 or task.runner_id != image.runner_id
                 or (runner_id is not None and str(task.runner_id) != str(runner_id))

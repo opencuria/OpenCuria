@@ -89,7 +89,7 @@ def report(runner, image, *, virtual_bytes=50 * GIB, complete=True):
                     "virtual_bytes": virtual_bytes,
                     "allocated_bytes": GIB,
                     "metadata": {
-                        "artifact_id": str(image.id),
+                        "image_instance_id": str(image.id),
                         "operation_id": str(image.creating_task_id),
                     },
                 }
@@ -190,12 +190,12 @@ def test_capture_corrects_source_disk_before_replacement_admission(
     command = LifecycleCommand.objects.get(task=task)
     data = OperationRepository.envelope(command, command.payload)
     data.update(
-        image_artifact_id="/images/actual.qcow2",
+        image_ref="/images/actual.qcow2",
         name="Actual disk",
         min_disk_size_gb=50,
     )
     assert RunnerService().apply_operation_result(
-        str(runner.id), "image_artifact:created", data
+        str(runner.id), "image_instance:created", data
     )
     stopped_workspace.refresh_from_db()
     assert stopped_workspace.qemu_disk_size_gb == 50

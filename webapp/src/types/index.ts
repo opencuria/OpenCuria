@@ -49,8 +49,8 @@ export enum TaskType {
   RESUME_WORKSPACE = 'resume_workspace',
   REMOVE_WORKSPACE = 'remove_workspace',
   START_TERMINAL = 'start_terminal',
-  CREATE_IMAGE_ARTIFACT = 'create_image_artifact',
-  CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT = 'create_workspace_from_image_artifact',
+  CREATE_IMAGE_INSTANCE = 'create_image_instance',
+  CREATE_WORKSPACE_FROM_IMAGE_INSTANCE = 'create_workspace_from_image_instance',
   BUILD_IMAGE = 'build_image',
 }
 

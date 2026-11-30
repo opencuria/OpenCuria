@@ -107,7 +107,7 @@ describe("REST endpoint wrappers", () => {
     const client = clientOptions().create(fetch);
     await client.workspaces.create({
       name: "demo",
-      image_id: "artifact",
+      image_id: "instance",
       runner_id: "runner",
       qemu_vcpus: 4,
     });
@@ -138,7 +138,7 @@ describe("REST endpoint wrappers", () => {
       ["/workspaces/ws%2F1/stop/", "POST"],
       ["/workspaces/ws%2F1/resume/", "POST"],
       ["/workspaces/ws%2F1/recreate/", "POST"],
-      ["/workspaces/ws%2F1/image-artifacts/", "POST"],
+      ["/workspaces/ws%2F1/image-instances/", "POST"],
       ["/workspaces/ws%2F1/", "DELETE"],
       ["/runners/", "GET"],
       ["/plugins/", "GET"],
@@ -150,7 +150,7 @@ describe("REST endpoint wrappers", () => {
     ]);
     expect(JSON.parse(calls[0].body!)).toEqual({
       name: "demo",
-      image_artifact_id: "artifact",
+      image_instance_id: "instance",
       runner_id: "runner",
       qemu_vcpus: 4,
     });

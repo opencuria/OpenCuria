@@ -25,9 +25,9 @@ from ...exceptions import (
     RunnerOfflineError,
 )
 from ...provisioning import (
+    clones_image_instance,
     disk_size_for,
     provisioning_command,
-    uses_artifact_clone,
     validate_repository_urls,
 )
 from ..qemu_resources import resolve_qemu_resources, validate_runner_qemu_limits
@@ -103,14 +103,14 @@ class WorkspaceProvisioningService:
         if image.build_job_id is None and image.created_by_id != getattr(
             user, "id", None
         ):
-            raise NotFoundError("ImageArtifact", str(image.id))
+            raise NotFoundError("Image version", str(image.id))
         selected_build_job = image.build_job
         if selected_build_job is not None:
             if (
                 selected_build_job.status != "active"
                 or selected_build_job.current_generation_id != image.id
             ):
-                raise ConflictError("Selected image artifact is not active on runner")
+                raise ConflictError("Selected image version is not active on runner")
             origin_definition = selected_build_job.image_definition
             if origin_definition is not None and not origin_definition.is_active:
                 raise ConflictError(
@@ -122,13 +122,13 @@ class WorkspaceProvisioningService:
 
         if runner is None:
             raise ConflictError(
-                f"Image artifact '{image.id}' is missing runner placement"
+                f"Image version '{image.id}' is missing runner placement"
             )
         if organization_id and runner.organization_id != organization_id:
-            raise NotFoundError("ImageArtifact", str(image.id))
+            raise NotFoundError("Image version", str(image.id))
         if requested_runner_id is not None and requested_runner_id != runner.id:
             raise ConflictError(
-                "Selected runner does not have the selected image artifact"
+                "Selected runner does not have the selected image version"
             )
         return runner
 
@@ -144,7 +144,7 @@ class WorkspaceProvisioningService:
         desktop_height: int | None = None,
         credential_ids: list[uuid.UUID] | None = None,
         runner_id: uuid.UUID | None = None,
-        image_artifact_id: uuid.UUID | None = None,
+        image_instance_id: uuid.UUID | None = None,
         user=None,
         organization_id: uuid.UUID | None = None,
         plugin_ids: list[uuid.UUID] | None = None,
@@ -158,8 +158,8 @@ class WorkspaceProvisioningService:
 
         Returns the created Workspace and Task records.
         """
-        if image_artifact_id is None:
-            raise ConflictError("An image artifact is required")
+        if image_instance_id is None:
+            raise ConflictError("An image version is required")
         repos = validate_repository_urls(repos)
 
         resolved = (
@@ -171,13 +171,13 @@ class WorkspaceProvisioningService:
         )
 
         selected_image = await sync_to_async(self.image_instances.get_by_id)(
-            image_artifact_id
+            image_instance_id
         )
         if selected_image is None:
-            raise NotFoundError("ImageArtifact", str(image_artifact_id))
+            raise NotFoundError("Image version", str(image_instance_id))
 
         if selected_image.status != "ready":
-            raise ConflictError(f"Image artifact '{image_artifact_id}' is not ready")
+            raise ConflictError(f"Image version '{image_instance_id}' is not ready")
 
         runner = self._placement_for_image_instance(
             selected_image,
@@ -229,7 +229,7 @@ class WorkspaceProvisioningService:
             workspace_id=workspace_id,
             workspace_name=workspace_name,
             image=selected_image,
-            repos=[] if uses_artifact_clone(selected_image) else repos,
+            repos=[] if clones_image_instance(selected_image) else repos,
             qemu_vcpus=resolved_qemu_vcpus,
             qemu_memory_mb=resolved_qemu_memory_mb,
             qemu_disk_size_gb=resolved_qemu_disk_size_gb,
@@ -286,20 +286,20 @@ class WorkspaceProvisioningService:
         )
         return workspace, task
 
-    async def create_workspace_from_image_artifact(
+    async def create_workspace_from_image_instance(
         self,
-        image_artifact_id: uuid.UUID,
+        image_instance_id: uuid.UUID,
         name: str = "",
         credential_ids: list[uuid.UUID] | None = None,
         user=None,
         organization_id: uuid.UUID | None = None,
         plugin_ids: list[uuid.UUID] | None = None,
     ) -> tuple[Workspace, Task]:
-        """Create a workspace from an image artifact.
+        """Create a workspace from an image instance.
 
         Credentials are explicitly selected by the caller (``credential_ids``,
         resolved for ``user``) and persisted in the new workspace until a
-        controlled stop. Captured artifacts do not retain credential
+        controlled stop. Captured images do not retain credential
         associations.
         """
         resolved = (
@@ -309,12 +309,12 @@ class WorkspaceProvisioningService:
             if credential_ids is not None
             else None
         )
-        image = await sync_to_async(self.image_instances.get_by_id)(image_artifact_id)
+        image = await sync_to_async(self.image_instances.get_by_id)(image_instance_id)
         if image is None:
-            raise ValueError(f"Image artifact '{image_artifact_id}' not found")
+            raise ValueError(f"Image version '{image_instance_id}' not found")
 
         if image.status != "ready":
-            raise ConflictError(f"Image artifact '{image_artifact_id}' is not ready")
+            raise ConflictError(f"Image version '{image_instance_id}' is not ready")
 
         runner = self._placement_for_image_instance(
             image,
@@ -395,11 +395,11 @@ class WorkspaceProvisioningService:
             plugin_ids=list(plugin_ids or []),
             task_id=task_id,
             credentials_present=resolved is not None and resolved.has_material,
-            task_type=TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT,
+            task_type=TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
             operation_payload={
                 "workspace_id": str(workspace_id),
                 "workspace_name": workspace_name,
-                "image_artifact_id": image.runner_ref,
+                "image_ref": image.runner_ref,
                 "qemu_vcpus": qemu_vcpus,
                 "qemu_memory_mb": qemu_memory_mb,
                 "qemu_disk_size_gb": qemu_disk_size_gb,
@@ -411,16 +411,16 @@ class WorkspaceProvisioningService:
 
         await self.task_dispatch.dispatch_workspace_task(
             runner=runner,
-            event="task:create_workspace_from_image_artifact",
+            event="task:create_workspace_from_image_instance",
             task=task,
             workspace=workspace,
             operation=task_workspace_operation(
-                TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT
+                TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE
             ),
             payload={
                 "task_id": str(task_id),
                 "workspace_id": str(workspace_id),
-                "image_artifact_id": image.runner_ref,
+                "image_ref": image.runner_ref,
                 "qemu_vcpus": qemu_vcpus,
                 "qemu_memory_mb": qemu_memory_mb,
                 "qemu_disk_size_gb": qemu_disk_size_gb,
@@ -430,10 +430,10 @@ class WorkspaceProvisioningService:
             },
         )
         logger.info(
-            "Dispatched create_workspace_from_image_artifact "
-            "(workspace=%s, artifact=%s, task=%s)",
+            "Dispatched create_workspace_from_image_instance "
+            "(workspace=%s, image=%s, task=%s)",
             workspace_id,
-            image_artifact_id,
+            image_instance_id,
             task_id,
         )
         return workspace, task

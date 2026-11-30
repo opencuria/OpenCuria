@@ -131,7 +131,7 @@ def test_failed_next_child_rolls_back_version_switch_and_retries(
     request.refresh_from_db()
     ws.refresh_from_db()
     assert request.phase == "create" and request.child.type == (
-        "create_workspace_from_image_artifact"
+        "create_workspace_from_image_instance"
     )
     assert ws.base_image_instance_id == target.id
     assert ws.pending_base_image_instance_id is None and ws.status == "creating"

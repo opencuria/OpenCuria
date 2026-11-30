@@ -191,7 +191,7 @@ describe("settings API", () => {
       ],
       ["/image-definitions/d1/duplicate/", "POST", {}],
       [
-        "/image-artifacts/deletions/",
+        "/image-instances/deletions/",
         "POST",
         {
           target_type: "captured_image",

@@ -38,7 +38,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 )
 def test_repositories_reject_embedded_credentials_and_other_schemes(repo):
     with pytest.raises(ValidationError, match="credential"):
-        WorkspaceCreateIn(name="w", repos=[repo], image_artifact_id=uuid.uuid4())
+        WorkspaceCreateIn(name="w", repos=[repo], image_instance_id=uuid.uuid4())
 
 
 def test_repositories_accept_https_and_ssh_addresses():
@@ -48,7 +48,7 @@ def test_repositories_accept_https_and_ssh_addresses():
         "git@github.com:acme/api.git",
     ]
 
-    payload = WorkspaceCreateIn(name="w", repos=repos, image_artifact_id=uuid.uuid4())
+    payload = WorkspaceCreateIn(name="w", repos=repos, image_instance_id=uuid.uuid4())
 
     assert payload.repos == repos
 
@@ -58,7 +58,7 @@ async def _create(service, runner, user, image_id, **fields):
         **{
             "name": "New workspace",
             "repos": [],
-            "image_artifact_id": image_id,
+            "image_instance_id": image_id,
             "user": user,
             "organization_id": runner.organization_id,
             **fields,
@@ -153,21 +153,21 @@ async def test_create_needs_a_visible_image_on_the_selected_runner(
     foreign_runner = create_runner(create_org())
     fields = {}
     if image == "unknown":
-        fields["image_artifact_id"] = uuid.uuid4()
+        fields["image_instance_id"] = uuid.uuid4()
     elif image == "foreign_build":
-        fields["image_artifact_id"] = create_built_image(foreign_runner, user).id
+        fields["image_instance_id"] = create_built_image(foreign_runner, user).id
     elif image == "foreign_capture":
         origin = create_workspace(runner=foreign_runner, created_by=user)
-        fields["image_artifact_id"] = create_image(
+        fields["image_instance_id"] = create_image(
             foreign_runner, user, origin_workspace=origin
         ).id
     elif image == "other_runner":
-        fields["image_artifact_id"] = create_built_image(runner, user).id
+        fields["image_instance_id"] = create_built_image(runner, user).id
         fields["runner_id"] = create_runner(runner.organization).id
 
     with pytest.raises(error):
         await _create(
-            service, runner, user, fields.pop("image_artifact_id", None), **fields
+            service, runner, user, fields.pop("image_instance_id", None), **fields
         )
 
     assert not await Workspace.objects.filter(name="New workspace").aexists()
@@ -181,7 +181,7 @@ async def test_credentials_need_a_user_and_organization(service, runner, user):
         await service.workspace_provisioning.create_workspace(
             name="Missing context",
             repos=[],
-            image_artifact_id=create_image(runner, user).id,
+            image_instance_id=create_image(runner, user).id,
             credential_ids=[credential.id],
         )
 
@@ -212,8 +212,8 @@ async def test_captured_images_outlive_their_source_workspace(
         (
             workspace,
             task,
-        ) = await service.workspace_provisioning.create_workspace_from_image_artifact(
-            image_artifact_id=image.id,
+        ) = await service.workspace_provisioning.create_workspace_from_image_instance(
+            image_instance_id=image.id,
             name="Clone",
             user=user,
             organization_id=runner.organization_id,
@@ -223,7 +223,7 @@ async def test_captured_images_outlive_their_source_workspace(
         WorkspaceStatus.CREATING,
         runner.id,
     )
-    assert task.type == TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT
+    assert task.type == TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE
     sio_mock.emit.assert_called_once()
 
 
@@ -245,8 +245,8 @@ async def test_clone_never_restores_credentials_from_the_source(
     (
         workspace,
         _,
-    ) = await service.workspace_provisioning.create_workspace_from_image_artifact(
-        image_artifact_id=image.id,
+    ) = await service.workspace_provisioning.create_workspace_from_image_instance(
+        image_instance_id=image.id,
         name="Clone",
         user=user,
         organization_id=runner.organization_id,
@@ -295,8 +295,8 @@ async def test_clone_with_missing_plugin_credentials_rolls_back_everything(
     before = (Workspace.objects.count(), Task.objects.count())
 
     with pytest.raises(PluginSelectionError):
-        await service.workspace_provisioning.create_workspace_from_image_artifact(
-            image_artifact_id=image.id,
+        await service.workspace_provisioning.create_workspace_from_image_instance(
+            image_instance_id=image.id,
             name="Atomic clone",
             credential_ids=[],
             user=user,

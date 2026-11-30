@@ -116,11 +116,11 @@ async def test_small_workspace_requests_reject_before_allocating_disk_or_network
     assert published["virtual_size_bytes"] == 2 * 1024**3
     try:
         with pytest.raises(RuntimeError, match="image minimum 2 GiB"):
-            await r.create_workspace_from_image_artifact(
+            await r.create_workspace_from_image_instance(
                 "published", "clone", qemu_disk_size_gb=1
             )
         assert not r._disk_path("clone").exists()
-        await r.create_workspace_from_image_artifact(
+        await r.create_workspace_from_image_instance(
             "published", "clone", qemu_disk_size_gb=2
         )
         disk = r._disk_path("clone")
@@ -204,7 +204,7 @@ async def test_existing_noncanonical_domain_blocks_fresh_allocation_without_effe
                     )
                 )
             else:
-                await r.create_workspace_from_image_artifact("published", instance_id)
+                await r.create_workspace_from_image_instance("published", instance_id)
         assert domain.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE) == before
         assert domain.UUIDString() == before_uuid
         assert domain.isActive()
@@ -516,7 +516,7 @@ async def test_invalid_initial_resources_have_no_effects(builder, activation, in
                 **resources,
             ))
         else:
-            await r.create_workspace_from_image_artifact(
+            await r.create_workspace_from_image_instance(
                 "not-needed-before-validation", instance_id, **resources
             )
     assert error.value.code == "invalid_resources"

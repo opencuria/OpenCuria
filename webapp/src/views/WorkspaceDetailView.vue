@@ -13,7 +13,7 @@ import { resolveActiveChatTitle } from '@/lib/activeChatTitle'
 import HarnessChatPanel from '@/components/chat/HarnessChatPanel.vue'
 import WorkspaceChatHeader from '@/components/chat/WorkspaceChatHeader.vue'
 import EditWorkspaceDialog from '@/components/workspaces/EditWorkspaceDialog.vue'
-import WorkspaceImageArtifactDialog from '@/components/workspaces/WorkspaceImageArtifactDialog.vue'
+import WorkspaceImageInstanceDialog from '@/components/workspaces/WorkspaceImageInstanceDialog.vue'
 import WorkspaceRecreateDialog from '@/components/workspaces/WorkspaceRecreateDialog.vue'
 import WorkspaceToolsSplit from '@/components/workspaces/WorkspaceToolsSplit.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
@@ -33,7 +33,7 @@ const workspaceId = computed(() => route.params.id as string)
 const workspace = computed(() => workspaceStore.activeWorkspace)
 const renamingWorkspace = ref(false)
 const processesOpen = ref(false)
-const imageArtifactDialogOpen = ref(false)
+const imageInstanceDialogOpen = ref(false)
 const recreateDialogOpen = ref(false)
 const editDialogOpen = ref(false)
 /** Header entrance animation only when arriving from the home composer send. */
@@ -319,7 +319,7 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
           @save-workspace-name="handleSaveWorkspaceName"
           @toggle-side-panel="canPrompt && sidePanelStore.toggle()"
           @toggle-processes="toggleProcessesPanel"
-          @capture-image="imageArtifactDialogOpen = true"
+          @capture-image="imageInstanceDialogOpen = true"
           @recreate-workspace="recreateDialogOpen = true"
           @increase-disk="handleIncreaseDisk"
           @delete-workspace="handleDeleteWorkspace"
@@ -344,11 +344,11 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
     </div>
   </div>
 
-  <WorkspaceImageArtifactDialog
-    v-if="workspace && imageArtifactDialogOpen"
+  <WorkspaceImageInstanceDialog
+    v-if="workspace && imageInstanceDialogOpen"
     :workspace="workspace"
-    :open="imageArtifactDialogOpen"
-    @update:open="imageArtifactDialogOpen = $event"
+    :open="imageInstanceDialogOpen"
+    @update:open="imageInstanceDialogOpen = $event"
   />
   <WorkspaceRecreateDialog
     v-if="workspace && recreateDialogOpen"

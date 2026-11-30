@@ -324,10 +324,10 @@ def list_api_key_permissions(request: HttpRequest):
         APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE: (
             "Activate and deactivate organization credential services"
         ),
-        APIKeyPermission.IMAGES_READ: "List and view image artifacts",
-        APIKeyPermission.IMAGES_CREATE: "Create image artifacts from workspaces",
-        APIKeyPermission.IMAGES_DELETE: "Delete image artifacts",
-        APIKeyPermission.IMAGES_CLONE: "Create workspaces from image artifacts",
+        APIKeyPermission.IMAGES_READ: "List and view images",
+        APIKeyPermission.IMAGES_CREATE: "Capture images from workspaces",
+        APIKeyPermission.IMAGES_DELETE: "Delete images",
+        APIKeyPermission.IMAGES_CLONE: "Create workspaces from images",
         APIKeyPermission.IMAGE_DEFINITIONS_READ: "List image definitions",
         APIKeyPermission.IMAGE_DEFINITIONS_WRITE: (
             "Create, update and delete image definitions"

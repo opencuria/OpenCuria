@@ -78,7 +78,7 @@ def test_lifecycle_admissions_ask_gateway_for_busy_agents(runner, user):
     service = RunnerService(harness_gateway=gateway)
 
     with pytest.raises(ConflictError, match="agent is active"):
-        async_to_sync(service.image_lifecycle.create_image_artifact)(
+        async_to_sync(service.image_lifecycle.create_image_instance)(
             workspace.id, "capture"
         )
     with pytest.raises(ConflictError, match="agent is active"):

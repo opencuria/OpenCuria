@@ -156,10 +156,10 @@ class _ComposedRuntime:
     ) -> tuple[int, str]:
         return 0, "ok"
 
-    async def create_workspace_from_image_artifact(
-        self, artifact_id: str, workspace_id: str, **kwargs
+    async def create_workspace_from_image_instance(
+        self, image_ref: str, workspace_id: str, **kwargs
     ) -> str:
-        self.clone_calls.append((artifact_id, workspace_id))
+        self.clone_calls.append((image_ref, workspace_id))
         return "cloned-instance"
 
     async def put_archive(self, instance_id: str, path: str, archive: bytes) -> None:
@@ -175,11 +175,11 @@ async def test_composer_wires_image_credentials() -> None:
     (
         cloned,
         credentials_present,
-    ) = await service.images.create_workspace_from_image_artifact(
-        "artifact-1", clone_id, env_vars={"TOKEN": "secret"}
+    ) = await service.images.create_workspace_from_image_instance(
+        "captured-1", clone_id, env_vars={"TOKEN": "secret"}
     )
     assert (cloned, credentials_present) == (clone_id, True)
-    assert runtime.clone_calls == [("artifact-1", str(clone_id))]
+    assert runtime.clone_calls == [("captured-1", str(clone_id))]
     info = service.registry.get_cached(clone_id)
     assert (info.instance_id, info.status, info.credentials_present) == (
         "cloned-instance",

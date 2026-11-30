@@ -36,13 +36,13 @@ from .workspace_operations import (
 
 LIFECYCLE_TYPES = {
     "create_workspace",
-    "create_workspace_from_image_artifact",
+    "create_workspace_from_image_instance",
     "stop_workspace",
     "resume_workspace",
     "update_workspace",
     "remove_workspace",
     "build_image",
-    "create_image_artifact",
+    "create_image_instance",
     "delete_image",
     "inject_credentials",
 }
@@ -50,12 +50,12 @@ LIFECYCLE_TYPES = {
 
 OPERATIONS = {
     "create_workspace": "creating",
-    "create_workspace_from_image_artifact": "creating",
+    "create_workspace_from_image_instance": "creating",
     "stop_workspace": "stopping",
     "resume_workspace": "starting",
     "update_workspace": "restarting",
     "remove_workspace": "removing",
-    "create_image_artifact": "capturing_image",
+    "create_image_instance": "capturing_image",
     "inject_credentials": "synchronizing_credentials",
 }
 
@@ -155,7 +155,7 @@ class OperationRepository:
             command.target = str(
                 payload.get("workspace_id")
                 or payload.get("image_instance_id")
-                or payload.get("image_artifact_id")
+                or payload.get("image_ref")
                 or task_id
             )
             command.save()
@@ -391,7 +391,7 @@ class OperationRepository:
                 return
             fresh_creation = (
                 task.type
-                in {"create_workspace", "create_workspace_from_image_artifact"}
+                in {"create_workspace", "create_workspace_from_image_instance"}
                 and Workspace.objects.filter(
                     pk=task.workspace_id, status="creating"
                 ).exists()
@@ -440,7 +440,7 @@ class OperationRepository:
             Workspace.objects.filter(current_task=task).update(active_operation=None)
             if task.type in {
                 "create_workspace",
-                "create_workspace_from_image_artifact",
+                "create_workspace_from_image_instance",
             }:
                 Workspace.objects.filter(current_task=task).update(status="failed")
             ImageInstance.objects.filter(

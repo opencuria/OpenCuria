@@ -110,8 +110,8 @@ def test_capture_replacement_waits_for_a_running_slot(runner, member):
         service,
         runner,
         request.child,
-        "image_artifact:created",
-        image_artifact_id="/captures/snapshot.qcow2",
+        "image_instance:created",
+        image_ref="/captures/snapshot.qcow2",
         name="Snapshot",
         size_bytes=1,
     )

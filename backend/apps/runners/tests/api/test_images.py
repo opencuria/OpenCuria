@@ -81,7 +81,7 @@ def test_captured_versions_cannot_start_other_users_workspaces(
     created = _post(
         api_client(user, organization, [APIKeyPermission.WORKSPACES_CREATE]),
         "/api/v1/workspaces/",
-        {"name": "Borrowed", "image_artifact_id": str(version.id)},
+        {"name": "Borrowed", "image_instance_id": str(version.id)},
     )
     cloned = _post(
         api_client(user, organization, CLONE),
@@ -121,7 +121,7 @@ def test_clone_uses_the_latest_version_and_restores_only_process_definitions(
     assert response.json()["plugin_ids"] == []
     workspace = Workspace.objects.get(pk=response.json()["workspace_id"])
     task = Task.objects.get(pk=response.json()["task_id"])
-    assert task.type == TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT
+    assert task.type == TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE
     assert workspace.base_image_instance_id == latest.id
     assert list(workspace.credentials.values_list("id", flat=True)) == [credential.id]
     restored = WorkspaceProcess.objects.filter(workspace=workspace).order_by("name")
@@ -138,7 +138,7 @@ def test_clone_uses_the_latest_version_and_restores_only_process_definitions(
         assert process.created_by_id == owner.id
     # Definitions are database state; the runner only receives the create task.
     assert [call.args[1] for call in emit.await_args_list] == [
-        "task:create_workspace_from_image_artifact"
+        "task:create_workspace_from_image_instance"
     ]
     assert emit.await_args.args[2]["env_vars"] == {"SELECTED_TOKEN": "clone-secret"}
 
@@ -169,7 +169,7 @@ def test_clone_failures_create_nothing(runner, owner, organization, emit, proble
 
 def _capture(client, workspace):
     return _post(
-        client, f"/api/v1/workspaces/{workspace.id}/image-artifacts/", {"name": "Copy"}
+        client, f"/api/v1/workspaces/{workspace.id}/image-instances/", {"name": "Copy"}
     )
 
 

@@ -88,7 +88,7 @@ class QemuPublication(QemuLifecycle):
         intent = {
             "version": 1,
             "operation_id": manifest["operation_id"],
-            "artifact_id": manifest.get("artifact_id", ""),
+            "image_instance_id": manifest.get("image_instance_id", ""),
             "target": str(target),
             "directory_identity": [stat.st_dev, stat.st_ino],
             "disk_identity": None,
@@ -139,18 +139,18 @@ class QemuPublication(QemuLifecycle):
         appear in the complete inventory and prevent their removal.
         """
         operation_id = identity.get("operation_id")
-        artifact_id = identity.get("image_instance_id")
-        if not operation_id or not artifact_id:
+        image_instance_id = identity.get("image_instance_id")
+        if not operation_id or not image_instance_id:
             return
         reference = identity.get("image_path")
         if not reference:
             reference = (
                 str(
                     self._build_image_dir
-                    / f"{artifact_id}.qcow2"
+                    / f"{image_instance_id}.qcow2"
                 )
                 if identity.get("failure_event") == "image:build_failed"
-                else artifact_id
+                else image_instance_id
             )
         target = self._managed_image_path(reference)
         stage = self._publication_stage(target, operation_id)
@@ -201,7 +201,7 @@ class QemuPublication(QemuLifecycle):
             if (
                 intent.get("version") != 1
                 or intent.get("operation_id") != operation_id
-                or intent.get("artifact_id") != artifact_id
+                or intent.get("image_instance_id") != image_instance_id
                 or intent.get("target") != str(target)
                 or intent.get("directory_identity") != [stat.st_dev, stat.st_ino]
             ):
@@ -279,7 +279,7 @@ class QemuPublication(QemuLifecycle):
             published is not None
             and published.state == "ready"
             and published.metadata.get("operation_id") == operation_id
-            and published.metadata.get("artifact_id") == artifact_id
+            and published.metadata.get("image_instance_id") == image_instance_id
         )
         if marker.exists() and not committed:
             raise RecoveryConflict("Publication commit cannot be verified")

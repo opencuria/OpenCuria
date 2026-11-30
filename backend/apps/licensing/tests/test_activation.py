@@ -82,7 +82,7 @@ def test_activation_payload_per_license_kind(
 
 @pytest.mark.parametrize(
     "task_type",
-    [TaskType.CREATE_WORKSPACE, TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT],
+    [TaskType.CREATE_WORKSPACE, TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE],
 )
 def test_created_result_records_the_activation(service, runner, member, task_type):
     _policy(runner.organization, mode="unlicensed")

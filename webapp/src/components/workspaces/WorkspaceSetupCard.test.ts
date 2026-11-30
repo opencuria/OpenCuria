@@ -44,7 +44,7 @@ vi.mock('@/composables/usePolling', () => ({
 
 const ubuntu = { id: 'def-1', name: 'Ubuntu 24.04', is_active: true, status: 'active' }
 const readyBuild = {
-  'def-1': [{ id: 'b1', runner_id: 'runner-1', status: 'active', image_artifact_id: 'a1' }],
+  'def-1': [{ id: 'b1', runner_id: 'runner-1', status: 'active', image_instance_id: 'a1' }],
 }
 
 const mounted: Array<ReturnType<typeof mount>> = []

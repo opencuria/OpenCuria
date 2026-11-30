@@ -189,10 +189,10 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
         for build in definitions.list_builds(
             ctx.user, ctx.organization_id, definition.id
         ):
-            artifact = build.current_generation
+            instance = build.current_generation
             if (
                 build.status != "active"
-                or artifact is None
+                or instance is None
                 or build.runner.status != RunnerStatus.ONLINE
             ):
                 continue
@@ -200,7 +200,7 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
                 {
                     "runner_id": build.runner_id,
                     "runner": build.runner.name or str(build.runner_id)[:8],
-                    "artifact_id": artifact.id,
+                    "image_instance_id": instance.id,
                 }
             )
         if targets:
@@ -236,7 +236,7 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
                     {
                         "runner_id": line.runner_id,
                         "runner": line.runner.name or str(line.runner_id)[:8],
-                        "artifact_id": latest.id,
+                        "image_instance_id": latest.id,
                     }
                 ],
             }
@@ -245,7 +245,7 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
 
 
 def _image_option(image: dict[str, Any]) -> dict[str, Any]:
-    """Model-facing image entry (internal artifact IDs omitted)."""
+    """Model-facing image entry (internal image instance IDs omitted)."""
     return compact(
         {
             "image_id": image["image_id"],

@@ -74,8 +74,8 @@ def test_replacement_policy_order_and_lock_scope(
         service,
         runner,
         child,
-        "image_artifact:created",
-        image_artifact_id="/capture.qcow2",
+        "image_instance:created",
+        image_ref="/capture.qcow2",
         name="capture",
         size_bytes=123,
     )
@@ -168,8 +168,8 @@ def test_failed_replacement_rolls_back_handoff_and_can_retry(
         service,
         runner,
         child,
-        "image_artifact:created",
-        image_artifact_id="/capture.qcow2",
+        "image_instance:created",
+        image_ref="/capture.qcow2",
         name="capture",
         size_bytes=123,
     )

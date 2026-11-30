@@ -282,7 +282,7 @@ def test_missing_permission_is_forbidden(workspace, owner, organization):
         ("post", "stop/", None, APIKeyPermission.WORKSPACES_STOP),
         ("post", "resume/", None, APIKeyPermission.WORKSPACES_RESUME),
         ("delete", "", None, APIKeyPermission.WORKSPACES_DELETE),
-        ("post", "image-artifacts/", {"name": "copy"}, APIKeyPermission.IMAGES_CREATE),
+        ("post", "image-instances/", {"name": "copy"}, APIKeyPermission.IMAGES_CREATE),
     ],
 )
 def test_other_users_workspaces_are_not_found(
@@ -312,7 +312,7 @@ def _create(client: Client, image, credential) -> object:
         data=json.dumps(
             {
                 "name": "With credentials",
-                "image_artifact_id": str(image.id),
+                "image_instance_id": str(image.id),
                 "credential_ids": [str(credential.id)],
             }
         ),

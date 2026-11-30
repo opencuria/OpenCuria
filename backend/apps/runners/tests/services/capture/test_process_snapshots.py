@@ -69,7 +69,7 @@ def test_capture_snapshots_persistent_definitions_without_runtime_state(
     assert task.type == (
         TaskType.STOP_WORKSPACE
         if source_status == WorkspaceStatus.RUNNING
-        else TaskType.CREATE_IMAGE_ARTIFACT
+        else TaskType.CREATE_IMAGE_INSTANCE
     )
 
 
@@ -116,7 +116,7 @@ async def test_new_workspaces_restore_the_snapshot_as_fresh_exited_processes(
     workspace, _ = await service.workspace_provisioning.create_workspace(
         name="Restored",
         repos=[],
-        image_artifact_id=image.id,
+        image_instance_id=image.id,
         user=user,
         organization_id=runner.organization_id,
         credential_ids=[],

@@ -1,4 +1,4 @@
-"""Map image artifacts, captured images, definitions and builds to REST schemas."""
+"""Map image instances, captured images, definitions and builds to REST schemas."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ from ..enums import RunnerStatus
 from ..guest_os import distro_guest_os, image_minimums, normalize_guest_os
 from ..schemas.images import (
     CapturedImageOut,
-    ImageArtifactOut,
     ImageBuildJobListOut,
     ImageBuildJobOut,
     ImageDefinitionBuildSummaryOut,
     ImageDefinitionOut,
+    ImageInstanceOut,
     ImageMinimumsOut,
 )
 from ..services.image_definitions import ImageDefinitionService
@@ -35,8 +35,8 @@ def _version_guest_facts(version) -> dict:
     }
 
 
-def image_artifact_to_out(artifact, extras: dict | None = None) -> ImageArtifactOut:
-    """Map an ImageInstance to ImageArtifactOut.
+def image_instance_to_out(image, extras: dict | None = None) -> ImageInstanceOut:
+    """Map an ImageInstance to ImageInstanceOut.
 
     Runner and runtime come from the image itself. ``origin_workspace``
     is provenance only and may be unset after the source is deleted.
@@ -44,9 +44,9 @@ def image_artifact_to_out(artifact, extras: dict | None = None) -> ImageArtifact
     per line by :class:`ImageVersionService`.
     """
     if extras is None:
-        extras = ImageVersionService().version_extras([artifact])[artifact.id]
-    runner_build = getattr(artifact, "build_job", None)
-    image_runner = getattr(artifact, "runner", None)
+        extras = ImageVersionService().version_extras([image])[image.id]
+    runner_build = getattr(image, "build_job", None)
+    image_runner = getattr(image, "runner", None)
     source_runner_id = getattr(image_runner, "id", None)
     source_runner_online = False
     if image_runner is not None:
@@ -63,51 +63,51 @@ def image_artifact_to_out(artifact, extras: dict | None = None) -> ImageArtifact
         if image_definition is not None:
             source_definition_name = image_definition.name
         is_deactivated = getattr(runner_build, "status", "") == "deactivated"
-    if getattr(artifact, "status", "") == "retired":
+    if getattr(image, "status", "") == "retired":
         is_deactivated = True
 
-    return ImageArtifactOut(
-        id=artifact.id,
-        revision_id=artifact.revision_id,
-        generation=artifact.generation,
+    return ImageInstanceOut(
+        id=image.id,
+        revision_id=image.revision_id,
+        generation=image.generation,
         is_current=bool(
-            runner_build and runner_build.current_generation_id == artifact.id
+            runner_build and runner_build.current_generation_id == image.id
         ),
-        source_workspace_id=artifact.origin_workspace_id,
-        runner_artifact_id=artifact.runner_ref,
-        name=artifact.name,
-        size_bytes=artifact.size_bytes,
-        status=artifact.status,
-        artifact_kind=(
+        source_workspace_id=image.origin_workspace_id,
+        runner_ref=image.runner_ref,
+        name=image.name,
+        size_bytes=image.size_bytes,
+        status=image.status,
+        kind=(
             "built"
-            if getattr(artifact, "origin_type", "") == "definition_build"
+            if getattr(image, "origin_type", "") == "definition_build"
             else "captured"
         ),
-        build_job_id=artifact.build_job_id,
+        build_job_id=image.build_job_id,
         source_definition_name=source_definition_name,
         source_runner_id=source_runner_id,
         is_deactivated=is_deactivated,
         source_runner_online=source_runner_online,
-        delete_requested_at=getattr(artifact, "delete_requested_at", None),
-        delete_confirmed_at=getattr(artifact, "delete_confirmed_at", None),
-        delete_last_error=getattr(artifact, "delete_last_error", "") or "",
-        created_at=artifact.created_at,
-        created_by_id=artifact.created_by_id,
+        delete_requested_at=getattr(image, "delete_requested_at", None),
+        delete_confirmed_at=getattr(image, "delete_confirmed_at", None),
+        delete_last_error=getattr(image, "delete_last_error", "") or "",
+        created_at=image.created_at,
+        created_by_id=image.created_by_id,
         captured_image_id=extras["captured_image_id"],
         version=extras["version"],
         message=extras["message"],
         is_latest=extras["is_latest"],
         retention=extras["retention"],
         workspace_count=extras["workspace_count"],
-        **_version_guest_facts(artifact),
+        **_version_guest_facts(image),
     )
 
 
-def image_artifacts_to_out(artifacts) -> list[ImageArtifactOut]:
+def image_instances_to_out(images) -> list[ImageInstanceOut]:
     """Map many versions, computing version facts once per line."""
-    artifacts = list(artifacts)
-    extras = ImageVersionService().version_extras(artifacts)
-    return [image_artifact_to_out(a, extras[a.id]) for a in artifacts]
+    images = list(images)
+    extras = ImageVersionService().version_extras(images)
+    return [image_instance_to_out(a, extras[a.id]) for a in images]
 
 
 def captured_image_to_out(view: dict) -> CapturedImageOut:
@@ -129,7 +129,7 @@ def captured_image_to_out(view: dict) -> CapturedImageOut:
         # New workspaces start from the latest version.
         **_version_guest_facts(latest),
         versions=[
-            image_artifact_to_out(v, view["extras"][v.id]) for v in view["versions"]
+            image_instance_to_out(v, view["extras"][v.id]) for v in view["versions"]
         ],
     )
 
@@ -170,7 +170,7 @@ def build_job_to_out(build) -> ImageBuildJobOut:
         id=build.id,
         image_definition_id=build.image_definition_id,
         runner_id=build.runner_id,
-        image_artifact_id=build.current_generation_id,
+        image_instance_id=build.current_generation_id,
         current_generation_id=build.current_generation_id,
         pending_generation_id=build.pending_generation_id,
         status=build.status,
@@ -192,7 +192,7 @@ def build_job_to_list_out(build) -> ImageBuildJobListOut:
         id=build.id,
         image_definition_id=build.image_definition_id,
         runner_id=build.runner_id,
-        image_artifact_id=build.current_generation_id,
+        image_instance_id=build.current_generation_id,
         current_generation_id=build.current_generation_id,
         pending_generation_id=build.pending_generation_id,
         status=build.status,
@@ -205,7 +205,7 @@ def build_job_to_list_out(build) -> ImageBuildJobListOut:
         delete_last_error=getattr(build, "delete_last_error", "") or "",
         created_at=build.created_at,
         updated_at=build.updated_at,
-        versions=image_artifacts_to_out(
+        versions=image_instances_to_out(
             ImageVersionService().definition_versions(build)
         ),
     )

@@ -265,7 +265,7 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
         const { image_id: imageId, ...rest } = data;
         return api.post<WorkspaceCreateResult>(
           "/workspaces/",
-          { ...rest, image_artifact_id: imageId },
+          { ...rest, image_instance_id: imageId },
           signal,
         );
       },
@@ -300,7 +300,7 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
         ),
       captureImage: (workspaceId, data, signal) =>
         api.post<ImageCaptureResult>(
-          `/workspaces/${segment(workspaceId)}/image-artifacts/`,
+          `/workspaces/${segment(workspaceId)}/image-instances/`,
           data,
           signal,
         ),

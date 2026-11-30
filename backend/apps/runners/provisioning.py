@@ -71,8 +71,8 @@ def validate_repository_urls(urls: list[str]) -> list[str]:
     return [validate_repository_url(url) for url in urls]
 
 
-def uses_artifact_clone(image) -> bool:
-    """Published QEMU captures are cloned by artifact id, not by image path."""
+def clones_image_instance(image) -> bool:
+    """Published QEMU captures are cloned by runner reference, not by image path."""
     return image.origin_type == "workspace_capture"
 
 
@@ -106,14 +106,14 @@ def provisioning_command(
         "qemu_disk_size_gb": qemu_disk_size_gb,
     }
     guest_os = normalize_guest_os(getattr(image, "guest_os", None))
-    if uses_artifact_clone(image):
+    if clones_image_instance(image):
         return ProvisioningCommand(
-            TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT,
-            "task:create_workspace_from_image_artifact",
+            TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
+            "task:create_workspace_from_image_instance",
             {
                 "workspace_id": str(workspace_id),
                 "workspace_name": workspace_name,
-                "image_artifact_id": image.runner_ref,
+                "image_ref": image.runner_ref,
                 **qemu,
                 "guest_os": guest_os,
             },
@@ -127,7 +127,7 @@ def provisioning_command(
             "workspace_name": workspace_name,
             **qemu,
             "configure_commands": [],
-            "image_artifact_id": str(image.id),
+            "image_instance_id": str(image.id),
             "base_image_path": image.runner_ref,
             "guest_os": guest_os,
         },

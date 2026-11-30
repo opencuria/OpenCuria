@@ -35,7 +35,7 @@ import {
   areQemuResourcesValid,
   compatibleRunners,
   defaultWorkspaceImageOption,
-  definitionArtifactForRunner,
+  definitionImageInstanceForRunner,
   fitQemuResources,
   qemuResourceLimits,
   type WorkspaceImageOption,
@@ -45,9 +45,9 @@ import { CloudAlert, Layers, Plus, X } from '@lucide/vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { OPEN_SETTINGS_EVENT, type SettingsTabId } from '@/components/settings/settingsTabs'
 import { useWorkspaceImageReadiness } from '@/composables/useWorkspaceImageReadiness'
-import type { ImageArtifact, RunnerImageBuild } from '@opencuria/client/types/images'
+import type { ImageInstance, RunnerImageBuild } from '@opencuria/client/types/images'
 
-type SelectableImageOption = WorkspaceImageOption<RunnerImageBuild, ImageArtifact>
+type SelectableImageOption = WorkspaceImageOption<RunnerImageBuild, ImageInstance>
 
 const workspaceStore = useWorkspaceStore()
 const runnerStore = useRunnerStore()
@@ -200,8 +200,8 @@ const compatibleRunnerOptions = computed(() =>
   })),
 )
 
-const selectedDefinitionArtifactId = computed<string | null>(() =>
-  definitionArtifactForRunner(
+const selectedDefinitionImageInstanceId = computed<string | null>(() =>
+  definitionImageInstanceForRunner(
     selectedImageOption.value,
     runnerId.value || compatibleRunnerOptions.value[0]?.value,
   ),
@@ -344,7 +344,7 @@ async function handleSubmit(): Promise<void> {
   } else {
     addRepo()
 
-    const resolvedImageId = selectedDefinitionArtifactId.value
+    const resolvedImageId = selectedDefinitionImageInstanceId.value
 
     if (!resolvedImageId) {
       submitting.value = false
@@ -417,7 +417,7 @@ const isValid = computed(
     !!selectedImageOption.value &&
     pluginSelectionValid.value &&
     resourceSelectionValid.value &&
-    (selectedImageOption.value.kind === 'captured' || !!selectedDefinitionArtifactId.value),
+    (selectedImageOption.value.kind === 'captured' || !!selectedDefinitionImageInstanceId.value),
 )
 </script>
 

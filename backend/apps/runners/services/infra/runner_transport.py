@@ -54,7 +54,7 @@ class RunnerTransportService:
     ) -> None:
         """Send a Socket.IO event to a specific runner by its SID."""
         lifecycle_type = event.removeprefix("task:")
-        if lifecycle_type == "delete_image_artifact":
+        if lifecycle_type == "delete_image_instance":
             lifecycle_type = "delete_image"
         if lifecycle_type in LIFECYCLE_TYPES:
             sid, data = await self._prepare_lifecycle_delivery(runner, event, data)

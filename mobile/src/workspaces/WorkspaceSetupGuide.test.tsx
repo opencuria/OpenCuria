@@ -44,7 +44,7 @@ function mockClient({
                 {
                   runner_id: "runner-1",
                   status: "active",
-                  image_artifact_id: "artifact-1",
+                  image_instance_id: "instance-1",
                 },
               ]
             : [],

@@ -62,7 +62,7 @@ class DispositionService:
             if (
                 not isinstance(blocked_code, str)
                 or blocked_code not in RECOVERY_BLOCKED_CODES
-                or row.task_type not in {"build_image", "create_image_artifact"}
+                or row.task_type not in {"build_image", "create_image_instance"}
                 or not isinstance(diagnostic, str)
                 or not diagnostic.strip()
                 or not isinstance(evidence.get("instance_id"), str)
@@ -276,7 +276,7 @@ class DispositionService:
                     }.get(evidence.get("workspace_status"), "failed")
                 if current.task_type in {
                     "create_workspace",
-                    "create_workspace_from_image_artifact",
+                    "create_workspace_from_image_instance",
                 }:
                     workspace_status = "failed"
                 elif current.task_type == "remove_workspace":

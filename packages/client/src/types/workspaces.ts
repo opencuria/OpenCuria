@@ -1,6 +1,6 @@
 /** Workspaces, their files and image captures. */
 
-import type { ImageArtifact } from "./images";
+import type { ImageInstance } from "./images";
 import type { WorkspaceWindowsLicense } from "./windowsLicensing";
 
 /** Last observed filesystem usage inside a workspace (`/workspace`). */
@@ -19,7 +19,7 @@ export interface ImageVersionRef {
   name: string;
   version: number | null;
   message: string;
-  status: ImageArtifact["status"];
+  status: ImageInstance["status"];
   latest_id: string | null;
   latest_version: number | null;
   update_available: boolean;
@@ -63,7 +63,7 @@ export interface Workspace {
 
 export interface WorkspaceCreateInput {
   name: string;
-  /** Image artifact to start from; sent as `image_artifact_id`. */
+  /** Image instance to start from; sent as `image_instance_id`. */
   image_id: string;
   repos?: string[];
   credential_ids?: string[];

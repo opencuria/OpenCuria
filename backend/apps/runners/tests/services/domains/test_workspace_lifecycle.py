@@ -146,7 +146,7 @@ async def test_terminal_and_file_events_touch_workspace_activity(service, worksp
 def test_launch_state_reports_committed_lifecycle_facts(service, workspace, runner):
     """Unattended launches see the intervention fence and a missing workspace."""
     task = Task.objects.create(
-        runner=runner, type="create_image_artifact", status="failed"
+        runner=runner, type="create_image_instance", status="failed"
     )
     Workspace.objects.filter(pk=workspace.pk).update(current_task_id=task.id)
 
@@ -201,7 +201,7 @@ def test_created_result_settles_the_workspace_and_its_disk_state(
     ("task_type", "status", "expected"),
     [
         (
-            TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT,
+            TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
             WorkspaceStatus.CREATING,
             WorkspaceStatus.FAILED,
         ),

@@ -1,11 +1,11 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, it, expect, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import WorkspaceImageArtifactDialog from './WorkspaceImageArtifactDialog.vue'
+import WorkspaceImageInstanceDialog from './WorkspaceImageInstanceDialog.vue'
 import type { CapturedImage } from '@opencuria/client/types/images'
 
 const api = vi.hoisted(() => ({
-  createImageArtifact: vi.fn(),
+  createImageInstance: vi.fn(),
   isWorkspaceTransitioning: () => false,
 }))
 const lines = vi.hoisted(() => ({ value: [] as CapturedImage[] }))
@@ -39,13 +39,13 @@ const stubs = {
 
 beforeEach(() => {
   setActivePinia(createPinia())
-  api.createImageArtifact.mockReset()
+  api.createImageInstance.mockReset()
   lines.value = []
 })
 
 it('captures a running QEMU workspace as a new image and retains failure errors', async () => {
-  api.createImageArtifact.mockResolvedValue(false)
-  const w = mount(WorkspaceImageArtifactDialog, {
+  api.createImageInstance.mockResolvedValue(false)
+  const w = mount(WorkspaceImageInstanceDialog, {
     props: {
       workspace: { id: 'w', name: 'Running', status: 'running', } as never,
       open: true,
@@ -59,7 +59,7 @@ it('captures a running QEMU workspace as a new image and retains failure errors'
   await w.get('[data-testid="capture-name-input"]').setValue('Capture')
   await w.get('[data-testid="capture-message-input"]').setValue('  Added tools ')
   await w.get('form').trigger('submit')
-  expect(api.createImageArtifact).toHaveBeenCalledWith('w', {
+  expect(api.createImageInstance).toHaveBeenCalledWith('w', {
     name: 'Capture',
     message: 'Added tools',
   })
@@ -69,7 +69,7 @@ it('captures a running QEMU workspace as a new image and retains failure errors'
 })
 
 it('preselects the next version of the image the workspace is based on', async () => {
-  api.createImageArtifact.mockResolvedValue(true)
+  api.createImageInstance.mockResolvedValue(true)
   lines.value = [
     {
       id: 'line-1',
@@ -80,7 +80,7 @@ it('preselects the next version of the image the workspace is based on', async (
       versions: [{ id: 'v2', version: 2, status: 'ready' }],
     } as never,
   ]
-  const w = mount(WorkspaceImageArtifactDialog, {
+  const w = mount(WorkspaceImageInstanceDialog, {
     props: {
       workspace: {
         id: 'w',
@@ -98,7 +98,7 @@ it('preselects the next version of the image the workspace is based on', async (
   expect(w.text()).toContain('Node dev · v3')
   expect(w.find('[data-testid="capture-name-input"]').exists()).toBe(false)
   await w.get('form').trigger('submit')
-  expect(api.createImageArtifact).toHaveBeenCalledWith('w', {
+  expect(api.createImageInstance).toHaveBeenCalledWith('w', {
     captured_image_id: 'line-1',
     message: '',
   })

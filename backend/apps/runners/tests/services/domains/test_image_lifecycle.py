@@ -157,7 +157,7 @@ def test_runner_deletion_results_settle_images_builds_and_recipes(
         status=ImageInstance.Status.DELETING,
         deleting_task_id=str(task.id),
     )
-    service.image_lifecycle.handle_image_artifact_deleted(
+    service.image_lifecycle.handle_image_instance_deleted(
         task_id=str(task.id),
         image_instance_id=str(deleted.id),
         runner_id=str(runner.id),
@@ -181,7 +181,7 @@ def test_runner_deletion_results_settle_images_builds_and_recipes(
     )
     ImageBuildJob.objects.filter(pk=image.build_job_id).update(deleting_task=failing)
 
-    service.image_lifecycle.handle_image_artifact_delete_failed(
+    service.image_lifecycle.handle_image_instance_delete_failed(
         task_id=str(failing.id), error="runner refused", runner_id=str(runner.id)
     )
 
@@ -208,16 +208,16 @@ async def test_capture_needs_a_scrubbed_disk(
 
     if credentials_present:
         with pytest.raises(ConflictError, match="credentials on disk"):
-            await service.image_lifecycle.create_image_artifact(
+            await service.image_lifecycle.create_image_instance(
                 workspace_id=workspace.id, name="capture"
             )
         return
-    captured, task = await service.image_lifecycle.create_image_artifact(
+    captured, task = await service.image_lifecycle.create_image_instance(
         workspace_id=workspace.id, name="capture"
     )
 
-    assert (captured.id, task.type) == (workspace.id, TaskType.CREATE_IMAGE_ARTIFACT)
-    assert LifecycleCommand.objects.get(task=task).event == "task:create_image_artifact"
+    assert (captured.id, task.type) == (workspace.id, TaskType.CREATE_IMAGE_INSTANCE)
+    assert LifecycleCommand.objects.get(task=task).event == "task:create_image_instance"
     # Durable capture commands are delivered by the recovery worker.
     sio_mock.emit.assert_not_called()
 
@@ -228,6 +228,6 @@ async def test_capture_hides_workspaces_of_other_organizations(service, user):
     )
 
     with pytest.raises(WorkspaceNotFoundError):
-        await service.image_lifecycle.create_image_artifact(
+        await service.image_lifecycle.create_image_instance(
             workspace_id=foreign.id, name="capture", organization_id=create_org().id
         )

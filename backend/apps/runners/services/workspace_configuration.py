@@ -59,7 +59,7 @@ class WorkspaceConfigurationService:
             if selected.captured_image_id and (
                 user is None or selected.created_by_id != user.id
             ):
-                raise NotFoundError("Image artifact", str(selected.id))
+                raise NotFoundError("Image version", str(selected.id))
             workspace_fields["base_image_instance"] = selected
             workspace_fields["qemu_disk_size_gb"] = disk_size_for(
                 workspace_fields.get("qemu_disk_size_gb"), selected

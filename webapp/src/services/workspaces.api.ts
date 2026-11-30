@@ -43,7 +43,7 @@ export function getWorkspace(id: string): Promise<WorkspaceDetail> {
 export function createWorkspace(data: WorkspaceCreateIn): Promise<WorkspaceCreateOut> {
   return post<WorkspaceCreateOut>('/workspaces/', {
     ...data,
-    image_artifact_id: data.image_id,
+    image_instance_id: data.image_id,
   })
 }
 
@@ -186,13 +186,13 @@ export function deleteProcess(
   return del<void>(processPath(workspaceId, processId))
 }
 
-// --- Workspace image artifact API ---
+// --- Workspace image instance API ---
 
-export function createWorkspaceImageArtifact(
+export function createWorkspaceImageInstance(
   workspaceId: string,
   data: ImageCaptureInput,
 ): Promise<ImageCaptureResult> {
-  return post<ImageCaptureResult>(workspacePath(workspaceId, 'image-artifacts/'), data)
+  return post<ImageCaptureResult>(workspacePath(workspaceId, 'image-instances/'), data)
 }
 
 // --- Captured images, image definitions and runner builds ---

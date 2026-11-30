@@ -273,7 +273,8 @@ async def test_capture_recovery_matches_workspace_target_and_published_image_ide
                     resource_id="/managed/captured.qcow2", kind="image", managed=True,
                     state="ready", virtual_bytes=50 * 1024**3,
                     metadata={
-                        "operation_id": "capture", "artifact_id": "captured-image",
+                        "operation_id": "capture",
+                        "image_instance_id": "captured-image",
                         "instance_id": source, "credential_clean": True,
                         "name": "captured", "created_at": "2026-01-01T00:00:00Z",
                         "size_bytes": 100,
@@ -284,7 +285,7 @@ async def test_capture_recovery_matches_workspace_target_and_published_image_ide
     )
     service = WorkspaceService(runtime, RunnerSettings(state_dir=str(tmp_path)))
     identity = {
-        **command("capture"), "failure_event": "image_artifact:failed",
+        **command("capture"), "failure_event": "image_instance:failed",
         "image_instance_id": "captured-image",
     }
     evidence = await service.publication_evidence(identity)
@@ -292,8 +293,8 @@ async def test_capture_recovery_matches_workspace_target_and_published_image_ide
         assert evidence is None
     else:
         event, result = evidence
-        assert event == "image_artifact:created"
-        assert result["image_artifact_id"] == "captured-image"
+        assert event == "image_instance:created"
+        assert result["image_ref"] == "captured-image"
         assert result["target"] == "workspace"
         assert result["virtual_size_bytes"] == 50 * 1024**3
         assert result["min_disk_size_gb"] == 50

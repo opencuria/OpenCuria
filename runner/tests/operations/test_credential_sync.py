@@ -69,11 +69,11 @@ async def test_inspection_reports_only_typed_publication_ownership_conflicts(
 
     executor, _, observer = executor_for(tmp_path, snapshot("stopped"))
     payload = command()
-    executor.journal.begin("task:create_image_artifact", payload)
+    executor.journal.begin("task:create_image_instance", payload)
     if finished:
         executor.journal.finish(
             payload["operation_id"],
-            "image_artifact:failed",
+            "image_instance:failed",
             {
                 **payload,
                 "outcome_known": False,

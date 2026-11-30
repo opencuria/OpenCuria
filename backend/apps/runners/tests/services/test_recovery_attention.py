@@ -151,7 +151,7 @@ def test_repeated_unknown_result_cannot_downgrade_or_spam_repair_blocker(
         assert not apply_result(
             service,
             str(runner.id),
-            "image_artifact:failed",
+            "image_instance:failed",
             {
                 **proof["identity"],
                 "task_id": str(task.id),
@@ -214,12 +214,12 @@ def test_late_known_result_reconciles_after_explicit_repair_blocker(
     assert apply_result(
         service,
         str(runner.id),
-        "image_artifact:created",
+        "image_instance:created",
         {
             **proof["identity"],
             "task_id": str(task.id),
             "workspace_id": str(workspace.id),
-            "image_artifact_id": str(uuid.uuid4()),
+            "image_ref": str(uuid.uuid4()),
             "name": "Recovered publication",
             "size_bytes": 100,
             "outcome_known": True,

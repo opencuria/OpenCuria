@@ -394,7 +394,7 @@ class QemuHost:
             import re
 
             if not re.fullmatch(r"[A-Za-z0-9_-]+", reference):
-                raise ValueError("Invalid artifact ID")
+                raise ValueError("Invalid image ID")
             path = self._snapshot_dir / f"{reference}.qcow2"
         if path.suffix != ".qcow2" or ".." in path.parts:
             raise ValueError("Invalid image path")

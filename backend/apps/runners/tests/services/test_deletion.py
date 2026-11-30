@@ -173,7 +173,7 @@ def test_force_physical_chain_excludes_independent_capture(runner, user):
         command = LifecycleCommand.objects.get(task_id=task_id)
         assert command.target == str(obj.id)
         assert command.event
-        assert command.payload.get("image_artifact_id", str(obj.id)) == (
+        assert command.payload.get("image_ref", str(obj.id)) == (
             obj.runner_ref if isinstance(obj, ImageInstance) else str(obj.id)
         )
         with pytest.raises(ConflictError, match="no undo"):
@@ -333,7 +333,7 @@ async def test_offline_restart_worker_no_http(runner, user):
     observe(runner, [resource(base)])
     transport = AsyncMock()
     await RecoveryService().tick(transport)
-    assert transport.emit.await_args.args[0] == "task:delete_image_artifact"
+    assert transport.emit.await_args.args[0] == "task:delete_image_instance"
     assert transport.emit.await_args.args[1]["target"] == str(base.id)
 
 
@@ -368,7 +368,7 @@ def _failed_build(runner, user, build_status):
     return job, failed
 
 
-def test_failed_build_without_artifact_is_removed_through_the_runner(runner, user):
+def test_failed_build_without_image_is_removed_through_the_runner(runner, user):
     """An issued build that failed never blocks deletion; the runner confirms."""
     job, failed = _failed_build(runner, user, "failed")
     observe(runner, [])
@@ -380,7 +380,7 @@ def test_failed_build_without_artifact_is_removed_through_the_runner(runner, use
     row = ImageDeletionRequest.objects.get(pk=plan["id"])
     task_id = row.children["image:" + str(failed.id)]
     command = LifecycleCommand.objects.get(task_id=task_id)
-    assert command.payload["image_artifact_id"] == failed.runner_ref
+    assert command.payload["image_ref"] == failed.runner_ref
     finish_deletion(RunnerService(sio_server=AsyncMock()), runner, task_id)
     observe(runner, [])
     Progress.tick()
@@ -389,7 +389,7 @@ def test_failed_build_without_artifact_is_removed_through_the_runner(runner, use
     assert ImageDeletionRequest.objects.get(pk=row.id).phase == "completed"
 
 
-def test_missing_artifact_of_a_running_build_still_blocks(runner, user):
+def test_missing_image_of_a_running_build_still_blocks(runner, user):
     """While the build task may still publish, absence proves nothing."""
     job, failed = _failed_build(runner, user, "in_progress")
     observe(runner, [])
@@ -439,9 +439,9 @@ def test_false_and_stale_task_success_fenced(runner, user):
         "result": "not_confirmed",
     }
     assert not apply_result(
-        service, str(runner.id), "image_artifact:deleted", {**data, "target": "wrong"}
+        service, str(runner.id), "image_instance:deleted", {**data, "target": "wrong"}
     )
-    assert apply_result(service, str(runner.id), "image_artifact:deleted", data)
+    assert apply_result(service, str(runner.id), "image_instance:deleted", data)
     Progress.tick()
     assert ImageDeletionRequest.objects.get(pk=row.id).phase == "waiting_inventory"
     Progress.tick()
@@ -507,7 +507,7 @@ def test_runner_finished_failures_bounded_but_unknown_never_retry(runner, user):
             "error": "Runtime refused removal",
         }
         assert apply_result(
-            service, str(runner.id), "image_artifact:delete_failed", data
+            service, str(runner.id), "image_instance:delete_failed", data
         )
         Progress.tick()
         observe(runner, [resource(base)])
@@ -578,7 +578,7 @@ def test_rest_contract_and_owner_force_denial(runner, user):
         user=user, organization=runner.organization, role="member"
     )
     client = api_client(user, runner.organization, [APIKeyPermission.IMAGES_DELETE])
-    url = "/api/v1/image-artifacts/deletions/"
+    url = "/api/v1/image-instances/deletions/"
     payload = json.dumps({"target_type": "image", "target_id": str(base.id)})
 
     def post(path: str, body: str = payload):
@@ -813,7 +813,7 @@ async def run():
     source = r._disk_dir / 'source.qcow2'
     qcow(source)
     await r._publish_image(source, base, {
-        'artifact_id': sys.argv[2], 'operation_id': sys.argv[5]
+        'image_instance_id': sys.argv[2], 'operation_id': sys.argv[5]
     })
     source.unlink()
     disk = r._disk_path(sys.argv[3])

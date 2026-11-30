@@ -84,17 +84,15 @@ def test_nonterminal_callback_filters_and_normalizes_payload(
     task, data = pending_result
     received = []
 
-    def callback(
-        task_id: str, runner_id: str, artifact_id: str, runner_ref: str
-    ) -> None:
-        received.append((task_id, runner_id, artifact_id, runner_ref))
+    def callback(task_id: str, runner_id: str, runner_ref: str) -> None:
+        received.append((task_id, runner_id, runner_ref))
 
     service = Mock()
     service.workspace_results.handle_workspace_stopped = callback
-    data = {**data, "image_artifact_id": "/image.qcow2", "unused_field": True}
+    data = {**data, "image_ref": "/image.qcow2", "unused_field": True}
     assert not apply_result(service, str(runner.id), "workspace:stopped", data)
-    assert received == [(str(task.id), str(runner.id), "/image.qcow2", "/image.qcow2")]
-    assert "artifact_id" not in data and "runner_ref" not in data
+    assert received == [(str(task.id), str(runner.id), "/image.qcow2")]
+    assert "runner_ref" not in data
     task.refresh_from_db()
     workspace.refresh_from_db()
     command = LifecycleCommand.objects.get(task=task)

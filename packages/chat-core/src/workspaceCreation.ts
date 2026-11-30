@@ -44,17 +44,17 @@ export interface ImageDefinitionOptionInput extends ImageGuestInput {
 export interface RunnerImageBuildOptionInput {
   runner_id: string;
   status: string;
-  image_artifact_id?: string | null;
+  image_instance_id?: string | null;
 }
 
-export interface CapturedImageArtifactInput extends ImageGuestInput {
+export interface CapturedImageInstanceInput extends ImageGuestInput {
   id: string;
   status: string;
   source_runner_id?: string | null;
 }
 
 export interface CapturedImageOptionInput<
-  A extends CapturedImageArtifactInput = CapturedImageArtifactInput,
+  A extends CapturedImageInstanceInput = CapturedImageInstanceInput,
 > {
   id: string;
   name: string;
@@ -74,7 +74,7 @@ export interface ImageGuest {
 /** An image a new workspace can start from. */
 export type WorkspaceImageOption<
   B extends RunnerImageBuildOptionInput = RunnerImageBuildOptionInput,
-  A extends CapturedImageArtifactInput = CapturedImageArtifactInput,
+  A extends CapturedImageInstanceInput = CapturedImageInstanceInput,
 > =
   | (ImageGuest & {
       kind: "definition";
@@ -90,12 +90,12 @@ export type WorkspaceImageOption<
       label: string;
       capturedImageId: string;
       /** Latest ready version; captured clones always start from it. */
-      imageArtifact: A;
+      imageInstance: A;
     });
 
 export interface WorkspaceImageOptions<
   B extends RunnerImageBuildOptionInput = RunnerImageBuildOptionInput,
-  A extends CapturedImageArtifactInput = CapturedImageArtifactInput,
+  A extends CapturedImageInstanceInput = CapturedImageInstanceInput,
 > {
   /** Organization images built from definitions. */
   definitions: Array<
@@ -189,7 +189,7 @@ function imageGuest(image: ImageGuestInput): ImageGuest {
 /** Images a new workspace can start from right now, grouped by origin. */
 export function workspaceImageOptions<
   B extends RunnerImageBuildOptionInput,
-  A extends CapturedImageArtifactInput,
+  A extends CapturedImageInstanceInput,
 >(input: {
   definitions: ImageDefinitionOptionInput[];
   buildsByDefinition: Record<string, B[] | undefined>;
@@ -203,7 +203,7 @@ export function workspaceImageOptions<
     const runnerBuilds = (input.buildsByDefinition[definition.id] ?? []).filter(
       (build) =>
         build.status === "active" &&
-        !!build.image_artifact_id &&
+        !!build.image_instance_id &&
         online.some((runner) => runner.id === build.runner_id),
     );
     if (!runnerBuilds.length) continue;
@@ -218,22 +218,22 @@ export function workspaceImageOptions<
   }
   const captured: WorkspaceImageOptions<B, A>["captured"] = [];
   for (const image of input.capturedImages) {
-    const artifact = image.versions.find(
+    const latest = image.versions.find(
       (version) => version.id === image.latest_id,
     );
-    if (!artifact || image.status !== "active") continue;
-    const sourceRunner = artifact.source_runner_id
-      ? input.runners.find((runner) => runner.id === artifact.source_runner_id)
+    if (!latest || image.status !== "active") continue;
+    const sourceRunner = latest.source_runner_id
+      ? input.runners.find((runner) => runner.id === latest.source_runner_id)
       : null;
-    if (artifact.status !== "ready" || !image.runner_online || !sourceRunner)
+    if (latest.status !== "ready" || !image.runner_online || !sourceRunner)
       continue;
     captured.push({
       kind: "captured",
-      value: `captured:${artifact.id}`,
+      value: `captured:${latest.id}`,
       label: `${image.name} · v${image.latest_version}`,
       capturedImageId: image.id,
-      imageArtifact: artifact,
-      ...imageGuest(artifact),
+      imageInstance: latest,
+      ...imageGuest(latest),
     });
   }
   return { definitions, captured };
@@ -260,13 +260,13 @@ export function compatibleRunners<
       return runner ? [runner] : [];
     });
   }
-  const source = option.imageArtifact.source_runner_id;
+  const source = option.imageInstance.source_runner_id;
   const runner = source ? runners.find((entry) => entry.id === source) : null;
   return runner && isOnline(runner) ? [runner] : [];
 }
 
-/** Image artifact a definition-based workspace starts from on the chosen runner. */
-export function definitionArtifactForRunner(
+/** Image instance a definition-based workspace starts from on the chosen runner. */
+export function definitionImageInstanceForRunner(
   option: WorkspaceImageOption | null | undefined,
   runnerId: string | null | undefined,
 ): string | null {
@@ -275,7 +275,7 @@ export function definitionArtifactForRunner(
   if (!selected) return null;
   return (
     option.runnerBuilds.find((build) => build.runner_id === selected)
-      ?.image_artifact_id ?? null
+      ?.image_instance_id ?? null
   );
 }
 

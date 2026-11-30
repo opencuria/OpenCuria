@@ -136,7 +136,7 @@ def test_create_dispatches_activation_without_persisting_it(
         data=json.dumps(
             {
                 "name": "Activated",
-                "image_artifact_id": str(_image(runner, member, guest_os).id),
+                "image_instance_id": str(_image(runner, member, guest_os).id),
             }
         ),
         content_type="application/json",
@@ -161,7 +161,7 @@ def test_create_is_refused_without_a_free_seat(member, runner, organization, emi
         data=json.dumps(
             {
                 "name": "No seat",
-                "image_artifact_id": str(_image(runner, member, WINDOWS).id),
+                "image_instance_id": str(_image(runner, member, WINDOWS).id),
             }
         ),
         content_type="application/json",

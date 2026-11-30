@@ -59,12 +59,12 @@ def task_workspace_operation(task_type: TaskType) -> WorkspaceOperation | None:
     """Map a task type to a generic blocking workspace operation."""
     return {
         TaskType.CREATE_WORKSPACE: WorkspaceOperation.CREATING,
-        TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT: WorkspaceOperation.CREATING,
+        TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE: WorkspaceOperation.CREATING,
         TaskType.UPDATE_WORKSPACE: WorkspaceOperation.RESTARTING,
         TaskType.STOP_WORKSPACE: WorkspaceOperation.STOPPING,
         TaskType.RESUME_WORKSPACE: WorkspaceOperation.STARTING,
         TaskType.REMOVE_WORKSPACE: WorkspaceOperation.REMOVING,
-        TaskType.CREATE_IMAGE_ARTIFACT: WorkspaceOperation.CAPTURING_IMAGE,
+        TaskType.CREATE_IMAGE_INSTANCE: WorkspaceOperation.CAPTURING_IMAGE,
     }.get(task_type)
 
 

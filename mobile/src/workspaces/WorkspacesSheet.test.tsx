@@ -162,7 +162,7 @@ function mockClient() {
           id: "build",
           image_definition_id: "def-ubuntu",
           runner_id: runner.id,
-          image_artifact_id: "artifact-ubuntu",
+          image_instance_id: "instance-ubuntu",
           status: "active",
         },
       ]),
@@ -403,7 +403,7 @@ it("attaches plugin credentials and blocks creation without them", async () => {
   await waitFor(() =>
     expect(client.workspaces.create).toHaveBeenCalledWith({
       name: "billing",
-      image_id: "artifact-ubuntu",
+      image_id: "instance-ubuntu",
       repos: ["https://github.com/acme/billing"],
       credential_ids: ["credential-github"],
       plugin_ids: ["plugin-github"],
@@ -445,7 +445,7 @@ it("creates Windows workspaces with at least the image minimums", async () => {
   await waitFor(() =>
     expect(client.workspaces.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        image_id: "artifact-ubuntu",
+        image_id: "instance-ubuntu",
         qemu_vcpus: 2,
         qemu_memory_mb: 8192,
         qemu_disk_size_gb: 64,

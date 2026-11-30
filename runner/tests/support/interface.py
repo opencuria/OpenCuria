@@ -105,8 +105,8 @@ class FakeWorkspaceService:
         # WebSocket terminal and image handlers call the managers directly.
         self.terminal_manager = AsyncMock()
         self.images = AsyncMock()
-        self.images.create_workspace_from_image_artifact = AsyncMock(
-            side_effect=self._create_workspace_from_image_artifact
+        self.images.create_workspace_from_image_instance = AsyncMock(
+            side_effect=self._create_workspace_from_image_instance
         )
         # WebSocket desktop handlers use the manager directly, as the real
         # WorkspaceService composition does.
@@ -187,7 +187,7 @@ class FakeWorkspaceService:
                 "epoch": self.epoch,
             }
 
-    async def _create_workspace_from_image_artifact(self, **kwargs):
+    async def _create_workspace_from_image_instance(self, **kwargs):
         return kwargs["new_workspace_id"], bool(
             kwargs.get("env_vars") or kwargs.get("ssh_keys") or kwargs.get("files")
         )

@@ -130,9 +130,9 @@ def test_reset_keeps_identity_and_reprovisions_same_version(service, runner, use
     request.refresh_from_db()
     assert ws.status == "creating" and ws.active_operation == "resetting"
     command = LifecycleCommand.objects.get(task=request.child)
-    assert command.event == "task:create_workspace_from_image_artifact"
+    assert command.event == "task:create_workspace_from_image_instance"
     assert command.payload["workspace_id"] == str(ws.id)
-    assert command.payload["image_artifact_id"] == v1.runner_ref
+    assert command.payload["image_ref"] == v1.runner_ref
     done = drive(
         service,
         runner,

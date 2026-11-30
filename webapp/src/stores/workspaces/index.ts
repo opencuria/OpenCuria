@@ -37,8 +37,8 @@ export const useWorkspaceStore = defineStore('workspaces', () => {
     resumeWorkspace: actions.resumeWorkspace,
     removeWorkspace: actions.removeWorkspace,
     recreateWorkspace: actions.recreateWorkspace,
-    // Image artifact actions
-    createImageArtifact: actions.createImageArtifact,
+    // Image instance actions
+    createImageInstance: actions.createImageInstance,
     // Lifecycle fences
     isWorkspaceTransitioning: transitions.isWorkspaceTransitioning,
     canUseWorkspace: transitions.canUseWorkspace,

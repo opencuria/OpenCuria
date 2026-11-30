@@ -6,15 +6,15 @@ from ..schemas.runners import RunnerActivityOut
 
 OPERATION_TITLES = {
     "create_workspace": "Create workspace",
-    "create_workspace_from_image_artifact": "Create workspace",
+    "create_workspace_from_image_instance": "Create workspace",
     "stop_workspace": "Stop workspace",
     "resume_workspace": "Start workspace",
     "update_workspace": "Update workspace",
     "inject_credentials": "Sync credentials",
     "remove_workspace": "Delete workspace",
     "build_image": "Build image",
-    "create_image_artifact": "Save workspace as image",
-    "delete_image_artifact": "Delete image",
+    "create_image_instance": "Save workspace as image",
+    "delete_image_instance": "Delete image",
 }
 TERMINAL_PHASES = {"completed", "cancelled", "failed", "disposed", "result"}
 # Connection interruptions recover automatically. Changed destructive approval

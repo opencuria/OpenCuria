@@ -348,12 +348,12 @@ def test_duplicate_capture_completion_finishes_parent_once(
     )
     request = CaptureRequest.objects.get(workspace=workspace)
     service = RunnerService(sio_server=AsyncMock())
-    event = "image_artifact:failed" if failed else "image_artifact:created"
+    event = "image_instance:failed" if failed else "image_instance:created"
     extra = (
         {"error": "safe refusal"}
         if failed
         else {
-            "image_artifact_id": "/concurrent.qcow2",
+            "image_ref": "/concurrent.qcow2",
             "name": "Concurrent completion",
             "size_bytes": 123,
         }

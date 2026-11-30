@@ -20,7 +20,7 @@ from tests.support.interface import make_interface as WebSocketInterface
 
 @pytest.fixture
 def service():
-    runtime = SimpleNamespace(create_image_artifact=AsyncMock())
+    runtime = SimpleNamespace(create_image_instance=AsyncMock())
     service = WorkspaceService(runtime, RunnerSettings())
     ws = uuid.uuid4()
     service.registry._cache[ws] = WorkspaceInfo(
@@ -52,10 +52,10 @@ async def test_capture_drains_admitted_work_before_proof_and_rejects_new_work(se
     user = asyncio.create_task(interaction())
     await admitted.wait()
     capture = asyncio.create_task(
-        svc.images.create_image_artifact(
+        svc.images.create_image_instance(
             ws,
             "image",
-            artifact_id="artifact",
+            image_instance_id="captured",
             operation_id="op",
             credential_clean=False,
         )
@@ -68,10 +68,10 @@ async def test_capture_drains_admitted_work_before_proof_and_rejects_new_work(se
         pass
     release.set()
     await asyncio.gather(user, capture)
-    runtime.create_image_artifact.assert_awaited_once_with(
+    runtime.create_image_instance.assert_awaited_once_with(
         "guest",
         "image",
-        artifact_id="artifact",
+        image_instance_id="captured",
         operation_id="op",
         credential_clean=True,
     )
@@ -80,9 +80,9 @@ async def test_capture_drains_admitted_work_before_proof_and_rejects_new_work(se
 @pytest.mark.parametrize("failure", [RuntimeError("failed"), asyncio.CancelledError()])
 async def test_capture_cleanup_on_runtime_failure_or_cancellation(service, failure):
     svc, ws, runtime = service
-    runtime.create_image_artifact.side_effect = failure
+    runtime.create_image_instance.side_effect = failure
     with pytest.raises(type(failure)):
-        await svc.images.create_image_artifact(ws, "image")
+        await svc.images.create_image_instance(ws, "image")
     async with svc.capture_fence.interaction(ws):
         pass
     assert ws not in svc.registry._active
@@ -110,8 +110,8 @@ async def test_cancel_capture_while_draining_releases_fence():
 async def test_client_clean_flag_does_not_replace_scrub_proof(service):
     svc, ws, runtime = service
     svc.images.scrub_proof_hook.return_value = False
-    await svc.images.create_image_artifact(ws, "image", credential_clean=True)
-    assert runtime.create_image_artifact.await_args.kwargs["credential_clean"] is False
+    await svc.images.create_image_instance(ws, "image", credential_clean=True)
+    assert runtime.create_image_instance.await_args.kwargs["credential_clean"] is False
 
 
 @pytest.mark.parametrize(
@@ -224,7 +224,7 @@ async def test_lifecycle_queued_before_capture_cannot_run_inside_capture(service
     async with svc.registry.lifecycle(ws):
         stop = asyncio.create_task(svc.lifecycle.stop_workspace(ws))
         await asyncio.sleep(0)
-        capture = asyncio.create_task(svc.images.create_image_artifact(ws, "image"))
+        capture = asyncio.create_task(svc.images.create_image_instance(ws, "image"))
         await asyncio.sleep(0)
     with pytest.raises(RuntimeError, match="capturing image"):
         await asyncio.wait_for(stop, 1)
@@ -272,7 +272,7 @@ async def test_stop_closes_active_stream_read_before_capture_drains(service):
     await entered.wait()
     stop = asyncio.create_task(svc.lifecycle.stop_workspace(ws))
     await stopping.wait()
-    capture = asyncio.create_task(svc.images.create_image_artifact(ws, "image"))
+    capture = asyncio.create_task(svc.images.create_image_instance(ws, "image"))
     await asyncio.sleep(0)
     release_stop.set()
     await asyncio.wait_for(asyncio.gather(reader, stop, capture), 1)

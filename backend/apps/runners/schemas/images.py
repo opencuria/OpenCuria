@@ -1,4 +1,4 @@
-"""Image REST schemas: artifacts, captured images, definitions and runner builds."""
+"""Image REST schemas: instances, captured images, definitions and runner builds."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ class ImageMinimumsOut(Schema):
     disk_size_gb: int = 1
 
 
-class ImageArtifactOut(Schema):
-    """Response schema for a concrete image artifact (one image version).
+class ImageInstanceOut(Schema):
+    """Response schema for a concrete image instance (one image version).
 
     ``workspace_count`` is the only usage fact: which workspaces use a
     version, and their names, stay private to the workspace owners.
@@ -28,11 +28,11 @@ class ImageArtifactOut(Schema):
 
     id: uuid.UUID
     source_workspace_id: uuid.UUID | None = None
-    runner_artifact_id: str
+    runner_ref: str
     name: str
     size_bytes: int | None
     status: str
-    artifact_kind: str = "captured"
+    kind: str = "captured"
     revision_id: uuid.UUID | None = None
     generation: int | None = None
     is_current: bool = False
@@ -56,7 +56,7 @@ class ImageArtifactOut(Schema):
     minimums: ImageMinimumsOut = ImageMinimumsOut()
 
 
-class ImageArtifactCreateIn(Schema):
+class ImageInstanceCreateIn(Schema):
     """Capture a workspace as a new image or as the next version of one."""
 
     name: str = ""
@@ -80,7 +80,7 @@ class CapturedImageOut(Schema):
     workspace_count: int = 0
     guest_os: GuestOs = "linux"
     minimums: ImageMinimumsOut = ImageMinimumsOut()
-    versions: list[ImageArtifactOut] = []
+    versions: list[ImageInstanceOut] = []
 
 
 class CapturedImageUpdateIn(Schema):
@@ -89,23 +89,23 @@ class CapturedImageUpdateIn(Schema):
     name: str
 
 
-class ImageArtifactCreateOut(Schema):
-    """Response schema after artifact creation is dispatched."""
+class ImageInstanceCreateOut(Schema):
+    """Response schema after an image capture is dispatched."""
 
     task_id: uuid.UUID
     workspace_id: uuid.UUID
 
 
-class WorkspaceFromImageArtifactIn(Schema):
-    """Request schema for creating a workspace from an image artifact."""
+class WorkspaceFromImageInstanceIn(Schema):
+    """Request schema for creating a workspace from an image instance."""
 
     name: str = ""
     credential_ids: list[uuid.UUID] = []
     plugin_ids: list[uuid.UUID] = []
 
 
-class WorkspaceFromImageArtifactOut(Schema):
-    """Response schema after workspace creation from artifact is dispatched."""
+class WorkspaceFromImageInstanceOut(Schema):
+    """Response schema after workspace creation from an image is dispatched."""
 
     workspace_id: uuid.UUID
     task_id: uuid.UUID
@@ -135,7 +135,7 @@ class ImageBuildJobOut(Schema):
     id: uuid.UUID
     image_definition_id: uuid.UUID
     runner_id: uuid.UUID
-    image_artifact_id: uuid.UUID | None = None
+    image_instance_id: uuid.UUID | None = None
     current_generation_id: uuid.UUID | None = None
     pending_generation_id: uuid.UUID | None = None
     status: str
@@ -161,7 +161,7 @@ class ImageBuildJobListOut(Schema):
     id: uuid.UUID
     image_definition_id: uuid.UUID
     runner_id: uuid.UUID
-    image_artifact_id: uuid.UUID | None = None
+    image_instance_id: uuid.UUID | None = None
     current_generation_id: uuid.UUID | None = None
     pending_generation_id: uuid.UUID | None = None
     status: str
@@ -174,7 +174,7 @@ class ImageBuildJobListOut(Schema):
     delete_last_error: str = ""
     created_at: datetime
     updated_at: datetime
-    versions: list[ImageArtifactOut] = []
+    versions: list[ImageInstanceOut] = []
 
 
 class ImageBuildJobCreateIn(Schema):

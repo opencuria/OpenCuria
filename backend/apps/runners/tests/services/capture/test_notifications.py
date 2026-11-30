@@ -92,8 +92,8 @@ def test_child_result_rollback_discards_changes_and_events(
             service,
             runner,
             request.child,
-            "image_artifact:created",
-            image_artifact_id="/capture.qcow2",
+            "image_instance:created",
+            image_ref="/capture.qcow2",
             name="capture",
             size_bytes=123,
         )
@@ -121,9 +121,9 @@ def test_child_result_rollback_discards_changes_and_events(
     event, extra = {
         "stop": ("workspace:stopped", {"credentials_present": False}),
         "capture": (
-            "image_artifact:created",
+            "image_instance:created",
             {
-                "image_artifact_id": "/capture.qcow2",
+                "image_ref": "/capture.qcow2",
                 "name": "capture",
                 "size_bytes": 123,
             },
@@ -204,8 +204,8 @@ def test_completed_duplicate_ticks_notify_exactly_once(
         service,
         runner,
         child,
-        "image_artifact:created",
-        image_artifact_id="/capture.qcow2",
+        "image_instance:created",
+        image_ref="/capture.qcow2",
         name="capture",
         size_bytes=123,
     )

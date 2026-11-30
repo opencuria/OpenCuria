@@ -88,8 +88,8 @@ def interrupted_capture(service: Any, runner: Runner, workspace: Any, phase: str
             service,
             runner,
             request.child,
-            "image_artifact:created",
-            image_artifact_id="/retained-capture.qcow2",
+            "image_instance:created",
+            image_ref="/retained-capture.qcow2",
             name="interrupted capture",
             size_bytes=123,
         )
@@ -162,10 +162,10 @@ def published_image(runner: Runner, user: Any, name: str = "base", **kw: Any):
         task_type = TaskType.BUILD_IMAGE
     elif "captured_image" in kw:
         identity = {}
-        task_type = TaskType.CREATE_IMAGE_ARTIFACT
+        task_type = TaskType.CREATE_IMAGE_INSTANCE
     else:
         identity = capture_version_fields(runner, user)
-        task_type = TaskType.CREATE_IMAGE_ARTIFACT
+        task_type = TaskType.CREATE_IMAGE_INSTANCE
     if "creating_task" not in kw:
         kw["creating_task"] = Task.objects.create(
             runner=runner, type=task_type, status="completed"
@@ -205,7 +205,7 @@ def resource(obj: Any, dependencies=()) -> dict:
             "managed": True,
             "state": "ready",
             "metadata": {
-                "artifact_id": str(obj.id),
+                "image_instance_id": str(obj.id),
                 "operation_id": str(obj.creating_task_id),
             },
             "dependencies": list(dependencies),
@@ -258,7 +258,7 @@ def finish_deletion(service: Any, runner: Runner, task_id: Any) -> None:
         "runner_id": str(runner.id),
     }
     event = (
-        "workspace:removed" if command.task.workspace_id else "image_artifact:deleted"
+        "workspace:removed" if command.task.workspace_id else "image_instance:deleted"
     )
     assert apply_result(service, str(runner.id), event, data)
 

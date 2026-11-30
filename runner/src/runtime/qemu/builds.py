@@ -325,7 +325,7 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
                 {
                     "kind": "build",
                     "operation_id": operation_id,
-                    "artifact_id": image_instance_id,
+                    "image_instance_id": image_instance_id,
                     "created_at": datetime.now(timezone.utc).isoformat(),
                 },
                 **({} if guest.name == LINUX else {"guest": guest}),

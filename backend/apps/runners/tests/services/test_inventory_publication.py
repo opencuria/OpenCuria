@@ -20,7 +20,7 @@ pytestmark = pytest.mark.django_db
 def image_at(runner, user, path="/images/exact.qcow2"):
     """Create one previously published task-bound captured image."""
     task = Task.objects.create(
-        runner=runner, type="create_image_artifact", status="completed"
+        runner=runner, type="create_image_instance", status="completed"
     )
     return ImageInstance.objects.create(
         runner=runner,

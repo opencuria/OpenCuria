@@ -56,11 +56,11 @@ class TaskType(models.TextChoices):
     START_TERMINAL = "start_terminal", "Start Terminal"
     START_DESKTOP = "start_desktop", "Start Desktop"
     STOP_DESKTOP = "stop_desktop", "Stop Desktop"
-    CREATE_IMAGE_ARTIFACT = "create_image_artifact", "Create Image Artifact"
+    CREATE_IMAGE_INSTANCE = "create_image_instance", "Create Image Instance"
     DELETE_IMAGE = "delete_image", "Delete Image"
-    CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT = (
-        "create_workspace_from_image_artifact",
-        "Create Workspace From Image Artifact",
+    CREATE_WORKSPACE_FROM_IMAGE_INSTANCE = (
+        "create_workspace_from_image_instance",
+        "Create Workspace From Image Instance",
     )
     BUILD_IMAGE = "build_image", "Build Image"
     INJECT_CREDENTIALS = "inject_credentials", "Inject Credentials"

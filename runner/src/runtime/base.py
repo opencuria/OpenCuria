@@ -115,10 +115,14 @@ class PtyHandle:
 
 
 @dataclass(frozen=True)
-class ImageArtifactInfo:
-    """Metadata for a captured workspace image artifact."""
+class ImageInstanceInfo:
+    """Metadata for an image instance captured from a workspace.
 
-    artifact_id: str
+    ``image_ref`` is the runner reference the control plane stores and later
+    passes back to delete the image or clone workspaces from it.
+    """
+
+    image_ref: str
     workspace_id: str
     name: str
     created_at: datetime
@@ -450,35 +454,32 @@ class RuntimeBackend(abc.ABC):
     async def pty_close(self, handle: PtyHandle) -> None:
         """Close the PTY and release resources."""
 
-    # --- Image artifacts -----------------------------------------------------
+    # --- Image instances -----------------------------------------------------
 
 
-    async def create_image_artifact(
-        self, instance_id: str, artifact_name: str, *,
-        artifact_id: str | None = None, operation_id: str | None = None,
+    async def create_image_instance(
+        self, instance_id: str, name: str, *,
+        image_instance_id: str | None = None, operation_id: str | None = None,
         credential_clean: bool = False,
-    ) -> ImageArtifactInfo:
-        """Capture an image artifact for the workspace.
-
-        Returns an artifact identifier.
-        """
+    ) -> ImageInstanceInfo:
+        """Capture the workspace as the image instance ``image_instance_id``."""
         raise NotImplementedError(
-            f"{self.__class__.__name__} does not support image artifacts"
+            f"{self.__class__.__name__} does not support image instances"
         )
 
-    async def delete_image_artifact(self, artifact_id: str) -> None:
-        """Delete a previously created image artifact."""
+    async def delete_image_instance(self, image_ref: str) -> None:
+        """Delete a previously created image instance."""
         raise NotImplementedError(
-            f"{self.__class__.__name__} does not support image artifacts"
+            f"{self.__class__.__name__} does not support image instances"
         )
 
-    async def create_workspace_from_image_artifact(
-        self, artifact_id: str, config: WorkspaceConfig
+    async def create_workspace_from_image_instance(
+        self, image_ref: str, config: WorkspaceConfig
     ) -> str:
-        """Create a new workspace from an image artifact.
+        """Create a new workspace from an image instance.
 
         Returns the instance ID of the new workspace.
         """
         raise NotImplementedError(
-            f"{self.__class__.__name__} does not support image artifacts"
+            f"{self.__class__.__name__} does not support image instances"
         )

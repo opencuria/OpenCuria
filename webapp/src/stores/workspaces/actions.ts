@@ -211,7 +211,7 @@ export function createActions(
     }
   }
 
-  async function createImageArtifact(
+  async function createImageInstance(
     workspaceId: string,
     data: ImageCaptureInput,
   ): Promise<boolean> {
@@ -220,7 +220,7 @@ export function createActions(
     try {
       if (
         !(await captureImage(workspaceId, () =>
-          workspacesApi.createWorkspaceImageArtifact(workspaceId, data),
+          workspacesApi.createWorkspaceImageInstance(workspaceId, data),
         ))
       )
         return false
@@ -242,6 +242,6 @@ export function createActions(
     resumeWorkspace,
     removeWorkspace,
     recreateWorkspace,
-    createImageArtifact,
+    createImageInstance,
   }
 }

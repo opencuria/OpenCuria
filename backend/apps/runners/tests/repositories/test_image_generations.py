@@ -128,7 +128,7 @@ def test_capture_no_fallback_wrong_workspace_and_no_revival(runner, user):
         created_by=user,
     )
     task = Task.objects.create(
-        runner=runner, workspace=ws, type="create_image_artifact"
+        runner=runner, workspace=ws, type="create_image_instance"
     )
     kwargs = dict(
         task_id=task.id,

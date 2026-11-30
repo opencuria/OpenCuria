@@ -95,7 +95,7 @@ class WorkspaceResultService:
             "workspace:created",
             task_id,
             workspace_id,
-            {"create_workspace", "create_workspace_from_image_artifact"},
+            {"create_workspace", "create_workspace_from_image_instance"},
             runner_id,
         )
         if task is None:
@@ -255,7 +255,7 @@ class WorkspaceResultService:
         recreating = WorkspaceOperationRepository.owns_recreate_child(task.id)
         if workspace and task.type in {
             TaskType.CREATE_WORKSPACE,
-            TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT,
+            TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
         }:
             self.workspaces.update_status(workspace, WorkspaceStatus.FAILED)
         elif workspace and task.type == TaskType.REMOVE_WORKSPACE and not recreating:

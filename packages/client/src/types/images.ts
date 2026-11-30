@@ -12,10 +12,10 @@ export interface ImageMinimums {
   disk_size_gb: number;
 }
 
-export interface ImageArtifact {
+export interface ImageInstance {
   id: string;
   source_workspace_id: string | null;
-  runner_artifact_id: string;
+  runner_ref: string;
   name: string;
   size_bytes: number | null;
   status:
@@ -29,7 +29,7 @@ export interface ImageArtifact {
     | "deleting"
     | "deleted"
     | "delete_failed";
-  artifact_kind: "built" | "captured";
+  kind: "built" | "captured";
   build_job_id?: string | null;
   source_definition_name?: string | null;
   source_runner_id?: string | null;
@@ -70,7 +70,7 @@ export interface CapturedImage {
   guest_os?: GuestOs;
   /** Minimum resources of the latest version. */
   minimums?: ImageMinimums;
-  versions: ImageArtifact[];
+  versions: ImageInstance[];
 }
 
 export interface ImageDefinitionBuildSummary {
@@ -127,7 +127,7 @@ export interface RunnerImageBuild {
   id: string;
   image_definition_id: string;
   runner_id: string;
-  image_artifact_id?: string | null;
+  image_instance_id?: string | null;
   current_generation_id?: string | null;
   pending_generation_id?: string | null;
   status:
@@ -151,5 +151,5 @@ export interface RunnerImageBuild {
   delete_last_error?: string;
   created_at: string;
   updated_at: string;
-  versions?: ImageArtifact[];
+  versions?: ImageInstance[];
 }

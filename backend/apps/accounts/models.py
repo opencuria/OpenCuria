@@ -54,7 +54,7 @@ class APIKeyPermission(str, enum.Enum):
     ORG_CREDENTIAL_SERVICES_READ = "org_credential_services:read"
     ORG_CREDENTIAL_SERVICES_WRITE = "org_credential_services:write"
 
-    # Image artifacts
+    # Images
     IMAGES_READ = "images:read"
     IMAGES_CREATE = "images:create"
     IMAGES_DELETE = "images:delete"

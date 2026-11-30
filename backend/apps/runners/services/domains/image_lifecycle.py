@@ -1,4 +1,4 @@
-"""Manage image definitions, builds and artifact lifecycle results."""
+"""Manage image definitions, builds and image instance lifecycle results."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 
 class ImageLifecycleService:
-    """Image definition/build/artifact flows with explicitly supplied collaborators."""
+    """Image definition/build/instance flows with explicitly supplied collaborators."""
 
     def __init__(
         self,
@@ -244,7 +244,7 @@ class ImageLifecycleService:
             error=error,
         )
 
-    async def create_image_artifact(
+    async def create_image_instance(
         self,
         workspace_id: uuid.UUID,
         name: str = "",
@@ -274,40 +274,40 @@ class ImageLifecycleService:
         )
         return workspace, task
 
-    def handle_image_artifact_created(
+    def handle_image_instance_created(
         self,
         task_id: str,
         workspace_id: str,
-        artifact_id: str,
+        runner_ref: str,
         name: str,
         size_bytes: int = 0,
         runner_id: str | None = None,
         min_disk_size_gb: int | None = None,
     ) -> None:
-        """Handle image_artifact:created from runner and mark the image ready."""
+        """Handle image_instance:created from runner and mark the image ready."""
         from ...repositories.image_generations import ImageGenerationRepository
 
         if not ImageGenerationRepository.capture_result(
             task_id=task_id,
             workspace_id=workspace_id,
             runner_id=runner_id,
-            runner_ref=artifact_id,
+            runner_ref=runner_ref,
             size_bytes=size_bytes,
             min_disk_size_gb=min_disk_size_gb,
         ):
             return
 
         logger.info(
-            "Image artifact created: workspace=%s, artifact=%s",
+            "Image instance created: workspace=%s, runner_ref=%s",
             workspace_id,
-            artifact_id,
+            runner_ref,
         )
 
         self.frontend_bus.forward_to_frontend(
-            "image_artifact:created",
+            "image_instance:created",
             {
                 "workspace_id": workspace_id,
-                "image_artifact_id": artifact_id,
+                "image_ref": runner_ref,
                 "name": name,
                 "size_bytes": size_bytes,
             },
@@ -315,14 +315,14 @@ class ImageLifecycleService:
         )
         self.frontend_bus.forward_workspace_operation(workspace_id, None)
 
-    def handle_image_artifact_failed(
+    def handle_image_instance_failed(
         self,
         task_id: str,
         workspace_id: str,
         error: str = "",
         runner_id: str | None = None,
     ) -> None:
-        """Handle image_artifact:failed by marking the pending image as failed."""
+        """Handle image_instance:failed by marking the pending image as failed."""
         from ...repositories.image_generations import ImageGenerationRepository
 
         if not ImageGenerationRepository.capture_result(
@@ -334,20 +334,20 @@ class ImageLifecycleService:
             return
 
         logger.warning(
-            "Image artifact creation failed: workspace=%s, task=%s, error=%s",
+            "Image instance creation failed: workspace=%s, task=%s, error=%s",
             workspace_id,
             task_id,
             error,
         )
 
         self.frontend_bus.forward_to_frontend(
-            "image_artifact:failed",
+            "image_instance:failed",
             {"workspace_id": workspace_id, "task_id": task_id, "error": error},
             workspace_id,
         )
         self.frontend_bus.forward_workspace_operation(workspace_id, None)
 
-    def handle_image_artifact_deleted(
+    def handle_image_instance_deleted(
         self,
         task_id: str,
         image_instance_id: str = "",
@@ -359,7 +359,7 @@ class ImageLifecycleService:
         from ...repositories.image_generations import ImageGenerationRepository
 
         if result not in {"deleted", "already_absent"}:
-            self.handle_image_artifact_delete_failed(
+            self.handle_image_instance_delete_failed(
                 task_id=task_id,
                 error=f"Delete was not confirmed: {result}",
                 runner_id=runner_id,
@@ -373,7 +373,7 @@ class ImageLifecycleService:
         )
         # Coordinator finalizes assignments after all generation confirmations.
 
-    def handle_image_artifact_delete_failed(
+    def handle_image_instance_delete_failed(
         self,
         task_id: str,
         error: str = "",

@@ -52,7 +52,7 @@ async def test_failed_publication_cleans_owned_outputs_and_unblocks_inventory(
     assert not list(r._snapshot_dir.glob(".publication-*"))
     scan = await r.inventory()
     assert scan.complete, scan.errors
-    await r.delete_image_artifact("other")
+    await r.delete_image_instance("other")
     assert not other.exists()
     assert source.exists()
     # The same immutable target can be used again after a known failed attempt.
@@ -157,7 +157,7 @@ async def test_clone_rejects_invalid_publication_before_allocating_guest(
         marker.write_text(json.dumps({**manifest, key: invalid}))
     r._create_workspace_network = AsyncMock()
     with pytest.raises(RuntimeError, match="manifest|self-contained"):
-        await r.create_workspace_from_image_artifact("published", "clone")
+        await r.create_workspace_from_image_instance("published", "clone")
     assert not r._disk_path("clone").exists()
     r._create_workspace_network.assert_not_awaited()
 
@@ -280,7 +280,7 @@ async def test_slow_image_delete_fsync_is_drained_without_blocking_event_loop(
         fsync(fd)
 
     monkeypatch.setattr(os, "fsync", delayed)
-    task = asyncio.create_task(r.delete_image_artifact("published"))
+    task = asyncio.create_task(r.delete_image_instance("published"))
     try:
         assert await asyncio.to_thread(entered.wait, 3)
         await asyncio.wait_for(asyncio.sleep(0), 0.2)
@@ -301,16 +301,16 @@ async def test_capture_reports_the_actual_virtual_disk_floor(tmp_path):
     domain = MagicMock()
     domain.state.return_value = (libvirt.VIR_DOMAIN_SHUTOFF, 0)
     r._get_domain = MagicMock(return_value=domain)
-    artifact = await r.create_image_artifact(
+    image = await r.create_image_instance(
         "source",
         "measured",
-        artifact_id=str(uuid.uuid4()),
+        image_instance_id=str(uuid.uuid4()),
         operation_id="capture",
         credential_clean=True,
     )
-    assert artifact.virtual_size_bytes == 8 * 1024**2
-    assert artifact.min_disk_size_gb == 1
-    target = str(r._managed_image_path(artifact.artifact_id))
+    assert image.virtual_size_bytes == 8 * 1024**2
+    assert image.min_disk_size_gb == 1
+    target = str(r._managed_image_path(image.image_ref))
     scan = await r.inventory()
     resource = next(item for item in scan.resources if item.resource_id == target)
     assert (resource.state, resource.virtual_bytes) == ("ready", 8 * 1024**2)
@@ -326,15 +326,15 @@ async def test_capture_of_capture_has_no_backing_file(tmp_path):
     first_disk = r._disk_dir / "source.qcow2"
     qcow(first_disk)
     first_id = str(uuid.uuid4())
-    first = await r.create_image_artifact(
+    first = await r.create_image_instance(
         "source",
         "v1",
-        artifact_id=first_id,
+        image_instance_id=first_id,
         operation_id="op-1",
         credential_clean=True,
     )
     first_path = r._snapshot_dir / f"{first_id}.qcow2"
-    assert first.artifact_id == first_id
+    assert first.image_ref == first_id
     assert not (await r._image_info(first_path)).get("backing-filename")
 
     child_disk = r._disk_dir / "child.qcow2"
@@ -343,10 +343,10 @@ async def test_capture_of_capture_has_no_backing_file(tmp_path):
     assert child_info.get("backing-filename")
 
     second_id = str(uuid.uuid4())
-    second = await r.create_image_artifact(
+    second = await r.create_image_instance(
         "child",
         "v2",
-        artifact_id=second_id,
+        image_instance_id=second_id,
         operation_id="op-2",
         credential_clean=True,
     )
@@ -358,12 +358,12 @@ async def test_capture_of_capture_has_no_backing_file(tmp_path):
     assert json.loads(second_path.with_suffix(".manifest.json").read_text())[
         "self_contained"
     ]
-    assert second.artifact_id == second_id
+    assert second.image_ref == second_id
 
 
 async def killed_publisher(r, tmp_path, phase):
-    operation_id, artifact_id = str(uuid.uuid4()), str(uuid.uuid4())
-    target = r._snapshot_dir / f"{artifact_id}.qcow2"
+    operation_id, image_instance_id = str(uuid.uuid4()), str(uuid.uuid4())
+    target = r._snapshot_dir / f"{image_instance_id}.qcow2"
     source = r._disk_path("source")
     qcow(source)
     await asyncio.to_thread(
@@ -403,7 +403,7 @@ def fsync(fd):
     return original_fsync(fd)
 os.fsync = fsync
 asyncio.run(r._publish_image(Path({str(source)!r}), target, {{
-    'operation_id': {operation_id!r}, 'artifact_id': {artifact_id!r},
+    'operation_id': {operation_id!r}, 'image_instance_id': {image_instance_id!r},
 }}))
 """
     process = await asyncio.create_subprocess_exec(
@@ -436,9 +436,9 @@ asyncio.run(r._publish_image(Path({str(source)!r}), target, {{
         stage,
         {
             "operation_id": operation_id,
-            "image_instance_id": artifact_id,
+            "image_instance_id": image_instance_id,
             "image_path": str(target),
-            "failure_event": "image_artifact:failed",
+            "failure_event": "image_instance:failed",
         },
     )
 
@@ -457,7 +457,7 @@ async def test_sigkill_publication_cleans_exact_staging_and_preserves_commit(
     assert scan.complete, scan.errors
     other = r._snapshot_dir / "other.qcow2"
     await r._publish_image(r._disk_path("source"), other, {"operation_id": "other"})
-    await r.delete_image_artifact("other")
+    await r.delete_image_instance("other")
     assert not other.exists()
     committed_inode = target.stat().st_ino if target.exists() else None
     await r.recover_image_publication(identity)
@@ -474,7 +474,7 @@ async def test_sigkill_publication_cleans_exact_staging_and_preserves_commit(
             target,
             {
                 "operation_id": str(uuid.uuid4()),
-                "artifact_id": identity["image_instance_id"],
+                "image_instance_id": identity["image_instance_id"],
             },
         )
     assert (await r.inventory()).complete
@@ -487,13 +487,13 @@ async def test_crash_cleanup_refuses_changed_ownership_or_physical_dependents(
     tmp_path, change
 ):
     r = make_runtime(tmp_path)
-    artifact_id, operation_id = str(uuid.uuid4()), str(uuid.uuid4())
-    target = r._snapshot_dir / f"{artifact_id}.qcow2"
+    image_instance_id, operation_id = str(uuid.uuid4()), str(uuid.uuid4())
+    target = r._snapshot_dir / f"{image_instance_id}.qcow2"
     r._reserve_image_publication(
         target,
         {
             "operation_id": operation_id,
-            "artifact_id": artifact_id,
+            "image_instance_id": image_instance_id,
         },
     )
     stage = r._publication_stage(target, operation_id)
@@ -517,9 +517,9 @@ async def test_crash_cleanup_refuses_changed_ownership_or_physical_dependents(
         await r.recover_image_publication(
             {
                 "operation_id": operation_id,
-                "image_instance_id": artifact_id,
+                "image_instance_id": image_instance_id,
                 "image_path": str(target),
-                "failure_event": "image_artifact:failed",
+                "failure_event": "image_instance:failed",
             }
         )
     assert disk.exists() and stage.exists()
@@ -532,8 +532,8 @@ async def test_reservation_and_cleanup_crash_windows_do_not_strand_recovery(
     tmp_path, cut
 ):
     r = make_runtime(tmp_path)
-    operation_id, artifact_id = str(uuid.uuid4()), str(uuid.uuid4())
-    target = r._snapshot_dir / f"{artifact_id}.qcow2"
+    operation_id, image_instance_id = str(uuid.uuid4()), str(uuid.uuid4())
+    target = r._snapshot_dir / f"{image_instance_id}.qcow2"
     stage = r._publication_stage(target, operation_id)
     if cut in {"mkdir", "intent_write"}:
         stage.mkdir()
@@ -544,7 +544,7 @@ async def test_reservation_and_cleanup_crash_windows_do_not_strand_recovery(
             target,
             {
                 "operation_id": operation_id,
-                "artifact_id": artifact_id,
+                "image_instance_id": image_instance_id,
             },
         )
         if cut == "outputs_removed":
@@ -564,9 +564,9 @@ async def test_reservation_and_cleanup_crash_windows_do_not_strand_recovery(
             (stage / "manifest.part.owner").unlink()
     identity = {
         "operation_id": operation_id,
-        "image_instance_id": artifact_id,
+        "image_instance_id": image_instance_id,
         "image_path": str(target),
-        "failure_event": "image_artifact:failed",
+        "failure_event": "image_instance:failed",
     }
     await r.recover_image_publication(identity)
     await r.recover_image_publication(identity)

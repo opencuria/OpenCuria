@@ -76,11 +76,11 @@ const imageStore = {
         {
           id: 'captured-image-1',
           source_workspace_id: 'workspace-1',
-          runner_artifact_id: 'artifact-1',
+          runner_ref: 'instance-1',
           name: 'Captured Workspace',
           size_bytes: 123,
           status: 'ready',
-          artifact_kind: 'captured',
+          kind: 'captured',
           source_runner_id: 'runner-1',
           source_runner_online: true,
           created_at: '2026-04-01T10:00:00.000Z',
@@ -200,7 +200,7 @@ describe('CreateWorkspaceDialog', () => {
           id: 'build-1',
           image_definition_id: 'definition-1',
           runner_id: 'runner-1',
-          image_artifact_id: 'artifact-1',
+          image_instance_id: 'instance-1',
           status: 'active',
         },
       ],
@@ -223,7 +223,7 @@ describe('CreateWorkspaceDialog', () => {
       expect(createWorkspace).toHaveBeenCalledWith(
         expect.objectContaining({
           runner_id: 'runner-1',
-          image_id: 'artifact-1',
+          image_id: 'instance-1',
           qemu_vcpus: 1,
           qemu_memory_mb: 1024,
           qemu_disk_size_gb: 20,
@@ -276,7 +276,7 @@ describe('CreateWorkspaceDialog with a Windows image', () => {
           id: 'build-windows',
           image_definition_id: 'windows',
           runner_id: 'runner-1',
-          image_artifact_id: 'artifact-windows',
+          image_instance_id: 'instance-windows',
           status: 'active',
         },
       ],
@@ -317,7 +317,7 @@ describe('CreateWorkspaceDialog with a Windows image', () => {
 
       expect(createWorkspace).toHaveBeenCalledWith(
         expect.objectContaining({
-          image_id: 'artifact-windows',
+          image_id: 'instance-windows',
           qemu_vcpus: 2,
           qemu_memory_mb: 4096,
           qemu_disk_size_gb: 64,

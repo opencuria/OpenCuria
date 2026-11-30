@@ -43,7 +43,7 @@ import { listRunners } from '@/services/runners.api'
 import * as workspacesApi from '@/services/workspaces.api'
 import { useAuthStore } from '@/stores/auth'
 import type {
-  ImageArtifact,
+  ImageInstance,
   ImageDefinition,
   ImageDefinitionInput,
   RunnerImageBuild,
@@ -244,7 +244,7 @@ function requestDelete(definition: ImageDefinition): void {
   }
 }
 
-function requestDeleteVersion(definition: ImageDefinition, version: ImageArtifact): void {
+function requestDeleteVersion(definition: ImageDefinition, version: ImageInstance): void {
   deletion.value = {
     target: { target_type: 'image', target_id: version.id },
     name: version.version ? `${definition.name} · v${version.version}` : definition.name,

@@ -216,7 +216,7 @@ def test_recipe_deletion_uses_the_shared_deletion_api(
     build = _build(recipe, runner, ImageBuildJob.Status.FAILED)
     target = recipe if target_type == "definition" else build
     payload = {"target_type": target_type, "target_id": str(target.id)}
-    url = "/api/v1/image-artifacts/deletions/"
+    url = "/api/v1/image-instances/deletions/"
 
     assert _post(as_member, url, payload).status_code == 403
     assert not ImageDeletionRequest.objects.exists()
@@ -252,19 +252,19 @@ def test_runner_builds_are_hidden_from_other_organizations(recipe, runner):
     assert ImageBuildJob.objects.get().status == ImageBuildJob.Status.ACTIVE
 
 
-def test_runner_build_list_reports_artifacts_and_log_size_only(
+def test_runner_build_list_reports_image_instances_and_log_size_only(
     as_member, recipe, runner, organization, admin
 ):
     built = _build(recipe, runner)
-    artifact = ImageInstance.objects.create(
+    instance = ImageInstance.objects.create(
         **build_version_fields(runner, build_job=built),
         runner=runner,
         created_by=admin,
-        runner_ref="/images/artifact.qcow2",
-        name="Artifact",
+        runner_ref="/images/built.qcow2",
+        name="Built",
         status=ImageInstance.Status.READY,
     )
-    built.current_generation = artifact
+    built.current_generation = instance
     built.save(update_fields=["current_generation"])
     log = "x" * 5000 + "\n"
     building = _build(
@@ -280,8 +280,8 @@ def test_runner_build_list_reports_artifacts_and_log_size_only(
     assert response.status_code == 200
     by_id = {item["id"]: item for item in response.json()}
     assert set(by_id) == {str(built.id), str(building.id)}
-    assert by_id[str(built.id)]["image_artifact_id"] == str(artifact.id)
-    assert by_id[str(building.id)]["image_artifact_id"] is None
+    assert by_id[str(built.id)]["image_instance_id"] == str(instance.id)
+    assert by_id[str(building.id)]["image_instance_id"] is None
     assert "build_log" not in by_id[str(building.id)]
     assert by_id[str(building.id)]["build_log_size"] == len(log)
     assert not ImageInstance.objects.filter(build_job=building).exists()
@@ -318,7 +318,7 @@ def test_assigning_a_runner_starts_a_pending_build(
     assert response.status_code == 202
     payload = response.json()
     assert (payload["id"], payload["status"]) == (str(build.id), "pending")
-    assert payload["image_artifact_id"] is None
+    assert payload["image_instance_id"] is None
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import CreateImageArtifactDialog from './CreateImageArtifactDialog.vue'
+import CreateImageInstanceDialog from './CreateImageInstanceDialog.vue'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
 import { WorkspaceStatus, type Workspace } from '@/types'
@@ -33,8 +33,8 @@ it.each([WorkspaceStatus.RUNNING, WorkspaceStatus.STOPPED])(
     vi.spyOn(runners, 'runnerById').mockReturnValue({
       id: 'r',
     } as never)
-    const create = vi.spyOn(workspaces, 'createImageArtifact').mockResolvedValue(true)
-    const wrapper = mount(CreateImageArtifactDialog, {
+    const create = vi.spyOn(workspaces, 'createImageInstance').mockResolvedValue(true)
+    const wrapper = mount(CreateImageInstanceDialog, {
       global: {
         stubs: {
           ...Object.fromEntries(

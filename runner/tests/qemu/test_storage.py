@@ -29,33 +29,33 @@ async def test_capture_self_contained_stopped_scrubbed_and_exclusive(tmp_path):
     domain.state.return_value = (libvirt.VIR_DOMAIN_RUNNING, 0)
     image_id = str(uuid.uuid4())
     with pytest.raises(RuntimeError, match="shut off"):
-        await r.create_image_artifact(
+        await r.create_image_instance(
             "workspace",
             "quoted\n=name",
-            artifact_id=image_id,
+            image_instance_id=image_id,
             operation_id="op",
             credential_clean=True,
         )
     domain.state.return_value = (libvirt.VIR_DOMAIN_SHUTOFF, 0)
     with pytest.raises(RuntimeError, match="scrub"):
-        await r.create_image_artifact(
-            "workspace", "name", artifact_id=image_id, operation_id="op"
+        await r.create_image_instance(
+            "workspace", "name", image_instance_id=image_id, operation_id="op"
         )
-    artifact = await r.create_image_artifact(
+    image = await r.create_image_instance(
         "workspace",
         "quoted\n=name",
-        artifact_id=image_id,
+        image_instance_id=image_id,
         operation_id="op",
         credential_clean=True,
     )
     target = r._snapshot_dir / (image_id + ".qcow2")
     assert not (await r._image_info(target)).get("backing-filename")
-    assert artifact.name == "quoted\n=name"
+    assert image.name == "quoted\n=name"
     with pytest.raises(FileExistsError):
-        await r.create_image_artifact(
+        await r.create_image_instance(
             "workspace",
             "name",
-            artifact_id=image_id,
+            image_instance_id=image_id,
             operation_id="op",
             credential_clean=True,
         )
@@ -63,11 +63,11 @@ async def test_capture_self_contained_stopped_scrubbed_and_exclusive(tmp_path):
     assert scan.complete
     published = next(item for item in scan.resources if item.resource_id == str(target))
     assert published.state == "ready"
-    assert published.metadata["name"] == artifact.name
-    await r.delete_image_artifact(image_id)
+    assert published.metadata["name"] == image.name
+    await r.delete_image_instance(image_id)
     assert not target.exists()
     assert not target.with_suffix(".manifest.json").exists()
-    await r.delete_image_artifact(image_id)
+    await r.delete_image_instance(image_id)
 
 
 async def test_capture_descendant_and_unreadable_scan_block_delete(tmp_path):
@@ -77,13 +77,13 @@ async def test_capture_descendant_and_unreadable_scan_block_delete(tmp_path):
     child = r._snapshot_dir / "child.qcow2"
     qcow(child, source)
     with pytest.raises(RuntimeError, match="dependents"):
-        await r.delete_image_artifact("parent")
+        await r.delete_image_instance("parent")
     child.unlink()
     bad = r._disk_dir / "broken.qcow2"
     bad.write_bytes(b"broken")  # qemu info may treat raw, force an actual failure
     r._libvirt_conn.side_effect = RuntimeError("offline")
     with pytest.raises(RuntimeError, match="Incomplete"):
-        await r.delete_image_artifact("parent")
+        await r.delete_image_instance("parent")
     assert source.exists()
 
 
@@ -181,7 +181,9 @@ async def test_journal_recovers_exact_publication_without_rerun(tmp_path):
     journal = Journal(str(tmp_path / "journal"), defer_recovery=True)
     journal.begin("task:build_image", identity)
     await r._publish_image(
-        source, target, {"operation_id": "op", "artifact_id": image_id, "kind": "build"}
+        source,
+        target,
+        {"operation_id": "op", "image_instance_id": image_id, "kind": "build"},
     )
     journal.close()
     service = WorkspaceService(r, RunnerSettings())
@@ -282,14 +284,14 @@ async def test_truncated_conversion_failure_retains_safe_source_evidence(tmp_pat
         qcow(output)
         with output.open("r+b") as stream:
             stream.truncate(80)
-        result = CommandResult('image_artifact:failed', {'error': 'No space left on device'})
+        result = CommandResult('image_instance:failed', {'error': 'No space left on device'})
         return result
 
     socket = Socket()
     executor = make_executor(
         socket, Journal(str(tmp_path / "journal")), observer=service
     )
-    await socket.handlers["/"]["task:create_image_artifact"](
+    await socket.handlers["/"]["task:create_image_instance"](
         {
             "task_id": "capture",
             "operation_id": "capture",
@@ -312,18 +314,18 @@ async def test_image_manager_never_bypasses_latest_scrub_proof(cached_clean):
     ws = uuid.uuid4()
     info = SimpleNamespace(credentials_present=not cached_clean, instance_id=str(ws))
     runtime = SimpleNamespace(
-        create_image_artifact=AsyncMock(side_effect=RuntimeError("scrub required")),
+        create_image_instance=AsyncMock(side_effect=RuntimeError("scrub required")),
     )
     manager = ImageManager(get_cached=lambda _: info, get_runtime=lambda _: runtime)
     # Caller/cache booleans cannot replace durable source evidence.
     with pytest.raises(RuntimeError, match="scrub"):
-        await manager.create_image_artifact(ws, "capture", credential_clean=True)
-    assert runtime.create_image_artifact.call_args.kwargs["credential_clean"] is False
+        await manager.create_image_instance(ws, "capture", credential_clean=True)
+    assert runtime.create_image_instance.call_args.kwargs["credential_clean"] is False
     manager.scrub_proof_hook = AsyncMock(return_value=False)
     with pytest.raises(RuntimeError, match="scrub"):
-        await manager.create_image_artifact(ws, "capture")
+        await manager.create_image_instance(ws, "capture")
     manager.scrub_proof_hook.assert_awaited_once_with(ws)
-    assert runtime.create_image_artifact.call_args.kwargs["credential_clean"] is False
+    assert runtime.create_image_instance.call_args.kwargs["credential_clean"] is False
 
 
 
@@ -395,7 +397,7 @@ async def test_cached_publication_foreign_overwrite_cannot_be_deleted(tmp_path):
 
     os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
     with pytest.raises(RuntimeError, match="Unknown image"):
-        await r.delete_image_artifact("verified")
+        await r.delete_image_instance("verified")
     assert target.exists()
     assert target.with_suffix(".manifest.json").exists()
 
@@ -416,9 +418,9 @@ async def test_unpublished_images_keep_physical_dependencies_but_cannot_be_used(
         assert resources[str(path)].aliases == [str(path)]
     assert resources[str(child)].dependencies == [str(base)]
     with pytest.raises(RuntimeError, match="Unknown image"):
-        await r.delete_image_artifact("unpublished")
+        await r.delete_image_instance("unpublished")
     with pytest.raises(RuntimeError, match="published image manifest"):
-        await r.create_workspace_from_image_artifact("unpublished", "clone")
+        await r.create_workspace_from_image_instance("unpublished", "clone")
     assert not r._disk_path("clone").exists()
     assert child.exists()
 
@@ -494,10 +496,10 @@ async def test_standalone_capture_survives_origin_disk_and_seed_removal(tmp_path
     qcow(disk)
     domain, iso = cloud_init_domain(r, ws, disk)
     image_id = str(uuid.uuid4())
-    await r.create_image_artifact(
+    await r.create_image_instance(
         ws,
         "independent",
-        artifact_id=image_id,
+        image_instance_id=image_id,
         operation_id="capture",
         credential_clean=True,
     )
@@ -518,7 +520,7 @@ async def test_standalone_capture_survives_origin_disk_and_seed_removal(tmp_path
     assert scan.complete
     published = next(x for x in scan.resources if x.resource_id == str(target))
     assert published.state == "ready" and not published.dependencies
-    assert published.metadata["artifact_id"] == image_id
+    assert published.metadata["image_instance_id"] == image_id
     assert published.metadata["filesystem_id"] == str(target.stat().st_dev)
     assert published.metadata["file_identity"] == (
         f"{target.stat().st_dev}:{target.stat().st_ino}"

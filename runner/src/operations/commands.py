@@ -97,9 +97,11 @@ class LifecycleCommands:
             "task:update_workspace": self.on_update_workspace,
             "task:inject_credentials": self.on_inject_credentials,
             "task:remove_workspace": self.on_remove_workspace,
-            "task:create_image_artifact": self.on_create_image_artifact,
-            "task:delete_image_artifact": self.on_delete_image_artifact,
-            "task:create_workspace_from_image_artifact": self.on_create_workspace_from_image_artifact,
+            "task:create_image_instance": self.on_create_image_instance,
+            "task:delete_image_instance": self.on_delete_image_instance,
+            "task:create_workspace_from_image_instance": (
+                self.on_create_workspace_from_image_instance
+            ),
         }
 
     async def execute(self, event: str, data: dict) -> CommandResult:
@@ -400,99 +402,95 @@ class LifecycleCommands:
             log.exception("remove_failed")
         return result
 
-    async def on_create_image_artifact(self, data: dict) -> CommandResult:
-        """Create image artifact and return one terminal outcome."""
+    async def on_create_image_instance(self, data: dict) -> CommandResult:
+        """Capture a workspace as an image instance; return one terminal outcome."""
         task_id = data.get("task_id", str(uuid.uuid4()))
         workspace_id = uuid.UUID(data["workspace_id"])
         name = data["name"]
         log = logger.bind(task_id=task_id, workspace_id=str(workspace_id))
-        log.info("task_received", task="create_image_artifact")
+        log.info("task_received", task="create_image_instance")
         try:
-            artifact = await self._service.images.create_image_artifact(
+            image = await self._service.images.create_image_instance(
                 workspace_id,
                 name,
-                artifact_id=data.get("image_instance_id"),
+                image_instance_id=data.get("image_instance_id"),
                 operation_id=data.get("operation_id"),
             )
             result = CommandResult(
-                "image_artifact:created",
+                "image_instance:created",
                 {
                     "task_id": task_id,
                     "workspace_id": str(workspace_id),
-                    "image_artifact_id": artifact.artifact_id,
-                    "name": artifact.name,
-                    "created_at": artifact.created_at.isoformat()
-                    if isinstance(artifact.created_at, datetime)
-                    else str(artifact.created_at),
-                    "size_bytes": artifact.size_bytes,
+                    "image_ref": image.image_ref,
+                    "name": image.name,
+                    "created_at": image.created_at.isoformat()
+                    if isinstance(image.created_at, datetime)
+                    else str(image.created_at),
+                    "size_bytes": image.size_bytes,
                     **{
-                        key: getattr(artifact, key)
+                        key: getattr(image, key)
                         for key in ("min_disk_size_gb", "virtual_size_bytes")
-                        if getattr(artifact, key, None) is not None
+                        if getattr(image, key, None) is not None
                     },
                 },
             )
-            log.info("image_artifact_created", image_artifact_id=artifact.artifact_id)
+            log.info("image_instance_created", image_ref=image.image_ref)
         except Exception as exc:
             result = CommandResult(
-                "image_artifact:failed",
+                "image_instance:failed",
                 {
                     "task_id": task_id,
                     "workspace_id": str(workspace_id),
                     **failure_fields(exc),
                 },
             )
-            log.exception("create_image_artifact_failed")
+            log.exception("create_image_instance_failed")
         return result
 
-    async def on_delete_image_artifact(self, data: dict) -> CommandResult:
-        """Delete image artifact and return one terminal outcome."""
+    async def on_delete_image_instance(self, data: dict) -> CommandResult:
+        """Delete an image instance by runner reference; return one terminal outcome."""
         task_id = data.get("task_id", str(uuid.uuid4()))
-        image_artifact_id = data["image_artifact_id"]
+        image_ref = data["image_ref"]
         image_instance_id = data.get("image_instance_id", "")
-        log = logger.bind(task_id=task_id, image_artifact_id=image_artifact_id)
+        log = logger.bind(task_id=task_id, image_ref=image_ref)
         try:
             result = await self._service.images.delete_image_reference(
-                image_ref=image_artifact_id
+                image_ref=image_ref
             )
             result = CommandResult(
-                "image_artifact:deleted",
+                "image_instance:deleted",
                 {
                     "task_id": task_id,
                     "image_instance_id": image_instance_id,
-                    "image_artifact_id": image_artifact_id,
+                    "image_ref": image_ref,
                     "result": result,
                     "already_absent": result == "already_absent",
                 },
             )
-            log.info(
-                "image_artifact_deleted",
-                image_artifact_id=image_artifact_id,
-                result=result,
-            )
+            log.info("image_instance_deleted", image_ref=image_ref, result=result)
         except Exception as exc:
             result = CommandResult(
-                "image_artifact:delete_failed",
+                "image_instance:delete_failed",
                 {"task_id": task_id, **failure_fields(exc)},
             )
-            log.exception("delete_image_artifact_failed")
+            log.exception("delete_image_instance_failed")
         return result
 
-    async def on_create_workspace_from_image_artifact(
+    async def on_create_workspace_from_image_instance(
         self, data: dict
     ) -> CommandResult:
         task_id = data.get("task_id", str(uuid.uuid4()))
-        image_artifact_id = data["image_artifact_id"]
+        image_ref = data["image_ref"]
         raw_ws_id = data.get("workspace_id")
         new_workspace_id = uuid.UUID(raw_ws_id) if raw_ws_id else uuid.uuid4()
-        log = logger.bind(task_id=task_id, image_artifact_id=image_artifact_id)
-        log.info("task_received", task="create_workspace_from_image_artifact")
+        log = logger.bind(task_id=task_id, image_ref=image_ref)
+        log.info("task_received", task="create_workspace_from_image_instance")
         try:
             (
                 ws_id,
                 credentials_present,
-            ) = await self._service.images.create_workspace_from_image_artifact(
-                image_artifact_id=image_artifact_id,
+            ) = await self._service.images.create_workspace_from_image_instance(
+                image_ref=image_ref,
                 new_workspace_id=new_workspace_id,
                 qemu_vcpus=data.get("qemu_vcpus"),
                 qemu_memory_mb=data.get("qemu_memory_mb"),
@@ -512,7 +510,7 @@ class LifecycleCommands:
                     **await self._activation(ws_id, data),
                 },
             )
-            log.info("workspace_created_from_image_artifact", workspace_id=str(ws_id))
+            log.info("workspace_created_from_image_instance", workspace_id=str(ws_id))
         except Exception as exc:
             result = workspace_failure(task_id, exc, workspace_id=str(new_workspace_id))
             log.exception("clone_failed")

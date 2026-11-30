@@ -170,7 +170,7 @@ def test_failed_provisioned_workspaces_follow_usable_observations(
     "history",
     [
         [],
-        [("create_workspace_from_image_artifact", "failed")],
+        [("create_workspace_from_image_instance", "failed")],
         [("create_workspace", "completed"), ("create_workspace", "failed")],
     ],
 )
@@ -277,7 +277,7 @@ async def test_auto_stop_policy(
     _idle(workspace, timeout, timedelta(minutes=idle_minutes))
     if fenced:
         workspace.current_task = Task.objects.create(
-            runner=runner, type="create_image_artifact", status="failed"
+            runner=runner, type="create_image_instance", status="failed"
         )
         workspace.save(update_fields=["current_task"])
     stopped = object()
