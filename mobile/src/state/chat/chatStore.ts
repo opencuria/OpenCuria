@@ -22,10 +22,8 @@ import {
   collectAncestorSessions,
   collectDescendantSessionIds,
 } from "@opencuria/chat-core/harnessSubtaskActivity";
-import {
-  ChatTimelineController,
-  type TimelineRange,
-} from "@opencuria/chat-core/chatTimelineController";
+import { ChatTimelineController } from "@opencuria/chat-core/chatTimelineController";
+import type { TimelineRange } from "@opencuria/chat-core/chatTimelineTypes";
 import type { HarnessTimeline } from "@opencuria/client/types/harness";
 import {
   EMPTY_MESSAGES,

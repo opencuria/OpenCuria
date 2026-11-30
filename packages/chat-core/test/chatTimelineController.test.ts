@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ChatTimelineController } from "../src/chatTimelineController";
-import type { ChatTimelineSnapshot } from "../src/chatTimelineController";
+import type { ChatTimelineSnapshot } from "../src/chatTimelineTypes";
 import type {
   HarnessMessage,
   HarnessPart,

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  ChatTimelineController,
-  type ChatTimelineSnapshot,
-  type TimelineRange,
-} from "../src/chatTimelineController";
+import { ChatTimelineController } from "../src/chatTimelineController";
+import type {
+  ChatTimelineSnapshot,
+  TimelineRange,
+} from "../src/chatTimelineTypes";
 import type { HarnessMessage, HarnessSession } from "../src/harness";
 
 const SESSION = "session";
