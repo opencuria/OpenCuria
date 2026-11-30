@@ -116,8 +116,9 @@ Options:
   --url URL              Runner: control plane URL, e.g. https://opencuria.example.com
   --token TOKEN          Runner: token from Settings > Runners > Register Runner
   --dir PATH             Installation directory (default: /opt/opencuria)
-  --version VERSION      latest, dev, a release tag (v1.0.0) or a commit to
-                         install (default: the installed version, else latest)
+  --version VERSION      latest, dev, a release tag (v1.0.0) or the short
+                         (7-character) SHA of a main or dev commit to install
+                         (default: the installed version, else latest)
   --dev                  Follow the development branch (same as --version dev)
   -y, --yes              Never prompt; fail when a required value is missing.
                          Required to uninstall without a terminal.
@@ -496,6 +497,8 @@ parse_args() {
     shift
   done
   [[ "${VERSION}" =~ ^[A-Za-z0-9._-]+$ ]] || die "Invalid --version: ${VERSION}"
+  # CI tags commit images with the short SHA.
+  if [[ "${VERSION}" =~ ^[0-9a-f]{40}$ ]]; then VERSION="${VERSION:0:7}"; fi
   while [[ "${INSTALL_DIR}" == */ ]]; do INSTALL_DIR="${INSTALL_DIR%/}"; done
   # At least two path components: uninstall deletes the installer's files there.
   [[ "${INSTALL_DIR}" =~ ^/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+$ && "${INSTALL_DIR}" != *..* ]] ||

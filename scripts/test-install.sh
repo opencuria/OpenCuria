@@ -470,6 +470,15 @@ test_installer_of_target_version_does_the_work() {
   expect_no_path "${src}"
 }
 
+test_full_commit_sha_selects_the_short_sha_image() {
+  touch "${FAKE}/alt_source"
+  run server --version 0123456789abcdef0123456789abcdef01234567 --domain oc.example.com \
+    --admin-email admin@example.com -y
+  expect_status 0
+  expect_called "archive/0123456.tar.gz"
+  expect_out "archive installer: server --dir /opt/opencuria --version 0123456 "
+}
+
 test_unexpected_failure_is_reported() {
   install_full
   touch "${FAKE}/daemon_reload_fails"
