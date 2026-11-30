@@ -11,7 +11,7 @@ import {
   MessageSquareText,
 } from "lucide-react-native";
 import type { HarnessPart, HarnessTodo } from "@opencuria/chat-core/harness";
-import { toolAttachments } from "@opencuria/chat-core/harnessAttachments";
+import type { ToolAttachment } from "@opencuria/chat-core/harnessAttachments";
 import { type PublishedAppReference } from "@opencuria/chat-core/publishedApps";
 import { useTheme } from "../../ui/theme";
 import { NativeAction } from "../../ui/primitives";
@@ -29,11 +29,10 @@ export function ToolAttachmentCard({
   mediaVisible = true,
   mediaScopeKey,
 }: {
-  attachment: ReturnType<typeof toolAttachments>[number];
-} & Omit<PartDetailProps, "onRequestPartDetail">): React.JSX.Element | null {
+  attachment: ToolAttachment;
+} & Omit<PartDetailProps, "onRequestPartDetail">): React.JSX.Element {
   const { theme } = useTheme();
   const { path, mime } = attachment;
-  if (!path) return null;
   const filename =
     attachment.filename ||
     (mime.toLowerCase() === "application/pdf"

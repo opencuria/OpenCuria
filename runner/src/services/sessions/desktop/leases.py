@@ -100,7 +100,6 @@ class DesktopLeases(DesktopRecordings):
             "display": DESKTOP_DISPLAY,
             "xauthority": DESKTOP_XAUTHORITY_PATH,
             "epoch": self.epoch,
-            "protocol_version": 2,
             "lease_ttl_seconds": 180,
             "renew_interval_seconds": 45,
         }

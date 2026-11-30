@@ -14,10 +14,14 @@ import type {
 const ws: RunnerStorageWorkspace = {
   id: 'ws',
   name: 'My workspace',
-  owner_id: null,
+  owner_id: 'owner',
   owner_label: 'Owner',
   status: 'ready',
-  last_activity_at: null,
+  observed_state: null,
+  base_image_instance_id: 'unlisted',
+  pending_base_image_instance_id: null,
+  allocated_bytes: null,
+  last_activity_at: '2026-10-01',
 }
 const file = (
   physical_id: string,
@@ -217,7 +221,7 @@ describe('RunnerStorageDonut', () => {
     (mode) => {
       const runtimes = mode === 'absent' ? [] : fixture()
       if (mode === 'filesystem') runtimes[0]!.filesystems = []
-      if (mode === 'identity') delete runtimes[0]!.resources[0]!.file_identity
+      if (mode === 'identity') runtimes[0]!.resources[0]!.file_identity = null
       const { wrapper } = render(runtimes)
       expect(wrapper.find('svg[aria-label="Two-ring storage chart"]').exists()).toBe(false)
       expect(wrapper.find('[aria-label="Storage legend"]').exists()).toBe(false)

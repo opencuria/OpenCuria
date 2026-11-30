@@ -15,39 +15,37 @@ function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
   }
 }
 
-const IMAGE_URL = 'data:image/png;base64,iVBORw0KGgo='
-const PDF_URL = 'data:application/pdf;base64,JVBERi0='
+const MEDIA = '/workspace/.opencuria/tool-media'
 
 describe('toolAttachments', () => {
-
-  it('keeps only file attachments with a mime and a data: URL', () => {
+  it('keeps only file attachments with a mime and a workspace media path', () => {
     const part = makePart({
       meta: {
         attachments: [
-          { type: 'file', mime: 'image/png', url: IMAGE_URL },
-          { type: 'text', mime: 'text/plain', url: 'data:text/plain;base64,aGk=' },
-          { type: 'file', mime: '', url: IMAGE_URL },
-          { type: 'file', mime: 'image/png', url: 'https://example.com/a.png' },
-          { type: 'file', mime: 'application/pdf', url: PDF_URL },
+          { type: 'file', mime: 'image/png', path: `${MEDIA}/a.png` },
+          { type: 'text', mime: 'text/plain', path: `${MEDIA}/a.txt` },
+          { type: 'file', mime: '', path: `${MEDIA}/b.png` },
+          { type: 'file', mime: 'image/png', url: 'data:image/png;base64,iVBORw0KGgo=' },
+          { type: 'file', mime: 'application/pdf', path: `${MEDIA}/c.pdf` },
           'broken',
           null,
         ],
       },
     })
     expect(toolAttachments(part)).toEqual([
-      { type: 'file', mime: 'image/png', url: IMAGE_URL },
-      { type: 'file', mime: 'application/pdf', url: PDF_URL },
+      { type: 'file', mime: 'image/png', path: `${MEDIA}/a.png` },
+      { type: 'file', mime: 'application/pdf', path: `${MEDIA}/c.pdf` },
     ])
   })
 
   it('keeps canonical workspace media paths and rejects escapes', () => {
-    const path = '/workspace/.opencuria/tool-media/abc.png'
+    const path = `${MEDIA}/abc.png`
     const part = makePart({
       meta: {
         attachments: [
           { type: 'file', mime: 'image/png', path: '/workspace/../etc/passwd' },
           { type: 'file', mime: 'image/png', path: 'relative.png' },
-          { type: 'file', mime: 'image/png', path, filename: 'cat.png', url: IMAGE_URL },
+          { type: 'file', mime: 'image/png', path, filename: 'cat.png' },
         ],
       },
     })
@@ -61,9 +59,9 @@ describe('toolAttachments', () => {
     const part = makePart({
       meta: {
         attachments: [
-          { type: 'file', mime: 'image/png', url: `${IMAGE_URL}1` },
-          { type: 'file', mime: 'image/jpeg', url: 'data:image/jpeg;base64,/9j/' },
-          { type: 'file', mime: 'application/pdf', url: PDF_URL },
+          { type: 'file', mime: 'image/png', path: `${MEDIA}/1.png` },
+          { type: 'file', mime: 'image/jpeg', path: `${MEDIA}/2.jpg` },
+          { type: 'file', mime: 'application/pdf', path: `${MEDIA}/3.pdf` },
         ],
       },
     })

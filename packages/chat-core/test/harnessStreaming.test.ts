@@ -147,7 +147,7 @@ describe("current harness streaming contract", () => {
           {
             type: "file",
             mime: "image/png",
-            url: "data:image/png;base64,YQ==",
+            path: "/workspace/.opencuria/tool-media/cat.png",
           },
         ],
       },

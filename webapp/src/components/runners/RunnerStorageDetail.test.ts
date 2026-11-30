@@ -103,6 +103,8 @@ function resource(patch: Partial<RunnerStorageResource> = {}): RunnerStorageReso
     image_id: 'current',
     workspace: null,
     provenance: 'confirmed inventory',
+    filesystem_id: null,
+    file_identity: null,
     ...patch,
   }
 }
@@ -174,6 +176,9 @@ beforeEach(() => {
             owner_label: 'Alice',
             status: 'stopped',
             observed_state: 'unknown',
+            base_image_instance_id: 'old',
+            pending_base_image_instance_id: null,
+            allocated_bytes: null,
             last_activity_at: '2026-10-01',
           },
         ],

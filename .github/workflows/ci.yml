@@ -1,5 +1,6 @@
 # Run tests and build/push deployable Docker images to GHCR: main as latest, dev as
-# dev, both also as the short commit SHA. Other branches build nothing.
+# dev, release tags (v*) as the tag name for `install.sh --version <tag>`, each also
+# as the short commit SHA. Other branches build nothing.
 
 name: CI
 
@@ -9,7 +10,7 @@ on:
       - main
       - dev
     tags:
-      - "*"
+      - "v*"
   pull_request:
   workflow_dispatch:
 
@@ -149,8 +150,10 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npm run test:shared
+      - run: npm run test:computer-use
       - run: npm run type-check -w mobile
       - run: npx tsc -p packages/client/tsconfig.json
+      - run: npm run type-check -w packages/computer-use
       - run: npm run test -w mobile
       - run: npm run export -w mobile
 
@@ -158,7 +161,8 @@ jobs:
     name: Build ${{ matrix.name }} image
     if: >-
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' ||
+      startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     needs: [security-audit, test-backend, test-runner, test-webapp, test-mobile]
     permissions:
@@ -196,9 +200,12 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ matrix.image }}
+          # latest follows main only, never a release tag.
+          flavor: latest=false
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=branch
+            type=ref,event=tag
             type=sha,prefix=
 
       - name: Build and push image

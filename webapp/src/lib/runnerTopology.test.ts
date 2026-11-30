@@ -9,11 +9,14 @@ import type {
 const ws = (id: string): RunnerStorageWorkspace => ({
   id,
   name: `Workspace ${id}`,
-  owner_id: null,
+  owner_id: 'owner',
   owner_label: 'Owner',
   status: 'ready',
   observed_state: 'unknown',
-  last_activity_at: null,
+  base_image_instance_id: 'image',
+  pending_base_image_instance_id: null,
+  allocated_bytes: null,
+  last_activity_at: '2026-10-01',
 })
 const resource = (
   physical_id: string,
@@ -33,6 +36,8 @@ const resource = (
   image_id: null,
   workspace: null,
   provenance: '',
+  filesystem_id: null,
+  file_identity: null,
   ...overrides,
 })
 const runtime = (resources: RunnerStorageResource[]): RunnerStorageRuntime => ({

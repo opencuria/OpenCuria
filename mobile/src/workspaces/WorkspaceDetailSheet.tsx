@@ -8,7 +8,6 @@ import {
   workspaceSettingsForm,
   workspaceUpdatePayload,
   type WorkspaceSettingsForm,
-  type WorkspaceSettingsInput,
 } from "@opencuria/chat-core/workspaceCreation";
 import { formatTimeAgo } from "@opencuria/chat-core/conversationGroups";
 import type { OpenCuriaClient } from "@opencuria/client/client";
@@ -65,19 +64,6 @@ export interface WorkspaceDetailSheetProps {
   onChanged: () => Promise<void>;
 }
 
-function settingsInput(workspace: Workspace): WorkspaceSettingsInput {
-  return {
-    name: workspace.name,
-    credential_ids: workspace.credential_ids,
-    plugin_ids: workspace.plugin_ids,
-    qemu_vcpus: workspace.qemu_vcpus,
-    qemu_memory_mb: workspace.qemu_memory_mb,
-    qemu_disk_size_gb: workspace.qemu_disk_size_gb,
-    desktop_width: workspace.desktop_width,
-    desktop_height: workspace.desktop_height,
-  };
-}
-
 /** Route of the pushed "Plugins & Credentials" page. */
 const ACCESS_ROUTE = "access";
 
@@ -116,9 +102,8 @@ function DetailSheet({
     () => qemuResourceLimits(runner, UNLISTED_RUNNER_QEMU_LIMITS),
     [runner],
   );
-  const current = settingsInput(workspace);
   const [form, setForm] = useState<WorkspaceSettingsForm>(() =>
-    workspaceSettingsForm(current, limits),
+    workspaceSettingsForm(workspace),
   );
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -128,10 +113,10 @@ function DetailSheet({
   const { theme } = useTheme();
   const state = workspaceState(workspace);
   const editable = state.actions.edit && !saving;
-  const dirty = isWorkspaceSettingsChanged(current, form, limits);
+  const dirty = isWorkspaceSettingsChanged(workspace, form);
 
-  // Follow server changes (and runner defaults once loaded) until edited.
-  const serverKey = JSON.stringify(workspaceSettingsForm(current, limits));
+  // Follow server changes until edited.
+  const serverKey = JSON.stringify(workspaceSettingsForm(workspace));
   useEffect(() => {
     if (!touched) setForm(JSON.parse(serverKey) as WorkspaceSettingsForm);
   }, [serverKey, touched]);
@@ -162,7 +147,7 @@ function DetailSheet({
     try {
       const result = await client.workspaces.update(
         workspace.id,
-        workspaceUpdatePayload(current, form, limits),
+        workspaceUpdatePayload(workspace, form),
       );
       // Close first so the confirmation shows on the list beneath.
       onClose();
@@ -187,7 +172,7 @@ function DetailSheet({
           title: "Workspace saved",
           tone: "success",
           message:
-            form.credentialIds.join() !== current.credential_ids.join() &&
+            form.credentialIds.join() !== workspace.credential_ids.join() &&
             workspace.status !== "running"
               ? "Credentials apply the next time it starts."
               : undefined,

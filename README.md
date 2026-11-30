@@ -116,8 +116,9 @@ For a local runner, point `RUNNER_BACKEND_URL` at this backend and run
   private model hosts with `PROVIDER_PRIVATE_HOSTS=ollama.internal,10.0.0.5` in `.env`.
 
 CI publishes multi-arch images `ghcr.io/opencuria/backend` and
-`ghcr.io/opencuria/webapp`: `latest` from `main`, `dev` from `dev`, and the short
-commit SHA of both.
+`ghcr.io/opencuria/webapp`: `latest` from `main`, `dev` from `dev`, release tags
+(`v1.0.0`, installed with `--version v1.0.0`) under their name, and the short commit
+SHA of each.
 
 ## License
 

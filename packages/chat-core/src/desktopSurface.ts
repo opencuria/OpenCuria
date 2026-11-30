@@ -9,19 +9,13 @@ import {
   DEFAULT_DESKTOP_WIDTH,
 } from "./workspaceCreation";
 
-export { DEFAULT_DESKTOP_HEIGHT, DEFAULT_DESKTOP_WIDTH };
-
-/** The workspace's fixed framebuffer size, falling back to the defaults. */
+/** The workspace's fixed framebuffer size; the defaults until it is loaded. */
 export function workspaceDesktopSize(
-  workspace?: {
-    desktop_width?: number | null;
-    desktop_height?: number | null;
-  } | null,
+  workspace: { desktop_width: number; desktop_height: number } | null,
 ): { width: number; height: number } {
-  return {
-    width: workspace?.desktop_width || DEFAULT_DESKTOP_WIDTH,
-    height: workspace?.desktop_height || DEFAULT_DESKTOP_HEIGHT,
-  };
+  if (!workspace)
+    return { width: DEFAULT_DESKTOP_WIDTH, height: DEFAULT_DESKTOP_HEIGHT };
+  return { width: workspace.desktop_width, height: workspace.desktop_height };
 }
 
 /**

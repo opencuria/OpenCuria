@@ -101,8 +101,8 @@ Actions (asked interactively when omitted):
   uninstall  Remove OpenCuria completely: workspaces, images, database, files
 
 On a host that already runs OpenCuria the installer offers update and uninstall;
-without a terminal it updates. Updates stay on the installed version (latest, dev
-or a commit) unless --version or --dev selects another.
+without a terminal it updates. Updates stay on the installed version (latest, dev,
+a release tag or a commit) unless --version or --dev selects another.
 
 Options:
   --domain NAME          Public domain; HTTPS via Let's Encrypt (DNS must point
@@ -116,8 +116,8 @@ Options:
   --url URL              Runner: control plane URL, e.g. https://opencuria.example.com
   --token TOKEN          Runner: token from Settings > Runners > Register Runner
   --dir PATH             Installation directory (default: /opt/opencuria)
-  --version VERSION      Image tag / commit to install (default: the installed
-                         version, else latest)
+  --version VERSION      latest, dev, a release tag (v1.0.0) or a commit to
+                         install (default: the installed version, else latest)
   --dev                  Follow the development branch (same as --version dev)
   -y, --yes              Never prompt; fail when a required value is missing.
                          Required to uninstall without a terminal.

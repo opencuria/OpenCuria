@@ -423,11 +423,11 @@ export interface WorkspaceSettingsInput {
   name: string;
   credential_ids: string[];
   plugin_ids: string[];
-  qemu_vcpus: number | null;
-  qemu_memory_mb: number | null;
-  qemu_disk_size_gb: number | null;
-  desktop_width?: number | null;
-  desktop_height?: number | null;
+  qemu_vcpus: number;
+  qemu_memory_mb: number;
+  qemu_disk_size_gb: number;
+  desktop_width: number;
+  desktop_height: number;
 }
 
 export interface WorkspaceUpdatePayload {
@@ -444,31 +444,29 @@ export interface WorkspaceUpdatePayload {
 /** Current settings of a workspace as an editable form. */
 export function workspaceSettingsForm(
   workspace: WorkspaceSettingsInput,
-  limits: QemuResourceLimits,
 ): WorkspaceSettingsForm {
   return {
     name: workspace.name,
     credentialIds: [...workspace.credential_ids],
     pluginIds: [...workspace.plugin_ids],
-    vcpus: workspace.qemu_vcpus ?? limits.defaultVcpus,
-    memoryMb: workspace.qemu_memory_mb ?? limits.defaultMemoryMb,
-    diskSizeGb: workspace.qemu_disk_size_gb ?? limits.defaultDiskSizeGb,
-    desktopWidth: workspace.desktop_width || DEFAULT_DESKTOP_WIDTH,
-    desktopHeight: workspace.desktop_height || DEFAULT_DESKTOP_HEIGHT,
+    vcpus: workspace.qemu_vcpus,
+    memoryMb: workspace.qemu_memory_mb,
+    diskSizeGb: workspace.qemu_disk_size_gb,
+    desktopWidth: workspace.desktop_width,
+    desktopHeight: workspace.desktop_height,
   };
 }
 
 /**
  * PATCH body for a settings form: name, credentials and plugins always, and
- * only those resources that differ from the workspace's effective values
+ * only those resources that differ from the workspace's current values
  * (resource changes restart a running workspace).
  */
 export function workspaceUpdatePayload(
   workspace: WorkspaceSettingsInput,
   form: WorkspaceSettingsForm,
-  limits: QemuResourceLimits,
 ): WorkspaceUpdatePayload {
-  const current = workspaceSettingsForm(workspace, limits);
+  const current = workspaceSettingsForm(workspace);
   const payload: WorkspaceUpdatePayload = {
     name: form.name.trim(),
     credential_ids: [...form.credentialIds],
@@ -490,9 +488,8 @@ export function workspaceUpdatePayload(
 export function isWorkspaceSettingsChanged(
   workspace: WorkspaceSettingsInput,
   form: WorkspaceSettingsForm,
-  limits: QemuResourceLimits,
 ): boolean {
-  const current = workspaceSettingsForm(workspace, limits);
+  const current = workspaceSettingsForm(workspace);
   const sameIds = (left: string[], right: string[]) =>
     left.length === right.length && left.every((id) => right.includes(id));
   return (

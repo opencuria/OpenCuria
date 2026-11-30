@@ -7,7 +7,6 @@ import { WorkspaceStatus, type Workspace } from '@/types'
 import { type RunnerSystemMetrics } from '@opencuria/client/types/runners'
 
 vi.mock('@/services/runners.api', () => ({ getRunnerMetricsLatest: vi.fn() }))
-vi.mock('@/stores/runners', () => ({ useRunnerStore: () => ({ runnerById: () => undefined }) }))
 
 const GIB = 1024 ** 3
 const latest = vi.mocked(getRunnerMetricsLatest)

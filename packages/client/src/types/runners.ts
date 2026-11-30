@@ -122,19 +122,19 @@ export interface RunnerStorageWorkspace {
   id: string;
   /** Only the owner gets the workspace name; it is empty for everyone else. */
   name: string;
-  owner_id: string | null;
+  owner_id: string;
   owner_label: string;
   status: string;
-  observed_state?: string;
-  base_image_instance_id?: string | null;
-  pending_base_image_instance_id?: string | null;
-  allocated_bytes?: number | null;
-  last_activity_at: string | null;
+  observed_state: string | null;
+  base_image_instance_id: string;
+  pending_base_image_instance_id: string | null;
+  allocated_bytes: number | null;
+  last_activity_at: string;
 }
 
 export interface RunnerStorageResource {
-  filesystem_id?: string | null;
-  file_identity?: string | null;
+  filesystem_id: string | null;
+  file_identity: string | null;
   physical_id: string;
   kind: string;
   managed: boolean;

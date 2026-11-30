@@ -8,14 +8,17 @@ import type {
   RunnerStorageWorkspace,
 } from '@opencuria/client/types/runners'
 
-const workspace = (id = 'ws', pin?: string): RunnerStorageWorkspace => ({
+const workspace = (id = 'ws', pin = 'unlisted'): RunnerStorageWorkspace => ({
   id,
   name: id,
-  owner_id: null,
+  owner_id: 'owner',
   owner_label: 'Owner',
   status: 'ready',
-  last_activity_at: null,
+  observed_state: null,
+  last_activity_at: '2026-10-01',
   base_image_instance_id: pin,
+  pending_base_image_instance_id: null,
+  allocated_bytes: null,
 })
 const file = (
   physical_id: string,

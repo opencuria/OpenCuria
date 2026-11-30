@@ -27,6 +27,9 @@ const workspace: RunnerStorageWorkspace = {
   owner_label: 'Alice',
   status: 'stopped',
   observed_state: 'unknown',
+  base_image_instance_id: 'image-secret',
+  pending_base_image_instance_id: null,
+  allocated_bytes: null,
   last_activity_at: '2026-10-01',
 }
 function image(patch: Partial<RunnerStorageGeneration> = {}): RunnerStorageGeneration {
@@ -68,6 +71,8 @@ const resource: RunnerStorageResource = {
   image_id: 'image-secret',
   workspace: null,
   provenance: 'confirmed',
+  filesystem_id: null,
+  file_identity: null,
 }
 let w: VueWrapper
 let generation: RunnerStorageGeneration

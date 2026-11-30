@@ -129,13 +129,8 @@ const qemuLimits = computed(() =>
     UNLISTED_RUNNER_QEMU_LIMITS,
   ),
 )
-const qemuDefaults = computed(() => ({
-  vcpus: qemuLimits.value.defaultVcpus,
-  memoryMb: qemuLimits.value.defaultMemoryMb,
-  diskSizeGb: qemuLimits.value.defaultDiskSizeGb,
-}))
 function syncForm(workspace: Workspace): void {
-  const form = workspaceSettingsForm(workspace, qemuLimits.value)
+  const form = workspaceSettingsForm(workspace)
   name.value = form.name
   selectedCredentialIds.value = form.credentialIds
   selectedPluginIds.value = form.pluginIds
@@ -171,9 +166,9 @@ function restoreDraft(id: string): void {
   name.value = fields.name
   selectedCredentialIds.value = [...fields.credentialIds]
   selectedPluginIds.value = [...fields.pluginIds]
-  qemuVcpus.value = fields.qemuVcpus ?? qemuDefaults.value.vcpus
-  qemuMemoryMb.value = fields.qemuMemoryMb ?? qemuDefaults.value.memoryMb
-  qemuDiskSizeGb.value = fields.qemuDiskSizeGb ?? qemuDefaults.value.diskSizeGb
+  qemuVcpus.value = fields.qemuVcpus ?? props.workspace.qemu_vcpus
+  qemuMemoryMb.value = fields.qemuMemoryMb ?? props.workspace.qemu_memory_mb
+  qemuDiskSizeGb.value = fields.qemuDiskSizeGb ?? props.workspace.qemu_disk_size_gb
   desktopWidth.value = fields.desktopWidth ?? props.workspace.desktop_width
   desktopHeight.value = fields.desktopHeight ?? props.workspace.desktop_height
   // Drafts come from adding a credential, which only the sub page offers.
@@ -221,20 +216,7 @@ const resourceSelectionValid = computed(
     ),
 )
 function buildPayload(): WorkspaceUpdateIn {
-  return workspaceUpdatePayload(
-    props.workspace,
-    {
-      name: name.value,
-      credentialIds: selectedCredentialIds.value,
-      pluginIds: selectedPluginIds.value,
-      vcpus: qemuVcpus.value,
-      memoryMb: qemuMemoryMb.value,
-      diskSizeGb: qemuDiskSizeGb.value,
-      desktopWidth: desktopWidth.value,
-      desktopHeight: desktopHeight.value,
-    },
-    qemuLimits.value,
-  )
+  return workspaceUpdatePayload(props.workspace, form.value)
 }
 async function handleSubmit(): Promise<void> {
   if (
@@ -327,9 +309,7 @@ const form = computed(() => ({
   desktopWidth: desktopWidth.value,
   desktopHeight: desktopHeight.value,
 }))
-const dirty = computed(() =>
-  isWorkspaceSettingsChanged(props.workspace, form.value, qemuLimits.value),
-)
+const dirty = computed(() => isWorkspaceSettingsChanged(props.workspace, form.value))
 const canSave = computed(
   () =>
     !submitting.value &&
@@ -362,11 +342,10 @@ const limitsHint = computed(() => {
 /** Resource changes restart a running workspace; say so before saving. */
 const restartsOnSave = computed(() => {
   if (props.workspace.status !== WorkspaceStatus.RUNNING) return false
-  const current = workspaceSettingsForm(props.workspace, qemuLimits.value)
   return (
-    current.vcpus !== qemuVcpus.value ||
-    current.memoryMb !== qemuMemoryMb.value ||
-    current.diskSizeGb !== qemuDiskSizeGb.value
+    props.workspace.qemu_vcpus !== qemuVcpus.value ||
+    props.workspace.qemu_memory_mb !== qemuMemoryMb.value ||
+    props.workspace.qemu_disk_size_gb !== qemuDiskSizeGb.value
   )
 })
 

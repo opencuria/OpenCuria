@@ -55,7 +55,6 @@ describe('workspace tool media', () => {
       readPart([{ type: 'file', mime: 'image/png', path: IMAGE }]),
     )
     expect(workspaceFiles().link).toHaveBeenCalledWith('ws-1', IMAGE, expect.any(AbortSignal))
-    expect(wrapper.find('[data-testid="tool-detail-read-image"]').exists()).toBe(false)
 
     await flushPromises()
     const image = wrapper.get('[data-testid="workspace-media-image"]')
@@ -65,7 +64,7 @@ describe('workspace tool media', () => {
     expect(image.attributes('data-voice-workspace')).toBe('ws-1')
   })
 
-  it('opens workspace PDFs in the editor instead of linking a data URL', async () => {
+  it('opens workspace PDFs in the editor', async () => {
     const wrapper = mountDetail(
       ToolDetailRead,
       readPart([{ type: 'file', mime: 'application/pdf', path: PDF, filename: 'spec.pdf' }]),

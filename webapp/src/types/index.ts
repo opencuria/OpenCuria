@@ -129,9 +129,9 @@ export interface Workspace {
   status: WorkspaceStatus
   active_operation: WorkspaceOperation | null
   name: string
-  qemu_vcpus: number | null
-  qemu_memory_mb: number | null
-  qemu_disk_size_gb: number | null
+  qemu_vcpus: number
+  qemu_memory_mb: number
+  qemu_disk_size_gb: number
   disk_usage: WorkspaceDiskUsage | null
   desktop_width: number
   desktop_height: number
@@ -204,9 +204,9 @@ export interface WorkspaceUpdateOut {
   credentials_present: boolean
   credential_sync_status: 'synced' | 'pending' | 'failed' | 'not_required'
   credential_sync_detail?: string | null
-  qemu_vcpus: number | null
-  qemu_memory_mb: number | null
-  qemu_disk_size_gb: number | null
+  qemu_vcpus: number
+  qemu_memory_mb: number
+  qemu_disk_size_gb: number
   desktop_width: number
   desktop_height: number
 }

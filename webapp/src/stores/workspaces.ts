@@ -13,6 +13,7 @@ import type {
   WorkspaceDetail,
   WorkspaceCreateIn,
   WorkspaceUpdateIn,
+  WorkspaceUpdateOut,
 } from '@/types'
 import type { WorkspaceDiskUsage, ImageCaptureInput } from '@opencuria/client/types/workspaces'
 import { WorkspaceOperation, WorkspaceStatus } from '@/types'
@@ -430,24 +431,7 @@ export const useWorkspaceStore = defineStore('workspaces', () => {
     }
   }
 
-  function applyWorkspaceUpdate(
-    id: string,
-    updated: {
-      name: string
-      updated_at: string
-      active_operation: WorkspaceOperation | null
-      credential_ids: string[]
-      plugin_ids: string[]
-      credentials_present: boolean
-      credential_sync_status: 'synced' | 'pending' | 'failed' | 'not_required'
-      credential_sync_detail?: string | null
-      qemu_vcpus: number | null
-      qemu_memory_mb: number | null
-      qemu_disk_size_gb: number | null
-      desktop_width: number
-      desktop_height: number
-    },
-  ): void {
+  function applyWorkspaceUpdate(id: string, updated: WorkspaceUpdateOut): void {
     const ws = workspaces.value.find((w) => w.id === id)
     if (ws) {
       ws.name = updated.name

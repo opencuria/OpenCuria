@@ -266,19 +266,18 @@ describe("workspace images and resources", () => {
       name: "demo",
       credential_ids: ["a"],
       plugin_ids: [],
-      qemu_vcpus: null,
+      qemu_vcpus: 4,
       qemu_memory_mb: 4096,
       qemu_disk_size_gb: 50,
       desktop_width: 1920,
       desktop_height: 1080,
     };
-    const limits = qemuResourceLimits(runner("r1"));
-    const form = workspaceSettingsForm(current, limits);
+    const form = workspaceSettingsForm(current);
     expect(form.vcpus).toBe(4);
-    expect(isWorkspaceSettingsChanged(current, form, limits)).toBe(false);
+    expect(isWorkspaceSettingsChanged(current, form)).toBe(false);
     const changed = { ...form, name: " renamed ", memoryMb: 8192 };
-    expect(isWorkspaceSettingsChanged(current, changed, limits)).toBe(true);
-    expect(workspaceUpdatePayload(current, changed, limits)).toEqual({
+    expect(isWorkspaceSettingsChanged(current, changed)).toBe(true);
+    expect(workspaceUpdatePayload(current, changed)).toEqual({
       name: "renamed",
       credential_ids: ["a"],
       plugin_ids: [],

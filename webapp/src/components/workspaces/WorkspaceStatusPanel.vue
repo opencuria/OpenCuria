@@ -23,7 +23,6 @@ import {
   usageLevel,
 } from '@opencuria/chat-core/workspaceDisk'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
-import { useRunnerStore } from '@/stores/runners'
 import { formatRelativeTime } from '@/lib/utils'
 import { USAGE_LEVEL_CLASSES } from '@/lib/workspaceDisk'
 
@@ -43,7 +42,6 @@ const emit = defineEmits<{
 /** Live samples older than this no longer describe the current state. */
 const LIVE_METRICS_MAX_AGE_MS = 3 * 60 * 1000
 
-const runnerStore = useRunnerStore()
 const vmMetrics = ref<VmSystemMetrics | null>(null)
 
 const isRunning = computed(
@@ -80,17 +78,12 @@ const cpuPercent = computed(() =>
 )
 
 const allocation = computed(() => {
-  const runner = runnerStore.runnerById(props.workspace.runner_id)
-  const vcpus = props.workspace.qemu_vcpus ?? runner?.qemu_default_vcpus
-  const memoryMb = props.workspace.qemu_memory_mb ?? runner?.qemu_default_memory_mb
-  const diskGb = props.workspace.qemu_disk_size_gb ?? runner?.qemu_default_disk_size_gb
+  const { qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb } = props.workspace
   return [
-    vcpus ? `${vcpus} vCPU` : null,
-    memoryMb ? `${formatStorageBytes(memoryMb * 1024 ** 2)} RAM` : null,
-    diskGb ? `${formatStorageBytes(diskGb * 1024 ** 3)} disk` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+    `${qemu_vcpus} vCPU`,
+    `${formatStorageBytes(qemu_memory_mb * 1024 ** 2)} RAM`,
+    `${formatStorageBytes(qemu_disk_size_gb * 1024 ** 3)} disk`,
+  ].join(' · ')
 })
 
 async function loadLiveMetrics(): Promise<void> {
@@ -196,11 +189,8 @@ onMounted(start)
       <UsageMeter :percent="cpuPercent" label="CPU used" />
     </section>
 
-    <div
-      v-if="allocation || diskAgeLabel"
-      class="flex flex-col gap-0.5 border-t border-border pt-3 text-[11px] text-muted-foreground"
-    >
-      <span v-if="allocation" data-testid="workspace-status-allocation">{{ allocation }}</span>
+    <div class="flex flex-col gap-0.5 border-t border-border pt-3 text-[11px] text-muted-foreground">
+      <span data-testid="workspace-status-allocation">{{ allocation }}</span>
       <span v-if="diskAgeLabel" data-testid="workspace-status-age">{{ diskAgeLabel }}</span>
     </div>
   </div>
