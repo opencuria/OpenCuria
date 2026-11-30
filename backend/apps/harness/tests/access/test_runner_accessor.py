@@ -16,9 +16,9 @@ from apps.harness.access.runner_accessor import (
     route_harness_file_chunk,
     route_harness_result,
 )
-from apps.harness.access.runner_files import HARNESS_CHUNK_B64_SIZE
 from apps.harness.providers.resolver import StaticModelResolver
 from apps.harness.tests.fakes import RecordingRunnerService
+from apps.runners.protocol import FILE_CHUNK_B64_SIZE
 
 
 class FakeTransport:
@@ -634,8 +634,8 @@ async def test_read_file_small_inline_payload_needs_no_chunks() -> None:
     [
         (0, 0),
         (2, 1),
-        (HARNESS_CHUNK_B64_SIZE * 3 // 4, 1),
-        (HARNESS_CHUNK_B64_SIZE * 3 // 4 + 1, 2),
+        (FILE_CHUNK_B64_SIZE * 3 // 4, 1),
+        (FILE_CHUNK_B64_SIZE * 3 // 4 + 1, 2),
     ],
 )
 async def test_write_event_sequence(size: int, total: int) -> None:
@@ -680,7 +680,7 @@ async def test_write_event_sequence(size: int, total: int) -> None:
     assert [p["index"] for p in chunk_payloads] == list(range(total))
     assert all(int(p["total_chunks"]) == total for p in chunk_payloads)
     assert all(
-        len("".join(str(p["content"]).split())) <= HARNESS_CHUNK_B64_SIZE
+        len("".join(str(p["content"]).split())) <= FILE_CHUNK_B64_SIZE
         for p in chunk_payloads
     )
     joined = "".join(str(p["content"]) for p in chunk_payloads)

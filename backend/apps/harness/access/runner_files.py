@@ -9,6 +9,8 @@ from typing import Any
 
 import structlog
 
+from apps.runners.protocol import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
+
 from .base import (
     RunnerAccessorError,
     sanitize_harness_path,
@@ -23,11 +25,6 @@ log = structlog.get_logger(__name__)
 #: fail closed. Requests pass their negotiated ``max_size`` (runner
 #: default 5 MiB when omitted); explicit values may go up to 100 MiB.
 HARNESS_READ_MAX_CHARS = 141 * 1024 * 1024
-
-#: Max chunks for one chunked harness read. 100 MiB of raw bytes encode
-#: to ~534 chunks at 256 KiB base64; the cap leaves headroom for padding
-#: while rejecting unbounded ``total_chunks`` announcements.
-HARNESS_READ_MAX_CHUNKS = 560
 
 
 #: Max decoded bytes for a chunked harness write. Matches the runner's
@@ -45,11 +42,6 @@ HARNESS_READ_MAX_BYTES = 100 * 1024 * 1024
 #: Mirrors the runner's FILE_READ_DEFAULT_MAX_SIZE (5 MiB) — NOT the
 #: absolute 100 MiB cap. Explicit max_size may still go up to 100 MiB.
 HARNESS_READ_DEFAULT_BYTES = 5 * 1024 * 1024
-
-#: Base64 characters per chunk event on the harness file channel. Mirrors
-#: ``CHUNK_B64_SIZE`` in ``runner/src/interfaces/file_transfers.py`` and
-#: ``FILE_CHUNK_B64_SIZE`` in ``packages/chat-core/src/fileChunks.ts``.
-HARNESS_CHUNK_B64_SIZE = 256 * 1024
 
 
 def resolve_future(
@@ -102,7 +94,7 @@ class RunnerFileTransfer:
                 raise RunnerAccessorError(
                     "harness:read_file failed: invalid total_chunks"
                 ) from exc
-            if total <= 0 or total > HARNESS_READ_MAX_CHUNKS:
+            if total <= 0 or total > FILE_READ_MAX_CHUNKS:
                 raise RunnerAccessorError(
                     "harness:read_file failed: invalid total_chunks"
                 )
@@ -146,7 +138,7 @@ class RunnerFileTransfer:
         """Buffer one ``harness:read_file_chunk`` slice for *data*.
 
         The first chunk pins a strictly validated ``total_chunks``
-        (1..``HARNESS_READ_MAX_CHUNKS``); every chunk must repeat the
+        (1..``FILE_READ_MAX_CHUNKS``); every chunk must repeat the
         same total, workspace, and path. Per-chunk and total size caps
         are fail-closed: any violation drops the whole transfer and
         fails the pending read future with a small error instead of
@@ -168,7 +160,7 @@ class RunnerFileTransfer:
                     raise RunnerAccessorError(
                         "harness:read_file failed: invalid chunk index"
                     ) from exc
-                if total <= 0 or total > HARNESS_READ_MAX_CHUNKS:
+                if total <= 0 or total > FILE_READ_MAX_CHUNKS:
                     raise RunnerAccessorError(
                         "harness:read_file failed: invalid total_chunks"
                     )
@@ -200,7 +192,7 @@ class RunnerFileTransfer:
                 clean = "".join(str(data.get("content", "")).split())
                 if not clean:
                     raise RunnerAccessorError("harness:read_file failed: empty chunk")
-                if len(clean) > HARNESS_CHUNK_B64_SIZE:
+                if len(clean) > FILE_CHUNK_B64_SIZE:
                     raise RunnerAccessorError(
                         "harness:read_file failed: chunk too large"
                     )
@@ -400,7 +392,7 @@ class RunnerFileTransfer:
     def _chunk_b64_slices(payload_b64: str) -> list[str]:
         """Split whitespace-free base64 into 256 KiB slices (4-char aligned)."""
         clean = "".join(payload_b64.split())
-        size = HARNESS_CHUNK_B64_SIZE - (HARNESS_CHUNK_B64_SIZE % 4)
+        size = FILE_CHUNK_B64_SIZE - (FILE_CHUNK_B64_SIZE % 4)
         if not clean:
             return []
         return [clean[i : i + size] for i in range(0, len(clean), size)]

@@ -14,6 +14,8 @@ from asgiref.sync import sync_to_async
 
 from common import realtime
 
+from ...protocol import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
+
 if TYPE_CHECKING:
     from ...repositories.workspaces import WorkspaceRepository
     from ..domains.workspace_lifecycle import WorkspaceLifecycleService
@@ -116,20 +118,16 @@ class FileTransferService:
         await sync_to_async(self.workspaces.touch_activity)(workspace)
 
     # Runner→backend harness read chunks: dropped/invalid payloads are
-    # logged and never routed. Bounds mirror the runner copy: at most
-    # 256 KiB clean base64 per slice (whitespace normalized, JSON framing
-    # lives outside content, so no slack applies), 1..560 slices per read.
-    _CHUNK_B64_SIZE = 256 * 1024
-    _READ_MAX_CHUNKS = 560
-
+    # logged and never routed. Whitespace is normalized and JSON framing
+    # lives outside content, so the slice bound applies without slack.
     @classmethod
     def validate_runner_file_chunk(cls, event: str, data: dict) -> bool:
         """Validate a runner-originated ``harness:read_file_chunk`` reply.
 
-        Requires a dict payload, non-empty
-        request/path strings, int index/total with total in 1..560 and
-        index in range, non-empty string content whose whitespace-cleaned
-        form fits exactly 256 KiB.
+        Requires a dict payload, non-empty request/path strings, int
+        index/total with total in 1..``FILE_READ_MAX_CHUNKS`` and index in
+        range, and non-empty string content whose whitespace-cleaned form
+        fits ``FILE_CHUNK_B64_SIZE``.
         """
         if event != "harness:read_file_chunk":
             return True
@@ -152,7 +150,7 @@ class FileTransferService:
             data.get("total_chunks"), bool
         ):
             return False
-        if total < 1 or total > cls._READ_MAX_CHUNKS:
+        if total < 1 or total > FILE_READ_MAX_CHUNKS:
             return False
         if index < 0 or index >= total:
             return False
@@ -162,7 +160,7 @@ class FileTransferService:
         clean = "".join(content.split())
         if not clean:
             return False
-        if len(clean) > cls._CHUNK_B64_SIZE:
+        if len(clean) > FILE_CHUNK_B64_SIZE:
             return False
         return True
 

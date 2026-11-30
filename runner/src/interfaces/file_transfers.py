@@ -17,8 +17,9 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 #: Base64 characters per chunk event, a multiple of 4 so concatenated chunks
-#: stay valid without re-padding. Must stay in sync with the backend copy in
-#: ``backend/apps/harness/access/runner_files.py`` (``HARNESS_CHUNK_B64_SIZE``).
+#: stay valid without re-padding. Equal to ``FILE_CHUNK_B64_SIZE`` in
+#: ``backend/apps/runners/protocol.py`` (checked by the backend's
+#: ``common/tests/test_runner_protocol.py``).
 CHUNK_B64_SIZE = 256 * 1024
 
 #: Upper bound for the number of chunks per ``harness:write_file_*`` transfer.
