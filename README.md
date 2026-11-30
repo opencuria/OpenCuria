@@ -85,7 +85,9 @@ npm run dev:web             # or: npm run dev:mobile
 
 Backend (each in its own terminal, from `backend/`; migrate after every update).
 Without `DJANGO_ENV=development` (environment or `backend/.env`, which setup-dev
-writes) the backend uses production settings and requires their secrets.
+writes) the backend uses production settings and requires their secrets. Redis must
+run on `localhost:6379` (`redis-server`, installed by setup-dev; override with
+`REDIS_URL`).
 
 ```bash
 .venv/bin/python manage.py migrate --noinput
@@ -95,8 +97,10 @@ writes) the backend uses production settings and requires their secrets.
 .venv/bin/python manage.py recover_lifecycle
 ```
 
-For a local runner, point `RUNNER_BACKEND_URL` at this backend and run
-`python -m src` in `runner/`. SQLite is for development; use PostgreSQL in production.
+For a local runner, create a token under **Settings → Runners**, put it into
+`runner/.env` as `RUNNER_API_TOKEN` with `RUNNER_BACKEND_URL=http://127.0.0.1:8000`,
+then run `sudo .venv/bin/python -m src` in `runner/`. SQLite is for development; use
+PostgreSQL in production.
 
 ## Operations
 

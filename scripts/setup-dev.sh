@@ -28,12 +28,8 @@ setup_python_component() {
     python3 -m venv "$component_dir/.venv"
   fi
 
-  (
-    cd "$component_dir"
-    source .venv/bin/activate
-    python -m pip install --upgrade pip
-    pip install -r requirements.txt
-  )
+  "$component_dir/.venv/bin/python" -m pip install --upgrade pip
+  "$component_dir/.venv/bin/python" -m pip install -r "$component_dir/requirements.txt"
 }
 
 install_node_deps() {
@@ -53,15 +49,11 @@ write_backend_env() {
 
 run_backend_migrations() {
   print_section "Applying backend migrations"
-  (
-    cd "$REPO_ROOT/backend"
-    source .venv/bin/activate
-    python manage.py migrate
-  )
+  (cd "$REPO_ROOT/backend" && .venv/bin/python manage.py migrate)
 }
 
 install_system_deps() {
-  print_section "Installing system build dependencies"
+  print_section "Installing system packages"
 
   if ! command -v apt-get >/dev/null 2>&1; then
     printf 'apt-get not found — skipping system dependency install (non-Debian system).\n'
@@ -78,11 +70,14 @@ install_system_deps() {
     fi
   fi
 
-  # Required to compile libvirt-python and other C-extension packages.
+  # Build tools for libvirt-python and other C extensions, QEMU/libvirt for the
+  # runner and Redis, which connects the backend processes.
   "${apt_prefix[@]}" apt-get update
   "${apt_prefix[@]}" apt-get install -y \
     build-essential \
     python3-dev \
+    python3-venv \
+    redis-server \
     pkg-config \
     libvirt-dev \
     qemu-kvm \
@@ -108,4 +103,4 @@ write_backend_env
 run_backend_migrations
 
 print_section "Setup complete"
-printf 'Configure runner/.env and start the native QEMU runner.\n'
+printf 'Start the backend and a local runner as described in README.md (Develop from source).\n'
