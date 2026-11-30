@@ -16,13 +16,15 @@ from apps.accounts.auth_backends import get_auth_backend
 from apps.organizations.models import MembershipRole
 from apps.runners import kasmvnc_client
 from apps.runners.desktop_proxy import (
-    MAX_BROWSER_FRAME_BYTES,
     _get_desktop_proxy_target,
-    _proxy_websocket,
     _user_can_access_workspace,
-    _ws_proxy_loop,
     desktop_proxy_app,
     inject_kasm_idle_guard,
+)
+from apps.runners.desktop_stream import (
+    MAX_BROWSER_FRAME_BYTES,
+    proxy_websocket,
+    ws_proxy_loop,
 )
 from apps.runners.desktop_tickets import (
     issue_desktop_cookie,
@@ -44,10 +46,11 @@ from common import realtime
 @pytest.fixture(autouse=True)
 def available_desktop_workspace(monkeypatch):
     """Existing isolated proxy tests model an available workspace."""
-    monkeypatch.setattr(
-        "apps.runners.desktop_proxy._desktop_workspace_available",
-        AsyncMock(return_value=True),
-    )
+    for module in ("desktop_proxy", "desktop_stream"):
+        monkeypatch.setattr(
+            f"apps.runners.{module}.desktop_workspace_available",
+            AsyncMock(return_value=True),
+        )
 
 
 TARGET = {
@@ -475,7 +478,7 @@ async def test_upstream_close_closes_runner_tunnel_and_sanitizes_code(
     async def send(message):
         sent.append(message)
 
-    await _ws_proxy_loop(
+    await ws_proxy_loop(
         receive,
         send,
         tunnel_id=tunnel_id,
@@ -518,7 +521,7 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
         if failure_side == "send":
             raise RuntimeError("https://desktop.example/?token=secret-token")
 
-    await _ws_proxy_loop(
+    await ws_proxy_loop(
         receive,
         send,
         tunnel_id=tunnel_id,
@@ -550,7 +553,7 @@ async def _relay_one_browser_frame(monkeypatch, frame: dict) -> tuple[AsyncMock,
     async def send(message):
         sent.append(message)
 
-    await _ws_proxy_loop(
+    await ws_proxy_loop(
         receive, send, tunnel_id="t", runner_sid="runner-sid", queue=asyncio.Queue()
     )
     return sio, sent
@@ -591,7 +594,7 @@ async def test_proxy_websocket_unregisters_tunnel_after_loop(monkeypatch):
     sio.call = AsyncMock(return_value={"ok": True})
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     monkeypatch.setattr(
-        "apps.runners.desktop_proxy._ws_proxy_loop",
+        "apps.runners.desktop_stream.ws_proxy_loop",
         AsyncMock(return_value=None),
     )
     sent = []
@@ -600,7 +603,7 @@ async def test_proxy_websocket_unregisters_tunnel_after_loop(monkeypatch):
     async def send(message):
         sent.append(message)
 
-    await _proxy_websocket(
+    await proxy_websocket(
         {"subprotocols": []},
         AsyncMock(),
         send,
@@ -621,7 +624,7 @@ async def test_runner_rejected_handshake_never_accepts_browser(monkeypatch, resp
     sio.call.return_value = response
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     send = AsyncMock()
-    await _proxy_websocket(
+    await proxy_websocket(
         {"subprotocols": []},
         AsyncMock(),
         send,
@@ -661,7 +664,7 @@ async def test_incomplete_websocket_handshake_closes_runner_tunnel(
             raise OSError("browser disconnected")
         sent.append(message)
 
-    pending = _proxy_websocket(
+    pending = proxy_websocket(
         {"subprotocols": []},
         AsyncMock(),
         send,
@@ -751,7 +754,7 @@ async def test_manual_tunnel_renews_existing_lease_and_closes_without_release(
         return {"type": "websocket.disconnect"}
 
     await asyncio.wait_for(
-        _ws_proxy_loop(
+        ws_proxy_loop(
             receive,
             AsyncMock(),
             tunnel_id="renew-tunnel",
@@ -789,7 +792,7 @@ async def test_renew_lookup_failure_explicitly_closes_browser(monkeypatch):
         await asyncio.Event().wait()
 
     await asyncio.wait_for(
-        _ws_proxy_loop(
+        ws_proxy_loop(
             receive,
             send,
             tunnel_id="failed-renew",

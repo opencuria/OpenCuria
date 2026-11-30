@@ -13,7 +13,8 @@ from pydantic import ValidationError
 
 from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.runners import sio_server
-from apps.runners.desktop_proxy import _viewer_query, build_vnc_redirect_url
+from apps.runners.desktop_proxy import build_vnc_redirect_url
+from apps.runners.desktop_stream import viewer_query
 from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
 from apps.runners.models.workspaces import Task
 from apps.runners.schemas.workspaces import DesktopViewerIntentIn
@@ -387,9 +388,9 @@ def test_the_proxy_reads_the_viewer_back_from_the_nested_socket_path():
     nested = urlparse(outer["path"][0]).query
 
     assert "token" not in outer and "token" not in nested
-    assert _viewer_query(nested) == {"viewer_client_id": client, "intent_revision": 7}
-    assert _viewer_query("token=jwt") == {}
-    assert _viewer_query("viewer_client_id=bad&intent_revision=1") == {}
+    assert viewer_query(nested) == {"viewer_client_id": client, "intent_revision": 7}
+    assert viewer_query("token=jwt") == {}
+    assert viewer_query("viewer_client_id=bad&intent_revision=1") == {}
 
 
 def _leases(*answers):

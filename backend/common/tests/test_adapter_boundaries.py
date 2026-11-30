@@ -28,6 +28,8 @@ REALTIME_ADAPTERS = (
     "apps.mobile_apps.gateway",
     "apps.workspace_files.http",
 )
+#: Realtime entry points plus the adapter modules only they import.
+REALTIME_ADAPTER_MODULES = (*REALTIME_ADAPTERS, "apps.runners.desktop_stream")
 
 #: Foundational bounded contexts and the only other apps each may import.
 FOUNDATION_DEPENDENCIES = {
@@ -236,7 +238,7 @@ def _adapter_modules(trees: dict[Path, ast.Module]) -> set[Path]:
         if _defines_ninja_router(tree)
         or _module_name(path) == "apps.accounts.api_auth"
         or _module_name(path).startswith("apps.mcp_app")
-        or _module_name(path) in REALTIME_ADAPTERS
+        or _module_name(path) in REALTIME_ADAPTER_MODULES
     }
 
 
@@ -552,7 +554,7 @@ def test_transitive_import_boundaries(
             False,
         ),
         ("all", REALTIME_ADAPTERS, False),
-        (REALTIME_ADAPTERS, "persistence", False),
+        (REALTIME_ADAPTER_MODULES, "persistence", False),
         (
             "rest_and_mcp",
             (

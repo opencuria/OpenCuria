@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from apps.runners import desktop_proxy
+from apps.runners import desktop_proxy, desktop_stream
 from apps.runners.desktop_tickets import issue_desktop_cookie
 from apps.runners.enums import ProcessStatus, WorkspaceStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
@@ -182,7 +182,7 @@ async def test_new_proxy_requests_blocked_after_auth(monkeypatch, scope_type):
     access = AsyncMock(return_value=True)
     monkeypatch.setattr(desktop_proxy, "_user_can_access_workspace", access)
     monkeypatch.setattr(
-        desktop_proxy, "_desktop_workspace_available", AsyncMock(return_value=False)
+        desktop_proxy, "desktop_workspace_available", AsyncMock(return_value=False)
     )
     target = AsyncMock()
     monkeypatch.setattr(desktop_proxy, "_get_desktop_proxy_target", target)
@@ -211,7 +211,7 @@ async def test_existing_tunnel_retires_during_capture(monkeypatch, idle):
     sio = AsyncMock()
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     monkeypatch.setattr(
-        desktop_proxy, "_desktop_workspace_available", AsyncMock(return_value=False)
+        desktop_stream, "desktop_workspace_available", AsyncMock(return_value=False)
     )
     receive = AsyncMock(return_value={"type": "websocket.receive", "bytes": b"input"})
     if idle:
@@ -221,7 +221,7 @@ async def test_existing_tunnel_retires_during_capture(monkeypatch, idle):
 
     send = AsyncMock()
     await asyncio.wait_for(
-        desktop_proxy._ws_proxy_loop(
+        desktop_stream.ws_proxy_loop(
             receive,
             send,
             tunnel_id="tunnel",
@@ -248,10 +248,10 @@ async def test_existing_tunnel_retires_during_capture(monkeypatch, idle):
 async def test_proxy_gate_reads_persisted_capture_hold(workspace):
     workspace.active_operation = "capturing_image"
     workspace.save(update_fields=["active_operation"])
-    assert not await desktop_proxy._desktop_workspace_available(str(workspace.id))
+    assert not await desktop_stream.desktop_workspace_available(str(workspace.id))
     workspace.active_operation = ""
     workspace.save(update_fields=["active_operation"])
-    assert await desktop_proxy._desktop_workspace_available(str(workspace.id))
+    assert await desktop_stream.desktop_workspace_available(str(workspace.id))
 
 
 @pytest.mark.asyncio
@@ -273,14 +273,14 @@ async def test_idle_tunnel_detects_capture_acquired_after_connection(monkeypatch
     sio = AsyncMock()
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     availability = AsyncMock(side_effect=[True, False])
-    monkeypatch.setattr(desktop_proxy, "_desktop_workspace_available", availability)
+    monkeypatch.setattr(desktop_stream, "desktop_workspace_available", availability)
 
     async def receive():
         await asyncio.Event().wait()
 
     send = AsyncMock()
     await asyncio.wait_for(
-        desktop_proxy._ws_proxy_loop(
+        desktop_stream.ws_proxy_loop(
             receive,
             send,
             tunnel_id="tunnel",

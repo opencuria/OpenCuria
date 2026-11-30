@@ -284,7 +284,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await service.desktop_sessions.handle_desktop_started(
+        await service.desktop_events.handle_desktop_started(
             task_id=data.get("task_id"),
             workspace_id=data["workspace_id"],
             port=data["port"],
@@ -305,7 +305,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await service.desktop_sessions.handle_desktop_process(
+        await service.desktop_events.handle_desktop_process(
             workspace_id=data["workspace_id"],
             port=data["port"],
             guest_ip=data["guest_ip"],
@@ -325,7 +325,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await service.desktop_sessions.handle_desktop_stopped(
+        await service.desktop_events.handle_desktop_stopped(
             task_id=data.get("task_id"),
             workspace_id=data["workspace_id"],
             runner_id=runner_id,
@@ -340,7 +340,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await service.desktop_sessions.handle_desktop_viewer_released(
+        await service.desktop_events.handle_desktop_viewer_released(
             task_id=data["task_id"],
             workspace_id=data["workspace_id"],
             runner_id=runner_id,

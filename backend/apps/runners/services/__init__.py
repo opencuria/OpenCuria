@@ -25,6 +25,7 @@ from ..repositories.runners import (
 )
 from ..repositories.workspaces import WorkspaceRepository
 from .domains.credential_sync import CredentialSyncService
+from .domains.desktop_events import DesktopEventsService
 from .domains.desktop_sessions import DesktopSessionsService
 from .domains.file_transfer import FileTransferService
 from .domains.git_operations import GitOperationsService
@@ -243,6 +244,14 @@ class RunnerService:
             runner_transport=self.runner_transport,
             session_store=self.session_store,
             workspace_access=self.workspace_access,
+        )
+        self.desktop_events = DesktopEventsService(
+            tasks=repositories.tasks,
+            workspaces=repositories.workspaces,
+            state=state,
+            ownership=self.ownership,
+            runner_transport=self.runner_transport,
+            session_store=self.session_store,
         )
 
     def _harness(self) -> HarnessGateway:
