@@ -23,11 +23,11 @@ from ..models.workspaces import (
 )
 from ..provisioning import disk_size_for, provisioning_command
 from ..repositories.image_lines import ImageLineRepository
+from ..repositories.recreate import RecreateRepository
 from ..repositories.workspace_operations import (
     REQUEST_TERMINAL_PHASES,
     WorkspaceOperationRepository,
 )
-from ..repositories.recreate import RecreateRepository
 from .workspace_capacity import WorkspaceCapacityService
 
 logger = structlog.get_logger("apps.runners.recreate_repository")

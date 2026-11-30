@@ -16,7 +16,7 @@ from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
 from ..desktop_tickets import DESKTOP_TICKET_MAX_AGE_SECONDS
-from ..schemas import (
+from ..schemas.workspaces import (
     DesktopClipboardReadIn,
     DesktopClipboardReadOut,
     DesktopClipboardWriteIn,

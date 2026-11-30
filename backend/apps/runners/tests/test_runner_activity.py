@@ -21,9 +21,9 @@ from apps.runners.models.workspaces import (
     Workspace,
     WorkspaceRecreateRequest,
 )
+from apps.runners.schemas.runners import RunnerStorageOut
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.storage import StorageService
-from apps.runners.storage_schemas import RunnerStorageOut
 from apps.runners.tests.factories import capture_version_fields, create_workspace
 from common.exceptions import AuthenticationError
 

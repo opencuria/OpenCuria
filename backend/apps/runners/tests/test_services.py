@@ -40,7 +40,7 @@ from apps.runners.models.workspaces import (
     Task,
     Workspace,
 )
-from apps.runners.schemas import WorkspaceCreateIn
+from apps.runners.schemas.workspaces import WorkspaceCreateIn
 from apps.runners.services import RunnerService
 from apps.runners.tests.factories import (
     build_version_fields,

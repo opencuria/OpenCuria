@@ -19,15 +19,15 @@ from common.schemas import ErrorOut
 from ..exceptions import (
     RunnerOfflineError,
 )
-from ..schemas import (
+from ..schemas.runners import (
     RunnerCreateIn,
     RunnerCreateOut,
     RunnerOut,
+    RunnerStorageOut,
     RunnerSystemMetricsOut,
     RunnerUpdateIn,
 )
 from ..services import get_runner_service
-from ..storage_schemas import RunnerStorageOut
 from .common import (
     error_status,
 )

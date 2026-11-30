@@ -11,7 +11,7 @@ from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
 from apps.runners.git_validation import validate_git_args
-from apps.runners.schemas import (
+from apps.runners.schemas.git import (
     EDITOR_MAX_BYTES,
     EDITOR_MAX_ENCODED_BYTES,
     EditorFileWriteIn,

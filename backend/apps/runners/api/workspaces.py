@@ -21,7 +21,7 @@ from common.schemas import ErrorOut
 from ..exceptions import (
     RunnerOfflineError,
 )
-from ..schemas import (
+from ..schemas.workspaces import (
     TaskOut,
     WorkspaceCreateIn,
     WorkspaceCreateOut,

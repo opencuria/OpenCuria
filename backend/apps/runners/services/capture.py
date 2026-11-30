@@ -23,8 +23,8 @@ from ..models.workspaces import (
     WorkspaceRecreateRequest,
 )
 from ..provisioning import disk_size_for
-from ..repositories.workspace_operations import WorkspaceOperationRepository
 from ..repositories.capture import CaptureRepository
+from ..repositories.workspace_operations import WorkspaceOperationRepository
 from .recreate import RecreateService
 from .workspace_capacity import WorkspaceCapacityService
 

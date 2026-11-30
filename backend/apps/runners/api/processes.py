@@ -14,9 +14,7 @@ from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
-from ..schemas import (
-    ProcessOut,
-)
+from ..schemas.workspaces import ProcessOut
 from ..services import get_runner_service
 from ..services.process_controls import (
     ProcessControlService,

@@ -364,12 +364,12 @@ def test_runner_build_log_is_scoped_to_visible_builds(client, recipe_org):
 
 def test_workspace_and_recipe_contracts_expose_vm_configuration_only():
     """Workspace and recipe schemas expose VM configuration without runtime selection."""
-    from apps.runners.schemas import (
+    from apps.runners.schemas.images import (
         ImageDefinitionCreateIn,
         ImageDefinitionUpdateIn,
-        RunnerOut,
-        WorkspaceCreateIn,
     )
+    from apps.runners.schemas.runners import RunnerOut
+    from apps.runners.schemas.workspaces import WorkspaceCreateIn
 
     assert "available_runtimes" not in RunnerOut.model_fields
     assert "qemu_vcpus" in WorkspaceCreateIn.model_fields

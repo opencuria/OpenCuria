@@ -6,7 +6,7 @@ import uuid
 
 from asgiref.sync import sync_to_async
 from django.http import HttpRequest
-from ninja import Router, Schema, Status
+from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
@@ -20,11 +20,12 @@ from common.schemas import ErrorOut
 from ..exceptions import (
     RunnerOfflineError,
 )
-from ..schemas import (
+from ..schemas.images import (
     CapturedImageOut,
     CapturedImageUpdateIn,
     ImageArtifactCreateIn,
     ImageArtifactCreateOut,
+    ImageDeletionIn,
     WorkspaceFromImageArtifactIn,
     WorkspaceFromImageArtifactOut,
 )
@@ -42,13 +43,6 @@ workspace_image_artifact_router = Router(tags=["image-artifacts"])
 
 
 image_artifact_router = Router(tags=["image-artifacts"])
-
-
-class ImageDeletionIn(Schema):
-    target_type: str
-    target_id: uuid.UUID
-    mode: str = "deferred"
-    fingerprint: str = ""
 
 
 def _deletion_response(request, action, *args):

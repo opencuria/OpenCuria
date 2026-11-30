@@ -1,9 +1,81 @@
-"""Sanitized runner-storage presentation contract; no raw manifests or recipes."""
+"""Runner REST schemas: registration, settings, metrics, storage and activity."""
 
+from __future__ import annotations
+
+import uuid
 from datetime import datetime
 from typing import Any, Literal
 
 from ninja import Schema
+
+
+class RunnerOut(Schema):
+    """Response schema for a runner."""
+
+    id: uuid.UUID
+    name: str
+    status: str
+    organization_id: uuid.UUID
+    connected_at: datetime | None
+    disconnected_at: datetime | None
+    qemu_min_vcpus: int
+    qemu_max_vcpus: int
+    qemu_default_vcpus: int
+    qemu_min_memory_mb: int
+    qemu_max_memory_mb: int
+    qemu_default_memory_mb: int
+    qemu_min_disk_size_gb: int
+    qemu_max_disk_size_gb: int
+    qemu_default_disk_size_gb: int
+    qemu_max_active_vcpus: int | None
+    qemu_max_active_memory_mb: int | None
+    qemu_max_active_disk_size_gb: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class RunnerSystemMetricsOut(Schema):
+    """Response schema for a runner system metrics snapshot."""
+
+    runner_id: uuid.UUID
+    timestamp: datetime
+    cpu_usage_percent: float
+    ram_used_bytes: int
+    ram_total_bytes: int
+    disk_used_bytes: int
+    disk_total_bytes: int
+    vm_metrics: dict[str, Any] | None = None
+
+
+class RunnerCreateIn(Schema):
+    """Request schema for registering a new runner."""
+
+    name: str = ""
+
+
+class RunnerCreateOut(Schema):
+    """Response schema for runner creation — includes the plaintext API token."""
+
+    id: uuid.UUID
+    name: str
+    api_token: str
+
+
+class RunnerUpdateIn(Schema):
+    """Request schema for updating runner QEMU resource limits/defaults."""
+
+    qemu_min_vcpus: int | None = None
+    qemu_max_vcpus: int | None = None
+    qemu_default_vcpus: int | None = None
+    qemu_min_memory_mb: int | None = None
+    qemu_max_memory_mb: int | None = None
+    qemu_default_memory_mb: int | None = None
+    qemu_min_disk_size_gb: int | None = None
+    qemu_max_disk_size_gb: int | None = None
+    qemu_default_disk_size_gb: int | None = None
+    qemu_max_active_vcpus: int | None = None
+    qemu_max_active_memory_mb: int | None = None
+    qemu_max_active_disk_size_gb: int | None = None
 
 
 class StorageWorkspaceOut(Schema):

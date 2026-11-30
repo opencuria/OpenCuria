@@ -18,7 +18,7 @@ from apps.plugins.services import PluginService
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
-from apps.runners.schemas import WorkspaceOut
+from apps.runners.schemas.workspaces import WorkspaceOut
 from apps.runners.services import RunnerService
 from apps.runners.services.workspace_reads import WorkspaceReadService
 from apps.runners.tests.test_image_versions_api import headers

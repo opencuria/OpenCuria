@@ -2,7 +2,7 @@
 
 from common.user_labels import workspace_title
 
-from ..storage_schemas import RunnerActivityOut
+from ..schemas.runners import RunnerActivityOut
 
 OPERATION_TITLES = {
     "create_workspace": "Create workspace",

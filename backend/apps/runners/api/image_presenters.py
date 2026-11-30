@@ -6,7 +6,7 @@ from dataclasses import asdict
 
 from ..enums import RunnerStatus
 from ..guest_os import distro_guest_os, image_minimums, normalize_guest_os
-from ..schemas import (
+from ..schemas.images import (
     CapturedImageOut,
     ImageArtifactOut,
     ImageBuildJobListOut,

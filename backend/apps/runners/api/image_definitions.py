@@ -20,7 +20,7 @@ from ..exceptions import (
     ImageRecipeNotFoundError,
     ImageRecipeValidationError,
 )
-from ..schemas import (
+from ..schemas.images import (
     ImageBuildJobCreateIn,
     ImageBuildJobListOut,
     ImageBuildJobOut,

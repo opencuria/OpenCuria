@@ -198,7 +198,7 @@ def test_enriched_generation_db_pin_without_physical_observation(runner, workspa
 def test_recursive_physical_consumers_and_logical_pins_ignore_provenance(
     runner, workspace
 ):
-    from apps.runners.storage_schemas import RunnerStorageOut
+    from apps.runners.schemas.runners import RunnerStorageOut
     from apps.runners.tests.test_image_deletion_coordinator import image, resource
 
     root = image(runner, None, "root")
@@ -435,7 +435,7 @@ def test_unpublished_capture_without_reference_is_not_missing(runner):
     ],
 )
 def test_sanitized_storage_identity_serialization(runner, workspace, identity):
-    from apps.runners.storage_schemas import RunnerStorageOut
+    from apps.runners.schemas.runners import RunnerStorageOut
 
     metadata = {
         "workspace_id": str(workspace.id),
@@ -478,7 +478,7 @@ def test_sanitized_storage_identity_serialization(runner, workspace, identity):
 
 def test_exact_base_pin_serialized_without_physical_base(runner, workspace):
     from apps.runners.models.images import ImageInstance
-    from apps.runners.storage_schemas import RunnerStorageOut
+    from apps.runners.schemas.runners import RunnerStorageOut
 
     image = ImageInstance.objects.create(
         runner=runner,

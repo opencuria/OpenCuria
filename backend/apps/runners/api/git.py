@@ -14,7 +14,7 @@ from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
 from ..git_validation import validate_commit_hash
-from ..schemas import (
+from ..schemas.git import (
     EditorFileWriteIn,
     GitHistoryQuery,
     GitOperationIn,

@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from apps.runners.desktop_proxy import _viewer_query, build_vnc_redirect_url
-from apps.runners.schemas import DesktopViewerIntentIn
+from apps.runners.schemas.workspaces import DesktopViewerIntentIn
 from apps.runners.services import RunnerService
 from apps.runners.services.domains.interactive_sessions import (
     InteractiveSessionsService,

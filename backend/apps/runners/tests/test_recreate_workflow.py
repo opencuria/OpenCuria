@@ -13,8 +13,11 @@ from apps.runners.models.workspaces import (
     WorkspaceRecreateRequest,
 )
 from apps.runners.repositories import recreate as recreate_repository
-from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
-from apps.runners.repositories.lifecycle import UNKNOWN_CHILD_DIAGNOSTIC
+from apps.runners.repositories.lifecycle import (
+    UNKNOWN_CHILD_DIAGNOSTIC,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services import RunnerService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.tests.conftest import has_busy_agent

@@ -10,7 +10,7 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.enums import WorkspaceStatus
 from apps.runners.models.workspaces import CaptureRequest
-from apps.runners.schemas import ImageArtifactCreateIn
+from apps.runners.schemas.images import ImageArtifactCreateIn
 from apps.runners.services import get_runner_service
 from common.utils import generate_api_token, hash_token
 
