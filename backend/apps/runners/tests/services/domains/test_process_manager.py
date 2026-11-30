@@ -308,7 +308,7 @@ async def test_stop_of_a_process_the_runner_does_not_know_verifies_first(
         ),
     )
 
-    with patch.object(service.process_manager, "_PROCESS_LIVE_TIMEOUT_SECONDS", 0.05):
+    with patch.object(service.process_rpc, "LIVE_TIMEOUT_SECONDS", 0.05):
         result = await service.process_manager.stop_process(workspace.id, process.id)
 
     assert result.status == expected
@@ -426,7 +426,7 @@ async def test_reverify_applies_only_runner_confirmed_states(
         ),
     )
 
-    with patch.object(service.process_manager, "_PROCESS_LIVE_TIMEOUT_SECONDS", 0.05):
+    with patch.object(service.process_rpc, "LIVE_TIMEOUT_SECONDS", 0.05):
         changed = await service.process_state.reverify_vanished_processes(
             workspace.id, [process]
         )
@@ -556,12 +556,12 @@ async def test_replies_must_match_the_request_context(mismatch):
     else:
         payload["workspace_id"] = None if mismatch == "no_workspace" else "not-a-uuid"
 
-    assert not service.handle_process_reply(event, dict(payload), runner_id=sender)
+    assert not service.handle_reply(event, dict(payload), runner_id=sender)
     assert not future.done()
     service.ownership.validate_harness_workspace_runner.assert_not_called()
 
     payload["workspace_id"] = workspace_id
-    assert service.handle_process_reply(
+    assert service.handle_reply(
         "harness:process_start_result", payload, runner_id=runner_id
     )
     assert future.result()["pid"] == 123
@@ -577,13 +577,13 @@ async def test_replies_need_the_workspace_owner_and_a_live_waiter():
     payload = {"request_id": "request", "workspace_id": workspace_id}
     service.ownership.validate_harness_workspace_runner.return_value = False
 
-    assert not service.handle_process_reply(
+    assert not service.handle_reply(
         "harness:process_start_result", payload, runner_id=runner_id
     )
     assert not future.done()
     service.ownership.validate_harness_workspace_runner.return_value = True
-    assert service.handle_process_reply(
+    assert service.handle_reply(
         "harness:process_start_result", payload, runner_id=runner_id
     )
     assert future.result() is payload
-    assert not service.handle_process_reply("harness:process_start_result", payload)
+    assert not service.handle_reply("harness:process_start_result", payload)
