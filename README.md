@@ -109,7 +109,9 @@ PostgreSQL in production.
   recovery) and one `recover_lifecycle` worker. Redis connects them. API restarts
   leave runs going; without a live execution worker, agent requests fail with 503.
 - **Systemd:** `sudo ./backend/systemd/install-recovery-service.sh` installs both
-  workers for a source checkout (`--help` for options).
+  workers for a source checkout next to your own `opencuria-backend.service` (the
+  uvicorn API; it must exist, `--backend-service` names another unit, `--help` lists
+  all options).
 - **Stuck runner operations:** use **Check status** in the runner's activity list;
   reconcile, retry and acknowledge are under `/api/v1/runners/operations/{id}/`.
 - **Shared storage:** API and execution worker must share `MEDIA_ROOT`. Multi-host
