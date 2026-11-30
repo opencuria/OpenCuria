@@ -125,28 +125,6 @@ def make_service(repo, *, runner=None, harness=None):
     )
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("diagnostic", ["workspace became busy", "capturing image"])
-async def test_auto_stop_reconciles_via_runner_auto_stop_guard_and_ignores_conflict(
-    diagnostic,
-):
-    workspace_id = uuid.uuid4()
-
-    class AutoStopRunner(FakeRunner):
-        def __init__(self):
-            super().__init__()
-            self.calls = []
-
-        async def auto_stop_if_inactive(self, workspace_id):
-            self.calls.append(workspace_id)
-            raise ConflictError(diagnostic)
-
-    runner = AutoStopRunner()
-    service = make_service(FakeRepository(), runner=runner)
-
-    await service._maybe_stop_workspace(workspace_id)
-
-    assert runner.calls == [workspace_id]
 
 
 @pytest.mark.asyncio

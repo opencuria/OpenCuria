@@ -97,7 +97,9 @@ def test_api_key_scopes_are_required(admin, organization):
     _error(unscoped("get"), 403, "permission_denied")
     read_only = Api(admin, organization, [APIKeyPermission.ORGANIZATIONS_READ])
     assert read_only("get").status_code == 200
-    _error(read_only("patch", "", {"mode": "unlicensed"}), 403, "permission_denied")
+    denied = read_only("patch", "", {"mode": "unlicensed"})
+    _error(denied, 403, "permission_denied")
+    assert denied.json()["detail"] == "API key lacks permission: organizations:write"
     _error(
         read_only("post", "keys/", {"product_key": product_key(1)}),
         403,
