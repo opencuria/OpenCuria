@@ -41,10 +41,8 @@ async def _authorized(
     *,
     write: bool = False,
 ) -> Status[Any]:
-    permissions = [APIKeyPermission.HARNESS_RUN]
-    if write:
-        permissions.append(APIKeyPermission.TERMINAL_ACCESS)
-    for permission in permissions:
+    permissions = (APIKeyPermission.HARNESS_RUN, APIKeyPermission.TERMINAL_ACCESS)
+    for permission in permissions if write else permissions[:1]:
         if not check_api_key_permission(request, permission):
             return api_key_permission_denied(permission.value)
     try:

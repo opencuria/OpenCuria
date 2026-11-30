@@ -17,6 +17,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.accounts.models import APIKeyPermission
 from apps.credentials.enums import CredentialType
 from apps.credentials.exceptions import OAuthError
 from apps.credentials.models import (
@@ -37,7 +38,7 @@ from apps.plugins.services import PluginService
 from apps.plugins.workspace_selection import WorkspacePluginService
 from apps.runners.models.runners import Runner
 from apps.runners.services import RunnerService
-from apps.runners.tests.factories import create_workspace
+from apps.runners.tests.factories import api_headers, create_workspace
 from common import public_egress
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.utils import decrypt_value, encrypt_value, hash_token
@@ -114,10 +115,6 @@ def _connect_url(plugin, server):
         key=server.oauth_requirement_key
     ).credential_service_id
     return f"/api/v1/credential-services/{service_id}/oauth/connect/"
-
-
-
-
 
 
 def _jwt_client(client, user):
@@ -745,6 +742,28 @@ def test_api_requires_real_jwt_and_status_disconnect_permissions(
     assert str(organization_credential.id) in {
         item["id"] for item in admin_status.json()
     }
+
+
+@pytest.mark.django_db
+def test_api_keys_never_connect_and_need_write_scope_to_disconnect(context):
+    user, org, _, plugin, server, _ = context
+    credential_id = uuid.uuid4()
+    disconnect = f"/api/v1/credentials/{credential_id}/oauth/disconnect/"
+    read_only = Client(**api_headers(user, org, [APIKeyPermission.CREDENTIALS_READ]))
+
+    for url in (
+        _connect_url(plugin, server),
+        f"/api/v1/credentials/{credential_id}/oauth/reconnect/",
+    ):
+        response = Client(**api_headers(user, org)).post(
+            url, data="{}", content_type="application/json"
+        )
+        assert response.status_code == 401
+    response = read_only.delete(disconnect)
+    assert response.status_code == 403
+    assert response.json()["detail"] == "API key lacks permission: credentials:write"
+    writer = Client(**api_headers(user, org, [APIKeyPermission.CREDENTIALS_WRITE]))
+    assert writer.delete(disconnect).status_code == 404
 
 
 @pytest.mark.django_db

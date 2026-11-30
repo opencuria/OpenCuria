@@ -10,8 +10,9 @@ from django.conf import settings
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from ninja import Router, Schema, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import JWTAuth, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 
@@ -39,30 +40,6 @@ class OAuthErrorOut(Schema):
 
 service_oauth_router = Router(tags=["credential-oauth"])
 credential_oauth_router = Router(tags=["credential-oauth"])
-
-
-def _deny_anonymous(request: HttpRequest):
-    if not getattr(request.user, "is_authenticated", False):
-        return Status(
-            401,
-            OAuthErrorOut(detail="Authentication required", code="not_authenticated"),
-        )
-    return None
-
-
-def _deny_interactive_api_key(request: HttpRequest):
-    denied = _deny_anonymous(request)
-    if denied:
-        return denied
-    if getattr(request, "api_key", None) is not None:
-        return Status(
-            403,
-            OAuthErrorOut(
-                detail="OAuth connect requires an interactive JWT session",
-                code="forbidden",
-            ),
-        )
-    return None
 
 
 def _start_response(
@@ -116,12 +93,13 @@ def _start_error(exc: Exception, fallback: str) -> Status[OAuthErrorOut]:
     return Status(400, OAuthErrorOut(detail=detail, code="oauth_error"))
 
 
+# Connect and reconnect are interactive: API keys never start an authorization.
 @service_oauth_router.post(
     "/{service_id}/oauth/connect/",
+    auth=JWTAuth(),
     response={
         200: OAuthConnectOut,
         400: OAuthErrorOut,
-        401: OAuthErrorOut,
         403: OAuthErrorOut,
         404: OAuthErrorOut,
         409: OAuthErrorOut,
@@ -129,9 +107,6 @@ def _start_error(exc: Exception, fallback: str) -> Status[OAuthErrorOut]:
 )
 def connect(request: HttpRequest, service_id: uuid.UUID, payload: OAuthConnectIn):
     """Start a fresh service-scoped OAuth authorization transaction."""
-    denied = _deny_interactive_api_key(request)
-    if denied:
-        return denied
     try:
         return _begin_response(
             request, service_id=service_id, credential_id=None, payload=payload
@@ -142,10 +117,10 @@ def connect(request: HttpRequest, service_id: uuid.UUID, payload: OAuthConnectIn
 
 @credential_oauth_router.post(
     "/{credential_id}/oauth/reconnect/",
+    auth=JWTAuth(),
     response={
         200: OAuthConnectOut,
         400: OAuthErrorOut,
-        401: OAuthErrorOut,
         403: OAuthErrorOut,
         404: OAuthErrorOut,
         409: OAuthErrorOut,
@@ -153,9 +128,6 @@ def connect(request: HttpRequest, service_id: uuid.UUID, payload: OAuthConnectIn
 )
 def reconnect(request: HttpRequest, credential_id: uuid.UUID, payload: OAuthConnectIn):
     """Reconnect one explicit personal or organization credential row."""
-    denied = _deny_interactive_api_key(request)
-    if denied:
-        return denied
     try:
         return _begin_response(
             request, service_id=None, credential_id=credential_id, payload=payload
@@ -168,7 +140,6 @@ def reconnect(request: HttpRequest, credential_id: uuid.UUID, payload: OAuthConn
     "/{credential_id}/oauth/disconnect/",
     response={
         204: None,
-        401: OAuthErrorOut,
         403: OAuthErrorOut,
         404: OAuthErrorOut,
         409: OAuthErrorOut,
@@ -176,15 +147,8 @@ def reconnect(request: HttpRequest, credential_id: uuid.UUID, payload: OAuthConn
 )
 def disconnect(request: HttpRequest, credential_id: uuid.UUID):
     """Clear OAuth grant material while preserving workspace attachments."""
-    denied = _deny_anonymous(request)
-    if denied:
-        return denied
-    if getattr(request, "api_key", None) is not None and not check_api_key_permission(
-        request, APIKeyPermission.CREDENTIALS_WRITE
-    ):
-        return Status(
-            403, OAuthErrorOut(detail="Permission denied", code="permission_denied")
-        )
+    if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_WRITE.value)
     try:
         org_id = get_organization_id(request)
         CredentialOAuthSvc().disconnect(

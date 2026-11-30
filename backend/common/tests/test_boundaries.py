@@ -493,61 +493,175 @@ def test_adapters_leave_authorization_to_services() -> None:
     assert not violations, "\n".join(violations)
 
 
-def test_every_api_package_route_checks_an_api_key_scope_first() -> None:
-    """Scoped API keys are checked before any work, on every ``api/`` route."""
+#: Routes that every API key may call whatever its scopes, with the reason.
+SCOPE_FREE_API_KEY_ROUTES = {
+    "apps.organizations.member_profile_api.me": "identity: who the key acts for",
+}
+_ROUTE_VERBS = {"get", "post", "put", "patch", "delete", "api_operation"}
+#: Bodies that only run when called later; their calls are not "first".
+_DEFERRED_NODES = (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
-    def first_statement(function: ast.AST) -> ast.stmt | None:
-        return next(
+
+def _calls_in_evaluation_order(node: ast.AST):
+    """Yield called names roughly in evaluation order (arguments first)."""
+    for child in ast.iter_child_nodes(node):
+        if not isinstance(child, _DEFERRED_NODES):
+            yield from _calls_in_evaluation_order(child)
+    if isinstance(node, ast.Call):
+        yield getattr(node.func, "id", getattr(node.func, "attr", ""))
+
+
+def _api_key_routes(tree: ast.Module) -> tuple[list[str], list[str]]:
+    """Return a module's API-key reachable routes and those checked too late.
+
+    A route is reachable with API keys unless its route or local router
+    ``auth`` names no ``APIKey*`` class (``auth=None`` or ``JWTAuth()``). Its
+    first call must be ``check_api_key_permission`` or a module function
+    whose first call is, recursively.
+    """
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    router_auth = {
+        target.id: next(
+            (kw.value for kw in node.value.keywords if kw.arg == "auth"), None
+        )
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Call)
+        and getattr(node.value.func, "id", "") == "Router"
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+    def accepts_api_keys(function: ast.AST) -> bool | None:
+        for decorator in function.decorator_list:
+            if not (
+                isinstance(decorator, ast.Call)
+                and isinstance(decorator.func, ast.Attribute)
+                and decorator.func.attr in _ROUTE_VERBS
+            ):
+                continue
+            auth = next(
+                (kw.value for kw in decorator.keywords if kw.arg == "auth"),
+                router_auth.get(getattr(decorator.func.value, "id", "")),
+            )
+            return auth is None or any(
+                getattr(node, "id", getattr(node, "attr", "")).startswith("APIKey")
+                for node in ast.walk(auth)
+            )
+        return None  # Not a route.
+
+    def checks_first(function: ast.AST, seen: frozenset[str]) -> bool:
+        first = next(
             (
-                statement
+                name
                 for statement in function.body
-                if not isinstance(statement, (ast.Import, ast.ImportFrom))
-                and not (
-                    isinstance(statement, ast.Expr)
-                    and isinstance(statement.value, ast.Constant)
-                )
+                if not isinstance(statement, _DEFERRED_NODES)
+                for name in _calls_in_evaluation_order(statement)
             ),
             None,
         )
-
-    def calls(statement: ast.stmt | None, names: set[str]) -> bool:
-        return statement is not None and any(
-            isinstance(node, ast.Call) and getattr(node.func, "id", "") in names
-            for node in ast.walk(statement)
+        if first == "check_api_key_permission":
+            return True
+        helper = functions.get(first or "")
+        return (
+            first not in seen
+            and helper is not None
+            and checks_first(helper, seen | {first})
         )
 
-    paths = sorted(APPS_ROOT.glob("*/api/*.py"))
-    assert {path.parts[-3] for path in paths} >= {"harness", "runners"}
+    reachable = [
+        function for function in functions.values() if accepts_api_keys(function)
+    ]
+    return (
+        [route.name for route in reachable],
+        [
+            route.name
+            for route in reachable
+            if not checks_first(route, frozenset({route.name}))
+        ],
+    )
+
+
+def test_api_key_scope_guard_flags_routes_that_work_before_the_check() -> None:
+    tree = ast.parse(
+        """
+router = Router()
+jwt_router = Router(auth=JWTAuth())
+
+def _authorized(request):
+    permission = APIKeyPermission.HARNESS_RUN
+    if not check_api_key_permission(request, permission):
+        return api_key_permission_denied(permission.value)
+
+@router.get("/checked/")
+def checked(request):
+    for permission in (READ, WRITE):
+        if not check_api_key_permission(request, permission):
+            return api_key_permission_denied(permission.value)
+
+@router.get("/helper/")
+async def via_helper(request):
+    async def later():
+        return Service().run()
+    return await _authorized(request, lambda: Service().run())
+
+@router.get("/unchecked/")
+def unchecked(request):
+    return Service().list(request.user)
+
+@router.post("/late/")
+def checks_late(request):
+    Service().delete(request.user)
+    if not check_api_key_permission(request, WRITE):
+        return api_key_permission_denied(WRITE.value)
+
+@router.get("/jwt/", auth=JWTAuth())
+def jwt_only(request):
+    return Service().list(request.user)
+
+@jwt_router.get("/session/")
+def session_only(request):
+    return Service().list(request.user)
+
+@router.get("/keys/", auth=[JWTAuth(), APIKeyBearer()])
+def api_key_auth(request):
+    return Service().list(request.user)
+"""
+    )
+
+    reachable, unchecked = _api_key_routes(tree)
+
+    assert reachable == [
+        "checked",
+        "via_helper",
+        "unchecked",
+        "checks_late",
+        "api_key_auth",
+    ]
+    assert unchecked == ["unchecked", "checks_late", "api_key_auth"]
+
+
+def test_every_api_key_route_checks_an_api_key_scope_first(trees) -> None:
+    """Scoped API keys are checked before any work, on every Ninja route."""
+    modules = {m: tree for m, tree in trees.items() if _defines_ninja_router(tree)}
+    assert {
+        "apps.credentials.api",
+        "apps.credentials.oauth.api",
+        "apps.harness.api.sessions",
+        "apps.harness.voice.api",
+        "apps.mobile_apps.api",
+        "apps.plugins.api",
+        "apps.runners.api.workspaces",
+    } <= modules.keys()
     route_count = 0
     unchecked: list[str] = []
-    for path in paths:
-        functions = [
-            node
-            for node in ast.parse(path.read_text()).body
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        ]
-        routes = [
-            function
-            for function in functions
-            if any(
-                isinstance(decorator, ast.Call)
-                and getattr(decorator.func, "attr", "")
-                in {"get", "post", "put", "patch", "delete"}
-                for decorator in function.decorator_list
-            )
-        ]
-        # Module helpers that check a scope first count as the check.
-        checks = {"check_api_key_permission"}
-        checks |= {
-            function.name
-            for function in functions
-            if function not in routes and calls(first_statement(function), checks)
-        }
+    for module, tree in sorted(modules.items()):
+        routes, late = _api_key_routes(tree)
         route_count += len(routes)
-        unchecked.extend(
-            f"{path.relative_to(APPS_ROOT)}: {route.name}"
-            for route in routes
-            if not calls(first_statement(route), checks)
-        )
-    assert route_count > 80
-    assert unchecked == []
+        unchecked.extend(f"{module}.{name}" for name in late)
+    assert route_count > 140
+    assert unchecked == sorted(SCOPE_FREE_API_KEY_ROUTES)
