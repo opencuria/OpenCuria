@@ -6,7 +6,7 @@ import {
   sendLaterFields,
   sendLaterFromFields,
 } from "@opencuria/chat-core/sendLater";
-import { NativeModal } from "../ui/primitives";
+import { NativeModal } from "../../ui/primitives";
 
 export interface SendLaterSheetProps {
   visible: boolean;

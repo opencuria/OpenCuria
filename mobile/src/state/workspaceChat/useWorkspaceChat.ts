@@ -12,7 +12,7 @@ import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import { isNewChatModelMissing } from "@opencuria/chat-core/harnessModels";
 import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
 import type { Workspace } from "@opencuria/client/types/workspaces";
-import type { ComposerAttachment } from "../../components/ChatComposer";
+import type { ComposerAttachment } from "../../components/composer/ChatComposer";
 import { subagentHeader } from "../../components/subagentHeader";
 import { appScope } from "../../apps/appPresentation";
 import type { NotificationTarget } from "../../notifications/target";

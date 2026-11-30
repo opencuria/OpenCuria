@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { CHAT_UPLOAD_DIR, sanitizeUploadFilename } from "@opencuria/chat-core/chatUploads";
 import { canTransferFile, fileTransferLimitMessage } from "@opencuria/chat-core/workspaceFiles";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { ComposerAttachment } from "../components/ChatComposer";
+import type { ComposerAttachment } from "../components/composer/ChatComposer";
 
 const MAX_IMAGE_WIDTH = 2048;
 const pickedTemporaryUris = new Set<string>();

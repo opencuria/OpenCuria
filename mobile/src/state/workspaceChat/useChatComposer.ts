@@ -31,11 +31,11 @@ import type { Workspace } from "@opencuria/client/types/workspaces";
 import type {
   ComposerAttachment,
   ComposerSubmission,
-} from "../../components/ChatComposer";
+} from "../../components/composer/ChatComposer";
 import type {
   ComposerNotice,
   ComposerQueue,
-} from "../../components/ComposerSheets";
+} from "../../components/composer/ComposerSheets";
 import { uploadAttachments } from "../../platform/pickers";
 import { errorMessage } from "../../ui/formStates";
 import { showToast } from "../../ui/toast";

@@ -7,7 +7,7 @@ import type {
   GitSnapshot,
 } from "@opencuria/chat-core/gitController";
 import type { GitFileChange, GitRepo } from "@opencuria/chat-core/gitTypes";
-import { ComposerEditor } from "../../components/ComposerEditor";
+import { ComposerEditor } from "../../components/composer/ComposerEditor";
 import { ComposerSurface } from "../../ui/ComposerSurface";
 import { ComposerAction } from "../../ui/ComposerAction";
 import { NativeContextMenu } from "../../ui/ContextMenu";

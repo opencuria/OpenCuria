@@ -17,7 +17,7 @@ import {
   voiceRecordingProblem,
 } from "@opencuria/chat-core/voiceInput";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { ComposerVoiceNotice } from "../components/ComposerVoice";
+import type { ComposerVoiceNotice } from "../components/composer/ComposerVoice";
 import { lightTapHaptic } from "../ui/haptics";
 import type { ChatVoiceClip } from "./voiceClipStore";
 import type { SharedVoiceQueue } from "./voiceQueue";

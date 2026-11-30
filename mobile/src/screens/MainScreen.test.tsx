@@ -407,7 +407,7 @@ function mockComponents() {
     },
   };
 }
-jest.mock("../components/ChatComposer", () => ({
+jest.mock("../components/composer/ChatComposer", () => ({
   ChatComposer: mockComponents().ChatComposer,
 }));
 jest.mock("../components/ChatLayout", () => ({

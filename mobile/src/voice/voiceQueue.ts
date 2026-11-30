@@ -7,7 +7,7 @@ import {
 } from "@opencuria/chat-core/voiceInput";
 import { VoiceTranscriptionQueue, type VoiceTranscriptText } from "@opencuria/chat-core/voiceTranscriptions";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { ComposerVoiceNotice, ComposerVoiceReceiver } from "../components/ComposerVoice";
+import type { ComposerVoiceNotice, ComposerVoiceReceiver } from "../components/composer/ComposerVoice";
 import { attachVisualClip } from "./visualClips";
 import { AppVoiceConnectivity } from "./voiceConnectivity";
 import {

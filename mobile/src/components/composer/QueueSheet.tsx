@@ -1,0 +1,290 @@
+/** Queued steers, scheduled messages and the run notice above the composer. */
+import React from "react";
+import {
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  CalendarClock,
+  CircleAlert,
+  Clock,
+  Ellipsis,
+  Info,
+  X,
+} from "lucide-react-native";
+import type { NoticeSheetState } from "@opencuria/chat-core/composerSheets";
+import type {
+  HarnessScheduledMessage,
+  HarnessSteer,
+} from "@opencuria/chat-core/harness";
+import { formatSendTime } from "@opencuria/chat-core/sendLater";
+import { NativeMenu } from "../../ui/NativeMenu";
+import { IconButton } from "../../ui/primitives";
+import { useTheme } from "../../ui/theme";
+
+import type { ComposerNotice, ComposerQueue } from "./ComposerSheets";
+import { settle } from "./SheetHeader";
+
+/** Single-line preview: line breaks and runs of whitespace collapse. */
+function preview(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Outgoing messages: steers waiting for the agent's next step, then messages
+ * scheduled for later. A scheduled row opens its actions as a native menu.
+ */
+export function QueueSheet({
+  steers,
+  scheduled,
+  queue,
+  onChangeTime,
+}: {
+  steers: HarnessSteer[];
+  scheduled: HarnessScheduledMessage[];
+  queue: ComposerQueue;
+  onChangeTime?: (message: HarnessScheduledMessage) => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <ScrollView
+      accessibilityLabel="Outgoing messages"
+      testID="composer-queue-sheet"
+      style={[styles.shrink, { maxHeight: 216 }]}
+      contentContainerStyle={styles.queue}
+      keyboardShouldPersistTaps="handled"
+      nestedScrollEnabled
+      scrollsToTop={false}
+    >
+      {steers.map((steer) => (
+        <View
+          key={steer.id}
+          testID="composer-queue-row"
+          style={styles.queueRow}
+        >
+          <Clock size={17} color={theme.mutedText} />
+          <QueueText caption="Queued for the next step" text={steer.content} />
+          <IconButton
+            symbol="xmark"
+            icon={<X size={17} color={theme.mutedText} />}
+            label="Withdraw queued message"
+            tone="quiet"
+            size={40}
+            onPress={() => {
+              void settle(() => queue.onWithdrawSteer(steer.id));
+            }}
+            testID="composer-queue-withdraw"
+          />
+        </View>
+      ))}
+      {scheduled.map((message) => (
+        <ScheduledRow
+          key={message.id}
+          message={message}
+          queue={queue}
+          onChangeTime={onChangeTime}
+        />
+      ))}
+    </ScrollView>
+  );
+}
+
+function ScheduledRow({
+  message,
+  queue,
+  onChangeTime,
+}: {
+  message: HarnessScheduledMessage;
+  queue: ComposerQueue;
+  onChangeTime?: (message: HarnessScheduledMessage) => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const sending = message.status === "sending";
+  const failed = message.status === "failed";
+  const when = formatSendTime(message.send_at);
+  const caption = sending
+    ? "Sending…"
+    : failed
+      ? `Not sent · ${message.error || when}`
+      : when;
+  const icon = sending ? (
+    <ActivityIndicator size="small" color={theme.mutedText} />
+  ) : failed ? (
+    <CircleAlert size={17} color={theme.danger} />
+  ) : (
+    <CalendarClock size={17} color={theme.mutedText} />
+  );
+  const content = (
+    <View testID="composer-scheduled-row" style={styles.queueRow}>
+      {icon}
+      <QueueText
+        caption={caption}
+        captionColor={failed ? theme.danger : undefined}
+        text={message.content}
+      />
+      {sending ? null : (
+        <View style={styles.queueMore}>
+          <Ellipsis size={18} color={theme.mutedText} />
+        </View>
+      )}
+    </View>
+  );
+  if (sending) return content;
+  return (
+    <NativeMenu
+      label={failed ? "Not sent" : `Scheduled · ${when}`}
+      accessibilityLabel={`${caption}: ${preview(message.content)}`}
+      testID={`composer-scheduled-menu-${message.id}`}
+      actions={[
+        {
+          id: "send",
+          title: failed ? "Try again now" : "Send now",
+          symbol: "paperplane",
+          disabled: queue.canSendNow === false,
+        },
+        ...(onChangeTime
+          ? [{ id: "time", title: "Change time", symbol: "clock" }]
+          : []),
+        { id: "edit", title: "Edit", symbol: "pencil" },
+        { id: "delete", title: "Delete", symbol: "trash", destructive: true },
+      ]}
+      onSelect={(id) => {
+        if (id === "send") void settle(() => queue.onSendNow(message.id));
+        else if (id === "time") onChangeTime?.(message);
+        else if (id === "edit") void settle(() => queue.onEdit(message.id));
+        else if (id === "delete") void settle(() => queue.onDelete(message.id));
+      }}
+    >
+      {content}
+    </NativeMenu>
+  );
+}
+
+function QueueText({
+  caption,
+  captionColor,
+  text,
+}: {
+  caption: string;
+  captionColor?: string;
+  text: string;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <View style={styles.queueText}>
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.queueCaption,
+          { color: captionColor ?? theme.mutedText },
+        ]}
+      >
+        {caption}
+      </Text>
+      <Text numberOfLines={1} style={[styles.queueBody, { color: theme.text }]}>
+        {preview(text)}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * The failed or stopped run, laid out like an outgoing message row. A long
+ * error scrolls within the sheet and stays selectable for copying.
+ */
+export function NoticeSheet({
+  notice,
+  onDismiss,
+}: {
+  notice: NoticeSheetState;
+  onDismiss?: ComposerNotice["onDismiss"];
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const failed = notice.tone === "error";
+  return (
+    <View
+      accessibilityRole="alert"
+      testID="composer-notice-sheet"
+      style={styles.noticeRow}
+    >
+      <View style={styles.noticeIcon}>
+        {failed ? (
+          <CircleAlert size={17} color={theme.danger} />
+        ) : (
+          <Info size={17} color={theme.mutedText} />
+        )}
+      </View>
+      <ScrollView
+        style={styles.noticeScroll}
+        contentContainerStyle={styles.noticeText}
+        nestedScrollEnabled
+        scrollsToTop={false}
+      >
+        {failed ? (
+          <Text style={[styles.queueCaption, { color: theme.danger }]}>
+            Run failed
+          </Text>
+        ) : null}
+        <Text
+          selectable
+          style={[styles.queueBody, { color: theme.text }]}
+          testID="composer-notice-text"
+        >
+          {notice.text}
+        </Text>
+      </ScrollView>
+      {onDismiss ? (
+        <View style={styles.noticeIcon}>
+          <IconButton
+            symbol="xmark"
+            icon={<X size={17} color={theme.mutedText} />}
+            label="Dismiss"
+            tone="quiet"
+            size={40}
+            onPress={() => {
+              void settle(() => onDismiss(notice.messageId));
+            }}
+            testID="composer-notice-dismiss"
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  shrink: { flexShrink: 1, minHeight: 0 },
+  queue: { paddingVertical: 2 },
+  queueRow: {
+    minHeight: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingLeft: 16,
+    paddingRight: 6,
+  },
+  queueText: { flex: 1, minWidth: 0, gap: 1 },
+  queueCaption: { fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] },
+  queueBody: { fontSize: 15, lineHeight: 20 },
+  queueMore: {
+    width: 40,
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  // A queue row that grows with a long error; icon and dismiss stay at the top.
+  noticeRow: {
+    minHeight: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingLeft: 16,
+    paddingRight: 6,
+  },
+  noticeIcon: { alignSelf: "flex-start", height: 52, justifyContent: "center" },
+  noticeScroll: { flex: 1, minWidth: 0, maxHeight: 160 },
+  noticeText: { gap: 1, paddingVertical: 8 },
+});

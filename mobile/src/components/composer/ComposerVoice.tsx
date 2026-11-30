@@ -30,11 +30,11 @@ import {
 } from "@opencuria/chat-core/voiceInput";
 import type { DictationRecordingKind } from "@opencuria/chat-core/voiceInput";
 import type { VoiceClipStatus } from "@opencuria/chat-core/voiceTranscriptions";
-import { ComposerAction } from "../ui/ComposerAction";
-import { useInk } from "../ui/ink";
-import { IconButton } from "../ui/primitives";
-import { statusColor } from "../ui/statusColors";
-import { useTheme } from "../ui/theme";
+import { ComposerAction } from "../../ui/ComposerAction";
+import { useInk } from "../../ui/ink";
+import { IconButton } from "../../ui/primitives";
+import { statusColor } from "../../ui/statusColors";
+import { useTheme } from "../../ui/theme";
 
 /** Time and levels of a running recording, read by what shows them. */
 export interface ComposerVoiceMeter {

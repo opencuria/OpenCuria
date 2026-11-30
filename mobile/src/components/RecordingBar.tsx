@@ -39,7 +39,7 @@ import {
   RecordingLight,
   VoiceWaveform,
   type ComposerVoiceMeter,
-} from "./ComposerVoice";
+} from "./composer/ComposerVoice";
 
 /** The composer's toolbar row (44) in its surface padding (6). */
 const BAR_HEIGHT = 56;

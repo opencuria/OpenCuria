@@ -14,7 +14,7 @@ import type {
   ComposerVoice,
   ComposerVoiceNotice,
   ComposerVoiceReceiver,
-} from "../components/ComposerVoice";
+} from "../components/composer/ComposerVoice";
 import {
   sharedVoiceQueue,
   type SharedVoiceQueue,

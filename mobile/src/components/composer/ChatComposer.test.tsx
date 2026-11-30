@@ -7,7 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react-native";
 import { ChatComposer } from "./ChatComposer";
-import { ThemeProvider } from "../ui/theme";
+import { ThemeProvider } from "../../ui/theme";
 
 jest.mock("lucide-react-native", () => {
   const React = require("react");

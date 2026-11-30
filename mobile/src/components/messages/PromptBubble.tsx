@@ -16,7 +16,7 @@ import { useTheme } from "../../ui/theme";
 import { ChatMarkdown } from "../ChatMarkdown";
 import { PromptImages, PromptParagraph } from "../PromptContent";
 import { promptLayout, type PromptLayout } from "../promptBlocks";
-import { composerDisplay } from "../composerDisplay";
+import { composerDisplay } from "../composer/composerDisplay";
 import { imageMentionMarkdown } from "../chatGallery";
 
 import { ChatMessagesProps } from "./ChatMessages";

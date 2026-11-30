@@ -10,7 +10,7 @@ import { FileViewerSheet } from "../tools/files/FileViewerSheet";
 import { useChromeTopInset } from "../ui/chromeInset";
 import { Banner, NativeModal } from "../ui/primitives";
 import { pickDocuments, pickPhoto } from "../platform/pickers";
-import { ChatComposer, type ComposerWorkspace } from "./ChatComposer";
+import { ChatComposer, type ComposerWorkspace } from "./composer/ChatComposer";
 import { ChatLayout } from "./ChatLayout";
 import {
   ChatMessages,
