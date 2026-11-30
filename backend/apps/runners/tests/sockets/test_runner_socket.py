@@ -9,9 +9,9 @@ import socketio
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from apps.organizations.models import Membership, MembershipRole, Organization
+from apps.organizations.models import MembershipRole
 from apps.runners import frontend_socket, sio_server
-from apps.runners.enums import RunnerStatus, TaskStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
 from apps.runners.frontend_socket import _frontend_user_can_access_workspace
 from apps.runners.models.inventory import InventorySnapshot
 from apps.runners.models.runners import (
@@ -21,8 +21,7 @@ from apps.runners.models.runners import (
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import RESULT_METHODS
-from apps.runners.tests.factories import create_workspace
-from common.utils import hash_token
+from apps.runners.tests.factories import create_member, create_user, create_workspace
 
 
 def test_runner_reply_registration() -> None:
@@ -136,63 +135,18 @@ async def test_lifecycle_completion_requires_bound_result(runner_sio, runner, wo
 
 # Async ORM calls use separate connections and need committed fixture data.
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.asyncio
-async def test_frontend_workspace_access_is_owner_scoped():
-    user_model = get_user_model()
-    owner = user_model.objects.create_user(
-        email=f"sio-owner-{uuid.uuid4().hex[:6]}@example.com",
-        password="secret",
-    )
-    admin = user_model.objects.create_user(
-        email=f"sio-admin-{uuid.uuid4().hex[:6]}@example.com",
-        password="secret",
-    )
-    org = Organization.objects.create(
-        name=f"SIO Access Org {uuid.uuid4().hex[:6]}",
-        slug=f"sio-access-org-{uuid.uuid4().hex[:8]}",
-    )
-    Membership.objects.create(user=owner, organization=org, role=MembershipRole.MEMBER)
-    Membership.objects.create(user=admin, organization=org, role=MembershipRole.ADMIN)
-    runner = Runner.objects.create(
-        name="sio-runner",
-        api_token_hash=hash_token("sio-runner-token"),
-        status=RunnerStatus.ONLINE,
-        sid="sio-sid",
-        organization=org,
-    )
-    workspace = create_workspace(
-        runner=runner,
-        name="Owner Workspace",
-        status=WorkspaceStatus.RUNNING,
-        created_by=owner,
-    )
-
-    assert (
-        await _frontend_user_can_access_workspace(owner.id, str(workspace.id)) is True
-    )
-    assert (
-        await _frontend_user_can_access_workspace(admin.id, str(workspace.id)) is False
-    )
-    outsider = user_model.objects.create_user(
-        email=f"sio-outsider-{uuid.uuid4().hex[:6]}@example.com",
-        password="secret",
-    )
-    foreign = create_workspace(
-        runner=runner,
-        name="Outsider Workspace",
-        status=WorkspaceStatus.RUNNING,
-        created_by=outsider,
-    )
+async def test_frontend_workspace_access_is_owner_scoped(workspace, organization):
+    owner = create_member(organization, workspace.created_by)
+    admin = create_member(organization, role=MembershipRole.ADMIN)
     # Owning a workspace without organization membership grants nothing.
-    assert (
-        await _frontend_user_can_access_workspace(outsider.id, str(foreign.id))
-        is False
-    )
-    assert await _frontend_user_can_access_workspace(owner.id, "not-a-uuid") is False
-    assert (
-        await _frontend_user_can_access_workspace(owner.id, str(uuid.uuid4()))
-        is False
-    )
+    outsider = create_workspace(runner=workspace.runner, created_by=create_user())
+    can_access = _frontend_user_can_access_workspace
+
+    assert await can_access(owner.id, str(workspace.id)) is True
+    assert await can_access(admin.id, str(workspace.id)) is False
+    assert await can_access(outsider.created_by_id, str(outsider.id)) is False
+    assert await can_access(owner.id, "not-a-uuid") is False
+    assert await can_access(owner.id, str(uuid.uuid4())) is False
 
 
 @pytest.mark.django_db(transaction=True)

@@ -567,57 +567,31 @@ def test_changed_graph_withheld_before_outbox_emission(runner, user):
 def test_rest_contract_and_owner_force_denial(runner, user):
     import json
 
-    from django.test import Client
-
-    from apps.accounts.models import APIKey, APIKeyPermission
-    from common.utils import generate_api_token, hash_token
+    from apps.accounts.models import APIKeyPermission
+    from apps.runners.tests.factories import api_client
 
     base = superseded(runner, user)
     observe(runner, [resource(base)])
     membership = Membership.objects.create(
         user=user, organization=runner.organization, role="member"
     )
-    token = generate_api_token()
-    APIKey.objects.create(
-        user=user,
-        name="delete-contract",
-        key_hash=hash_token(token),
-        key_prefix=token[:12],
-        permissions=[APIKeyPermission.IMAGES_DELETE.value],
-    )
-    client = Client(
-        HTTP_X_API_KEY=token, HTTP_X_ORGANIZATION_ID=str(runner.organization_id)
-    )
-    payload = {"target_type": "image", "target_id": str(base.id)}
-    response = client.post(
-        "/api/v1/image-artifacts/deletions/preview/",
-        json.dumps(payload),
-        content_type="application/json",
-    )
-    assert response.status_code == 403
+    client = api_client(user, runner.organization, [APIKeyPermission.IMAGES_DELETE])
+    url = "/api/v1/image-artifacts/deletions/"
+    payload = json.dumps({"target_type": "image", "target_id": str(base.id)})
+
+    def post(path: str, body: str = payload):
+        return client.post(url + path, body, content_type="application/json")
+
+    assert post("preview/").status_code == 403
     membership.role = "admin"
     membership.save()
-    preview = client.post(
-        "/api/v1/image-artifacts/deletions/preview/",
-        json.dumps(payload),
-        content_type="application/json",
-    )
-    assert preview.status_code == 200
-    response = client.post(
-        "/api/v1/image-artifacts/deletions/",
-        json.dumps(payload),
-        content_type="application/json",
-    )
+    assert post("preview/").status_code == 200
+    response = post("")
     assert response.status_code == 200
     row = response.json()
     assert row["can_cancel"] and row["phase"] == "waiting_inventory"
-    assert client.get("/api/v1/image-artifacts/deletions/").json()[0]["id"] == row["id"]
-    assert (
-        client.post(
-            "/api/v1/image-artifacts/deletions/" + row["id"] + "/cancel/"
-        ).json()["phase"]
-        == "cancelled"
-    )
+    assert client.get(url).json()[0]["id"] == row["id"]
+    assert post(f"{row['id']}/cancel/", "").json()["phase"] == "cancelled"
 
 
 def test_reconfirmation_new_leaves_preserves_prepared_task(runner, user):
@@ -882,20 +856,14 @@ def test_deletion_views_name_workspaces_for_their_owner_only(runner, user):
     """Admins review other users' workspaces by owner label, never by name."""
     import json
 
-    from django.contrib.auth import get_user_model
+    from apps.runners.tests.factories import create_member, create_user
 
-    admin = get_user_model().objects.create_user(
-        email=f"deletion-admin-{uuid.uuid4().hex[:6]}@example.com",
-        password="secret",
-        first_name="Ada",
-        last_name="Admin",
+    admin = create_member(
+        runner.organization,
+        create_user(first_name="Ada", last_name="Admin"),
+        role="admin",
     )
-    Membership.objects.create(
-        user=admin, organization=runner.organization, role="admin"
-    )
-    Membership.objects.create(
-        user=user, organization=runner.organization, role="member"
-    )
+    create_member(runner.organization, user)
     base = superseded(runner, admin)
     private = create_workspace(
         runner=runner,

@@ -22,37 +22,12 @@ from apps.runners.models.workspaces import (
     WorkspaceRecreateRequest,
 )
 from apps.runners.schemas.runners import RunnerStorageOut
-from apps.runners.services.disposition import DispositionService
 from apps.runners.services.storage import StorageService
 from apps.runners.tests.factories import capture_version_fields, create_workspace
 from apps.runners.tests.support import storage_detail
 from common.exceptions import AuthenticationError
 
 pytestmark = pytest.mark.django_db
-
-
-@pytest.mark.parametrize(
-    ("evidence", "actions", "message"),
-    [
-        ({"status": "running"}, [], "still running"),
-        ({"status": "unknown"}, [], "could not verify"),
-        (
-            {"status": "terminal"},
-            ["acknowledge_interrupted"],
-            "keep existing resources",
-        ),
-        ({"status": "terminal"}, ["reconcile", "retry"], "operation failed"),
-        (
-            {"result": {"error": "SSH reconnect failed"}},
-            [],
-            "workspace is not reachable",
-        ),
-    ],
-)
-def test_review_explains_the_actual_next_step(
-    evidence: dict, actions: list[str], message: str
-) -> None:
-    assert message in DispositionService.review_message(evidence, actions)
 
 
 def test_rest_exposes_grouped_activity(

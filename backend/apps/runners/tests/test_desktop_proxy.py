@@ -365,50 +365,34 @@ async def test_cookie_secure_flag_follows_the_public_url_not_the_request(
     assert ("Secure" in cookie) is secure
 
 
-@pytest.mark.parametrize(("rest", "kind"), [("/vnc.html", "http"), ("/", "websocket")])
-async def test_ticket_opens_only_the_entry_page(monkeypatch, pinned_client, rest, kind):
-    workspace_id = str(uuid.uuid4())
-    _authorize(monkeypatch)
-    ticket = issue_desktop_ticket(workspace_id, 1)
-    sent = []
-
-    async def send(message):
-        sent.append(message)
-
-    await desktop_proxy_app(
-        _scope(
-            workspace_id,
-            rest,
-            cookie=False,
-            kind=kind,
-            query=f"ticket={ticket}".encode(),
-        ),
-        AsyncMock(),
-        send,
-    )
-
-    if kind == "http":
-        assert sent[0]["status"] == 401
-    else:
-        assert sent == [{"type": "websocket.close", "code": 4001}]
-
-
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("kind", ["http", "websocket"])
-async def test_proxy_rejects_access_tokens_in_urls(user, monkeypatch, kind):
+@pytest.mark.parametrize(
+    ("credential", "rest", "kind"),
+    [
+        ("ticket", "/vnc.html", "http"),
+        ("ticket", "/", "websocket"),
+        ("token", "/", "http"),
+        ("token", "/", "websocket"),
+    ],
+)
+async def test_urls_carry_only_a_ticket_and_only_to_the_entry_page(
+    request, monkeypatch, pinned_client, credential, rest, kind
+):
     """Platform access tokens are never accepted where URLs leak them."""
     workspace_id = str(uuid.uuid4())
     _authorize(monkeypatch)
-    token = get_auth_backend().generate_tokens(user).access_token
+    if credential == "ticket":
+        query = f"ticket={issue_desktop_ticket(workspace_id, 1)}"
+    else:
+        user = request.getfixturevalue("user")
+        query = f"token={get_auth_backend().generate_tokens(user).access_token}"
     sent = []
 
     async def send(message):
         sent.append(message)
 
     await desktop_proxy_app(
-        _scope(
-            workspace_id, "/", cookie=False, kind=kind, query=f"token={token}".encode()
-        ),
+        _scope(workspace_id, rest, cookie=False, kind=kind, query=query.encode()),
         AsyncMock(),
         send,
     )
@@ -419,14 +403,13 @@ async def test_proxy_rejects_access_tokens_in_urls(user, monkeypatch, kind):
         assert sent == [{"type": "websocket.close", "code": 4001}]
 
 
-async def test_runner_frames_are_forwarded_to_registered_websocket_tunnel():
+async def test_runner_frames_reach_only_the_tunnel_of_their_runner():
     tunnel_id = uuid.uuid4().hex
     queue = register_ws_tunnel(
-        tunnel_id,
-        workspace_id=str(uuid.uuid4()),
-        runner_id="runner-1",
+        tunnel_id, workspace_id=str(uuid.uuid4()), runner_id="runner-1"
     )
     try:
+        await push_runner_ws_frame(tunnel_id, "runner-2", text="should-not-arrive")
         await push_runner_ws_frame(
             tunnel_id,
             "runner-1",
@@ -435,11 +418,9 @@ async def test_runner_frames_are_forwarded_to_registered_websocket_tunnel():
         )
         await push_runner_ws_closed(tunnel_id, "runner-1", code=1001)
 
-        first = await asyncio.wait_for(queue.get(), timeout=1)
-        second = await asyncio.wait_for(queue.get(), timeout=1)
-
-        assert first == {"type": "binary", "data": b"hello"}
-        assert second == {"type": "close", "code": 1001}
+        assert queue.get_nowait() == {"type": "binary", "data": b"hello"}
+        assert queue.get_nowait() == {"type": "close", "code": 1001}
+        assert queue.empty()
     finally:
         unregister_ws_tunnel(tunnel_id)
 
@@ -470,26 +451,6 @@ async def test_runner_disconnect_closes_only_its_desktop_transport(monkeypatch):
     finally:
         unregister_ws_tunnel(old_id)
         unregister_ws_tunnel(new_id)
-
-
-async def test_runner_frames_from_wrong_runner_are_ignored():
-    tunnel_id = uuid.uuid4().hex
-    queue = register_ws_tunnel(
-        tunnel_id,
-        workspace_id=str(uuid.uuid4()),
-        runner_id="runner-1",
-    )
-    try:
-        await push_runner_ws_frame(
-            tunnel_id,
-            "runner-2",
-            text="should-not-arrive",
-        )
-
-        with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(queue.get(), timeout=0.05)
-    finally:
-        unregister_ws_tunnel(tunnel_id)
 
 
 @pytest.mark.parametrize(
@@ -530,8 +491,8 @@ async def test_upstream_close_closes_runner_tunnel_and_sanitizes_code(
     assert sent == [{"type": "websocket.close", "code": expected_code}]
 
 
-@pytest.mark.parametrize("failure_side", ["send", "receive"])
-async def test_proxy_loop_failures_close_runner_tunnel_once_without_reserved_code(
+@pytest.mark.parametrize("failure_side", ["send", "receive", "client_disconnect"])
+async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code(
     monkeypatch,
     failure_side,
     caplog,
@@ -546,6 +507,8 @@ async def test_proxy_loop_failures_close_runner_tunnel_once_without_reserved_cod
     async def receive():
         if failure_side == "receive":
             raise RuntimeError("https://desktop.example/?token=secret-token")
+        if failure_side == "client_disconnect":
+            return {"type": "websocket.disconnect", "code": 1001}
         await asyncio.Event().wait()
 
     sent = []
@@ -571,32 +534,6 @@ async def test_proxy_loop_failures_close_runner_tunnel_once_without_reserved_cod
     assert not any(event.get("code") in {1005, 1006, 1015} for event in sent)
     assert "secret-token" not in caplog.text
     assert "desktop.example" not in caplog.text
-
-
-async def test_client_disconnect_closes_runner_tunnel(monkeypatch):
-    sio = AsyncMock()
-    monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
-    tunnel_id = uuid.uuid4().hex
-
-    async def receive():
-        return {"type": "websocket.disconnect", "code": 1001}
-
-    async def send(message):
-        pass
-
-    await _ws_proxy_loop(
-        receive,
-        send,
-        tunnel_id=tunnel_id,
-        runner_sid="runner-sid",
-        queue=asyncio.Queue(),
-    )
-
-    sio.emit.assert_awaited_once_with(
-        "desktop:proxy_ws_close",
-        {"tunnel_id": tunnel_id},
-        to="runner-sid",
-    )
 
 
 async def _relay_one_browser_frame(monkeypatch, frame: dict) -> tuple[AsyncMock, list]:
