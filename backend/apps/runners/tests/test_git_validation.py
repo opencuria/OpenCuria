@@ -69,7 +69,8 @@ def test_repo_paths_must_stay_inside_the_workspace(repo_path):
 def test_valid_arguments_are_normalized():
     assert validate_repo_path(" /workspace/repo ") == "/workspace/repo"
     assert validate_git_args(
-        "create_branch", {"branch": " feature ", "start_point": "main", "checkout": False}
+        "create_branch",
+        {"branch": " feature ", "start_point": "main", "checkout": False},
     ) == {"branch": "feature", "start_point": "main", "checkout": False}
     assert validate_git_args(
         "repo_history", {"history_limit": 25, "history_skip": 10, "branch": "main"}
@@ -79,7 +80,9 @@ def test_valid_arguments_are_normalized():
 def test_paths_keep_filename_whitespace_across_validation_layers():
     """A path from Git status addresses that exact file in every operation."""
     path = " leading and trailing "
-    validated = GitOperationIn(operation="stage", repo_path="/workspace/repo", paths=[path])
+    validated = GitOperationIn(
+        operation="stage", repo_path="/workspace/repo", paths=[path]
+    )
 
     assert validated.paths == [path]
     assert validate_git_args("stage", {"paths": [path]}) == {"paths": [path]}

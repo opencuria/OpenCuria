@@ -272,7 +272,12 @@ def test_missing_permission_is_forbidden(workspace, owner, organization):
     ("method", "suffix", "payload", "permission"),
     [
         ("get", "", None, APIKeyPermission.WORKSPACES_READ),
-        ("post", "terminal/", {"cols": 80, "rows": 24}, APIKeyPermission.TERMINAL_ACCESS),
+        (
+            "post",
+            "terminal/",
+            {"cols": 80, "rows": 24},
+            APIKeyPermission.TERMINAL_ACCESS,
+        ),
         ("patch", "", {"name": "renamed"}, APIKeyPermission.WORKSPACES_UPDATE),
         ("post", "stop/", None, APIKeyPermission.WORKSPACES_STOP),
         ("post", "resume/", None, APIKeyPermission.WORKSPACES_RESUME),

@@ -69,7 +69,9 @@ def _oauth_grant(workspace) -> Credential:
 
     organization = workspace.runner.organization
     url = "https://mcp.example/mcp"
-    plugin = Plugin.objects.create(name="OAuth", slug="oauth", organization=organization)
+    plugin = Plugin.objects.create(
+        name="OAuth", slug="oauth", organization=organization
+    )
     PluginMcpServer.objects.create(
         plugin=plugin,
         name="OAuth server",
@@ -164,7 +166,13 @@ async def test_running_selection_injects_env_file_and_ssh_material(
         (False, False, {"ok": True}, "pending", False),
         (True, True, {"ok": True, "credentials_present": False}, "synced", False),
         (False, False, {"ok": False, "error": "runner failed"}, "failed", False),
-        (True, True, {"ok": False, "error": "failed", "outcome_known": True}, "failed", True),
+        (
+            True,
+            True,
+            {"ok": False, "error": "failed", "outcome_known": True},
+            "failed",
+            True,
+        ),
     ],
     ids=["no-disk-ack", "ack-wins", "failed-addition", "failed-removal"],
 )
@@ -507,5 +515,3 @@ async def test_failed_injection_is_worded_from_its_code(service, sio_mock, works
     assert (task.status, task.error) == ("failed", message)
     assert workspace.current_task_id is None
     assert workspace.lifecycle_diagnostic == message
-
-

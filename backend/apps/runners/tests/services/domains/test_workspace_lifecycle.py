@@ -145,7 +145,9 @@ async def test_terminal_and_file_events_touch_workspace_activity(service, worksp
 
 def test_launch_state_reports_committed_lifecycle_facts(service, workspace, runner):
     """Unattended launches see the intervention fence and a missing workspace."""
-    task = Task.objects.create(runner=runner, type="create_image_artifact", status="failed")
+    task = Task.objects.create(
+        runner=runner, type="create_image_artifact", status="failed"
+    )
     Workspace.objects.filter(pk=workspace.pk).update(current_task_id=task.id)
 
     launch_state = service.workspace_lifecycle.get_workspace_launch_state
@@ -170,7 +172,9 @@ def _task(workspace, task_type, status=WorkspaceStatus.CREATING, **fields) -> Ta
     )
 
 
-@pytest.mark.parametrize(("ack", "present"), [(None, True), (True, True), (False, False)])
+@pytest.mark.parametrize(
+    ("ack", "present"), [(None, True), (True, True), (False, False)]
+)
 def test_created_result_settles_the_workspace_and_its_disk_state(
     service, workspace, ack, present
 ):
@@ -185,7 +189,10 @@ def test_created_result_settles_the_workspace_and_its_disk_state(
 
     workspace.refresh_from_db()
     task.refresh_from_db()
-    assert (workspace.status, workspace.active_operation) == (WorkspaceStatus.RUNNING, None)
+    assert (workspace.status, workspace.active_operation) == (
+        WorkspaceStatus.RUNNING,
+        None,
+    )
     assert workspace.credentials_present is present
     assert task.status == TaskStatus.COMPLETED
 
@@ -198,7 +205,11 @@ def test_created_result_settles_the_workspace_and_its_disk_state(
             WorkspaceStatus.CREATING,
             WorkspaceStatus.FAILED,
         ),
-        (TaskType.REMOVE_WORKSPACE, WorkspaceStatus.DELETING, WorkspaceStatus.DELETE_FAILED),
+        (
+            TaskType.REMOVE_WORKSPACE,
+            WorkspaceStatus.DELETING,
+            WorkspaceStatus.DELETE_FAILED,
+        ),
     ],
 )
 def test_error_result_fails_the_task_and_the_workspace(
@@ -209,7 +220,9 @@ def test_error_result_fails_the_task_and_the_workspace(
         workspace, task_type, status, delete_requested_at=now, delete_started_at=now
     )
 
-    service.workspace_results.handle_workspace_error(task_id=str(task.id), error="failed")
+    service.workspace_results.handle_workspace_error(
+        task_id=str(task.id), error="failed"
+    )
 
     workspace.refresh_from_db()
     task.refresh_from_db()

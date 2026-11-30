@@ -76,7 +76,10 @@ async def test_create_pins_the_image_and_dispatches_a_durable_command(
     )
 
     assert workspace.status == WorkspaceStatus.CREATING
-    assert (task.type, task.status) == (TaskType.CREATE_WORKSPACE, TaskStatus.IN_PROGRESS)
+    assert (task.type, task.status) == (
+        TaskType.CREATE_WORKSPACE,
+        TaskStatus.IN_PROGRESS,
+    )
     _, payload = sio_mock.emit.await_args.args[:2]
     assert payload["env_vars"] == {} and payload["files"] == payload["ssh_keys"] == []
     command = task.lifecyclecommand
@@ -86,7 +89,8 @@ async def test_create_pins_the_image_and_dispatches_a_durable_command(
     assert workspace.base_image_instance_id == image.id
     # Other clients of the owner list the new workspace without a subscription.
     [announced] = [
-        call for call in frontend.await_args_list
+        call
+        for call in frontend.await_args_list
         if call.args[0] == "workspace:status_changed"
     ]
     assert announced.args[1] == {
@@ -162,7 +166,9 @@ async def test_create_needs_a_visible_image_on_the_selected_runner(
         fields["runner_id"] = create_runner(runner.organization).id
 
     with pytest.raises(error):
-        await _create(service, runner, user, fields.pop("image_artifact_id", None), **fields)
+        await _create(
+            service, runner, user, fields.pop("image_artifact_id", None), **fields
+        )
 
     assert not await Workspace.objects.filter(name="New workspace").aexists()
     sio_mock.emit.assert_not_called()
@@ -193,22 +199,30 @@ async def test_credentials_need_a_user_and_organization(service, runner, user):
 async def test_captured_images_outlive_their_source_workspace(
     service, sio_mock, runner, user, origin, operation
 ):
-    source = create_workspace(runner=runner, created_by=user, status=origin) if origin else None
+    source = (
+        create_workspace(runner=runner, created_by=user, status=origin)
+        if origin
+        else None
+    )
     image = create_image(runner, user, origin_workspace=source)
 
     if operation == "create":
         workspace, task = await _create(service, runner, user, image.id)
     else:
-        workspace, task = (
-            await service.workspace_provisioning.create_workspace_from_image_artifact(
-                image_artifact_id=image.id,
-                name="Clone",
-                user=user,
-                organization_id=runner.organization_id,
-            )
+        (
+            workspace,
+            task,
+        ) = await service.workspace_provisioning.create_workspace_from_image_artifact(
+            image_artifact_id=image.id,
+            name="Clone",
+            user=user,
+            organization_id=runner.organization_id,
         )
 
-    assert (workspace.status, workspace.runner_id) == (WorkspaceStatus.CREATING, runner.id)
+    assert (workspace.status, workspace.runner_id) == (
+        WorkspaceStatus.CREATING,
+        runner.id,
+    )
     assert task.type == TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT
     sio_mock.emit.assert_called_once()
 
@@ -228,7 +242,10 @@ async def test_clone_never_restores_credentials_from_the_source(
         status=ImageInstance.Status.READY,
     )
 
-    workspace, _ = await service.workspace_provisioning.create_workspace_from_image_artifact(
+    (
+        workspace,
+        _,
+    ) = await service.workspace_provisioning.create_workspace_from_image_artifact(
         image_artifact_id=image.id,
         name="Clone",
         user=user,
@@ -265,7 +282,9 @@ async def test_clone_with_missing_plugin_credentials_rolls_back_everything(
     OrgCredentialServiceActivation.objects.create(
         organization=organization, credential_service=required
     )
-    plugin = Plugin.objects.create(name="Clone", slug="clone", organization=organization)
+    plugin = Plugin.objects.create(
+        name="Clone", slug="clone", organization=organization
+    )
     OrgPluginActivation.objects.create(
         organization=organization, plugin=plugin, enabled_by=user
     )

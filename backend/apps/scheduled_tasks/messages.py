@@ -127,7 +127,8 @@ class ScheduledMessageDispatcher:
             return
         await self.messages.complete(message)
         try:
-            await self.launcher.runner_service().workspace_lifecycle.touch_workspace_activity(
+            lifecycle = self.launcher.runner_service().workspace_lifecycle
+            await lifecycle.touch_workspace_activity(
                 message.session.workspace_id
             )
         except Exception:

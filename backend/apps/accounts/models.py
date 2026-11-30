@@ -176,10 +176,7 @@ class APIKey(models.Model):
     permissions = models.JSONField(
         default=list,
         blank=True,
-        help_text=(
-            "List of permission strings. "
-            "An empty list grants no access."
-        ),
+        help_text=("List of permission strings. An empty list grants no access."),
     )
 
     class Meta:
@@ -197,5 +194,7 @@ class APIKey(models.Model):
 
         Permissions are an explicit allowlist.
         """
-        perm_value = permission.value if isinstance(permission, APIKeyPermission) else permission
+        perm_value = (
+            permission.value if isinstance(permission, APIKeyPermission) else permission
+        )
         return perm_value in (self.permissions or [])

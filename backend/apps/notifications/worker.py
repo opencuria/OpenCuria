@@ -1,4 +1,4 @@
-"""Execution-worker-owned delivery loop; queue state and leases remain in the database."""
+"""Execution-worker delivery loop; queue state and leases stay in the database."""
 
 from __future__ import annotations
 

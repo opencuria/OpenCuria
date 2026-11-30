@@ -190,7 +190,9 @@ class ConversationService:
                 ),
             )
         forked = await sync_to_async(self.sessions.create_fork)(**fork_kwargs)
-        await sync_to_async(self.messages.copy_prefix)(session.id, forked.id, message_id)
+        await sync_to_async(self.messages.copy_prefix)(
+            session.id, forked.id, message_id
+        )
         log.info(
             "harness_session_forked",
             session_id=str(session.id),

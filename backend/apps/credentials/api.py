@@ -201,7 +201,8 @@ def list_credentials(request: HttpRequest):
 def create_credential(request: HttpRequest, payload: CredentialCreateIn):
     """Create a personal or organization credential.
 
-    Organization credentials require admin role. New credentials require an active service.
+    Organization credentials require admin role. New credentials require an
+    active service.
     """
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE):
         return Status(
@@ -348,7 +349,8 @@ def delete_credential(request: HttpRequest, credential_id: uuid.UUID):
 
     Personal credentials: only owner may delete.
     Org credentials: only org admins may delete.
-    Deletion is blocked only when an attached workspace would lose a required credential.
+    Deletion is blocked only when an attached workspace would lose a required
+    credential.
     """
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE):
         return Status(

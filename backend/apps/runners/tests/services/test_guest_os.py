@@ -171,7 +171,10 @@ async def test_clone_raises_the_source_resources_to_the_guest_minimum(
         guest_os="windows", origin_workspace=source, min_disk_size_gb=70
     )
 
-    clone, _ = await lifecycle.workspace_provisioning.create_workspace_from_image_artifact(
+    (
+        clone,
+        _,
+    ) = await lifecycle.workspace_provisioning.create_workspace_from_image_artifact(
         image_artifact_id=image.id,
         name="Clone",
         user=user,

@@ -39,7 +39,9 @@ def runner_service(monkeypatch):
     fake = SimpleNamespace(
         workspace_access=real.workspace_access,
         runner_lifecycle=real.runner_lifecycle,
-        git_operations=SimpleNamespace(run_git_operation=AsyncMock(return_value=result)),
+        git_operations=SimpleNamespace(
+            run_git_operation=AsyncMock(return_value=result)
+        ),
         file_transfer=SimpleNamespace(
             editor_file_operation=AsyncMock(return_value=result)
         ),
@@ -160,7 +162,11 @@ def test_read_and_write_scopes_are_separate(workspace, owner, organization, git)
         {**STAGE, "paths": []},
         {**STAGE, "paths": "a.txt"},
         {"operation": "stage", "paths": ["a.txt"]},
-        {"operation": "checkout_commit", "repo_path": "/workspace/repo", "commit": "x!"},
+        {
+            "operation": "checkout_commit",
+            "repo_path": "/workspace/repo",
+            "commit": "x!",
+        },
         {"operation": "checkout_branch", "repo_path": "/workspace/repo", "branch": ""},
         {"operation": "commit", "repo_path": "/workspace/repo"},
         {"operation": "pull", "repo_path": "/workspace/repo", "branch": "main"},
@@ -317,9 +323,7 @@ def test_editor_save_rejects_content_beyond_the_encoded_limits(
     assert EditorFileWriteIn(path="a", content=full, expected_revision="a" * 7)
 
 
-def test_editor_hides_workspaces_of_other_organizations(
-    workspace, runner_service
-):
+def test_editor_hides_workspaces_of_other_organizations(workspace, runner_service):
     other_org = create_org()
     outsider = create_member(other_org)
     client = api_client(outsider, other_org, [APIKeyPermission.WORKSPACES_READ])

@@ -39,7 +39,9 @@ def stages(monkeypatch):
         task=SimpleNamespace(workspace_id=None, runner=SimpleNamespace(sid="runner")),
     )
     mocks["commands"].return_value = [command]
-    monkeypatch.setattr(DeletionProgressRepository, "delivery_allowed", Mock(return_value=True))
+    monkeypatch.setattr(
+        DeletionProgressRepository, "delivery_allowed", Mock(return_value=True)
+    )
     monkeypatch.setattr(OperationRepository, "delivery_payload", Mock(return_value={}))
     monkeypatch.setattr(
         OperationRepository, "envelope", Mock(return_value={"operation_id": "task"})
@@ -86,9 +88,9 @@ async def test_notification_failure_does_not_block_other_results_or_delivery(
         {"workspace_id": "second", "status": "running", "diagnostic": ""},
     ]
     notification = Mock(side_effect=[ConnectionError("frontend unavailable"), None])
-    monkeypatch.setattr(FrontendBusService, 'forward_to_frontend', notification)
+    monkeypatch.setattr(FrontendBusService, "forward_to_frontend", notification)
     completed = Mock()
-    monkeypatch.setattr(FrontendBusService, 'forward_workspace_operation', completed)
+    monkeypatch.setattr(FrontendBusService, "forward_workspace_operation", completed)
     transport = AsyncMock()
     with pytest.raises(RuntimeError, match="stages failed: notification"):
         await RecoveryService().tick(transport)

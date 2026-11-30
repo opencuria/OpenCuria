@@ -1,4 +1,4 @@
-"""Durable lifecycle commands and their tasks. ``Task.status`` remains the execution truth."""
+"""Durable lifecycle commands and tasks; ``Task.status`` is the execution truth."""
 
 from __future__ import annotations
 

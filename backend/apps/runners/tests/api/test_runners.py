@@ -138,7 +138,10 @@ def test_members_only_get_vm_metrics_of_their_workspaces(
         {str(own.id): {"cpu": 1}}
     ]
     as_admin = api_client(admin, organization, RUNNERS)
-    assert set(as_admin.get(latest).json()["vm_metrics"]) == {str(own.id), str(other.id)}
+    assert set(as_admin.get(latest).json()["vm_metrics"]) == {
+        str(own.id),
+        str(other.id),
+    }
 
 
 def test_foreign_org_runner_metrics_are_not_found(admin, organization):

@@ -72,7 +72,9 @@ class OrganizationService:
                 "name": m.organization.name,
                 "slug": m.organization.slug,
                 "role": m.role,
-                "workspace_auto_stop_timeout_minutes": m.organization.workspace_auto_stop_timeout_minutes,
+                "workspace_auto_stop_timeout_minutes": (
+                    m.organization.workspace_auto_stop_timeout_minutes
+                ),
                 "image_versions_to_keep": m.organization.image_versions_to_keep,
                 "created_at": m.organization.created_at,
             }

@@ -299,26 +299,42 @@ def list_api_key_permissions(request: HttpRequest):
         APIKeyPermission.WORKSPACES_STOP: "Stop running workspaces",
         APIKeyPermission.WORKSPACES_RESUME: "Resume stopped workspaces",
         APIKeyPermission.WORKSPACES_DELETE: "Delete workspaces",
-        APIKeyPermission.WORKSPACES_GIT_READ: "View git status, diffs and commit details",
-        APIKeyPermission.WORKSPACES_GIT_WRITE: "Run git operations (stage, commit, branches, merge, fetch/pull/push)",
+        APIKeyPermission.WORKSPACES_GIT_READ: (
+            "View git status, diffs and commit details"
+        ),
+        APIKeyPermission.WORKSPACES_GIT_WRITE: (
+            "Run git operations (stage, commit, branches, merge, fetch/pull/push)"
+        ),
         APIKeyPermission.TERMINAL_ACCESS: "Open interactive terminal sessions",
-        APIKeyPermission.WORKSPACES_PROCESSES_READ: "List and view background processes",
-        APIKeyPermission.WORKSPACES_PROCESSES_RUN: "Start and stop background processes",
+        APIKeyPermission.WORKSPACES_PROCESSES_READ: (
+            "List and view background processes"
+        ),
+        APIKeyPermission.WORKSPACES_PROCESSES_RUN: (
+            "Start and stop background processes"
+        ),
         APIKeyPermission.RUNNERS_READ: "List and view runners",
         APIKeyPermission.RUNNERS_WRITE: "Register runners and change their settings",
         APIKeyPermission.ORGANIZATIONS_READ: "List and view organizations",
         APIKeyPermission.ORGANIZATIONS_WRITE: "Create organizations",
         APIKeyPermission.CREDENTIALS_READ: "View credentials (metadata only)",
         APIKeyPermission.CREDENTIALS_WRITE: "Create, update, delete credentials",
-        APIKeyPermission.ORG_CREDENTIAL_SERVICES_READ: "List organization credential service activations",
-        APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE: "Activate and deactivate organization credential services",
+        APIKeyPermission.ORG_CREDENTIAL_SERVICES_READ: (
+            "List organization credential service activations"
+        ),
+        APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE: (
+            "Activate and deactivate organization credential services"
+        ),
         APIKeyPermission.IMAGES_READ: "List and view image artifacts",
         APIKeyPermission.IMAGES_CREATE: "Create image artifacts from workspaces",
         APIKeyPermission.IMAGES_DELETE: "Delete image artifacts",
         APIKeyPermission.IMAGES_CLONE: "Create workspaces from image artifacts",
         APIKeyPermission.IMAGE_DEFINITIONS_READ: "List image definitions",
-        APIKeyPermission.IMAGE_DEFINITIONS_WRITE: "Create, update and delete image definitions",
-        APIKeyPermission.IMAGE_DEFINITIONS_MANAGE_RUNNERS: "Assign, activate, deactivate and rebuild image definitions on runners",
+        APIKeyPermission.IMAGE_DEFINITIONS_WRITE: (
+            "Create, update and delete image definitions"
+        ),
+        APIKeyPermission.IMAGE_DEFINITIONS_MANAGE_RUNNERS: (
+            "Assign, activate, deactivate and rebuild image definitions on runners"
+        ),
         APIKeyPermission.SKILLS_READ: "List the skills of usable plugins",
         APIKeyPermission.PLUGINS_READ: "List and view plugins",
         APIKeyPermission.PLUGINS_WRITE: (

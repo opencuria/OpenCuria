@@ -60,7 +60,9 @@ def test_replies_of_other_runners_or_workspaces_are_dropped(
         "malformed": "not-a-uuid",
         "unknown_workspace": str(runner.id),
     }[sender]
-    workspace_id = str(uuid.uuid4()) if sender == "unknown_workspace" else str(workspace.id)
+    workspace_id = (
+        str(uuid.uuid4()) if sender == "unknown_workspace" else str(workspace.id)
+    )
 
     service.runner_transport.handle_harness_reply(
         "harness:read_file_result",

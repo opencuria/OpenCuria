@@ -228,7 +228,9 @@ def test_completed_duplicate_ticks_notify_exactly_once(
     workspace.refresh_from_db()
     assert recreate.phase == "completed" and workspace.status == "stopped"
     operations = [
-        c for c in frontend.await_args_list if c.args[0] == "workspace:operation_changed"
+        c
+        for c in frontend.await_args_list
+        if c.args[0] == "workspace:operation_changed"
     ]
     assert [c.args[1] for c in operations] == [operation_payload(workspace)]
     frontend.reset_mock()
@@ -295,9 +297,7 @@ async def test_async_operation_delivery_stays_on_original_loop(
         except Exception as exc:
             delivered.set_exception(exc)
 
-    monkeypatch.setattr(
-        "common.realtime.emit_to_frontend", emit
-    )
+    monkeypatch.setattr("common.realtime.emit_to_frontend", emit)
 
     # Capture only this projection task, not unrelated tasks on pytest's loop.
     tasks = []

@@ -115,9 +115,7 @@ async def test_leaving_a_workspace_releases_only_its_terminals(terminals):
     _connect("tab", USER, workspace_id)
     await _open(service, workspace, client_id="tab")
 
-    await service.terminal_sessions.release_frontend_terminals(
-        "tab", str(uuid.uuid4())
-    )
+    await service.terminal_sessions.release_frontend_terminals("tab", str(uuid.uuid4()))
     assert _runner_events(service) == []
 
     await service.terminal_sessions.release_frontend_terminals("tab", workspace_id)
@@ -305,7 +303,9 @@ async def test_socket_disconnect_and_unsubscribe_release_terminals(
     server.leave_room = AsyncMock()
     server.get_session = AsyncMock(return_value={"user_id": "123"})
     monkeypatch.setattr(
-        frontend_socket, "_frontend_user_can_access_workspace", AsyncMock(return_value=True)
+        frontend_socket,
+        "_frontend_user_can_access_workspace",
+        AsyncMock(return_value=True),
     )
     service = SimpleNamespace(
         terminal_sessions=SimpleNamespace(release_frontend_terminals=AsyncMock())

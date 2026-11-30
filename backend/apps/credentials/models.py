@@ -157,7 +157,9 @@ class Credential(models.Model):
         null=True,
         blank=True,
         related_name="personal_credentials",
-        help_text="Set for personal credentials (mutually exclusive with organization).",
+        help_text=(
+            "Set for personal credentials (mutually exclusive with organization)."
+        ),
     )
     organization = models.ForeignKey(
         "organizations.Organization",
@@ -330,4 +332,7 @@ class OrgCredentialServiceActivation(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"OrgCredServiceActivation(org={self.organization_id}, svc={self.credential_service_id})"
+        return (
+            f"OrgCredServiceActivation(org={self.organization_id}, "
+            f"svc={self.credential_service_id})"
+        )

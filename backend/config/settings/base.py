@@ -16,9 +16,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 # SECRET_KEY and CREDENTIAL_ENCRYPTION_KEY are set per environment.
 MCP_OAUTH_CALLBACK_URL = os.getenv("MCP_OAUTH_CALLBACK_URL", "").strip()
-MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv(
-    "MCP_OAUTH_FRONTEND_RETURN_URL", ""
-).strip()
+MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv("MCP_OAUTH_FRONTEND_RETURN_URL", "").strip()
 
 # Host names (or IP literals) of self-hosted model servers on private networks
 # that provider base URLs may use; every other provider host must be public.
@@ -123,8 +121,12 @@ DATABASES = {
 AUTH_USER_MODEL = "accounts.User"
 
 # JWT settings (used by DjangoJWTBackend, ignored by KeycloakBackend)
-JWT_ACCESS_TOKEN_LIFETIME_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_LIFETIME_MINUTES", "1440"))
-JWT_REFRESH_TOKEN_LIFETIME_DAYS = int(os.getenv("JWT_REFRESH_TOKEN_LIFETIME_DAYS", "30"))
+JWT_ACCESS_TOKEN_LIFETIME_MINUTES = int(
+    os.getenv("JWT_ACCESS_TOKEN_LIFETIME_MINUTES", "1440")
+)
+JWT_REFRESH_TOKEN_LIFETIME_DAYS = int(
+    os.getenv("JWT_REFRESH_TOKEN_LIFETIME_DAYS", "30")
+)
 
 # Pluggable auth backend — swap to KeycloakBackend class path to use Keycloak
 AUTH_BACKEND_CLASS = os.getenv(
@@ -142,7 +144,9 @@ SSO_KEYCLOAK_CLIENT_SECRET = os.getenv("SSO_KEYCLOAK_CLIENT_SECRET", "").strip()
 SSO_KEYCLOAK_SCOPE = os.getenv("SSO_KEYCLOAK_SCOPE", "openid email profile").strip()
 
 AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"  # noqa: E501
+    },
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},

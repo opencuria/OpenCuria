@@ -31,9 +31,11 @@ def beat(service, runner):
     )
 
     def beat(workspace=None, observed="running", **report):
-        reports = [] if workspace is None else [
-            {"workspace_id": str(workspace.id), "status": observed, **report}
-        ]
+        reports = (
+            []
+            if workspace is None
+            else [{"workspace_id": str(workspace.id), "status": observed, **report}]
+        )
         return service.heartbeat_reconciler.handle_heartbeat(runner, reports)
 
     return beat
@@ -112,7 +114,10 @@ def test_stale_snapshots_cannot_overwrite_newer_lifecycle_state(
     if change.endswith("_task"):
         task_type = f"{change.removesuffix('_task')}_workspace"
         TaskRepository.create(
-            task_id=uuid.uuid4(), runner=runner, workspace=workspace, task_type=task_type
+            task_id=uuid.uuid4(),
+            runner=runner,
+            workspace=workspace,
+            task_type=task_type,
         )
         expected = "running"
     else:
@@ -148,9 +153,7 @@ def test_a_replaced_runner_session_cannot_change_workspaces(
 def test_failed_provisioned_workspaces_follow_usable_observations(
     service, beat, workspace, observed, expected
 ):
-    _history(
-        workspace, ("create_workspace", "completed"), ("stop_workspace", "failed")
-    )
+    _history(workspace, ("create_workspace", "completed"), ("stop_workspace", "failed"))
     workspace.status = "failed"
     workspace.save(update_fields=["status"])
     service.frontend_bus.forward_workspace_status = Mock()
@@ -251,7 +254,10 @@ async def test_auto_stop_dispatches_a_stop_for_an_idle_workspace(
     workspace.refresh_from_db()
     assert workspace.active_operation == WorkspaceOperation.STOPPING
     event, payload = sio_mock.emit.await_args.args[:2]
-    assert (event, payload["workspace_id"]) == ("task:stop_workspace", str(workspace.id))
+    assert (event, payload["workspace_id"]) == (
+        "task:stop_workspace",
+        str(workspace.id),
+    )
 
 
 @pytest.mark.parametrize(
@@ -280,7 +286,9 @@ async def test_auto_stop_policy(
     result = await service.heartbeat_reconciler.auto_stop_if_inactive(workspace.id)
 
     assert result is (stopped if stops else None)
-    assert await service.heartbeat_reconciler.auto_stop_if_inactive(uuid.uuid4()) is None
+    assert (
+        await service.heartbeat_reconciler.auto_stop_if_inactive(uuid.uuid4()) is None
+    )
 
 
 @pytest.mark.parametrize("when", ["before_scan", "while_claiming"])

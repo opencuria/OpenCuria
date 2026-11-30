@@ -67,7 +67,9 @@ def runner_sio(monkeypatch, runner):
         TaskType.STOP_DESKTOP,
     ],
 )
-async def test_direct_rpc_errors_remain_authenticated(runner_sio, runner, workspace, kind):
+async def test_direct_rpc_errors_remain_authenticated(
+    runner_sio, runner, workspace, kind
+):
     task = TaskRepository.create(
         task_id=uuid.uuid4(), runner=runner, workspace=workspace, task_type=kind
     )
@@ -89,7 +91,9 @@ async def test_direct_rpc_errors_remain_authenticated(runner_sio, runner, worksp
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
-async def test_lifecycle_completion_requires_bound_result(runner_sio, runner, workspace):
+async def test_lifecycle_completion_requires_bound_result(
+    runner_sio, runner, workspace
+):
     task = TaskRepository.create(
         task_id=uuid.uuid4(),
         runner=runner,

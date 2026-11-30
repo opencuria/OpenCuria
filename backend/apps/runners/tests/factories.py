@@ -244,7 +244,10 @@ def create_workspace(**fields: Any) -> Workspace:
 
 
 def qemu_workspace(
-    runner: Runner, user: Any, base: ImageInstance, status: str = WorkspaceStatus.RUNNING
+    runner: Runner,
+    user: Any,
+    base: ImageInstance,
+    status: str = WorkspaceStatus.RUNNING,
 ) -> Workspace:
     """A 20 GB workspace on ``base``."""
     return create_workspace(

@@ -127,29 +127,3 @@ def check_api_key_permission(request: HttpRequest, permission: str) -> bool:
         # JWT auth — full access
         return True
     return api_key.has_permission(permission)
-
-
-def require_api_key_permission(permission: str):
-    """
-    Django Ninja compatible permission guard for a single permission string.
-
-    Usage in a view::
-
-        from apps.accounts.api_auth import require_api_key_permission
-        from apps.accounts.models import APIKeyPermission
-
-        @router.get("/")
-        def list_things(request):
-            if not check_api_key_permission(request, APIKeyPermission.THINGS_READ):
-                return 403, ErrorOut(detail="Permission denied", code="forbidden")
-            ...
-    """
-    from .models import APIKeyPermission as _P
-
-    # Normalise — accept both enum members and plain strings
-    perm_value = permission.value if isinstance(permission, _P) else permission
-
-    def _check(request: HttpRequest) -> bool:
-        return check_api_key_permission(request, perm_value)
-
-    return _check

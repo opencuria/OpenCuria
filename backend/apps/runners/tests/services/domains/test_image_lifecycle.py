@@ -158,7 +158,9 @@ def test_runner_deletion_results_settle_images_builds_and_recipes(
         deleting_task_id=str(task.id),
     )
     service.image_lifecycle.handle_image_artifact_deleted(
-        task_id=str(task.id), image_instance_id=str(deleted.id), runner_id=str(runner.id)
+        task_id=str(task.id),
+        image_instance_id=str(deleted.id),
+        runner_id=str(runner.id),
     )
     deleted.refresh_from_db()
     task.refresh_from_db()

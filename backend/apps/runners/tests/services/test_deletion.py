@@ -541,7 +541,9 @@ def test_real_qemu_domain_and_disk_join(runner, user):
     request_deletion(runner, user, base, True)
     Progress.tick()
     assert dispatched().get().workspace_id == ws.id
-    finish_deletion(RunnerService(sio_server=AsyncMock()), runner, dispatched().get().id)
+    finish_deletion(
+        RunnerService(sio_server=AsyncMock()), runner, dispatched().get().id
+    )
     observe(runner, [resource(base)])
     Progress.tick()
     assert dispatched().filter(type="delete_image").count() == 1

@@ -268,7 +268,10 @@ def test_runner_build_list_reports_artifacts_and_log_size_only(
     built.save(update_fields=["current_generation"])
     log = "x" * 5000 + "\n"
     building = _build(
-        recipe, create_runner(organization), ImageBuildJob.Status.BUILDING, build_log=log
+        recipe,
+        create_runner(organization),
+        ImageBuildJob.Status.BUILDING,
+        build_log=log,
     )
     _build(recipe, create_runner(organization), ImageBuildJob.Status.DELETED)
 
