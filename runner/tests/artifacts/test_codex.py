@@ -186,7 +186,9 @@ async def test_codex_package_install_cache_verify_and_poison_rejection(setup_cod
     result = await manager.ensure_runtime_artifact(workspace, "codex-agent", "0.166.0")
     assert result == {
         "ok": True,
-        "path": f"{manager._guest_runtime_root}/codex-agent/0.166.0/bin/codex-app-server",
+        "path": (
+            f"{manager._guest_runtime_root}/codex-agent/0.166.0/bin/codex-app-server"
+        ),
         "version": "0.166.0",
         "platform": "linux-x64",
     }

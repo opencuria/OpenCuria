@@ -23,7 +23,8 @@ from src.interfaces.file_transfers import (
     should_chunk,
     split_base64_chunks,
 )
-from tests.support.interface import make_interface as WebSocketInterface
+from src.interfaces.websocket.interface import WebSocketInterface
+from tests.support.interface import make_interface
 
 _SMALL_JSON = 64 * 1024
 _HALF_MIB_JSON = 512 * 1024
@@ -88,9 +89,7 @@ class FakeChunkService:
 
 
 def _interface(service) -> WebSocketInterface:
-    interface = WebSocketInterface(
-        service, RunnerSettings(state_dir=tempfile.mkdtemp())
-    )
+    interface = make_interface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
     interface._sio.emit = AsyncMock()
     return interface
 
@@ -355,7 +354,7 @@ def _cap_service(monkeypatch, cap_bytes: int):
 
 
 def _raw_bytes(n: int) -> bytes:
-    return bytes((i % 251 for i in range(n)))
+    return bytes(i % 251 for i in range(n))
 
 
 @pytest.mark.asyncio

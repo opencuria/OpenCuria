@@ -10,14 +10,14 @@ from tests.support.interface import (
     FakeWorkspaceService,
     command,
     executor_for,
+    make_interface,
     snapshot,
 )
-from tests.support.interface import make_interface as WebSocketInterface
 
 
 async def test_credential_replay_returns_ack_without_repeating_secret_write(tmp_path):
     service = FakeWorkspaceService()
-    interface = WebSocketInterface(service, RunnerSettings(state_dir=str(tmp_path)))
+    interface = make_interface(service, RunnerSettings(state_dir=str(tmp_path)))
     interface._operations.emit = AsyncMock()
     workspace_id, operation_id = str(uuid.uuid4()), str(uuid.uuid4())
     payload = {
@@ -65,7 +65,7 @@ async def test_inspection_does_not_recover_while_disk_helpers_are_active(
 async def test_inspection_reports_only_typed_publication_ownership_conflicts(
     tmp_path, monkeypatch, finished
 ):
-    from src.runtime.recovery import RecoveryConflict
+    from src.runtime.recovery import RecoveryConflictError
 
     executor, _, observer = executor_for(tmp_path, snapshot("stopped"))
     payload = command()
@@ -81,7 +81,7 @@ async def test_inspection_reports_only_typed_publication_ownership_conflicts(
             },
         )
     observer.recover_interrupted_operation = AsyncMock(
-        side_effect=RecoveryConflict("Publication staging file ownership changed")
+        side_effect=RecoveryConflictError("Publication staging file ownership changed")
     )
     monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     evidence = await executor.inspect(payload)

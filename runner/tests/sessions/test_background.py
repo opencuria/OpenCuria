@@ -17,11 +17,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.config import RunnerSettings
+from src.interfaces.websocket.interface import WebSocketInterface
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
 from src.services.sessions.background.guest import BACKGROUND_PROCESS_DIR
 from src.services.sessions.background.manager import BackgroundProcessManager
-from tests.support.interface import make_interface as WebSocketInterface
+from tests.support.interface import make_interface
 
 
 class FakeRuntime:
@@ -285,7 +286,7 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
 
 class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
     def _interface(self, service) -> WebSocketInterface:
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._sio.emit = AsyncMock()
@@ -392,7 +393,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
     """Verify/reattach after tracking loss (e.g. runner restart)."""
 
     def _interface(self, service) -> WebSocketInterface:
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._sio.emit = AsyncMock()
@@ -646,9 +647,7 @@ async def test_invalid_paths_never_start_or_reattach(
 ) -> None:
     """Reject obsolete/malformed payloads before runtime calls or tracking."""
     service, runtime, workspace_id = _service_with_workspace()
-    interface = WebSocketInterface(
-        service, RunnerSettings(state_dir=tempfile.mkdtemp())
-    )
+    interface = make_interface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
     interface._sio.emit = AsyncMock()
     candidate = {
         "process_id": "proc-invalid",

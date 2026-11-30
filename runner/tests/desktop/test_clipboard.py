@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
-from tests.support.interface import make_interface as WebSocketInterface
+from tests.support.interface import make_interface
 
 
 class _Runtime:
@@ -134,7 +134,7 @@ class _Service:
 class ClipboardReadRpcTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.service = _Service()
-        self.interface = WebSocketInterface(
+        self.interface = make_interface(
             self.service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         self.handler = self.interface._sio.handlers["/"]["desktop:clipboard_read"]

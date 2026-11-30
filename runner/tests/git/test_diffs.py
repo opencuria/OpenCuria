@@ -208,7 +208,9 @@ def test_combined_diff_preserves_paths_and_metadata(
         assert by_path[name]["additions"] == 1
         if include_patch:
             added = [
-                l for l in by_path[name]["patch"].splitlines() if l[:6] == "+after"
+                line
+                for line in by_path[name]["patch"].splitlines()
+                if line[:6] == "+after"
             ]
             assert added == [f"+after-{index}"]
     if not include_patch:

@@ -1,4 +1,4 @@
-"""File service containment: traversal, symlink escapes, quoting and opt-in external paths."""
+"""File service containment: traversal, symlink escapes, quoting, external paths."""
 
 import base64
 import io

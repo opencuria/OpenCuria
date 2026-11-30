@@ -292,9 +292,7 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
         fake_process.wait_closed = AsyncMock()
         fake_process.close = MagicMock()
         runtime._kill_stream_tree = AsyncMock()  # type: ignore[method-assign]
-        from src.runtime.base import ProcessHandle as _PH
-
-        real = _PH(instance_id="inst-1", handle=fake_process)
+        real = ProcessHandle(instance_id="inst-1", handle=fake_process)
         real.metadata["pidfile"] = "/tmp/pid-x"
         await runtime.process_close(real)
         fake_process.stdin.write_eof.assert_called()

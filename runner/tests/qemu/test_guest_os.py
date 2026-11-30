@@ -1,4 +1,4 @@
-"""Guest OS strategies: Linux keeps its definitions, Windows adds firmware and devices."""
+"""Guest OS strategies: Linux keeps its definitions, Windows adds firmware/devices."""
 
 from __future__ import annotations
 
@@ -370,7 +370,8 @@ async def test_generalize_wait_is_bounded(tmp_path) -> None:
 def test_serial_lines_strip_control_characters(tmp_path) -> None:
     log = tmp_path / "serial.log"
     log.write_bytes(
-        b"\x1b[2Jopencuria-setup: installing MSYS2\r\nnoise\r\nopencuria-setup: done\r\n"
+        b"\x1b[2Jopencuria-setup: installing MSYS2\r\n"
+        b"noise\r\nopencuria-setup: done\r\n"
     )
     assert QemuRuntime._serial_lines(log, "opencuria-setup: ") == [
         "installing MSYS2",
@@ -534,7 +535,9 @@ def test_linux_guest_token_is_unchanged() -> None:
     namespace = _token_namespace(
         {
             "/proc/sys/kernel/random/boot_id": b"boot\n",
-            "/proc/1/stat": b"1 (systemd) S 0 1 1 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 42 1",
+            "/proc/1/stat": (
+                b"1 (systemd) S 0 1 1 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 42 1"
+            ),
         }
     )
     assert namespace["guest_token"]() == {"boot_id": "boot", "init_starttime": "42"}

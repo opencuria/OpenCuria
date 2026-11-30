@@ -14,10 +14,11 @@ from unittest.mock import AsyncMock, Mock, call
 import pytest
 
 from src.config import RunnerSettings
+from src.interfaces.websocket.interface import WebSocketInterface
 from src.models import WorkspaceInfo
 from src.services.system_metrics import SystemMetricsCollector
 from src.services.workspace_registry import WorkspaceRegistry
-from tests.support.interface import make_interface as WebSocketInterface
+from tests.support.interface import make_interface
 
 
 @pytest.fixture
@@ -208,7 +209,7 @@ def interface(tmp_path: Path) -> Iterator[WebSocketInterface]:
     service = SimpleNamespace(
         registry=SimpleNamespace(get_vm_metrics=AsyncMock(return_value={}))
     )
-    result = WebSocketInterface(service, RunnerSettings(state_dir=str(tmp_path)))
+    result = make_interface(service, RunnerSettings(state_dir=str(tmp_path)))
     result._sio.emit = AsyncMock()
     yield result
     result._operations.journal.close()

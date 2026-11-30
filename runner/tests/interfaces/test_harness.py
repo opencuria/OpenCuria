@@ -11,7 +11,8 @@ import uuid
 from unittest.mock import AsyncMock
 
 from src.config import RunnerSettings
-from tests.support.interface import make_interface as WebSocketInterface
+from src.interfaces.websocket.interface import WebSocketInterface
+from tests.support.interface import make_interface
 
 
 class _FakeService:
@@ -240,9 +241,7 @@ class _FakeService:
 
 
 def _interface(service: _FakeService) -> WebSocketInterface:
-    interface = WebSocketInterface(
-        service, RunnerSettings(state_dir=tempfile.mkdtemp())
-    )
+    interface = make_interface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
     interface._sio.emit = AsyncMock()
     return interface
 

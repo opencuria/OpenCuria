@@ -17,14 +17,13 @@ from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import RuntimeStatus, RuntimeWorkspaceInfo
 from src.service import WorkspaceService
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
-from tests.support.interface import FakeWorkspaceService
-from tests.support.interface import make_interface as WebSocketInterface
+from tests.support.interface import FakeWorkspaceService, make_interface
 
 
 class WebSocketReconnectTests(unittest.IsolatedAsyncioTestCase):
     async def test_reconnect_loop_survives_handshake_timeouts(self) -> None:
         """A hanging backend must not kill the reconnect loop (and the runner)."""
-        interface = WebSocketInterface(
+        interface = make_interface(
             FakeWorkspaceService(), RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         sio = interface._sio
@@ -66,7 +65,7 @@ async def test_observation_leaves_credential_evidence_to_the_service(
         "credentials"
     )
     service.registry.get_workspace_heartbeat_statuses.side_effect = statuses
-    interface = WebSocketInterface(
+    interface = make_interface(
         service,
         RunnerSettings(state_dir=str(tmp_path), inventory_interval=10**12),
     )
@@ -121,7 +120,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
                 workspace_id, "instance-1", "running"
             )
             self.assertFalse(hasattr(service, "_cache"))
-            interface = WebSocketInterface(
+            interface = make_interface(
                 service,
                 RunnerSettings(state_dir=state_dir, inventory_interval=10**12),
             )
@@ -194,7 +193,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         service = FakeWorkspaceService()
         workspaces = [{"workspace_id": str(uuid.uuid4()), "status": "running"}]
         service.registry.get_workspace_heartbeat_statuses.return_value = workspaces
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._sio.connected = True
@@ -231,7 +230,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             ]
         )
 
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._sio.emit = AsyncMock()
@@ -270,7 +269,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             await blocked.wait()
 
         service.inventory_for_runner = AsyncMock(side_effect=scan)
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp(), inventory_interval=0)
         )
         interface._sio.connected = True
@@ -319,7 +318,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         service = FakeWorkspaceService()
         service.desktop.get_desktop_guest_ip = lambda workspace_id: "10.100.0.2"
         service.desktop.get_desktop_network_name = lambda workspace_id: ""
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._sio.emit = AsyncMock()
@@ -363,7 +362,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_start_uses_current_ownership_after_concurrent_viewer_release(self):
         service = FakeWorkspaceService()
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         workspace_id = uuid.uuid4()
@@ -385,7 +384,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stop_desktop_emits_stopped_when_process_ends(self) -> None:
         service = FakeWorkspaceService()
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._sio.emit = AsyncMock()
@@ -423,7 +422,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         new = SimpleNamespace(generation=5, viewer_held=True, computeruse_run_ids=set())
         current = {"session": None}
         service.desktop.get_desktop_session = lambda _: current["session"]
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         service.desktop.get_desktop_state_payload = lambda ws_id: {
@@ -524,7 +523,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             if current["session"] is not None
             else None
         )
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._sio.emit = AsyncMock()
@@ -572,7 +571,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         session.viewer_held = True
         session.computeruse_run_ids = {"run-1"}
         service.desktop.sessions[workspace_id] = session
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._sio.emit = AsyncMock()
@@ -605,7 +604,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         """Viewer URLs may carry backend credentials; the guest never sees them."""
         service = FakeWorkspaceService()
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._desktop_proxy.fetch_http = AsyncMock(
@@ -634,7 +633,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_desktop_proxy_ws_open_failure_returns_sanitized_ack(self) -> None:
         service = FakeWorkspaceService()
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._desktop_proxy.open_tunnel = AsyncMock(
@@ -649,7 +648,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_disconnect_closes_proxy_and_drops_partial_uploads(self) -> None:
-        interface = WebSocketInterface(
+        interface = make_interface(
             FakeWorkspaceService(), RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._desktop_proxy.close_all = AsyncMock()
@@ -676,7 +675,7 @@ async def test_image_deletion_uses_runtime_reference(
     delete = service.images.delete_image_reference
     delete.side_effect = outcome if isinstance(outcome, Exception) else None
     delete.return_value = outcome
-    interface = WebSocketInterface(service, RunnerSettings(state_dir=str(tmp_path)))
+    interface = make_interface(service, RunnerSettings(state_dir=str(tmp_path)))
     interface._operations.emit = AsyncMock()
     try:
         await interface._sio.handlers["/"]["task:delete_image_instance"](
@@ -711,7 +710,7 @@ class WebSocketCloneWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             side_effect=RuntimeError("boom")
         )
 
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._operations.emit = AsyncMock()
@@ -749,7 +748,7 @@ class WebSocketCloneWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 class WebSocketCredentialInjectTests(unittest.IsolatedAsyncioTestCase):
     async def test_inject_credentials_acks_presence_and_emits_event(self) -> None:
         service = FakeWorkspaceService()
-        interface = WebSocketInterface(
+        interface = make_interface(
             service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         interface._operations.emit = AsyncMock()
@@ -780,7 +779,7 @@ class WebSocketCredentialInjectTests(unittest.IsolatedAsyncioTestCase):
 
 @pytest.mark.asyncio
 async def test_start_retries_initial_backend_outage_without_leaving_runner(tmp_path):
-    interface = WebSocketInterface(
+    interface = make_interface(
         FakeWorkspaceService(), RunnerSettings(state_dir=str(tmp_path))
     )
     interface._sio.connect = AsyncMock(
@@ -802,7 +801,7 @@ async def test_start_retries_initial_backend_outage_without_leaving_runner(tmp_p
 
 @pytest.mark.asyncio
 async def test_stop_wakes_startup_backoff_without_waiting_for_backend(tmp_path):
-    interface = WebSocketInterface(
+    interface = make_interface(
         FakeWorkspaceService(), RunnerSettings(state_dir=str(tmp_path))
     )
     interface._sio.connect = AsyncMock(

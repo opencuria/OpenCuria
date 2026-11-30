@@ -25,7 +25,7 @@ from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts import transfer as artifact_transfer
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
-from tests.support.interface import make_interface as WebSocketInterface
+from tests.support.interface import make_interface
 
 
 class FakeArtifactRuntime:
@@ -697,7 +697,7 @@ class DummyService:
 class ArtifactEnsureHandlerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.service = DummyService()
-        self.interface = WebSocketInterface(
+        self.interface = make_interface(
             self.service, RunnerSettings(state_dir=tempfile.mkdtemp())
         )
         self.interface._sio.emit = AsyncMock()

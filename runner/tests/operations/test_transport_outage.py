@@ -11,7 +11,7 @@ from aiohttp import web
 from src.config import RunnerSettings
 from src.runtime.base import RuntimeInventory, RuntimeWorkspaceInfo
 from src.service import WorkspaceService
-from tests.support.interface import make_interface as WebSocketInterface
+from tests.support.interface import make_interface
 
 
 class LocalRuntime:
@@ -67,7 +67,7 @@ async def test_wire_outage_keeps_lifecycle_and_replays_durable_terminal_once(tmp
     settings.heartbeat_interval = 0.05
     settings.desktop_lease_interval = 0.05
     service = WorkspaceService(runtime, settings)
-    interface = WebSocketInterface(service, settings)
+    interface = make_interface(service, settings)
     interface._sio.reconnection_delay = 0.05
     interface._sio.reconnection_delay_max = 0.1
     interface._sio.randomization_factor = 0

@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
-from tests.support.interface import make_interface as WebSocketInterface
+from tests.support.interface import make_interface
 
 
 class FakeStreamRuntime:
@@ -52,9 +52,7 @@ def _setup():
         instance_id="instance-1",
         status="running",
     )
-    interface = WebSocketInterface(
-        service, RunnerSettings(state_dir=tempfile.mkdtemp())
-    )
+    interface = make_interface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
     interface._sio.emit = AsyncMock()
     interface._sio.call = AsyncMock(return_value={"ok": True})
     handlers = interface._sio.handlers["/"]

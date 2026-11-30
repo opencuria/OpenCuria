@@ -243,7 +243,9 @@ class QemuRuntimeHostDirectoryTests(unittest.TestCase):
             ):
                 self.runtime._ensure_host_directory(
                     target,
-                    writable_hint=f"sudo install -d -o $USER -g $USER -m 711 '{target}'",
+                    writable_hint=(
+                        f"sudo install -d -o $USER -g $USER -m 711 '{target}'"
+                    ),
                 )
 
         self.assertIn(str(target), str(ctx.exception))
@@ -355,7 +357,10 @@ class QemuRuntimeAgentStdinTests(unittest.IsolatedAsyncioTestCase):
         runtime._stream_pidfile = MagicMock(return_value="/tmp/stream.pid")
         env = {
             "ANTHROPIC_API_KEY": "test-secret",
-            "CLAUDE_CONFIG_DIR": "/workspace/.opencuria/harness/claude/12345678-1234-1234-1234-123456789abc/config",
+            "CLAUDE_CONFIG_DIR": (
+                "/workspace/.opencuria/harness/claude/"
+                "12345678-1234-1234-1234-123456789abc/config"
+            ),
             "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
             "CLAUDE_AGENT_SDK_VERSION": "0.2.180",
             "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",

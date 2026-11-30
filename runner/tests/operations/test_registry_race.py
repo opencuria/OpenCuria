@@ -12,7 +12,7 @@ from src.models import WorkspaceInfo
 from src.runtime.base import RuntimeInventory, RuntimeWorkspaceInfo, StorageResource
 from src.runtime.diagnostics import OperationRejectedError
 from src.service import WorkspaceService
-from tests.support.interface import make_interface as WebSocketInterface
+from tests.support.interface import make_interface
 
 
 class BarrierRuntime:
@@ -98,7 +98,7 @@ def setup(tmp_path):
         runtime.instance_id,
         "stopped",
     )
-    interface = WebSocketInterface(service, settings)
+    interface = make_interface(service, settings)
     interface._operations.emit = AsyncMock()
     return ws_id, runtime, service, interface
 

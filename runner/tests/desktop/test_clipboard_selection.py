@@ -45,10 +45,10 @@ class ClipboardSelectionHelperTests(unittest.TestCase):
         event.xfixes.selection = 11
 
         class _FakeX11:
-            def XPending(self, display):
+            def XPending(self, display):  # noqa: N802 - Xlib API name
                 return 1
 
-            def XNextEvent(self, display, destination):
+            def XNextEvent(self, display, destination):  # noqa: N802 - Xlib API name
                 ctypes.memmove(destination, ctypes.byref(event), ctypes.sizeof(event))
 
         xfixes = object.__new__(clipboard_selection._XFixes)
@@ -70,10 +70,10 @@ class ClipboardSelectionHelperTests(unittest.TestCase):
         event.xfixes.selection = 11
 
         class _FakeX11:
-            def XPending(self, display):
+            def XPending(self, display):  # noqa: N802 - Xlib API name
                 return 1
 
-            def XNextEvent(self, display, destination):
+            def XNextEvent(self, display, destination):  # noqa: N802 - Xlib API name
                 ctypes.memmove(destination, ctypes.byref(event), ctypes.sizeof(event))
 
         xfixes = object.__new__(clipboard_selection._XFixes)

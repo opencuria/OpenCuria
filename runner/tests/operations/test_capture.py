@@ -14,8 +14,7 @@ from src.operations.journal import Journal
 from src.service import WorkspaceService
 from src.services.capture_fence import CaptureFence
 from src.services.sessions.terminals import TerminalSession
-from tests.support.interface import make_executor
-from tests.support.interface import make_interface as WebSocketInterface
+from tests.support.interface import make_executor, make_interface
 
 
 @pytest.fixture
@@ -164,7 +163,7 @@ async def test_session_id_only_writes_use_original_workspace(service):
 
 async def test_websocket_exec_rejection_keeps_result_envelope(service, tmp_path):
     svc, ws, _ = service
-    interface = WebSocketInterface(svc, RunnerSettings(state_dir=str(tmp_path)))
+    interface = make_interface(svc, RunnerSettings(state_dir=str(tmp_path)))
     interface._sio.emit = AsyncMock()
     async with svc.capture_fence.capture(ws):
         await interface._sio.handlers["/"]["harness:exec_wait"](
@@ -183,7 +182,7 @@ async def test_websocket_exec_rejection_keeps_result_envelope(service, tmp_path)
 
 async def test_desktop_proxy_paths_are_guarded(service, tmp_path):
     svc, ws, _ = service
-    interface = WebSocketInterface(svc, RunnerSettings(state_dir=str(tmp_path)))
+    interface = make_interface(svc, RunnerSettings(state_dir=str(tmp_path)))
     interface._desktop_proxy._tunnels["tunnel"] = SimpleNamespace(workspace_id=ws)
     async with svc.capture_fence.capture(ws):
         for method, args in [
@@ -329,7 +328,7 @@ def interface(tmp_path):
     service.credentials.inject_workspace_credentials = AsyncMock(
         side_effect=RuntimeError("inject failed")
     )
-    interface = WebSocketInterface(service, RunnerSettings(state_dir=str(tmp_path)))
+    interface = make_interface(service, RunnerSettings(state_dir=str(tmp_path)))
     interface._operations.emit = AsyncMock()
     yield interface, service, runtime, ws, incarnation
     interface._operations.journal.close()

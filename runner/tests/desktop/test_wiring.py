@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
 from src.service import WorkspaceService
-from tests.support.interface import make_interface as WebSocketInterface
+from tests.support.interface import make_interface
 
 
 class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
@@ -18,7 +18,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.directory.cleanup)
         self.settings = RunnerSettings(state_dir=self.directory.name)
         self.service = WorkspaceService({}, self.settings)
-        self.interface = WebSocketInterface(self.service, self.settings)
+        self.interface = make_interface(self.service, self.settings)
         self.interface._sio.emit = AsyncMock()
         self.ws = uuid.uuid4()
         self.service.registry._cache[self.ws] = WorkspaceInfo(
