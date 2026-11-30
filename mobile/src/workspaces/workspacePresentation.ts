@@ -182,7 +182,7 @@ export function statusTextTone(tone: WorkspaceStatusTone): NativeFormTone {
   return "muted";
 }
 
-/** "name · v3", or the image name recorded for older workspaces. */
+/** "name · v3", or the image name when the workspace has no version. */
 export function workspaceImageLabel(workspace: Workspace): string | null {
   return (
     versionLabel(workspace.base_image) ?? workspace.base_image_name ?? null
