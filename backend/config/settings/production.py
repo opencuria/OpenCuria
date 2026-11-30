@@ -36,9 +36,7 @@ except ValueError as exc:
     ) from exc
 
 MCP_OAUTH_CALLBACK_URL = os.getenv("MCP_OAUTH_CALLBACK_URL", "").strip()
-MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv(
-    "MCP_OAUTH_FRONTEND_RETURN_URL", ""
-).strip()
+MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv("MCP_OAUTH_FRONTEND_RETURN_URL", "").strip()
 if not MCP_OAUTH_CALLBACK_URL or not MCP_OAUTH_FRONTEND_RETURN_URL:
     raise ImproperlyConfigured(
         "MCP_OAUTH_CALLBACK_URL and MCP_OAUTH_FRONTEND_RETURN_URL must be set "
@@ -86,7 +84,9 @@ DESKTOP_COOKIE_SECURE = all(
 )
 
 # CORS
-CORS_ALLOWED_ORIGINS = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173").split(",")
+CORS_ALLOWED_ORIGINS = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173").split(
+    ","
+)
 
 # Socket.IO CORS — used by common.realtime
 SIO_CORS_ALLOWED_ORIGINS = os.getenv(
@@ -105,7 +105,6 @@ STORAGES = {
 }
 
 # Security
-SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
