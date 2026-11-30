@@ -13,7 +13,7 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.desktop import validate_desktop_dimension
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner
+from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 

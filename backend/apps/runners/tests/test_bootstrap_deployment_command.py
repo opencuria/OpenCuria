@@ -10,12 +10,14 @@ from django.core.management import CommandError, call_command
 
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.runners.models import (
+from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageInstance,
+)
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
     LifecycleCommand,
-    Runner,
     Task,
 )
 from common.utils import hash_token

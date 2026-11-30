@@ -105,7 +105,7 @@ async def test_create_harness_accessor_serves_the_image_guest(
 ) -> None:
     from asgiref.sync import sync_to_async
 
-    from apps.runners.models import ImageInstance
+    from apps.runners.models.images import ImageInstance
 
     accessor = await create_harness_accessor(_Service(), str(harness_workspace.id))
     assert accessor.guest is LINUX_GUEST

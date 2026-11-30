@@ -9,9 +9,9 @@ from unittest.mock import Mock, patch
 import pytest
 from django.utils import timezone
 
-from apps.runners.models import (
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.workspaces import (
     CaptureRequest,
-    ImageInstance,
     LifecycleCommand,
     Task,
     Workspace,
@@ -449,7 +449,7 @@ def test_direct_delivery_uses_current_session(runner, workspace):
 
 
 def test_sealed_deletion_retry(runner, user):
-    from apps.runners.models import ImageDeletionRequest
+    from apps.runners.models.images import ImageDeletionRequest
     from apps.runners.repositories.deletion import DeletionRepository as Repo
     from apps.runners.tests.test_image_deletion_coordinator import (
         image,
@@ -485,7 +485,7 @@ def test_sealed_deletion_retry(runner, user):
 
 
 def test_exhausted_deletion_retry(runner, user):
-    from apps.runners.models import ImageDeletionRequest
+    from apps.runners.models.images import ImageDeletionRequest
     from apps.runners.repositories.deletion import DeletionRepository as Repo
     from apps.runners.tests.test_image_deletion_coordinator import (
         dispatched,

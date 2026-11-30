@@ -25,7 +25,8 @@ from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.catalog import OPENCURIA_PLUGIN_ID
 from apps.plugins.models import Plugin, WorkspacePluginActivation
-from apps.runners.models import Runner, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_image, create_workspace
 from common.utils import generate_api_token, hash_token
 
@@ -721,7 +722,7 @@ def test_workspace_selection_create_validation_is_atomic(client: Client):
     Plugin.objects.get(pk=plugin_id).org_activations.create(
         organization=ctx["org"], enabled_by=ctx["user"]
     )
-    from apps.runners.models import Task
+    from apps.runners.models.workspaces import Task
 
     runner = Runner.objects.create(
         name="atomic-runner",

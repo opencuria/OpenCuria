@@ -8,7 +8,7 @@ import socketio
 
 from apps.runners import sio_server
 from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
-from apps.runners.models import Task
+from apps.runners.models.workspaces import Task
 from apps.runners.services import RunnerService
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -266,7 +266,7 @@ async def test_foreign_desktop_started_cannot_poison_the_owner_cache(
 async def test_desktop_started_requires_the_runners_task_for_the_workspace(
     service, runner, workspace, organization, send, emit, task_of
 ):
-    from apps.runners.models import Runner
+    from apps.runners.models.runners import Runner
     from apps.runners.tests.factories import create_workspace
 
     task_id = str(uuid.uuid4())

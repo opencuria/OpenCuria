@@ -6,7 +6,11 @@ from unittest.mock import Mock
 import pytest
 from django.db import connection
 
-from apps.runners.models import CapturedImage, ImageDeletionRequest, ImageInstance
+from apps.runners.models.images import (
+    CapturedImage,
+    ImageDeletionRequest,
+    ImageInstance,
+)
 from apps.runners.repositories.deletion import DeletionRepository
 from apps.runners.repositories.image_lines import (
     ImageLineRepository,

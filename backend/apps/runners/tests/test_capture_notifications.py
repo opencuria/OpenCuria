@@ -8,7 +8,7 @@ from asgiref.sync import async_to_sync
 from django.db import transaction
 
 from apps.credentials.services import CredentialSvc
-from apps.runners.models import (
+from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
     WorkspaceRecreateRequest,

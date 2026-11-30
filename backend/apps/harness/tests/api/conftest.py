@@ -15,7 +15,7 @@ from apps.harness.permissions.service import PermissionService
 from apps.harness.tests.fakes import FakeProvider, drop_emit, text_step
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner
+from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from common.utils import hash_token
 

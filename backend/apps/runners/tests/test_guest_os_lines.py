@@ -8,7 +8,11 @@ import pytest
 
 from apps.runners.enums import WorkspaceStatus
 from apps.runners.guest_os import LINUX, WINDOWS
-from apps.runners.models import CapturedImage, ImageInstance, Workspace
+from apps.runners.models.images import (
+    CapturedImage,
+    ImageInstance,
+)
+from apps.runners.models.workspaces import Workspace
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.tests.conftest import has_busy_agent

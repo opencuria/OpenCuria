@@ -13,7 +13,7 @@ from common.exceptions import ConflictError, NotFoundError, ServiceError
 from common.schemas import ErrorOut
 
 from ..exceptions import RunnerOfflineError, RunnerTimeoutError, WorkspaceStateError
-from ..models import Workspace
+from ..models.workspaces import Workspace
 from ..services import get_runner_service
 
 

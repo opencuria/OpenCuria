@@ -39,7 +39,8 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin, PluginCredentialRequirement, PluginMcpServer
 from apps.plugins.services import PluginService
 from apps.runners.enums import RunnerStatus
-from apps.runners.models import ImageInstance, Runner
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.runners import Runner
 from apps.runners.services import RunnerService
 from apps.runners.tests.factories import capture_version_fields, create_workspace
 from common import public_egress

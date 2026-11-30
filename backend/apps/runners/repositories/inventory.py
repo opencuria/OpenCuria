@@ -10,18 +10,20 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from ..models import (
+from ..models.images import (
     ImageBuildJob,
     ImageInstance,
+)
+from ..models.inventory import (
     InventoryAlias,
     InventoryEdge,
     InventoryRefresh,
     InventoryResource,
     InventoryRuntime,
     InventorySnapshot,
-    Runner,
-    Workspace,
 )
+from ..models.runners import Runner
+from ..models.workspaces import Workspace
 
 SIZES = (
     "allocated_bytes",

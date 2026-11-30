@@ -16,7 +16,10 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.models import HarnessSession
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import WorkspaceStatus
-from apps.runners.models import Runner, RunnerSystemMetrics
+from apps.runners.models.runners import (
+    Runner,
+    RunnerSystemMetrics,
+)
 from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
 
@@ -359,7 +362,7 @@ class TestLegacyAgentStackRemoved:
 
     def test_workspace_prompt_endpoint_is_404(self, client, auth_context):
         """POST /api/v1/workspaces/{id}/prompt/ no longer exists."""
-        from apps.runners.models import Runner as RunnerModel
+        from apps.runners.models.runners import Runner as RunnerModel
 
         runner = RunnerModel.objects.create(
             name="legacy-prompt-runner",

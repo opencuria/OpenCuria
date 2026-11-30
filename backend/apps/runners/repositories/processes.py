@@ -15,7 +15,10 @@ from common.exceptions import ConflictError
 from ..enums import ProcessStatus, WorkspaceStatus
 from ..exceptions import WorkspaceStateError
 from ..locking import lock_runner
-from ..models import Workspace, WorkspaceProcess
+from ..models.workspaces import (
+    Workspace,
+    WorkspaceProcess,
+)
 
 
 class WorkspaceProcessRepository:

@@ -13,9 +13,9 @@ from django.test import Client
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.enums import ProcessStatus, TaskType, WorkspaceStatus
-from apps.runners.models import (
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.workspaces import (
     CaptureRequest,
-    ImageInstance,
     Task,
     Workspace,
     WorkspaceProcess,

@@ -15,7 +15,8 @@ from django.utils import timezone
 
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.organizations.models import Membership, Organization
-from apps.runners.models import Runner, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 from apps.runners.services import RunnerService
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService

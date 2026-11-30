@@ -17,7 +17,7 @@ from ...repositories.lifecycle import (
 )
 
 if TYPE_CHECKING:
-    from ...models import Runner
+    from ...models.runners import Runner
 
 if TYPE_CHECKING:
     from ...repositories.runners import RunnerRepository

@@ -11,7 +11,7 @@ from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.accounts.models import User
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.organizations.models import Membership, Organization
-from apps.runners.models import Runner
+from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 
 from ..schemas import DeviceRegistrationIn

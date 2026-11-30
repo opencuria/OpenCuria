@@ -15,7 +15,8 @@ from ...enums import WorkspaceStatus
 from ...repositories.workspace_operations import WorkspaceOperationRepository
 
 if TYPE_CHECKING:
-    from ...models import Runner, Workspace
+    from ...models.runners import Runner
+    from ...models.workspaces import Workspace
 
 if TYPE_CHECKING:
     from ...repositories.workspaces import WorkspaceRepository

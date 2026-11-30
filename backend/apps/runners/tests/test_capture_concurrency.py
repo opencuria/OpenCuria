@@ -9,7 +9,12 @@ from asgiref.sync import async_to_sync
 from apps.harness.interactions.models import QuestionRequest
 from apps.harness.models import HarnessSession
 from apps.harness.permissions.models import PermissionRequest
-from apps.runners.models import CaptureRequest, ImageInstance, LifecycleCommand, Task
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.workspaces import (
+    CaptureRequest,
+    LifecycleCommand,
+    Task,
+)
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.operation_results import apply_result

@@ -11,9 +11,9 @@ from django.db.models import F
 from common.exceptions import ConflictError
 
 from ..locking import lock_runner
-from ..models import (
+from ..models.images import ImageDeletionRequest
+from ..models.workspaces import (
     CaptureRequest,
-    ImageDeletionRequest,
     LifecycleCommand,
     Task,
     Workspace,

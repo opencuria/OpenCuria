@@ -35,7 +35,7 @@ from apps.runners.desktop_tickets import (
     issue_desktop_ticket,
     read_desktop_cookie,
 )
-from apps.runners.models import Runner
+from apps.runners.models.runners import Runner
 from apps.runners.services.infra.desktop_tunnels import (
     _WS_TUNNELS,
     push_runner_ws_closed,

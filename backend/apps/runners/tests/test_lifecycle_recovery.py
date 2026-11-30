@@ -8,7 +8,11 @@ import pytest
 from django.utils import timezone
 
 from apps.runners.enums import TaskType
-from apps.runners.models import ImageDefinition, LifecycleCommand, Task
+from apps.runners.models.images import ImageDefinition
+from apps.runners.models.workspaces import (
+    LifecycleCommand,
+    Task,
+)
 from apps.runners.repositories.deletion import DeletionRepository
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services.operation_results import apply_result

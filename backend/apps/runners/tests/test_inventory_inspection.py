@@ -9,14 +9,16 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from apps.runners.models import (
+from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageInstance,
+)
+from apps.runners.models.inventory import (
     InventoryRuntime,
     InventorySnapshot,
-    Workspace,
 )
+from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.services.inventory_inspection import InventoryInspectionService
 from apps.runners.tests.factories import build_version_fields, capture_version_fields

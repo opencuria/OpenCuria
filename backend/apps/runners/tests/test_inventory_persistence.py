@@ -6,7 +6,10 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.runners.models import InventoryEdge, InventorySnapshot
+from apps.runners.models.inventory import (
+    InventoryEdge,
+    InventorySnapshot,
+)
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.services.inventory_inspection import InventoryInspectionService
 from apps.runners.tests.factories import build_version_fields, capture_version_fields
@@ -116,7 +119,7 @@ def test_storage_admin_authorization(runner, user, organization):
 
 
 def test_refresh_offline_durable_and_partial_does_not_fulfill(offline_runner):
-    from apps.runners.models import InventoryRefresh
+    from apps.runners.models.inventory import InventoryRefresh
 
     InventoryRepository.request_refresh(offline_runner)
     assert InventoryRepository.refresh_candidates() == []
@@ -157,7 +160,7 @@ def test_foreign_runner_hidden_from_admin(runner, user, organization):
 
 
 def test_enriched_generation_db_pin_without_physical_observation(runner, workspace):
-    from apps.runners.models import ImageInstance
+    from apps.runners.models.images import ImageInstance
 
     image = ImageInstance.objects.create(
         runner=runner,
@@ -223,7 +226,7 @@ def test_recursive_physical_consumers_and_logical_pins_ignore_provenance(
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("state", ["running", "stopped", "unknown"])
 def test_workspace_state_authority_not_disk_order(runner, workspace, reverse, state):
-    from apps.runners.models import ImageInstance
+    from apps.runners.models.images import ImageInstance
     from apps.runners.tests.test_image_deletion_coordinator import observe
 
     image = ImageInstance.objects.create(
@@ -285,7 +288,11 @@ def test_workspace_state_authority_not_disk_order(runner, workspace, reverse, st
 def test_current_pointer_is_not_default_after_retirement(
     runner, assignment_status, image_status, expected
 ):
-    from apps.runners.models import ImageBuildJob, ImageDefinition, ImageInstance
+    from apps.runners.models.images import (
+        ImageBuildJob,
+        ImageDefinition,
+        ImageInstance,
+    )
 
     definition = ImageDefinition.objects.create(
         name="recipe", organization=runner.organization
@@ -307,7 +314,8 @@ def test_current_pointer_is_not_default_after_retirement(
 
 
 def test_shared_physical_alias_is_unverified_not_missing(runner):
-    from apps.runners.models import ImageInstance, InventoryResource
+    from apps.runners.models.images import ImageInstance
+    from apps.runners.models.inventory import InventoryResource
 
     image = ImageInstance.objects.create(
         runner=runner,
@@ -337,7 +345,8 @@ def test_shared_physical_alias_is_unverified_not_missing(runner):
 
 @pytest.mark.parametrize("operation_matches", [False, True])
 def test_qemu_uuid_manifest_requires_artifact_and_operation(runner, operation_matches):
-    from apps.runners.models import ImageInstance, Task
+    from apps.runners.models.images import ImageInstance
+    from apps.runners.models.workspaces import Task
 
     task = Task.objects.create(runner=runner, type="build_image")
     image = ImageInstance.objects.create(
@@ -369,7 +378,8 @@ def test_qemu_uuid_manifest_requires_artifact_and_operation(runner, operation_ma
 
 
 def test_shared_database_reference_cannot_guess_identity(runner):
-    from apps.runners.models import ImageInstance, InventoryResource
+    from apps.runners.models.images import ImageInstance
+    from apps.runners.models.inventory import InventoryResource
 
     for name in ["one", "two"]:
         ImageInstance.objects.create(
@@ -400,7 +410,7 @@ def test_shared_database_reference_cannot_guess_identity(runner):
 
 
 def test_unpublished_capture_without_reference_is_not_missing(runner):
-    from apps.runners.models import ImageInstance
+    from apps.runners.models.images import ImageInstance
 
     ImageInstance.objects.create(
         runner=runner,
@@ -467,7 +477,7 @@ def test_sanitized_storage_identity_serialization(runner, workspace, identity):
 
 
 def test_exact_base_pin_serialized_without_physical_base(runner, workspace):
-    from apps.runners.models import ImageInstance
+    from apps.runners.models.images import ImageInstance
     from apps.runners.storage_schemas import RunnerStorageOut
 
     image = ImageInstance.objects.create(

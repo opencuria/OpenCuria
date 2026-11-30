@@ -15,7 +15,11 @@ from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole
 from apps.plugins.models import OrgPluginActivation, Plugin
 from apps.runners.enums import WorkspaceStatus
-from apps.runners.models import ImageDefinition, ImageInstance, Workspace
+from apps.runners.models.images import (
+    ImageDefinition,
+    ImageInstance,
+)
+from apps.runners.models.workspaces import Workspace
 from apps.runners.services import get_runner_service
 from apps.runners.services.domains.workspace_lifecycle import (
     WorkspaceLifecycleService,

@@ -9,7 +9,12 @@ from threading import Barrier
 import pytest
 from django.db import connections
 
-from apps.runners.models import CaptureRequest, LifecycleCommand, Task, Workspace
+from apps.runners.models.workspaces import (
+    CaptureRequest,
+    LifecycleCommand,
+    Task,
+    Workspace,
+)
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.capture import CaptureService

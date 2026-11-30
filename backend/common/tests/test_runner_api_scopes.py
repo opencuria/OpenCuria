@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-API = Path(__file__).resolve().parents[2] / "apps/runners/api.py"
+API = Path(__file__).resolve().parents[2] / "apps/runners/api"
 VERBS = {"get", "post", "put", "patch", "delete"}
 
 
@@ -33,7 +33,8 @@ def _calls(statement: ast.stmt | None, names: set[str]) -> bool:
 def test_every_route_checks_an_api_key_scope_first() -> None:
     functions = [
         node
-        for node in ast.parse(API.read_text()).body
+        for path in sorted(API.glob("*.py"))
+        for node in ast.parse(path.read_text()).body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     ]
     routes = [

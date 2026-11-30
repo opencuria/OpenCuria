@@ -13,7 +13,7 @@ from common.tests.test_adapter_boundaries import (
 )
 
 RECREATE_SERVICE = "apps.runners.services.recreate"
-RECREATE_REPOSITORY = "apps.runners.recreate_repository"
+RECREATE_REPOSITORY = "apps.runners.repositories.recreate"
 
 
 def test_recreate_persistence_never_imports_workflows() -> None:
@@ -33,7 +33,7 @@ def test_recreate_persistence_never_imports_workflows() -> None:
                 for part in imported.split(".")
             ) or imported in {
                 "apps.runners.provisioning",
-                "apps.runners.capture_repository",
+                "apps.runners.repositories.capture",
             }:
                 violations.add(f"{module} -> {imported}")
             elif imported in modules and imported not in checked:

@@ -10,7 +10,7 @@ from apps.harness.models import HarnessSession
 from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
 from apps.plugins.services import PluginService
-from apps.runners.models import Workspace
+from apps.runners.models.workspaces import Workspace
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db

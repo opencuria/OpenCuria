@@ -10,7 +10,7 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin, PluginSkill
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner
+from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from common.utils import generate_api_token, hash_token

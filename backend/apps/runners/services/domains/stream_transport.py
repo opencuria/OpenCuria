@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ...models import Runner
+    from ...models.runners import Runner
     from ...repositories.workspaces import WorkspaceRepository
     from ..infra.ownership import OwnershipService
     from ..ports import HarnessGateway, RunnerTransport

@@ -18,11 +18,13 @@ from apps.plugins.models import Plugin, WorkspacePluginActivation
 from apps.plugins.repositories import WorkspacePluginActivationRepository
 from apps.plugins.services import PluginService
 from apps.runners.enums import TaskType
-from apps.runners.models import (
+from apps.runners.models.images import (
     CapturedImage,
     ImageInstance,
+)
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
     LifecycleCommand,
-    Runner,
     Task,
     Workspace,
     WorkspaceProcess,

@@ -12,7 +12,11 @@ from apps.accounts.models import User
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.organizations.models import Membership, Organization
-from apps.runners.models import Runner, Task, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
+    Task,
+    Workspace,
+)
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService

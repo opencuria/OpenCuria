@@ -28,7 +28,11 @@ from ..session_state import TerminalRoute, TerminalStart
 if TYPE_CHECKING:
     from apps.accounts.models import User
 
-    from ...models import Runner, Task, Workspace
+    from ...models.runners import Runner
+    from ...models.workspaces import (
+        Task,
+        Workspace,
+    )
 
 if TYPE_CHECKING:
     from ...repositories.lifecycle import TaskRepository

@@ -9,7 +9,7 @@ from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole
-from apps.runners.models import WorkspaceRecreateRequest
+from apps.runners.models.workspaces import WorkspaceRecreateRequest
 from apps.runners.services import get_runner_service
 from apps.runners.tests.test_image_versions import make_line, qemu_workspace
 from common.exceptions import NotFoundError

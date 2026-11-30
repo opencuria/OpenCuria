@@ -19,7 +19,7 @@ from apps.plugins.services import PluginService
 from ..disk_usage import WorkspaceDiskUsage
 from ..enums import RunnerStatus, WorkspaceStatus
 from ..guest_os import WINDOWS, normalize_guest_os
-from ..models import Workspace
+from ..models.workspaces import Workspace
 from ..repositories.workspace_configuration import (
     WorkspaceReadRelations,
     WorkspaceReadRepository,

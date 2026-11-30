@@ -20,7 +20,11 @@ from ..infra.rpc_registry import PendingProcessRequest
 from ..process_lookup import ProcessLookupService
 
 if TYPE_CHECKING:
-    from ...models import Runner, Workspace, WorkspaceProcess
+    from ...models.runners import Runner
+    from ...models.workspaces import (
+        Workspace,
+        WorkspaceProcess,
+    )
     from ...repositories.processes import WorkspaceProcessRepository
     from ...repositories.workspaces import WorkspaceRepository
     from ..infra.frontend_bus import FrontendBusService

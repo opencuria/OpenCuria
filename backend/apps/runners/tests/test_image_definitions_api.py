@@ -15,7 +15,12 @@ from django.utils import timezone
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
-from apps.runners.models import ImageBuildJob, ImageDefinition, ImageInstance, Runner
+from apps.runners.models.images import (
+    ImageBuildJob,
+    ImageDefinition,
+    ImageInstance,
+)
+from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import build_version_fields
 from common.utils import generate_api_token, hash_token
 

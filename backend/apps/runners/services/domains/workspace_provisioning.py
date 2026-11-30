@@ -37,7 +37,12 @@ from ..workspace_configuration import WorkspaceConfigurationService
 from .workspace_lifecycle import task_workspace_operation
 
 if TYPE_CHECKING:
-    from ...models import ImageInstance, Runner, Task, Workspace
+    from ...models.images import ImageInstance
+    from ...models.runners import Runner
+    from ...models.workspaces import (
+        Task,
+        Workspace,
+    )
     from ...repositories.images import ImageInstanceRepository
     from ..infra.frontend_bus import FrontendBusService
     from ..infra.task_dispatch import TaskDispatchService

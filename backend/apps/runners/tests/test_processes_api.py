@@ -13,7 +13,7 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.api import processes as process_api
 from apps.runners.enums import ProcessStatus
-from apps.runners.models import WorkspaceProcess
+from apps.runners.models.workspaces import WorkspaceProcess
 from apps.runners.services import RunnerService
 from common.utils import generate_api_token, hash_token
 

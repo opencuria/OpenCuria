@@ -201,7 +201,7 @@ def test_lifecycle_admissions_ask_gateway_for_busy_agents(runner, user):
     from asgiref.sync import async_to_sync
     from django.utils import timezone
 
-    from apps.runners.models import Task
+    from apps.runners.models.workspaces import Task
     from apps.runners.tests.test_image_versions import make_line, qemu_workspace
     from common.exceptions import ConflictError
 
@@ -232,7 +232,7 @@ def test_lifecycle_admissions_ask_gateway_for_busy_agents(runner, user):
 
 
 def test_deactivate_runner_image_rejects_frozen_definition():
-    from apps.runners.models import ImageDefinition
+    from apps.runners.models.images import ImageDefinition
     from common.exceptions import ConflictError
 
     frozen = types.SimpleNamespace(status=ImageDefinition.Status.DELETED)

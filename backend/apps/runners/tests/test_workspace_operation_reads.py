@@ -5,12 +5,14 @@ import uuid
 import pytest
 from django.utils import timezone
 
-from apps.runners.models import (
+from apps.runners.models.images import (
     CapturedImage,
-    CaptureRequest,
     ImageInstance,
+)
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
+    CaptureRequest,
     LifecycleCommand,
-    Runner,
     Task,
     Workspace,
     WorkspaceRecreateRequest,

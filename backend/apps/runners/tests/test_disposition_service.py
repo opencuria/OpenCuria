@@ -7,7 +7,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from apps.organizations.models import Membership
-from apps.runners.models import LifecycleCommand, Runner, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
+    LifecycleCommand,
+    Workspace,
+)
 from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services.disposition import DispositionService

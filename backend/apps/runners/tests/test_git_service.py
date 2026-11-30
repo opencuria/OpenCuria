@@ -504,7 +504,7 @@ class TestHandleGitReply:
         self, service, runner, workspace, organization
     ):
         """Replies from a runner that does not own the workspace are dropped."""
-        from apps.runners.models import Runner
+        from apps.runners.models.runners import Runner
         from common.utils import hash_token
 
         other = Runner.objects.create(

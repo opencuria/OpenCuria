@@ -21,7 +21,8 @@ from apps.plugins.runtime import (
     PluginCredentialConfigError,
     build_workspace_plugin_snapshot,
 )
-from apps.runners.models import Runner, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_workspace
 from common.utils import encrypt_value
 

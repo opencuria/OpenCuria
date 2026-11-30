@@ -14,12 +14,14 @@ from ..enums import (
 )
 from ..guest_os import guest_os_for_distro
 from ..locking import lock_runner
-from ..models import (
+from ..models.images import (
     CapturedImage,
     ImageBuildJob,
     ImageDefinition,
     ImageInstance,
     ImageRevision,
+)
+from ..models.workspaces import (
     Task,
     Workspace,
 )

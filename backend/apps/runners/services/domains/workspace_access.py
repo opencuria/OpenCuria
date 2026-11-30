@@ -13,7 +13,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
     from apps.accounts.models import User
     from apps.organizations.models import Membership
 
-    from ...models import Workspace
+    from ...models.workspaces import Workspace
 
 
 if TYPE_CHECKING:

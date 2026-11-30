@@ -7,10 +7,12 @@ import uuid
 import pytest
 from django.db import transaction
 
-from apps.runners.models import (
-    CaptureRequest,
+from apps.runners.models.images import (
     ImageDefinition,
     ImageInstance,
+)
+from apps.runners.models.workspaces import (
+    CaptureRequest,
     LifecycleCommand,
     Task,
     WorkspaceRecreateRequest,

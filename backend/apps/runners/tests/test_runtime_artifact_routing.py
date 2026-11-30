@@ -75,7 +75,7 @@ def backend_sio_artifact_handler(db, monkeypatch: pytest.MonkeyPatch):
     import apps.runners.sio_server as sio_server
     from apps.organizations.models import Organization
     from apps.runners.enums import RunnerStatus, WorkspaceStatus
-    from apps.runners.models import Runner
+    from apps.runners.models.runners import Runner
 
     organization = Organization.objects.create(
         name=f"Artifact RPC {uuid.uuid4().hex[:8]}",

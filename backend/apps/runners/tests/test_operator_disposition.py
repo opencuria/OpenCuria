@@ -215,7 +215,7 @@ def test_concrete_workspace_stop_payload_committed_at_allocation(runner, workspa
 
 
 def test_is_active_setter_cannot_revive_retired_definition(runner, user):
-    from apps.runners.models import ImageDefinition
+    from apps.runners.models.images import ImageDefinition
 
     definition = ImageDefinition.objects.create(
         organization=runner.organization,

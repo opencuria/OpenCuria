@@ -10,7 +10,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 def test_desktop_routes_delegate_workspace_authorization() -> None:
     """Desktop routes may check API key scopes, never workspace owner/admin rules."""
-    path = BACKEND_ROOT / "apps/runners/api.py"
+    path = BACKEND_ROOT / "apps/runners/api/interactive_sessions.py"
     tree = ast.parse(path.read_text())
     routes = [
         node

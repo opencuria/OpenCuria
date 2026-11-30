@@ -14,7 +14,11 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole
-from apps.runners.models import ImageInstance, Task, Workspace
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.workspaces import (
+    Task,
+    Workspace,
+)
 from apps.runners.services import get_runner_service
 from apps.runners.tests.factories import capture_version_fields
 from apps.runners.tests.test_image_versions import make_line

@@ -30,11 +30,13 @@ from apps.runners.exceptions import (
     RunnerOfflineError,
     WorkspaceNotFoundError,
 )
-from apps.runners.models import (
+from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageInstance,
-    Runner,
+)
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
     Task,
     Workspace,
 )
@@ -211,7 +213,7 @@ class TestCreateWorkspace:
         )
         task = Task.objects.latest("created_at")
         assert task.status == TaskStatus.IN_PROGRESS
-        from apps.runners.models import LifecycleCommand
+        from apps.runners.models.workspaces import LifecycleCommand
 
         assert LifecycleCommand.objects.get(task=task).event == "task:create_workspace"
         workspace = Workspace.objects.latest("created_at")
@@ -717,7 +719,7 @@ class TestCreateWorkspaceFromImageArtifact:
             PluginCredentialRequirement,
         )
         from apps.plugins.services import PluginSelectionError
-        from apps.runners.models import Task as RunnerTask
+        from apps.runners.models.workspaces import Task as RunnerTask
 
         source = create_workspace(
             runner=runner, name="clone-source", created_by=user
@@ -1568,7 +1570,7 @@ class TestNativeComputerUseWorkspaceDependencies:
     )
 
     def _definition(self, runner, user, **kw):
-        from apps.runners.models import ImageDefinition
+        from apps.runners.models.images import ImageDefinition
 
         params = {
             "organization": runner.organization,
@@ -1878,7 +1880,7 @@ class TestPersistentWorkspaceCredentials:
 
         assert captured.id == workspace.id
         assert task.type == TaskType.CREATE_IMAGE_ARTIFACT
-        from apps.runners.models import LifecycleCommand
+        from apps.runners.models.workspaces import LifecycleCommand
 
         assert (
             LifecycleCommand.objects.get(task=task).event

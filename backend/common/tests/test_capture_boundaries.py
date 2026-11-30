@@ -13,7 +13,7 @@ from common.tests.test_adapter_boundaries import (
 )
 
 CAPTURE_SERVICE = "apps.runners.services.capture"
-CAPTURE_REPOSITORY = "apps.runners.capture_repository"
+CAPTURE_REPOSITORY = "apps.runners.repositories.capture"
 
 
 def test_capture_persistence_never_imports_workflows() -> None:
@@ -31,7 +31,7 @@ def test_capture_persistence_never_imports_workflows() -> None:
             if any(
                 part in {"service", "services"} or part.endswith("_service")
                 for part in imported.split(".")
-            ) or imported.startswith("apps.runners.recreate_repository"):
+            ) or imported.startswith("apps.runners.repositories.recreate"):
                 violations.add(f"{module} -> {imported}")
             elif imported in modules and imported not in checked:
                 pending.add(imported)

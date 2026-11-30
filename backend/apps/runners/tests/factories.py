@@ -8,15 +8,15 @@ from typing import Any
 from django.db.models import Max
 
 from apps.runners.guest_os import LINUX
-from apps.runners.models import (
+from apps.runners.models.images import (
     CapturedImage,
     ImageBuildJob,
     ImageDefinition,
     ImageInstance,
     ImageRevision,
-    Runner,
-    Workspace,
 )
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 
 
 def capture_version_fields(runner: Runner, user: Any, name: str = "capture") -> dict:

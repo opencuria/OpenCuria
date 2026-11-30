@@ -5,7 +5,9 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.runners.models import ImageInstance, InventoryResource, Task
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.inventory import InventoryResource
+from apps.runners.models.workspaces import Task
 from apps.runners.repositories.image_generations import ImageGenerationRepository
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.tests.factories import capture_version_fields
@@ -88,7 +90,7 @@ def test_untrusted_publication_observation_cannot_mutate_image(runner, user, uns
 
 
 def test_corrupt_publication_preserves_workspace_dependencies(runner, workspace, user):
-    from apps.runners.models import InventoryEdge
+    from apps.runners.models.inventory import InventoryEdge
     from apps.runners.repositories.deletion import DeletionRepository
 
     image = image_at(runner, user)
@@ -120,7 +122,7 @@ def test_corrupt_publication_preserves_workspace_dependencies(runner, workspace,
 
 def published_build(runner, user):
     """Build a real task-bound current generation without touching the runner FS."""
-    from apps.runners.models import ImageDefinition
+    from apps.runners.models.images import ImageDefinition
     from apps.runners.tests.test_image_generations import finish, request
 
     definition = ImageDefinition.objects.create(

@@ -8,7 +8,7 @@ import pytest
 
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import WorkspaceNotFoundError
-from apps.runners.models import WorkspaceProcess
+from apps.runners.models.workspaces import WorkspaceProcess
 from apps.runners.services import RunnerService
 from apps.runners.tests.factories import create_workspace
 

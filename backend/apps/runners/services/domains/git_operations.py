@@ -20,7 +20,7 @@ from ...git_validation import GIT_ALLOWED_ARGS, validate_git_args, validate_repo
 from ..infra.rpc_registry import PendingGitRequest
 
 if TYPE_CHECKING:
-    from ...models import Runner
+    from ...models.runners import Runner
 
 if TYPE_CHECKING:
     from ...repositories.workspaces import WorkspaceRepository

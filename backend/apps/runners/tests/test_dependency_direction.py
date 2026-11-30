@@ -176,7 +176,7 @@ def test_persistence_guard_detects_function_local_and_package_imports() -> None:
     assert not any(module.startswith("apps.runners.services") for module in persistence)
     source = (
         "def f():\n"
-        "    from apps.runners.models import Workspace\n"
+        "    from apps.runners.models.workspaces import Workspace\n"
         "    from apps.runners import locking\n"
         "    import apps.runners.models\n"
         "    from apps.runners.repositories.workspaces import WorkspaceRepository\n"
@@ -192,7 +192,8 @@ def test_persistence_guard_detects_function_local_and_package_imports() -> None:
     )
     assert found == {
         "apps.runners.models",
-        "apps.runners.models.Workspace",
+        "apps.runners.models.workspaces",
+        "apps.runners.models.workspaces.Workspace",
         "apps.runners.locking",
         "apps.runners.repositories",
         "apps.runners.repositories.workspaces",
@@ -281,10 +282,9 @@ def test_lifecycle_result_service_never_imports_orm_modules() -> None:
         elif isinstance(node, ast.ImportFrom):
             modules = [node.module or "", *(alias.name for alias in node.names)]
         for module in modules:
-            if module.split(".")[0] == "django" or module.split(".")[-1] in {
-                "models",
-                "locking",
-            }:
+            if module.split(".")[0] == "django" or {"models", "locking"} & set(
+                module.split(".")
+            ):
                 violations.append(f"{path.name}:{node.lineno} imports {module}")
     assert violations == [], (
         "Keep result models, transactions and locking behind "
@@ -325,12 +325,9 @@ def test_disposition_service_delegates_transactions_and_writes() -> None:
         else:
             modules = []
         for module in modules:
-            if module.split(".")[0] == "django" or module in {
-                "apps.runners.models",
-                "apps.runners.locking",
-                "models",
-                "locking",
-            }:
+            if module.split(".")[0] in {"django", "models", "locking"} or (
+                module.startswith(("apps.runners.models", "apps.runners.locking"))
+            ):
                 violations.append(f"{path.name}:{node.lineno} imports {module}")
         if isinstance(node, ast.Attribute) and node.attr in {
             "save",

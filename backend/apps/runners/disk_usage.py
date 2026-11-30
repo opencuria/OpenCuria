@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from .models import Workspace
+    from .models.workspaces import Workspace
 
 
 @dataclass(frozen=True)

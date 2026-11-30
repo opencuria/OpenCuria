@@ -13,7 +13,7 @@ from django.db import IntegrityError
 
 from apps.runners.enums import ProcessStatus, RunnerStatus, WorkspaceStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
-from apps.runners.models import WorkspaceProcess
+from apps.runners.models.workspaces import WorkspaceProcess
 from apps.runners.services import RunnerService
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError, NotFoundError
@@ -232,7 +232,7 @@ class TestStartProcess:
         self, service, runner, workspace, organization, user
     ):
         """Replies from a runner that does not own the workspace are dropped."""
-        from apps.runners.models import Runner
+        from apps.runners.models.runners import Runner
         from common.utils import hash_token
 
         other = Runner.objects.create(
@@ -1013,7 +1013,7 @@ class TestWorkspaceLifecycleKillsProcesses:
     def test_stopped_handler_kills_processes(self, service, runner, workspace):
         """workspace:stopped should kill tracked processes."""
         from apps.runners.enums import TaskType
-        from apps.runners.models import Task
+        from apps.runners.models.workspaces import Task
 
         process = self._running_process(service, workspace)
         task = Task.objects.create(
@@ -1030,7 +1030,7 @@ class TestWorkspaceLifecycleKillsProcesses:
     def test_removed_handler_kills_processes(self, service, runner, workspace):
         """workspace:removed should kill tracked processes."""
         from apps.runners.enums import TaskType
-        from apps.runners.models import Task
+        from apps.runners.models.workspaces import Task
 
         process = self._running_process(service, workspace)
         task = Task.objects.create(

@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.sessions.activity import ConversationActivityService
-from apps.runners.models import Workspace
+from apps.runners.models.workspaces import Workspace
 
 pytestmark = pytest.mark.django_db
 
@@ -111,7 +111,7 @@ def test_activity_metadata_revalidates_ownership_and_outcome(
 ) -> None:
     """Narrow projections still observe completion and workspace reassignment."""
     from apps.organizations.models import Organization
-    from apps.runners.models import Runner
+    from apps.runners.models.runners import Runner
 
     org_id = harness_workspace.runner.organization_id
     session = HarnessSession.objects.create(

@@ -9,7 +9,11 @@ from asgiref.sync import sync_to_async
 from ...enums import WorkspaceOperation
 
 if TYPE_CHECKING:
-    from ...models import Runner, Task, Workspace
+    from ...models.runners import Runner
+    from ...models.workspaces import (
+        Task,
+        Workspace,
+    )
 
 if TYPE_CHECKING:
     from ...repositories.lifecycle import TaskRepository

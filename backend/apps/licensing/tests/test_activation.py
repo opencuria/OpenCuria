@@ -10,7 +10,10 @@ from apps.licensing.models import WindowsLicensePolicy, WindowsWorkspaceLicense
 from apps.licensing.tests.factories import create, product_key, settle, start
 from apps.runners.enums import TaskType, WorkspaceStatus
 from apps.runners.guest_os import LINUX
-from apps.runners.models import LifecycleCommand, Task
+from apps.runners.models.workspaces import (
+    LifecycleCommand,
+    Task,
+)
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import apply_result

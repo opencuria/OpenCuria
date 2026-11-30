@@ -9,7 +9,7 @@ from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner
+from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.recovery import ScheduledTaskRecoveryService

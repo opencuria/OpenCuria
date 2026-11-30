@@ -267,7 +267,7 @@ async def test_factory_stream_calls_use_live_runner_and_fence(
     harness_workspace,
 ) -> None:
     """ACKed stream control re-reads the runner SID and the interaction fence."""
-    from apps.runners.models import Workspace
+    from apps.runners.models.workspaces import Workspace
     from common.exceptions import ConflictError
 
     service = RecordingRunnerService()
@@ -292,7 +292,7 @@ async def test_factory_desktop_hold_uses_configured_geometry_and_fence(
     harness_workspace,
 ) -> None:
     """Desktop holds carry the persisted framebuffer size behind the fence."""
-    from apps.runners.models import Workspace
+    from apps.runners.models.workspaces import Workspace
     from common.exceptions import ConflictError
 
     Workspace.objects.filter(id=harness_workspace.id).update(

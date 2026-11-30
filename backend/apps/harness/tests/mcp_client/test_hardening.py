@@ -574,7 +574,7 @@ def test_workspace_org_mismatch_fails_closed(db):
 
     from apps.organizations.models import Organization
     from apps.plugins import runtime as plugin_runtime
-    from apps.runners.models import Runner
+    from apps.runners.models.runners import Runner
     from common.utils import hash_token
 
     user_model = get_user_model()
@@ -604,7 +604,7 @@ def test_foreign_credential_attach_ignored(db, caplog):
     from apps.plugins import runtime as plugin_runtime
     from apps.plugins.models import Plugin
     from apps.plugins.services import PluginService
-    from apps.runners.models import Runner
+    from apps.runners.models.runners import Runner
     from common.utils import hash_token
 
     user_model = get_user_model()

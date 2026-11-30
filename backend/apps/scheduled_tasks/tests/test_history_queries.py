@@ -14,7 +14,7 @@ from apps.accounts.models import User
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.mcp_app.tools.scheduled_tasks import _run as mcp_run
 from apps.organizations.models import Organization
-from apps.runners.models import Runner
+from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.api import _run_out
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun

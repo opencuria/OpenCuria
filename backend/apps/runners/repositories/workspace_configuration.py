@@ -14,7 +14,8 @@ from django.db.models import prefetch_related_objects
 from common.exceptions import NotFoundError
 
 from ..locking import lock_runner
-from ..models import ImageInstance, Workspace
+from ..models.images import ImageInstance
+from ..models.workspaces import Workspace
 from .image_generations import ImageGenerationRepository
 from .processes import WorkspaceProcessRepository
 from .workspaces import WorkspaceRepository

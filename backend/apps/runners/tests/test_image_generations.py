@@ -5,7 +5,14 @@ import uuid
 import pytest
 from django.db import IntegrityError, transaction
 
-from apps.runners.models import ImageDefinition, ImageInstance, Task, Workspace
+from apps.runners.models.images import (
+    ImageDefinition,
+    ImageInstance,
+)
+from apps.runners.models.workspaces import (
+    Task,
+    Workspace,
+)
 from apps.runners.repositories.image_generations import (
     ImageGenerationRepository as Generations,
 )

@@ -15,7 +15,7 @@ from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.session_repository import HarnessSessionRepository
-from apps.runners.models import Workspace
+from apps.runners.models.workspaces import Workspace
 
 pytestmark = pytest.mark.django_db
 

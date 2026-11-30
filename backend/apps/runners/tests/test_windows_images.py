@@ -10,9 +10,11 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.test import Client
 
-from apps.runners.models import (
+from apps.runners.models.images import (
     ImageDefinition,
     ImageInstance,
+)
+from apps.runners.models.workspaces import (
     LifecycleCommand,
     Workspace,
 )

@@ -15,18 +15,22 @@ from common.exceptions import ConflictError, NotFoundError
 from common.user_labels import owner_label
 
 from ..locking import lock_runner
-from ..models import (
+from ..models.images import (
     CapturedImage,
     ImageBuildJob,
     ImageDefinition,
     ImageDeletionRequest,
     ImageInstance,
+)
+from ..models.inventory import (
     InventoryEdge,
     InventoryResource,
     InventoryRuntime,
     InventorySnapshot,
+)
+from ..models.runners import Runner
+from ..models.workspaces import (
     LifecycleCommand,
-    Runner,
     Task,
     Workspace,
 )

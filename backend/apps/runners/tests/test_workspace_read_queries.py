@@ -15,7 +15,9 @@ from apps.accounts.models import APIKeyPermission
 from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership
 from apps.plugins.services import PluginService
-from apps.runners.models import ImageInstance, Runner, Workspace
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 from apps.runners.schemas import WorkspaceOut
 from apps.runners.services import RunnerService
 from apps.runners.services.workspace_reads import WorkspaceReadService

@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from django.contrib import admin
 
-from .models import (
+from .models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageInstance,
+)
+from .models.runners import (
     Runner,
     RunnerSystemMetrics,
+)
+from .models.workspaces import (
     Task,
     Workspace,
     WorkspaceProcess,

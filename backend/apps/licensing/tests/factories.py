@@ -9,7 +9,9 @@ from django.contrib.auth import get_user_model
 
 from apps.runners.enums import TaskType
 from apps.runners.guest_os import WINDOWS
-from apps.runners.models import ImageInstance, Runner, Workspace
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from apps.runners.tests.factories import create_image

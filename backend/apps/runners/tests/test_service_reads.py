@@ -11,11 +11,13 @@ from django.utils import timezone
 
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus, TaskType, WorkspaceStatus
-from apps.runners.models import (
+from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
+)
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
     LifecycleCommand,
-    Runner,
     Task,
 )
 from apps.runners.services import RunnerService

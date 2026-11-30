@@ -47,7 +47,8 @@ from apps.plugins.skill_documents import (
     render_skill_markdown,
 )
 from apps.plugins.skills import PluginSkillService
-from apps.runners.models import Runner, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 from apps.runners.services.workspace_configuration import (
     WorkspaceConfigurationService,
 )

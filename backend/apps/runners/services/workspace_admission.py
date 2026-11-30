@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from ..repositories.workspace_operations import WorkspaceAdmissionRepository
 
 if TYPE_CHECKING:
-    from ..models import Workspace
+    from ..models.workspaces import Workspace
 
 
 class WorkspaceAdmissionService:

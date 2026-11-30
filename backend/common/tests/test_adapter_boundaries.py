@@ -223,7 +223,7 @@ def _persistence_modules(trees: dict[Path, ast.Module]) -> set[str]:
     return _repository_modules(trees) | {
         _module_name(path)
         for path in trees
-        if _module_name(path).rsplit(".", 1)[-1] == "models"
+        if "models" in _module_name(path).split(".")
     }
 
 
@@ -329,7 +329,8 @@ def _sources(
                 "apps.runners.repositories.workspaces",
                 "apps.runners.repositories.image_generations",
                 "apps.runners.repositories.deletion",
-                "apps.runners.repositories.workspace_requests",
+                "apps.runners.repositories.capture",
+                "apps.runners.repositories.recreate",
                 "apps.runners.services",
             ),
         ),
@@ -422,7 +423,10 @@ def _sources(
                 "apps.runners.repositories.image_generations",
                 "apps.runners.repositories.lifecycle",
             ),
-            ("apps.runners.repositories.workspace_requests",),
+            (
+                "apps.runners.repositories.capture",
+                "apps.runners.repositories.recreate",
+            ),
         ),
         (
             ("apps.credentials.repositories",),
@@ -521,8 +525,8 @@ def test_transitive_import_boundaries(
         (
             "rest_and_mcp",
             (
-                "apps.runners.models.ImageBuildJob",
-                "apps.runners.models.ImageDefinition",
+                "apps.runners.models.images.ImageBuildJob",
+                "apps.runners.models.images.ImageDefinition",
                 "apps.runners.repositories.images.ImageBuildJobRepository",
                 "apps.runners.repositories.images.ImageDefinitionRepository",
             ),

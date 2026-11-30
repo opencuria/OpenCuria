@@ -16,7 +16,10 @@ from apps.licensing.models import (
 from apps.licensing.tests.factories import create, image, product_key, settle, start
 from apps.runners.enums import WorkspaceStatus
 from apps.runners.guest_os import LINUX
-from apps.runners.models import Task, Workspace
+from apps.runners.models.workspaces import (
+    Task,
+    Workspace,
+)
 from apps.runners.services.recreate import RecreateService
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError

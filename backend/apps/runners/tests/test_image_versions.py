@@ -8,11 +8,13 @@ from django.contrib.auth import get_user_model
 from apps.harness.models import HarnessSession
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.enums import WorkspaceStatus
-from apps.runners.models import (
+from apps.runners.models.images import (
     CapturedImage,
     ImageInstance,
+)
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
     LifecycleCommand,
-    Runner,
     WorkspaceRecreateRequest,
 )
 from apps.runners.repositories.deletion import DeletionRepository
@@ -372,7 +374,7 @@ def test_retention_labels_describe_every_ready_version(runner, user):
 
 
 def test_definition_generations_follow_the_same_retention(runner, user):
-    from apps.runners.models import ImageDefinition
+    from apps.runners.models.images import ImageDefinition
     from apps.runners.tests.test_image_generations import finish, request
 
     definition = ImageDefinition.objects.create(

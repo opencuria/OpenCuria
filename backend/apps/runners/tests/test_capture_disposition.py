@@ -5,7 +5,11 @@ from unittest.mock import patch
 import pytest
 
 from apps.credentials.services import CredentialSvc
-from apps.runners.models import CaptureRequest, LifecycleCommand, Task
+from apps.runners.models.workspaces import (
+    CaptureRequest,
+    LifecycleCommand,
+    Task,
+)
 from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService

@@ -15,10 +15,12 @@ from django.db import connection, connections, transaction
 from django.utils import timezone
 
 from apps.runners.locking import lock_runner
-from apps.runners.models import (
+from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageInstance,
+)
+from apps.runners.models.workspaces import (
     LifecycleCommand,
     Task,
     Workspace,
@@ -243,7 +245,7 @@ def test_capture_allocation_vs_harness_admission(runner, workspace, launch):
     """Capture and every harness admission contend on real PostgreSQL locks."""
     from apps.harness.harness_service import HarnessService
     from apps.harness.models import HarnessSession
-    from apps.runners.models import CaptureRequest
+    from apps.runners.models.workspaces import CaptureRequest
     from apps.runners.services.capture import CaptureService as Capture
 
     if connection.vendor != "postgresql":
@@ -305,7 +307,7 @@ def test_stale_configuration_vs_inter_child_capture(
     """A stale preflight cannot overwrite the durable inter-child parent hold."""
     from unittest.mock import Mock
 
-    from apps.runners.models import CaptureRequest
+    from apps.runners.models.workspaces import CaptureRequest
     from apps.runners.services.capture import CaptureService as Capture
     from apps.runners.tests.test_capture_pipeline import result
 
@@ -372,7 +374,10 @@ def test_duplicate_capture_completion_finishes_parent_once(
     runner, stopped_workspace, progress, failed
 ):
     """Queued advances and duplicate ACKs finish or hand off exactly once."""
-    from apps.runners.models import CaptureRequest, WorkspaceRecreateRequest
+    from apps.runners.models.workspaces import (
+        CaptureRequest,
+        WorkspaceRecreateRequest,
+    )
     from apps.runners.services.capture import CaptureService as Capture
     from apps.runners.tests.test_capture_pipeline import result
 
@@ -441,7 +446,7 @@ def test_duplicate_capture_completion_finishes_parent_once(
 
 def test_credential_injection_admission_vs_capture(runner, workspace):
     """Credential synchronization and capture admit exactly one lock winner."""
-    from apps.runners.models import CaptureRequest
+    from apps.runners.models.workspaces import CaptureRequest
     from apps.runners.services.capture import CaptureService as Capture
 
     if connection.vendor != "postgresql":

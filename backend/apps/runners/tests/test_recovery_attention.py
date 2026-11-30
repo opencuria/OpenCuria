@@ -7,7 +7,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from apps.runners.models import CaptureRequest, ImageDeletionRequest, LifecycleCommand
+from apps.runners.models.images import ImageDeletionRequest
+from apps.runners.models.workspaces import (
+    CaptureRequest,
+    LifecycleCommand,
+)
 from apps.runners.repositories.deletion import DeletionRepository
 from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import OperationRepository

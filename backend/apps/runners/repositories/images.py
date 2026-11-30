@@ -16,14 +16,14 @@ from ..enums import (
     TaskStatus,
 )
 from ..locking import lock_runner
-from ..models import (
+from ..models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageDeletionRequest,
     ImageInstance,
-    InventoryResource,
-    Task,
 )
+from ..models.inventory import InventoryResource
+from ..models.workspaces import Task
 
 if TYPE_CHECKING:
     from ..catalog import ImageDefinitionSeed

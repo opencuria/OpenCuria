@@ -15,7 +15,7 @@ from common.exceptions import ConflictError
 from ..guest_os import WINDOWS, guest_minimums, normalize_guest_os
 
 if TYPE_CHECKING:
-    from ..models import Runner
+    from ..models.runners import Runner
 
 
 def validate_runner_qemu_limits(runner: Runner) -> None:

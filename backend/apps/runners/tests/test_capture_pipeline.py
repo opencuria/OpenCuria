@@ -2,7 +2,7 @@
 
 import pytest
 
-from apps.runners.models import (
+from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
     WorkspaceRecreateRequest,
@@ -120,7 +120,7 @@ def test_journal_interruption_failure_retains_fence(service, runner, stopped_wor
 def test_retirement_after_clean_stop_preserves_restart_approval(
     service, runner, workspace
 ):
-    from apps.runners.models import ImageInstance
+    from apps.runners.models.images import ImageInstance
 
     base = ImageInstance.objects.create(
         runner=runner,
@@ -233,7 +233,8 @@ def test_full_success_holds_parent_until_recovery(
 
     from asgiref.sync import async_to_sync
 
-    from apps.runners.models import ImageInstance, Task
+    from apps.runners.models.images import ImageInstance
+    from apps.runners.models.workspaces import Task
     from apps.runners.repositories.lifecycle import TaskRepository
     from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.recovery import RecoveryService
@@ -362,7 +363,7 @@ def test_full_success_holds_parent_until_recovery(
 
 
 def test_stopped_capture_final_clear_without_resume(service, runner, stopped_workspace):
-    from apps.runners.models import Task
+    from apps.runners.models.workspaces import Task
 
     ws = stopped_workspace
     ws.save()

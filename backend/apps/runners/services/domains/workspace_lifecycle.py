@@ -38,7 +38,10 @@ from ..workspace_capacity import WorkspaceCapacityService
 from ..workspace_configuration import WorkspaceConfigurationService
 
 if TYPE_CHECKING:
-    from ...models import Task, Workspace
+    from ...models.workspaces import (
+        Task,
+        Workspace,
+    )
     from ...repositories.images import ImageInstanceRepository
     from ...repositories.lifecycle import TaskRepository
     from ...repositories.workspaces import WorkspaceLaunchState, WorkspaceRepository

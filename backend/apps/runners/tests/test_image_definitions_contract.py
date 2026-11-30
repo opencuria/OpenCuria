@@ -17,12 +17,12 @@ from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.catalog import WINDOWS_11_ID
 from apps.runners.enums import RunnerStatus
-from apps.runners.models import (
+from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageDeletionRequest,
-    Runner,
 )
+from apps.runners.models.runners import Runner
 from common.utils import hash_token
 
 from .test_image_definitions_api import _auth_headers, _create_api_key

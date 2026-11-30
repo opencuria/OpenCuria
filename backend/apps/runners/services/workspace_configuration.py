@@ -19,7 +19,10 @@ from ..repositories.workspaces import WorkspaceRepository
 from .workspace_capacity import WorkspaceCapacityService
 
 if TYPE_CHECKING:
-    from ..models import Task, Workspace
+    from ..models.workspaces import (
+        Task,
+        Workspace,
+    )
 
 
 class WorkspaceConfigurationService:

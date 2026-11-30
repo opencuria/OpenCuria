@@ -27,7 +27,10 @@ from apps.plugins.models import (
     PluginSkill,
 )
 from apps.runners.catalog import UBUNTU_24_04_ID, WINDOWS_11_ID
-from apps.runners.models import ImageDefinition, ImageRevision
+from apps.runners.models.images import (
+    ImageDefinition,
+    ImageRevision,
+)
 
 pytestmark = pytest.mark.django_db
 

@@ -5,16 +5,16 @@ from unittest.mock import Mock
 import pytest
 from django.db import connection
 
-from apps.runners.models import (
-    ImageDeletionRequest,
+from apps.runners.models.images import ImageDeletionRequest
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
     LifecycleCommand,
-    Runner,
     Task,
     WorkspaceRecreateRequest,
 )
-from apps.runners.repositories import workspace_requests
+from apps.runners.repositories import recreate as recreate_repository
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
-from apps.runners.repositories.workspace_requests import UNKNOWN_CHILD_DIAGNOSTIC
+from apps.runners.repositories.lifecycle import UNKNOWN_CHILD_DIAGNOSTIC
 from apps.runners.services import RunnerService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.tests.conftest import has_busy_agent
@@ -33,8 +33,8 @@ def test_busy_check_runs_under_runner_lock(
     """Agent admission and recreation must serialize on the same runner lock."""
     _, (image,) = make_line(runner, user)
     ws = qemu_workspace(runner, user, image)
-    lock = Mock(wraps=workspace_requests.lock_runner)
-    monkeypatch.setattr(workspace_requests, "lock_runner", lock)
+    lock = Mock(wraps=recreate_repository.lock_runner)
+    monkeypatch.setattr(recreate_repository, "lock_runner", lock)
 
     def busy(workspace_id) -> bool:
         assert workspace_id == ws.id

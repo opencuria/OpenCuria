@@ -9,12 +9,14 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.organizations.models import Membership
-from apps.runners.models import (
-    CaptureRequest,
+from apps.runners.models.images import (
     ImageDeletionRequest,
     ImageInstance,
+)
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
+    CaptureRequest,
     LifecycleCommand,
-    Runner,
     Task,
     Workspace,
     WorkspaceRecreateRequest,

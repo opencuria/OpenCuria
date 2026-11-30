@@ -22,7 +22,8 @@ from apps.plugins.models import (
     WorkspacePluginActivation,
 )
 from apps.plugins.services import PluginService
-from apps.runners.models import Runner, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import encrypt_value

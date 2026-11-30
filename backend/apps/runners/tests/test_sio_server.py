@@ -12,8 +12,8 @@ from django.utils import timezone
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners import sio_server
 from apps.runners.enums import RunnerStatus, TaskStatus, TaskType, WorkspaceStatus
-from apps.runners.models import (
-    InventorySnapshot,
+from apps.runners.models.inventory import InventorySnapshot
+from apps.runners.models.runners import (
     Runner,
     RunnerSystemMetrics,
 )

@@ -19,7 +19,11 @@ from ...exceptions import RunnerOfflineError, WorkspaceStateError
 # Forward references remain quoted to keep model imports typing-only.
 # ruff: noqa: UP037
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
-    from ...models import Runner, Task, WorkspaceProcess
+    from ...models.runners import Runner
+    from ...models.workspaces import (
+        Task,
+        WorkspaceProcess,
+    )
 
 if TYPE_CHECKING:
     from ...repositories.runners import RunnerRepository

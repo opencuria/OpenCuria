@@ -17,7 +17,10 @@ from ...image_recipes import render_init_script
 from ..capture import CaptureService
 
 if TYPE_CHECKING:
-    from ...models import Task, Workspace
+    from ...models.workspaces import (
+        Task,
+        Workspace,
+    )
 
 if TYPE_CHECKING:
     from ...repositories.images import (
@@ -75,7 +78,7 @@ class ImageLifecycleService:
 
     def _ensure_definition_mutable(self, definition) -> None:
         """Reject runner mutations while a definition is deleted or being removed."""
-        from ...models import ImageDefinition
+        from ...models.images import ImageDefinition
 
         if definition.status in {
             ImageDefinition.Status.PENDING_DELETION,
@@ -94,7 +97,7 @@ class ImageLifecycleService:
 
     async def activate_build_job(self, build, *, created_by=None, message: str = ""):
         """Make an existing runner image selectable, or build it if none exists."""
-        from ...models import ImageInstance
+        from ...models.images import ImageInstance
 
         self._ensure_definition_mutable(build.image_definition)
         instance = await sync_to_async(self.image_instances.get_by_build_job_id)(
@@ -410,7 +413,7 @@ class ImageLifecycleService:
 
     async def activate_image_definition(self, definition_id: uuid.UUID) -> None:
         """Re-activate a deactivated definition."""
-        from ...models import ImageDefinition
+        from ...models.images import ImageDefinition
 
         definition = await sync_to_async(self.image_definitions.get_by_id)(
             definition_id

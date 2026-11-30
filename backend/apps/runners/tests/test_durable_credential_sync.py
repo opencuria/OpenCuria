@@ -8,7 +8,11 @@ import pytest
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.credentials.services import ResolvedCredentials
-from apps.runners.models import LifecycleCommand, Runner, Task
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
+    LifecycleCommand,
+    Task,
+)
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService

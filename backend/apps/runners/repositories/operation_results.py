@@ -12,7 +12,15 @@ from django.db.models import Q
 from django.utils import timezone
 
 from ..locking import lock_runner
-from ..models import ImageBuildJob, ImageInstance, LifecycleCommand, Task, Workspace
+from ..models.images import (
+    ImageBuildJob,
+    ImageInstance,
+)
+from ..models.workspaces import (
+    LifecycleCommand,
+    Task,
+    Workspace,
+)
 from .lifecycle import OperationRepository, TaskRepository
 
 

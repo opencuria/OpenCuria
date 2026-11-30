@@ -12,7 +12,7 @@ from django.utils import timezone
 from ..enums import (
     RunnerStatus,
 )
-from ..models import (
+from ..models.runners import (
     Runner,
     RunnerSystemMetrics,
 )

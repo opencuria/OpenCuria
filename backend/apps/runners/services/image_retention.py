@@ -22,7 +22,10 @@ from ..repositories.image_lines import (
 )
 
 if TYPE_CHECKING:
-    from ..models import CapturedImage, ImageInstance
+    from ..models.images import (
+        CapturedImage,
+        ImageInstance,
+    )
 
 logger = structlog.get_logger(__name__)
 

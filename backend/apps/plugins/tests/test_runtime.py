@@ -27,7 +27,7 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins import runtime as plugin_runtime
 from apps.plugins.models import Plugin
 from apps.plugins.services import PluginService
-from apps.runners.models import Runner
+from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import encrypt_value, hash_token
@@ -613,7 +613,7 @@ def test_stale_workspace_org_relation_fails_closed_without_query(org_ctx):
     PluginService().set_org_activation(
         plugin_id, org_id=org_ctx["org"].id, user=org_ctx["user"], active=True
     )
-    from apps.runners.models import Workspace as _Workspace
+    from apps.runners.models.workspaces import Workspace as _Workspace
 
     bare = _Workspace(id=org_ctx["workspace"].id)
     with CaptureQueriesContext(connection) as queries:

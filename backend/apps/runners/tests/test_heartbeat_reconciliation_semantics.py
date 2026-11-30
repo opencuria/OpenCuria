@@ -8,7 +8,7 @@ from django.utils import timezone
 from apps.credentials.services import CredentialSvc
 from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.runners.enums import ProcessStatus
-from apps.runners.models import WorkspaceProcess
+from apps.runners.models.workspaces import WorkspaceProcess
 from apps.runners.services import RunnerService
 
 
@@ -199,7 +199,7 @@ async def test_auto_stop_releases_claim_when_dispatch_fails(runner, workspace):
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
 async def test_auto_stop_rechecks_busy_session_when_claiming_stop(runner, workspace):
-    from apps.runners.models import Task
+    from apps.runners.models.workspaces import Task
 
     runner.organization.workspace_auto_stop_timeout_minutes = 1
     runner.organization.save(update_fields=["workspace_auto_stop_timeout_minutes"])
@@ -230,7 +230,7 @@ async def test_auto_stop_rechecks_busy_session_when_claiming_stop(runner, worksp
 
 @pytest.mark.django_db(transaction=True)
 def test_current_session_heartbeat_revives_offline_but_old_session_cannot(runner):
-    from apps.runners.models import Runner
+    from apps.runners.models.runners import Runner
     from apps.runners.repositories.runners import RunnerRepository
 
     runner.sid = "current-session"
@@ -298,7 +298,7 @@ def test_heartbeat_cannot_change_lifecycle_owned_workspace(
 def test_stale_heartbeat_snapshot_cannot_overwrite_newer_lifecycle_state(
     runner, workspace, monkeypatch, new_status
 ):
-    from apps.runners.models import Workspace
+    from apps.runners.models.workspaces import Workspace
 
     service = RunnerService()
     service.heartbeat_reconciler.auto_stop_inactive_workspaces = AsyncMock(
@@ -344,7 +344,7 @@ def test_heartbeat_snapshot_cannot_overwrite_newly_admitted_operation(
 
 @pytest.mark.django_db(transaction=True)
 def test_replaced_runner_session_cannot_change_workspace_status(runner, workspace):
-    from apps.runners.models import Runner
+    from apps.runners.models.runners import Runner
 
     service = RunnerService()
     service.heartbeat_reconciler.auto_stop_inactive_workspaces = AsyncMock(
@@ -368,7 +368,7 @@ def _heartbeat_service() -> RunnerService:
 
 def _record_task(runner, workspace, task_type: str, status: str) -> None:
     """Record finished lifecycle history without an owning operation."""
-    from apps.runners.models import Task
+    from apps.runners.models.workspaces import Task
 
     Task.objects.create(
         runner=runner, workspace=workspace, type=task_type, status=status
@@ -472,7 +472,7 @@ def test_failed_provisioning_is_not_recovered_by_heartbeat(
 
 @pytest.mark.django_db(transaction=True)
 def test_failed_workspace_recovery_requires_current_runner_session(runner, workspace):
-    from apps.runners.models import Runner
+    from apps.runners.models.runners import Runner
 
     _record_task(runner, workspace, "create_workspace", "completed")
     workspace.status = "failed"

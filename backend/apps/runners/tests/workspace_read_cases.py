@@ -7,15 +7,15 @@ from typing import Any
 
 from apps.credentials.models import Credential, CredentialService
 from apps.plugins.models import Plugin, WorkspacePluginActivation
-from apps.runners.models import (
+from apps.runners.models.images import (
     CapturedImage,
     ImageBuildJob,
     ImageDefinition,
     ImageInstance,
     ImageRevision,
-    Runner,
-    Workspace,
 )
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_image, create_workspace
 
 

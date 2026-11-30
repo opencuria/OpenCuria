@@ -7,7 +7,10 @@ import pytest
 
 from apps.credentials.services import CredentialSvc
 from apps.runners.enums import TaskStatus, WorkspaceStatus
-from apps.runners.models import CaptureRequest, LifecycleCommand
+from apps.runners.models.workspaces import (
+    CaptureRequest,
+    LifecycleCommand,
+)
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.operation_results import apply_result

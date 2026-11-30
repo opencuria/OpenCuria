@@ -9,7 +9,10 @@ import pytest
 from apps.harness.models import HarnessSession
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.exceptions import WorkspaceNotFoundError
-from apps.runners.models import Task, Workspace
+from apps.runners.models.workspaces import (
+    Task,
+    Workspace,
+)
 from apps.runners.services import RunnerService
 from apps.runners.tests.factories import create_workspace
 

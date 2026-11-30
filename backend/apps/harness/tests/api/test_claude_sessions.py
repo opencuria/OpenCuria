@@ -127,7 +127,7 @@ def claude_api_setup(db, monkeypatch):
 
     from apps.organizations.models import Membership, MembershipRole, Organization
     from apps.runners.enums import RunnerStatus, WorkspaceStatus
-    from apps.runners.models import Runner
+    from apps.runners.models.runners import Runner
 
     org = Organization.objects.create(
         name=f"Claude Harness API {uuid.uuid4().hex[:8]}",

@@ -24,11 +24,11 @@ from ..enums import (
     WorkspaceStatus,
 )
 from ..locking import lock_runner
-from ..models import (
+from ..models.images import ImageInstance
+from ..models.runners import Runner
+from ..models.workspaces import (
     CaptureRequest,
-    ImageInstance,
     LifecycleCommand,
-    Runner,
     Task,
     Workspace,
     WorkspaceRecreateRequest,

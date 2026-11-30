@@ -9,10 +9,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.runners.enums import ProcessStatus, TaskType, WorkspaceStatus
-from apps.runners.models import (
+from apps.runners.models.images import (
     CapturedImage,
-    CaptureRequest,
     ImageInstance,
+)
+from apps.runners.models.workspaces import (
+    CaptureRequest,
     LifecycleCommand,
     Task,
     Workspace,

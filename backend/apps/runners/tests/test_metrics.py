@@ -5,7 +5,10 @@ import pytest
 from django.utils import timezone
 
 from apps.organizations.models import Organization
-from apps.runners.models import Runner, RunnerSystemMetrics
+from apps.runners.models.runners import (
+    Runner,
+    RunnerSystemMetrics,
+)
 from apps.runners.repositories.runners import (
     RunnerSystemMetricsRepository,
 )

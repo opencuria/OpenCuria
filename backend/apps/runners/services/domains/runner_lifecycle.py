@@ -20,7 +20,11 @@ from ...exceptions import RunnerNotFoundError, WorkspaceNotFoundError
 from ..qemu_resources import validate_runner_qemu_limits
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
-    from ...models import Runner, RunnerSystemMetrics, Workspace
+    from ...models.runners import (
+        Runner,
+        RunnerSystemMetrics,
+    )
+    from ...models.workspaces import Workspace
 
 if TYPE_CHECKING:
     from ...repositories.runners import (

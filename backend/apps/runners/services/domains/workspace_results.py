@@ -18,7 +18,7 @@ from ...repositories.workspace_operations import WorkspaceOperationRepository
 from ..recreate import RecreateService
 
 if TYPE_CHECKING:
-    from ...models import Task
+    from ...models.workspaces import Task
     from ...repositories.lifecycle import TaskRepository
     from ...repositories.workspaces import WorkspaceRepository
     from ..infra.frontend_bus import FrontendBusService

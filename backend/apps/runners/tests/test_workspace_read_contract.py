@@ -13,7 +13,10 @@ from apps.accounts.models import APIKeyPermission
 from apps.credentials.models import Credential, CredentialService
 from apps.organizations.models import Membership, MembershipRole
 from apps.plugins.models import Plugin, WorkspacePluginActivation
-from apps.runners.models import ImageDefinition, ImageInstance
+from apps.runners.models.images import (
+    ImageDefinition,
+    ImageInstance,
+)
 from apps.runners.tests.factories import build_version_fields
 from apps.runners.tests.test_image_versions import make_line
 from apps.runners.tests.test_image_versions_api import headers

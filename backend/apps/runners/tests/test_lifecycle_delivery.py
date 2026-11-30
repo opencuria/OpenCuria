@@ -8,7 +8,12 @@ import pytest
 from django.db import connection
 from django.utils import timezone
 
-from apps.runners.models import LifecycleCommand, Runner, Task, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
+    LifecycleCommand,
+    Task,
+    Workspace,
+)
 from apps.runners.repositories.deletion import DeletionRepository
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services.recovery import RecoveryService

@@ -9,12 +9,14 @@ from django.utils import timezone
 
 from apps.organizations.models import Membership, Organization
 from apps.runners.enums import TaskType
-from apps.runners.models import (
+from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageDeletionRequest,
     ImageInstance,
-    InventorySnapshot,
+)
+from apps.runners.models.inventory import InventorySnapshot
+from apps.runners.models.workspaces import (
     LifecycleCommand,
     Task,
     Workspace,

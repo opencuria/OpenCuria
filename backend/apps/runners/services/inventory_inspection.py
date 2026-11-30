@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from common.user_labels import owner_label
 
-from ..models import Runner
+from ..models.runners import Runner
 from ..repositories.disposition import ActivityRepository
 from ..repositories.image_lines import ImageLineRepository
 from ..repositories.inventory import (

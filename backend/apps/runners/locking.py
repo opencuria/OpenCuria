@@ -5,7 +5,7 @@ import uuid
 from django.db import connection
 from django.db.models import F
 
-from .models import Runner
+from .models.runners import Runner
 
 
 def lock_runner(runner_id: uuid.UUID | str) -> Runner:

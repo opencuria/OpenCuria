@@ -17,7 +17,10 @@ from ..repositories.workspaces import WorkspaceRepository
 from .qemu_resources import resolve_qemu_resources
 
 if TYPE_CHECKING:
-    from ..models import Task, Workspace
+    from ..models.workspaces import (
+        Task,
+        Workspace,
+    )
 
 
 class WorkspaceCapacityService:

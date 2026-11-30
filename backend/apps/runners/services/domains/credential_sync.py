@@ -18,7 +18,7 @@ from ...exceptions import RunnerOfflineError
 from ..runner_diagnostics import failure_message
 
 if TYPE_CHECKING:
-    from ...models import Workspace
+    from ...models.workspaces import Workspace
 
 if TYPE_CHECKING:
     from ...repositories.lifecycle import TaskRepository

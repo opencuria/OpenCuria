@@ -3,7 +3,7 @@
 import pytest
 
 from apps.organizations.models import Membership
-from apps.runners.models import LifecycleCommand
+from apps.runners.models.workspaces import LifecycleCommand
 from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services import RunnerService

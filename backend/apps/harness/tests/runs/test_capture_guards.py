@@ -10,7 +10,7 @@ from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
-from apps.runners.models import Workspace
+from apps.runners.models.workspaces import Workspace
 from common.exceptions import ConflictError
 
 
@@ -126,7 +126,7 @@ def test_reservation_uses_runner_then_workspace_lock(harness_workspace, monkeypa
 @pytest.mark.django_db
 @pytest.mark.parametrize("scheduled", [False, True])
 def test_unresolved_fence_blocks_reservation(harness_workspace, scheduled):
-    from apps.runners.models import Task
+    from apps.runners.models.workspaces import Task
 
     session = session_for(harness_workspace)
     task = Task.objects.create(
@@ -154,7 +154,7 @@ def test_unresolved_fence_blocks_reservation(harness_workspace, scheduled):
 )
 def test_interaction_target_applies_the_interaction_fence(harness_workspace, fence):
     """The routing read fences like ensure_interactions_available, unless skipped."""
-    from apps.runners.models import Task
+    from apps.runners.models.workspaces import Task
     from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 
     if "current_task" in fence:

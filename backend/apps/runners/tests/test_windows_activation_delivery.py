@@ -19,7 +19,11 @@ from apps.licensing.models import (
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.enums import TaskType, WorkspaceStatus
 from apps.runners.guest_os import LINUX, WINDOWS
-from apps.runners.models import ImageInstance, LifecycleCommand, Workspace
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.workspaces import (
+    LifecycleCommand,
+    Workspace,
+)
 from apps.runners.repositories.lifecycle import (
     SECRET_PAYLOAD_KEYS,
     WINDOWS_ACTIVATION_KEY,

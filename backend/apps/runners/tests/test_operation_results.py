@@ -7,7 +7,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from apps.runners.models import LifecycleCommand, Task, Workspace
+from apps.runners.models.workspaces import (
+    LifecycleCommand,
+    Task,
+    Workspace,
+)
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import apply_result
