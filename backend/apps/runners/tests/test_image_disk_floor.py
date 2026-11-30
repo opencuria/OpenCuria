@@ -26,8 +26,7 @@ from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
-from apps.runners.tests.conftest import has_busy_agent
-from apps.runners.tests.test_inventory_persistence import scan
+from apps.runners.tests.support import has_busy_agent, scan
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(transaction=True)

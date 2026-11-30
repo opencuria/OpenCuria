@@ -10,23 +10,12 @@ from apps.runners.models.workspaces import (
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.infra.frontend_bus import FrontendBusService
-from apps.runners.services.operation_results import apply_result
 from apps.runners.services.runner_diagnostics import FAILED
-from apps.runners.tests.conftest import has_busy_agent
 from apps.runners.tests.factories import capture_version_fields
-from apps.runners.tests.test_services import service as service
-from apps.runners.tests.test_services import sio_mock as sio_mock
+from apps.runners.tests.support import has_busy_agent, result
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
-
-
-def result(service, runner, task, event, **extra):
-    row = LifecycleCommand.objects.get(task=task)
-    data = OperationRepository.envelope(
-        row, {"task_id": str(task.id), "workspace_id": str(task.workspace_id), **extra}
-    )
-    return apply_result(service, str(runner.id), event, data)
 
 
 def test_automatic_stop_capture_resume(service, runner, workspace):

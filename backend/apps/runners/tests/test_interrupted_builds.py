@@ -9,8 +9,7 @@ from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.operation_results import apply_result
-from apps.runners.tests.test_image_generations import definition as definition
-from apps.runners.tests.test_image_generations import finish, request
+from apps.runners.tests.support import finish_build, request_build
 
 pytestmark = pytest.mark.django_db
 
@@ -22,9 +21,9 @@ def test_interruption_and_explicit_close_reconcile_build_assignment(
 ):
     current = None
     if has_current:
-        job, current, task = request(definition, runner, user)
-        assert finish(job, current, task)
-    job, image, task = request(definition, runner, user)
+        job, current, task = request_build(definition, runner, user)
+        assert finish_build(job, current, task)
+    job, image, task = request_build(definition, runner, user)
     if not closed_directly:
         OperationRepository.intervene(task, "Build interrupted; intervention required")
         job.refresh_from_db()
@@ -54,9 +53,9 @@ def test_interruption_and_explicit_close_reconcile_build_assignment(
     assert job.pending_generation_id is None
     assert job.current_generation_id == (current.id if current else None)
     # A retry receives a new generation and independent lifecycle identity.
-    job, retried, retry_task = request(definition, runner, user)
+    job, retried, retry_task = request_build(definition, runner, user)
     assert retried.id != image.id and retry_task.id != task.id
-    assert finish(job, retried, retry_task)
+    assert finish_build(job, retried, retry_task)
     job.refresh_from_db()
     assert job.status == "active" and job.current_generation_id == retried.id
 
@@ -66,13 +65,13 @@ def test_interruption_and_explicit_close_reconcile_build_assignment(
 def test_exact_late_result_resolves_intervention_without_overwriting_newer_build(
     definition, runner, user, newer_build, successful
 ):
-    job, image, task = request(definition, runner, user)
+    job, image, task = request_build(definition, runner, user)
     command = LifecycleCommand.objects.get(task=task)
     data = OperationRepository.envelope(command, command.payload)
     OperationRepository.intervene(task, "Deadline exceeded; intervention required")
     newer = None
     if newer_build:
-        job, newer, newer_task = request(definition, runner, user)
+        job, newer, newer_task = request_build(definition, runner, user)
     data.update(execution_finished=True, outcome_known=True)
     if successful:
         data["image_path"] = image.runner_ref
@@ -105,7 +104,7 @@ def test_wrong_runner_cannot_fail_build_or_close_interruption(
 
     from common.exceptions import NotFoundError
 
-    job, image, task = request(definition, runner, user)
+    job, image, task = request_build(definition, runner, user)
     command = LifecycleCommand.objects.get(task=task)
     data = OperationRepository.envelope(command, command.payload)
     assert not apply_result(

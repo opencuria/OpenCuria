@@ -25,8 +25,8 @@ from apps.runners.repositories.processes import WorkspaceProcessRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
-from apps.runners.tests.conftest import has_busy_agent
 from apps.runners.tests.factories import capture_version_fields, create_workspace
+from apps.runners.tests.support import has_busy_agent
 from common.exceptions import ConflictError
 
 PROCESS_DEFINITIONS = [

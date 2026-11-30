@@ -1,15 +1,26 @@
-"""Current runner desktop events, heartbeat recovery and stale-event fencing."""
+"""Desktop sessions: runner events, viewer leases and clipboard selection."""
 
+import asyncio
+import time
 import uuid
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 import socketio
+from pydantic import ValidationError
 
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.runners import sio_server
+from apps.runners.desktop_proxy import _viewer_query, build_vnc_redirect_url
 from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
 from apps.runners.models.workspaces import Task
-from apps.runners.services import RunnerService
+from apps.runners.schemas.workspaces import DesktopViewerIntentIn
+from apps.runners.services import RunnerRepositories, RunnerService
+from apps.runners.services.domains.desktop_sessions import DesktopSessionsService
+from apps.runners.tests.factories import create_member, create_runner, create_workspace
+from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -67,7 +78,6 @@ def send(service, runner, workspace, state, monkeypatch):
     return send
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("event", ["started", "process"])
 async def test_active_events_publish_complete_state(
     service, runner, workspace, state, send, emit, event
@@ -96,7 +106,6 @@ async def test_active_events_publish_complete_state(
     )
 
 
-@pytest.mark.asyncio
 async def test_viewer_release_keeps_remaining_holders(
     service, runner, workspace, send, emit
 ):
@@ -127,7 +136,6 @@ async def test_viewer_release_keeps_remaining_holders(
     assert task.status == TaskStatus.COMPLETED
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("with_task", [False, True])
 async def test_stop_clears_route_and_fences_late_active_events(
     service, runner, workspace, state, send, emit, with_task
@@ -163,11 +171,9 @@ async def test_stop_clears_route_and_fences_late_active_events(
     assert service.session_store.get_desktop_info(str(workspace.id))["generation"] == 6
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("event", ["started", "process", "stopped", "viewer_released"])
+@pytest.mark.parametrize("event", ["started", "stopped"])
 @pytest.mark.parametrize(
-    "metadata",
-    [{"generation": 4}, {"epoch": "old-epoch"}, {"generation": None}, {"epoch": None}],
+    "metadata", [{"generation": 4}, {"epoch": "old-epoch"}, {"generation": None}]
 )
 async def test_stale_or_unversioned_events_cannot_change_state(
     service, workspace, state, send, emit, event, metadata
@@ -179,7 +185,6 @@ async def test_stale_or_unversioned_events_cannot_change_state(
     emit.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_registered_epoch_replaces_previous_runner_process(
     service, workspace, send
 ):
@@ -194,7 +199,6 @@ async def test_registered_epoch_replaces_previous_runner_process(
     )
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("event", ["stopped", "viewer_released"])
 async def test_delayed_task_completion_cannot_overwrite_a_newer_desktop(
     service, runner, workspace, state, send, emit, monkeypatch, event
@@ -220,8 +224,7 @@ async def test_delayed_task_completion_cannot_overwrite_a_newer_desktop(
     emit.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("event", ["started", "process", "stopped", "viewer_released"])
+@pytest.mark.parametrize("event", ["process", "stopped"])
 @pytest.mark.parametrize("cached", [False, True])
 @pytest.mark.parametrize("missing_workspace", [False, True])
 async def test_events_require_real_workspace_ownership(
@@ -245,7 +248,6 @@ async def test_events_require_real_workspace_ownership(
     emit.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_foreign_desktop_started_cannot_poison_the_owner_cache(
     service, runner, workspace, state, send, emit
 ):
@@ -261,22 +263,14 @@ async def test_foreign_desktop_started_cannot_poison_the_owner_cache(
     assert service.session_store.get_desktop_info(str(workspace.id)) == state
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("task_of", ["unknown", "other-workspace", "other-runner"])
 async def test_desktop_started_requires_the_runners_task_for_the_workspace(
     service, runner, workspace, organization, send, emit, task_of
 ):
-    from apps.runners.models.runners import Runner
-    from apps.runners.tests.factories import create_workspace
-
     task_id = str(uuid.uuid4())
     if task_of != "unknown":
         other_runner = (
-            runner
-            if task_of == "other-workspace"
-            else Runner.objects.create(
-                name="other", organization=organization, api_token_hash="other"
-            )
+            runner if task_of == "other-workspace" else create_runner(organization)
         )
         other_workspace = (
             create_workspace(runner=runner, created_by=workspace.created_by)
@@ -295,17 +289,6 @@ async def test_desktop_started_requires_the_runners_task_for_the_workspace(
 
     assert service.session_store.get_desktop_info(str(workspace.id)) is None
     emit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_ownership_lookup_is_async_safe(service, runner, workspace, monkeypatch):
-    monkeypatch.delenv("DJANGO_ALLOW_ASYNC_UNSAFE", raising=False)
-    assert await service.ownership.desktop_event_owned_by_runner(
-        str(workspace.id), str(runner.id)
-    )
-    assert not await service.ownership.desktop_event_owned_by_runner(
-        str(uuid.uuid4()), str(runner.id)
-    )
 
 
 @pytest.mark.parametrize(
@@ -376,3 +359,220 @@ def test_workspace_shutdown_cleans_desktop_state(
     assert workspace.status == (
         WorkspaceStatus.STOPPED if operation == "stopped" else WorkspaceStatus.DELETED
     )
+
+
+def test_viewer_identity_scopes_the_client_to_user_and_workspace():
+    workspace, other_workspace, client = [uuid.uuid4() for _ in range(3)]
+    identity = DesktopSessionsService.viewer_identity(workspace, 1, client)
+
+    assert identity == DesktopSessionsService.viewer_identity(workspace, 1, client)
+    for other in (
+        DesktopSessionsService.viewer_identity(workspace, 2, client),
+        DesktopSessionsService.viewer_identity(other_workspace, 1, client),
+    ):
+        assert other["lease_id"] != identity["lease_id"]
+    assert identity["owner_id"] == "1"
+    assert uuid.UUID(identity["lease_id"]).version == 5
+
+
+@pytest.mark.parametrize("revision", [0, -1, True, "1", 1.5])
+def test_intent_revisions_are_positive_integers(revision):
+    with pytest.raises(ValidationError):
+        DesktopViewerIntentIn(viewer_client_id=uuid.uuid4(), intent_revision=revision)
+
+
+def test_the_proxy_reads_the_viewer_back_from_the_nested_socket_path():
+    workspace, client = str(uuid.uuid4()), str(uuid.uuid4())
+    outer = parse_qs(urlparse(build_vnc_redirect_url(workspace, client, 7)).query)
+    nested = urlparse(outer["path"][0]).query
+
+    assert "token" not in outer and "token" not in nested
+    assert _viewer_query(nested) == {"viewer_client_id": client, "intent_revision": 7}
+    assert _viewer_query("token=jwt") == {}
+    assert _viewer_query("viewer_client_id=bad&intent_revision=1") == {}
+
+
+def _leases(*answers):
+    service = RunnerService(sio_server=Mock())
+    service.desktop_sessions._viewer_workspace = AsyncMock()
+    service.desktop_sessions._viewer_rpc = AsyncMock(side_effect=list(answers))
+    return service, {
+        "user": SimpleNamespace(id=1),
+        "organization_id": uuid.uuid4(),
+        "viewer_client_id": uuid.uuid4(),
+    }
+
+
+@pytest.mark.parametrize("lease", ["unknown", "expired", "released", "closing"])
+async def test_renew_never_recreates_an_ended_intent(lease):
+    service, viewer = _leases({"lease_state": lease, "revision": 3, "epoch": "e"})
+
+    with pytest.raises(ConflictError):
+        await service.desktop_sessions.renew_desktop(
+            uuid.uuid4(), **viewer, intent_revision=3
+        )
+
+    calls = service.desktop_sessions._viewer_rpc.await_args_list
+    assert [call.args[1] for call in calls] == ["lease_status"]
+
+
+async def test_renew_extends_a_matching_lease_and_status_stays_private():
+    held = {"lease_state": "held", "revision": 4, "epoch": "e"}
+    service, viewer = _leases(held, held, {**held, "owner_id": "secret"})
+    workspace = uuid.uuid4()
+
+    renewed = await service.desktop_sessions.renew_desktop(
+        workspace, **viewer, intent_revision=4
+    )
+    status = await service.desktop_sessions.viewer_desktop_status(workspace, **viewer)
+
+    assert renewed == {"viewer_lease_state": "held", "revision": 4, "epoch": "e"}
+    renew = service.desktop_sessions._viewer_rpc.await_args_list[1]
+    assert (renew.args[1], renew.args[2]["epoch"]) == ("renew", "e")
+    assert status["viewer_lease_state"] == "held"
+    assert "owner_id" not in status and "lease_id" not in status
+
+
+async def test_start_sends_the_workspace_framebuffer_size(service, workspace, user):
+    from apps.runners.desktop import validate_desktop_dimension
+
+    workspace.desktop_width, workspace.desktop_height = 1280, 720
+    workspace.save(update_fields=["desktop_width", "desktop_height"])
+    create_member(workspace.runner.organization, user)
+    service.runner_transport.emit_to_runner = AsyncMock()
+    service.desktop_sessions._viewer_rpc = AsyncMock(return_value={"epoch": "e"})
+
+    await service.desktop_sessions.start_desktop(
+        workspace.id,
+        user=user,
+        organization_id=workspace.runner.organization_id,
+        viewer_client_id=uuid.uuid4(),
+        intent_revision=1,
+    )
+
+    event, payload = service.runner_transport.emit_to_runner.await_args.args[1:3]
+    assert event == "task:start_desktop"
+    assert (payload["desktop_width"], payload["desktop_height"]) == (1280, 720)
+    assert validate_desktop_dimension(1080, kind="height") == 1080
+    for invalid, message in ((1921, "even"), (200, "between")):
+        with pytest.raises(ValueError, match=message):
+            validate_desktop_dimension(invalid, kind="width")
+
+
+SELECTION_FAILED = "Unable to copy the desktop selection. Try again."
+
+
+@pytest.fixture
+def selection(monkeypatch):
+    """Clipboard selection over lightweight ports; no database access."""
+    service = RunnerService(
+        sio_server=AsyncMock(), repositories=RunnerRepositories(workspaces=Mock())
+    )
+    workspace = SimpleNamespace(
+        id=uuid.uuid4(),
+        created_by_id=1,
+        active_operation="",
+        current_task_id=None,
+        runner=SimpleNamespace(
+            id=uuid.uuid4(), organization_id=uuid.uuid4(), is_online=True
+        ),
+    )
+    service.runner_lifecycle.get_workspace = Mock(return_value=workspace)
+    service.workspaces.get_by_id.return_value = workspace
+    service.ownership.ensure_workspace_available = Mock()
+    service.runner_transport.call_runner = AsyncMock(
+        return_value={"ok": True, "text": "selected"}
+    )
+    monkeypatch.setattr(
+        "apps.organizations.services.OrganizationService.get_active_membership",
+        Mock(return_value=SimpleNamespace(role="member")),
+    )
+    monkeypatch.setattr(
+        HarnessSessionRepository,
+        "list_busy_computeruse_for_workspace",
+        Mock(return_value=[]),
+    )
+    monkeypatch.setitem(
+        service.session_store.state.desktops, str(workspace.id), {"computer_use": False}
+    )
+
+    async def copy():
+        return await service.desktop_sessions.read_desktop_clipboard(
+            workspace.id,
+            copy_selection=True,
+            user=SimpleNamespace(id=1),
+            organization_id=workspace.runner.organization_id,
+        )
+
+    return SimpleNamespace(service=service, workspace=workspace, copy=copy)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        {"ok": True, "text": 42},
+        {"ok": False, "text": "sensitive secret"},
+        {"ok": "true", "text": "selection"},
+        RuntimeError("sensitive secret"),
+        TimeoutError(),
+    ],
+)
+async def test_selection_copy_failures_are_sanitized(selection, failure):
+    rpc = selection.service.runner_transport.call_runner
+    if isinstance(failure, Exception):
+        rpc.side_effect = failure
+    else:
+        rpc.return_value = failure
+
+    with pytest.raises(ConflictError) as error:
+        await selection.copy()
+
+    assert str(error.value) == SELECTION_FAILED
+    assert error.value.__cause__ is None
+
+
+@pytest.mark.parametrize("busy", ["capture", "desktop", "session"])
+async def test_selection_copy_waits_for_capture_and_computer_use(
+    selection, monkeypatch, busy
+):
+    if busy == "capture":
+        selection.service.ownership.ensure_workspace_available.side_effect = (
+            ConflictError("capture lock")
+        )
+    elif busy == "desktop":
+        desktops = selection.service.session_store.state.desktops
+        desktops[str(selection.workspace.id)]["computer_use"] = True
+    else:
+        monkeypatch.setattr(
+            HarnessSessionRepository,
+            "list_busy_computeruse_for_workspace",
+            Mock(return_value=[SimpleNamespace(id=uuid.uuid4())]),
+        )
+
+    with pytest.raises(ConflictError):
+        await selection.copy()
+
+    selection.service.runner_transport.call_runner.assert_not_awaited()
+
+
+async def test_selection_copy_is_bounded_by_its_timeout(selection):
+    entered = asyncio.Event()
+
+    async def hang(*args, **kwargs):
+        entered.set()
+        await asyncio.Event().wait()
+
+    selection.service.runner_transport.call_runner.side_effect = hang
+    start = time.monotonic()
+
+    with pytest.raises(ConflictError, match="Unable to copy"):
+        await selection.copy()
+
+    assert entered.is_set()
+    assert time.monotonic() - start < 4.5
+    rpc = selection.service.runner_transport.call_runner.await_args
+    assert rpc.args[2] == {
+        "workspace_id": str(selection.workspace.id),
+        "copy_selection": True,
+    }

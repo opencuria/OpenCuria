@@ -17,8 +17,6 @@ from apps.runners.repositories.deletion_progress import DeletionProgressReposito
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recovery import RecoveryService
-from apps.runners.tests.test_services import service as service
-from apps.runners.tests.test_services import sio_mock as sio_mock
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
@@ -124,6 +122,11 @@ def test_sanitized_outbox_and_offline_expiry(runner, workspace):
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
 async def test_old_session_heartbeat_callback_fenced(runner):
+    """Only the current session may report; an offline one only its health."""
+    from asgiref.sync import sync_to_async
+
+    from apps.runners.models.runners import Runner
+    from apps.runners.repositories.runners import RunnerRepository
     from apps.runners.sio_server import _require_runner_id
 
     transport = AsyncMock()
@@ -133,6 +136,24 @@ async def test_old_session_heartbeat_callback_fenced(runner):
     )
     assert await _require_runner_id(transport, "old-sid", "runner:heartbeat") is None
     assert await _require_runner_id(transport, "old-sid", "operation:result") is None
+
+    runner.status = "offline"
+    await sync_to_async(runner.save)()
+    assert await _require_runner_id(transport, runner.sid, "runner:heartbeat") == str(
+        runner.id
+    )
+    assert await _require_runner_id(transport, runner.sid, "runner:inventory") is None
+
+    stale = await Runner.objects.aget(pk=runner.pk)
+    await sync_to_async(RunnerRepository.update_heartbeat)(stale)
+    await sync_to_async(runner.refresh_from_db)()
+    assert runner.status == "online"
+    await Runner.objects.filter(pk=runner.pk).aupdate(
+        sid="replacement-session", status="offline"
+    )
+    await sync_to_async(RunnerRepository.update_heartbeat)(stale)
+    await sync_to_async(runner.refresh_from_db)()
+    assert (runner.status, runner.sid) == ("offline", "replacement-session")
 
 
 def test_fresh_execution_heartbeat_suppresses_duplicate_delivery(runner, workspace):

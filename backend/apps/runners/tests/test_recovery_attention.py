@@ -20,9 +20,7 @@ from apps.runners.repositories.workspace_operations import WorkspaceOperationRep
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.operation_results import apply_result
-from apps.runners.tests.test_runner_activity import detail
-from apps.runners.tests.test_services import service as service
-from apps.runners.tests.test_services import sio_mock as sio_mock
+from apps.runners.tests.support import storage_detail as detail
 
 pytestmark = pytest.mark.django_db
 

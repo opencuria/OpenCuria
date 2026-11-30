@@ -27,9 +27,8 @@ from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.qemu_resources import resolve_qemu_resources
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
-from apps.runners.tests.conftest import has_busy_agent
-from apps.runners.tests.factories import create_workspace
-from apps.runners.tests.test_image_versions import make_line, qemu_workspace
+from apps.runners.tests.factories import create_workspace, make_line, qemu_workspace
+from apps.runners.tests.support import has_busy_agent
 from common.exceptions import ConflictError
 
 
@@ -60,8 +59,7 @@ def built_image(runner, user, base_distro: str = "windows:11") -> ImageInstance:
 def test_captured_versions_report_guest_os_and_disk_floor(runner, user, organization):
     from apps.accounts.models import APIKeyPermission
     from apps.organizations.models import Membership, MembershipRole
-    from apps.runners.tests.test_image_versions_api import headers
-
+    from apps.runners.tests.factories import api_headers as headers
     Membership.objects.create(
         user=user, organization=organization, role=MembershipRole.MEMBER
     )
@@ -94,8 +92,7 @@ def test_captured_versions_report_guest_os_and_disk_floor(runner, user, organiza
 def test_workspace_reports_the_guest_os_of_its_image(runner, user, organization):
     from apps.accounts.models import APIKeyPermission
     from apps.organizations.models import Membership, MembershipRole
-    from apps.runners.tests.test_image_versions_api import headers
-
+    from apps.runners.tests.factories import api_headers as headers
     Membership.objects.create(
         user=user, organization=organization, role=MembershipRole.MEMBER
     )

@@ -14,7 +14,6 @@ import pytest
 from django.db import connection, connections, transaction
 from django.utils import timezone
 
-from apps.runners.locking import lock_runner
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -35,59 +34,21 @@ from apps.runners.repositories.workspace_operations import WorkspaceOperationRep
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
-from apps.runners.tests.conftest import has_busy_agent
-from apps.runners.tests.test_image_deletion_coordinator import image
-from apps.runners.tests.test_image_deletion_coordinator import request as delete_request
+from apps.runners.tests.support import (
+    has_busy_agent,
+    published_image,
+    race,
+    request_deletion,
+)
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def race(runner, left, right):
-    """Prove both connections are blocked in PostgreSQL before releasing them."""
-    if connection.vendor != "postgresql":
-        pytest.skip("requires real PostgreSQL row locks")
-    pids = Queue()
-
-    def worker(fn):
-        connections.close_all()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute("SET lock_timeout = '10s'")
-                cursor.execute("SELECT pg_backend_pid()")
-                pids.put(cursor.fetchone()[0])
-            return fn()
-        finally:
-            connections.close_all()
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        with transaction.atomic():
-            lock_runner(runner.id)
-            futures = [pool.submit(worker, fn) for fn in (left, right)]
-            ids = [pids.get(timeout=5), pids.get(timeout=5)]
-            assert ids[0] != ids[1]
-            deadline = time.monotonic() + 5
-            while True:
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT count(*) FROM pg_stat_activity "
-                        "WHERE pid IN (%s, %s) AND wait_event_type = 'Lock'",
-                        ids,
-                    )
-                    blocked = cursor.fetchone()[0]
-                if blocked == 2:
-                    break
-                assert time.monotonic() < deadline, (
-                    "both workers must reach real DB lock contention"
-                )
-                time.sleep(0.01)
-        return [f.result(timeout=15) for f in futures]
-
-
 def test_selection_vs_retirement(runner, user):
     if connection.vendor != "postgresql":
         pytest.skip("PostgreSQL only")
-    base = image(runner, user)
+    base = published_image(runner, user)
 
     def select():
         try:
@@ -116,7 +77,7 @@ def test_selection_vs_retirement(runner, user):
         except ConflictError:
             return None
 
-    selected, plan = race(runner, select, lambda: delete_request(runner, user, base))
+    selected, plan = race(runner, select, lambda: request_deletion(runner, user, base))
     base.refresh_from_db()
     assert base.status == "pending_deletion"
     assert plan["id"]
@@ -309,8 +270,7 @@ def test_stale_configuration_vs_inter_child_capture(
 
     from apps.runners.models.workspaces import CaptureRequest
     from apps.runners.services.capture import CaptureService as Capture
-    from apps.runners.tests.test_capture_pipeline import result
-
+    from apps.runners.tests.support import result
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")
     configuration = WorkspaceConfigurationService()
@@ -379,8 +339,7 @@ def test_duplicate_capture_completion_finishes_parent_once(
         WorkspaceRecreateRequest,
     )
     from apps.runners.services.capture import CaptureService as Capture
-    from apps.runners.tests.test_capture_pipeline import result
-
+    from apps.runners.tests.support import result
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")
     workspace = stopped_workspace

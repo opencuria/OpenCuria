@@ -1,0 +1,181 @@
+"""Runner REST API: registration, settings scopes, metrics and operations."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from apps.accounts.models import APIKeyPermission
+from apps.runners.models.runners import Runner, RunnerSystemMetrics
+from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.tests.factories import (
+    api_client,
+    create_org,
+    create_runner,
+    create_workspace,
+)
+from common.utils import hash_token
+
+pytestmark = pytest.mark.django_db
+RUNNERS = [APIKeyPermission.RUNNERS_READ, APIKeyPermission.RUNNERS_WRITE]
+
+
+def _metrics(runner: Runner, *, minutes_ago: int, cpu: float, vm_metrics=None):
+    RunnerSystemMetrics.objects.create(
+        runner=runner,
+        timestamp=timezone.now() - timedelta(minutes=minutes_ago),
+        cpu_usage_percent=cpu,
+        ram_used_bytes=1,
+        ram_total_bytes=2,
+        disk_used_bytes=3,
+        disk_total_bytes=4,
+        vm_metrics=vm_metrics or {},
+    )
+
+
+def test_list_shows_the_organizations_runners(runner, admin, organization):
+    create_runner(create_org())
+
+    response = api_client(admin, organization, RUNNERS).get("/api/v1/runners/")
+
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()] == [str(runner.id)]
+
+
+def test_create_returns_the_token_once_and_stores_its_hash(admin, organization):
+    response = api_client(admin, organization, RUNNERS).post(
+        "/api/v1/runners/", data={"name": "my-runner"}, content_type="application/json"
+    )
+
+    assert response.status_code == 201
+    data = response.json()
+    runner = Runner.objects.get(id=data["id"])
+    assert data["name"] == "my-runner"
+    assert runner.organization_id == organization.id
+    assert runner.api_token_hash == hash_token(data["api_token"])
+    assert runner.api_token_hash != data["api_token"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "granted", "required"),
+    [
+        ("patch", "", APIKeyPermission.RUNNERS_READ, APIKeyPermission.RUNNERS_WRITE),
+        (
+            "get",
+            "metrics/latest/",
+            APIKeyPermission.WORKSPACES_READ,
+            APIKeyPermission.RUNNERS_READ,
+        ),
+        (
+            "get",
+            "metrics/history/",
+            APIKeyPermission.WORKSPACES_READ,
+            APIKeyPermission.RUNNERS_READ,
+        ),
+    ],
+)
+def test_runner_settings_and_metrics_require_runner_scopes(
+    admin, organization, method, path, granted, required
+):
+    """An admin's narrowly scoped key cannot change runner limits or read metrics."""
+    runner = create_runner(organization, qemu_max_vcpus=8)
+    url = f"/api/v1/runners/{runner.id}/{path}"
+    body = (
+        {"data": json.dumps({"qemu_max_vcpus": 1}), "content_type": "application/json"}
+        if method == "patch"
+        else {}
+    )
+
+    def call(permission):
+        return getattr(api_client(admin, organization, [permission]), method)(
+            url, **body
+        )
+
+    denied = call(granted)
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "permission_denied"
+    runner.refresh_from_db()
+    assert runner.qemu_max_vcpus == 8
+    assert call(required).status_code != 403
+
+
+def test_metrics_latest_and_windowed_history(runner, admin, organization):
+    client = api_client(admin, organization, RUNNERS)
+    latest = f"/api/v1/runners/{runner.id}/metrics/latest/"
+    assert client.get(latest).status_code == 404
+
+    _metrics(runner, minutes_ago=5 * 60, cpu=1.0)
+    _metrics(runner, minutes_ago=90, cpu=2.0)
+    _metrics(runner, minutes_ago=30, cpu=3.0)
+
+    assert client.get(latest).json()["cpu_usage_percent"] == 3.0
+    history = client.get(f"/api/v1/runners/{runner.id}/metrics/history/?hours=2")
+    assert [row["cpu_usage_percent"] for row in history.json()] == [2.0, 3.0]
+
+
+def test_members_only_get_vm_metrics_of_their_workspaces(
+    runner, admin, colleague, organization
+):
+    """Workspaces are private: other users' VM usage stays with admins."""
+    own = create_workspace(runner=runner, created_by=colleague)
+    other = create_workspace(runner=runner, created_by=admin)
+    _metrics(
+        runner,
+        minutes_ago=1,
+        cpu=5.0,
+        vm_metrics={str(own.id): {"cpu": 1}, str(other.id): {"cpu": 2}},
+    )
+    as_member = api_client(colleague, organization, [APIKeyPermission.RUNNERS_READ])
+    latest = f"/api/v1/runners/{runner.id}/metrics/latest/"
+    history = f"/api/v1/runners/{runner.id}/metrics/history/"
+
+    assert as_member.get(latest).json()["vm_metrics"] == {str(own.id): {"cpu": 1}}
+    assert [row["vm_metrics"] for row in as_member.get(history).json()] == [
+        {str(own.id): {"cpu": 1}}
+    ]
+    as_admin = api_client(admin, organization, RUNNERS)
+    assert set(as_admin.get(latest).json()["vm_metrics"]) == {str(own.id), str(other.id)}
+
+
+def test_foreign_org_runner_metrics_are_not_found(admin, organization):
+    foreign = create_runner(create_org())
+    _metrics(foreign, minutes_ago=1, cpu=5.0)
+    client = api_client(admin, organization, RUNNERS)
+
+    for suffix in ("latest", "history"):
+        response = client.get(f"/api/v1/runners/{foreign.id}/metrics/{suffix}/")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Runner not found"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_operation_inspection_hides_payload_and_retry_needs_its_task_scope(
+    offline_runner, owner, organization
+):
+    workspace = create_workspace(runner=offline_runner, created_by=owner)
+    task = TaskRepository.create(
+        task_id=uuid.uuid4(),
+        runner=offline_runner,
+        workspace=workspace,
+        task_type="stop_workspace",
+    )
+    reader = api_client(owner, organization, [APIKeyPermission.RUNNERS_READ])
+    retry_url = f"/api/v1/runners/operations/{task.id}/retry/"
+
+    response = reader.get(f"/api/v1/runners/operations/{task.id}/")
+
+    assert response.status_code == 200
+    assert response.json()["evidence"]["status"] == "unknown"
+    assert "payload" not in response.json()
+    assert reader.post(retry_url).status_code == 403
+    update = APIKeyPermission.WORKSPACES_UPDATE
+    unscoped = api_client(owner, organization, [update]).post(retry_url)
+    assert unscoped.status_code == 403
+    assert unscoped.json()["detail"] == "Operation-specific lifecycle scope required"
+    # The stop scope passes the gate; the offline runner then blocks the retry.
+    scoped = api_client(owner, organization, [update, APIKeyPermission.WORKSPACES_STOP])
+    assert scoped.post(retry_url).status_code == 409

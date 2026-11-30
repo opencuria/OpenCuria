@@ -1,70 +1,18 @@
 """Interrupted capture children must release reservations without losing images."""
 
-from unittest.mock import patch
 
 import pytest
 
-from apps.credentials.services import CredentialSvc
 from apps.runners.models.workspaces import (
-    CaptureRequest,
-    LifecycleCommand,
     Task,
 )
 from apps.runners.repositories.disposition import DispositionRepository
-from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.disposition import DispositionService
-from apps.runners.tests.conftest import has_busy_agent
-from apps.runners.tests.test_capture_pipeline import result
-from apps.runners.tests.test_services import service as service
-from apps.runners.tests.test_services import sio_mock as sio_mock
+from apps.runners.tests.support import has_busy_agent, interrupted_capture
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
-
-
-def interrupted_capture(service, runner, workspace, phase: str):
-    """Allocate a real capture and fence its requested child phase."""
-    workspace.credentials_present = True
-    workspace.save()
-    _, child = CaptureService.allocate(
-        workspace.id, "interrupted capture", has_busy_agent=has_busy_agent
-    )
-    if phase != "stop":
-        assert result(
-            service, runner, child, "workspace:stopped", credentials_present=False
-        )
-        CaptureService.tick()
-    request = CaptureRequest.objects.get(workspace=workspace)
-    if phase == "resume":
-        assert result(
-            service,
-            runner,
-            request.child,
-            "image_artifact:created",
-            image_artifact_id="/retained-capture.qcow2",
-            name="interrupted capture",
-            size_bytes=123,
-        )
-        with patch.object(
-            CredentialSvc,
-            "resolve_workspace_credentials",
-            side_effect=RuntimeError("credential unavailable"),
-        ):
-            CaptureService.tick()
-        request.refresh_from_db()
-    assert request.phase == phase
-    OperationRepository.intervene(request.child, "Unknown child outcome")
-    command = LifecycleCommand.objects.get(task=request.child)
-    evidence = {
-        "status": "unknown",
-        "instance_id": "exclusive-current-process",
-        "execution_finished": True,
-        "outcome_known": False,
-        "quiescent": True,
-        "identity": OperationRepository.envelope(command, {}),
-    }
-    return request, command, evidence
 
 
 @pytest.mark.parametrize("phase", ["stop", "capture", "resume"])

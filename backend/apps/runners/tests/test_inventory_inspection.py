@@ -22,7 +22,7 @@ from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.services.inventory_inspection import InventoryInspectionService
 from apps.runners.tests.factories import build_version_fields, capture_version_fields
-from apps.runners.tests.test_inventory_persistence import scan
+from apps.runners.tests.support import scan
 
 pytestmark = pytest.mark.django_db
 

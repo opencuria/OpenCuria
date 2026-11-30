@@ -17,7 +17,7 @@ from apps.runners.repositories.image_lines import (
     RetentionRepository,
 )
 from apps.runners.services.image_retention import ImageRetentionService
-from apps.runners.tests.test_image_versions import make_line, qemu_workspace
+from apps.runners.tests.factories import make_line, qemu_workspace
 from common.exceptions import ConflictError, NotFoundError
 
 pytestmark = pytest.mark.django_db

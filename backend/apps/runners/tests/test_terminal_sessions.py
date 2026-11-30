@@ -93,6 +93,10 @@ async def test_disconnect_of_the_requesting_client_closes_its_terminal(terminals
     _connect("tab-a", USER, workspace_id)
     _connect("tab-b", USER, workspace_id)
     await _open(service, workspace, client_id="tab-a")
+    start = service.runner_transport.emit_to_runner.await_args_list[0].args
+    # Secrets are already on the workspace disk; a terminal start carries none.
+    assert start[1] == "task:start_terminal"
+    assert set(start[2]) == {"task_id", "workspace_id", "cols", "rows"}
 
     await service.terminal_sessions.release_frontend_terminals("tab-b")
     assert _runner_events(service) == []

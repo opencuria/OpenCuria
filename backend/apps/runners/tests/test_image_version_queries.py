@@ -23,9 +23,9 @@ from apps.runners.repositories.image_lines import (
 )
 from apps.runners.services.image_retention import ImageRetentionService
 from apps.runners.services.image_versions import ImageVersionService
-from apps.runners.tests.test_image_generations import finish, request
-from apps.runners.tests.test_image_versions import make_line, qemu_workspace
-from apps.runners.tests.test_image_versions_api import headers
+from apps.runners.tests.factories import api_headers as headers
+from apps.runners.tests.factories import make_line, qemu_workspace
+from apps.runners.tests.support import finish_build, request_build
 
 pytestmark = pytest.mark.django_db
 
@@ -152,10 +152,10 @@ def test_bulk_latest_preserves_definition_selection(
     definition = ImageDefinition.objects.create(
         name="Recipe", organization=runner.organization
     )
-    job, older, task = request(definition, runner, user)
-    assert finish(job, older, task)
-    job, newer, task = request(definition, runner, user)
-    assert finish(job, newer, task)
+    job, older, task = request_build(definition, runner, user)
+    assert finish_build(job, older, task)
+    job, newer, task = request_build(definition, runner, user)
+    assert finish_build(job, newer, task)
     ImageBuildJob.objects.filter(pk=job.id).update(
         status=job_status, current_generation=older if has_selection else None
     )

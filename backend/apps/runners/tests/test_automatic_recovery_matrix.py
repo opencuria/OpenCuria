@@ -23,15 +23,18 @@ from apps.runners.repositories.lifecycle import (
 )
 from apps.runners.services import RunnerService
 from apps.runners.services.disposition import DispositionService
-from apps.runners.tests.conftest import has_busy_agent
-from apps.runners.tests.factories import capture_version_fields
-from apps.runners.tests.test_capture_disposition import interrupted_capture
-from apps.runners.tests.test_image_generations import definition as definition
-from apps.runners.tests.test_image_generations import request
-from apps.runners.tests.test_image_versions import make_line, qemu_workspace
-from apps.runners.tests.test_recreate_workflow import RecreateService
-from apps.runners.tests.test_services import service as service
-from apps.runners.tests.test_services import sio_mock as sio_mock
+from apps.runners.services.recreate import RecreateService
+from apps.runners.tests.factories import (
+    capture_version_fields,
+    make_line,
+    qemu_workspace,
+)
+from apps.runners.tests.support import (
+    evidence,
+    has_busy_agent,
+    interrupted_capture,
+    request_build,
+)
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
@@ -45,7 +48,7 @@ def operation(kind, runner, workspace, user, definition):
     """Create realistic correlated task/image records for each lifecycle kind."""
     image = job = None
     if kind == "build_image":
-        job, image, task = request(definition, runner, user)
+        job, image, task = request_build(definition, runner, user)
     else:
         task = TaskRepository.create(
             task_id=uuid.uuid4(),
@@ -67,19 +70,6 @@ def operation(kind, runner, workspace, user, definition):
             )
     command = LifecycleCommand.objects.get(task=task)
     return task, command, image, job
-
-
-def evidence(command, observed="stopped"):
-    """Build fresh authenticated proof of a sealed, quiescent interruption."""
-    return {
-        "identity": OperationRepository.envelope(command, {}),
-        "instance_id": "exclusive-current-process",
-        "status": "terminal",
-        "execution_finished": True,
-        "quiescent": True,
-        "outcome_known": False,
-        "workspace_status": observed,
-    }
 
 
 @pytest.mark.parametrize(
@@ -317,8 +307,7 @@ def test_parent_interruption_matrix(service, runner, workspace, user, mode):
             workspace.id, image.id, has_busy_agent=has_busy_agent
         )
         if mode in {"recreate-create", "recreate-stop"}:
-            from apps.runners.tests.test_capture_pipeline import result
-
+            from apps.runners.tests.support import result
             assert result(service, runner, task, "workspace:removed", result="deleted")
             RecreateService.tick()
             parent.refresh_from_db()
@@ -453,18 +442,16 @@ def test_sealed_deletion_retry(runner, user):
     from apps.runners.repositories.deletion_progress import (
         DeletionProgressRepository as Progress,
     )
-    from apps.runners.tests.test_image_deletion_coordinator import (
-        image,
+    from apps.runners.tests.support import (
         observe,
+        published_image,
+        request_deletion,
         resource,
     )
-    from apps.runners.tests.test_image_deletion_coordinator import (
-        request as delete_request,
-    )
 
-    base = image(runner, user)
+    base = published_image(runner, user)
     observe(runner, [resource(base)])
-    plan = delete_request(runner, user, base)
+    plan = request_deletion(runner, user, base)
     Progress.tick()
     parent = ImageDeletionRequest.objects.get(pk=plan["id"])
     first = next(iter(parent.children.values()))
@@ -491,19 +478,17 @@ def test_exhausted_deletion_retry(runner, user):
     from apps.runners.repositories.deletion_progress import (
         DeletionProgressRepository as Progress,
     )
-    from apps.runners.tests.test_image_deletion_coordinator import (
+    from apps.runners.tests.support import (
         dispatched,
-        image,
         observe,
+        published_image,
+        request_deletion,
         resource,
     )
-    from apps.runners.tests.test_image_deletion_coordinator import (
-        request as delete_request,
-    )
 
-    base = image(runner, user)
+    base = published_image(runner, user)
     observe(runner, [resource(base)])
-    plan = delete_request(runner, user, base)
+    plan = request_deletion(runner, user, base)
     service = RunnerService()
     for attempt in range(3):
         Progress.tick()
@@ -519,7 +504,7 @@ def test_exhausted_deletion_retry(runner, user):
     parent.refresh_from_db()
     assert parent.phase == "failed" and "Retry deletion" in parent.diagnostic
     prior_approval = parent.approval["images"]
-    result = delete_request(runner, user, base)
+    result = request_deletion(runner, user, base)
     assert result["id"] == str(parent.id) and result["phase"] == "waiting_inventory"
     parent.refresh_from_db()
     assert parent.approval["images"] == prior_approval and not parent.children

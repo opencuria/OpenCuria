@@ -25,6 +25,7 @@ from apps.runners.schemas.runners import RunnerStorageOut
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.storage import StorageService
 from apps.runners.tests.factories import capture_version_fields, create_workspace
+from apps.runners.tests.support import storage_detail
 from common.exceptions import AuthenticationError
 
 pytestmark = pytest.mark.django_db
@@ -59,14 +60,11 @@ def test_rest_exposes_grouped_activity(
 ) -> None:
     """Runner storage exposes grouped activities without private task payloads."""
     from apps.accounts.models import APIKeyPermission
-    from apps.runners.tests.test_workspace_access_controls import _make_client
+    from apps.runners.tests.factories import api_client
 
     command(workspace, "intervention")
-    detail(user, runner)
-    client = _make_client(
-        user=user,
-        org=runner.organization,
-        permissions=[APIKeyPermission.RUNNERS_READ],
+    storage_detail(user, runner)
+    client = api_client(user, runner.organization, [APIKeyPermission.RUNNERS_READ],
     )
     response = client.get(f"/api/v1/runners/{runner.id}/storage/")
     assert response.status_code == 200
@@ -94,16 +92,6 @@ def command(workspace: Workspace, phase: str, status: str = "failed") -> Task:
         workspace.current_task = task
         workspace.save(update_fields=["current_task"])
     return task
-
-
-def detail(user: User, runner: Runner) -> dict:
-    """Use the authorized runner storage service."""
-    Membership.objects.get_or_create(
-        user=user,
-        organization=runner.organization,
-        defaults={"role": "admin"},
-    )
-    return StorageService().detail(user, runner.organization_id, runner.id)
 
 
 def test_automatic_recovery_and_closed_capture_are_separate_from_attention(
@@ -134,7 +122,7 @@ def test_automatic_recovery_and_closed_capture_are_separate_from_attention(
         status="running",
     )
     unresolved = command(blender, "intervention")
-    result = detail(user, runner)
+    result = storage_detail(user, runner)
     attention = [a for a in result["activities"] if a["state"] == "attention"]
     history = [a for a in result["activities"] if a["state"] == "history"]
     assert not attention
@@ -177,7 +165,7 @@ def test_execution_failure_is_separate_from_unresolved_outcome(
     outcome: str,
 ) -> None:
     command(workspace, phase, status)
-    activity = detail(user, runner)["activities"][0]
+    activity = storage_detail(user, runner)["activities"][0]
     assert activity["state"] == state
     assert activity["outcome"] == outcome
 
@@ -200,7 +188,7 @@ def test_failed_capture_with_retained_child_stays_visible_and_counted_once(
         child=task,
         resume_suppressed=True,
     )
-    activities = detail(user, runner)["activities"]
+    activities = storage_detail(user, runner)["activities"]
     assert len(activities) == 1
     assert activities[0]["kind"] == "capture"
     assert activities[0]["state"] == "active"
@@ -232,7 +220,7 @@ def test_capture_replacement_is_part_of_the_same_workflow(
         child=blocked,
         phase="intervention",
     )
-    activities = detail(user, runner)["activities"]
+    activities = storage_detail(user, runner)["activities"]
     assert len(activities) == 1
     assert activities[0]["id"] == str(capture.id)
     assert activities[0]["state"] == "active"
@@ -261,14 +249,14 @@ def test_deletion_approval_and_child_are_one_open_activity(
             ],
         },
     )
-    activities = detail(user, runner)["activities"]
+    activities = storage_detail(user, runner)["activities"]
     assert len(activities) == 1
     assert activities[0]["id"] == str(deletion.id)
     assert activities[0]["state"] == "active"
     deletion.phase = "cancelled"
     deletion.save(update_fields=["phase"])
     LifecycleCommand.objects.filter(task=task).update(phase="disposed")
-    activities = detail(user, runner)["activities"]
+    activities = storage_detail(user, runner)["activities"]
     assert activities[0]["state"] == "history"
     assert activities[0]["outcome"] == "cancelled"
 
@@ -319,7 +307,7 @@ def test_only_changed_approval_or_proven_inconsistency_needs_attention(
             "workspaces": [],
         },
     )
-    activity = detail(user, runner)["activities"][0]
+    activity = storage_detail(user, runner)["activities"][0]
     assert activity["state"] == state
     assert activity["outcome"] == outcome
 
@@ -358,7 +346,7 @@ def test_storage_names_workspaces_for_their_owner_only(
         workspace=workspace, image=image, phase="failed", diagnostic=""
     )
 
-    result = RunnerStorageOut(**detail(admin, runner)).model_dump(mode="json")
+    result = RunnerStorageOut(**storage_detail(admin, runner)).model_dump(mode="json")
 
     payload = str(result)
     assert "secret-project" not in payload

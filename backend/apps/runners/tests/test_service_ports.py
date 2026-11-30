@@ -202,7 +202,7 @@ def test_lifecycle_admissions_ask_gateway_for_busy_agents(runner, user):
     from django.utils import timezone
 
     from apps.runners.models.workspaces import Task
-    from apps.runners.tests.test_image_versions import make_line, qemu_workspace
+    from apps.runners.tests.factories import make_line, qemu_workspace
     from common.exceptions import ConflictError
 
     runner.organization.workspace_auto_stop_timeout_minutes = 1

@@ -20,11 +20,8 @@ from apps.runners.repositories.lifecycle import (
 )
 from apps.runners.services import RunnerService
 from apps.runners.services.recreate import RecreateService
-from apps.runners.tests.conftest import has_busy_agent
-from apps.runners.tests.test_capture_pipeline import result
-from apps.runners.tests.test_image_versions import drive, make_line, qemu_workspace
-from apps.runners.tests.test_services import service as service
-from apps.runners.tests.test_services import sio_mock as sio_mock
+from apps.runners.tests.factories import make_line, qemu_workspace
+from apps.runners.tests.support import drive, has_busy_agent, result
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(transaction=True)

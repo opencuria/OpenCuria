@@ -11,7 +11,7 @@ from apps.runners.models.workspaces import Task
 from apps.runners.repositories.image_generations import ImageGenerationRepository
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.tests.factories import capture_version_fields
-from apps.runners.tests.test_inventory_persistence import scan
+from apps.runners.tests.support import scan
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
@@ -123,13 +123,12 @@ def test_corrupt_publication_preserves_workspace_dependencies(runner, workspace,
 def published_build(runner, user):
     """Build a real task-bound current generation without touching the runner FS."""
     from apps.runners.models.images import ImageDefinition
-    from apps.runners.tests.test_image_generations import finish, request
-
+    from apps.runners.tests.support import finish_build, request_build
     definition = ImageDefinition.objects.create(
         name="Publication projection", organization=runner.organization
     )
-    job, image, task = request(definition, runner, user)
-    assert finish(job, image, task)
+    job, image, task = request_build(definition, runner, user)
+    assert finish_build(job, image, task)
     job.refresh_from_db()
     return definition, job, image, task
 
@@ -175,13 +174,12 @@ def test_corrupt_current_publication_fails_assignment_and_summary(runner, user):
     ],
 )
 def test_corrupt_publication_preserves_newer_or_inactive_assignment(runner, user, mode):
-    from apps.runners.tests.test_image_generations import finish, request
-
+    from apps.runners.tests.support import finish_build, request_build
     definition, job, image, _ = published_build(runner, user)
     if mode in {"newer_pending", "pending", "building", "newer_current"}:
-        job, newer, new_task = request(definition, runner, user)
+        job, newer, new_task = request_build(definition, runner, user)
         if mode == "newer_current":
-            assert finish(job, newer, new_task)
+            assert finish_build(job, newer, new_task)
     if mode not in {"newer_pending", "newer_current"}:
         job.status = mode
         job.save(update_fields=["status"])
@@ -209,8 +207,7 @@ def test_corrupt_publication_preserves_newer_or_inactive_assignment(runner, user
 def test_corrupt_current_can_rebuild_without_stale_result_promotion(
     runner, workspace, user
 ):
-    from apps.runners.tests.test_image_generations import finish, request
-
+    from apps.runners.tests.support import finish_build, request_build
     definition, job, first, original = published_build(runner, user)
     workspace.base_image_instance = first
     workspace.save(update_fields=["base_image_instance"])
@@ -218,10 +215,10 @@ def test_corrupt_current_can_rebuild_without_stale_result_promotion(
     assert InventoryRepository.record(str(runner.id), runner.sid, packet)
     job.refresh_from_db()
     assert job.status == "failed"
-    job, second, retry = request(definition, runner, user)
+    job, second, retry = request_build(definition, runner, user)
     assert job.status == "pending" and job.pending_generation_id == second.id
     assert job.current_generation_id == first.id and second.generation == 2
-    assert not finish(job, first, original)
+    assert not finish_build(job, first, original)
     assert InventoryRepository.record(
         str(runner.id),
         runner.sid,
@@ -229,8 +226,8 @@ def test_corrupt_current_can_rebuild_without_stale_result_promotion(
     )
     job.refresh_from_db()
     assert job.status == "pending" and job.pending_generation_id == second.id
-    assert finish(job, second, retry)
-    assert not finish(job, first, original, error="late old failure")
+    assert finish_build(job, second, retry)
+    assert not finish_build(job, first, original, error="late old failure")
     job.refresh_from_db()
     first.refresh_from_db()
     second.refresh_from_db()
@@ -245,26 +242,25 @@ def test_corrupt_current_can_rebuild_without_stale_result_promotion(
 def test_failed_rebuild_with_corrupt_current_remains_retryable(
     runner, user, corrupt_before_retry
 ):
-    from apps.runners.tests.test_image_generations import finish, request
-
+    from apps.runners.tests.support import finish_build, request_build
     definition, job, first, original = published_build(runner, user)
     if corrupt_before_retry:
         assert InventoryRepository.record(
             str(runner.id), runner.sid, scan(resources=[corrupt_resource(first)])
         )
-    job, second, retry = request(definition, runner, user)
+    job, second, retry = request_build(definition, runner, user)
     if not corrupt_before_retry:
         assert InventoryRepository.record(
             str(runner.id), runner.sid, scan(resources=[corrupt_resource(first)])
         )
-    assert finish(job, second, retry, error="replacement build failed")
+    assert finish_build(job, second, retry, error="replacement build failed")
     job.refresh_from_db()
     assert job.status == "failed" and job.pending_generation_id is None
     assert job.current_generation_id == first.id
-    job, third, retry_again = request(definition, runner, user)
+    job, third, retry_again = request_build(definition, runner, user)
     assert job.status == "pending" and job.pending_generation_id == third.id
-    assert not finish(job, first, original)
-    assert not finish(job, second, retry)
-    assert finish(job, third, retry_again)
+    assert not finish_build(job, first, original)
+    assert not finish_build(job, second, retry)
+    assert finish_build(job, third, retry_again)
     job.refresh_from_db()
     assert job.status == "active" and job.current_generation_id == third.id

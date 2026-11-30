@@ -6,7 +6,6 @@ import pytest
 from django.db import IntegrityError, transaction
 
 from apps.runners.models.images import (
-    ImageDefinition,
     ImageInstance,
 )
 from apps.runners.models.workspaces import (
@@ -17,54 +16,27 @@ from apps.runners.repositories.image_generations import (
     ImageGenerationRepository as Generations,
 )
 from apps.runners.tests.factories import capture_version_fields, create_workspace
-
-
-@pytest.fixture
-def definition(runner):
-    return ImageDefinition.objects.create(
-        name="Generation recipe",
-        organization=runner.organization,
-        packages=["git"],
-    )
-
-
-def request(definition, runner, user, rendered="#!/bin/bash\napt-get install -y git\n"):
-    return Generations.request(
-        definition=definition,
-        runner=runner,
-        created_by=user,
-        rendered_input={"init_script": rendered},
-    )
-
-
-def finish(job, image, task, **kwargs):
-    return Generations.finish(
-        build_job_id=str(job.id),
-        task_id=str(task.id),
-        runner_id=str(job.runner_id),
-        runner_ref=image.runner_ref,
-        **kwargs,
-    )
+from apps.runners.tests.support import finish_build, request_build
 
 
 @pytest.mark.django_db
 def test_new_generation_snapshot_failed_rebuild_and_pins(definition, runner, user):
-    job, first, task = request(definition, runner, user)
+    job, first, task = request_build(definition, runner, user)
     assert first.revision.recipe["packages"] == ["git"]
     assert first.revision.rendered_input == {
         "init_script": "#!/bin/bash\napt-get install -y git\n"
     }
     assert str(first.id) in first.runner_ref and str(job.id) not in first.runner_ref
-    assert finish(job, first, task)
+    assert finish_build(job, first, task)
     ws = create_workspace(runner=runner, created_by=user, base_image_instance=first)
     definition.packages = ["curl"]
     definition.save()
     assert job.generations.count() == 1  # Editing does not build.
-    job, second, task2 = request(
+    job, second, task2 = request_build(
         definition, runner, user, "#!/bin/bash\napt-get install -y curl\n"
     )
     assert first.id != second.id and first.revision_id != second.revision_id
-    assert finish(job, second, task2, error="build failed")
+    assert finish_build(job, second, task2, error="build failed")
     job.refresh_from_db()
     first.refresh_from_db()
     ws.refresh_from_db()
@@ -78,15 +50,15 @@ def test_new_generation_snapshot_failed_rebuild_and_pins(definition, runner, use
 
 @pytest.mark.django_db
 def test_latest_requested_wins_out_of_order(definition, runner, user):
-    job, older, old_task = request(definition, runner, user)
-    job, newer, new_task = request(definition, runner, user)
-    assert finish(job, newer, new_task)
-    assert finish(job, older, old_task)
+    job, older, old_task = request_build(definition, runner, user)
+    job, newer, new_task = request_build(definition, runner, user)
+    assert finish_build(job, newer, new_task)
+    assert finish_build(job, older, old_task)
     job.refresh_from_db()
     older.refresh_from_db()
     assert job.current_generation_id == newer.id
     assert older.status == "ready"  # Old generations stay visible.
-    assert not finish(job, older, old_task, error="late failure")
+    assert not finish_build(job, older, old_task, error="late failure")
     with transaction.atomic():
         with pytest.raises(Exception, match="current"):
             Generations.validate_selection(older.id)
@@ -94,7 +66,7 @@ def test_latest_requested_wins_out_of_order(definition, runner, user):
 
 @pytest.mark.django_db
 def test_callback_wrong_task_runner_target_and_deleting(definition, runner, user):
-    job, image, task = request(definition, runner, user)
+    job, image, task = request_build(definition, runner, user)
     assert not Generations.finish(
         task_id=str(task.id),
         build_job_id=str(job.id),
@@ -121,12 +93,12 @@ def test_callback_wrong_task_runner_target_and_deleting(definition, runner, user
     )
     task.type = "delete_image"
     task.save()
-    assert not finish(job, image, task)
+    assert not finish_build(job, image, task)
     task.type = "build_image"
     task.save()
     image.status = "deleting"
     image.save()
-    assert not finish(job, image, task)
+    assert not finish_build(job, image, task)
     image.refresh_from_db()
     assert image.status == "deleting"
     assert ImageInstance.objects.count() == 1
@@ -134,7 +106,7 @@ def test_callback_wrong_task_runner_target_and_deleting(definition, runner, user
 
 @pytest.mark.django_db
 def test_local_constraints_and_creator_preservation(definition, runner, user):
-    job, image, task = request(definition, runner, user)
+    job, image, task = request_build(definition, runner, user)
     with pytest.raises(IntegrityError), transaction.atomic():
         ImageInstance.objects.filter(id=image.id).update(size_bytes=-1)
     with pytest.raises(IntegrityError), transaction.atomic():
@@ -228,8 +200,8 @@ def test_selection_revalidated_under_workspace_transaction(definition, runner, u
     )
     from common.exceptions import ConflictError
 
-    job, image, task = request(definition, runner, user)
-    assert finish(job, image, task)
+    job, image, task = request_build(definition, runner, user)
+    assert finish_build(job, image, task)
     image.status = "deleting"
     image.save()
     with pytest.raises(ConflictError, match="ready"):
@@ -247,7 +219,7 @@ def test_selection_revalidated_under_workspace_transaction(definition, runner, u
 
 @pytest.mark.django_db
 def test_identity_immutable_and_progress_task_bound(definition, runner, user):
-    job, image, task = request(definition, runner, user)
+    job, image, task = request_build(definition, runner, user)
     image.runner_ref = "overwritten"
     with pytest.raises(ValueError, match="immutable"):
         image.save()
@@ -261,7 +233,7 @@ def test_identity_immutable_and_progress_task_bound(definition, runner, user):
     )
     job.refresh_from_db()
     assert job.build_log == ""
-    assert finish(job, image, task)
+    assert finish_build(job, image, task)
     Generations.progress(
         build_job_id=job.id,
         task_id=task.id,

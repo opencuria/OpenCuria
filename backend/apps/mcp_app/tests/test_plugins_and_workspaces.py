@@ -24,8 +24,7 @@ from apps.runners.services import get_runner_service
 from apps.runners.services.domains.workspace_lifecycle import (
     WorkspaceLifecycleService,
 )
-from apps.runners.tests.factories import build_version_fields
-from apps.runners.tests.test_image_versions import make_line
+from apps.runners.tests.factories import build_version_fields, make_line
 
 from .conftest import fails, ok
 

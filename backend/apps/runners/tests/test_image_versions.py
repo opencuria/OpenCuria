@@ -1,6 +1,5 @@
 """Versioned images: capture versions, recreate (reset/update) and retention."""
 
-import uuid
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -25,53 +24,11 @@ from apps.runners.services.deletion import DeletionService
 from apps.runners.services.image_retention import ImageRetentionService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
-from apps.runners.tests.conftest import has_busy_agent
-from apps.runners.tests.factories import create_workspace
-from apps.runners.tests.test_capture_pipeline import result
-from apps.runners.tests.test_services import service as service
-from apps.runners.tests.test_services import sio_mock as sio_mock
+from apps.runners.tests.factories import make_line, qemu_workspace
+from apps.runners.tests.support import drive, has_busy_agent
 from common.exceptions import ConflictError, NotFoundError
 
 pytestmark = pytest.mark.django_db
-
-
-def make_line(runner, user, versions=("ready",), name="Image"):
-    """A captured image with one version per status (v1, v2, ...)."""
-    line = CapturedImage.objects.create(
-        organization=runner.organization, runner=runner, created_by=user, name=name
-    )
-    images = [
-        ImageInstance.objects.create(
-            runner=runner,
-            origin_type="workspace_capture",
-            captured_image=line,
-            generation=number,
-            name=name,
-            created_by=user,
-            status=status,
-            runner_ref=f"{uuid.uuid4()}" if status != "failed" else "",
-            size_bytes=100 * number,
-        )
-        for number, status in enumerate(versions, start=1)
-    ]
-    return line, images
-
-
-def qemu_workspace(runner, user, base, status=WorkspaceStatus.RUNNING):
-    return create_workspace(
-        runner=runner,
-        created_by=user,
-        name="Versioned",
-        status=status,
-        qemu_disk_size_gb=20,
-        base_image_instance=base,
-    )
-
-
-def drive(service, runner, request, event, **extra):
-    request.refresh_from_db()
-    assert result(service, runner, request.child, event, **extra)
-    return RecreateService.tick()
 
 
 # ---------------------------------------------------------------------------
@@ -375,16 +332,15 @@ def test_retention_labels_describe_every_ready_version(runner, user):
 
 def test_definition_generations_follow_the_same_retention(runner, user):
     from apps.runners.models.images import ImageDefinition
-    from apps.runners.tests.test_image_generations import finish, request
-
+    from apps.runners.tests.support import finish_build, request_build
     definition = ImageDefinition.objects.create(
         name="Retained recipe",
         organization=runner.organization,
     )
     built = []
     for _ in range(3):
-        job, image, task = request(definition, runner, user)
-        assert finish(job, image, task)
+        job, image, task = request_build(definition, runner, user)
+        assert finish_build(job, image, task)
         built.append(image)
     org = runner.organization
     org.image_versions_to_keep = 1

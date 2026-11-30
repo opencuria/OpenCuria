@@ -13,26 +13,9 @@ from apps.runners.models.inventory import (
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.services.inventory_inspection import InventoryInspectionService
 from apps.runners.tests.factories import build_version_fields, capture_version_fields
+from apps.runners.tests.support import scan
 
 pytestmark = pytest.mark.django_db
-
-
-def scan(sequence=1, complete=True, epoch=None, resources=None):
-    return {
-        "schema_version": 1,
-        "inventory_epoch": epoch or str(uuid.uuid4()),
-        "inventory_sequence": sequence,
-        "complete": complete,
-        "runtimes": [
-            {
-                "collected_at": timezone.now().isoformat(),
-                "complete": complete,
-                "errors": [] if complete else ["inspection failed"],
-                "resources": resources or [],
-            }
-            for runtime in ["qemu"]
-        ],
-    }
 
 
 def test_sequence_session_and_partial_retention(runner):
@@ -199,11 +182,11 @@ def test_recursive_physical_consumers_and_logical_pins_ignore_provenance(
     runner, workspace
 ):
     from apps.runners.schemas.runners import RunnerStorageOut
-    from apps.runners.tests.test_image_deletion_coordinator import image, resource
+    from apps.runners.tests.support import published_image, resource
 
-    root = image(runner, None, "root")
-    child = image(runner, None, "child")
-    unrelated = image(runner, None, "independent", origin_workspace=workspace)
+    root = published_image(runner, None, "root")
+    child = published_image(runner, None, "child")
+    unrelated = published_image(runner, None, "independent", origin_workspace=workspace)
     workspace.base_image_instance = child
     workspace.save(update_fields=["base_image_instance"])
     payload = scan(
@@ -221,13 +204,11 @@ def test_recursive_physical_consumers_and_logical_pins_ignore_provenance(
     assert images[str(unrelated.id)]["dependencies"] == []
 
 
-
-
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("state", ["running", "stopped", "unknown"])
 def test_workspace_state_authority_not_disk_order(runner, workspace, reverse, state):
     from apps.runners.models.images import ImageInstance
-    from apps.runners.tests.test_image_deletion_coordinator import observe
+    from apps.runners.tests.support import observe
 
     image = ImageInstance.objects.create(
         runner=runner,

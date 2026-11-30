@@ -16,10 +16,7 @@ from apps.runners.models.workspaces import (
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recovery import RecoveryService
-from apps.runners.tests.conftest import has_busy_agent
-from apps.runners.tests.test_capture_pipeline import result
-from apps.runners.tests.test_services import service as service
-from apps.runners.tests.test_services import sio_mock as sio_mock
+from apps.runners.tests.support import has_busy_agent, result
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

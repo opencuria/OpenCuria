@@ -236,8 +236,7 @@ def test_postgres_duplicate_retries_allocate_only_one_successor(
     """Two dispositions must serialize before releasing the same reservation."""
     from django.db import connection
 
-    from apps.runners.tests.test_postgres_lifecycle_concurrency import race
-
+    from apps.runners.tests.support import race
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")
     row = _operation(runner, workspace)

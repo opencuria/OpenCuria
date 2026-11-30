@@ -113,68 +113,6 @@ async def test_offline_inspection_never_dispatches(
     transport.runner_transport.call_runner.assert_not_called()
 
 
-@pytest.mark.django_db(transaction=True)
-def test_rest_operation_inspection_and_scopes(runner, workspace, user):
-    from apps.accounts.models import APIKeyPermission
-    from apps.organizations.models import Membership
-    from apps.runners.tests.test_workspace_access_controls import _make_client
-
-    Membership.objects.create(
-        user=user, organization=runner.organization, role="member"
-    )
-    runner.status = "offline"
-    runner.save()
-    task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
-    )
-    client = _make_client(
-        user=user, org=runner.organization, permissions=[APIKeyPermission.RUNNERS_READ]
-    )
-    response = client.get(f"/api/v1/runners/operations/{task.id}/")
-    assert response.status_code == 200
-    assert response.json()["evidence"]["status"] == "unknown"
-    assert "payload" not in response.json()
-    assert (
-        client.post(f"/api/v1/runners/operations/{task.id}/retry/").status_code == 403
-    )
-
-
-@pytest.mark.django_db(transaction=True)
-def test_rest_retry_requires_the_task_specific_scope(runner, workspace, user):
-    from apps.accounts.models import APIKeyPermission
-    from apps.organizations.models import Membership
-    from apps.runners.tests.test_workspace_access_controls import _make_client
-
-    Membership.objects.create(
-        user=user, organization=runner.organization, role="member"
-    )
-    runner.status = "offline"
-    runner.save()
-    task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
-    )
-    retry_url = f"/api/v1/runners/operations/{task.id}/retry/"
-    update = APIKeyPermission.WORKSPACES_UPDATE
-    unscoped = _make_client(user=user, org=runner.organization, permissions=[update])
-    response = unscoped.post(retry_url)
-    assert response.status_code == 403
-    assert response.json()["detail"] == "Operation-specific lifecycle scope required"
-    # With the stop scope the request passes the scope gate; the offline runner
-    # then blocks the retry itself.
-    scoped = _make_client(
-        user=user,
-        org=runner.organization,
-        permissions=[update, APIKeyPermission.WORKSPACES_STOP],
-    )
-    assert scoped.post(retry_url).status_code == 409
-
-
 def test_retry_permission_maps_task_types(runner, workspace, user):
     from apps.accounts.models import APIKeyPermission
     from apps.organizations.models import Membership
@@ -198,20 +136,6 @@ def test_retry_permission_maps_task_types(runner, workspace, user):
         )
         workspace.current_task = None
         workspace.save(update_fields=["current_task"])
-
-
-def test_concrete_workspace_stop_payload_committed_at_allocation(runner, workspace):
-    task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
-    )
-    row = task.lifecyclecommand
-    assert row.event == "task:stop_workspace"
-    assert row.target == str(workspace.id)
-    assert row.payload["workspace_id"] == str(workspace.id)
-    assert row.payload["task_id"] == str(task.id)
 
 
 def test_is_active_setter_cannot_revive_retired_definition(runner, user):

@@ -15,8 +15,8 @@ from apps.runners.models.images import (
 from apps.runners.models.workspaces import Workspace
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recreate import RecreateService
-from apps.runners.tests.conftest import has_busy_agent
 from apps.runners.tests.factories import create_workspace
+from apps.runners.tests.support import has_busy_agent
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db

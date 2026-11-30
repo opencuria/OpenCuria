@@ -24,8 +24,7 @@ from apps.runners.services.runner_diagnostics import (
     failure_message,
     recovered_message,
 )
-from apps.runners.tests.factories import create_workspace
-from apps.runners.tests.test_workspace_access_controls import _make_client
+from apps.runners.tests.factories import api_client, create_workspace
 
 pytestmark = pytest.mark.django_db
 
@@ -239,9 +238,8 @@ def test_only_the_owner_reads_the_retained_diagnostic(runner, stopped_workspace,
         runner_failure(data, diagnostic_code="disk_shrink_unsupported"),
     )
     permissions = [APIKeyPermission.WORKSPACES_READ, APIKeyPermission.RUNNERS_READ]
-    owner = _make_client(user=user, org=runner.organization, permissions=permissions)
-    other = _make_client(
-        user=stranger, org=runner.organization, permissions=permissions
+    owner = api_client(user, runner.organization, permissions)
+    other = api_client(stranger, runner.organization, permissions
     )
     workspace_url = f"/api/v1/workspaces/{stopped_workspace.id}/"
     operation_url = f"/api/v1/runners/operations/{task.id}/"
