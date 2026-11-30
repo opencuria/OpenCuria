@@ -1,9 +1,54 @@
 /**
  * Ordering and merging of harness REST snapshots with live client state:
- * message and part order, busy-turn merges, optimistic prompts and streams
- * left open by a missed idle event.
+ * message and part order, busy-turn merges, optimistic prompts, streams
+ * left open by a missed idle event and copies of stored rows.
  */
 import type { HarnessMessage, HarnessPart, HarnessPartState } from "./harness";
+
+// --- Copies -----------------------------------------------------------------
+
+/**
+ * Copy of a part whose input, meta and display (with its preview and question
+ * rows) can change without touching the stored, possibly frozen, part.
+ */
+export function clonePart(part: HarnessPart): HarnessPart {
+  return {
+    ...part,
+    ...(part.input ? { input: { ...part.input } } : {}),
+    ...(part.meta ? { meta: { ...part.meta } } : {}),
+    ...(part.display
+      ? {
+          display: {
+            ...part.display,
+            ...(part.display.preview
+              ? { preview: part.display.preview.map((line) => ({ ...line })) }
+              : {}),
+            ...(part.display.question_rows
+              ? {
+                  question_rows: part.display.question_rows.map((row) => ({
+                    ...row,
+                    ...(row.options
+                      ? {
+                          options: row.options.map((option) => ({ ...option })),
+                        }
+                      : {}),
+                  })),
+                }
+              : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+/** Copy of a message with copied parts and skill ids. */
+export function cloneMessage(message: HarnessMessage): HarnessMessage {
+  return {
+    ...message,
+    ...(message.skill_ids ? { skill_ids: [...message.skill_ids] } : {}),
+    parts: message.parts.map(clonePart),
+  };
+}
 
 /** True for optimistic local ids (`local-*`) with no backend row. */
 export function isLocalId(id: string | undefined): boolean {

@@ -9,6 +9,8 @@
  */
 import type { HarnessMessage, HarnessPart, HarnessSession } from "./harness";
 import {
+  cloneMessage,
+  clonePart,
   isOptimisticPrompt,
   mergeBusyFetchedMessages,
   messagePosition,
@@ -17,12 +19,7 @@ import {
   sortHarnessMessages,
   sortHarnessParts,
 } from "./harnessSnapshots";
-import {
-  ChatTimelineCache,
-  cloneTimelineMessage,
-  cloneTimelinePart,
-  type Flight,
-} from "./chatTimelineCache";
+import { ChatTimelineCache, type Flight } from "./chatTimelineCache";
 import type {
   ChatTimelineSnapshot,
   TimelineRange,
@@ -52,18 +49,18 @@ function preserveLatestStream(
   const index = incoming.findIndex((message) => message.id === live.id);
   const next = [...incoming];
   if (index < 0) {
-    if (live.completed_at == null) next.push(cloneTimelineMessage(live));
+    if (live.completed_at == null) next.push(cloneMessage(live));
   } else {
-    const server = cloneTimelineMessage(next[index]!);
+    const server = cloneMessage(next[index]!);
     if (server.completed_at == null) {
       if (server.content.length < live.content.length)
         server.content = live.content;
       const parts = new Map(server.parts.map((part) => [part.id, part]));
       for (const part of live.parts) {
         const stored = parts.get(part.id);
-        if (!stored) server.parts.push(cloneTimelinePart(part));
+        if (!stored) server.parts.push(clonePart(part));
         else if (stored.output.length < part.output.length)
-          Object.assign(stored, cloneTimelinePart(part));
+          Object.assign(stored, clonePart(part));
       }
       server.parts = sortHarnessParts(server.parts);
       server.model ||= live.model;
@@ -361,7 +358,7 @@ export class ChatTimelineController<
     // Prompts still on their way survive every snapshot until echoed.
     const reconciled =
       this.status(sessionId) === "busy"
-        ? mergeBusyFetchedMessages(previous.map(cloneTimelineMessage), incoming)
+        ? mergeBusyFetchedMessages(previous.map(cloneMessage), incoming)
         : reconcileOptimisticPrompts(
             previous,
             statusAtRequest === "busy"
@@ -411,7 +408,7 @@ export class ChatTimelineController<
       throw new Error("Details are not available until the part is complete");
     if (part.detail_loaded) {
       this.rememberDetail(sessionId, part);
-      return cloneTimelinePart(part);
+      return clonePart(part);
     }
     if (!this.ports.loadDetail)
       throw new Error("Part detail transport is not configured");
@@ -449,14 +446,14 @@ export class ChatTimelineController<
             : {
                 ...message,
                 parts: message.parts.map((item) =>
-                  item.id === partId ? cloneTimelinePart(merged) : item,
+                  item.id === partId ? clonePart(merged) : item,
                 ),
               },
         ),
       );
       this.rememberDetail(sessionId, merged);
       this.touch(sessionId, true);
-      return cloneTimelinePart(merged);
+      return clonePart(merged);
     })().finally(() => {
       if (this.detailFlights.get(key) === flight)
         this.detailFlights.delete(key);

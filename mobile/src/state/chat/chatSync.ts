@@ -2,8 +2,8 @@
 
 import type { HarnessPart, HarnessSession } from "@opencuria/chat-core/harness";
 import { shouldMarkViewedSessionRead } from "@opencuria/chat-core/harnessReadState";
+import { clonePart } from "@opencuria/chat-core/harnessSnapshots";
 import { collectDescendantSessionIds } from "@opencuria/chat-core/harnessSubtaskActivity";
-import { clonePart } from "./chatSnapshot";
 import {
   ChatStore,
   EARLIER_DELAY_MS,

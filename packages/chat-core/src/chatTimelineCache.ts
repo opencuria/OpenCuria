@@ -5,6 +5,7 @@
  * forgets sessions nobody shows or waits on.
  */
 import type { HarnessMessage, HarnessPart, HarnessSession } from "./harness";
+import { clonePart } from "./harnessSnapshots";
 import {
   collectAncestorSessions,
   collectDescendantSessionIds,
@@ -20,20 +21,6 @@ export interface Flight {
   sessionId: string;
   context: string;
   promise: Promise<void>;
-}
-
-/** Copy whose input and meta can change without touching the stored part. */
-export function cloneTimelinePart(part: HarnessPart): HarnessPart {
-  return {
-    ...part,
-    ...(part.input ? { input: { ...part.input } } : {}),
-    ...(part.meta ? { meta: { ...part.meta } } : {}),
-  };
-}
-
-/** Copy of a message with copied parts. */
-export function cloneTimelineMessage(message: HarnessMessage): HarnessMessage {
-  return { ...message, parts: message.parts.map(cloneTimelinePart) };
 }
 
 export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
@@ -155,7 +142,7 @@ export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
       this.details.delete(key);
       this.details.set(key, part);
     }
-    return part && cloneTimelinePart(part);
+    return part && clonePart(part);
   }
 
   pinDetail(sessionId: string, partId: string, pinned: boolean): void {
@@ -178,10 +165,7 @@ export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
       return;
     const key = `${sessionId}:${part.id}`;
     this.details.delete(key);
-    this.details.set(
-      key,
-      cloneTimelinePart({ ...part, session_id: sessionId }),
-    );
+    this.details.set(key, clonePart({ ...part, session_id: sessionId }));
     this.trimDetails();
   }
 

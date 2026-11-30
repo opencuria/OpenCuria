@@ -3,7 +3,6 @@
 import type {
   HarnessId,
   HarnessMessage,
-  HarnessPart,
   HarnessPermissionRequest,
   HarnessQuestionRequest,
   HarnessScheduledMessage,
@@ -58,44 +57,6 @@ export interface ChatControllerSnapshot {
 
 export function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
-}
-
-export function clonePart(part: HarnessPart): HarnessPart {
-  return {
-    ...part,
-    ...(part.input ? { input: { ...part.input } } : {}),
-    ...(part.meta ? { meta: { ...part.meta } } : {}),
-    ...(part.display
-      ? {
-          display: {
-            ...part.display,
-            ...(part.display.preview
-              ? { preview: part.display.preview.map((line) => ({ ...line })) }
-              : {}),
-            ...(part.display.question_rows
-              ? {
-                  question_rows: part.display.question_rows.map((row) => ({
-                    ...row,
-                    ...(row.options
-                      ? {
-                          options: row.options.map((option) => ({ ...option })),
-                        }
-                      : {}),
-                  })),
-                }
-              : {}),
-          },
-        }
-      : {}),
-  };
-}
-
-export function cloneMessage(message: HarnessMessage): HarnessMessage {
-  return {
-    ...message,
-    ...(message.skill_ids ? { skill_ids: [...message.skill_ids] } : {}),
-    parts: message.parts.map(clonePart),
-  };
 }
 
 export function freezeTree<T>(value: T): T {

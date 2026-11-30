@@ -23,9 +23,12 @@ import {
   ensureBusyAssistant,
   routeAssistantMessage,
 } from "@opencuria/chat-core/harnessReducer";
-import { sortHarnessParts } from "@opencuria/chat-core/harnessSnapshots";
+import {
+  cloneMessage,
+  sortHarnessParts,
+} from "@opencuria/chat-core/harnessSnapshots";
 import { type OpenCuriaClient } from "@opencuria/client/client";
-import { cloneMessage, cloneTodo, freezeMessages } from "./chatSnapshot";
+import { cloneTodo, freezeMessages } from "./chatSnapshot";
 import { ChatSync } from "./chatSync";
 
 /** Realtime events whose state a timeline snapshot also carries. */

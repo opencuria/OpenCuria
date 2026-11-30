@@ -14,11 +14,8 @@ import type {
 } from "@opencuria/chat-core/harness";
 import { hasDeliveredSteer } from "@opencuria/chat-core/harnessReducer";
 import { assertHarnessSessionSelection } from "@opencuria/chat-core/harnessModels";
-import {
-  cloneMessage,
-  freezeMessages,
-  type ChatRunOptions,
-} from "./chatSnapshot";
+import { cloneMessage } from "@opencuria/chat-core/harnessSnapshots";
+import { freezeMessages, type ChatRunOptions } from "./chatSnapshot";
 import { ChatTurns } from "./chatTurns";
 
 /** The withdrawn item, or `null` when the server no longer has it. */
