@@ -262,7 +262,7 @@ def test_every_runner_diagnostic_code_has_user_wording():
 
     from apps.runners.services.runner_diagnostics import DIAGNOSTICS
 
-    runtime = Path(__file__).resolve().parents[4] / "runner" / "src" / "runtime"
+    runtime = Path(__file__).resolve().parents[5] / "runner" / "src" / "runtime"
     source = (runtime / "diagnostics.py").read_text()
     codes = set(re.findall(r'^[A-Z_]+ = "([a-z_]+)"$', source, re.M))
     internal = {"workspace_unreachable", "interrupted", "handler_failed"}

@@ -1,10 +1,12 @@
-"""Ownership, chunk validation and ACKs for runner byte-stream replies."""
+"""Runner byte streams: ownership, chunk validation and authoritative ACKs."""
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 import socketio
+from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.harness.access import runner_streams
 from apps.runners import sio_server
@@ -73,3 +75,37 @@ async def test_stream_output_ack_rejects_unknown_connection(
         },
     )
     assert result == {"ok": False}
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"ok": True, "closed": True},
+        {"ok": False, "closed": False, "error": "unverified"},
+    ],
+)
+async def test_stream_control_returns_the_runner_ack(response: dict) -> None:
+    """The runner's ACK is authoritative, including negative close evidence."""
+    sio = SimpleNamespace(call=AsyncMock(return_value=response))
+    service = RunnerService(sio_server=sio)
+    payload = {"workspace_id": "workspace", "connection_id": "conn"}
+
+    result = await service.stream_transport.call_stream_event(
+        SimpleNamespace(sid="sid"), "workspace:stream_close", payload
+    )
+
+    assert result is response
+    sio.call.assert_awaited_once_with(
+        "workspace:stream_close", payload, to="sid", timeout=15
+    )
+
+
+async def test_stream_control_ack_timeout() -> None:
+    """A missing ACK fails the call instead of waiting for another protocol."""
+    sio = SimpleNamespace(call=AsyncMock(side_effect=SocketIOTimeoutError))
+    service = RunnerService(sio_server=sio)
+
+    with pytest.raises(RuntimeError, match="timed out.*workspace:stream_close"):
+        await service.stream_transport.call_stream_event(
+            SimpleNamespace(sid="sid"), "workspace:stream_close", {}, timeout=2
+        )

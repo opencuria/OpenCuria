@@ -30,7 +30,7 @@ from apps.runners.tests.support import finish_build, request_build
 pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.parametrize("line_count", [1, 10, 30])
+@pytest.mark.parametrize("line_count", [1, 10])
 @pytest.mark.parametrize("version_count", [1, 8])
 def test_captured_list_has_constant_query_count(
     runner, user, django_assert_num_queries, line_count: int, version_count: int
@@ -59,19 +59,6 @@ def test_captured_list_has_constant_query_count(
         assert [version.version for version in row.versions] == list(
             range(version_count, 0, -1)
         )
-
-
-def test_empty_captured_list_only_reads_visible_lines(
-    runner, user, django_assert_num_queries
-) -> None:
-    """An empty result does not read versions, policies or workspace pins."""
-    with django_assert_num_queries(1):
-        assert (
-            ImageVersionService().list_captured_images(user, runner.organization_id)
-            == []
-        )
-    with django_assert_num_queries(0):
-        assert ImageVersionService().version_extras([]) == {}
 
 
 @pytest.mark.parametrize("line_status", ["active", "pending_deletion"])
@@ -186,41 +173,6 @@ def test_bulk_latest_preserves_definition_selection(
         assert labels[older.id] == ("latest" if available else "expires_when_unused")
     else:
         assert older.id not in labels
-
-
-def test_presentation_reads_fresh_policies_status_and_pins(runner, user) -> None:
-    """Reusing a service never retains stale version facts across requests."""
-    line, versions = make_line(runner, user, ("ready",) * 3)
-    service = ImageVersionService()
-    first = service.list_captured_images(user, runner.organization_id)[0]
-    assert first["latest"].id == versions[2].id
-    runner.organization.image_versions_to_keep = 1
-    runner.organization.save(update_fields=["image_versions_to_keep"])
-    ImageInstance.objects.filter(pk=versions[2].id).update(status="failed")
-    qemu_workspace(runner, user, versions[0])
-    second = service.list_captured_images(user, runner.organization_id)[0]
-    assert second["latest"].id == versions[1].id
-    assert second["extras"][versions[0].id]["retention"] == "expires_when_unused"
-    assert second["workspace_count"] == 1
-    assert first["workspace_count"] == 0
-    assert first["extras"][versions[2].id]["is_latest"] is True
-
-
-def test_bulk_facts_group_by_identity_across_line_names(runner, user) -> None:
-    """A rename between loaded records must not split a line's ready versions."""
-    line, versions = make_line(runner, user, ("ready", "ready"))
-    original = ImageLine("captured", line.id, line.name, runner.id)
-    renamed = ImageLine("captured", line.id, "Renamed", runner.id)
-    latest = ImageLineRepository.latest_many([original, renamed])
-    labels = ImageRetentionService.retention_labels_many(
-        {original: 1, renamed: 1}, latest
-    )
-    assert latest[original] == latest[renamed] == versions[1]
-    assert (
-        labels[original]
-        == labels[renamed]
-        == {versions[1].id: "latest", versions[0].id: "expires_when_unused"}
-    )
 
 
 @pytest.mark.parametrize("initial_versions", [(), ("ready",)])

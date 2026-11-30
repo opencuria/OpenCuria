@@ -1,9 +1,10 @@
-"""Exercise the production Uvicorn WebSocket backend above its 1 MiB default."""
+"""Production Uvicorn serves Socket.IO frames above its 1 MiB default."""
 
 from __future__ import annotations
 
 import asyncio
 import socket
+from pathlib import Path
 
 import pytest
 import uvicorn
@@ -55,3 +56,12 @@ async def test_uvicorn_websockets_backend_accepts_message_over_one_mib():
     finally:
         server.should_exit = True
         await server_task
+
+
+def test_entrypoint_runs_one_uvicorn_worker_on_the_sansio_backend() -> None:
+    """ASGI scheduler and harness share the single Uvicorn event loop."""
+    entrypoint = Path(__file__).resolve().parents[4] / "entrypoint.sh"
+    text = entrypoint.read_text(encoding="utf-8")
+    assert "exec uvicorn config.asgi:application" in text
+    assert "--ws websockets-sansio" in text
+    assert "--workers 1" in text

@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def test_installer_preview_renders_watchdog_and_backend_dependency(tmp_path):
-    backend = Path(__file__).resolve().parents[3]
+    backend = Path(__file__).resolve().parents[4]
     env_file = tmp_path / "backend % example.env"
     env_file.write_text("DJANGO_ENV=development\n")
     marker = tmp_path / "systemctl-called"
@@ -58,7 +58,7 @@ def test_installer_preview_renders_watchdog_and_backend_dependency(tmp_path):
 
 
 def test_installer_rejects_execution_unit_collisions_and_invalid_names(tmp_path):
-    backend = Path(__file__).resolve().parents[3]
+    backend = Path(__file__).resolve().parents[4]
     for name, expected in (
         ("opencuria-backend.service", "distinct units"),
         ("../outside.service", "Invalid systemd service name"),

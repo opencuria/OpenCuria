@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-RECIPE = Path(__file__).parents[1] / "scripts" / "qemu_desktop_session.sh"
+RECIPE = Path(__file__).parents[2] / "scripts" / "qemu_desktop_session.sh"
 
 
 @pytest.mark.parametrize("application", ["kasmvnc", "google-chrome"])

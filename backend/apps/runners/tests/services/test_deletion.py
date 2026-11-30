@@ -810,7 +810,7 @@ def test_force_real_qcow_overlay_domain_and_cloud_init(runner, user, tmp_path):
     import subprocess
     from pathlib import Path
 
-    root = Path(__file__).resolve().parents[4]
+    root = Path(__file__).resolve().parents[5]
     runner_dir = root / "runner"
     if not (runner_dir / ".venv/bin/python").exists():
         pytest.skip("Requires runner environment and qemu-img")

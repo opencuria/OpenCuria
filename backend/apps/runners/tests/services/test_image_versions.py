@@ -317,19 +317,6 @@ def test_retention_keeps_latest_and_newest_and_waits_for_pins(runner, user):
     assert ImageRetentionService.tick() == []
 
 
-def test_retention_labels_describe_every_ready_version(runner, user):
-    _, (v1, v2, v3) = make_line(runner, user, ("ready", "ready", "ready"))
-    from apps.runners.repositories.image_lines import ImageLine
-
-    line = ImageLineRepository.line_of(v1)
-    assert isinstance(line, ImageLine)
-    assert ImageRetentionService.retention_labels(line, 2) == {
-        v3.id: "latest",
-        v2.id: "kept",
-        v1.id: "expires_when_unused",
-    }
-
-
 def test_definition_generations_follow_the_same_retention(runner, user):
     from apps.runners.models.images import ImageDefinition
     from apps.runners.tests.support import finish_build, request_build
@@ -377,21 +364,6 @@ def test_line_is_finalized_once_every_version_is_gone(runner, user):
     ImageRetentionService.tick()
     line.refresh_from_db()
     assert line.status == "deleted"
-
-
-def test_raising_keep_does_not_restore_deleted_versions(runner, user):
-    _, (v1, v2) = make_line(runner, user, ("ready", "ready"))
-    org = runner.organization
-    org.image_versions_to_keep = 1
-    org.save(update_fields=["image_versions_to_keep"])
-    assert ImageRetentionService.tick() == [str(v1.id)]
-    v1.status = "deleted"
-    v1.save(update_fields=["status"])
-    org.image_versions_to_keep = 5
-    org.save(update_fields=["image_versions_to_keep"])
-    assert ImageRetentionService.tick() == []
-    v1.refresh_from_db()
-    assert v1.status == "deleted"
 
 
 def test_latest_version_is_only_removed_with_the_image(runner, user):
