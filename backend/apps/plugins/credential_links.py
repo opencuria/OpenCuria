@@ -31,25 +31,3 @@ def usable_credential(
     if credential.user_id is not None:
         return credential.user_id == owner_id and credential.organization_id is None
     return credential.organization_id == org_id
-
-
-def requirement_credential(
-    requirement: Any,
-    attached_by_service: dict[uuid.UUID, Any],
-    *,
-    owner_id: int | None,
-    org_id: uuid.UUID,
-) -> Any:
-    """The credential a requirement uses: the plugin's own, else the attached."""
-    service_id = requirement.credential_service_id
-    linked = getattr(requirement, "credential", None)
-    if usable_credential(
-        linked, service_id=service_id, owner_id=owner_id, org_id=org_id
-    ):
-        return linked
-    attached = attached_by_service.get(service_id)
-    if usable_credential(
-        attached, service_id=service_id, owner_id=owner_id, org_id=org_id
-    ):
-        return attached
-    return None

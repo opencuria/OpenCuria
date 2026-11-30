@@ -38,12 +38,6 @@ class CredentialServiceRepository:
         )
 
     @staticmethod
-    def list_org_owned(org_id: uuid.UUID) -> QuerySet[CredentialService]:
-        return CredentialService.objects.filter(organization_id=org_id).exclude(
-            credential_type="provider_secret"
-        )
-
-    @staticmethod
     def get_by_id(service_id: uuid.UUID) -> CredentialService | None:
         return (
             CredentialService.objects.filter(id=service_id)

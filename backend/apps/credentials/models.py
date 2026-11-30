@@ -210,7 +210,7 @@ class Credential(models.Model):
         ordering = ["-created_at"]
         constraints = [
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(user__isnull=False, organization__isnull=True)
                     | models.Q(user__isnull=True, organization__isnull=False)
                 ),
