@@ -1,7 +1,7 @@
 import type { CallToolResult, ContentBlock } from '@modelcontextprotocol/sdk/types.js';
 import contract from './contract.json' with { type: 'json' };
 
-export const VERSION = '0.3.5';
+export const VERSION = '0.3.6';
 export const MAX_CODE_BYTES = 64 * 1024;
 export const MAX_TEXT_BYTES = 64 * 1024;
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -23,6 +23,10 @@ export type RuntimeContext = {
 };
 
 export type NativeReply = Record<string, any>;
+/** One request to the Linux driver. */
+export type Native = (op: string, args?: Record<string, unknown>) => Promise<NativeReply>;
+/** Text output of the running JavaScript call, optionally on a named channel. */
+export type Write = (value: unknown, name?: string) => void;
 export type NativeRequest = { op: string; args: Record<string, unknown> };
 export type WorkerRequest = { type: 'execute'; id: string; code: string; timeout: number; context: RuntimeContext };
 export type WorkerEvent =

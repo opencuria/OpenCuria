@@ -2,35 +2,39 @@
 
 from __future__ import annotations
 
-import importlib.util
+import asyncio
+import importlib
+import os
 import sys
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 
-def load_driver():
-    """Load the driver without requiring a display or optional native packages."""
-    path = Path(__file__).parents[2] / "native/linux.py"
-    spec = importlib.util.spec_from_file_location("native_ax_driver", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
+def load_driver() -> SimpleNamespace:
+    """Load the driver modules without a display or optional native packages."""
+    sys.path.insert(0, str(Path(__file__).parents[2] / "native"))
     dependencies = {name: MagicMock() for name in ("structlog", "PIL", "Xlib")}
     with patch.dict(sys.modules, dependencies):
-        spec.loader.exec_module(module)
-    return module
+        return SimpleNamespace(
+            **{
+                name: importlib.import_module(name)
+                for name in ("common", "driver", "input_events", "linux")
+            }
+        )
 
 
 native = load_driver()
 BUS = ":1.5"
-ROOT = native.ROOT
+ROOT = native.common.ROOT
 
 
 def bits(*names: str) -> list[int]:
     value = 0
     for name in names:
-        value |= 1 << native.STATES[name]
+        value |= 1 << native.common.STATES[name]
     return [value & 0xFFFFFFFF, value >> 32]
 
 
@@ -72,13 +76,14 @@ class FakeBus:
         return self.process
 
     def get(self, bus, path, interface, name):
-        return self.call(bus, path, native.PROPERTIES, "Get", (interface, name))[0]
+        properties = native.common.PROPERTIES
+        return self.call(bus, path, properties, "Get", (interface, name))[0]
 
     def call(
         self, bus, path, interface, method, args=None, signature=None, timeout=3000
     ):
         self.calls += 1
-        if path == ROOT and bus == native.REGISTRY:
+        if path == ROOT and bus == native.common.REGISTRY:
             return ([(BUS, ROOT)],)
         if path == ROOT:
             if method == "GetChildren":
@@ -111,13 +116,13 @@ class FakeBus:
             return (
                 [
                     (
-                        native.LABELLED_BY,
+                        native.common.LABELLED_BY,
                         [(BUS, label) for label in node.get("labels", [])],
                     )
                 ],
             )
         if method == "GetExtents":
-            if args[0] == native.WINDOW and "window_extents" in node:
+            if args[0] == native.common.WINDOW and "window_extents" in node:
                 return (node["window_extents"],)
             return (node.get("extents", (0, 0, 0, 0)),)
         if method == "GetAccessibleAtPoint":
@@ -171,7 +176,7 @@ class FakeBus:
 
 
 def driver_for(objects: dict[str, dict], frames: list[str] | None = None) -> tuple:
-    driver = native.LinuxDriver.__new__(native.LinuxDriver)
+    driver = native.driver.LinuxDriver.__new__(native.driver.LinuxDriver)
     driver.atspi = FakeBus(objects, frames or ["/f"])
     driver.windows = {}
     driver.next_element = 1
@@ -195,7 +200,7 @@ def driver_for(objects: dict[str, dict], frames: list[str] | None = None) -> tup
     }
     driver._metadata = lambda _window: metadata
     driver._geometry = lambda _window: (0, 0, 800, 600)
-    bound = native.BoundWindow(SimpleNamespace(id=7))
+    bound = native.common.BoundWindow(SimpleNamespace(id=7))
     bound.root = (BUS, "/f")
     bound.ax_observed = True
     driver._root_for = lambda _bound: bound.root
@@ -514,7 +519,7 @@ class DesktopIntegrationTests(unittest.IsolatedAsyncioTestCase):
         driver.toolkits[BUS] = "gtk"
         driver._geometry = lambda _window: (0, 56, 1920, 1024)
         driver._in_popup = lambda _bound, _x, _y: False
-        ref = native.Ref(BUS, "/b", "toggle button", "")
+        ref = native.common.Ref(BUS, "/b", "toggle button", "")
         self.assertEqual(driver._extents(ref, bound), (645, 125, 33, 35))
         # Elements of popup windows keep their screen position.
         driver._in_popup = lambda _bound, _x, _y: True
@@ -635,7 +640,9 @@ class DesktopIntegrationTests(unittest.IsolatedAsyncioTestCase):
             return original(bus_name, path, interface, method, *rest, **options)
 
         bus.call = call
-        ref = await driver._focus(bound, native.Ref(BUS, "/search", "entry", "Search"))
+        ref = await driver._focus(
+            bound, native.common.Ref(BUS, "/search", "entry", "Search")
+        )
         self.assertEqual((ref.path, ref.role), ("/combo", "combo box"))
 
     async def test_rows_without_scroll_to_are_wheeled_into_view(self):
@@ -658,7 +665,7 @@ class DesktopIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         driver._click = click
         center = await driver._bring_into_view(
-            bound, native.Ref(BUS, "/cell", "table cell", "")
+            bound, native.common.Ref(BUS, "/cell", "table cell", "")
         )
         self.assertIsNotNone(center)
         self.assertLess(center[1], 600)
@@ -889,7 +896,7 @@ class DesktopIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("B2", text)
 
     def test_password_masks_confirm_the_typed_length(self):
-        same = native.LinuxDriver._same
+        same = native.driver.LinuxDriver._same
         self.assertTrue(same("••••••", "secret"))
         self.assertFalse(same("•••••", "secret"))
         self.assertTrue(same("abc", "abc"))
@@ -906,7 +913,7 @@ class DesktopIntegrationTests(unittest.IsolatedAsyncioTestCase):
         }
         driver, _ = driver_for(objects)
         self.assertEqual(
-            driver._text(native.Ref(BUS, "/editor", "section", "")),
+            driver._text(native.common.Ref(BUS, "/editor", "section", "")),
             "Zeile 1\nZeile 2 🚀",
         )
 
@@ -916,14 +923,12 @@ class DesktopIntegrationTests(unittest.IsolatedAsyncioTestCase):
         driver._property = lambda _window, name: (
             b"unix:path=/run/user/0/at-spi/bus_1\0" if name == "AT_SPI_BUS" else None
         )
-        with patch.dict(
-            native.os.environ, {"AT_SPI_BUS_ADDRESS": "unix:path=/explicit"}
-        ):
+        with patch.dict(os.environ, {"AT_SPI_BUS_ADDRESS": "unix:path=/explicit"}):
             self.assertEqual(
                 driver._atspi_addresses(),
                 ["unix:path=/explicit", "unix:path=/run/user/0/at-spi/bus_1"],
             )
-        with patch.dict(native.os.environ, {}, clear=True):
+        with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(
                 driver._atspi_addresses(), ["unix:path=/run/user/0/at-spi/bus_1"]
             )
@@ -961,8 +966,10 @@ class DesktopIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "width": 800,
             "height": 600,
         }
-        with patch.object(native.time, "sleep"):
-            self.assertEqual(native.LinuxDriver._ax_root(driver, metadata), (BUS, "/f"))
+        with patch.object(time, "sleep"):
+            self.assertEqual(
+                native.driver.LinuxDriver._ax_root(driver, metadata), (BUS, "/f")
+            )
 
 
 class WindowTests(unittest.TestCase):
@@ -1038,7 +1045,7 @@ class WindowTests(unittest.TestCase):
 
 
 def LinuxDriverRoot(driver, metadata):  # noqa: N802 - reads like the method under test
-    return native.LinuxDriver._ax_root(driver, metadata)
+    return native.driver.LinuxDriver._ax_root(driver, metadata)
 
 
 class ActionTests(unittest.IsolatedAsyncioTestCase):
@@ -1059,7 +1066,7 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
     async def test_stale_elements_are_reported(self):
         identifier = self.nodes["Save"]["id"]
         del self.objects["/save"]
-        with self.assertRaises(native.DriverError) as caught:
+        with self.assertRaises(native.common.DriverError) as caught:
             self.driver._ref(self.bound, identifier)
         self.assertEqual(caught.exception.code, "STALE_ELEMENT")
 
@@ -1101,7 +1108,7 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         self.driver._press = AsyncMock()
         self.driver._paste_text = AsyncMock()
         self.driver._wait_text = AsyncMock(return_value="trunc")
-        with self.assertRaises(native.DriverError) as caught:
+        with self.assertRaises(native.common.DriverError) as caught:
             await self.driver._set_value(self.bound, ref, "truncated text")
         self.assertIn("'trunc'", str(caught.exception))
 
@@ -1150,11 +1157,11 @@ class KeyboardTests(unittest.IsolatedAsyncioTestCase):
         driver._send_key = lambda _bound, code, pressed, state, shift=False: (
             sent.append((code, pressed, state))
         )
-        with patch.object(native.asyncio, "sleep", new_callable=AsyncMock):
+        with patch.object(asyncio, "sleep", new_callable=AsyncMock):
             count = await driver._type_characters(bound, "aA€")
         self.assertEqual(count, 3)
         self.assertEqual(sent[0], (38, True, 0))
-        self.assertEqual(sent[2], (38, True, native.X.ShiftMask))
+        self.assertEqual(sent[2], (38, True, native.input_events.X.ShiftMask))
         remapped = connection.change_keyboard_mapping.call_args_list
         self.assertEqual(remapped[0].args, (12, [(0x01000000 + ord("€"),) * 2]))
         self.assertEqual(remapped[-1].args, (12, [(0, 0)]))
@@ -1162,7 +1169,7 @@ class KeyboardTests(unittest.IsolatedAsyncioTestCase):
 
 class ProtocolTests(unittest.TestCase):
     def test_raw_dbus_errors_become_actionable(self):
-        reply = native.error_reply(
+        reply = native.linux.error_reply(
             RuntimeError(
                 "g-dbus-error-quark: GDBus.Error:org.freedesktop.DBus.Error.UnknownObject: No such object path"
             )
@@ -1173,9 +1180,11 @@ class ProtocolTests(unittest.TestCase):
             pass
 
         self.assertEqual(
-            native.error_reply(BadDrawable("code = 9"))["code"], "WINDOW_CLOSED"
+            native.linux.error_reply(BadDrawable("code = 9"))["code"], "WINDOW_CLOSED"
         )
-        reply = native.error_reply(native.DriverError("NOT_FOUND", "missing"))
+        reply = native.linux.error_reply(
+            native.common.DriverError("NOT_FOUND", "missing")
+        )
         self.assertEqual((reply["code"], reply["error"]), ("NOT_FOUND", "missing"))
 
     def test_paths_are_validated_and_staged_with_their_names(self):
@@ -1185,10 +1194,10 @@ class ProtocolTests(unittest.TestCase):
             first, second = Path(folder, "a.png"), Path(folder, "b c.txt")
             first.write_text("1")
             second.write_text("2")
-            with self.assertRaises(native.DriverError):
-                native.LinuxDriver._paths([str(first), f"{folder}/missing.png"])
-            staged = native.LinuxDriver._stage(
-                native.LinuxDriver._paths([str(first), str(second)])
+            with self.assertRaises(native.common.DriverError):
+                native.driver.LinuxDriver._paths([str(first), f"{folder}/missing.png"])
+            staged = native.driver.LinuxDriver._stage(
+                native.driver.LinuxDriver._paths([str(first), str(second)])
             )
             self.assertEqual(
                 sorted(p.name for p in Path(staged).iterdir()), ["a.png", "b c.txt"]
@@ -1198,10 +1207,10 @@ class ProtocolTests(unittest.TestCase):
 
 class ClipboardReadinessTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.driver = native.LinuxDriver.__new__(native.LinuxDriver)
+        self.driver = native.driver.LinuxDriver.__new__(native.driver.LinuxDriver)
         self.driver.connection = Mock()
         self.driver._press = AsyncMock()
-        self.bound = native.BoundWindow(Mock())
+        self.bound = native.common.BoundWindow(Mock())
         self.clipboard = Mock()
         self.clipboard.returncode = None
         self.clipboard.stdin.drain = AsyncMock()
@@ -1212,12 +1221,12 @@ class ClipboardReadinessTests(unittest.IsolatedAsyncioTestCase):
         self.driver.connection.get_selection_owner.side_effect = owners
         with (
             patch.object(
-                native.asyncio,
+                asyncio,
                 "create_subprocess_exec",
                 new_callable=AsyncMock,
                 return_value=self.clipboard,
             ),
-            patch.object(native.asyncio, "sleep", new_callable=AsyncMock),
+            patch.object(asyncio, "sleep", new_callable=AsyncMock),
         ):
             await self.driver._paste_text(self.bound, "Unicode ä😀")
         self.driver._press.assert_awaited_once_with(self.bound, "Control_L+v")
@@ -1238,15 +1247,17 @@ class ClipboardReadinessTests(unittest.IsolatedAsyncioTestCase):
         self.driver.connection.get_selection_owner.return_value = SimpleNamespace(id=1)
         with (
             patch.object(
-                native.asyncio,
+                asyncio,
                 "create_subprocess_exec",
                 new_callable=AsyncMock,
                 return_value=self.clipboard,
             ),
             patch.object(
-                native, "time", SimpleNamespace(monotonic=Mock(side_effect=[0, 2]))
+                native.input_events,
+                "time",
+                SimpleNamespace(monotonic=Mock(side_effect=[0, 2])),
             ),
-            self.assertRaises(native.DriverError) as error,
+            self.assertRaises(native.common.DriverError) as error,
         ):
             await self.driver._paste_text(self.bound, "text")
         self.assertEqual(error.exception.code, "CLIPBOARD_UNAVAILABLE")

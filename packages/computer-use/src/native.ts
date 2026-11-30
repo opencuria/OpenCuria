@@ -23,7 +23,8 @@ export class NativeClient {
       OPENCURIA_CUA_GENERATION: String(this.context.generation ?? 0),
       OPENCURIA_CUA_MAX_DIMENSION: String(this.context.screenshot_max_dimension ?? 2400),
     };
-    const child = spawn('/usr/bin/python3', [fileURLToPath(new URL('./linux.py', import.meta.url))], {
+    // -B: the installed runtime is verified byte for byte and must stay free of __pycache__.
+    const child = spawn('/usr/bin/python3', ['-B', fileURLToPath(new URL('./linux.py', import.meta.url))], {
       env: environment, stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.process = child;

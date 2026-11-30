@@ -16,7 +16,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 NODE_VERSION = "22.23.2"
 NODE_PINS = {
     "linux-x64": (
@@ -31,7 +31,21 @@ NODE_PINS = {
 FILES = {
     "server.js",
     "worker.js",
+    # The Linux driver: entry point linux.py and its flat modules.
     "linux.py",
+    "actions.py",
+    "atspi.py",
+    "common.py",
+    "context.py",
+    "driver.py",
+    "elements.py",
+    "files.py",
+    "input_events.py",
+    "observation.py",
+    "popups.py",
+    "presentation.py",
+    "tree.py",
+    "windows.py",
     "manifest.json",
     "NOTICES.txt",
     "node",

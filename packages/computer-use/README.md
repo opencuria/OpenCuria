@@ -5,11 +5,16 @@ keeps one runtime per chat (idle timeout `COMPUTER_USE_SESSION_IDLE_SECONDS`) an
 controls plugin exposure and lifecycle; this package has no provider credentials
 or model loop.
 
-- `src/api.ts` is the agent-facing API, documented in `src/contract.json`.
-- `native/linux.py` reads AT-SPI directly over D-Bus and keeps an event-maintained
-  mirror of each bound window's tree. Element IDs follow AT-SPI object identity.
-  No browser debugging port is required. Applications without an accessibility
-  interface still need screenshots and window-relative input.
+- `src/api.ts` is the agent-facing API (`app.ts`, `windows.ts`, `tree.ts`),
+  documented in `src/contract.json`.
+- `native/` is the Linux driver: `linux.py` serves JSON lines, `driver.py`
+  dispatches to one module per responsibility (AT-SPI bus, tree mirror,
+  presentation, elements, actions, input, observation, files). It reads AT-SPI
+  directly over D-Bus and keeps an event-maintained mirror of each bound window's
+  tree. Element IDs follow AT-SPI object identity. No browser debugging port is
+  required. Applications without an accessibility interface still need
+  screenshots and window-relative input. The modules ship flat next to
+  `linux.py`; the runner's `computer_use_artifact.FILES` lists every one.
 
 ## Test and build
 
@@ -30,6 +35,9 @@ OPENCURIA_CUA_DESKTOP_TEST=1 CUA_REFERENCE_ROOT=/nonexistent node --test --test-
 ```
 
 To check installed package bytes, set `CUA_TEST_NODE` and `CUA_TEST_SERVER` to the
-installed Node and `server.js` paths for `accessibility.test.mjs`. After source
-changes run `node build.mjs` and `python3 pack.py`, which writes the runner asset
-`runner/src/runtime/assets/computer-use-<version>.*`.
+installed Node and `server.js` paths for `accessibility.test.mjs`. Installed
+runtimes reject changed bytes, so every source change needs a new version in
+`package.json`, `src/protocol.ts`, the runner's `computer_use_artifact.VERSION`
+and the backend's `bundled/computer_use.VERSION`. Then run `node build.mjs` and
+`python3 pack.py`, which writes the runner asset
+`runner/src/runtime/assets/computer-use-<version>.*`, and delete the old one.
