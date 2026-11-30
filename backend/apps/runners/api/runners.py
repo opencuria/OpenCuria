@@ -1,0 +1,322 @@
+"""Runner registration, QEMU settings, metrics, storage and lifecycle operations."""
+
+from __future__ import annotations
+
+import uuid
+
+from asgiref.sync import sync_to_async
+from django.http import HttpRequest
+from ninja import Router, Status
+
+from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.models import APIKeyPermission
+from apps.organizations.services import OrganizationService
+from common.api_errors import api_key_permission_denied
+from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+from common.request_context import get_organization_id
+from common.schemas import ErrorOut
+
+from ..exceptions import (
+    RunnerOfflineError,
+)
+from ..schemas import (
+    RunnerCreateIn,
+    RunnerCreateOut,
+    RunnerOut,
+    RunnerSystemMetricsOut,
+    RunnerUpdateIn,
+)
+from ..services import get_runner_service
+from ..storage_schemas import RunnerStorageOut
+from .common import (
+    error_status,
+)
+
+runner_router = Router(tags=["runners"])
+
+
+def _visible_vm_metrics(vm_metrics: dict | None, visible: set[str] | None):
+    """Keep the per-VM metrics of *visible* workspaces (``None`` keeps all)."""
+    if vm_metrics is None or visible is None:
+        return vm_metrics
+    return {key: value for key, value in vm_metrics.items() if key in visible}
+
+
+@runner_router.get(
+    "/", response={200: list[RunnerOut], 403: ErrorOut}, summary="List runners"
+)
+def list_runners(request: HttpRequest):
+    """Return all runners for the user's active organization."""
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
+        return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
+    org_id = get_organization_id(request)
+    org_service = OrganizationService()
+    org_service.require_membership(request.user, org_id)
+
+    service = get_runner_service()
+    return Status(200, service.runner_lifecycle.list_runners(organization_id=org_id))
+
+
+@runner_router.post(
+    "/", response={201: RunnerCreateOut, 403: ErrorOut}, summary="Register a new runner"
+)
+def create_runner(request: HttpRequest, payload: RunnerCreateIn):
+    """
+    Register a new runner. Requires admin role in the active organization.
+
+    The token is shown only once — store it securely.
+    """
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.RUNNERS_WRITE.value)
+    org_id = get_organization_id(request)
+    org_service = OrganizationService()
+
+    try:
+        org = org_service.require_admin(request.user, org_id)
+    except AuthenticationError as e:
+        return error_status(403, e)
+
+    runner, token = get_runner_service().runner_lifecycle.create_runner(
+        name=payload.name, organization=org
+    )
+
+    return Status(
+        201,
+        RunnerCreateOut(
+            id=runner.id,
+            name=runner.name,
+            api_token=token,
+        ),
+    )
+
+
+@runner_router.patch(
+    "/{runner_id}/",
+    response={
+        200: RunnerOut,
+        400: ErrorOut,
+        403: ErrorOut,
+        404: ErrorOut,
+        409: ErrorOut,
+    },
+    summary="Update runner QEMU settings",
+)
+def update_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerUpdateIn):
+    """Update per-runner QEMU resource defaults and limits (admin only)."""
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.RUNNERS_WRITE.value)
+    org_id = get_organization_id(request)
+    org_service = OrganizationService()
+    try:
+        org_service.require_admin(request.user, org_id)
+    except AuthenticationError as e:
+        return error_status(403, e)
+
+    service = get_runner_service()
+    try:
+        runner = service.runner_lifecycle.get_runner(runner_id)
+        if runner.organization_id != org_id:
+            raise NotFoundError("Runner", str(runner_id))
+        updated_fields = payload.model_dump(exclude_unset=True)
+        updated = service.runner_lifecycle.update_runner_qemu_settings(
+            runner_id, **updated_fields
+        )
+        return Status(200, updated)
+    except NotFoundError as e:
+        return error_status(404, e)
+    except ConflictError as e:
+        return error_status(409, e)
+    except ValueError as e:
+        return Status(400, ErrorOut(detail=str(e), code="validation_error"))
+    except RuntimeError as e:
+        return Status(409, ErrorOut(detail=str(e), code="runner_call_failed"))
+
+
+@runner_router.get(
+    "/{runner_id}/metrics/latest/",
+    response={200: RunnerSystemMetricsOut, 403: ErrorOut, 404: ErrorOut},
+    summary="Get latest system metrics for a runner",
+)
+def get_runner_metrics_latest(request: HttpRequest, runner_id: uuid.UUID):
+    """Return the most recently recorded system metrics snapshot for a runner."""
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
+        return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
+    org_id = get_organization_id(request)
+    org_service = OrganizationService()
+    org_service.require_membership(request.user, org_id)
+
+    service = get_runner_service()
+    runner = service.runner_lifecycle.get_runner_or_none(runner_id)
+    if runner is None or runner.organization_id != org_id:
+        return Status(404, ErrorOut(detail="Runner not found", code="not_found"))
+
+    metrics = service.runner_lifecycle.get_latest_runner_metrics(runner_id)
+    if metrics is None:
+        return Status(
+            404, ErrorOut(detail="No metrics available yet", code="not_found")
+        )
+    visible = service.runner_lifecycle.visible_vm_metric_ids(
+        runner_id, organization_id=org_id, user=request.user
+    )
+
+    return Status(
+        200,
+        RunnerSystemMetricsOut(
+            runner_id=metrics.runner_id,
+            timestamp=metrics.timestamp,
+            cpu_usage_percent=metrics.cpu_usage_percent,
+            ram_used_bytes=metrics.ram_used_bytes,
+            ram_total_bytes=metrics.ram_total_bytes,
+            disk_used_bytes=metrics.disk_used_bytes,
+            disk_total_bytes=metrics.disk_total_bytes,
+            vm_metrics=_visible_vm_metrics(metrics.vm_metrics, visible),
+        ),
+    )
+
+
+@runner_router.get(
+    "/{runner_id}/metrics/history/",
+    response={200: list[RunnerSystemMetricsOut], 403: ErrorOut, 404: ErrorOut},
+    summary="Get system metrics history for a runner",
+)
+def get_runner_metrics_history(
+    request: HttpRequest, runner_id: uuid.UUID, hours: int = 24
+):
+    """Return historical system metrics for a runner (default: last 24h)."""
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
+        return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
+    org_id = get_organization_id(request)
+    org_service = OrganizationService()
+    org_service.require_membership(request.user, org_id)
+
+    service = get_runner_service()
+    runner = service.runner_lifecycle.get_runner_or_none(runner_id)
+    if runner is None or runner.organization_id != org_id:
+        return Status(404, ErrorOut(detail="Runner not found", code="not_found"))
+
+    metrics = service.runner_lifecycle.list_runner_metrics(runner_id, hours=hours)
+    visible = service.runner_lifecycle.visible_vm_metric_ids(
+        runner_id, organization_id=org_id, user=request.user
+    )
+
+    return Status(
+        200,
+        [
+            RunnerSystemMetricsOut(
+                runner_id=m.runner_id,
+                timestamp=m.timestamp,
+                cpu_usage_percent=m.cpu_usage_percent,
+                ram_used_bytes=m.ram_used_bytes,
+                ram_total_bytes=m.ram_total_bytes,
+                disk_used_bytes=m.disk_used_bytes,
+                disk_total_bytes=m.disk_total_bytes,
+                vm_metrics=_visible_vm_metrics(m.vm_metrics, visible),
+            )
+            for m in metrics
+        ],
+    )
+
+
+@runner_router.get(
+    "/{runner_id}/storage/",
+    response={200: RunnerStorageOut, 403: ErrorOut, 404: ErrorOut},
+)
+def runner_storage(request: HttpRequest, runner_id: uuid.UUID):
+    """Actual cached runner storage graph, including freshness and unknown sizes."""
+    from ..services.storage import StorageService
+
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
+        return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
+    try:
+        return StorageService().detail(
+            request.user, get_organization_id(request), runner_id
+        )
+    except AuthenticationError as exc:
+        return error_status(403, exc)
+    except NotFoundError as exc:
+        return error_status(404, exc)
+
+
+@runner_router.post(
+    "/{runner_id}/storage/refresh/",
+    response={202: dict, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+)
+async def refresh_runner_storage(request: HttpRequest, runner_id: uuid.UUID):
+    """Explicitly request a full inventory scan; cached GET never dispatches."""
+    from ..services.storage import StorageService
+
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
+        return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
+    try:
+        result = await StorageService().refresh(
+            get_runner_service(), request.user, get_organization_id(request), runner_id
+        )
+        return Status(202, result)
+    except AuthenticationError as exc:
+        return error_status(403, exc)
+    except NotFoundError as exc:
+        return error_status(404, exc)
+    except RunnerOfflineError as exc:
+        return Status(409, ErrorOut(detail=str(exc), code="runner_offline"))
+
+
+@runner_router.get(
+    "/operations/{operation_id}/", response={200: dict, 403: ErrorOut, 404: ErrorOut}
+)
+async def inspect_lifecycle_operation(request: HttpRequest, operation_id: uuid.UUID):
+    """Read fresh journal evidence, or explicit unknown when offline."""
+    from ..services.disposition import DispositionService
+
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
+        return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
+    try:
+        return await DispositionService().inspect(
+            get_runner_service(),
+            request.user,
+            get_organization_id(request),
+            operation_id,
+        )
+    except AuthenticationError as exc:
+        return error_status(403, exc)
+    except NotFoundError as exc:
+        return error_status(404, exc)
+
+
+@runner_router.post(
+    "/operations/{operation_id}/{action}/",
+    response={200: dict, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+)
+async def dispose_lifecycle_operation(
+    request: HttpRequest, operation_id: uuid.UUID, action: str
+):
+    """Reconcile, retry safe known failure, or admin acknowledge interruption."""
+    from ..services.disposition import DispositionService
+
+    if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_UPDATE):
+        return api_key_permission_denied(APIKeyPermission.WORKSPACES_UPDATE.value)
+    try:
+        if action == "retry":
+            permission = await sync_to_async(DispositionService.retry_permission)(
+                request.user, get_organization_id(request), operation_id
+            )
+            if permission is None or not check_api_key_permission(request, permission):
+                return Status(
+                    403,
+                    ErrorOut(
+                        detail="Operation-specific lifecycle scope required",
+                        code="forbidden",
+                    ),
+                )
+        return await DispositionService().act(
+            get_runner_service(),
+            request.user,
+            get_organization_id(request),
+            operation_id,
+            action,
+        )
+    except AuthenticationError as exc:
+        return error_status(403, exc)
+    except NotFoundError as exc:
+        return error_status(404, exc)
+    except ConflictError as exc:
+        return error_status(409, exc)

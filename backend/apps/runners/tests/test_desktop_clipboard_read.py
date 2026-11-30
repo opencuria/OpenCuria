@@ -36,7 +36,7 @@ def clipboard_api(capture_workspace, monkeypatch):
     monkeypatch.setitem(
         service.session_store.state.desktops, str(workspace.id), {"computer_use": False}
     )
-    monkeypatch.setattr("apps.runners.api._get_service", lambda: service)
+    monkeypatch.setattr("apps.runners.services._runner_service", service)
 
     def headers(*, identity=user, organization=org):
         token = generate_api_token()

@@ -71,8 +71,7 @@ def _make_context(*, email_prefix: str = "git-api"):
 
 
 def _install_fake(monkeypatch, *, run_return=None, run_side_effect=None):
-    """Patch apps.runners.api._get_service with ownership-real fake."""
-    import apps.runners.api as runners_api
+    """Install an ownership-real fake as the runner service."""
     from apps.runners.services import RunnerService
 
     real = RunnerService(sio_server=None)
@@ -85,7 +84,7 @@ def _install_fake(monkeypatch, *, run_return=None, run_side_effect=None):
         runner_lifecycle=real.runner_lifecycle,
         git_operations=SimpleNamespace(run_git_operation=run_mock),
     )
-    monkeypatch.setattr(runners_api, "_get_service", lambda: fake)
+    monkeypatch.setattr("apps.runners.services._runner_service", fake)
     return fake
 
 

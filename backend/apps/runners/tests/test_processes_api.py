@@ -11,7 +11,7 @@ from django.test import Client, RequestFactory
 
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole
-from apps.runners import api as runners_api
+from apps.runners.api import processes as process_api
 from apps.runners.enums import ProcessStatus
 from apps.runners.models import WorkspaceProcess
 from apps.runners.services import RunnerService
@@ -64,7 +64,7 @@ def service(monkeypatch) -> RunnerService:
     service.process_manager._await_process_result = AsyncMock(
         return_value={"pid": 4242}
     )
-    monkeypatch.setattr(runners_api, "_get_service", lambda: service)
+    monkeypatch.setattr("apps.runners.services._runner_service", service)
     return service
 
 
@@ -242,9 +242,10 @@ async def test_temp_controls_reject_without_mutating_history(
     )
     request.user = user
     request.api_key = api_key[0]
-    handler = getattr(runners_api, f"{action}_process")
-    response_status, error = await handler(request, workspace.id, str(process.id))
-    assert response_status == 400
+    handler = getattr(process_api, f"{action}_process")
+    response = await handler(request, workspace.id, str(process.id))
+    error = response.value
+    assert response.status_code == 400
     assert error.code == "validation_error"
     assert error.detail == (
         "Temporary processes cannot be restarted by users; "

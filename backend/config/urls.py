@@ -33,15 +33,17 @@ from apps.notifications.api import notification_router
 from apps.organizations.api import org_router
 from apps.organizations.member_profile_api import member_profile_router
 from apps.plugins.api import plugin_router, skill_router
-from apps.runners.api import (
+from apps.runners.api.git import git_router
+from apps.runners.api.image_definitions import image_definition_router
+from apps.runners.api.images import (
     captured_image_router,
-    git_router,
     image_artifact_router,
-    image_definition_router,
-    runner_router,
     workspace_image_artifact_router,
-    workspace_router,
 )
+from apps.runners.api.interactive_sessions import interactive_session_router
+from apps.runners.api.processes import process_router
+from apps.runners.api.runners import runner_router
+from apps.runners.api.workspaces import workspace_router
 from apps.scheduled_tasks.api import scheduled_task_router
 from apps.workspace_files.api import workspace_file_router
 from common.exceptions import ServiceUnavailableError
@@ -80,6 +82,8 @@ api.add_router("/organizations/", org_router)
 api.add_router("/licensing/", licensing_router)
 api.add_router("/runners/", runner_router)
 api.add_router("/workspaces/", workspace_router)
+api.add_router("/workspaces/", interactive_session_router)
+api.add_router("/workspaces/", process_router)
 api.add_router("/workspaces/", workspace_image_artifact_router)
 api.add_router("/workspaces/", git_router)
 api.add_router("/workspaces/", commit_message_router)

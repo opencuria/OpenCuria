@@ -337,8 +337,8 @@ def test_create_runner_build_returns_pending_build_without_artifact(client: Clie
         return build
 
     monkeypatch.setattr(
-        "apps.runners.api._get_service",
-        lambda: SimpleNamespace(
+        "apps.runners.services._runner_service",
+        SimpleNamespace(
             image_lifecycle=SimpleNamespace(trigger_build_job=_trigger_build_job),
         ),
     )
@@ -430,8 +430,8 @@ def test_rebuild_runner_build_allows_global_definition_builds(client: Client, mo
         return build
 
     monkeypatch.setattr(
-        "apps.runners.api._get_service",
-        lambda: SimpleNamespace(
+        "apps.runners.services._runner_service",
+        SimpleNamespace(
             image_lifecycle=SimpleNamespace(trigger_build_job=_trigger_build_job),
         ),
     )
@@ -601,8 +601,8 @@ def test_activate_runner_build_uses_activate_action(client: Client, monkeypatch)
         return job
 
     monkeypatch.setattr(
-        "apps.runners.api._get_service",
-        lambda: SimpleNamespace(
+        "apps.runners.services._runner_service",
+        SimpleNamespace(
             image_lifecycle=SimpleNamespace(
                 trigger_build_job=_trigger_build_job,
                 activate_build_job=_activate_build_job,
@@ -666,8 +666,8 @@ def test_rebuild_runner_build_uses_rebuild_action(client: Client, monkeypatch):
         return job
 
     monkeypatch.setattr(
-        "apps.runners.api._get_service",
-        lambda: SimpleNamespace(
+        "apps.runners.services._runner_service",
+        SimpleNamespace(
             image_lifecycle=SimpleNamespace(
                 trigger_build_job=_trigger_build_job,
                 activate_build_job=_activate_build_job,

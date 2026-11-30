@@ -27,8 +27,6 @@ from apps.runners.tests.test_git_api import (
 
 def install(monkeypatch, result=None):
     """Keep ownership real while isolating the external runner transport."""
-    import apps.runners.api as api
-
     real = RunnerService(sio_server=None)
     result = result or {"ok": True, "content": "text", "revision": "a" * 64}
     fake = SimpleNamespace(
@@ -40,7 +38,7 @@ def install(monkeypatch, result=None):
             run_git_operation=AsyncMock(return_value=result)
         ),
     )
-    monkeypatch.setattr(api, "_get_service", lambda: fake)
+    monkeypatch.setattr("apps.runners.services._runner_service", fake)
     return fake
 
 

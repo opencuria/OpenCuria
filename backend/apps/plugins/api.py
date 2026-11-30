@@ -6,7 +6,7 @@ those plugins that the user can select for chats and scheduled tasks.
 Thin adapter layer — validates input, delegates to the services, and
 formats responses. No business logic or direct ORM access here. The
 workspace-scoped plugin listing lives with the other workspace routers in
-``apps.runners.api``.
+``apps.runners.api.workspaces``.
 """
 
 from __future__ import annotations

@@ -1,0 +1,261 @@
+"""Image definitions (recipes) and their per-runner builds."""
+
+from __future__ import annotations
+
+import uuid
+
+from asgiref.sync import sync_to_async
+from django.http import HttpRequest
+from ninja import Router, Status
+
+from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.models import APIKeyPermission
+from common.api_errors import api_key_permission_denied
+from common.exceptions import ConflictError, ServiceError
+from common.request_context import get_organization_id
+from common.schemas import ErrorOut
+
+from ..exceptions import (
+    AdminRoleRequiredError,
+    ImageRecipeNotFoundError,
+    ImageRecipeValidationError,
+)
+from ..schemas import (
+    ImageBuildJobCreateIn,
+    ImageBuildJobListOut,
+    ImageBuildJobOut,
+    ImageBuildJobUpdateIn,
+    ImageDefinitionCreateIn,
+    ImageDefinitionDuplicateIn,
+    ImageDefinitionOut,
+    ImageDefinitionUpdateIn,
+)
+from ..services import get_runner_service
+from ..services.image_definitions import ImageDefinitionService
+from .common import error_status
+from .image_presenters import (
+    build_job_to_list_out,
+    build_job_to_out,
+    image_definition_to_out,
+)
+
+image_definition_router = Router(tags=["image-definitions"])
+
+
+#: Service errors an image recipe endpoint maps to an HTTP status.
+_IMAGE_RECIPE_ERRORS = (
+    AdminRoleRequiredError,
+    ImageRecipeNotFoundError,
+    ImageRecipeValidationError,
+    ConflictError,
+)
+
+
+def _image_definitions() -> ImageDefinitionService:
+    return ImageDefinitionService(get_runner_service())
+
+
+def _image_recipe_error(exc: ServiceError) -> Status[ErrorOut]:
+    """Map an ``_IMAGE_RECIPE_ERRORS`` exception to its REST error response."""
+    if isinstance(exc, AdminRoleRequiredError):
+        status = 403
+    elif isinstance(exc, ImageRecipeNotFoundError):
+        status = 404
+    elif isinstance(exc, ImageRecipeValidationError):
+        status = 400
+    else:
+        status = 409
+    return error_status(status, exc)
+
+
+@image_definition_router.get(
+    "/",
+    response={200: list[ImageDefinitionOut], 403: ErrorOut},
+    summary="List image definitions",
+)
+def list_image_definitions(request: HttpRequest):
+    if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_READ):
+        return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_READ.value)
+    definitions = _image_definitions().list_visible(
+        request.user, get_organization_id(request)
+    )
+    return Status(200, [image_definition_to_out(d) for d in definitions])
+
+
+@image_definition_router.post(
+    "/",
+    response={201: ImageDefinitionOut, 400: ErrorOut, 403: ErrorOut, 409: ErrorOut},
+    summary="Create image definition",
+)
+def create_image_definition(request: HttpRequest, payload: ImageDefinitionCreateIn):
+    if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
+    try:
+        definition = _image_definitions().create(
+            request.user, get_organization_id(request), payload.model_dump()
+        )
+    except _IMAGE_RECIPE_ERRORS as exc:
+        return _image_recipe_error(exc)
+    return Status(201, image_definition_to_out(definition))
+
+
+@image_definition_router.post(
+    "/{definition_id}/duplicate/",
+    response={201: ImageDefinitionOut, 400: ErrorOut, 403: ErrorOut, 404: ErrorOut},
+    summary="Duplicate an image definition into this organization",
+)
+def duplicate_image_definition(
+    request: HttpRequest,
+    definition_id: uuid.UUID,
+    payload: ImageDefinitionDuplicateIn,
+):
+    if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
+    try:
+        copied = _image_definitions().duplicate(
+            request.user, get_organization_id(request), definition_id, payload.name
+        )
+    except _IMAGE_RECIPE_ERRORS as exc:
+        return _image_recipe_error(exc)
+    return Status(201, image_definition_to_out(copied))
+
+
+@image_definition_router.patch(
+    "/{definition_id}/",
+    response={
+        200: ImageDefinitionOut,
+        400: ErrorOut,
+        403: ErrorOut,
+        404: ErrorOut,
+        409: ErrorOut,
+    },
+    summary="Update image definition",
+)
+def update_image_definition(
+    request: HttpRequest, definition_id: uuid.UUID, payload: ImageDefinitionUpdateIn
+):
+    if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
+    try:
+        definition = _image_definitions().update(
+            request.user,
+            get_organization_id(request),
+            definition_id,
+            payload.model_dump(),
+        )
+    except _IMAGE_RECIPE_ERRORS as exc:
+        return _image_recipe_error(exc)
+    return Status(200, image_definition_to_out(definition))
+
+
+@image_definition_router.post(
+    "/{definition_id}/activate/",
+    response={200: ImageDefinitionOut, 404: ErrorOut, 403: ErrorOut, 409: ErrorOut},
+    summary="Activate image definition",
+)
+async def activate_image_definition(request: HttpRequest, definition_id: uuid.UUID):
+    """Re-activate a deactivated definition."""
+    if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_WRITE.value)
+    try:
+        definition = await _image_definitions().activate(
+            request.user, get_organization_id(request), definition_id
+        )
+    except _IMAGE_RECIPE_ERRORS as exc:
+        return _image_recipe_error(exc)
+    return Status(200, await sync_to_async(image_definition_to_out)(definition))
+
+
+@image_definition_router.get(
+    "/{definition_id}/runner-builds/",
+    response={200: list[ImageBuildJobListOut], 403: ErrorOut, 404: ErrorOut},
+    summary="List runner builds for image definition",
+)
+def list_image_definition_runner_builds(request: HttpRequest, definition_id: uuid.UUID):
+    if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_READ):
+        return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_READ.value)
+    try:
+        builds = _image_definitions().list_builds(
+            request.user, get_organization_id(request), definition_id
+        )
+    except _IMAGE_RECIPE_ERRORS as exc:
+        return _image_recipe_error(exc)
+    return Status(200, [build_job_to_list_out(b) for b in builds])
+
+
+@image_definition_router.post(
+    "/{definition_id}/runner-builds/",
+    response={202: ImageBuildJobOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    summary="Assign runner and activate image definition",
+)
+async def create_image_definition_runner_build(
+    request: HttpRequest, definition_id: uuid.UUID, payload: ImageBuildJobCreateIn
+):
+    if not check_api_key_permission(
+        request, APIKeyPermission.IMAGE_DEFINITIONS_MANAGE_RUNNERS
+    ):
+        return api_key_permission_denied(
+            APIKeyPermission.IMAGE_DEFINITIONS_MANAGE_RUNNERS.value
+        )
+    try:
+        build = await _image_definitions().create_build(
+            request.user,
+            get_organization_id(request),
+            definition_id,
+            payload.runner_id,
+            activate=payload.activate,
+            message=payload.message,
+        )
+    except _IMAGE_RECIPE_ERRORS as exc:
+        return _image_recipe_error(exc)
+    return Status(202, build_job_to_out(build))
+
+
+@image_definition_router.patch(
+    "/{definition_id}/runner-builds/{runner_id}/",
+    response={200: ImageBuildJobOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    summary="Update runner build status",
+)
+async def update_image_definition_runner_build(
+    request: HttpRequest,
+    definition_id: uuid.UUID,
+    runner_id: uuid.UUID,
+    payload: ImageBuildJobUpdateIn,
+):
+    if not check_api_key_permission(
+        request, APIKeyPermission.IMAGE_DEFINITIONS_MANAGE_RUNNERS
+    ):
+        return api_key_permission_denied(
+            APIKeyPermission.IMAGE_DEFINITIONS_MANAGE_RUNNERS.value
+        )
+    try:
+        build = await _image_definitions().update_build(
+            request.user,
+            get_organization_id(request),
+            definition_id,
+            runner_id,
+            payload.action,
+            message=payload.message,
+        )
+    except _IMAGE_RECIPE_ERRORS as exc:
+        return _image_recipe_error(exc)
+    return Status(200, build_job_to_out(build))
+
+
+@image_definition_router.get(
+    "/{definition_id}/runner-builds/{runner_id}/log/",
+    response={200: dict, 404: ErrorOut, 403: ErrorOut},
+    summary="Get runner build log",
+)
+def get_image_definition_runner_build_log(
+    request: HttpRequest, definition_id: uuid.UUID, runner_id: uuid.UUID
+):
+    if not check_api_key_permission(request, APIKeyPermission.IMAGE_DEFINITIONS_READ):
+        return api_key_permission_denied(APIKeyPermission.IMAGE_DEFINITIONS_READ.value)
+    try:
+        build_log = _image_definitions().build_log(
+            request.user, get_organization_id(request), definition_id, runner_id
+        )
+    except _IMAGE_RECIPE_ERRORS as exc:
+        return _image_recipe_error(exc)
+    return Status(200, {"build_log": build_log})

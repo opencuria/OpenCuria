@@ -10,8 +10,8 @@ from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership, Organization
+from apps.runners.api.image_presenters import captured_image_to_out
 from apps.runners.image_lines import ImageLine, ImageLineRepository
-from apps.runners.image_presenters import captured_image_to_out
 from apps.runners.models import (
     CapturedImage,
     ImageBuildJob,

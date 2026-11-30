@@ -36,7 +36,7 @@ def desktop_access(workspace, user, organization, monkeypatch):
     monkeypatch.setitem(
         service.session_store.state.desktops, key, {"computer_use": False}
     )
-    monkeypatch.setattr("apps.runners.api._get_service", lambda: service)
+    monkeypatch.setattr("apps.runners.services._runner_service", service)
     return service, gateway, workspace, user, organization
 
 

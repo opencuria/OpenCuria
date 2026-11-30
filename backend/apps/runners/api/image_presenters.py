@@ -1,16 +1,22 @@
-"""Map image artifacts and captured-image lines to their public schemas.
-
-Pure mapping for REST image payloads.
-"""
+"""Map image artifacts, captured images, definitions and builds to REST schemas."""
 
 from __future__ import annotations
 
 from dataclasses import asdict
 
-from .enums import RunnerStatus
-from .guest_os import image_minimums, normalize_guest_os
-from .schemas import CapturedImageOut, ImageArtifactOut, ImageMinimumsOut
-from .services.image_versions import ImageVersionService
+from ..enums import RunnerStatus
+from ..guest_os import distro_guest_os, image_minimums, normalize_guest_os
+from ..schemas import (
+    CapturedImageOut,
+    ImageArtifactOut,
+    ImageBuildJobListOut,
+    ImageBuildJobOut,
+    ImageDefinitionBuildSummaryOut,
+    ImageDefinitionOut,
+    ImageMinimumsOut,
+)
+from ..services.image_definitions import ImageDefinitionService
+from ..services.image_versions import ImageVersionService
 
 
 def minimums_out(
@@ -125,4 +131,81 @@ def captured_image_to_out(view: dict) -> CapturedImageOut:
         versions=[
             image_artifact_to_out(v, view["extras"][v.id]) for v in view["versions"]
         ],
+    )
+
+
+def image_definition_to_out(defn) -> ImageDefinitionOut:
+    """Map an image definition with its runner build summary."""
+    summary = ImageDefinitionService.build_summary(defn)
+    guest_os = distro_guest_os(defn.base_distro)
+    return ImageDefinitionOut(
+        id=defn.id,
+        organization_id=defn.organization_id,
+        created_by_id=defn.created_by_id,
+        name=defn.name,
+        description=defn.description,
+        is_standard=defn.organization_id is None,
+        base_distro=defn.base_distro,
+        guest_os=guest_os,
+        minimums=minimums_out(guest_os),
+        packages=list(defn.packages or []),
+        env_vars=dict(defn.env_vars or {}),
+        custom_init_script=defn.custom_init_script or "",
+        is_active=defn.is_active,
+        status=getattr(defn, "status", "active"),
+        runner_build_summary=ImageDefinitionBuildSummaryOut(**summary),
+        delete_requested_at=getattr(defn, "delete_requested_at", None),
+        delete_started_at=getattr(defn, "delete_started_at", None),
+        delete_confirmed_at=getattr(defn, "delete_confirmed_at", None),
+        delete_last_error=getattr(defn, "delete_last_error", "") or "",
+        delete_attempt_count=getattr(defn, "delete_attempt_count", 0) or 0,
+        created_at=defn.created_at,
+        updated_at=defn.updated_at,
+    )
+
+
+def build_job_to_out(build) -> ImageBuildJobOut:
+    """Map one runner build including its log."""
+    return ImageBuildJobOut(
+        id=build.id,
+        image_definition_id=build.image_definition_id,
+        runner_id=build.runner_id,
+        image_artifact_id=build.current_generation_id,
+        current_generation_id=build.current_generation_id,
+        pending_generation_id=build.pending_generation_id,
+        status=build.status,
+        build_log=getattr(build, "build_log", "") or "",
+        build_task_id=build.build_task_id,
+        built_at=build.built_at,
+        deactivated_at=build.deactivated_at,
+        delete_requested_at=getattr(build, "delete_requested_at", None),
+        delete_confirmed_at=getattr(build, "delete_confirmed_at", None),
+        delete_last_error=getattr(build, "delete_last_error", "") or "",
+        created_at=build.created_at,
+        updated_at=build.updated_at,
+    )
+
+
+def build_job_to_list_out(build) -> ImageBuildJobListOut:
+    """Convert a (build_log-deferred) build row to the polling-safe schema."""
+    return ImageBuildJobListOut(
+        id=build.id,
+        image_definition_id=build.image_definition_id,
+        runner_id=build.runner_id,
+        image_artifact_id=build.current_generation_id,
+        current_generation_id=build.current_generation_id,
+        pending_generation_id=build.pending_generation_id,
+        status=build.status,
+        build_log_size=int(getattr(build, "build_log_size", 0) or 0),
+        build_task_id=build.build_task_id,
+        built_at=build.built_at,
+        deactivated_at=build.deactivated_at,
+        delete_requested_at=getattr(build, "delete_requested_at", None),
+        delete_confirmed_at=getattr(build, "delete_confirmed_at", None),
+        delete_last_error=getattr(build, "delete_last_error", "") or "",
+        created_at=build.created_at,
+        updated_at=build.updated_at,
+        versions=image_artifacts_to_out(
+            ImageVersionService().definition_versions(build)
+        ),
     )
