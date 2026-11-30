@@ -57,11 +57,16 @@ The control plane lives in `/opt/opencuria` (`compose.yml`, `.env`; back up the
 Windows 11 images need a Windows 11 ISO in `RUNNER_WINDOWS_ISO`).
 
 To use your own reverse proxy instead of the bundled Caddy, remove
-`COMPOSE_PROFILES=proxy` from `.env`, publish the ports (`WEBAPP_PORT=8080`,
-`BACKEND_PORT=8000`) and route `/api` and `/ws` to the backend (with WebSocket
-upgrades, unbuffered) and everything else to the web app on the same origin. Workspace
-files stream through `/api/v1/workspace-files/`: allow request bodies of 500 MB there
-(nginx: `client_max_body_size 500m;`, `proxy_request_buffering off;`).
+`COMPOSE_PROFILES=proxy` from `.env`. The web app listens on `127.0.0.1:8080` and the
+backend on `127.0.0.1:8000`; point a proxy on this host at them. For a proxy on
+another host, bind a private address only (e.g. `BACKEND_PORT=10.0.0.5:8000`,
+`WEBAPP_PORT=10.0.0.5:8080`), never a public one: Docker's published ports bypass
+firewalls such as UFW. Route `/api` and `/ws` to the backend (with WebSocket
+upgrades, unbuffered) and everything else to the web app on the same origin. The
+proxy must append the client address to `X-Forwarded-For` and set
+`X-Forwarded-Proto`; the backend trusts exactly one proxy hop. Workspace files stream
+through `/api/v1/workspace-files/`: allow request bodies of 500 MB there (nginx:
+`client_max_body_size 500m;`, `proxy_request_buffering off;`).
 
 ## First workspace
 
