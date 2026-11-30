@@ -264,7 +264,7 @@ describe("deletion", () => {
       expect(request).toHaveBeenCalledWith(target, "deferred"),
     );
     expect(
-      await screen.findByText("Deletion: Waiting dependency"),
+      await screen.findByText("Deletion: Waiting until unused"),
     ).toBeTruthy();
     expect(screen.queryByText("Force deletion")).toBeNull();
     fireEvent.press(

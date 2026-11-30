@@ -1,10 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
+import {
+  DELETION_TARGET_LABELS,
+  DONE_DELETION_PHASES,
+  REQUESTABLE_DELETION_PHASES,
+  activeDeletionRequest,
+  deletionPhaseLabel,
+  isDeletionTargetKind,
+} from "@opencuria/chat-core/deletionRequests";
 import type {
   DeletionGraph,
   DeletionRequest,
   DeletionTarget,
-  DeletionTargetType,
 } from "@opencuria/client/types/runners";
 import type { NativeFormRow, NativeFormSection } from "../../ui/NativeForm.types";
 import { errorRows } from "../../ui/formStates";
@@ -13,14 +20,6 @@ import { errorMessage } from "../../ui/formStates";
 import { route } from "../routes";
 import { useSettings } from "../SettingsContext";
 import { SettingsPage } from "../SettingsPage";
-
-const KIND: Record<DeletionTargetType, string> = {
-  image: "image version",
-  captured_image: "image with all versions",
-  assignment: "runner build",
-  definition: "image definition",
-};
-const DONE = new Set(["completed", "cancelled"]);
 
 /**
  * Route of the deletion page for an image version, captured image, runner
@@ -40,17 +39,11 @@ export function parseDeletionRoute(
   argument: string,
 ): { target: DeletionTarget; name: string } | null {
   const [type, id, ...name] = argument.split(":");
-  if (!type || !id || !(type in KIND)) return null;
+  if (!type || !id || !isDeletionTargetKind(type)) return null;
   return {
-    target: { target_type: type as DeletionTargetType, target_id: id },
+    target: { target_type: type, target_id: id },
     name: decodeURIComponent(name.join(":")),
   };
-}
-
-/** "Waiting dependency" from "waiting_dependency". */
-export function phaseLabel(phase: string): string {
-  const text = phase.replaceAll("_", " ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /**
@@ -103,14 +96,7 @@ export function DeletionPage({
       client.deletions.list().then(
         (requests) => {
           if (!mounted.current) return null;
-          setRequest(
-            requests.find(
-              (entry) =>
-                entry.target_type === target.target_type &&
-                entry.target_id === target.target_id &&
-                !DONE.has(entry.phase),
-            ) ?? null,
-          );
+          setRequest(activeDeletionRequest(requests, target));
           setKnown(true);
           return null;
         },
@@ -148,7 +134,7 @@ export function DeletionPage({
     setError(null);
     try {
       const result = await action();
-      setRequest(DONE.has(result.phase) ? null : result);
+      setRequest(DONE_DELETION_PHASES.has(result.phase) ? null : result);
       changed();
       showToast({ title: success, tone: "success" });
       if (result.phase === "reconfirmation_required") await revalidate();
@@ -203,7 +189,7 @@ export function DeletionPage({
           kind: "value",
           id: "target-name",
           label: name || "Target",
-          value: KIND[target.target_type],
+          value: DELETION_TARGET_LABELS[target.target_type],
         },
       ],
     },
@@ -219,7 +205,7 @@ export function DeletionPage({
                 id: "phase",
                 label:
                   request.mode === "force" ? "Permanent deletion" : "Deletion",
-                value: phaseLabel(request.phase),
+                value: deletionPhaseLabel(request.phase),
               },
               ...(request.can_cancel
                 ? [
@@ -324,7 +310,7 @@ export function DeletionPage({
       sections={sections}
       loading={loading}
       primaryAction={
-        request
+        request && !REQUESTABLE_DELETION_PHASES.has(request.phase)
           ? undefined
           : {
               title: "Request",

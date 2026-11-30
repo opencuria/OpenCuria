@@ -85,7 +85,7 @@ describe('durable deletion confirmation', () => {
     expect(labels()).toContain('Delete')
     w.unmount()
   })
-  it('names what is deleted and removes runner images instead of deleting them', async () => {
+  it('names what is deleted and removes runner builds instead of deleting them', async () => {
     const w = mount(ImageDeletionDialog, {
       props: { target: { target_type: 'assignment', target_id: 'b' }, name: 'Python on edge-1' },
       global: { stubs },
@@ -96,6 +96,8 @@ describe('durable deletion confirmation', () => {
       'It is removed from the runner once no workspace uses it. Workspaces are kept.',
     )
     expect(w.findAll('button').map((b) => b.text())).toEqual(['Force delete…', 'Cancel', 'Remove'])
+    await w.setProps({ name: '' })
+    expect(w.text()).toContain('Remove this runner build?')
     w.unmount()
   })
   it('requires explicit fingerprint approval and a second approval for a changed graph', async () => {
