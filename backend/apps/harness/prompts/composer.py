@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -175,7 +175,7 @@ async def compose_system_prompt(
     """
     if mode not in ("plan", "build"):
         raise ValueError(f"Invalid mode '{mode}'; expected plan|build")
-    moment = now or datetime.now(timezone.utc)
+    moment = now or datetime.now(UTC)
     agent_prompt = agent.system_prompt.strip()
     if native_tool_contracts:
         # Adapt names only; never replace the CLI's native tool contracts.

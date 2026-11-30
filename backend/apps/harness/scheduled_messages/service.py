@@ -12,8 +12,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, NoReturn, Protocol
 
 import structlog
@@ -377,7 +376,7 @@ class ScheduledMessageService:
         moment = (
             value
             if timezone.is_aware(value)
-            else timezone.make_aware(value, dt_timezone.utc)
+            else timezone.make_aware(value, UTC)
         )
         current = now or timezone.now()
         if moment <= current:

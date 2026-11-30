@@ -143,13 +143,13 @@ class ClaudeRunTeardown:
                     asyncio.shield(cleanup_task),
                     timeout=max(0.0, deadline - loop.time()),
                 )
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, asyncio.CancelledError):
                 continue
         if not cleanup_task.done():
             cleanup_task.cancel()
             try:
                 await asyncio.wait_for(asyncio.shield(cleanup_task), timeout=0.01)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, asyncio.CancelledError):
                 pass
             # Don't await cleanup indefinitely: the run's finally block must
             # retain control so transport and lease release can proceed.

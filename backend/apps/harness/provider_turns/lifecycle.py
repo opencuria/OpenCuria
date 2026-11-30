@@ -301,7 +301,7 @@ class ProviderTurnLifecycle:
                 event.clear()
                 try:
                     await asyncio.wait_for(event.wait(), timeout=0.5)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
         except asyncio.CancelledError:
             raise

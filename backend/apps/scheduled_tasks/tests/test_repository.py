@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -31,8 +31,8 @@ def test_claim_is_unique_and_advances_schedule_atomically():
         name="test",
         status=WorkspaceStatus.RUNNING,
     )
-    scheduled_for = datetime(2025, 1, 1, 9, tzinfo=timezone.utc)
-    next_run = datetime(2025, 1, 2, 9, tzinfo=timezone.utc)
+    scheduled_for = datetime(2025, 1, 1, 9, tzinfo=UTC)
+    next_run = datetime(2025, 1, 2, 9, tzinfo=UTC)
     schedule = ScheduledTask.objects.create(
         organization=organization,
         owner=owner,
@@ -61,7 +61,7 @@ def test_claim_is_unique_and_advances_schedule_atomically():
     assert schedule.runs.count() == 1
     assert ScheduledTaskRepository.run_number(claimed) == 1
     manual = ScheduledTaskRepository.create_manual_run(
-        schedule, datetime(2024, 12, 31, 9, tzinfo=timezone.utc)
+        schedule, datetime(2024, 12, 31, 9, tzinfo=UTC)
     )
     assert manual.status == ScheduledTaskRun.Status.SKIPPED
     assert ScheduledTaskRepository.run_number(manual) == 2
@@ -92,7 +92,7 @@ def test_owner_queries_are_scoped_by_owner_and_organization():
         recurrence="daily",
         local_time="09:00",
         timezone_name="UTC",
-        next_run_at=datetime.now(timezone.utc),
+        next_run_at=datetime.now(UTC),
     )
 
     assert (
@@ -109,7 +109,7 @@ def test_owner_queries_are_scoped_by_owner_and_organization():
     )
     run = ScheduledTaskRun.objects.create(
         scheduled_task=schedule,
-        scheduled_for=datetime.now(timezone.utc),
+        scheduled_for=datetime.now(UTC),
         status=ScheduledTaskRun.Status.SUCCEEDED,
     )
     ScheduledTaskRepository.delete(schedule)
@@ -137,7 +137,7 @@ def test_one_time_task_disables_itself_after_its_occurrence(outcome):
         organization=organization, api_token_hash=uuid.uuid4().hex
     )
     workspace = create_workspace(runner=runner, created_by=owner, name="w")
-    scheduled_for = datetime(2025, 1, 1, 9, tzinfo=timezone.utc)
+    scheduled_for = datetime(2025, 1, 1, 9, tzinfo=UTC)
     schedule = ScheduledTask.objects.create(
         organization=organization,
         owner=owner,
@@ -162,4 +162,4 @@ def test_one_time_task_disables_itself_after_its_occurrence(outcome):
     assert run.scheduled_for == scheduled_for
     if outcome == "claim":
         assert run.configuration_snapshot["run_date"] == "2025-01-01"
-    assert ScheduledTaskRepository.due(datetime.now(timezone.utc)) == []
+    assert ScheduledTaskRepository.due(datetime.now(UTC)) == []

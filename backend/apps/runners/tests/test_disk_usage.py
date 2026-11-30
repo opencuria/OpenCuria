@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -17,7 +17,7 @@ from apps.runners.tests.factories import create_workspace
 from common.utils import hash_token
 
 GIB = 1024**3
-OBSERVED_AT = datetime(2026, 10, 25, 12, 0, tzinfo=timezone.utc)
+OBSERVED_AT = datetime(2026, 10, 25, 12, 0, tzinfo=UTC)
 
 
 def _guest(used: int, free: int, total: int) -> dict[str, int]:
@@ -32,7 +32,7 @@ def _guest(used: int, free: int, total: int) -> dict[str, int]:
 
 def _metrics(vm_metrics: dict) -> dict:
     return {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "cpu_usage_percent": 1.0,
         "ram_used_bytes": 1,
         "ram_total_bytes": 2,
@@ -120,7 +120,7 @@ def test_metrics_keep_last_observation_when_guest_does_not_answer(
         runner, _metrics({str(workspace.id): _guest(1, 2, 3)})
     )
     RunnerSystemMetrics.objects.update(
-        timestamp=datetime.now(timezone.utc) - timedelta(minutes=1)
+        timestamp=datetime.now(UTC) - timedelta(minutes=1)
     )
 
     with django_capture_on_commit_callbacks(execute=True):

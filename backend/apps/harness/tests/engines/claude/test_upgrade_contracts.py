@@ -180,7 +180,7 @@ async def test_real_cli_cancellation_cleans_up_pending_question_and_process(
             run_task.cancel()
             try:
                 await asyncio.wait_for(run_task, timeout=15)
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except (TimeoutError, asyncio.CancelledError):
                 pass
         for stream in cli_streams:
             if stream.process.returncode is None:

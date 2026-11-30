@@ -150,7 +150,7 @@ class VoiceProvider:
             return await asyncio.wait_for(
                 self._transcribe(account, model, audio, mime_type), timeout=180
             )
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise VoiceProviderError(
                 "Speech transcription timed out; please retry", status=504
             ) from exc

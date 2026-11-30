@@ -224,7 +224,7 @@ class GitOperationsService:
         try:
             await self.runner_transport.emit_to_runner(runner, "git:operation", payload)
             return await asyncio.wait_for(future, timeout)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise RunnerTimeoutError("git:operation", timeout) from exc
         finally:
             self.rpc_registry.git_pending.pop(request_id, None)

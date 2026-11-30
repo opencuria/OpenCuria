@@ -195,7 +195,7 @@ class ClaudeToolProjection:
             return
         try:
             await asyncio.wait_for(projected.wait(), TOOL_PROJECTION_TIMEOUT_S)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             log.warning("claude_tool_projection_timeout")
 
     async def _queue_stream_tool(

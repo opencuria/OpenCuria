@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -36,7 +36,7 @@ def recovery_schedule(db):
         recurrence="daily",
         local_time="09:00",
         timezone_name="UTC",
-        next_run_at=datetime.now(timezone.utc),
+        next_run_at=datetime.now(UTC),
     )
 
 
@@ -53,7 +53,7 @@ def test_restart_marks_only_scheduled_run_interrupted_and_closes_its_chat(
     assistant = HarnessMessage.objects.create(session=session, role="assistant")
     run = ScheduledTaskRun.objects.create(
         scheduled_task=schedule,
-        scheduled_for=datetime.now(timezone.utc),
+        scheduled_for=datetime.now(UTC),
         session=session,
         assistant_message=assistant,
         status=ScheduledTaskRun.Status.RUNNING,
@@ -91,7 +91,7 @@ def make_session(schedule, **fields):
 def make_run(schedule, **fields):
     return ScheduledTaskRun.objects.create(
         scheduled_task=schedule,
-        scheduled_for=datetime.now(timezone.utc),
+        scheduled_for=datetime.now(UTC),
         **fields,
     )
 
@@ -112,7 +112,7 @@ def test_restart_preserves_completed_assistant_outcome(
     expected,
 ):
     session = make_session(recovery_schedule)
-    completed_at = datetime.now(timezone.utc)
+    completed_at = datetime.now(UTC)
     assistant = HarnessMessage.objects.create(
         session=session,
         role="assistant",
@@ -279,7 +279,7 @@ def test_restart_cleans_nested_subtasks_only_from_the_lost_turn(recovery_schedul
         role="assistant",
         position=1,
         finish="stop",
-        completed_at=datetime.now(timezone.utc),
+        completed_at=datetime.now(UTC),
     )
     request = QuestionRequest.objects.create(
         organization_id=recovery_schedule.organization_id,

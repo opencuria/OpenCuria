@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, time, timezone
+from datetime import UTC, datetime, time
 from types import SimpleNamespace
 
 import pytest
@@ -141,7 +141,7 @@ async def test_scheduler_does_not_dispatch_until_harness_repair_finishes(monkeyp
 
 @pytest.mark.asyncio
 async def test_scheduler_launches_due_work_supervised_without_waiting(monkeypatch):
-    due = datetime(2025, 1, 1, 9, tzinfo=timezone.utc)
+    due = datetime(2025, 1, 1, 9, tzinfo=UTC)
     task = SimpleNamespace(
         id="task",
         next_run_at=due,

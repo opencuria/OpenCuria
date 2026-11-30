@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.db import connection
@@ -32,7 +32,7 @@ from apps.runners.tests.factories import (
 )
 
 pytestmark = pytest.mark.django_db
-OBSERVED_AT = datetime(2026, 10, 28, 12, tzinfo=timezone.utc)
+OBSERVED_AT = datetime(2026, 10, 28, 12, tzinfo=UTC)
 READ = [APIKeyPermission.WORKSPACES_READ]
 
 

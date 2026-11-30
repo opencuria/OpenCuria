@@ -8,7 +8,7 @@ import binascii
 import json
 import math
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -465,7 +465,7 @@ class VoiceService:
             "events": [item.model_dump() for item in payload.pointers],
             "views": [item.model_dump() for item in payload.views],
         }
-        saved_at = datetime.now(timezone.utc)
+        saved_at = datetime.now(UTC)
         metadata = {
             "schema_version": 1,
             "saved_at": saved_at.isoformat(),

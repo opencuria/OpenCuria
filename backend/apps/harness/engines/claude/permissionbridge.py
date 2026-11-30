@@ -149,7 +149,7 @@ class PermissionBridge:
                 return None
             try:
                 await asyncio.wait_for(ready.wait(), timeout=remaining)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return None
 
     def discard_mcp_call(self, call_id: str) -> None:
@@ -510,7 +510,7 @@ class PermissionBridge:
                     if timeout is not None and timeout > 0
                     else await pending
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 response = "reject"
             approved = str(response or "").strip().lower() in {
                 "once",

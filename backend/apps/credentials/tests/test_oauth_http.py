@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import ssl
 import threading
-from datetime import datetime, timedelta
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -144,8 +143,8 @@ def test_pinned_request_uses_checked_ip_and_disables_redirects(
         .issuer_name(issuer)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(datetime.now(dt_timezone.utc) - timedelta(minutes=1))
-        .not_valid_after(datetime.now(dt_timezone.utc) + timedelta(minutes=5))
+        .not_valid_before(datetime.now(UTC) - timedelta(minutes=1))
+        .not_valid_after(datetime.now(UTC) + timedelta(minutes=5))
         .add_extension(
             x509.SubjectAlternativeName([x509.DNSName("mcp.test")]), critical=False
         )

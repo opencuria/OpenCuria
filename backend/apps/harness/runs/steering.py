@@ -14,7 +14,7 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from common.exceptions import ConflictError
@@ -91,7 +91,7 @@ class SteeringChannel:
         entry = SteerEntry(
             id=str(uuid.uuid4()),
             content=text,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
             user_id=user_id,
         )
         self._pending.append(entry)

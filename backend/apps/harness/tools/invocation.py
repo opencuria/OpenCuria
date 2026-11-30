@@ -321,7 +321,7 @@ class AuthorizedToolDispatcher:
                 response = await asyncio.wait_for(pending, timeout=timeout)
             else:
                 response = await pending
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self._log.warning("permission_timeout_auto_deny", tool=tool_name)
             return False
         normalized = str(response or "").strip().lower()

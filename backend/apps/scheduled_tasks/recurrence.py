@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 MAX_CRON_EXPRESSIONS = 32
@@ -153,7 +153,7 @@ def normalize_cron_expression(value: object) -> str:
             f"Use at most {MAX_CRON_EXPRESSIONS} cron expressions per task"
         )
     specs = [parse_cron(part) for part in parts]
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     for part, spec in zip(parts, specs):
         if not any(
             spec.matches_date(today + timedelta(days=offset))
@@ -166,7 +166,7 @@ def normalize_cron_expression(value: object) -> str:
 def _local_instant(day: date, at: time, zone: ZoneInfo) -> datetime | None:
     """UTC instant of a local wall time, or ``None`` inside a DST gap."""
     naive = datetime.combine(day, at.replace(tzinfo=None))
-    instant = naive.replace(tzinfo=zone, fold=0).astimezone(timezone.utc)
+    instant = naive.replace(tzinfo=zone, fold=0).astimezone(UTC)
     if instant.astimezone(zone).replace(tzinfo=None) != naive:
         return None  # Nonexistent wall time (spring-forward gap).
     return instant
@@ -187,7 +187,7 @@ def _once_occurrence(
     instant = _local_instant(run_date, at, zone)
     if instant is None:
         raise ValueError("local_time does not exist on run_date in this timezone")
-    if instant <= after.astimezone(timezone.utc):
+    if instant <= after.astimezone(UTC):
         raise ValueError("run_date and local_time must be in the future")
     return instant
 
@@ -198,7 +198,7 @@ def _next_cron_occurrence(
     specs = [parse_cron(part) for part in split_cron_expressions(expression)]
     if not specs:
         raise ValueError("cron_expression is required for cron recurrence")
-    after_utc = after.astimezone(timezone.utc)
+    after_utc = after.astimezone(UTC)
     current = after.astimezone(zone).date()
     for offset in range(_CRON_SEARCH_DAYS):
         day = current + timedelta(days=offset)
@@ -263,10 +263,10 @@ def next_occurrence(
             continue
         naive = datetime.combine(day, local_time.replace(tzinfo=None))
         candidate = naive.replace(tzinfo=zone, fold=0)
-        instant = candidate.astimezone(timezone.utc)
+        instant = candidate.astimezone(UTC)
         roundtrip = instant.astimezone(zone)
         if roundtrip.replace(tzinfo=None) != naive:
             continue
-        if instant > after.astimezone(timezone.utc):
+        if instant > after.astimezone(UTC):
             return instant
     raise ValueError("Could not calculate next occurrence")

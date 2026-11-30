@@ -6,7 +6,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -52,7 +52,7 @@ def schedule_graph(db: Any) -> tuple[Organization, User, Workspace]:
         created_by=owner,
         name="Concurrency workspace",
         status=WorkspaceStatus.RUNNING,
-        last_activity_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        last_activity_at=datetime.now(UTC) - timedelta(hours=1),
     )
     return organization, owner, workspace
 
@@ -60,7 +60,7 @@ def schedule_graph(db: Any) -> tuple[Organization, User, Workspace]:
 def _create_schedule(
     organization: Organization, owner: User, workspace: Workspace
 ) -> ScheduledTask:
-    scheduled_for = datetime.now(timezone.utc) + timedelta(minutes=1)
+    scheduled_for = datetime.now(UTC) + timedelta(minutes=1)
     return ScheduledTask.objects.create(
         organization=organization,
         owner=owner,
@@ -180,7 +180,7 @@ def test_auto_stop_and_scheduled_admission_serialize_on_workspace(
     session = _create_root_session(workspace, organization)
     timeout = organization.workspace_auto_stop_timeout_minutes
     assert timeout == 5
-    idle_before = datetime.now(timezone.utc) - timedelta(minutes=timeout)
+    idle_before = datetime.now(UTC) - timedelta(minutes=timeout)
 
     (pid_stop, stop_claim), (pid_run, run_reserved) = _run_concurrently(
         (

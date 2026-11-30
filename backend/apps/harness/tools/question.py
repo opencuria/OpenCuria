@@ -92,7 +92,7 @@ class QuestionTool(Tool):
                 answers = await asyncio.wait_for(pending, timeout=timeout)
             else:
                 answers = await pending
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise ToolError(
                 f"Question timed out after {timeout:.0f}s",
                 tool=self.name,

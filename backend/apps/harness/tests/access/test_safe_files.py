@@ -44,7 +44,7 @@ class SubprocessByteStream:
             self.process.terminate()
             try:
                 await asyncio.wait_for(self.process.wait(), 1)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 self.process.kill()
                 await self.process.wait()
 

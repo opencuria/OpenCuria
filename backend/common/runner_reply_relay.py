@@ -104,7 +104,7 @@ class RunnerReplyRelay:
             if listeners <= 1:
                 return False
             return await asyncio.wait_for(future, self._timeout)
-        except (asyncio.TimeoutError, RedisError):
+        except (TimeoutError, RedisError):
             log.warning("runner_reply_relay_unavailable", reply_event=event)
             return False
         finally:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -110,7 +110,7 @@ async def test_composer_sections_and_metadata() -> None:
         subagents={"general": "Delegated subtasks."},
         accessor=accessor,
         cwd="/workspace",
-        now=datetime(2026, 9, 5, tzinfo=timezone.utc),
+        now=datetime(2026, 9, 5, tzinfo=UTC),
     )
     assert "senior software engineer" in composed.system
     assert "follow the guide" in composed.system

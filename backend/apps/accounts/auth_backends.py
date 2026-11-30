@@ -15,7 +15,7 @@ import importlib
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt
 from django.conf import settings
@@ -185,7 +185,7 @@ class DjangoJWTBackend(AuthBackend):
     # -- Token generation ---------------------------------------------
 
     def generate_tokens(self, user) -> TokenPair:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         access_payload = {
             "sub": str(user.id),

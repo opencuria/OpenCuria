@@ -236,7 +236,7 @@ async def read_file_no_follow(
         )
     except asyncio.CancelledError:
         raise
-    except asyncio.TimeoutError:
+    except TimeoutError:
         raise SafeFileReadError("Safe file read timed out") from None
     except SafeFileReadError:
         raise

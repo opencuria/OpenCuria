@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -60,7 +60,7 @@ async def test_update_model_and_skill_changes_are_validated_without_chat_creatio
         local_time="09:00",
         timezone_name="UTC",
         enabled=True,
-        next_run_at=datetime.now(timezone.utc),
+        next_run_at=datetime.now(UTC),
         workspace_id="workspace",
         organization_id="org",
         owner_id=1,
@@ -132,7 +132,7 @@ def test_once_schedule_keeps_only_date_and_time(run_date):
         "03.11.2026",
         "2026-11-03T09:00",
         20261103,
-        datetime(2026, 11, 3, tzinfo=timezone.utc),
+        datetime(2026, 11, 3, tzinfo=UTC),
     ],
 )
 def test_once_schedule_rejects_missing_or_invalid_date(run_date):
@@ -149,7 +149,7 @@ def test_once_update_requires_future_time_only_while_enabled():
                 setattr(task, key, value)
             return task
 
-    past = datetime(2020, 1, 1, 9, tzinfo=timezone.utc)
+    past = datetime(2020, 1, 1, 9, tzinfo=UTC)
     task = SimpleNamespace(
         name="once",
         prompt="review",
@@ -176,7 +176,7 @@ def test_once_update_requires_future_time_only_while_enabled():
     future = date.today() + timedelta(days=30)
     updated = service.update(task, {"run_date": future.isoformat(), "enabled": True})
     assert updated.enabled is True
-    assert updated.next_run_at == datetime.combine(future, time(9), tzinfo=timezone.utc)
+    assert updated.next_run_at == datetime.combine(future, time(9), tzinfo=UTC)
 
 
 @pytest.mark.parametrize("expression", [None, "", "61 * * * *", 5])

@@ -45,7 +45,7 @@ async def _pdf_text(block: dict[str, Any]) -> str:
             output, _ = await asyncio.wait_for(
                 process.communicate(payload), PDF_TIMEOUT
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise ValueError("PDF extraction exceeded its time limit") from None
         if process.returncode:
             raise ValueError("PDF extraction exceeded resource limits or failed")

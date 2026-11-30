@@ -132,7 +132,7 @@ class ProcessRpc:
         try:
             await self.runner_transport.emit_to_runner(runner, event, payload)
             return await asyncio.wait_for(future, timeout)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise ConflictError(
                 f"Runner did not respond to '{event}' within {timeout:.0f}s"
             ) from exc

@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -130,7 +130,7 @@ def make_service(repo, *, runner=None, harness=None):
 @pytest.mark.asyncio
 async def test_dispatch_skips_missed_occurrence_and_advances_without_catchup():
     repo = FakeRepository()
-    due = datetime(2025, 1, 1, 9, tzinfo=timezone.utc)
+    due = datetime(2025, 1, 1, 9, tzinfo=UTC)
     task = SimpleNamespace(
         name="Daily review",
         id=uuid.uuid4(),
@@ -143,8 +143,8 @@ async def test_dispatch_skips_missed_occurrence_and_advances_without_catchup():
     )
     repo.rows = [task]
     service = ScheduledRunLauncher(repository=repo)
-    await service.dispatch_due(now=datetime(2025, 1, 3, 12, tzinfo=timezone.utc))
-    assert repo.advanced == [datetime(2025, 1, 4, 9, tzinfo=timezone.utc)]
+    await service.dispatch_due(now=datetime(2025, 1, 3, 12, tzinfo=UTC))
+    assert repo.advanced == [datetime(2025, 1, 4, 9, tzinfo=UTC)]
     assert repo.skipped == ["missed_occurrence"]
 
 
@@ -173,7 +173,7 @@ async def test_stopped_workspace_resumes_then_starts_a_new_root_session():
         workspace_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
         owner_id=1,
-        next_run_at=datetime(2025, 1, 4, 9, tzinfo=timezone.utc),
+        next_run_at=datetime(2025, 1, 4, 9, tzinfo=UTC),
         prompt="Review changes",
         mode="build",
         model="",
@@ -226,7 +226,7 @@ async def test_heartbeat_running_status_does_not_end_own_resume_wait(monkeypatch
         workspace_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
         owner_id=1,
-        next_run_at=datetime.now(timezone.utc),
+        next_run_at=datetime.now(UTC),
         prompt="Review",
         mode="build",
         model="",
@@ -264,7 +264,7 @@ async def test_running_workspace_is_skipped_when_runner_unavailable_or_busy(stat
         workspace_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
         owner_id=1,
-        next_run_at=datetime.now(timezone.utc),
+        next_run_at=datetime.now(UTC),
         prompt="Review",
         mode="build",
         model="",
@@ -311,7 +311,7 @@ async def test_resume_revalidates_state_before_start(monkeypatch):
         workspace_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
         owner_id=1,
-        next_run_at=datetime.now(timezone.utc),
+        next_run_at=datetime.now(UTC),
         prompt="Review",
         mode="build",
         model="",
@@ -347,7 +347,7 @@ async def test_resume_waits_when_status_is_resuming(monkeypatch):
 @pytest.mark.asyncio
 async def test_cancelled_launch_is_interrupted_not_left_claimed():
     repo = FakeRepository()
-    run = repo.create_run(SimpleNamespace(id=uuid.uuid4()), datetime.now(timezone.utc))
+    run = repo.create_run(SimpleNamespace(id=uuid.uuid4()), datetime.now(UTC))
     service = ScheduledRunLauncher(repository=repo)
     started = asyncio.Event()
 
@@ -370,7 +370,7 @@ async def test_cancelled_launch_is_interrupted_not_left_claimed():
 @pytest.mark.asyncio
 async def test_editing_task_does_not_move_imminent_occurrence():
     repo = FakeRepository()
-    due = datetime.now(timezone.utc) + timedelta(minutes=1)
+    due = datetime.now(UTC) + timedelta(minutes=1)
     task = SimpleNamespace(
         name="Daily review",
         prompt="Old prompt",
@@ -402,7 +402,7 @@ async def test_second_manual_run_of_same_task_is_skipped():
         workspace_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
         owner_id=1,
-        next_run_at=datetime(2025, 1, 4, 9, tzinfo=timezone.utc),
+        next_run_at=datetime(2025, 1, 4, 9, tzinfo=UTC),
         prompt="Review",
         mode="build",
         model="",
@@ -447,7 +447,7 @@ async def test_second_manual_run_of_same_task_is_skipped():
 @pytest.mark.asyncio
 async def test_manual_run_skips_busy_workspace_without_changing_schedule():
     repo = FakeRepository()
-    scheduled = datetime(2025, 1, 4, 9, tzinfo=timezone.utc)
+    scheduled = datetime(2025, 1, 4, 9, tzinfo=UTC)
     task = SimpleNamespace(
         name="Daily review",
         id=uuid.uuid4(),
@@ -486,7 +486,7 @@ def lifecycle_task():
         workspace_id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
         owner_id=1,
-        next_run_at=datetime.now(timezone.utc),
+        next_run_at=datetime.now(UTC),
         prompt="Review",
         mode="build",
         model="",
@@ -584,12 +584,12 @@ async def test_admission_conflict_uses_fresh_lifecycle_state(
 @pytest.mark.parametrize(
     ("now", "expected"),
     [
-        (datetime(2025, 1, 1, 9, 0, 30, tzinfo=timezone.utc), "claimed"),
-        (datetime(2025, 1, 3, 12, tzinfo=timezone.utc), "missed_occurrence"),
+        (datetime(2025, 1, 1, 9, 0, 30, tzinfo=UTC), "claimed"),
+        (datetime(2025, 1, 3, 12, tzinfo=UTC), "missed_occurrence"),
     ],
 )
 async def test_one_time_task_claims_or_misses_its_only_occurrence(now, expected):
-    due = datetime(2025, 1, 1, 9, tzinfo=timezone.utc)
+    due = datetime(2025, 1, 1, 9, tzinfo=UTC)
     task = SimpleNamespace(
         name="Daily review",
         id=uuid.uuid4(),
