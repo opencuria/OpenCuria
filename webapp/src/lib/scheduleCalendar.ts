@@ -10,7 +10,7 @@ import type {
   ScheduledTaskRun,
 } from '@opencuria/chat-core/scheduledTasks'
 import type { ScheduleDraft, ScheduleFields } from '@opencuria/chat-core/scheduleDrafts'
-import { cronOccurrencesBetween, formatClock } from '@opencuria/chat-core/scheduleCron'
+import { cronOccurrencesBetween, formatClock, zonedParts } from '@opencuria/chat-core/scheduleCron'
 import { onceOccurrence } from '@opencuria/chat-core/scheduledTasks'
 import {
   scheduleDraftFromTask,
@@ -96,32 +96,10 @@ export function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 }
 
-const zoneFormatters = new Map<string, Intl.DateTimeFormat>()
-
-function zoneFormatter(zone: string): Intl.DateTimeFormat {
-  let formatter = zoneFormatters.get(zone)
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: zone,
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-      hourCycle: 'h23',
-    })
-    zoneFormatters.set(zone, formatter)
-  }
-  return formatter
-}
-
 /** Calendar day and minute of day of an instant in `zone`. */
 export function zonedTime(instant: Date, zone: string): { day: CalendarDay; minute: number } {
-  const parts = Object.fromEntries(
-    zoneFormatter(zone)
-      .formatToParts(instant)
-      .map((part) => [part.type, Number(part.value)]),
-  ) as Record<'year' | 'month' | 'day' | 'hour' | 'minute', number>
+  const parts = zonedParts(instant, zone)
+  if (!parts) throw new RangeError(`Unknown time zone: ${zone}`)
   return {
     day: calendarDay(parts.year, parts.month, parts.day),
     minute: parts.hour * 60 + parts.minute,
