@@ -4,6 +4,7 @@ import { RealtimeClient } from '@opencuria/client/realtime'
 import type { FileListResult, FileFindResult, WorkspaceDiskUsage } from '@opencuria/client/types/workspaces'
 import { getActivePinia } from 'pinia'
 import { ref } from 'vue'
+import { accessToken } from '@/lib/authStorage'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { getConfig } from './config'
 import { getApiClient } from './api'
@@ -29,7 +30,7 @@ function getClient(): RealtimeClient {
     const api = getApiClient()
     client = new RealtimeClient({
       wsBaseUrl: getConfig().wsBaseUrl,
-      getAccessToken: () => localStorage.getItem('kern_access_token'),
+      getAccessToken: accessToken,
       getContextKey: () => {
         const context = api.getContext()
         return `${context.generation}:${context.baseUrl}:${context.organizationId ?? ''}`

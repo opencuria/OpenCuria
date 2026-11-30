@@ -2,6 +2,7 @@
 
 import { ref } from 'vue'
 
+import { activeOrganizationId } from '@/lib/authStorage'
 import type { Workspace, WorkspaceDetail, WorkspaceOperation, WorkspaceStatus } from '@/types'
 
 export type PendingWorkspaceOperationType = 'create' | 'start' | 'stop' | 'remove'
@@ -21,7 +22,7 @@ interface OperationEvent {
 
 /** Organization requests run for; responses for another one are dropped. */
 export function requestContext(): string {
-  return localStorage.getItem('kern_active_org_id') ?? ''
+  return activeOrganizationId() ?? ''
 }
 
 export function createWorkspaceState() {

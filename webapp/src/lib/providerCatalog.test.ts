@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AUTH_KEYS } from '@/lib/authStorage'
 
 import * as harnessApi from '@/services/harness.api'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
@@ -41,13 +42,13 @@ describe('loadProviderModelsCached', () => {
 
   it('keys external catalogs by engine, user and organization and invalidates them on account changes', async () => {
     const external = vi.mocked(harnessApi.listEngineModels).mockResolvedValue(catalog)
-    localStorage.setItem('kern_user', JSON.stringify({ id: 10 }))
-    localStorage.setItem('kern_active_org_id', 'org-a')
+    localStorage.setItem(AUTH_KEYS.user, JSON.stringify({ id: 10 }))
+    localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-a')
     await Promise.all([loadEngineModelsCached('codex'), loadEngineModelsCached('codex')])
     expect(external).toHaveBeenCalledTimes(1)
-    localStorage.setItem('kern_active_org_id', 'org-b')
+    localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-b')
     await loadEngineModelsCached('codex')
-    localStorage.setItem('kern_user', JSON.stringify({ id: 11 }))
+    localStorage.setItem(AUTH_KEYS.user, JSON.stringify({ id: 11 }))
     await loadEngineModelsCached('codex')
     window.dispatchEvent(new Event(harnessApi.PROVIDER_ACCOUNTS_CHANGED_EVENT))
     await loadEngineModelsCached('codex')
@@ -70,14 +71,14 @@ describe('loadProviderModelsCached', () => {
   })
 
   it('does not reuse cached catalog data after logout or when the active user changes', async () => {
-    localStorage.setItem('kern_user', JSON.stringify({ id: 1 }))
-    localStorage.setItem('kern_active_org_id', 'org-a')
+    localStorage.setItem(AUTH_KEYS.user, JSON.stringify({ id: 1 }))
+    localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-a')
     listEngineModelsMock.mockResolvedValue(catalog)
     await loadProviderModelsCached()
-    localStorage.setItem('kern_user', JSON.stringify({ id: 2 }))
+    localStorage.setItem(AUTH_KEYS.user, JSON.stringify({ id: 2 }))
     await loadProviderModelsCached()
     resetProviderCatalogCache()
-    localStorage.removeItem('kern_user')
+    localStorage.removeItem(AUTH_KEYS.user)
     await loadProviderModelsCached()
     expect(listEngineModelsMock).toHaveBeenCalledTimes(3)
   })

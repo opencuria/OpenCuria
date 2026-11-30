@@ -13,16 +13,18 @@ import * as authApi from '@/services/auth.api'
 import * as orgApi from '@/services/organizations.api'
 import { ApiRequestError } from '@opencuria/client/api'
 import { useNotificationStore } from './notifications'
+import {
+  AUTH_KEYS,
+  accessToken as storedAccessToken,
+  activeOrganizationId as storedOrganizationId,
+  clearStoredAuth,
+  refreshToken as storedRefreshToken,
+  storeTokens,
+} from '@/lib/authStorage'
 import { clearWorkspaceDrafts } from '@/lib/workspaceDraft'
 import { clearQuestionInputCaches } from '@/lib/questionInputCache'
 import { notifyProviderCatalogContextChanged } from '@/lib/providerCatalog'
 import { useEditorStore } from '@/stores/editor'
-
-const ACCESS_TOKEN_KEY = 'kern_access_token'
-const REFRESH_TOKEN_KEY = 'kern_refresh_token'
-const ACTIVE_ORG_KEY = 'kern_active_org_id'
-const USER_KEY = 'kern_user'
-const ORGANIZATIONS_KEY = 'kern_organizations'
 
 function loadStoredJson<T>(key: string): T | null {
   const rawValue = localStorage.getItem(key)
@@ -40,11 +42,11 @@ function loadStoredJson<T>(key: string): T | null {
 
 export const useAuthStore = defineStore('auth', () => {
   // --- State ---
-  const accessToken = ref<string | null>(localStorage.getItem(ACCESS_TOKEN_KEY))
-  const refreshToken = ref<string | null>(localStorage.getItem(REFRESH_TOKEN_KEY))
-  const user = ref<User | null>(loadStoredJson<User>(USER_KEY))
-  const organizations = ref<UserOrg[]>(loadStoredJson<UserOrg[]>(ORGANIZATIONS_KEY) ?? [])
-  const activeOrganizationId = ref<string | null>(localStorage.getItem(ACTIVE_ORG_KEY))
+  const accessToken = ref<string | null>(storedAccessToken())
+  const refreshToken = ref<string | null>(storedRefreshToken())
+  const user = ref<User | null>(loadStoredJson<User>(AUTH_KEYS.user))
+  const organizations = ref<UserOrg[]>(loadStoredJson<UserOrg[]>(AUTH_KEYS.organizations) ?? [])
+  const activeOrganizationId = ref<string | null>(storedOrganizationId())
   const loading = ref(false)
   const initialized = ref(false)
   let initializePromise: Promise<void> | null = null
@@ -65,8 +67,7 @@ export const useAuthStore = defineStore('auth', () => {
   function _saveTokens(tokens: TokenPair): void {
     accessToken.value = tokens.access_token
     refreshToken.value = tokens.refresh_token
-    localStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token)
-    localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token)
+    storeTokens(tokens)
   }
 
   function _saveProfile(userData: User | null, organizationData: UserOrg[]): void {
@@ -74,12 +75,12 @@ export const useAuthStore = defineStore('auth', () => {
     organizations.value = organizationData
 
     if (userData) {
-      localStorage.setItem(USER_KEY, JSON.stringify(userData))
+      localStorage.setItem(AUTH_KEYS.user, JSON.stringify(userData))
     } else {
-      localStorage.removeItem(USER_KEY)
+      localStorage.removeItem(AUTH_KEYS.user)
     }
 
-    localStorage.setItem(ORGANIZATIONS_KEY, JSON.stringify(organizationData))
+    localStorage.setItem(AUTH_KEYS.organizations, JSON.stringify(organizationData))
   }
 
   function _clearAuth(): void {
@@ -90,11 +91,7 @@ export const useAuthStore = defineStore('auth', () => {
     refreshToken.value = null
     _saveProfile(null, [])
     activeOrganizationId.value = null
-    localStorage.removeItem(ACCESS_TOKEN_KEY)
-    localStorage.removeItem(REFRESH_TOKEN_KEY)
-    localStorage.removeItem(ACTIVE_ORG_KEY)
-    localStorage.removeItem(USER_KEY)
-    localStorage.removeItem(ORGANIZATIONS_KEY)
+    clearStoredAuth()
   }
 
   // --- Actions ---
@@ -167,11 +164,11 @@ export const useAuthStore = defineStore('auth', () => {
       _saveProfile(nextUser, data.organizations)
 
       // Sync token state from localStorage in case api.ts refreshed it
-      const storedToken = localStorage.getItem(ACCESS_TOKEN_KEY)
+      const storedToken = storedAccessToken()
       if (storedToken && storedToken !== accessToken.value) {
         accessToken.value = storedToken
       }
-      const storedRefresh = localStorage.getItem(REFRESH_TOKEN_KEY)
+      const storedRefresh = storedRefreshToken()
       if (storedRefresh && storedRefresh !== refreshToken.value) {
         refreshToken.value = storedRefresh
       }
@@ -186,11 +183,11 @@ export const useAuthStore = defineStore('auth', () => {
         if (firstOrganization) {
           organizationChanged = activeOrganizationId.value !== firstOrganization.id
           activeOrganizationId.value = firstOrganization.id
-          localStorage.setItem(ACTIVE_ORG_KEY, firstOrganization.id)
+          localStorage.setItem(AUTH_KEYS.activeOrganization, firstOrganization.id)
         } else {
           organizationChanged = Boolean(activeOrganizationId.value)
           activeOrganizationId.value = null
-          localStorage.removeItem(ACTIVE_ORG_KEY)
+          localStorage.removeItem(AUTH_KEYS.activeOrganization)
         }
       }
       if (organizationChanged) useEditorStore().reset()
@@ -213,7 +210,7 @@ export const useAuthStore = defineStore('auth', () => {
       useEditorStore().reset()
     }
     activeOrganizationId.value = orgId
-    localStorage.setItem(ACTIVE_ORG_KEY, orgId)
+    localStorage.setItem(AUTH_KEYS.activeOrganization, orgId)
     if (changed) notifyProviderCatalogContextChanged()
   }
 

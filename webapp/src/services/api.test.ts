@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AUTH_KEYS } from '@/lib/authStorage'
 import { ApiRequestError } from '@opencuria/client/api'
 import { get, post, postDuringClipboardGesture } from './api'
 import { connectOAuthService, reconnectOAuthCredential } from './credentials.api'
@@ -35,7 +36,7 @@ describe('synchronous clipboard-gesture requests', () => {
     ['network failure', 0, '', new Error('network internals')],
     ['malformed response', 200, '{not json', undefined],
   ])('does not retry after %s', (_kind, status, responseText, sendError) => {
-    localStorage.setItem('kern_refresh_token', 'refresh-token')
+    localStorage.setItem(AUTH_KEYS.refreshToken, 'refresh-token')
     const xhr = {
       status,
       responseText,
@@ -74,13 +75,13 @@ describe('synchronous clipboard-gesture requests', () => {
     expect(FrameXHR).toHaveBeenCalledOnce()
     expect(xhr.send).toHaveBeenCalledOnce()
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(localStorage.getItem('kern_refresh_token')).toBe('refresh-token')
+    expect(localStorage.getItem(AUTH_KEYS.refreshToken)).toBe('refresh-token')
   })
 })
 
 describe('abortable requests', () => {
   it('passes a signal through initial and post-refresh retry fetches', async () => {
-    localStorage.setItem('kern_refresh_token', 'refresh-token')
+    localStorage.setItem(AUTH_KEYS.refreshToken, 'refresh-token')
     const controller = new AbortController()
     const response = (status: number, data: unknown): Response =>
       ({
@@ -127,7 +128,7 @@ it('clears question drafts on confirmed authentication expiry', async () => {
   vi.stubGlobal('window', { location, sessionStorage: storage })
   sessionStorage.setItem('question-input:test', 'private draft')
   sessionStorage.setItem('chat-input-test', 'unrelated draft')
-  localStorage.setItem('kern_refresh_token', 'expired-refresh-token')
+  localStorage.setItem(AUTH_KEYS.refreshToken, 'expired-refresh-token')
   const fetchMock = vi.fn().mockResolvedValue({ status: 401 })
   vi.stubGlobal('fetch', fetchMock)
 

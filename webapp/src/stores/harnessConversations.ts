@@ -21,8 +21,13 @@ import {
   markHarnessSessionRead,
   markHarnessSessionUnread,
 } from '@/services/harness.api'
+import { activeOrganizationId } from '@/lib/authStorage'
 
 const ATTENTION_REFRESH_MS = 300
+
+function organizationContext(): string {
+  return activeOrganizationId() ?? ''
+}
 
 export const useHarnessConversationStore = defineStore('harnessConversations', () => {
   const conversations = ref<HarnessConversation[]>([])
@@ -30,7 +35,7 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
   const error = ref<string | null>(null)
   let attentionRefreshTimer: ReturnType<typeof setTimeout> | null = null
   let conversationsGeneration = 0
-  let conversationsContext = localStorage.getItem('kern_active_org_id') ?? ''
+  let conversationsContext = organizationContext()
   let activeFetchContext: string | null = null
   const fetchFlights = new Map<string, Promise<HarnessConversation[]>>()
   const markReadFlights = new Map<string, Promise<boolean>>()
@@ -49,7 +54,7 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
   )
 
   async function fetchConversations(): Promise<void> {
-    const context = localStorage.getItem('kern_active_org_id') ?? ''
+    const context = organizationContext()
     if (context !== conversationsContext) {
       conversationsContext = context
       conversationsGeneration += 1
@@ -60,7 +65,7 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
     if (!flight) {
       const generation = ++conversationsGeneration
       flight = listHarnessConversations().then((raw) => {
-        if (generation === conversationsGeneration && context === (localStorage.getItem('kern_active_org_id') ?? '')) {
+        if (generation === conversationsGeneration && context === (organizationContext())) {
           conversations.value = raw.sort((a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime())
         }
         return raw
@@ -76,7 +81,7 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
     try {
       await flight
     } catch (e: unknown) {
-      if (generation === conversationsGeneration && context === (localStorage.getItem('kern_active_org_id') ?? '')) {
+      if (generation === conversationsGeneration && context === (organizationContext())) {
         error.value = e instanceof Error ? e.message : 'Failed to load conversations'
       }
     } finally {
@@ -178,12 +183,12 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
     if (attentionRefreshTimer) clearTimeout(attentionRefreshTimer)
     attentionRefreshTimer = setTimeout(async () => {
       attentionRefreshTimer = null
-      const context = localStorage.getItem('kern_active_org_id') ?? ''
+      const context = organizationContext()
       const generation = conversationsGeneration
       const pending = fetchFlights.get(context)
       // A pre-invalidation response cannot satisfy this refresh, even if it fails.
       if (pending) await pending.catch(() => undefined)
-      if (context === (localStorage.getItem('kern_active_org_id') ?? '') && generation === conversationsGeneration) {
+      if (context === (organizationContext()) && generation === conversationsGeneration) {
         void fetchConversations()
       }
     }, ATTENTION_REFRESH_MS)

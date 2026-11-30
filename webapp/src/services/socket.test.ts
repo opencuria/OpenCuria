@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AUTH_KEYS } from '@/lib/authStorage'
 
 const { io } = vi.hoisted(() => ({ io: vi.fn() }))
 vi.mock('socket.io-client', () => ({ io }))
@@ -97,7 +98,7 @@ describe('browser realtime adapter', () => {
     refresh.mockResolvedValue(true)
     socket.trigger('connect_error', new Error('Unauthorized'))
     await vi.waitFor(() => expect(service.isConnected.value).toBe(true))
-    localStorage.setItem('kern_access_token', 'refreshed-token')
+    localStorage.setItem(AUTH_KEYS.accessToken, 'refreshed-token')
     const authenticate = io.mock.calls[0]![1].auth
     const accept = vi.fn()
     authenticate(accept)

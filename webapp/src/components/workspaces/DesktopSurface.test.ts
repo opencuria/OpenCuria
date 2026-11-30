@@ -1,5 +1,6 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AUTH_KEYS } from '@/lib/authStorage'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
@@ -313,7 +314,7 @@ describe('DesktopSurface', () => {
   })
 
   it('opens every viewer with a fresh ticket and never an access token', async () => {
-    localStorage.setItem('kern_access_token', 'secret-access-token')
+    localStorage.setItem(AUTH_KEYS.accessToken, 'secret-access-token')
     const store = useDesktopStore()
     store.setConnected('ws-1', '/ws/desktop/ws-1/')
     mountSurface()

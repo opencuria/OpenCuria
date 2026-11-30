@@ -7,12 +7,13 @@ import {
 } from './agentConfigs'
 
 vi.mock('@/services/harness.api', () => ({ listAgentConfigs: vi.fn() }))
+const catalogContext = vi.hoisted(() => ({ value: '' }))
 vi.mock('./providerCatalog', () => ({
-  providerCatalogContext: () => localStorage.getItem('kern_active_org_id') ?? '',
+  providerCatalogContext: () => catalogContext.value,
 }))
 
 beforeEach(() => {
-  localStorage.clear()
+  catalogContext.value = ''
   vi.clearAllMocks()
   resetAgentConfigsCache()
   vi.mocked(listAgentConfigs).mockResolvedValue([])
@@ -28,9 +29,9 @@ describe('agent config cache', () => {
   })
 
   it('fetches again when the organization changes', async () => {
-    localStorage.setItem('kern_active_org_id', 'first')
+    catalogContext.value = 'first'
     await loadAgentConfigsCached()
-    localStorage.setItem('kern_active_org_id', 'second')
+    catalogContext.value = 'second'
     await loadAgentConfigsCached()
     expect(listAgentConfigs).toHaveBeenCalledTimes(2)
   })
@@ -44,7 +45,7 @@ describe('agent config cache', () => {
         }),
     )
     const old = loadAgentConfigsCached().catch(() => [])
-    localStorage.setItem('kern_active_org_id', 'second')
+    catalogContext.value = 'second'
     const current = loadAgentConfigsCached()
     rejectFirst(new Error('offline'))
     await old
