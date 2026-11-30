@@ -210,7 +210,6 @@ class LocalAccessor:
                 "epoch": "test",
                 "display": ":1",
                 "xauthority": "/root/.Xauthority",
-                "protocol_version": 2,
             }
         if action == "release":
             assert all(s.process.returncode is not None for s in self.streams)

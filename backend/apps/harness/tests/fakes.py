@@ -150,7 +150,6 @@ class FakeAccessor(WorkspaceAccessor):
                 "display": ":1",
                 "xauthority": "/root/.Xauthority",
                 "epoch": "epoch",
-                "protocol_version": 2,
             },
             "hold": {
                 "ok": True,

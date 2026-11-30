@@ -65,7 +65,6 @@ class ServiceAccessor(LocalAccessor):
                 "epoch": "local-epoch",
                 "display": ":1",
                 "xauthority": "/root/.Xauthority",
-                "protocol_version": 2,
             }
         if action == "release":
             assert all(

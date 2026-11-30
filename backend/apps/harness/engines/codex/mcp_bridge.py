@@ -12,8 +12,6 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-import anyio
-
 from ...access.base import WorkspaceAccessor
 from ...access.guest import guest_of
 
@@ -287,7 +285,7 @@ class ManagedMcpCalls:
             for value in source
         ):
             raise RuntimeError("Managed MCP request lacks native call identity")
-        with anyio.fail_after(5):
+        async with asyncio.timeout(5):
             while True:
                 context = self.contexts.get(source)
                 if context is not None and (

@@ -253,7 +253,6 @@ class LocalSseWorkspaceAccessor:
                 "epoch": self.lease_epoch,
                 "display": ":1",
                 "xauthority": "/root/.Xauthority",
-                "protocol_version": 2,
             }
         if action == "reserve":
             return {"ok": True, "epoch": self.lease_epoch, "lease_state": "reserved"}
