@@ -247,40 +247,29 @@ def test_patch_session_title_happy(session_setup, fake_harness_service, monkeypa
     assert response.json()["title"] == "Renamed chat"
 
 
-def test_patch_session_foreign_workspace_is_404(session_setup, fake_harness_service):
-    """Cannot rename another owner's session."""
+@pytest.mark.parametrize(
+    ("workspace", "permissions", "status"),
+    [("foreign", RUN, 404), ("owned", READ, 403)],
+    ids=["foreign-workspace", "read-only-key"],
+)
+def test_patch_session_needs_run_permission_and_an_owned_session(
+    session_setup, fake_harness_service, workspace, permissions, status
+):
+    """Read-only keys and other owners' sessions cannot rename a session."""
     session = fake_harness_service.create_session(
-        workspace_id=session_setup["foreign"].id,
-        organization_id=session_setup["org"].id,
-        prompt="foreign",
-    )
-    client = api_client(
-        user=session_setup["owner"], org=session_setup["org"], permissions=RUN
-    )
-    response = client.patch(
-        f"/api/v1/harness/sessions/{session.id}",
-        data=json.dumps({"title": "Nope"}),
-        content_type="application/json",
-    )
-    assert response.status_code == 404
-
-
-def test_patch_session_needs_run_permission(session_setup, fake_harness_service):
-    """Read-only API keys cannot rename sessions."""
-    session = fake_harness_service.create_session(
-        workspace_id=session_setup["owned"].id,
+        workspace_id=session_setup[workspace].id,
         organization_id=session_setup["org"].id,
         prompt="perm",
     )
     client = api_client(
-        user=session_setup["owner"], org=session_setup["org"], permissions=READ
+        user=session_setup["owner"], org=session_setup["org"], permissions=permissions
     )
     response = client.patch(
         f"/api/v1/harness/sessions/{session.id}",
         data=json.dumps({"title": "Nope"}),
         content_type="application/json",
     )
-    assert response.status_code == 403
+    assert response.status_code == status
 
 
 def test_delete_session_returns_204(session_setup, fake_harness_service):

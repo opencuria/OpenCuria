@@ -221,32 +221,30 @@ def test_unread_false_after_mark_read(conv_setup, fake_harness_service):
     assert client.get("/api/v1/harness/conversations/").json()[0]["unread"] is True
 
 
-def test_mark_read_requires_harness_read(conv_setup, fake_harness_service):
-    """Run-only keys cannot mark sessions read."""
+@pytest.mark.parametrize(
+    ("action", "workspace", "permissions", "status"),
+    [
+        ("read", "owned", RUN, 403),
+        ("unread", "owned", RUN, 403),
+        ("read", "foreign", READ, 404),
+        ("unread", "foreign", READ, 404),
+    ],
+    ids=["read-run-only", "unread-run-only", "read-foreign", "unread-foreign"],
+)
+def test_mark_read_state_needs_harness_read_and_an_owned_session(
+    conv_setup, fake_harness_service, action, workspace, permissions, status
+):
+    """Run-only keys and other owners' sessions cannot change the read state."""
     session = fake_harness_service.create_session(
-        workspace_id=conv_setup["owned"].id,
+        workspace_id=conv_setup[workspace].id,
         organization_id=conv_setup["org"].id,
         prompt="perm",
     )
     client = api_client(
-        user=conv_setup["owner"], org=conv_setup["org"], permissions=RUN
+        user=conv_setup["owner"], org=conv_setup["org"], permissions=permissions
     )
-    response = client.post(f"/api/v1/harness/sessions/{session.id}/read")
-    assert response.status_code == 403
-
-
-def test_mark_read_foreign_session_is_404(conv_setup, fake_harness_service):
-    """Cannot mark another owner's session as read."""
-    session = fake_harness_service.create_session(
-        workspace_id=conv_setup["foreign"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="foreign",
-    )
-    client = api_client(
-        user=conv_setup["owner"], org=conv_setup["org"], permissions=READ
-    )
-    response = client.post(f"/api/v1/harness/sessions/{session.id}/read")
-    assert response.status_code == 404
+    response = client.post(f"/api/v1/harness/sessions/{session.id}/{action}")
+    assert response.status_code == status
 
 
 def test_manual_unread_true_when_busy(conv_setup, fake_harness_service):
@@ -265,20 +263,6 @@ def test_manual_unread_true_when_busy(conv_setup, fake_harness_service):
     row = client.get("/api/v1/harness/conversations/").json()[0]
     assert row["unread"] is True
     assert row["manual_unread"] is True
-
-
-def test_mark_unread_foreign_session_is_404(conv_setup, fake_harness_service):
-    """Cannot mark another owner's session as unread."""
-    session = fake_harness_service.create_session(
-        workspace_id=conv_setup["foreign"].id,
-        organization_id=conv_setup["org"].id,
-        prompt="foreign",
-    )
-    client = api_client(
-        user=conv_setup["owner"], org=conv_setup["org"], permissions=READ
-    )
-    response = client.post(f"/api/v1/harness/sessions/{session.id}/unread")
-    assert response.status_code == 404
 
 
 def test_needs_attention_permission_and_question(conv_setup, fake_harness_service):
