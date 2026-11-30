@@ -426,7 +426,7 @@ def test_create_plugin_invalid_mcp_is_400_and_atomic(client: Client):
 
 @pytest.mark.django_db
 def test_oauth_server_urls_require_clean_https_urls(client: Client):
-    from apps.plugins.services import normalize_mcp_payload
+    from apps.plugins.validation import normalize_mcp_payload
 
     base = {
         "name": "OAuth MCP",
@@ -700,7 +700,7 @@ def test_activation_inheritance_and_workspace_flow(client: Client):
 @pytest.mark.django_db
 def test_workspace_selection_create_validation_is_atomic(client: Client):
     """Missing requirements prevent a workspace/task row from being created."""
-    from apps.plugins.services import PluginSelectionError
+    from apps.plugins.workspace_selection import PluginSelectionError
     from apps.runners.services.workspace_configuration import (
         WorkspaceConfigurationService,
     )

@@ -358,9 +358,9 @@ class WorkspacePluginActivationRepository:
     @staticmethod
     def list_plugin_ids(workspace_id: uuid.UUID) -> list[uuid.UUID]:
         """Return persisted selections in activation order, newest first."""
-        return WorkspacePluginActivationRepository.list_plugin_ids_many(
-            [workspace_id]
-        )[workspace_id]
+        return WorkspacePluginActivationRepository.list_plugin_ids_many([workspace_id])[
+            workspace_id
+        ]
 
     @staticmethod
     def list_plugin_ids_many(
@@ -372,11 +372,9 @@ class WorkspacePluginActivationRepository:
         }
         if not grouped:
             return grouped
-        rows = (
-            WorkspacePluginActivation.objects.filter(
-                workspace_id__in=grouped
-            ).values_list("workspace_id", "plugin_id")
-        )
+        rows = WorkspacePluginActivation.objects.filter(
+            workspace_id__in=grouped
+        ).values_list("workspace_id", "plugin_id")
         for workspace_id, plugin_id in rows:
             grouped[workspace_id].append(plugin_id)
         return grouped

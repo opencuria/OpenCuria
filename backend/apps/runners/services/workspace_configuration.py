@@ -7,7 +7,10 @@ from typing import TYPE_CHECKING, Any
 
 from apps.credentials.services import CredentialSvc
 from apps.licensing.services import WindowsLicenseService
-from apps.plugins.services import PluginSelectionError, PluginService
+from apps.plugins.workspace_selection import (
+    PluginSelectionError,
+    WorkspacePluginService,
+)
 from apps.runners.enums import TaskType
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import generate_uuid
@@ -32,7 +35,7 @@ class WorkspaceConfigurationService:
         self.workspaces = WorkspaceRepository
         self.tasks = TaskRepository
         self.repository = WorkspaceConfigurationRepository
-        self.plugins = PluginService()
+        self.plugins = WorkspacePluginService()
         self.licenses = WindowsLicenseService()
 
     def create(

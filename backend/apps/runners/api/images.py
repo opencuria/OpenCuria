@@ -11,7 +11,7 @@ from ninja import Router, Status
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
-from apps.plugins.services import PluginService
+from apps.plugins.workspace_selection import WorkspacePluginService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
@@ -195,7 +195,7 @@ async def create_workspace_from_captured_image(
             plugin_ids=payload.plugin_ids,
         )
         plugin_ids = await sync_to_async(
-            PluginService().list_workspace_plugin_ids_many
+            WorkspacePluginService().list_workspace_plugin_ids_many
         )([workspace.id])
         return Status(
             202,

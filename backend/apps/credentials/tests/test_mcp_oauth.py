@@ -38,6 +38,7 @@ from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin, PluginCredentialRequirement, PluginMcpServer
 from apps.plugins.services import PluginService
+from apps.plugins.workspace_selection import WorkspacePluginService
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.runners import Runner
@@ -549,7 +550,7 @@ def test_readiness_requires_valid_credentials_for_every_matching_server(context)
     OrgPluginActivation.objects.get_or_create(
         organization=org, plugin=plugin, defaults={"enabled_by": user}
     )
-    readiness = PluginService().list_workspace_plugins(
+    readiness = WorkspacePluginService().list_workspace_plugins(
         workspace=workspace, org_id=org.id
     )
     assert readiness[0]["ready"] is False
@@ -928,7 +929,7 @@ def test_disconnect_preserves_attachment_and_allows_workspace_detach(context):
         )
     )
     assert not workspace.credentials.filter(pk=credential.pk).exists()
-    readiness = PluginService().list_workspace_plugins(
+    readiness = WorkspacePluginService().list_workspace_plugins(
         workspace=workspace, org_id=org.id
     )[0]
     assert readiness["ready"] is False

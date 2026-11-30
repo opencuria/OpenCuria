@@ -12,7 +12,7 @@ from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.credentials.services import CredentialSvc
 from apps.organizations.services import OrganizationService
-from apps.plugins.services import PluginService
+from apps.plugins.workspace_selection import WorkspacePluginService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
@@ -113,7 +113,7 @@ async def create_workspace(request: HttpRequest, payload: WorkspaceCreateIn):
             plugin_ids=payload.plugin_ids,
         )
         plugin_ids = await sync_to_async(
-            PluginService().list_workspace_plugin_ids_many
+            WorkspacePluginService().list_workspace_plugin_ids_many
         )([workspace.id])
         return Status(
             202,
@@ -194,7 +194,7 @@ async def update_workspace(
             organization_id=org_id,
         )
         persisted_plugin_ids = await sync_to_async(
-            PluginService().list_workspace_plugin_ids_many
+            WorkspacePluginService().list_workspace_plugin_ids_many
         )([workspace.id])
         credential_ids = await sync_to_async(
             CredentialSvc().workspace_credential_ids_many

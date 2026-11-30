@@ -52,8 +52,8 @@ PRIVATE_REPOSITORY_CONTEXTS = {
     ),
     "apps.plugins": (
         "read and replace workspace plugin selections through "
-        "apps.plugins.services.PluginService and select skills through "
-        "apps.plugins.skills.PluginSkillService"
+        "apps.plugins.workspace_selection.WorkspacePluginService and select "
+        "skills through apps.plugins.skills.PluginSkillService"
     ),
 }
 

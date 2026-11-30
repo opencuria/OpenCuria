@@ -37,6 +37,10 @@ import uuid
 from django.conf import settings
 from django.db import models
 
+SCOPE_PERSONAL = "personal"
+SCOPE_ORGANIZATION = "organization"
+SCOPE_BUILTIN = "builtin"
+
 
 class PluginTransport(models.TextChoices):
     """Supported MCP transports for a plugin MCP server.
@@ -124,8 +128,8 @@ class Plugin(models.Model):
     def scope(self) -> str:
         """``personal``, ``organization`` or ``builtin``."""
         if self.owner_id is not None:
-            return "personal"
-        return "organization" if self.organization_id is not None else "builtin"
+            return SCOPE_PERSONAL
+        return SCOPE_ORGANIZATION if self.organization_id is not None else SCOPE_BUILTIN
 
 
 class PluginSkill(models.Model):

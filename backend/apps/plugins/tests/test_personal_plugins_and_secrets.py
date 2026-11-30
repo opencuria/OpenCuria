@@ -34,19 +34,19 @@ from apps.plugins.models import (
     PluginSkill,
     WorkspacePluginActivation,
 )
-from apps.plugins.services import (
-    DEFAULT_REQUEST_TIMEOUT_SECONDS,
-    DEFAULT_STARTUP_TIMEOUT_SECONDS,
-    PluginPermissionError,
-    PluginService,
-    normalize_mcp_payload,
-    normalize_skill_payload,
-)
+from apps.plugins.services import PluginPermissionError, PluginService
 from apps.plugins.skill_documents import (
     parse_skill_markdown,
     render_skill_markdown,
 )
 from apps.plugins.skills import PluginSkillService
+from apps.plugins.validation import (
+    DEFAULT_REQUEST_TIMEOUT_SECONDS,
+    DEFAULT_STARTUP_TIMEOUT_SECONDS,
+    normalize_mcp_payload,
+    normalize_skill_payload,
+)
+from apps.plugins.workspace_selection import WorkspacePluginService
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.services.workspace_configuration import (
@@ -330,7 +330,9 @@ def test_personal_plugin_runs_in_owner_workspace_without_release(client: Client)
 
     assert enabled.status_code == 200, enabled.content[:500]
     assert enabled.json()["plugin_ids"] == [plugin["id"]]
-    rows = PluginService().list_workspace_plugins(workspace=workspace, org_id=org.id)
+    rows = WorkspacePluginService().list_workspace_plugins(
+        workspace=workspace, org_id=org.id
+    )
     row = next(row for row in rows if str(row["id"]) == plugin["id"])
     assert (row["scope"], row["workspace_enabled"], row["ready"]) == (
         "personal",
@@ -375,7 +377,9 @@ def test_personal_plugin_is_not_available_in_other_users_workspaces(client: Clie
         workspace=workspace, org_id=org.id
     )
     assert snapshot.plugins == ()
-    rows = PluginService().list_workspace_plugins(workspace=workspace, org_id=org.id)
+    rows = WorkspacePluginService().list_workspace_plugins(
+        workspace=workspace, org_id=org.id
+    )
     assert plugin["id"] not in {str(row["id"]) for row in rows}
 
 
@@ -421,7 +425,7 @@ def test_personal_plugin_credentials_guard_uses_the_workspace_owner():
         plugin_ids=[plugin["id"]],
     )
 
-    plugins = PluginService()
+    plugins = WorkspacePluginService()
     gaps = plugins.credential_removal_gaps(
         credential, workspace_id=workspace.id, org_id=org.id, owner_id=owner.user.id
     )

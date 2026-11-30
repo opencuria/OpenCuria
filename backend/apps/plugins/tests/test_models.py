@@ -21,7 +21,7 @@ from apps.plugins.models import (
     PluginSkill,
     WorkspacePluginActivation,
 )
-from apps.plugins.services import normalize_mcp_payload
+from apps.plugins.validation import normalize_mcp_payload
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 

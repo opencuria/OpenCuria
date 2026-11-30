@@ -52,10 +52,9 @@ from .runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )
+from .validation import PLACEHOLDER_RE, placeholder_keys
 
 logger = logging.getLogger(__name__)
-
-_PLACEHOLDER_RE = re.compile(r"\{\{\s*credential\.([A-Za-z0-9_.-]{1,128})\s*\}\}")
 
 #: Guest OS deviations of seeded global MCP servers, by (plugin, server) slug.
 GLOBAL_SERVER_GUEST_OVERRIDES: dict[
@@ -116,13 +115,6 @@ def _guest_overrides(
     if plugin.scope != "builtin":
         return {}
     return dict(GLOBAL_SERVER_GUEST_OVERRIDES.get((plugin.slug, server.slug), {}))
-
-
-def placeholder_keys(value: str) -> list[str]:
-    """Return all ``{{credential.KEY}}`` keys referenced in *value*."""
-    if not isinstance(value, str):
-        return []
-    return _PLACEHOLDER_RE.findall(value)
 
 
 def build_workspace_plugin_snapshot(
@@ -412,7 +404,7 @@ def render_mapping(
         def _replace(match: re.Match[str]) -> str:
             return plaintexts[match.group(1)]
 
-        rendered[name] = _PLACEHOLDER_RE.sub(_replace, raw)
+        rendered[name] = PLACEHOLDER_RE.sub(_replace, raw)
     return rendered
 
 

@@ -12,6 +12,7 @@ from asgiref.sync import sync_to_async
 from apps.credentials.services import CredentialSvc
 from apps.harness.sessions.conversations import ConversationService
 from apps.plugins.services import PluginService
+from apps.plugins.workspace_selection import WorkspacePluginService
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.guest_os import (
     WINDOWS,
@@ -157,7 +158,7 @@ def _details(ctx: ToolContext, workspace: Any) -> dict[str, Any]:
                 ],
             }
         )
-        for plugin in PluginService().list_workspace_plugins(
+        for plugin in WorkspacePluginService().list_workspace_plugins(
             workspace=workspace, org_id=ctx.organization_id
         )
     ]
@@ -607,7 +608,10 @@ async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
         }
 
     prepared = await sync_to_async(plan)()
-    workspace, _task = await get_runner_service().workspace_provisioning.create_workspace(
+    (
+        workspace,
+        _task,
+    ) = await get_runner_service().workspace_provisioning.create_workspace(
         name=args["name"].strip(),
         repos=args.get("repos") or [],
         qemu_vcpus=args.get("vcpus"),

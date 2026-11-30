@@ -27,6 +27,7 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins import runtime as plugin_runtime
 from apps.plugins.models import Plugin
 from apps.plugins.services import PluginService
+from apps.plugins.workspace_selection import WorkspacePluginService
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError, NotFoundError
@@ -230,7 +231,7 @@ def test_global_notion_oauth_credential_enables_workspace_plugin(org_ctx, owner_
         credentials=[credential],
         plugin_ids=[plugin.id],
     )
-    workspace_plugins = plugin_service.list_workspace_plugins(
+    workspace_plugins = WorkspacePluginService().list_workspace_plugins(
         workspace=org_ctx["workspace"], org_id=org_ctx["org"].id
     )
     notion_state = next(item for item in workspace_plugins if item["id"] == plugin.id)
@@ -732,7 +733,7 @@ def test_runtime_attachment_order_and_ownership(
     assert (
         next(
             row
-            for row in service.list_workspace_plugins(
+            for row in WorkspacePluginService().list_workspace_plugins(
                 workspace=org_ctx["workspace"], org_id=org_ctx["org"].id
             )
             if row["id"] == plugin_id

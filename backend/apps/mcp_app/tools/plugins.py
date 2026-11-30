@@ -15,6 +15,8 @@ from asgiref.sync import sync_to_async
 
 from apps.credentials.services import CredentialServiceSvc
 from apps.plugins.services import PluginService
+from apps.plugins.validation import placeholder_keys
+from apps.plugins.workspace_selection import WorkspacePluginService
 from apps.runners.services import get_runner_service
 
 from .. import resolve
@@ -81,7 +83,6 @@ SECRET = {
 }
 
 _EXACT_PLACEHOLDER = re.compile(r"^\{\{\s*credential\.([A-Za-z0-9_.-]{1,128})\s*\}\}$")
-_ANY_PLACEHOLDER = re.compile(r"\{\{\s*credential\.([A-Za-z0-9_.-]{1,128})\s*\}\}")
 
 PLUGIN_MCP_SERVER = obj(
     {
@@ -217,8 +218,7 @@ def _describe_credential(requirement: dict[str, Any] | None) -> str:
     if requirement.get("credential_name"):
         return f"credential '{requirement['credential_name']}'"
     return (
-        "each workspace attaches its own credential of "
-        f"'{requirement['service_name']}'"
+        f"each workspace attaches its own credential of '{requirement['service_name']}'"
     )
 
 
@@ -432,7 +432,7 @@ def _credential_plan(
                 *(server.get("env") or {}).values(),
                 *(server.get("headers") or {}).values(),
             ]
-            for key in _ANY_PLACEHOLDER.findall(value)
+            for key in placeholder_keys(value)
         } | {server.get("oauth_requirement_key") for server in servers}
         retired = {
             key
@@ -523,7 +523,7 @@ async def _set_workspace_plugin(
     """Enable or disable *plugin* in *workspace* and report its state there."""
 
     def plan() -> list[Any]:
-        selected = list(PluginService().workspace_plugin_ids(workspace.id))
+        selected = list(WorkspacePluginService().workspace_plugin_ids(workspace.id))
         if active and plugin["id"] not in selected:
             if not plugin["available"]:
                 raise ToolError(
@@ -551,7 +551,7 @@ async def _set_workspace_plugin(
         row = next(
             (
                 item
-                for item in PluginService().list_workspace_plugins(
+                for item in WorkspacePluginService().list_workspace_plugins(
                     workspace=workspace, org_id=ctx.organization_id
                 )
                 if item["id"] == plugin["id"]
@@ -642,12 +642,14 @@ async def plugin_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                         ],
                     }
                 )
-                for plugin in PluginService().list_workspace_plugins(
+                for plugin in WorkspacePluginService().list_workspace_plugins(
                     workspace=workspace, org_id=ctx.organization_id
                 )
             ]
         else:
-            enabled_here = PluginService().workspace_plugin_ids(ctx.workspace_id)
+            enabled_here = WorkspacePluginService().workspace_plugin_ids(
+                ctx.workspace_id
+            )
             rows = [
                 {
                     **_summary(plugin, admin=ctx.is_admin),
