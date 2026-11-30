@@ -4,7 +4,7 @@
 export type PendingModifier = "ctrl" | "meta";
 export type HostPlatform = "mac" | "linux" | "windows" | "unknown";
 
-/** Upper bound of `TerminalWriteInput.data`; longer writes are rejected by the server. */
+/** Largest single terminal write; `chunkTerminalWrite` splits longer input. */
 export const TERMINAL_WRITE_MAX_LENGTH = 65_536;
 
 export type ModifiedTerminalInput =

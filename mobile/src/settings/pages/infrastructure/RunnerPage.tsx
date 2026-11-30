@@ -243,7 +243,7 @@ export function RunnerPage({
       subtitle: [
         generation.captured_image_id
           ? generation.owner_label || "Capture"
-          : generation.definition_name || "Legacy definition",
+          : generation.definition_name || "Unknown definition",
         generation.is_current
           ? "Current default"
           : generation.is_pending
