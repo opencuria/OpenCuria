@@ -535,4 +535,16 @@ describe('ScheduledTaskDialog', () => {
     expect(api.updateScheduledTask).not.toHaveBeenCalled()
     expect(api.createScheduledTask).not.toHaveBeenCalled()
   })
+
+  it('closes an unavailable task without asking to discard changes', async () => {
+    const { wrapper, store } = await mountDialog()
+    store.tasks = []
+    store.openTask('missing')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-unavailable"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="close-task-dialog"]').trigger('click')
+    expect(wrapper.text()).not.toContain('Discard unsaved changes?')
+    expect(wrapper.emitted('update:open')).toEqual([[false]])
+  })
 })

@@ -81,9 +81,18 @@ export function useScheduledTaskForm(options: {
     composerResetKey.value = generation
   }
 
-  function applyTask(task: ScheduledTask): void {
+  /** Replace the form with what was loaded; it stays clean until edited. */
+  function load(next: ScheduledTaskForm, message = ''): void {
     invalidate()
-    form.value = {
+    form.value = next
+    dirty.value = false
+    errors.value = {}
+    apiError.value = message
+    baseline = JSON.stringify(next)
+  }
+
+  function applyTask(task: ScheduledTask): void {
+    load({
       name: task.name,
       workspace_id: task.workspace_id,
       prompt: task.prompt,
@@ -95,37 +104,24 @@ export function useScheduledTaskForm(options: {
       schedule: scheduleDraftFromTask(task),
       timezone_name: task.timezone_name,
       enabled: task.enabled,
-    }
-    dirty.value = false
-    errors.value = {}
-    apiError.value = ''
-    baseline = JSON.stringify(form.value)
+    })
   }
 
   function applyBlank(prefill: ScheduledTaskPrefill | null): void {
-    invalidate()
-    form.value = blankForm()
+    const next = blankForm()
     const workspaces = options.workspaces.value
-    if (workspaces.length === 1) form.value.workspace_id = workspaces[0]!.id
-    if (prefill?.workspace_id) form.value.workspace_id = prefill.workspace_id
-    if (prefill?.weekdays?.length) form.value.schedule.weekdays = [...prefill.weekdays]
-    if (prefill?.times?.length) form.value.schedule.times = [...prefill.times]
-    if (prefill?.timezone_name) form.value.timezone_name = prefill.timezone_name
-    form.value.schedule.date =
-      prefill?.date ?? nextDateAt(form.value.schedule.times[0]!, form.value.timezone_name)
-    dirty.value = false
-    errors.value = {}
-    apiError.value = ''
-    baseline = JSON.stringify(form.value)
+    if (workspaces.length === 1) next.workspace_id = workspaces[0]!.id
+    if (prefill?.workspace_id) next.workspace_id = prefill.workspace_id
+    if (prefill?.weekdays?.length) next.schedule.weekdays = [...prefill.weekdays]
+    if (prefill?.times?.length) next.schedule.times = [...prefill.times]
+    if (prefill?.timezone_name) next.timezone_name = prefill.timezone_name
+    next.schedule.date = prefill?.date ?? nextDateAt(next.schedule.times[0]!, next.timezone_name)
+    load(next)
   }
 
-  /** A blank form for a task that is not available, with the reason. */
+  /** A clean blank form for a task that is not available, with the reason. */
   function applyUnavailable(message: string): void {
-    invalidate()
-    form.value = blankForm()
-    dirty.value = false
-    errors.value = {}
-    apiError.value = message
+    load(blankForm(), message)
   }
 
   function updateSchedule<K extends keyof ScheduleDraft>(key: K, value: ScheduleDraft[K]): void {
