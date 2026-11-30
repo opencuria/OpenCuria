@@ -12,9 +12,10 @@ import {
   fireGestureHandler,
   getByGestureTestId,
 } from "react-native-gesture-handler/jest-utils";
-import { ChatMessages, UserMessageContent } from "./ChatMessages";
+import { ChatMessages } from "./ChatMessages";
+import { UserMessageContent } from "./PromptBubble";
 import { Animated, Platform, Share, Text } from "react-native";
-import { ThemeProvider } from "../ui/theme";
+import { ThemeProvider } from "../../ui/theme";
 import type {
   HarnessMessage,
   HarnessPart,

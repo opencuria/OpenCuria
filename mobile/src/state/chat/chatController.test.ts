@@ -7,6 +7,7 @@ import type {
   HarnessQuestionRequest,
   HarnessSession,
 } from "@opencuria/chat-core/harness";
+import type { HarnessTimeline } from "@opencuria/client/types/harness";
 import { ChatController } from "./chatController";
 
 function deferred<T>() {
@@ -57,20 +58,22 @@ function message(
   };
 }
 
-interface TimelineFixture {
-  session: HarnessSession;
-  messages: HarnessMessage[];
-  permissions?: HarnessPermissionRequest[];
-  questions?: HarnessQuestionRequest[];
-}
-
 function timeline(
   owner: HarnessSession,
   messages: HarnessMessage[] = [],
   permissions: HarnessPermissionRequest[] = [],
   questions: HarnessQuestionRequest[] = [],
-): TimelineFixture {
-  return { session: owner, messages, permissions, questions };
+): HarnessTimeline {
+  return {
+    session: owner,
+    messages,
+    permissions,
+    questions,
+    steers: [],
+    scheduled_messages: [],
+    older_count: 0,
+    todos: [],
+  };
 }
 
 /** A timeline of the session was requested and not given up again. */
@@ -180,11 +183,9 @@ function makeClient(initialSessions: HarnessSession[] = []) {
     withdrawScheduledMessage: vi.fn(),
     sendScheduledMessage: vi.fn(async (id: string) => rows.get(id)!),
   };
-  const api = { get: vi.fn(async () => [] as any[]) };
   return {
     client: {
       harness: harnessApi,
-      api,
       realtime,
     } as unknown as OpenCuriaClient,
     realtime,
@@ -198,7 +199,7 @@ async function openRoot(controller: ChatController): Promise<void> {
 }
 
 describe("ChatController", () => {
-  it.each(["sessions/", "timeline", "todos"])(
+  it.each(["sessions/", "timeline"])(
     "stops loading and can retry when %s never responds",
     async (endpoint) => {
       vi.useFakeTimers();
@@ -865,7 +866,6 @@ describe("ChatController", () => {
     list.resolve([root]);
     await opening;
     expect(client.harness.timeline).toHaveBeenCalledTimes(1);
-    expect(client.api.get).not.toHaveBeenCalled();
     expect(controller.getSnapshot()).toMatchObject({
       loading: false,
       messages: [expect.objectContaining({ content: "Loaded reply" })],
@@ -893,17 +893,21 @@ describe("ChatController", () => {
       title: "List files",
     });
     vi.mocked(client.harness.timeline).mockResolvedValueOnce(
-      timeline(root, [], [
-        {
-          request_id: "gate-late",
-          session_id: "root",
-          workspace_id: "workspace-a",
-          tool: "shell",
-          pattern: "ls",
-          title: "List files",
-          status: "pending",
-        },
-      ]),
+      timeline(
+        root,
+        [],
+        [
+          {
+            request_id: "gate-late",
+            session_id: "root",
+            workspace_id: "workspace-a",
+            tool: "shell",
+            pattern: "ls",
+            title: "List files",
+            status: "pending",
+          },
+        ],
+      ),
     );
     list.resolve([root]);
     await opening;
@@ -913,25 +917,6 @@ describe("ChatController", () => {
     expect(
       controller.getSnapshot().permissions.map((row) => row.request_id),
     ).toEqual(["gate-late"]);
-    controller.dispose();
-  });
-
-  it("asks for todos separately from a backend that does not send them", async () => {
-    const root = session("root");
-    const { client } = makeClient([root]);
-    vi.mocked(client.api.get).mockResolvedValue([
-      {
-        id: "t1",
-        content: "Ship it",
-        status: "pending",
-        priority: "high",
-        order: 0,
-      },
-    ]);
-    const controller = new ChatController(client);
-    await openRoot(controller);
-    expect(client.api.get).toHaveBeenCalledWith("/harness/sessions/root/todos");
-    expect(controller.getSnapshot().todos).toHaveLength(1);
     controller.dispose();
   });
 

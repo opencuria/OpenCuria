@@ -1,6 +1,6 @@
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import { ChatMessages } from "./ChatMessages";
+import { ChatMessages } from "./messages/ChatMessages";
 import { ThemeProvider } from "../ui/theme";
 
 const mockImpact = jest.fn().mockResolvedValue(undefined);

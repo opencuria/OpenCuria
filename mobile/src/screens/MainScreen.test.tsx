@@ -161,14 +161,14 @@ jest.mock(
   "lucide-react-native",
   () => new Proxy({}, { get: () => () => null }),
 );
-jest.mock("../state/chatController", () => ({
+jest.mock("../state/chat/chatController", () => ({
   ChatController: jest.fn(() => mockController),
 }));
 jest.mock("../screens/SessionContext", () => ({
   ...jest.requireActual("../screens/SessionContext"),
   useSession: jest.fn(),
 }));
-jest.mock("../components", () => {
+function mockComponents() {
   const ReactRuntime = require("react") as typeof React;
   const { Pressable, Text, View } =
     require("react-native") as typeof import("react-native");
@@ -406,7 +406,17 @@ jest.mock("../components", () => {
       );
     },
   };
-});
+}
+jest.mock("../components/ChatComposer", () => ({
+  ChatComposer: mockComponents().ChatComposer,
+}));
+jest.mock("../components/ChatLayout", () => ({
+  ...jest.requireActual("../components/ChatLayout"),
+  ChatLayout: mockComponents().ChatLayout,
+}));
+jest.mock("../components/messages/ChatMessages", () => ({
+  ChatMessages: mockComponents().ChatMessages,
+}));
 jest.mock("../tools/WorkspaceToolsSheet", () => {
   const ReactRuntime = require("react") as typeof React;
   const { Text } = require("react-native") as typeof import("react-native");
@@ -424,9 +434,11 @@ jest.mock("../tools/WorkspaceToolsSheet", () => {
         : null,
   };
 });
-jest.mock("../tools/git", () => ({ releaseGitControllers: jest.fn() }));
-jest.mock("../tools/terminal", () => ({ releaseTerminalSessions: jest.fn() }));
-jest.mock("../platform", () => ({
+jest.mock("../tools/git/GitPanel", () => ({ releaseGitControllers: jest.fn() }));
+jest.mock("../tools/terminal/terminalSession", () => ({
+  releaseTerminalSessions: jest.fn(),
+}));
+jest.mock("../platform/media", () => ({
   MediaCache: jest.fn().mockImplementation(() => ({
     dispose: jest.fn(),
     describe: jest.fn().mockResolvedValue({ size: 1024, thumbnailUrl: "" }),
@@ -434,6 +446,8 @@ jest.mock("../platform", () => ({
     openFile: jest.fn(),
     saveAttachment: jest.fn(),
   })),
+}));
+jest.mock("../platform/pickers", () => ({
   clearPickedPhotoCache: jest.fn(),
   pickDocuments: jest.fn().mockResolvedValue([]),
   pickPhoto: jest.fn().mockResolvedValue([]),
@@ -655,7 +669,8 @@ it("selects the initial ready workspace, creates a new chat and accepts the firs
 it("uploads attachments over HTTP while the live connection is down", async () => {
   const client = mockClient();
   client.realtime.isConnected = false;
-  const { uploadAttachments, MediaCache } = jest.requireMock("../platform");
+  const { uploadAttachments } = jest.requireMock("../platform/pickers");
+  const { MediaCache } = jest.requireMock("../platform/media");
   uploadAttachments.mockResolvedValueOnce([
     "/workspace/.opencuria/user-uploaded/photo_1.jpg",
   ]);

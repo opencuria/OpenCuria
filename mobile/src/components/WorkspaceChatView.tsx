@@ -5,15 +5,17 @@ import {
   formatEffort,
   harnessEngineLabel,
 } from "@opencuria/chat-core/harnessModels";
-import { EMPTY_CHAT, type WorkspaceChat } from "../state/useWorkspaceChat";
-import { FileViewerSheet } from "../tools/files";
+import { EMPTY_CHAT, type WorkspaceChat } from "../state/workspaceChat/useWorkspaceChat";
+import { FileViewerSheet } from "../tools/files/FileViewerSheet";
 import { useChromeTopInset } from "../ui/chromeInset";
 import { Banner, NativeModal } from "../ui/primitives";
-import { pickDocuments, pickPhoto } from "../platform";
-// From the barrel, like the screens that render this view.
-import { ChatComposer, ChatLayout, ChatMessages } from ".";
-import type { ComposerWorkspace } from "./ChatComposer";
-import type { ChatMessagesProps } from "./ChatMessages";
+import { pickDocuments, pickPhoto } from "../platform/pickers";
+import { ChatComposer, type ComposerWorkspace } from "./ChatComposer";
+import { ChatLayout } from "./ChatLayout";
+import {
+  ChatMessages,
+  type ChatMessagesProps,
+} from "./messages/ChatMessages";
 import { ModelSheet } from "./ModelSheet";
 
 export interface WorkspaceChatViewProps {

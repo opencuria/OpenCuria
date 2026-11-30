@@ -331,33 +331,6 @@ describe("AppInstaller", () => {
     });
   });
 
-  it("counts apps installed before use was tracked as opened", async () => {
-    const app = {
-      appId: "app-1",
-      scope: "s",
-      name: "Todo",
-      slug: "todo",
-      versionId: "v1",
-      versionNumber: 1,
-      versionName: "1.0.0",
-      sdkVersion: "57.0.0",
-      publishedAt: "2026-11-01T10:00:00Z",
-      installedAt: "2026-11-02T10:00:00Z",
-      hasIcon: false,
-    };
-    fs.files.set(
-      `${ROOT}/registry.json`,
-      JSON.stringify({ version: 1, apps: [app] }),
-    );
-
-    const [migrated] = await installer.installed();
-
-    expect(migrated).toMatchObject({
-      updatedAt: "2026-11-02T10:00:00Z",
-      openedAt: "2026-11-02T10:00:00Z",
-    });
-  });
-
   it("tells subscribers about installs, opens and removals", async () => {
     const listener = vi.fn();
     const unsubscribe = installer.subscribe(listener);

@@ -1,5 +1,5 @@
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { MediaCache } from "../platform";
+import type { MediaCache } from "../platform/media";
 
 /** The workspace tools sheet's sections, in header order. */
 export type WorkspaceToolId = "git" | "desktop" | "terminal" | "files";

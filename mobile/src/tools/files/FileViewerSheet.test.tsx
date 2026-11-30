@@ -12,7 +12,7 @@ import { State } from "react-native-gesture-handler";
 import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils";
 import * as Clipboard from "expo-clipboard";
 import * as Sharing from "expo-sharing";
-import type { MediaCache } from "../../platform";
+import type { MediaCache } from "../../platform/media";
 import { ThemeProvider } from "../../ui/theme";
 import type { ToolDetailSheetProps } from "../ToolDetailSheet";
 import { FileViewerSheet, type FileViewerTarget } from "./FileViewerSheet";

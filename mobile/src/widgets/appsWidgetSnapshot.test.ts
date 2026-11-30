@@ -11,7 +11,7 @@ const SCOPE = "https://curia|org|1";
 function app(
   appId: string,
   name: string,
-  times: { installedAt?: string; updatedAt?: string; openedAt?: string } = {},
+  times: { updatedAt?: string; openedAt?: string } = {},
   scope = SCOPE,
 ): InstalledApp {
   return {
@@ -24,8 +24,8 @@ function app(
     versionName: "1.0.0",
     sdkVersion: "57.0.0",
     publishedAt: "2026-11-01T00:00:00.000Z",
-    installedAt: times.installedAt ?? "2026-11-01T00:00:00.000Z",
-    ...(times.updatedAt ? { updatedAt: times.updatedAt } : {}),
+    installedAt: "2026-11-01T00:00:00.000Z",
+    updatedAt: times.updatedAt ?? "2026-11-01T00:00:00.000Z",
     ...(times.openedAt ? { openedAt: times.openedAt } : {}),
     hasIcon: true,
   };

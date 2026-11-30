@@ -45,7 +45,7 @@ import type { SheetPage, SheetPageMenu } from "../ui/SheetStack.types";
 import { statusColor } from "../ui/statusColors";
 import { useTheme } from "../ui/theme";
 import { showToast } from "../ui/toast";
-import { useWorkspaceChat } from "../state/useWorkspaceChat";
+import { useWorkspaceChat } from "../state/workspaceChat/useWorkspaceChat";
 import {
   activeRecording,
   cancelRecording,

@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import type { PinnedWorkspaceMedia } from "../../platform";
+import type { PinnedWorkspaceMedia } from "../../platform/media";
 import { Button } from "../../ui/controls";
 import type { NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme } from "../../ui/theme";

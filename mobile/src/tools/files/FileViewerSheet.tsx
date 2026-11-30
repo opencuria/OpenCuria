@@ -24,7 +24,7 @@ import { previewLines, type Size } from "@opencuria/chat-core/visualRecording";
 import type { VisualSurface, VisualSurfaceSpec } from "@opencuria/chat-core/visualRecorder";
 import { ChatMarkdown } from "../../components/ChatMarkdown";
 import type { ChatMediaResolver } from "../../components/useWorkspaceMedia";
-import type { MediaCache } from "../../platform";
+import type { MediaCache } from "../../platform/media";
 import { Button } from "../../ui/controls";
 import type { NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme } from "../../ui/theme";

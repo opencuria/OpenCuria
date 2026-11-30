@@ -5,7 +5,7 @@ import type {
   HarnessConversation,
 } from "@opencuria/chat-core/harness";
 import type { Workspace } from "@opencuria/client/types/workspaces";
-import type { ChatControllerSnapshot } from "../state/chatController";
+import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
 import type { OfflineAccount, SavedTranscript } from "./offlineStore";
 import {
   SAVE_DELAY_MS,

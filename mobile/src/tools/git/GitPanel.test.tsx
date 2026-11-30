@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { RawGitChange, RawGitRepoSnapshot } from "@opencuria/chat-core/gitTypes";
-import type { MediaCache } from "../../platform";
+import type { MediaCache } from "../../platform/media";
 import { ThemeProvider } from "../../ui/theme";
 import { ToastHost } from "../../ui/ToastHost";
 import { dismissToast } from "../../ui/toast";

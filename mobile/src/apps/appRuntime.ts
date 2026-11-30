@@ -46,8 +46,7 @@ export interface AppLaunchRequest {
 interface AppRuntimeModule {
   open(request: string): Promise<void>;
   clearData(appId: string): Promise<void>;
-  /** Missing in development clients built before it existed. */
-  close?(): Promise<void>;
+  close(): Promise<void>;
   /** Android only: iOS draws its widget with expo-widgets. */
   updateAppsWidget?(snapshot: string): Promise<void>;
 }
@@ -71,7 +70,7 @@ export async function openInstalledApp(
 
 /** Close the app that is open, if any; OpenCuria shows again. */
 export async function closeOpenApp(): Promise<void> {
-  await native?.close?.();
+  await native?.close();
 }
 
 /** Remove what the native runtime keeps for an app (cache, SecureStore). */

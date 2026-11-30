@@ -154,7 +154,7 @@ const mockChat = {
   markConversation: jest.fn(),
 };
 const mockOptions: unknown[] = [];
-jest.mock("../state/useWorkspaceChat", () => ({
+jest.mock("../state/workspaceChat/useWorkspaceChat", () => ({
   useWorkspaceChat: (options: unknown) => {
     mockOptions.push(options);
     return mockChat;

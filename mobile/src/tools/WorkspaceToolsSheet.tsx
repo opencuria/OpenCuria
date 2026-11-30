@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SegmentedControl } from "@expo/ui/community/segmented-control";
 import { X } from "lucide-react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { MediaCache } from "../platform";
+import type { MediaCache } from "../platform/media";
 import { IconButton } from "../ui/controls";
 import { NativeSegmentedPicker } from "../ui/selection";
 import { ToastHost } from "../ui/ToastHost";

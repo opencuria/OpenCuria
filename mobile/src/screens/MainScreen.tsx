@@ -34,13 +34,11 @@ import {
 } from "../settings/profile";
 import { useSavedChatCleanup } from "../offline/useSavedChatCleanup";
 import { SettingsScreen } from "../settings/SettingsScreen";
-import { releaseGitControllers } from "../tools/git";
-import { releaseTerminalSessions } from "../tools/terminal";
-import {
-  HIDDEN_WORKSPACE_STATES,
-  errorMessage,
-  useWorkspaceChat,
-} from "../state/useWorkspaceChat";
+import { releaseGitControllers } from "../tools/git/GitPanel";
+import { releaseTerminalSessions } from "../tools/terminal/terminalSession";
+import { useWorkspaceChat } from "../state/workspaceChat/useWorkspaceChat";
+import { HIDDEN_WORKSPACE_STATES } from "../state/workspaceChat/useWorkspaceOverview";
+import { errorMessage } from "../ui/formStates";
 
 /** Sheets that stay open offline; every other sheet needs the server. */
 const OFFLINE_SHEETS = new Set(["drawer", "apps"]);

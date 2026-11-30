@@ -66,6 +66,7 @@ function installed(appId: string, name: string, number = 1): InstalledApp {
     sdkVersion: "57.0.0",
     publishedAt: "2026-10-01T00:00:00Z",
     installedAt: "2026-10-02T00:00:00Z",
+    updatedAt: "2026-10-02T00:00:00Z",
     hasIcon: false,
   };
 }

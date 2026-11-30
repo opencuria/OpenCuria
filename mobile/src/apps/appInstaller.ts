@@ -24,7 +24,7 @@ export interface InstalledApp {
   publishedAt: string;
   installedAt: string;
   /** When the installed version was installed (the first install or an update). */
-  updatedAt?: string;
+  updatedAt: string;
   /** When the app was last opened on this device; missing until then. */
   openedAt?: string;
   hasIcon: boolean;
@@ -48,7 +48,7 @@ export interface InstallOptions {
 }
 
 interface Registry {
-  version: 2;
+  version: 1;
   apps: InstalledApp[];
 }
 
@@ -87,17 +87,8 @@ function parseRegistry(text: string): Registry | null {
       version?: number;
       apps?: InstalledApp[];
     } | null;
-    if (!parsed || !Array.isArray(parsed.apps)) return null;
-    if (parsed.version === 2) return { version: 2, apps: parsed.apps };
-    // Version 1 did not track use; its apps count as opened, not as new.
-    return {
-      version: 2,
-      apps: parsed.apps.map((app) => ({
-        ...app,
-        updatedAt: app.updatedAt ?? app.installedAt,
-        openedAt: app.openedAt ?? app.installedAt,
-      })),
-    };
+    if (parsed?.version !== 1 || !Array.isArray(parsed.apps)) return null;
+    return { version: 1, apps: parsed.apps };
   } catch {
     return null;
   }
@@ -287,7 +278,7 @@ export class AppInstaller {
       const registry = parseRegistry(await this.fs.readText(candidate));
       if (registry) return registry;
     }
-    return { version: 2, apps: [] };
+    return { version: 1, apps: [] };
   }
 
   private async saveRegistry(registry: Registry): Promise<void> {
