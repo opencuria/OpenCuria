@@ -18,11 +18,12 @@ or model loop.
 
 ## Test and build
 
-Unit tests need no desktop (`test/fixtures/native_ax.py` is an in-memory AT-SPI
-bus):
+Unit tests need no desktop. The driver tests in `test/native/` (one `test_<module>.py`
+per `native/` module) run against the in-memory AT-SPI bus in `support.py`:
 
 ```sh
 npm test -w @opencuria/computer-use
+python3 -m unittest discover -s packages/computer-use/test/native  # driver only
 ```
 
 Real Chrome, GTK, Qt and Thunar checks on a running workspace desktop (Qt needs

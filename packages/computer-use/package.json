@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node build.mjs",
     "type-check": "tsc --noEmit",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "test": "python3 -m unittest discover -s test/native && npm run build && node --test test/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1"
