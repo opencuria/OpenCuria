@@ -101,7 +101,7 @@ def backend_sio_artifact_handler(db, monkeypatch: pytest.MonkeyPatch):
     service = RunnerService()
     sio = sio_server.socketio.AsyncServer(async_mode="asgi")
     sio_server._register_event_handlers(sio)
-    monkeypatch.setattr(sio_server, "get_runner_service", lambda: service)
+    monkeypatch.setattr("apps.runners.services._runner_service", service)
     monkeypatch.setattr(
         sio,
         "get_session",

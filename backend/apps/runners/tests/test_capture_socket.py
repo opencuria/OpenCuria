@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import socketio
 
-from apps.runners import sio_server
+from apps.runners import frontend_socket
 from apps.runners.enums import WorkspaceStatus
 from apps.runners.services import RunnerRepositories, RunnerService
 from common import realtime
@@ -28,13 +28,13 @@ RELAYS = [
 @pytest.fixture
 def capture_socket(monkeypatch):
     server = socketio.AsyncServer(async_mode="asgi")
-    sio_server._register_frontend_handlers(server)
+    frontend_socket.register_frontend_handlers(server)
     server.emit = AsyncMock()
     server.enter_room = AsyncMock()
     server.leave_room = AsyncMock()
     server.get_session = AsyncMock(return_value={"user_id": "123"})
     access = AsyncMock(return_value=True)
-    monkeypatch.setattr(sio_server, "_frontend_user_can_access_workspace", access)
+    monkeypatch.setattr(frontend_socket, "_frontend_user_can_access_workspace", access)
     monkeypatch.setattr(realtime, "_frontend_subscriptions", defaultdict(set))
     monkeypatch.setattr(realtime, "_frontend_sid_workspaces", defaultdict(set))
     workspace = SimpleNamespace(
@@ -49,7 +49,7 @@ def capture_socket(monkeypatch):
     )
     service.workspaces.get_by_id.return_value = workspace
     service.runner_transport.emit_to_runner = AsyncMock()
-    monkeypatch.setattr(sio_server, "get_runner_service", lambda: service)
+    monkeypatch.setattr("apps.runners.services._runner_service", service)
     monkeypatch.setattr(realtime, "get_sio_server", lambda: server)
     return server, service, workspace, access
 
@@ -117,7 +117,7 @@ async def test_unauthorized_capture_requests_are_silently_dropped(
     # A rejected request must never inspect capture state or enter the service.
     setattr(service, method, dispatch)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(sio_server, "get_runner_service", service_lookup)
+        patch.setattr(frontend_socket, "get_runner_service", service_lookup)
         await server.handlers["/frontend"][f"frontend:{event}"](
             "caller", request(workspace)
         )

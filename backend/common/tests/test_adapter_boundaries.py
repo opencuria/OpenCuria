@@ -23,6 +23,7 @@ APPS_ROOT = BACKEND_ROOT / "apps"
 #: workspace processes.
 REALTIME_ADAPTERS = (
     "apps.runners.sio_server",
+    "apps.runners.frontend_socket",
     "apps.runners.desktop_proxy",
     "apps.mobile_apps.gateway",
     "apps.workspace_files.http",

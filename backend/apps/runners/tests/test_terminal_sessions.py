@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import socketio
 
-from apps.runners import sio_server
+from apps.runners import frontend_socket
 from apps.runners.enums import WorkspaceStatus
 from apps.runners.services import RunnerRepositories, RunnerService
 from common import realtime
@@ -297,16 +297,16 @@ async def test_socket_disconnect_and_unsubscribe_release_terminals(
     frontends, monkeypatch
 ):
     server = socketio.AsyncServer(async_mode="asgi")
-    sio_server._register_frontend_handlers(server)
+    frontend_socket.register_frontend_handlers(server)
     server.leave_room = AsyncMock()
     server.get_session = AsyncMock(return_value={"user_id": "123"})
     monkeypatch.setattr(
-        sio_server, "_frontend_user_can_access_workspace", AsyncMock(return_value=True)
+        frontend_socket, "_frontend_user_can_access_workspace", AsyncMock(return_value=True)
     )
     service = SimpleNamespace(
         terminal_sessions=SimpleNamespace(release_frontend_terminals=AsyncMock())
     )
-    monkeypatch.setattr(sio_server, "get_runner_service", lambda: service)
+    monkeypatch.setattr("apps.runners.services._runner_service", service)
     _connect("tab", "123", "workspace")
     handlers = server.handlers["/frontend"]
 

@@ -10,8 +10,9 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.runners import sio_server
+from apps.runners import frontend_socket, sio_server
 from apps.runners.enums import RunnerStatus, TaskStatus, TaskType, WorkspaceStatus
+from apps.runners.frontend_socket import _frontend_user_can_access_workspace
 from apps.runners.models.inventory import InventorySnapshot
 from apps.runners.models.runners import (
     Runner,
@@ -20,7 +21,6 @@ from apps.runners.models.runners import (
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import RESULT_METHODS
-from apps.runners.sio_server import _frontend_user_can_access_workspace
 from apps.runners.tests.factories import create_workspace
 from common.utils import hash_token
 
@@ -54,7 +54,7 @@ def runner_sio(monkeypatch, runner):
     server.emit = AsyncMock()
     server.get_session = AsyncMock(return_value={"runner_id": str(runner.id)})
     service = RunnerService(sio_server=server)
-    monkeypatch.setattr(sio_server, "get_runner_service", lambda: service)
+    monkeypatch.setattr("apps.runners.services._runner_service", service)
     return server
 
 
@@ -351,7 +351,7 @@ async def test_frontend_clients_join_their_user_room(monkeypatch):
         email=f"sio-room-{uuid.uuid4().hex[:6]}@example.com", password="secret"
     )
     server = socketio.AsyncServer(async_mode="asgi")
-    sio_server._register_frontend_handlers(server)
+    frontend_socket.register_frontend_handlers(server)
     server.save_session = AsyncMock()
     server.enter_room = AsyncMock()
     backend = Mock(validate_access_token=Mock(return_value=user))
@@ -366,4 +366,4 @@ async def test_frontend_clients_join_their_user_room(monkeypatch):
     with pytest.raises(ConnectionRefusedError):
         await connect("sid-2", {}, {})
     server.enter_room.assert_awaited_once()
-    sio_server.drop_frontend("sid-1")
+    frontend_socket.drop_frontend("sid-1")
