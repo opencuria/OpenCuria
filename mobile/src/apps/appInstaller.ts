@@ -47,8 +47,9 @@ export interface InstallOptions {
   onProgress?: (progress: InstallProgress) => void;
 }
 
+/** On-device format; shipped builds write version 2, so it stays at 2. */
 interface Registry {
-  version: 1;
+  version: 2;
   apps: InstalledApp[];
 }
 
@@ -87,8 +88,8 @@ function parseRegistry(text: string): Registry | null {
       version?: number;
       apps?: InstalledApp[];
     } | null;
-    if (parsed?.version !== 1 || !Array.isArray(parsed.apps)) return null;
-    return { version: 1, apps: parsed.apps };
+    if (parsed?.version !== 2 || !Array.isArray(parsed.apps)) return null;
+    return { version: 2, apps: parsed.apps };
   } catch {
     return null;
   }
@@ -278,7 +279,7 @@ export class AppInstaller {
       const registry = parseRegistry(await this.fs.readText(candidate));
       if (registry) return registry;
     }
-    return { version: 1, apps: [] };
+    return { version: 2, apps: [] };
   }
 
   private async saveRegistry(registry: Registry): Promise<void> {

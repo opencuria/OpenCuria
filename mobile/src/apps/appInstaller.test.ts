@@ -267,6 +267,40 @@ describe("AppInstaller", () => {
     expect(recovered?.versionId).toBe("v1");
   });
 
+  it("keeps apps from the version 2 registry shipped builds write", async () => {
+    const app = {
+      appId: "app-1",
+      scope: "s",
+      name: "Todo",
+      slug: "todo",
+      versionId: "v1",
+      versionNumber: 1,
+      versionName: "1.0.0",
+      sdkVersion: "57.0.0",
+      publishedAt: "2026-11-01T10:00:00Z",
+      installedAt: "2026-11-02T10:00:00Z",
+      updatedAt: "2026-11-03T10:00:00Z",
+      openedAt: "2026-11-04T10:00:00Z",
+      hasIcon: false,
+    };
+    const registry = `${ROOT}/registry.json`;
+    fs.files.set(registry, JSON.stringify({ version: 2, apps: [app] }));
+
+    expect(await installer.installed()).toEqual([app]);
+
+    // The next save keeps the format and the existing entry.
+    await installer.install(
+      { ...manifest(fs, { id: "w1", number: 1, bundle: "c", assets: [] }), app_id: "app-2" },
+      options(fs),
+    );
+    const saved = JSON.parse(fs.files.get(registry)!);
+    expect(saved.version).toBe(2);
+    expect(saved.apps.map((entry: { appId: string }) => entry.appId).sort()).toEqual([
+      "app-1",
+      "app-2",
+    ]);
+  });
+
   it("never saves over a registry it could not read", async () => {
     await installer.install(
       manifest(fs, { id: "v1", number: 1, bundle: "b", assets: [] }),
