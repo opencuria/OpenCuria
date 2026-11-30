@@ -62,7 +62,7 @@ done
 if [ "$1" = "--" ]; then shift; fi
 if [ "$#" -eq 0 ]; then echo "opencuria-stream: no command" >&2; exit 127; fi
 exec setsid --wait sh -c 'echo $$ > "$1"; shift; exec "$@"' opencuria-stream-inner "$pidfile" "$@"
-"""
+"""  # noqa: E501 - guest script, kept byte-identical
 
 
 def is_env_key(key: object) -> bool:

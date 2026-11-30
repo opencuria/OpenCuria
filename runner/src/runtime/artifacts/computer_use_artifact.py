@@ -162,7 +162,10 @@ def node_member(archive: tarfile.TarFile, platform: str) -> tarfile.TarInfo:
 
 def launcher(root: Path) -> bytes:
     """Use absolute interpreter/script paths independent of PATH and cwd."""
-    return f'#!/bin/sh\nexec "{root}/node" --max-old-space-size=256 "{root}/server.js" "$@"\n'.encode()
+    return (
+        f'#!/bin/sh\nexec "{root}/node" --max-old-space-size=256 '
+        f'"{root}/server.js" "$@"\n'
+    ).encode()
 
 
 def desktop_bridges_available() -> bool:
@@ -243,7 +246,8 @@ def guest_main() -> None:
                     os.fsync(stream.fileno())
             stage.chmod(0o555)
             verify(stage, hashes)
-            # Publication is serialized by the guest lock; do not replace an existing tree.
+            # Publication is serialized by the guest lock; do not replace an
+            # existing tree.
             if os.path.lexists(final):
                 raise ValueError("Runtime installation already exists")
             rename = ctypes.CDLL(None, use_errno=True).renameat2
@@ -274,7 +278,10 @@ def guest_main() -> None:
             stderr=subprocess.DEVNULL,
             timeout=10,
         )
-        probe = "import Xlib, PIL, structlog, gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"
+        probe = (
+            "import Xlib, PIL, structlog, gi; gi.require_version('Atspi', '2.0'); "
+            "from gi.repository import Atspi"
+        )
         check = subprocess.run(
             ["/usr/bin/python3", "-c", probe],
             check=False,

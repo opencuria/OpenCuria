@@ -231,7 +231,7 @@ class WorkspaceService:
         return result
 
     async def publication_evidence(self, identity: dict) -> tuple[str, dict] | None:
-        """Prove publication or exact incarnation-bound initialization/scrub checkpoint."""
+        """Prove publication or an incarnation-bound init/scrub checkpoint."""
         if identity.get("workspace_id") and self.journal:
             observed = await self.workspace_incarnation(identity["workspace_id"])
             proof = (

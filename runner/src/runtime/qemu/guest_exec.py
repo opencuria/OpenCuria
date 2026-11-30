@@ -17,6 +17,7 @@ from ..base import CommandOutputLimitError, ProcessHandle, PtyHandle
 from ..managed_process import managed_argv, managed_isolated_argv
 from ..stream_wrapper import shell_quote_argv, stream_wrapper_argv, validated_env
 from .guest_os import LINUX, WINDOWS
+from .ssh import QemuSSH
 
 logger = structlog.get_logger(__name__)
 
@@ -65,7 +66,6 @@ _UPLOAD_SCRIPT = (
     'export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n'
     "umask 077 && cat > {path} && chmod 700 {path}\n"
 )
-from .ssh import QemuSSH
 
 
 class QemuGuestExec(QemuSSH):
@@ -157,9 +157,9 @@ class QemuGuestExec(QemuSSH):
         """Upload a self-deleting script over stdin; return its single-token path."""
         path = f"/tmp/opencuria-cmd-{uuid.uuid4().hex}.sh"
         ssh = await self._get_ssh(instance_id)
+        uploader = base64.b64encode(_UPLOAD_SCRIPT.format(path=path).encode()).decode()
         upload = await ssh.create_process(
-            f"bash <(printf %s {base64.b64encode(_UPLOAD_SCRIPT.format(path=path).encode()).decode()}|base64 -d)",
-            encoding=None,
+            f"bash <(printf %s {uploader}|base64 -d)", encoding=None
         )
         try:
             upload.stdin.write(f'#!/bin/bash\nrm -f "$0"\n{script}'.encode())

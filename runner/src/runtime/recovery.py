@@ -11,7 +11,7 @@ DISK_HELPERS = {
 }
 
 
-class RecoveryConflict(RuntimeError):
+class RecoveryConflictError(RuntimeError):
     """Report contradictory ownership without authorizing resource disposal."""
 
     code = "publication_ownership_conflict"

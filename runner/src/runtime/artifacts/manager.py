@@ -102,7 +102,8 @@ class RuntimeArtifactManager(ArtifactTransfers):
                     json.dumps(hashes, sort_keys=True),
                 ]
 
-            # A complete verified installation needs no guest upload or package-manager work.
+            # A complete verified installation needs no guest upload or
+            # package-manager work.
             code, output = await asyncio.wait_for(
                 runtime.exec_command_wait(
                     instance_id, command("verify"), max_output=COMMAND_OUTPUT_LIMIT

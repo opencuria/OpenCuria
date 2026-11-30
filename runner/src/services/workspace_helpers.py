@@ -43,16 +43,25 @@ def credential_path_helpers(
         '  raw_path="$1"',
         "  tilde_prefix='~/'",
         "  home_prefix='${HOME}/'",
-        '  if [ "$raw_path" = "~" ] || [ "$raw_path" = "${HOME}" ] || [ "$raw_path" = "${opencuria_credential_home}" ]; then',
+        (
+            '  if [ "$raw_path" = "~" ] || [ "$raw_path" = "${HOME}" ] '
+            '|| [ "$raw_path" = "${opencuria_credential_home}" ]; then'
+        ),
         '    printf "%s\\n" "$opencuria_credential_home"',
         "    return",
         "  fi",
         '  if [ "${raw_path#"$tilde_prefix"}" != "$raw_path" ]; then',
-        '    printf "%s/%s\\n" "$opencuria_credential_home" "${raw_path#"$tilde_prefix"}"',
+        (
+            '    printf "%s/%s\\n" "$opencuria_credential_home" '
+            '"${raw_path#"$tilde_prefix"}"'
+        ),
         "    return",
         "  fi",
         '  if [ "${raw_path#"$home_prefix"}" != "$raw_path" ]; then',
-        '    printf "%s/%s\\n" "$opencuria_credential_home" "${raw_path#"$home_prefix"}"',
+        (
+            '    printf "%s/%s\\n" "$opencuria_credential_home" '
+            '"${raw_path#"$home_prefix"}"'
+        ),
         "    return",
         "  fi",
         '  if [ "${raw_path#/}" != "$raw_path" ]; then',

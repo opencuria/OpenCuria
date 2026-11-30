@@ -9,7 +9,7 @@ from typing import Any
 
 import structlog
 
-from ..runtime.recovery import RecoveryConflict, disk_helpers_active
+from ..runtime.recovery import RecoveryConflictError, disk_helpers_active
 from .commands import CommandHandler
 from .context import active_operation
 from .journal import Journal
@@ -46,7 +46,7 @@ COMMANDS = {
 
 
 class OperationExecutor:
-    """Persist command admission and terminal outcomes around an explicit service port."""
+    """Persist command admission and terminal outcomes around a service port."""
 
     def __init__(
         self,
@@ -217,7 +217,7 @@ class OperationExecutor:
             if recover is not None:
                 try:
                     await recover(identity)
-                except RecoveryConflict as error:
+                except RecoveryConflictError as error:
                     return self._recovery_blocked(response, identity, error)
         if self.observer is not None and hasattr(self.observer, "inventory_for_runner"):
             epoch = self._execution_epoch
@@ -278,7 +278,7 @@ class OperationExecutor:
 
     @staticmethod
     def _recovery_blocked(
-        response: dict, identity: dict, error: RecoveryConflict
+        response: dict, identity: dict, error: RecoveryConflictError
     ) -> dict:
         """Report proven ownership contradiction without asserting quiescence."""
         return {

@@ -295,7 +295,7 @@ elif action == 'close':
     sys.exit(126)
 else:
     sys.exit(127)
-"""
+"""  # noqa: E501 - guest script, kept byte-identical
 )
 
 

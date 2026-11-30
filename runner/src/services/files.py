@@ -461,7 +461,8 @@ class FileManager:
                 raise ValueError("max_size must be a positive integer")
             if read_limit > FILE_READ_ABSOLUTE_MAX_SIZE:
                 raise ValueError(
-                    f"max_size exceeds allowed maximum ({FILE_READ_ABSOLUTE_MAX_SIZE} bytes)"
+                    "max_size exceeds allowed maximum "
+                    f"({FILE_READ_ABSOLUTE_MAX_SIZE} bytes)"
                 )
 
         async with sem:

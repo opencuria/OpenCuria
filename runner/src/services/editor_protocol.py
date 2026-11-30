@@ -216,7 +216,7 @@ else:
         os.unlink(full_path)
     result = {"ok": True}
 print(json.dumps(result))
-"""
+"""  # noqa: E501 - guest script, kept byte-identical
 )
 
 

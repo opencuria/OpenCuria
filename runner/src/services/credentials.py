@@ -159,7 +159,8 @@ class CredentialManager:
             "#!/bin/sh",
             "set -eu",
             *helper_lines,
-            f"mkdir -p {shlex.quote(WORKSPACE_CREDENTIAL_DIR)} /root/.ssh /etc/profile.d",
+            f"mkdir -p {shlex.quote(WORKSPACE_CREDENTIAL_DIR)} "
+            "/root/.ssh /etc/profile.d",
             f"install -m 600 {shlex.quote(staging_dir + '/env.sh')} "
             f"{shlex.quote(WORKSPACE_CREDENTIAL_ENV_FILE)}",
             f"install -m 644 {shlex.quote(staging_dir + '/profile.d.sh')} "
@@ -255,7 +256,8 @@ class CredentialManager:
             )
             install_lines.extend(
                 [
-                    f"install -m 600 {shlex.quote(ssh_dir + '/config')} /root/.ssh/config",
+                    f"install -m 600 {shlex.quote(ssh_dir + '/config')} "
+                    "/root/.ssh/config",
                     f"install -m 600 {shlex.quote(ssh_dir + '/known_hosts')} "
                     "/root/.ssh/known_hosts",
                 ]

@@ -121,7 +121,9 @@ class Journal:
                             "diagnostic_code": "interrupted",
                             "outcome_known": False,
                             "execution_finished": True,
-                            "error": "Operation interrupted; resources preserved for retry",
+                            "error": (
+                                "Operation interrupted; resources preserved for retry"
+                            ),
                         }
                     ),
                 ),

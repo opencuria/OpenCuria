@@ -26,7 +26,7 @@ STREAM_SENDER_BYTES = 4 * 1024 * 1024
 STREAM_OUTPUT_ACK_TIMEOUT = 15.0
 
 
-class StreamOutputRejected(RuntimeError):
+class StreamOutputRejectedError(RuntimeError):
     """Raised when the backend NACKs a stream output chunk."""
 
 
@@ -90,7 +90,7 @@ class StreamHandlers(Connection):
         # (unknown/mismatch/invalid/closed stream) closes the runner
         # side instead of retrying forever.
         if isinstance(ack, dict) and ack.get("ok") is False:
-            raise StreamOutputRejected(
+            raise StreamOutputRejectedError(
                 f"stream {connection_id!r} output rejected: "
                 f"{ack.get('error', 'not accepted')}"
             )

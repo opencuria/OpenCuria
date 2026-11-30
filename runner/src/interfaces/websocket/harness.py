@@ -305,7 +305,8 @@ class HarnessHandlers(Connection):
                 raw_expected = raw.get("expected", [])
                 if not isinstance(raw_expected, list):
                     raise ValueError("expected must be a list")
-                processes = await self._service.background.verify_and_reattach_background_processes(
+                background = self._service.background
+                processes = await background.verify_and_reattach_background_processes(
                     workspace_id, raw_expected
                 )
                 await sio.emit(

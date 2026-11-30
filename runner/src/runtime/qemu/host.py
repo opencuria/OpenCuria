@@ -106,6 +106,7 @@ def _base_domain_xml(
     """Return the guest-independent domain definition."""
     memory_kb = memory_mb * 1024
     interface = interface_xml(network) if network else ""
+    workspace_id = name.replace("opencuria-workspace-", "")
     return f"""\
 <domain type='kvm'>
   <name>{name}</name>
@@ -146,7 +147,7 @@ def _base_domain_xml(
   </devices>
   <metadata>
     <opencuria:workspace xmlns:opencuria='https://opencuria.dev/libvirt'>
-      <opencuria:workspace-id>{name.replace("opencuria-workspace-", "")}</opencuria:workspace-id>
+      <opencuria:workspace-id>{workspace_id}</opencuria:workspace-id>
     </opencuria:workspace>
   </metadata>
 </domain>

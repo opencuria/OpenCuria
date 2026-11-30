@@ -113,11 +113,13 @@ class DesktopManager(DesktopLeases):
             "if command -v xsel >/dev/null 2>&1; then TOOL='xsel'; "
             "elif command -v xclip >/dev/null 2>&1; then TOOL='xclip'; fi; "
             "fi; "
-            "if [ -z \"$TOOL\" ]; then echo 'clipboard tool missing' >&2; exit 127; fi; "
+            'if [ -z "$TOOL" ]; then '
+            "echo 'clipboard tool missing' >&2; exit 127; fi; "
             f"printf %s '{encoded_text}' | base64 -d | "
             "if [ \"$TOOL\" = 'xsel' ]; then "
             "DISPLAY=:1 xsel --clipboard --input; "
-            "else DISPLAY=:1 timeout 3 xclip -selection clipboard -in >/dev/null 2>&1 || true; fi"
+            "else DISPLAY=:1 timeout 3 xclip -selection clipboard -in "
+            ">/dev/null 2>&1 || true; fi"
         )
         exit_code, output = await runtime.exec_command_wait(
             info.instance_id,
@@ -217,7 +219,8 @@ class DesktopManager(DesktopLeases):
             "if command -v xclip >/dev/null 2>&1; then TOOL='xclip'; "
             "elif command -v xsel >/dev/null 2>&1; then TOOL='xsel'; fi; "
             "fi; "
-            "if [ -z \"$TOOL\" ]; then echo 'clipboard tool missing' >&2; exit 127; fi; "
+            'if [ -z "$TOOL" ]; then '
+            "echo 'clipboard tool missing' >&2; exit 127; fi; "
             "if [ \"$TOOL\" = 'xclip' ]; then "
             "DISPLAY=:1 xclip -selection clipboard -o 2>/dev/null || true; "
             "else DISPLAY=:1 xsel --clipboard --output 2>/dev/null || true; fi"

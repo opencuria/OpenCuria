@@ -65,7 +65,10 @@ class GitHandlers(Connection):
                             ),
                             "ok": False,
                             "code": "invalid_request",
-                            "message": "request_id and operation are required non-empty strings",
+                            "message": (
+                                "request_id and operation are required non-empty "
+                                "strings"
+                            ),
                         },
                     )
                     log.warning("git_operation_invalid_request")
@@ -89,7 +92,10 @@ class GitHandlers(Connection):
                         "operation": operation,
                         "ok": False,
                         "code": "invalid_argument",
-                        "message": f"Invalid args for git operation {operation!r}: must be an object",
+                        "message": (
+                            f"Invalid args for git operation {operation!r}: "
+                            "must be an object"
+                        ),
                     },
                 )
                 log.warning("git_operation_invalid_args")
@@ -106,7 +112,10 @@ class GitHandlers(Connection):
                         "operation": operation,
                         "ok": False,
                         "code": "invalid_argument",
-                        "message": f"Invalid repo_path for git operation {operation!r}: must be a string",
+                        "message": (
+                            f"Invalid repo_path for git operation {operation!r}: "
+                            "must be a string"
+                        ),
                     },
                 )
                 log.warning("git_operation_invalid_repo_path")

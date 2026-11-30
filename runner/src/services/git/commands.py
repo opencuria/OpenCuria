@@ -112,8 +112,9 @@ async def github_askpass_context(runtime, instance_id: str):
     script path or ``None`` when no persistent token is available.
 
     Token availability is probed *inside the workspace only*: the persistent
-    credential file (written at create/resume time).  Runner-process env and per-request env are deliberately ignored
-    so the Git RPC exposes no free-env injection surface.  The askpass
+    credential file (written at create/resume time).  Runner-process env and
+    per-request env are deliberately ignored so the Git RPC exposes no free-env
+    injection surface.  The askpass
     script reads ``GITHUB_TOKEN`` from its own process environment at
     git-prompt time — inheritance works because every git call runs behind
     the sourcing wrapper (:func:`git_exec_wrapper_argv`), which sources the

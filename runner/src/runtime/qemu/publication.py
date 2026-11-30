@@ -8,7 +8,7 @@ import os
 import uuid
 from pathlib import Path
 
-from ..recovery import RecoveryConflict
+from ..recovery import RecoveryConflictError
 from .guest_os import guest_for
 from .lifecycle import QemuLifecycle
 from .storage import FILE_MODE, sha256_digest, storage_mutation
@@ -158,7 +158,9 @@ class QemuPublication(QemuLifecycle):
             import stat as stat_module
 
             if stage.is_symlink():
-                raise RecoveryConflict("Publication staging ownership is unverified")
+                raise RecoveryConflictError(
+                    "Publication staging ownership is unverified"
+                )
             entries = list(stage.iterdir())
             if not entries:
                 # rmdir is atomic and cannot remove newly appearing contents.
@@ -185,15 +187,19 @@ class QemuPublication(QemuLifecycle):
             import stat as stat_module
 
             if stage.is_symlink() or (stage / "intent.json").is_symlink():
-                raise RecoveryConflict("Publication staging ownership is unverified")
+                raise RecoveryConflictError(
+                    "Publication staging ownership is unverified"
+                )
             try:
                 intent = json.loads((stage / "intent.json").read_text())
             except (FileNotFoundError, ValueError, UnicodeError) as error:
-                raise RecoveryConflict(
+                raise RecoveryConflictError(
                     "Publication staging intent cannot be verified"
                 ) from error
             if not isinstance(intent, dict):
-                raise RecoveryConflict("Publication staging intent cannot be verified")
+                raise RecoveryConflictError(
+                    "Publication staging intent cannot be verified"
+                )
             stat = stage.stat()
             if (
                 intent.get("version") != 1
@@ -202,7 +208,7 @@ class QemuPublication(QemuLifecycle):
                 or intent.get("target") != str(target)
                 or intent.get("directory_identity") != [stat.st_dev, stat.st_ino]
             ):
-                raise RecoveryConflict("Publication staging identity mismatch")
+                raise RecoveryConflictError("Publication staging identity mismatch")
             for name, identity_field in (
                 ("disk.part", "disk_identity"),
                 ("manifest.part", "marker_identity"),
@@ -225,11 +231,11 @@ class QemuPublication(QemuLifecycle):
                             and expected != [stat.st_dev, stat.st_ino]
                         )
                     ):
-                        raise RecoveryConflict(
+                        raise RecoveryConflictError(
                             "Publication staging file ownership changed"
                         )
                 if path in existing and expected is not None and anchor not in existing:
-                    raise RecoveryConflict(
+                    raise RecoveryConflictError(
                         "Publication staging anchor ownership changed"
                     )
             if {path.name for path in stage.iterdir()} - {
@@ -240,7 +246,7 @@ class QemuPublication(QemuLifecycle):
                 "disk.part.owner",
                 "manifest.part.owner",
             }:
-                raise RecoveryConflict("Unexpected publication staging resources")
+                raise RecoveryConflictError("Unexpected publication staging resources")
             return intent
 
         intent = await asyncio.to_thread(load)
@@ -279,11 +285,11 @@ class QemuPublication(QemuLifecycle):
             and published.metadata.get("image_instance_id") == image_instance_id
         )
         if marker.exists() and not committed:
-            raise RecoveryConflict("Publication commit cannot be verified")
+            raise RecoveryConflictError("Publication commit cannot be verified")
         if target.exists() and not committed:
             stat = await asyncio.to_thread(target.lstat)
             if intent.get("disk_identity") != [stat.st_dev, stat.st_ino]:
-                raise RecoveryConflict("Unpublished target ownership changed")
+                raise RecoveryConflictError("Unpublished target ownership changed")
             if any(str(target) in resource.dependencies for resource in scan.resources):
                 raise RuntimeError("Unpublished target has physical dependents")
 
@@ -293,7 +299,7 @@ class QemuPublication(QemuLifecycle):
             if target.exists() and not committed:
                 stat = target.lstat()
                 if intent.get("disk_identity") != [stat.st_dev, stat.st_ino]:
-                    raise RecoveryConflict("Unpublished target ownership changed")
+                    raise RecoveryConflictError("Unpublished target ownership changed")
                 target.unlink()
             for name in (
                 "disk.part",

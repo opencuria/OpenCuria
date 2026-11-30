@@ -42,7 +42,7 @@ class WorkspaceEvidence:
     async def checkpoint(
         self, workspace_id: uuid.UUID, credentials_present: bool | None, event: str
     ) -> None:
-        """Checkpoint scrub/readiness against inspected identity, not caller booleans."""
+        """Checkpoint scrub/readiness against inspected identity, not caller flags."""
         if event in {"injecting", "scrubbing"}:
             await self.journal.call("invalidate_checkpoint", str(workspace_id))
             return

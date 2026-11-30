@@ -113,7 +113,7 @@ class ImageManager:
         image_instance_id: str | None = None,
         operation_id: str | None = None,
         credential_clean: bool = False,
-    ) -> "ImageInstanceInfo":
+    ) -> ImageInstanceInfo:
         """Capture a workspace as an image instance (the runtime must support it)."""
         async with self._capture_context(workspace_id):
             if self._get_cached is None or self._get_runtime is None:

@@ -224,8 +224,9 @@ class DesktopProcesses:
         """Return the shell used to start Xvnc at a fixed geometry.
 
         The runner writes the managed session script on every start, so
-        images need no baked copy. Readiness requires X11, Kasm websocket port 6901, and accessibility
-        activation on the session bus before XFCE launches user applications.
+        images need no baked copy. Readiness requires X11, Kasm websocket port
+        6901, and accessibility activation on the session bus before XFCE
+        launches user applications.
         Baked or user-edited xstartup files are retained for standalone VNC use.
         """
         geometry = f"{width}x{height}"

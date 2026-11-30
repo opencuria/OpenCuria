@@ -39,7 +39,8 @@ class DesktopHandlers(Connection):
         ]
         if missing:
             raise ValueError(
-                f"Viewer lease identity is missing required fields: {', '.join(missing)}"
+                "Viewer lease identity is missing required fields: "
+                + ", ".join(missing)
             )
         for key in ("lease_id", "kind", "owner_id", "epoch"):
             if not isinstance(data[key], str) or not data[key].strip():
