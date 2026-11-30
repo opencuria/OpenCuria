@@ -16,7 +16,7 @@ from ninja import Router, Status
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
-from common.api_errors import error_status
+from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
@@ -37,17 +37,6 @@ from .service_definitions import (
     OrgCredentialServiceActivationSvc,
 )
 from .services import CredentialSvc
-
-
-def _perm_denied(permission: APIKeyPermission):
-    """Return a 403 error tuple for a denied API key permission."""
-    return Status(
-        403,
-        ErrorOut(
-            detail=f"API key lacks permission: {permission.value}",
-            code="permission_denied",
-        ),
-    )
 
 
 def _get_org_service() -> OrganizationService:
@@ -136,13 +125,7 @@ credential_service_router = Router(tags=["credential-services"])
 def list_credential_services(request: HttpRequest):
     """Return global and organization-owned services with activation state."""
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_READ):
-        return Status(
-            403,
-            ErrorOut(
-                detail="API key lacks permission: credentials:read",
-                code="permission_denied",
-            ),
-        )
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_READ.value)
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
@@ -177,13 +160,7 @@ def list_credentials(request: HttpRequest):
     Includes personal credentials (owned by the user) and org credentials.
     """
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_READ):
-        return Status(
-            403,
-            ErrorOut(
-                detail="API key lacks permission: credentials:read",
-                code="permission_denied",
-            ),
-        )
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_READ.value)
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
@@ -205,13 +182,7 @@ def create_credential(request: HttpRequest, payload: CredentialCreateIn):
     active service.
     """
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE):
-        return Status(
-            403,
-            ErrorOut(
-                detail="API key lacks permission: credentials:write",
-                code="permission_denied",
-            ),
-        )
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_WRITE.value)
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
@@ -269,13 +240,7 @@ def create_credential(request: HttpRequest, payload: CredentialCreateIn):
 def get_public_key(request: HttpRequest, credential_id: uuid.UUID):
     """Return the SSH public key for a credential."""
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_READ):
-        return Status(
-            403,
-            ErrorOut(
-                detail="API key lacks permission: credentials:read",
-                code="permission_denied",
-            ),
-        )
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_READ.value)
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
@@ -308,13 +273,7 @@ def update_credential(
     Org credentials: only org admins may edit.
     """
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE):
-        return Status(
-            403,
-            ErrorOut(
-                detail="API key lacks permission: credentials:write",
-                code="permission_denied",
-            ),
-        )
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_WRITE.value)
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
@@ -353,13 +312,7 @@ def delete_credential(request: HttpRequest, credential_id: uuid.UUID):
     credential.
     """
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE):
-        return Status(
-            403,
-            ErrorOut(
-                detail="API key lacks permission: credentials:write",
-                code="permission_denied",
-            ),
-        )
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_WRITE.value)
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
@@ -400,7 +353,9 @@ def list_org_credential_services(request: HttpRequest):
     if not check_api_key_permission(
         request, APIKeyPermission.ORG_CREDENTIAL_SERVICES_READ
     ):
-        return _perm_denied(APIKeyPermission.ORG_CREDENTIAL_SERVICES_READ)
+        return api_key_permission_denied(
+            APIKeyPermission.ORG_CREDENTIAL_SERVICES_READ.value
+        )
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
@@ -432,7 +387,9 @@ def create_org_credential_service(
     if not check_api_key_permission(
         request, APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE
     ):
-        return _perm_denied(APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE)
+        return api_key_permission_denied(
+            APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE.value
+        )
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
@@ -483,7 +440,9 @@ def toggle_org_credential_service_activation(
     if not check_api_key_permission(
         request, APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE
     ):
-        return _perm_denied(APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE)
+        return api_key_permission_denied(
+            APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE.value
+        )
     org_id = get_organization_id(request)
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)

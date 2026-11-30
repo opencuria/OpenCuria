@@ -19,7 +19,7 @@ from ninja import Router, Status
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
-from common.api_errors import error_status
+from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
@@ -36,17 +36,6 @@ from .schemas import (
 )
 from .services import PluginPermissionError, PluginService
 from .skills import PluginSkillService
-
-
-def _perm_denied(permission: APIKeyPermission):
-    """Return a 403 error tuple for a denied API key permission."""
-    return Status(
-        403,
-        ErrorOut(
-            detail=f"API key lacks permission: {permission.value}",
-            code="permission_denied",
-        ),
-    )
 
 
 def _get_org_service() -> OrganizationService:
@@ -118,7 +107,7 @@ def list_plugins(request: HttpRequest):
     organization, without their MCP server configuration.
     """
     if not check_api_key_permission(request, APIKeyPermission.PLUGINS_READ):
-        return _perm_denied(APIKeyPermission.PLUGINS_READ)
+        return api_key_permission_denied(APIKeyPermission.PLUGINS_READ.value)
     org_id, admin = _caller(request)
     payloads = _get_plugin_service().list_visible(
         org_id=org_id, user=request.user, admin=admin
@@ -134,11 +123,11 @@ def list_plugins(request: HttpRequest):
 def create_plugin(request: HttpRequest, payload: PluginCreateIn):
     """Create a personal plugin, or (admins only) an organization plugin."""
     if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
-        return _perm_denied(APIKeyPermission.PLUGINS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
     if _stores_credentials(payload.credential_requirements) and (
         not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE)
     ):
-        return _perm_denied(APIKeyPermission.CREDENTIALS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_WRITE.value)
     org_id, admin = _caller(request)
     try:
         created = _get_plugin_service().create_plugin(
@@ -186,11 +175,11 @@ def update_plugin(request: HttpRequest, plugin_id: uuid.UUID, payload: PluginUpd
     plugins are read-only.
     """
     if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
-        return _perm_denied(APIKeyPermission.PLUGINS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
     if _stores_credentials(payload.credential_requirements) and (
         not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE)
     ):
-        return _perm_denied(APIKeyPermission.CREDENTIALS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.CREDENTIALS_WRITE.value)
     org_id, admin = _caller(request)
     try:
         updated = _get_plugin_service().update_plugin(
@@ -238,7 +227,7 @@ def update_plugin(request: HttpRequest, plugin_id: uuid.UUID, payload: PluginUpd
 def delete_plugin(request: HttpRequest, plugin_id: uuid.UUID):
     """Delete a personal (owner) or organization (admin) plugin."""
     if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
-        return _perm_denied(APIKeyPermission.PLUGINS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
     org_id, admin = _caller(request)
     try:
         _get_plugin_service().delete_plugin(
@@ -272,7 +261,7 @@ def toggle_plugin_activation(
     ``plugin_not_available`` otherwise); disabling always succeeds.
     """
     if not check_api_key_permission(request, APIKeyPermission.PLUGINS_WRITE):
-        return _perm_denied(APIKeyPermission.PLUGINS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
     org_id, admin = _caller(request)
     if not admin:
         return Status(403, ErrorOut(detail="Admin role required", code="forbidden"))
@@ -308,7 +297,7 @@ def list_skills(request: HttpRequest):
     Skills are edited as part of their plugin (``/api/v1/plugins/``).
     """
     if not check_api_key_permission(request, APIKeyPermission.SKILLS_READ):
-        return _perm_denied(APIKeyPermission.SKILLS_READ)
+        return api_key_permission_denied(APIKeyPermission.SKILLS_READ.value)
     org_id, _ = _caller(request)
     return [
         SkillOut(
