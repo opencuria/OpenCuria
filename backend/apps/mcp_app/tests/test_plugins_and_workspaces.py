@@ -361,7 +361,7 @@ async def test_workspace_summary_preserves_image_name_and_live_presence(
     world, recipe_name: str
 ) -> None:
     """MCP uses the recipe/image name and current runner state for discovery."""
-    from apps.mcp_app.tools.workspaces import _summary
+    from apps.mcp_app.tools.workspace_views import workspace_summary
 
     def describe() -> dict:
         definition = ImageDefinition.objects.create(name=recipe_name)
@@ -374,7 +374,7 @@ async def test_workspace_summary_preserves_image_name_and_live_presence(
         world.workspace.base_image_instance = image
         # MCP historically reads the runner state even if an annotation differs.
         world.workspace.runner_is_online = False
-        return _summary(world.workspace)
+        return workspace_summary(world.workspace)
 
     data = await sync_to_async(describe)()
 

@@ -14,7 +14,7 @@ from apps.harness.interactions.models import QuestionRequest
 from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.mcp_app.tools import chats
+from apps.mcp_app.tools import chat_transcripts, chats
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.enums import WorkspaceStatus
 
@@ -442,7 +442,7 @@ async def test_chat_stop_is_a_noop_for_idle_chats(world):
 
 
 def test_tool_steps_are_named_once_and_repeats_fold():
-    from apps.mcp_app.tools.chats import _collapse_repeats, _tool_label
+    from apps.mcp_app.tools.chat_transcripts import _collapse_repeats, _tool_label
 
     assert _tool_label("bash", "Run tests") == "bash: Run tests"
     assert (
@@ -530,7 +530,8 @@ async def test_saved_part_detail_does_not_resolve_live_harness(
     def unexpected_execution() -> None:
         pytest.fail("Saved part detail must not resolve live run orchestration")
 
-    monkeypatch.setattr(chats, "get_harness_service", unexpected_execution)
+    for module in (chats, chat_transcripts):
+        monkeypatch.setattr(module, "get_harness_service", unexpected_execution)
     detail = await ok(
         world.ctx(), "chat_read", chat_id=str(session.id), part_id=str(part.id)
     )

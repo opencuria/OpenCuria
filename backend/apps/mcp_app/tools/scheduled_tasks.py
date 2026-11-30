@@ -24,7 +24,7 @@ from ..schema import (
     string,
     string_list,
 )
-from .chats import reply_since, wait_for_chat
+from .chat_transcripts import reply_since, wait_for_chat
 
 TOOLS: list[ToolSpec] = []
 tool = registrar(TOOLS)
