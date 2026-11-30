@@ -11,9 +11,15 @@ import pytest
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
-from src.services.git.commands import GIT_ASKPASS_SCRIPT_BODY, unwrap_git_exec_argv
+from src.services.git.commands import GIT_ASKPASS_SCRIPT_BODY
 from tests.git.conftest import GitWorkspace
-from tests.support.git import FakeGitRuntime, git, git_service, make_repo
+from tests.support.git import (
+    FakeGitRuntime,
+    git,
+    git_service,
+    make_repo,
+    unwrap_git_exec_argv,
+)
 from tests.support.interface import make_interface
 
 
@@ -74,7 +80,10 @@ async def test_operation_result_echoes_the_request(transport) -> None:
 @pytest.mark.parametrize(
     "fields,code",
     [
-        ({"workspace_id": "not-a-uuid", "operation": "list_repos"}, "invalid_workspace_id"),
+        (
+            {"workspace_id": "not-a-uuid", "operation": "list_repos"},
+            "invalid_workspace_id",
+        ),
         ({"operation": None}, "invalid_request"),
         ({"operation": "rm -rf"}, "unknown_operation"),
         ({"args": ["history_limit", 2]}, "invalid_argument"),
@@ -90,7 +99,11 @@ async def test_invalid_envelopes_get_structured_errors(transport, fields, code) 
     await handlers["git:operation"](request)
 
     event, payload = interface._sio.emit.await_args.args
-    assert (event, payload["ok"], payload["code"]) == ("git:operation_result", False, code)
+    assert (event, payload["ok"], payload["code"]) == (
+        "git:operation_result",
+        False,
+        code,
+    )
     assert payload["request_id"] == "git-1"
     assert runtime.calls == [] and interface._running_tasks == {}
 
@@ -111,11 +124,15 @@ async def test_duplicate_request_id_conflicts_and_cancel_emits_nothing(
 ) -> None:
     interface, service, _, workspace_id, handlers = transport
     started = await _blocked_service(service)
-    await handlers["git:operation"](_request(workspace_id, "git-dup", operation="fetch"))
+    await handlers["git:operation"](
+        _request(workspace_id, "git-dup", operation="fetch")
+    )
     first = interface._running_tasks["git:git-dup"]
     await asyncio.wait_for(started.wait(), 1)
 
-    await handlers["git:operation"](_request(workspace_id, "git-dup", operation="fetch"))
+    await handlers["git:operation"](
+        _request(workspace_id, "git-dup", operation="fetch")
+    )
     assert interface._running_tasks["git:git-dup"] is first
     _, payload = interface._sio.emit.await_args.args
     assert (payload["code"], payload["operation"]) == ("conflict", "fetch")
@@ -160,7 +177,11 @@ async def test_unknown_or_unsafe_args_are_rejected_before_any_guest_command(
     cases = [
         ("list_repos", None, {"bogus": 1}),
         ("repo_history", "repo", {"history_limit": 2, "bogus": 1}),
-        ("working_diff", "repo", {"env": {"GITHUB_TOKEN": "ghp_x", "GIT_CONFIG_COUNT": "1"}}),
+        (
+            "working_diff",
+            "repo",
+            {"env": {"GITHUB_TOKEN": "ghp_x", "GIT_CONFIG_COUNT": "1"}},
+        ),
         ("commit_details", "repo", {"commit": "abc123", "hash": "abc123"}),
         ("stage", "repo", {"paths": ["a"], "path": ["b"]}),
         ("commit", "repo", {"message": "m", "message_b64": "bQ=="}),
@@ -179,10 +200,16 @@ async def test_unknown_or_unsafe_args_are_rejected_before_any_guest_command(
 
     (ws.root / "repo" / "a.txt").write_text("a\n")
     await ws.op("stage", paths=["a.txt"])
-    for name, email in (("bad\nname", "t@example.com"), ("T", "bad\n@example.com"),
-                        ("x" * 256, "t@example.com"), ("T", "no-at-sign")):
+    for name, email in (
+        ("bad\nname", "t@example.com"),
+        ("T", "bad\n@example.com"),
+        ("x" * 256, "t@example.com"),
+        ("T", "no-at-sign"),
+    ):
         start = len(ws.runtime.calls)
-        result = await ws.op("commit", message="m", author_name=name, author_email=email)
+        result = await ws.op(
+            "commit", message="m", author_name=name, author_email=email
+        )
         assert result["code"] == "invalid_argument"
         assert not any("commit" in argv for argv in ws.argv_since(start))
 
@@ -195,8 +222,9 @@ class TokenRuntime(FakeGitRuntime):
         self.created: list[str] = []
         self.removed: list[str] = []
 
-    async def exec_command_wait(self, instance_id, command, workdir=None, env=None,
-                                *, max_output: int):
+    async def exec_command_wait(
+        self, instance_id, command, workdir=None, env=None, *, max_output: int
+    ):
         argv = [str(c) for c in command]
         if unwrap_git_exec_argv(argv) is None and argv[:2] == ["sh", "-c"]:
             self.calls.append((argv, workdir, dict(env or {})))
@@ -216,9 +244,11 @@ async def test_token_reaches_git_only_through_a_temporary_askpass(tmp_path) -> N
     runtime = TokenRuntime(tmp_path)
     service, workspace_id = git_service(runtime)
 
-    assert (await service.execute_git_operation(
-        workspace_id, "working_diff", "/workspace/repo", {}
-    ))["ok"]
+    assert (
+        await service.execute_git_operation(
+            workspace_id, "working_diff", "/workspace/repo", {}
+        )
+    )["ok"]
 
     assert len(runtime.created) == 1
     assert GIT_ASKPASS_SCRIPT_BODY.split(";;")[0][:40] in runtime.created[0]
@@ -242,8 +272,9 @@ async def test_token_reaches_git_only_through_a_temporary_askpass(tmp_path) -> N
 async def test_only_exit_127_means_git_is_missing(
     exit_code: int, output: str, missing: bool
 ) -> None:
-    async def exec_command_wait(instance_id, command, workdir=None, env=None,
-                                *, max_output: int):
+    async def exec_command_wait(
+        instance_id, command, workdir=None, env=None, *, max_output: int
+    ):
         inner = unwrap_git_exec_argv(command) or command
         if inner[:1] == ["git"]:
             return exit_code, output

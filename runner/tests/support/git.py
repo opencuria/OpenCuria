@@ -17,11 +17,20 @@ from pathlib import Path
 from typing import Any
 
 from src.models import WorkspaceInfo
-from src.services.git.commands import GIT_SOURCE_ENV_SCRIPT, unwrap_git_exec_argv
+from src.services.git.commands import GIT_SOURCE_ENV_SCRIPT, git_exec_wrapper_argv
 from src.services.git.service import GitService
 
 GUEST_ROOT = "/workspace"
 _PATH_FLAGS = {"--show-toplevel", "--absolute-git-dir", "--git-common-dir", "--git-dir"}
+#: ``["sh", "-c", <script>, <name>]`` in front of every wrapped git argv.
+_GIT_EXEC_PREFIX = git_exec_wrapper_argv(["git"])[:4]
+
+
+def unwrap_git_exec_argv(argv: list[str]) -> list[str] | None:
+    """Return the inner git argv when *argv* is a wrapper call, else None."""
+    if argv[:4] == _GIT_EXEC_PREFIX and argv[4:5] == ["git"]:
+        return list(argv[4:])
+    return None
 
 
 def run_git(
@@ -32,6 +41,7 @@ def run_git(
         args,
         cwd=cwd,
         env={**os.environ, **env} if env else None,
+        check=False,
         capture_output=True,
         text=True,
         timeout=30,

@@ -12,7 +12,6 @@ from src.services.git.commands import (
     build_git_env,
     discovery_find_args,
     git_exec_wrapper_argv,
-    unwrap_git_exec_argv,
 )
 from src.services.git.parsing import changes_from_status_v2, discovery_repo_roots
 from src.services.git.protocol import (
@@ -35,7 +34,7 @@ from src.services.git.validation import (
     validate_optional_branch,
     validate_remote_ref,
 )
-from tests.support.git import git, make_repo
+from tests.support.git import git, make_repo, unwrap_git_exec_argv
 
 
 @pytest.fixture(autouse=True)
@@ -116,7 +115,11 @@ def test_allow_list_mirrors_backend_contract() -> None:
     """The runner re-checks the backend's per-operation argument map."""
     assert "exec" not in GIT_OPERATIONS
     assert GIT_ALLOWED_ARGS["list_repos"] == frozenset()
-    assert GIT_ALLOWED_ARGS["repo_history"] == {"history_limit", "history_skip", "branch"}
+    assert GIT_ALLOWED_ARGS["repo_history"] == {
+        "history_limit",
+        "history_skip",
+        "branch",
+    }
     assert GIT_ALLOWED_ARGS["commit"] == {"message", "author_name", "author_email"}
     assert GIT_ALLOWED_ARGS["checkout_remote_branch"] == {"remote_ref", "local_name"}
     for operation, args in [
@@ -152,6 +155,7 @@ def test_exec_wrapper_keeps_argv_literal_and_tolerates_missing_credentials(
     script = argv[2].replace("/root/.opencuria-env.sh", str(tmp_path / "missing.sh"))
     probe = subprocess.run(
         ["sh", "-c", script, argv[3], "printf", "ok:%s", "yes"],
+        check=False,
         capture_output=True,
         text=True,
         timeout=30,
@@ -178,6 +182,7 @@ def test_askpass_answers_only_github_prompts(
     script.chmod(0o700)
     result = subprocess.run(
         [str(script), prompt],
+        check=False,
         capture_output=True,
         text=True,
         timeout=30,
@@ -252,6 +257,8 @@ def test_status_v2_parsing(tmp_path: Path) -> None:
     git(repo, "checkout", "main")
     (tmp_path / "r" / "README.md").write_text("# main\n")
     git(repo, "commit", "-am", "main")
-    subprocess.run(["git", "-C", repo, "merge", "side"], capture_output=True)
+    subprocess.run(
+        ["git", "-C", repo, "merge", "side"], check=False, capture_output=True
+    )
     changes, _ = changes_from_status_v2(git(repo, *status))
     assert next(c for c in changes if c["path"] == "README.md")["conflict"] == "UU"

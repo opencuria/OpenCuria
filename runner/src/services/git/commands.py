@@ -31,8 +31,7 @@ GIT_BASE_ENV: dict[str, str] = {
     # SSH_ASKPASS is deliberately never set: the PAT must never be
     # offered to an SSH prompt.
     "GIT_SSH_COMMAND": (
-        "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new "
-        "-o ConnectTimeout=15"
+        "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
     ),
 }
 
@@ -65,20 +64,6 @@ def git_exec_wrapper_argv(argv: list[str]) -> list[str]:
     if not argv or argv[0] != "git":
         raise ValueError("Only git argv can be wrapped")
     return ["sh", "-c", _GIT_EXEC_WRAPPER_SCRIPT, _GIT_EXEC_WRAPPER_NAME, *list(argv)]
-
-
-def unwrap_git_exec_argv(argv: list[str]) -> list[str] | None:
-    """Return the inner git argv when *argv* is a wrapper call, else None."""
-    if (
-        len(argv) >= 5
-        and argv[0] == "sh"
-        and argv[1] == "-c"
-        and argv[2] == _GIT_EXEC_WRAPPER_SCRIPT
-        and argv[3] == _GIT_EXEC_WRAPPER_NAME
-        and argv[4] == "git"
-    ):
-        return list(argv[4:])
-    return None
 
 
 def build_git_env(
@@ -170,10 +155,12 @@ async def github_askpass_context(runtime, instance_id: str):
         "p=$(mktemp /tmp/opencuria-git-askpass-XXXXXX.sh) && "
         "printf '%s\\n' '#!/bin/sh' "
         + _shell_quote(GIT_ASKPASS_SCRIPT_BODY)
-        + " > \"$p\" && chmod 700 \"$p\" && echo \"$p\"",
+        + ' > "$p" && chmod 700 "$p" && echo "$p"',
     ]
     exit_code, output = await runtime.exec_command_wait(
-        instance_id, command=create_cmd, workdir="/workspace",
+        instance_id,
+        command=create_cmd,
+        workdir="/workspace",
         max_output=PROBE_OUTPUT_LIMIT,
     )
     created = output.strip().splitlines()[-1].strip() if output.strip() else ""
