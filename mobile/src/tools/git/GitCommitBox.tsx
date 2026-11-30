@@ -2,10 +2,8 @@ import React, { useRef, useState } from "react";
 import { Alert, StyleSheet, View, type TextInput } from "react-native";
 import { ArrowDownUp, ArrowUp, Sparkles } from "lucide-react-native";
 import { currentGitBranch } from "@opencuria/chat-core/gitModel";
-import type {
-  GitController,
-  GitSnapshot,
-} from "@opencuria/chat-core/gitController";
+import type { GitController } from "@opencuria/chat-core/gitController";
+import type { GitSnapshot } from "@opencuria/chat-core/gitSnapshot";
 import type { GitFileChange, GitRepo } from "@opencuria/chat-core/gitTypes";
 import { ComposerEditor } from "../../components/composer/ComposerEditor";
 import { ComposerSurface } from "../../ui/ComposerSurface";

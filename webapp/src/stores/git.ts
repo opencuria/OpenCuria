@@ -10,13 +10,13 @@
 
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
+import { GitController } from '@opencuria/chat-core/gitController'
 import {
-  GitController,
   INITIAL_GIT_SNAPSHOT,
   selectedGitRepo,
   type GitSnapshot,
   type GitTransport,
-} from '@opencuria/chat-core/gitController'
+} from '@opencuria/chat-core/gitSnapshot'
 import {
   bulkUnstagedGitPaths,
   commitDetailsKey,

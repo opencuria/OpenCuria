@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  GitController,
-  selectedGitRepo,
-  type GitSelectionStore,
-} from "../src/gitController";
+import { GitController } from "../src/gitController";
+import { selectedGitRepo, type GitSelectionStore } from "../src/gitSnapshot";
 import type { RawGitRepoSnapshot } from "../src/gitTypes";
 
 function snapshot(patch: Partial<RawGitRepoSnapshot> = {}): RawGitRepoSnapshot {

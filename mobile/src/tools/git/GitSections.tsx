@@ -19,7 +19,7 @@ import {
   Undo2,
 } from "lucide-react-native";
 import type { GitRepo } from "@opencuria/chat-core/gitTypes";
-import type { GitSnapshot } from "@opencuria/chat-core/gitController";
+import type { GitSnapshot } from "@opencuria/chat-core/gitSnapshot";
 import { IconButton } from "../../ui/primitives";
 import { NativeMenu } from "../../ui/NativeMenu";
 import { PickerPill } from "../../ui/PickerPill";

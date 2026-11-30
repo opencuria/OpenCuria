@@ -30,7 +30,7 @@ import {
   groupRefTags,
   type GitRefGroup,
 } from "@opencuria/chat-core/gitRefGroups";
-import { selectedGitRepo } from "@opencuria/chat-core/gitController";
+import { selectedGitRepo } from "@opencuria/chat-core/gitSnapshot";
 import { insertStashCommits } from "@opencuria/chat-core/gitStash";
 import type {
   GitCommit,
