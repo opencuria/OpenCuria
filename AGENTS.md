@@ -50,8 +50,9 @@ Follow SOLID, separation of concerns and DRY. Extend existing structures:
 
 ## Code
 
-- English everywhere. Python 3.10+, type hints on all signatures, docstrings on
-  public APIs, PEP 8 at 88 columns, dataclasses/Pydantic over raw dicts.
+- English everywhere. Python 3.10+ (runner), 3.11+ (backend), type hints on all
+  signatures, docstrings on public APIs, PEP 8 at 88 columns, dataclasses/Pydantic
+  over raw dicts.
 - Async-first: `asyncio.to_thread()` for blocking calls, never `time.sleep()`.
 - `structlog` only, never `print()`; bind `workspace_id`, `task_id` early.
 - No dependency without justification. Never bypass todo or permission gates.

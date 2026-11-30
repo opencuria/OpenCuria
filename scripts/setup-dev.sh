@@ -94,6 +94,12 @@ install_system_deps() {
 
 require_command python3
 require_command npm
+# The runner runs on 3.10; the backend needs 3.11 (asyncio.timeout).
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+  printf 'The backend needs Python 3.11 or newer (python3 is %s).\n' \
+    "$(python3 -c 'import platform; print(platform.python_version())')" >&2
+  exit 1
+fi
 install_system_deps
 setup_python_component backend
 setup_python_component runner
