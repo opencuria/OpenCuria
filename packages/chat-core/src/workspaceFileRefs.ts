@@ -138,19 +138,6 @@ export function classifyWorkspaceFile(
   return "binary";
 }
 
-/** Strip angle-bracket wrapping and an optional markdown title from a dest. */
-export function parseMarkdownLinkDest(raw: string): string {
-  let dest = raw.trim();
-  if (dest.startsWith("<")) {
-    const close = dest.indexOf(">");
-    if (close >= 0) return dest.slice(1, close).trim();
-    dest = dest.slice(1).trimStart();
-  }
-  const space = dest.search(/\s/);
-  if (space >= 0) return dest.slice(0, space);
-  return dest;
-}
-
 function posixNormalize(path: string): string {
   const absolute = path.startsWith("/");
   const out: string[] = [];
@@ -165,15 +152,6 @@ function posixNormalize(path: string): string {
   const joined = out.join("/");
   if (absolute) return `/${joined}`;
   return joined;
-}
-
-/**
- * Resolve a raw markdown image/link dest (`<…>`, title) to a sandboxed
- * `/workspace/...` path, decoding percent-escapes once like any URL.
- * Remote URLs and sandbox escapes return null.
- */
-export function resolveWorkspaceMediaPath(rawDest: string): string | null {
-  return resolveWorkspaceLinkPath(parseMarkdownLinkDest(rawDest));
 }
 
 /**
