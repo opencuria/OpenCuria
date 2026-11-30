@@ -34,7 +34,7 @@ import {
 } from "../settings/profile";
 import { useSavedChatCleanup } from "../offline/useSavedChatCleanup";
 import { SettingsScreen } from "../settings/SettingsScreen";
-import { releaseGitControllers } from "../tools/git/GitPanel";
+import { releaseGitControllers } from "../tools/git/gitController";
 import { releaseTerminalSessions } from "../tools/terminal/terminalSession";
 import { useWorkspaceChat } from "../state/workspaceChat/useWorkspaceChat";
 import { HIDDEN_WORKSPACE_STATES } from "../state/workspaceChat/useWorkspaceOverview";

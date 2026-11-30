@@ -1,0 +1,271 @@
+/** SwiftUI styles and small building blocks of `NativeForm` rows. */
+import React from "react";
+import { isLiquidGlassAvailable } from "expo-glass-effect";
+import {
+  Button,
+  Circle,
+  HStack,
+  Image,
+  ProgressView,
+  Text,
+} from "@expo/ui/swift-ui";
+import {
+  accessibilityHidden,
+  accessibilityLabel,
+  aspectRatio,
+  background,
+  buttonStyle,
+  clipShape,
+  contentShape,
+  controlSize,
+  disabled,
+  font,
+  foregroundStyle,
+  frame,
+  lineLimit,
+  multilineTextAlignment,
+  padding,
+  resizable,
+  shapes,
+  tint,
+  type ModifierConfig,
+} from "@expo/ui/swift-ui/modifiers";
+import type { NativeSymbol } from "../controls.types";
+import type {
+  NativeFormAccessory,
+  NativeFormStatus,
+  NativeFormSwipeAction,
+  NativeFormTone,
+} from "../NativeForm.types";
+import { actionFill, statusColor } from "../statusColors";
+import { useTheme } from "../theme";
+import { toneColor } from "./shared";
+
+/** Glass on iOS 26 for floating controls; bordered styles before it. */
+const GLASS = isLiquidGlassAvailable();
+export const QUICK_ACTION_STYLE = GLASS ? "glass" : "bordered";
+export const PROMINENT_STYLE = GLASS ? "glassProminent" : "borderedProminent";
+
+/** Row background of hero and profile rows, which sit on the canvas. */
+export const CLEAR = "#00000000";
+
+/** Modifiers every row adds at its top level, e.g. the card background. */
+export type RowSurface = ModifierConfig[];
+
+/**
+ * A symbol on a neutral rounded tile, or a small image filling it: the
+ * identity of a workspace or app in a row (40 pt) or a hero header (72 pt).
+ */
+export function Tile({
+  symbol,
+  image,
+  size,
+  radius,
+  fill,
+  symbolSize,
+}: {
+  symbol?: NativeSymbol;
+  image?: string;
+  size: number;
+  radius: number;
+  fill: string;
+  symbolSize: number;
+}): React.JSX.Element | null {
+  const { theme } = useTheme();
+  const shape = shapes.roundedRectangle({
+    cornerRadius: radius,
+    roundedCornerStyle: "continuous",
+  });
+  if (image)
+    return (
+      <Image
+        uiImage={image}
+        modifiers={[
+          resizable(),
+          aspectRatio({ contentMode: "fill" }),
+          frame({ width: size, height: size }),
+          background(fill, shape),
+          clipShape("roundedRectangle", radius),
+        ]}
+      />
+    );
+  if (!symbol) return null;
+  return (
+    <Image
+      systemName={symbol}
+      modifiers={[
+        font({ size: symbolSize, weight: "medium" }),
+        foregroundStyle(theme.text),
+        frame({ width: size, height: size }),
+        background(fill, shape),
+      ]}
+    />
+  );
+}
+
+/** A plain glyph in a fixed column, ink unless a status colors it. */
+export function LeadingSymbol({
+  symbol,
+  color,
+}: {
+  symbol: NativeSymbol;
+  color?: string;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Image
+      systemName={symbol}
+      modifiers={[
+        font({ textStyle: "body" }),
+        foregroundStyle(color ?? theme.text),
+        frame({ width: 28 }),
+      ]}
+    />
+  );
+}
+
+/** The small colored dot before a status line; the text names the status. */
+function StatusDot({
+  status,
+}: {
+  status: NativeFormStatus;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Circle
+      modifiers={[
+        foregroundStyle(statusColor(status, theme)),
+        frame({ width: 7, height: 7 }),
+        accessibilityHidden(true),
+      ]}
+    />
+  );
+}
+
+/** Secondary line led by a status dot, or by a small spinner while busy. */
+export function StatusLine({
+  text,
+  tone,
+  status,
+  busy,
+  centered,
+}: {
+  text: string;
+  tone?: NativeFormTone;
+  status?: NativeFormStatus;
+  busy?: boolean;
+  centered?: boolean;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <HStack spacing={6}>
+      {busy ? (
+        <ProgressView modifiers={[controlSize("small")]} />
+      ) : status ? (
+        <StatusDot status={status} />
+      ) : null}
+      <Text
+        modifiers={[
+          font({ textStyle: "subheadline" }),
+          foregroundStyle(toneColor(theme, tone)),
+          lineLimit(centered ? 2 : 1),
+          ...(centered ? [multilineTextAlignment("center")] : []),
+        ]}
+      >
+        {text}
+      </Text>
+    </HStack>
+  );
+}
+
+export function SwipeButtons({
+  actions,
+  onAction,
+}: {
+  actions: NativeFormSwipeAction[];
+  onAction?: (id: string) => void;
+}): React.JSX.Element[] {
+  const { theme } = useTheme();
+  return actions.map((action) => (
+    <Button
+      key={action.id}
+      label={action.title}
+      systemImage={action.symbol}
+      role={action.destructive ? "destructive" : undefined}
+      onPress={() => onAction?.(action.id)}
+      modifiers={
+        action.destructive
+          ? []
+          : [
+              tint(
+                actionFill(
+                  !action.tone || action.tone === "default"
+                    ? "accent"
+                    : action.tone,
+                  theme,
+                ),
+              ),
+            ]
+      }
+    />
+  ));
+}
+
+/**
+ * A trailing capsule with its own tap target, as in the App Store: ink for
+ * the action that changes state, a neutral fill otherwise.
+ */
+export function AccessoryButton({
+  accessory,
+  inactive,
+}: {
+  accessory: NativeFormAccessory;
+  inactive?: boolean;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const label = accessory.accessibilityLabel ?? accessory.title;
+  if (accessory.busy)
+    return (
+      <ProgressView
+        testID={accessory.testID}
+        modifiers={[accessibilityLabel(label)]}
+      />
+    );
+  const off = Boolean(inactive || accessory.disabled);
+  const fill = off
+    ? theme.controlFill
+    : accessory.prominent
+      ? theme.primary
+      : theme.controlFill;
+  const color = off
+    ? theme.subtleText
+    : accessory.prominent
+      ? theme.primaryForeground
+      : theme.text;
+  return (
+    <Button
+      onPress={accessory.onPress}
+      testID={accessory.testID}
+      modifiers={[
+        buttonStyle("borderless"),
+        disabled(off),
+        accessibilityLabel(label),
+      ]}
+    >
+      <Text
+        modifiers={[
+          font({ textStyle: "subheadline", weight: "semibold" }),
+          foregroundStyle(color),
+          lineLimit(1),
+          padding({ horizontal: 14, vertical: 6 }),
+          background(fill, shapes.capsule()),
+          // The capsule stays compact; the 44 pt frame around it is the target.
+          frame({ minHeight: 44 }),
+          contentShape(shapes.rectangle()),
+        ]}
+      >
+        {accessory.title}
+      </Text>
+    </Button>
+  );
+}

@@ -434,7 +434,9 @@ jest.mock("../tools/WorkspaceToolsSheet", () => {
         : null,
   };
 });
-jest.mock("../tools/git/GitPanel", () => ({ releaseGitControllers: jest.fn() }));
+jest.mock("../tools/git/gitController", () => ({
+  releaseGitControllers: jest.fn(),
+}));
 jest.mock("../tools/terminal/terminalSession", () => ({
   releaseTerminalSessions: jest.fn(),
 }));
