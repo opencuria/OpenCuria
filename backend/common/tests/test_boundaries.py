@@ -493,8 +493,8 @@ def test_adapters_leave_authorization_to_services() -> None:
     assert not violations, "\n".join(violations)
 
 
-def test_every_runner_route_checks_an_api_key_scope_first() -> None:
-    """Scoped API keys are checked before any work, on every runner route."""
+def test_every_api_package_route_checks_an_api_key_scope_first() -> None:
+    """Scoped API keys are checked before any work, on every ``api/`` route."""
 
     def first_statement(function: ast.AST) -> ast.stmt | None:
         return next(
@@ -516,27 +516,38 @@ def test_every_runner_route_checks_an_api_key_scope_first() -> None:
             for node in ast.walk(statement)
         )
 
-    functions = [
-        node
-        for path in sorted((APPS_ROOT / "runners" / "api").glob("*.py"))
-        for node in ast.parse(path.read_text()).body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    ]
-    routes = [
-        function
-        for function in functions
-        if any(
-            isinstance(decorator, ast.Call)
-            and getattr(decorator.func, "attr", "")
-            in {"get", "post", "put", "patch", "delete"}
-            for decorator in function.decorator_list
+    paths = sorted(APPS_ROOT.glob("*/api/*.py"))
+    assert {path.parts[-3] for path in paths} >= {"harness", "runners"}
+    route_count = 0
+    unchecked: list[str] = []
+    for path in paths:
+        functions = [
+            node
+            for node in ast.parse(path.read_text()).body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        routes = [
+            function
+            for function in functions
+            if any(
+                isinstance(decorator, ast.Call)
+                and getattr(decorator.func, "attr", "")
+                in {"get", "post", "put", "patch", "delete"}
+                for decorator in function.decorator_list
+            )
+        ]
+        # Module helpers that check a scope first count as the check.
+        checks = {"check_api_key_permission"}
+        checks |= {
+            function.name
+            for function in functions
+            if function not in routes and calls(first_statement(function), checks)
+        }
+        route_count += len(routes)
+        unchecked.extend(
+            f"{path.relative_to(APPS_ROOT)}: {route.name}"
+            for route in routes
+            if not calls(first_statement(route), checks)
         )
-    ]
-    checks = {"check_api_key_permission"}
-    checks |= {
-        function.name
-        for function in functions
-        if function not in routes and calls(first_statement(function), checks)
-    }
-    assert len(routes) > 40
-    assert [r.name for r in routes if not calls(first_statement(r), checks)] == []
+    assert route_count > 80
+    assert unchecked == []
