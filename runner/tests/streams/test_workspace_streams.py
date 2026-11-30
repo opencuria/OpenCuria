@@ -162,7 +162,9 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
         for i in range(STREAM_MAX_PER_WORKSPACE):
             await service.streams.stream_start_process(ws_id, f"c{i}", ["sleep", "1"])
         with self.assertRaises(ValueError):
-            await service.streams.stream_start_process(ws_id, "overflow", ["sleep", "1"])
+            await service.streams.stream_start_process(
+                ws_id, "overflow", ["sleep", "1"]
+            )
 
     async def test_bad_connection_ids_rejected(self) -> None:
         service, _rt, ws_id = _service()
@@ -301,8 +303,6 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(real.closed)
 
 
-
-
 class RelayFullDuplexTests(unittest.TestCase):
     def test_relay_uses_os_read_and_survives_stdin_eof(self) -> None:
         from src.services.sessions.streams.tcp_relay import TCP_RELAY_CODE
@@ -352,16 +352,20 @@ class RelayFullDuplexTests(unittest.TestCase):
 
         thread = threading.Thread(target=_serve, daemon=True)
         thread.start()
-        with tempfile.NamedTemporaryFile(
-            suffix=".py", delete=False, mode="w"
-        ) as fh:
+        with tempfile.NamedTemporaryFile(suffix=".py", delete=False, mode="w") as fh:
             fh.write(TCP_RELAY_CODE)
             relay_path = fh.name
         try:
             proc = subprocess.Popen(
                 [
-                    sys.executable, "-u", relay_path, "--",
-                    "127.0.0.1", str(port), "0", "127.0.0.1",
+                    sys.executable,
+                    "-u",
+                    relay_path,
+                    "--",
+                    "127.0.0.1",
+                    str(port),
+                    "0",
+                    "127.0.0.1",
                 ],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,

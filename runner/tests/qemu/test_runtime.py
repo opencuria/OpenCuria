@@ -43,9 +43,12 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
                 returncode=0, communicate=AsyncMock(return_value=(b"", b""))
             )
 
-        with patch("src.runtime.qemu.disks.shutil.which", return_value="tool"), patch(
-            "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
-            side_effect=create_iso,
+        with (
+            patch("src.runtime.qemu.disks.shutil.which", return_value="tool"),
+            patch(
+                "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
+                side_effect=create_iso,
+            ),
         ):
             for ip, gateway in (
                 ("10.100.0.14", "10.100.0.13"),
@@ -93,9 +96,12 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
                 returncode=0, communicate=AsyncMock(return_value=(b"", b""))
             )
 
-        with patch("src.runtime.qemu.disks.shutil.which", return_value="tool"), patch(
-            "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
-            side_effect=create_iso,
+        with (
+            patch("src.runtime.qemu.disks.shutil.which", return_value="tool"),
+            patch(
+                "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
+                side_effect=create_iso,
+            ),
         ):
             await self.runtime._create_cloud_init_iso(
                 self.workspace_id, vm_ip="10.100.0.2", gateway="10.100.0.1"
@@ -149,10 +155,14 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
             communicate=AsyncMock(return_value=(b"", b"ISO creation failed")),
         )
 
-        with patch("src.runtime.qemu.disks.shutil.which", return_value="tool"), patch(
-            "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
-            return_value=process,
-        ), self.assertRaisesRegex(RuntimeError, "ISO creation failed"):
+        with (
+            patch("src.runtime.qemu.disks.shutil.which", return_value="tool"),
+            patch(
+                "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
+                return_value=process,
+            ),
+            self.assertRaisesRegex(RuntimeError, "ISO creation failed"),
+        ):
             await self.runtime.create_workspace(
                 WorkspaceConfig(workspace_id=self.workspace_id, image="base.qcow2")
             )
@@ -173,7 +183,12 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
             )
             for name in ("meta-data", "network-config", "user-data"):
                 process = await asyncio.create_subprocess_exec(
-                    "isoinfo", "-R", "-i", str(iso), "-x", f"/{name}",
+                    "isoinfo",
+                    "-R",
+                    "-i",
+                    str(iso),
+                    "-x",
+                    f"/{name}",
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
@@ -218,11 +233,14 @@ class QemuRuntimeHostDirectoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             target = Path(tmpdir) / "base-images"
 
-            with patch.object(
-                Path,
-                "mkdir",
-                side_effect=PermissionError("permission denied"),
-            ), self.assertRaises(RuntimeError) as ctx:
+            with (
+                patch.object(
+                    Path,
+                    "mkdir",
+                    side_effect=PermissionError("permission denied"),
+                ),
+                self.assertRaises(RuntimeError) as ctx,
+            ):
                 self.runtime._ensure_host_directory(
                     target,
                     writable_hint=f"sudo install -d -o $USER -g $USER -m 711 '{target}'",
@@ -275,9 +293,8 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
             response.__exit__.return_value = False
 
             with (
-                patch.object(
-                self.runtime, "_ensure_host_directory"
-            ) as ensure_dir_mock, patch(
+                patch.object(self.runtime, "_ensure_host_directory") as ensure_dir_mock,
+                patch(
                     "src.runtime.qemu.disks.urllib.request.urlopen",
                     return_value=response,
                 ) as urlopen_mock,
@@ -324,7 +341,9 @@ class QemuRuntimeArchiveTests(unittest.IsolatedAsyncioTestCase):
 
 
 class QemuRuntimeAgentStdinTests(unittest.IsolatedAsyncioTestCase):
-    async def test_agent_bootstrap_frame_keeps_stdin_open_for_sdk_messages(self) -> None:
+    async def test_agent_bootstrap_frame_keeps_stdin_open_for_sdk_messages(
+        self,
+    ) -> None:
         from src.runtime.agent_env import isolated_agent_env_preamble
 
         runtime = object.__new__(QemuRuntime)

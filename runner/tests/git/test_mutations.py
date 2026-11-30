@@ -81,7 +81,9 @@ async def test_commit_identity_only_fills_missing_repo_config(
     )
 
     assert result["ok"], result
-    assert git(repo, "show", "--no-patch", "--format=%an%x00%ae", "HEAD").strip() == author
+    assert (
+        git(repo, "show", "--no-patch", "--format=%an%x00%ae", "HEAD").strip() == author
+    )
     commit = next(argv for argv in ws.argv_since(0) if "commit" in argv[:6])
     assert ("user.name=Fallback Name" in commit) is (repo_name is None)
     assert ("user.email=fallback@example.com" in commit) is (repo_email is None)
@@ -115,7 +117,9 @@ async def test_branch_lifecycle_and_guards(ws: GitWorkspace, repo: str) -> None:
     assert checked["snapshot"]["current_branch"] == "feature/a"
     renamed = await ws.op("rename_branch", new_branch="feature/b")
     assert renamed["snapshot"]["current_branch"] == "feature/b"
-    assert (await ws.op("delete_branch", branch="feature/b"))["code"] == "current_branch"
+    assert (await ws.op("delete_branch", branch="feature/b"))[
+        "code"
+    ] == "current_branch"
     await ws.op("checkout_branch", branch="main")
     deleted = await ws.op("delete_branch", branch="feature/b")
     assert "feature/b" not in {b["name"] for b in deleted["snapshot"]["branches"]}
@@ -126,7 +130,10 @@ async def test_branch_lifecycle_and_guards(ws: GitWorkspace, repo: str) -> None:
 
     head = git(repo, "rev-parse", "HEAD").strip()
     detached = await ws.op("checkout_commit", commit=head)
-    assert (detached["snapshot"]["current_branch"], detached["snapshot"]["head_hash"]) == (
+    assert (
+        detached["snapshot"]["current_branch"],
+        detached["snapshot"]["head_hash"],
+    ) == (
         None,
         head,
     )
@@ -187,8 +194,11 @@ def remotes(ws: GitWorkspace, repo: str) -> str:
         ("fork", {}, ["git", "push"]),
         (None, {}, ["git", "push", "-u", "origin", "main"]),
         ("fork", {"remote": "fork"}, ["git", "push", "fork"]),
-        ("fork", {"remote": "origin", "set_upstream": True},
-         ["git", "push", "-u", "origin", "main"]),
+        (
+            "fork",
+            {"remote": "origin", "set_upstream": True},
+            ["git", "push", "-u", "origin", "main"],
+        ),
     ],
 )
 async def test_push_respects_or_sets_the_upstream(
@@ -201,7 +211,9 @@ async def test_push_respects_or_sets_the_upstream(
 
     assert [a for a in ws.argv_since(0) if a[:2] == ["git", "push"]] == [argv]
     if "-u" in argv:
-        tracking = git(remotes, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+        tracking = git(
+            remotes, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"
+        )
         assert tracking.strip() == "origin/main"
 
 
@@ -231,7 +243,10 @@ def clone(ws: GitWorkspace) -> str:
 
 
 async def test_checkout_remote_branch(ws: GitWorkspace, clone: str) -> None:
-    for ref, local in (("origin/shared", "shared"), ("origin/feat/nested", "feat/nested")):
+    for ref, local in (
+        ("origin/shared", "shared"),
+        ("origin/feat/nested", "feat/nested"),
+    ):
         result = await ws.op("checkout_remote_branch", "clone", remote_ref=ref)
         assert result["snapshot"]["current_branch"] == local
         assert result["snapshot"]["head_hash"] == git(clone, "rev-parse", ref).strip()
@@ -293,5 +308,9 @@ async def test_stash_validation_and_conflict(ws: GitWorkspace, repo: str) -> Non
     commit_file(repo, "README.md", "# divergent\n", "divergent")
     Path(repo, "README.md").write_text("# local\n")
     result = await ws.op("stash_pop", stash="stash@{0}")
-    assert (result["ok"], result["code"], result["conflict"]) == (False, "conflict", True)
+    assert (result["ok"], result["code"], result["conflict"]) == (
+        False,
+        "conflict",
+        True,
+    )
     assert "stash@{0}" in [s["selector"] for s in result["snapshot"]["stashes"]]

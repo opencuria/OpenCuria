@@ -16,7 +16,6 @@ from tests.support.interface import make_interface as WebSocketInterface
 
 
 class BarrierRuntime:
-
     def __init__(self, workspace_id):
         self.workspace_id = workspace_id
         self.instance_id = "original"
@@ -243,9 +242,12 @@ async def test_failed_live_observation_never_scrubs_or_stops(tmp_path):
     assert service.registry.get_cached(ws_id) is canonical
     assert canonical.status == "stopped"
     assert canonical.credentials_present is None
-    assert interface._operations.journal.proof(
-        str(ws_id), (await runtime.workspace_incarnation(str(ws_id)))[0]
-    ) is None
+    assert (
+        interface._operations.journal.proof(
+            str(ws_id), (await runtime.workspace_incarnation(str(ws_id)))[0]
+        )
+        is None
+    )
     assert not service.registry._active
     assert not interface._operations.running
     interface._operations.journal.close()
@@ -340,7 +342,9 @@ async def test_credential_replacement_updates_presence_and_invalidates_old_proof
     canonical = service.registry.get_cached(ws_id)
     canonical.status = "running"
     canonical.credentials_present = False
-    await interface._operations.commands._evidence.checkpoint(ws_id, False, "workspace:created")
+    await interface._operations.commands._evidence.checkpoint(
+        ws_id, False, "workspace:created"
+    )
     incarnation = (await runtime.workspace_incarnation(str(ws_id)))[0]
 
     async def inject(*args):
@@ -358,7 +362,9 @@ async def test_credential_replacement_updates_presence_and_invalidates_old_proof
             assert canonical.credentials_present is None
             assert interface._operations.journal.proof(str(ws_id), incarnation) is None
         else:
-            assert await service.lifecycle.inject_credentials(ws_id, env_vars={"A": "B"})
+            assert await service.lifecycle.inject_credentials(
+                ws_id, env_vars={"A": "B"}
+            )
             assert canonical.credentials_present is True
             proof = interface._operations.journal.proof(str(ws_id), incarnation)
             assert proof["credentials_present"] is True
@@ -367,13 +373,17 @@ async def test_credential_replacement_updates_presence_and_invalidates_old_proof
         interface._operations.journal.close()
 
 
-async def test_partial_scrub_revokes_running_proof_before_any_credential_write(tmp_path):
+async def test_partial_scrub_revokes_running_proof_before_any_credential_write(
+    tmp_path,
+):
     ws_id, runtime, service, interface = setup(tmp_path)
     runtime.state = "running"
     canonical = service.registry.get_cached(ws_id)
     canonical.status = "running"
     canonical.credentials_present = True
-    await interface._operations.commands._evidence.checkpoint(ws_id, True, "workspace:created")
+    await interface._operations.commands._evidence.checkpoint(
+        ws_id, True, "workspace:created"
+    )
     incarnation = (await runtime.workspace_incarnation(str(ws_id)))[0]
 
     async def scrub(*args):
@@ -442,10 +452,16 @@ async def test_stale_running_observation_cannot_revoke_new_stop_checkpoint(
 
     async def inventory():
         snapshot = RuntimeInventory(
-            complete=True, resources=[StorageResource(
-                "guest", "workspace", True, state=runtime.state,
-                metadata={"workspace_id": str(ws_id)},
-            )],
+            complete=True,
+            resources=[
+                StorageResource(
+                    "guest",
+                    "workspace",
+                    True,
+                    state=runtime.state,
+                    metadata={"workspace_id": str(ws_id)},
+                )
+            ],
         )
         entered.set()
         await release.wait()

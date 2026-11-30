@@ -106,7 +106,8 @@ async def test_codex_agent_owner_stream_minimal_env_private_stdin_and_cleanup(
     tmp_path, monkeypatch, api_key
 ):
     monkeypatch.setattr(
-        "src.services.sessions.streams.start.STREAM_CONTROL_ROOT", str(tmp_path / "control")
+        "src.services.sessions.streams.start.STREAM_CONTROL_ROOT",
+        str(tmp_path / "control"),
     )
     for key in (
         "OPENAI_API_KEY",
@@ -279,11 +280,11 @@ async def test_missing_executable_cleans_isolated_home(tmp_path):
     assert code == 125 and not marker.exists() and not home.exists()
 
 
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("process_profile", ["agent", "helper"])
-async def test_qemu_selects_profile_and_transmits_only_private_preamble(process_profile):
+async def test_qemu_selects_profile_and_transmits_only_private_preamble(
+    process_profile,
+):
     from unittest.mock import AsyncMock, MagicMock
 
     from src.runtime.qemu.runtime import QemuRuntime

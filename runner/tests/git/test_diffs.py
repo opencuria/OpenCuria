@@ -54,7 +54,9 @@ async def test_working_diff_splits_staged_unstaged_untracked_and_binary(
 
 
 @pytest.mark.parametrize("files", [1, GIT_MAX_DIFF_FILES_WITH_PATCH + 1])
-async def test_working_diff_exec_budget(ws: GitWorkspace, repo: str, files: int) -> None:
+async def test_working_diff_exec_budget(
+    ws: GitWorkspace, repo: str, files: int
+) -> None:
     """One diff traversal per side, independent of the number of files."""
     for index in range(files):
         (ws.root / "repo" / f"file-{index}.txt").write_text("staged\n")
@@ -89,7 +91,9 @@ async def test_working_diff_keeps_conflicts_next_to_patches(
 
     diff = (await ws.op("working_diff"))["diff"]
 
-    assert [(r["new_path"], r["additions"], r["deletions"]) for r in diff["staged"]] == [
+    assert [
+        (r["new_path"], r["additions"], r["deletions"]) for r in diff["staged"]
+    ] == [
         ("README.md", 0, 0),
         ("regular.txt", 1, 1),
     ]
@@ -122,7 +126,9 @@ async def test_commit_details_use_one_first_parent_diff(
     assert sum("--raw" in argv for argv in ws.argv_since(0)) == 1
     assert all("--patch" not in argv for argv in ws.argv_since(0))
     if kind == "regular":
-        body = await ws.op("commit_details", commit=git(repo, "rev-parse", "HEAD~1").strip())
+        body = await ws.op(
+            "commit_details", commit=git(repo, "rev-parse", "HEAD~1").strip()
+        )
         assert body["details"]["message"] == "subject"
         assert "body line" in body["details"]["body"]
 
@@ -155,8 +161,12 @@ async def test_diff_failures_are_redacted_and_commit_details_best_effort(
 
 @pytest.mark.parametrize(
     "cached,quote_paths,include_patch",
-    [(False, "true", False), (False, "false", True), (True, "true", True),
-     (True, "false", False)],
+    [
+        (False, "true", False),
+        (False, "false", True),
+        (True, "true", True),
+        (True, "false", False),
+    ],
 )
 def test_combined_diff_preserves_paths_and_metadata(
     ws: GitWorkspace, repo: str, cached: bool, quote_paths: str, include_patch: bool
@@ -197,7 +207,9 @@ def test_combined_diff_preserves_paths_and_metadata(
     for index, name in enumerate(names[3:]):
         assert by_path[name]["additions"] == 1
         if include_patch:
-            added = [l for l in by_path[name]["patch"].splitlines() if l[:6] == "+after"]
+            added = [
+                l for l in by_path[name]["patch"].splitlines() if l[:6] == "+after"
+            ]
             assert added == [f"+after-{index}"]
     if not include_patch:
         assert all("patch" not in row for row in rows)
@@ -214,7 +226,9 @@ def test_combined_diff_preserves_paths_and_metadata(
 
 
 @pytest.mark.parametrize("copy", [False, True])
-def test_combined_diff_renames_and_copies(ws: GitWorkspace, repo: str, copy: bool) -> None:
+def test_combined_diff_renames_and_copies(
+    ws: GitWorkspace, repo: str, copy: bool
+) -> None:
     old, new = "old short.txt", "new name with many words.txt"
     commit_file(repo, old, "same content\n" * 20, "original")
     (ws.root / "repo" / new).write_text("same content\n" * 20 + "more\n")

@@ -35,7 +35,7 @@ def _observed_domain_runtime(tmp_path, state):
     domain.UUIDString.return_value = "exact-domain"
     domain.XMLDesc.return_value = (
         f'<domain><devices><disk device="disk"><source file="{disk}"/>'
-        '</disk></devices></domain>'
+        "</disk></devices></domain>"
     )
     # Even when libvirt says the domain has allocated resources, it need not be
     # able to run commands. The power-state observation must own usability.
@@ -45,7 +45,8 @@ def _observed_domain_runtime(tmp_path, state):
 
 
 @pytest.mark.parametrize(
-    "name,state,expected", _OBSERVATION_STATES,
+    "name,state,expected",
+    _OBSERVATION_STATES,
     ids=[row[0] for row in _OBSERVATION_STATES],
 )
 async def test_listed_hypervisor_state_matches_direct_status(
@@ -63,7 +64,8 @@ async def test_listed_hypervisor_state_matches_direct_status(
 
 
 @pytest.mark.parametrize(
-    "name,state,expected", _OBSERVATION_STATES,
+    "name,state,expected",
+    _OBSERVATION_STATES,
     ids=[row[0] for row in _OBSERVATION_STATES],
 )
 async def test_inventory_hypervisor_state_is_not_inferred_from_activity(
@@ -75,14 +77,17 @@ async def test_inventory_hypervisor_state_is_not_inferred_from_activity(
     r, domain, instance_id = _observed_domain_runtime(tmp_path, state)
     scan = await r.inventory()
     assert scan.complete, scan.errors
-    guest = next(resource for resource in scan.resources if resource.kind == "workspace")
+    guest = next(
+        resource for resource in scan.resources if resource.kind == "workspace"
+    )
     assert guest.state == ("exited" if expected == "stopped" else expected)
     service = WorkspaceService(r, RunnerSettings(state_dir=str(tmp_path / "journal")))
     evidence = await service.operation_workspace_evidence(
         command(target=instance_id), await service.inventory_for_runner()
     )
     assert evidence["workspace_status"] == {
-        "running": "running", "stopped": "stopped",
+        "running": "running",
+        "stopped": "stopped",
     }.get(expected, "unknown")
     assert "credentials_present" not in evidence
     domain.create.assert_not_called()

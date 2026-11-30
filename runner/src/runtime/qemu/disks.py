@@ -134,6 +134,7 @@ class QemuDisks(QemuHost):
             writable_hint=f"sudo install -d -o $USER -g $USER -m 711 '{images_dir}'",
         )
         target = images_dir / f"ubuntu-{normalized_version}-server-cloudimg-amd64.img"
+
         def validate(path: Path) -> None:
             if path.is_symlink():
                 raise RuntimeError("Symlink cloud image refused")
@@ -145,7 +146,9 @@ class QemuDisks(QemuHost):
             )
             info = json.loads(proc.stdout)
             if info.get("format") != "qcow2" or info.get("backing-filename"):
-                raise RuntimeError("Cached cloud image is invalid; preserve for inspection")
+                raise RuntimeError(
+                    "Cached cloud image is invalid; preserve for inspection"
+                )
 
         if target.exists():
             validate(target)

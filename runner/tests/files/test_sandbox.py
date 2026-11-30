@@ -28,7 +28,11 @@ class HarnessServiceSandboxTests(unittest.IsolatedAsyncioTestCase):
 
         class UnusedRuntime:
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None,
+                self,
+                instance_id,
+                command,
+                workdir=None,
+                env=None,
                 *,
                 max_output: int,
             ):
@@ -62,8 +66,7 @@ class HarnessServiceSandboxTests(unittest.IsolatedAsyncioTestCase):
         stdout_b64 = base64.b64encode(b"out").decode()
         stderr_b64 = base64.b64encode(b"err").decode()
         output = (
-            f"OPENCURIA_STDOUT\n{stdout_b64}\n"
-            f"OPENCURIA_STDERR\n{stderr_b64}\nEXIT:0"
+            f"OPENCURIA_STDOUT\n{stdout_b64}\nOPENCURIA_STDERR\n{stderr_b64}\nEXIT:0"
         )
         stdout, stderr = HarnessExecService._parse_harness_exec_output(output)
         self.assertEqual((stdout, stderr), ("out", "err"))
@@ -80,7 +83,11 @@ class HarnessServiceQuoteInjectionTests(unittest.IsolatedAsyncioTestCase):
 
         class FakeRuntime:
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None,
+                self,
+                instance_id,
+                command,
+                workdir=None,
+                env=None,
                 *,
                 max_output: int,
             ):
@@ -131,7 +138,11 @@ class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
                 self.archives: list[tuple[str, bytes]] = []
 
             async def exec_command_wait(
-                self, instance_id, command, workdir=None, env=None,
+                self,
+                instance_id,
+                command,
+                workdir=None,
+                env=None,
                 *,
                 max_output: int,
             ):
@@ -183,9 +194,7 @@ class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
         """All file operations can use external paths only when opted in."""
         for requested_path in ("/etc/target.txt", "/workspace/link"):
             with self.subTest(path=requested_path):
-                service, runtime, workspace_id = self._service(
-                    "/etc/target.txt"
-                )
+                service, runtime, workspace_id = self._service("/etc/target.txt")
                 manager = service.files
                 encoded = base64.b64encode(b"written externally").decode()
 
@@ -203,9 +212,7 @@ class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
                     allow_external=True,
                 )
 
-                self.assertEqual(
-                    base64.b64decode(read_result["content"]), b"abc"
-                )
+                self.assertEqual(base64.b64decode(read_result["content"]), b"abc")
                 self.assertEqual(read_result["size"], 3)
                 self.assertEqual(listed[0]["path"], "/etc/target.txt")
                 self.assertIn(
@@ -223,14 +230,11 @@ class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertTrue(
                     any(
-                        command[0] == "sh"
-                        and "test -f /etc/target.txt" in command[2]
+                        command[0] == "sh" and "test -f /etc/target.txt" in command[2]
                         for command in runtime.commands
                     )
                 )
-                self.assertIn(
-                    ["chmod", "600", "/etc/target.txt"], runtime.commands
-                )
+                self.assertIn(["chmod", "600", "/etc/target.txt"], runtime.commands)
                 self.assertIn(["mkdir", "-p", "/etc"], runtime.commands)
                 self.assertEqual(len(runtime.archives), 1)
                 archive_path, archive_data = runtime.archives[0]

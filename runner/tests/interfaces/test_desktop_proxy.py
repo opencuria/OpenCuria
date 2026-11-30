@@ -236,7 +236,11 @@ async def test_pinned_session_refuses_other_hosts_and_ports() -> None:
         max_frame_bytes=8 * 1024 * 1024,
     )
     async with proxy._client_session("127.0.0.1") as session:
-        for url in ("http://127.0.0.2:6901/", "http://127.0.0.1:22/", "https://127.0.0.1:6901/"):
+        for url in (
+            "http://127.0.0.2:6901/",
+            "http://127.0.0.1:22/",
+            "https://127.0.0.1:6901/",
+        ):
             with pytest.raises(DesktopUpstreamError):
                 await session.get(url)
 

@@ -48,9 +48,11 @@ CLAUDE_PLATFORM_PINS = {
     ),
 }
 
+
 def claude_binary_name(platform_key: str) -> str:
     """Name of the release binary; native Windows programs need ``.exe``."""
     return "claude.exe" if platform_key.startswith("win32-") else "claude"
+
 
 # This is executed inside the guest; its only output is the platform key.
 # Windows guests run it in MSYS2 (Cygwin runtime), whose uname reports MSYS_NT-*.
@@ -160,10 +162,10 @@ fi
 printf '%s\n' "$version"
 """
 
+
 class ArtifactProvisionError(RuntimeError):
     """Raised when a pinned runtime artifact cannot be provisioned safely."""
 
+
 class ArtifactRequestError(ValueError):
     """Raised for safe caller/platform validation errors."""
-
-

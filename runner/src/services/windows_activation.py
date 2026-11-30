@@ -60,11 +60,15 @@ class WindowsActivationService:
 
     capture_fence = None
 
-    def __init__(self, get_cached: Callable[[uuid.UUID], WorkspaceInfo], get_runtime) -> None:
+    def __init__(
+        self, get_cached: Callable[[uuid.UUID], WorkspaceInfo], get_runtime
+    ) -> None:
         self._get_cached = get_cached
         self._get_runtime = get_runtime
 
-    async def activate(self, workspace_id: uuid.UUID, config: Any) -> dict[str, str] | None:
+    async def activate(
+        self, workspace_id: uuid.UUID, config: Any
+    ) -> dict[str, str] | None:
         """Activate a Windows workspace; ``None`` when no license was requested."""
         if config is None:
             return None
@@ -75,7 +79,9 @@ class WindowsActivationService:
             log.warning("windows_activation_rejected")
             return {"status": "failed", "code": "invalid_request"}
         try:
-            result = await asyncio.wait_for(self._run(workspace_id, request), ACTIVATION_TIMEOUT)
+            result = await asyncio.wait_for(
+                self._run(workspace_id, request), ACTIVATION_TIMEOUT
+            )
         except asyncio.TimeoutError:
             result = {"status": "failed", "code": "timeout"}
         except Exception:
@@ -84,7 +90,9 @@ class WindowsActivationService:
         log.info("windows_activation", status=result["status"], code=result["code"])
         return result
 
-    async def _run(self, workspace_id: uuid.UUID, request: dict[str, str]) -> dict[str, str]:
+    async def _run(
+        self, workspace_id: uuid.UUID, request: dict[str, str]
+    ) -> dict[str, str]:
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         name = f"opencuria-activate-{uuid.uuid4().hex}.ps1"

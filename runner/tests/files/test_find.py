@@ -82,7 +82,9 @@ async def test_find_files_treats_sigpipe_as_success_and_truncates() -> None:
     svc, runtime, workspace_id = _service()
     runtime.exec_command_wait.return_value = (
         141,
-        "\n".join(f"1\t/workspace/f{i}.txt" for i in range(FIND_FILES_DEFAULT_LIMIT + 1)),
+        "\n".join(
+            f"1\t/workspace/f{i}.txt" for i in range(FIND_FILES_DEFAULT_LIMIT + 1)
+        ),
     )
     result = await svc.files.find_files(workspace_id, query="", limit=50)
     assert result["truncated"] is True

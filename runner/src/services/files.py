@@ -129,9 +129,7 @@ def build_find_files_command(query: str, limit: int) -> list[str]:
     first; a non-empty query uses case-insensitive ``-ipath``.
     """
     capped = max(1, min(int(limit), FIND_FILES_DEFAULT_LIMIT))
-    prune = " -o ".join(
-        f"-name {shlex.quote(name)}" for name in FIND_FILES_PRUNE_NAMES
-    )
+    prune = " -o ".join(f"-name {shlex.quote(name)}" for name in FIND_FILES_PRUNE_NAMES)
     match = ""
     if query:
         match = f"-ipath {shlex.quote(f'*{query}*')} "
@@ -183,9 +181,13 @@ class FileManager:
         code, output = await _bounded_exec(
             runtime,
             info.instance_id,
-            command=editor_command(EDITOR_FILE_SCRIPT, {
-                "operation": "read", "path": safe_path,
-            }),
+            command=editor_command(
+                EDITOR_FILE_SCRIPT,
+                {
+                    "operation": "read",
+                    "path": safe_path,
+                },
+            ),
             workdir="/workspace",
             max_output=EDITOR_READ_OUTPUT_LIMIT,
         )
@@ -195,7 +197,10 @@ class FileManager:
 
     @live_interaction
     async def save_editor_file(
-        self, workspace_id: uuid.UUID, path: str, content: str,
+        self,
+        workspace_id: uuid.UUID,
+        path: str,
+        content: str,
         expected_revision: str,
     ) -> dict:
         """Atomically save complete text after checking the on-disk revision."""
@@ -228,11 +233,15 @@ class FileManager:
                 code, output = await _bounded_exec(
                     runtime,
                     info.instance_id,
-                    command=editor_command(EDITOR_FILE_SCRIPT, {
-                        "operation": "write", "path": safe_path,
-                        "temporary": temporary,
-                        "expected_revision": expected_revision,
-                    }),
+                    command=editor_command(
+                        EDITOR_FILE_SCRIPT,
+                        {
+                            "operation": "write",
+                            "path": safe_path,
+                            "temporary": temporary,
+                            "expected_revision": expected_revision,
+                        },
+                    ),
                     workdir="/workspace",
                     max_output=PROBE_OUTPUT_LIMIT,
                 )
@@ -242,7 +251,8 @@ class FileManager:
             finally:
                 await _bounded_exec(
                     runtime,
-                    info.instance_id, command=["rm", "-f", "--", temporary],
+                    info.instance_id,
+                    command=["rm", "-f", "--", temporary],
                     workdir="/workspace",
                     max_output=PROBE_OUTPUT_LIMIT,
                 )
@@ -295,8 +305,10 @@ class FileManager:
             return path
         if "\n" in real or "\x00" in real:
             raise ValueError("Invalid resolved file path")
-        if not allow_external and real != "/workspace" and not real.startswith(
-            "/workspace/"
+        if (
+            not allow_external
+            and real != "/workspace"
+            and not real.startswith("/workspace/")
         ):
             raise ValueError(f"Path escapes /workspace: {path}")
         return real
@@ -398,9 +410,7 @@ class FileManager:
             file_path = parts[-1].strip()
             if not file_path:
                 continue
-            if file_path != "/workspace" and not file_path.startswith(
-                "/workspace/"
-            ):
+            if file_path != "/workspace" and not file_path.startswith("/workspace/"):
                 continue
             paths.append(
                 {

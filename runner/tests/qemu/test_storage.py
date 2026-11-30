@@ -155,8 +155,6 @@ async def test_mutation_cancellation_drains_thread_and_holds_lock():
     await second
 
 
-
-
 async def test_journal_recovers_exact_publication_without_rerun(tmp_path):
     from src.config import RunnerSettings
     from src.operations.executor import COMMANDS
@@ -284,7 +282,9 @@ async def test_truncated_conversion_failure_retains_safe_source_evidence(tmp_pat
         qcow(output)
         with output.open("r+b") as stream:
             stream.truncate(80)
-        result = CommandResult('image_instance:failed', {'error': 'No space left on device'})
+        result = CommandResult(
+            "image_instance:failed", {"error": "No space left on device"}
+        )
         return result
 
     socket = Socket()
@@ -326,12 +326,6 @@ async def test_image_manager_never_bypasses_latest_scrub_proof(cached_clean):
         await manager.create_image_instance(ws, "capture")
     manager.scrub_proof_hook.assert_awaited_once_with(ws)
     assert runtime.create_image_instance.call_args.kwargs["credential_clean"] is False
-
-
-
-
-
-
 
 
 def test_publication_hash_cache_invalidates_same_size_and_mtime(tmp_path, monkeypatch):
@@ -402,7 +396,9 @@ async def test_cached_publication_foreign_overwrite_cannot_be_deleted(tmp_path):
     assert target.with_suffix(".manifest.json").exists()
 
 
-async def test_unpublished_images_keep_physical_dependencies_but_cannot_be_used(tmp_path):
+async def test_unpublished_images_keep_physical_dependencies_but_cannot_be_used(
+    tmp_path,
+):
     r = make_runtime(tmp_path)
     base = tmp_path / "images" / "base.qcow2"
     qcow(base)
@@ -474,6 +470,7 @@ async def test_cloud_init_shared_consumer_blocks_workspace_unlink(tmp_path, late
     )
     domains = r._libvirt_conn.return_value.listAllDomains.return_value
     if late:
+
         def undefine(_flags: int) -> None:
             domains.remove(domain)
             domains.append(foreign)

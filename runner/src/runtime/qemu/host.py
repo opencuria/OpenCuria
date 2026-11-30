@@ -39,14 +39,14 @@ def workspace_status(state: int) -> str:
         libvirt.VIR_DOMAIN_PMSUSPENDED: "suspended",
     }.get(state, "unknown")
 
+
 #: libvirt releases (``virConnect.getLibVersion`` encoding) that added features
 #: of non-Linux guests; older hosts such as Ubuntu 22.04 (8.0) run without them.
 LIBVIRT_RESET_NVRAM = 8_001_000
 LIBVIRT_QEMU_VDAGENT = 8_004_000
 
-def start_with_fresh_nvram(
-    conn: libvirt.virConnect, domain: libvirt.virDomain
-) -> None:
+
+def start_with_fresh_nvram(conn: libvirt.virConnect, domain: libvirt.virDomain) -> None:
     """Start a newly defined domain from the firmware variable template (blocking).
 
     libvirt before 8.1 cannot reset NVRAM on start. A new definition still
@@ -58,6 +58,7 @@ def start_with_fresh_nvram(
         domain.createWithFlags(flag)
     else:
         domain.create()
+
 
 def build_domain_xml(
     name: str,
@@ -92,6 +93,7 @@ def build_domain_xml(
     ET.SubElement(owner, f"{{{METADATA_NS}}}guest-os").text = guest.name
     ET.register_namespace("opencuria", METADATA_NS)
     return ET.tostring(root, encoding="unicode")
+
 
 def _base_domain_xml(
     name: str,

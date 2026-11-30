@@ -227,9 +227,7 @@ class _LocalSSHSession(asyncssh.SSHServerSession):
 
             if "endless-output" in self._command:
                 datatype = (
-                    asyncssh.EXTENDED_DATA_STDERR
-                    if "stderr" in self._command
-                    else None
+                    asyncssh.EXTENDED_DATA_STDERR if "stderr" in self._command else None
                 )
                 while not self._closed.is_set():
                     self._channel.write("A" * 65536, datatype)
@@ -509,9 +507,7 @@ async def test_endless_guest_output_closes_the_channel_at_the_limit(
     if stdin is None:
         call = runtime.exec_command_wait("vm", [command], max_output=256 * 1024)
     else:
-        call = runtime.exec_with_input(
-            "vm", [command], stdin, max_output=256 * 1024
-        )
+        call = runtime.exec_with_input("vm", [command], stdin, max_output=256 * 1024)
     with pytest.raises(CommandOutputLimitError, match="exceeded 262144 bytes"):
         await asyncio.wait_for(call, 5)
     await control.wait_for(lambda: control.closed_sessions == closed + 1)

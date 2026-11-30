@@ -216,9 +216,7 @@ async def test_public_start_replaces_silent_transport_from_stopped_guest(runtime
 
 
 @pytest.mark.parametrize("operation", ["stop", "remove"])
-async def test_public_lifecycle_fences_late_and_queued_connections(
-    runtime, operation
-):
+async def test_public_lifecycle_fences_late_and_queued_connections(runtime, operation):
     import libvirt
 
     connecting = asyncio.Event()

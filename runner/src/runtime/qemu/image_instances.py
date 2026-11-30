@@ -65,7 +65,9 @@ class QemuImageInstances(QemuImageBuilds):
         else:
             copy_id = self._capture_copy_id(operation_id)
             try:
-                copy_disk = await self._prepare_capture_copy(instance_id, copy_id, guest)
+                copy_disk = await self._prepare_capture_copy(
+                    instance_id, copy_id, guest
+                )
                 await self._await_generalized(copy_id)
                 manifest = await self._publish_capture(
                     instance_id, copy_disk, target, manifest_fields
@@ -157,6 +159,7 @@ class QemuImageInstances(QemuImageBuilds):
         resource = next((r for r in scan.resources if r.resource_id == key), None)
         if resource and resource.state != "ready":
             raise RuntimeError("Unknown image cannot be deleted")
+
         def unlink_publication() -> None:
             marker = target.with_suffix(".manifest.json")
             changed = False
@@ -226,15 +229,14 @@ class QemuImageInstances(QemuImageBuilds):
         and starts a new VM.
         """
         await asyncio.to_thread(self._assert_workspace_domain_absent, new_instance_id)
-        qemu_vcpus = (
-            self._settings.qemu_vcpus if qemu_vcpus is None else qemu_vcpus
-        )
+        qemu_vcpus = self._settings.qemu_vcpus if qemu_vcpus is None else qemu_vcpus
         qemu_memory_mb = (
             self._settings.qemu_memory_mb if qemu_memory_mb is None else qemu_memory_mb
         )
         qemu_disk_size_gb = (
             self._settings.qemu_disk_size_gb
-            if qemu_disk_size_gb is None else qemu_disk_size_gb
+            if qemu_disk_size_gb is None
+            else qemu_disk_size_gb
         )
         self._validate_workspace_resources(
             qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb
@@ -251,7 +253,9 @@ class QemuImageInstances(QemuImageBuilds):
             )
 
         def validate_publication() -> None:
-            manifest = json.loads(snapshot_path.with_suffix(".manifest.json").read_text())
+            manifest = json.loads(
+                snapshot_path.with_suffix(".manifest.json").read_text()
+            )
             if (
                 manifest.get("image_path") != str(snapshot_path)
                 or manifest.get("size_bytes") != snapshot_path.stat().st_size

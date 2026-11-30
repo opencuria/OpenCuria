@@ -52,9 +52,7 @@ class GitExecutor:
         # must share a bounded SSH budget rather than multiplying fan-out.
         self._git_list_slots = asyncio.Semaphore(_GIT_LIST_CONCURRENCY)
 
-    async def _git_lock(
-        self, workspace_id: uuid.UUID, repo_root: str
-    ) -> asyncio.Lock:
+    async def _git_lock(self, workspace_id: uuid.UUID, repo_root: str) -> asyncio.Lock:
         """Return the serialising lock for one workspace/repo pair.
 
         The entry is created once and retained for the lifetime of the
@@ -241,16 +239,18 @@ class GitExecutor:
             runtime,
             instance_id,
             [
-                "git", "rev-parse", "--path-format=absolute", "--show-toplevel",
-                "--absolute-git-dir", "--git-common-dir",
+                "git",
+                "rev-parse",
+                "--path-format=absolute",
+                "--show-toplevel",
+                "--absolute-git-dir",
+                "--git-common-dir",
             ],
             workdir=resolved,
             env=env,
             timeout=GIT_READ_TIMEOUT_S,
         )
-        paths = [
-            parse_single_path_output(line) or "" for line in output.splitlines()
-        ]
+        paths = [parse_single_path_output(line) or "" for line in output.splitlines()]
         if (
             exit_code != 0
             or len(paths) != 3
@@ -271,13 +271,21 @@ class GitExecutor:
                 stderr="",
             )
         await self._git_realpath_contained(
-            runtime, instance_id, git_dir_raw, env,
-            context="metadata", display=resolved,
+            runtime,
+            instance_id,
+            git_dir_raw,
+            env,
+            context="metadata",
+            display=resolved,
         )
         if common_dir_raw != git_dir_raw:
             await self._git_realpath_contained(
-                runtime, instance_id, common_dir_raw, env,
-                context="metadata", display=resolved,
+                runtime,
+                instance_id,
+                common_dir_raw,
+                env,
+                context="metadata",
+                display=resolved,
             )
         return resolved
 
@@ -307,9 +315,7 @@ class GitExecutor:
         # surfaces for direct escapes even if realpath mapping changes.
         if not is_workspace_path(resolved):
             raise ValueError(f"Repo path escapes /workspace: {repo_arg!r}")
-        return await self._git_verify_repo_root(
-            runtime, instance_id, resolved, env
-        )
+        return await self._git_verify_repo_root(runtime, instance_id, resolved, env)
 
     async def _git_discover_repos(
         self,
@@ -368,14 +374,10 @@ class GitExecutor:
 
         if exit_code == 0 and output.strip():
             candidates = [
-                path
-                for path in discovery_repo_roots(output)
-                if path not in roots
+                path for path in discovery_repo_roots(output) if path not in roots
             ]
             while candidates and len(roots) < GIT_DISCOVERY_MAX_REPOS:
-                size = min(
-                    _GIT_LIST_CONCURRENCY, GIT_DISCOVERY_MAX_REPOS - len(roots)
-                )
+                size = min(_GIT_LIST_CONCURRENCY, GIT_DISCOVERY_MAX_REPOS - len(roots))
                 batch, candidates = candidates[:size], candidates[size:]
                 # Drain the batch even on failure before leaving the askpass
                 # and capture contexts. Caller cancellation reaches all children.
@@ -387,15 +389,19 @@ class GitExecutor:
                         raise root
                     if root is not None:
                         roots.append(root)
-        return sorted(set(roots))[: GIT_DISCOVERY_MAX_REPOS]
+        return sorted(set(roots))[:GIT_DISCOVERY_MAX_REPOS]
 
     async def _git_current_branch(
         self, runtime, instance_id, repo_root, env
     ) -> str | None:
         """Return the current branch name, or None when detached/unborn."""
         exit_code, output = await self._git_exec(
-            runtime, instance_id, ["git", "branch", "--show-current"],
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            runtime,
+            instance_id,
+            ["git", "branch", "--show-current"],
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         if exit_code != 0:
             return None
@@ -407,9 +413,12 @@ class GitExecutor:
     ) -> bool:
         """Return True when local branch *branch* exists."""
         exit_code, _ = await self._git_exec(
-            runtime, instance_id,
+            runtime,
+            instance_id,
             ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         return exit_code == 0
 
@@ -418,8 +427,11 @@ class GitExecutor:
     ) -> bool:
         """Return True when *ref* resolves (branch, tag or commit)."""
         exit_code, _ = await self._git_exec(
-            runtime, instance_id,
+            runtime,
+            instance_id,
             ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         return exit_code == 0

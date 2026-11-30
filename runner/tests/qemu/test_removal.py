@@ -100,7 +100,9 @@ async def test_restarted_partial_create_can_be_recovered_and_removed(
     service.journal = journal
     handler = AsyncMock()
     executor = make_executor(
-        Socket(handler), journal, observer=service,
+        Socket(handler),
+        journal,
+        observer=service,
         reconciler=service.publication_evidence,
     )
     monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
@@ -140,7 +142,9 @@ async def test_unowned_partial_create_cannot_be_removed(builder, tmp_path):
         journal.close()
 
 
-async def test_owned_partial_create_removal_retries_failed_observation(builder, tmp_path):
+async def test_owned_partial_create_removal_retries_failed_observation(
+    builder, tmp_path
+):
     from src.operations.journal import Journal
     from src.service import WorkspaceService
     from tests.support.interface import command
@@ -176,9 +180,12 @@ async def test_owned_guest_missing_registry_can_be_removed(builder, tmp_path):
 
     r = builder
     workspace_id = str(uuid.uuid4())
-    await r.create_workspace(WorkspaceConfig(
-        workspace_id=workspace_id, image=str(r._resolve_build_base_image.return_value)
-    ))
+    await r.create_workspace(
+        WorkspaceConfig(
+            workspace_id=workspace_id,
+            image=str(r._resolve_build_base_image.return_value),
+        )
+    )
     journal = Journal(str(tmp_path / "journal"), defer_recovery=True)
     journal.begin("task:create_workspace", command(target=workspace_id))
     service = WorkspaceService(r, RunnerSettings(state_dir=str(tmp_path / "journal")))
@@ -208,13 +215,17 @@ async def test_invalid_publication_does_not_block_unrelated_workspace_removal(
     r = builder
     workspace_id = str(uuid.uuid4())
     base = r._resolve_build_base_image.return_value
-    await r.create_workspace(WorkspaceConfig(workspace_id=workspace_id, image=str(base)))
+    await r.create_workspace(
+        WorkspaceConfig(workspace_id=workspace_id, image=str(base))
+    )
     target = r._snapshot_dir / "damaged.qcow2"
     await r._publish_image(base, target, {"operation_id": "publication"})
     _invalidate_marker(target, corruption)
     scan = await r.inventory()
     assert scan.complete, scan.errors
-    damaged = next(resource for resource in scan.resources if resource.resource_id == str(target))
+    damaged = next(
+        resource for resource in scan.resources if resource.resource_id == str(target)
+    )
     assert damaged.state == "unknown"
     assert damaged.metadata["diagnostic_code"] == "invalid_publication"
     with pytest.raises(RuntimeError, match="Unknown image"):
@@ -236,14 +247,21 @@ async def test_invalid_publication_still_fences_its_backing_dependencies(
     qcow(disk)
     target = r._snapshot_dir / "damaged.qcow2"
     qcow(target, disk)
-    target.with_suffix(".manifest.json").write_text(json.dumps({
-        "image_path": str(target), "size_bytes": target.stat().st_size,
-        "sha256": r._publication_digest(target),
-    }))
+    target.with_suffix(".manifest.json").write_text(
+        json.dumps(
+            {
+                "image_path": str(target),
+                "size_bytes": target.stat().st_size,
+                "sha256": r._publication_digest(target),
+            }
+        )
+    )
     _invalidate_marker(target, corruption)
     scan = await r.inventory()
     assert scan.complete, scan.errors
-    damaged = next(resource for resource in scan.resources if resource.resource_id == str(target))
+    damaged = next(
+        resource for resource in scan.resources if resource.resource_id == str(target)
+    )
     assert damaged.state == "unknown"
     assert damaged.dependencies == [str(disk)]
     with pytest.raises(RuntimeError, match="physical dependents"):

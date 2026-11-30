@@ -77,15 +77,19 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
         instance_id = config.workspace_id
         await asyncio.to_thread(self._assert_workspace_domain_absent, instance_id)
         qemu_vcpus = (
-            self._settings.qemu_vcpus if config.qemu_vcpus is None else config.qemu_vcpus
+            self._settings.qemu_vcpus
+            if config.qemu_vcpus is None
+            else config.qemu_vcpus
         )
         qemu_memory_mb = (
             self._settings.qemu_memory_mb
-            if config.qemu_memory_mb is None else config.qemu_memory_mb
+            if config.qemu_memory_mb is None
+            else config.qemu_memory_mb
         )
         qemu_disk_size_gb = (
             self._settings.qemu_disk_size_gb
-            if config.qemu_disk_size_gb is None else config.qemu_disk_size_gb
+            if config.qemu_disk_size_gb is None
+            else config.qemu_disk_size_gb
         )
         self._validate_workspace_resources(
             qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb
@@ -475,13 +479,16 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
     @storage_mutation
     async def workspace_removed(self, instance_id: str) -> bool:
         """Prove exact absence without inferring ownership of orphan resources."""
+
         def observe() -> bool:
             conn = self._libvirt_conn()
             domains = conn.listAllDomains(0)
             networks = conn.listAllNetworks(0)
             if any(d.name() == self._domain_name(instance_id) for d in domains):
                 return False
-            if any(n.name() == self._workspace_network_name(instance_id) for n in networks):
+            if any(
+                n.name() == self._workspace_network_name(instance_id) for n in networks
+            ):
                 return False
             # An unavailable storage root must not be mistaken for empty storage.
             self._disk_dir.stat()
@@ -561,8 +568,10 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
             return True
         except RuntimeError as exc:
             cause = exc.__cause__
-            if (isinstance(cause, libvirt.libvirtError)
-                    and cause.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN):
+            if (
+                isinstance(cause, libvirt.libvirtError)
+                and cause.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN
+            ):
                 return False
             raise
 
@@ -574,8 +583,10 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
             state, _ = await asyncio.to_thread(domain.state)
         except RuntimeError as exc:
             cause = exc.__cause__
-            if (not isinstance(cause, libvirt.libvirtError)
-                    or cause.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN):
+            if (
+                not isinstance(cause, libvirt.libvirtError)
+                or cause.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN
+            ):
                 raise
             return RuntimeStatus(
                 instance_id=instance_id, status="removed", name=domain_name

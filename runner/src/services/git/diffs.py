@@ -28,16 +28,24 @@ class GitDiffs(GitExecutor):
         exit_code, status_out = await self._git_exec(
             runtime,
             instance_id,
-            ["git", "status", "--porcelain=v2", "--branch",
-             "--untracked-files=all", "-z"],
+            [
+                "git",
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--untracked-files=all",
+                "-z",
+            ],
             workdir=repo_root,
             env=env,
             timeout=timeout,
         )
         if exit_code != 0:
             raise GitError(
-                "git_failed", "git status failed",
-                exit_code=exit_code, stderr=status_out,
+                "git_failed",
+                "git status failed",
+                exit_code=exit_code,
+                stderr=status_out,
             )
         changes, _ = changes_from_status_v2(status_out)
 
@@ -48,16 +56,15 @@ class GitDiffs(GitExecutor):
             {item["path"] for item in changes if item.get("staged") is not None}
         )
         unstaged_paths = sorted(
-            {
-                item["path"]
-                for item in changes
-                if item.get("unstaged") not in (None,)
-            }
+            {item["path"] for item in changes if item.get("unstaged") not in (None,)}
         )
 
         if staged_paths:
             staged_entries = await self._git_diff_file_changes(
-                runtime, instance_id, repo_root, env,
+                runtime,
+                instance_id,
+                repo_root,
+                env,
                 ["git", "diff", "--cached", "--", *staged_paths],
                 include_patch=True,
             )
@@ -69,15 +76,16 @@ class GitDiffs(GitExecutor):
                 if item.get("unstaged") not in (None, "untracked")
             )
             untracked = sorted(
-                item["path"]
-                for item in changes
-                if item.get("unstaged") == "untracked"
+                item["path"] for item in changes if item.get("unstaged") == "untracked"
             )
             combined: list[dict[str, Any]] = []
             if tracked_unstaged:
                 combined.extend(
                     await self._git_diff_file_changes(
-                        runtime, instance_id, repo_root, env,
+                        runtime,
+                        instance_id,
+                        repo_root,
+                        env,
                         ["git", "diff", "--", *tracked_unstaged],
                         include_patch=True,
                         separate_patch=any(item.get("conflict") for item in changes),
@@ -127,8 +135,10 @@ class GitDiffs(GitExecutor):
         Keep ordinary raw/numstat records there to preserve the response.
         """
         options = [
-            "--no-color", "--no-ext-diff",
-            "--src-prefix=a/", "--dst-prefix=b/",
+            "--no-color",
+            "--no-ext-diff",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
         ]
         patch_format = ["--patch", f"--unified={GIT_DIFF_CONTEXT_LINES}"]
         formats = ["--raw", "--numstat", "-z"]
@@ -136,26 +146,37 @@ class GitDiffs(GitExecutor):
             formats.extend(patch_format)
         command = [*argv[:2], *options, *formats, *argv[2:]]
         exit_code, output = await self._git_exec(
-            runtime, instance_id, command,
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            runtime,
+            instance_id,
+            command,
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         if exit_code != 0:
             if check:
                 raise GitError(
-                    "git_failed", "git diff failed",
-                    exit_code=exit_code, stderr=output,
+                    "git_failed",
+                    "git diff failed",
+                    exit_code=exit_code,
+                    stderr=output,
                 )
             return []
         if include_patch and separate_patch:
             exit_code, patch = await self._git_exec(
-                runtime, instance_id,
+                runtime,
+                instance_id,
                 [*argv[:2], *options, *patch_format, *argv[2:]],
-                workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+                workdir=repo_root,
+                env=env,
+                timeout=GIT_READ_TIMEOUT_S,
             )
             if exit_code != 0:
                 raise GitError(
-                    "git_failed", "git diff failed",
-                    exit_code=exit_code, stderr=patch,
+                    "git_failed",
+                    "git diff failed",
+                    exit_code=exit_code,
+                    stderr=patch,
                 )
             output = output + "\x00" + patch
         return parse_diff_z(output)
@@ -173,13 +194,28 @@ class GitDiffs(GitExecutor):
         timeout = GIT_READ_TIMEOUT_S
         async with self._untracked_diff_slots:
             exit_code, output = await self._git_exec(
-                runtime, instance_id,
-                ["git", "diff", "--no-index", "--no-color", "--no-ext-diff",
-                 "--src-prefix=a/", "--dst-prefix=b/",
-                 f"--unified={GIT_DIFF_CONTEXT_LINES}",
-                 "--raw", "--numstat", "--patch", "-z",
-                 "--", "/dev/null", rel_validated],
-                workdir=repo_root, env=env, timeout=timeout,
+                runtime,
+                instance_id,
+                [
+                    "git",
+                    "diff",
+                    "--no-index",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
+                    f"--unified={GIT_DIFF_CONTEXT_LINES}",
+                    "--raw",
+                    "--numstat",
+                    "--patch",
+                    "-z",
+                    "--",
+                    "/dev/null",
+                    rel_validated,
+                ],
+                workdir=repo_root,
+                env=env,
+                timeout=timeout,
             )
         # --no-index exits 1 when a diff exists; that is the happy path.
         entries = parse_diff_z(output) if exit_code in {0, 1} else []
@@ -212,28 +248,48 @@ class GitDiffs(GitExecutor):
             f"%H{us}%P{us}%aN{us}%aE{us}%aI{us}%cN{us}%cE{us}%cI{us}%s{us}%b{rs}"
         )
         exit_code, header_out = await self._git_exec(
-            runtime, instance_id,
+            runtime,
+            instance_id,
             ["git", "show", "--no-patch", f"--format={header_format}", full_hash, "--"],
-            workdir=repo_root, env=env, timeout=timeout,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             raise GitError(
-                "unknown_commit", f"Unknown commit: {commit_hash}",
-                exit_code=exit_code, stderr=header_out,
+                "unknown_commit",
+                f"Unknown commit: {commit_hash}",
+                exit_code=exit_code,
+                stderr=header_out,
             )
         fields = header_out.split(rs)[0].split(us)
         if len(fields) < 10:
             raise GitError(
-                "unknown_commit", f"Unknown commit: {commit_hash}",
-                exit_code=exit_code, stderr=header_out,
+                "unknown_commit",
+                f"Unknown commit: {commit_hash}",
+                exit_code=exit_code,
+                stderr=header_out,
             )
-        full, parents_raw, author, author_email, author_date = fields[0].strip(), fields[1], fields[2].strip(), fields[3].strip(), fields[4].strip()
-        committer, committer_email, committer_date = fields[5].strip(), fields[6].strip(), fields[7].strip()
+        full, parents_raw, author, author_email, author_date = (
+            fields[0].strip(),
+            fields[1],
+            fields[2].strip(),
+            fields[3].strip(),
+            fields[4].strip(),
+        )
+        committer, committer_email, committer_date = (
+            fields[5].strip(),
+            fields[6].strip(),
+            fields[7].strip(),
+        )
         subject, body = fields[8].strip(), fields[9].strip("\n")
         exit_code_r, parents_check = await self._git_exec(
-            runtime, instance_id,
+            runtime,
+            instance_id,
             ["git", "rev-list", "--parents", "-n", "1", full],
-            workdir=repo_root, env=env, timeout=timeout,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         parents = parents_raw.split() if parents_raw.strip() else []
         if exit_code_r == 0 and parents_check.strip():
@@ -246,7 +302,12 @@ class GitDiffs(GitExecutor):
         else:
             diff_argv = ["git", "diff", "-M", parents[0], full, "--"]
         file_changes = await self._git_diff_file_changes(
-            runtime, instance_id, repo_root, env, diff_argv, check=False,
+            runtime,
+            instance_id,
+            repo_root,
+            env,
+            diff_argv,
+            check=False,
         )
         return {
             "hash": full,

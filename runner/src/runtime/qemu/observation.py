@@ -28,6 +28,7 @@ from .storage import storage_mutation
 _GUEST_DISK_PATH = "/workspace"
 _GUEST_DISK_USAGE_TIMEOUT = 5.0
 
+
 def _parse_df_usage(output: str) -> dict[str, int]:
     """Parse ``df -Pk`` output into guest disk byte counters.
 
@@ -332,7 +333,8 @@ class QemuObservation(QemuLifecycle):
                             "workspace",
                             True,
                             state=(
-                                "exited" if workspace_status(state) == "stopped"
+                                "exited"
+                                if workspace_status(state) == "stopped"
                                 else workspace_status(state)
                             ),
                             dependencies=[str(p) for p in refs],
@@ -382,6 +384,7 @@ class QemuObservation(QemuLifecycle):
             visited[key] = resource
             scan.resources.append(resource)
             try:
+
                 def inspect_file():
                     if any(p.is_symlink() for p in [path, *path.parents]):
                         raise ValueError("Symlink")
@@ -392,7 +395,8 @@ class QemuObservation(QemuLifecycle):
                     try:
                         manifest = (
                             json.loads(marker.read_text())
-                            if has_marker and not marker.is_symlink() else None
+                            if has_marker and not marker.is_symlink()
+                            else None
                         )
                     except (OSError, ValueError, UnicodeError):
                         manifest = None
@@ -431,7 +435,8 @@ class QemuObservation(QemuLifecycle):
                             "virtual_size_bytes": int(info["virtual-size"]),
                             "min_disk_size_gb": (
                                 int(info["virtual-size"]) + 1024**3 - 1
-                            ) // 1024**3,
+                            )
+                            // 1024**3,
                         }
                         resource.state = "ready"
                         resource.kind = "image"

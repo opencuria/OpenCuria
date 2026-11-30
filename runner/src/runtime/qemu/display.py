@@ -48,8 +48,13 @@ class QemuDisplay(QemuGuestExec):
             raise
 
     async def _session_task(
-        self, instance_id: str, task: str, request_name: str, request: bytes,
-        result_name: str, timeout: float = 15,
+        self,
+        instance_id: str,
+        task: str,
+        request_name: str,
+        request: bytes,
+        result_name: str,
+        timeout: float = 15,
     ) -> str:
         """Run a guest task in root's console session and return its result.
 
@@ -67,8 +72,13 @@ class QemuDisplay(QemuGuestExec):
             )
 
     async def _run_session_task(
-        self, instance_id: str, task: str, request_name: str, request: bytes,
-        result_name: str, timeout: float,
+        self,
+        instance_id: str,
+        task: str,
+        request_name: str,
+        request: bytes,
+        result_name: str,
+        timeout: float,
     ) -> str:
         state = WINDOWS_STATE_DIR
         polls = int(timeout / 0.2)
@@ -104,19 +114,26 @@ class QemuDisplay(QemuGuestExec):
             return False
         try:
             result = await self._session_task(
-                instance_id, "OpenCuria Display", "display.json",
+                instance_id,
+                "OpenCuria Display",
+                "display.json",
                 json.dumps({"width": int(width), "height": int(height)}).encode(),
                 "display.result",
                 timeout=45,
             )
         except Exception as exc:
             logger.warning(
-                "vm_display_size_failed", instance_id=instance_id, error=type(exc).__name__
+                "vm_display_size_failed",
+                instance_id=instance_id,
+                error=type(exc).__name__,
             )
             return False
         applied = result == "0"
         logger.info(
-            "vm_display_size", instance_id=instance_id, width=width, height=height,
+            "vm_display_size",
+            instance_id=instance_id,
+            width=width,
+            height=height,
             applied=applied,
         )
         return applied
@@ -135,14 +152,19 @@ class QemuDisplay(QemuGuestExec):
             }
         ).encode()
         raw = await self._session_task(
-            instance_id, "OpenCuria Clipboard", "clipboard.request", request,
+            instance_id,
+            "OpenCuria Clipboard",
+            "clipboard.request",
+            request,
             "clipboard.result",
         )
         result = json.loads(raw)
         if not isinstance(result, dict) or not result.get("ok"):
             raise RuntimeError("Guest clipboard operation failed")
-        return base64.b64decode(result.get("text") or "").decode("utf-8", "replace").replace(
-            "\r\n", "\n"
+        return (
+            base64.b64decode(result.get("text") or "")
+            .decode("utf-8", "replace")
+            .replace("\r\n", "\n")
         )
 
     @contextlib.asynccontextmanager
@@ -175,7 +197,9 @@ class RFBClient:
     live.
     """
 
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    def __init__(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
         self._reader = reader
         self._writer = writer
         self.width = 0

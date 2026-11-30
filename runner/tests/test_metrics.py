@@ -314,7 +314,8 @@ async def test_metrics_loop_recovers_after_collection_failure(
     )
     interface._sio.connected = True
     interface._service.registry.get_vm_metrics.side_effect = [
-        OSError("runtime gone"), {}
+        OSError("runtime gone"),
+        {},
     ]
     await interface._metrics_loop()
     assert interface._service.registry.get_vm_metrics.await_count == 2

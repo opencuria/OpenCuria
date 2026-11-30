@@ -74,16 +74,14 @@ class BackgroundProcessManager(BackgroundRecovery):
         # process). A living old PID is best-effort stopped (TERM ->
         # grace -> KILL) before the new run starts; the tracking entry
         # itself is replaced below after start.
-        start_lock = await self._background_start_lock(
-            workspace_id, cleaned_process_id
-        )
+        start_lock = await self._background_start_lock(workspace_id, cleaned_process_id)
         async with start_lock:
             if self.capture_fence is not None:
                 self.capture_fence.check_current(workspace_id)
             async with self._background_lock:
-                old_entry = self._background_processes.get(
-                    workspace_id, {}
-                ).get(cleaned_process_id)
+                old_entry = self._background_processes.get(workspace_id, {}).get(
+                    cleaned_process_id
+                )
             old_pid = old_entry.pid if old_entry is not None else None
             if old_pid is not None:
                 await self._stop_background_pid_graceful(
@@ -251,8 +249,7 @@ class BackgroundProcessManager(BackgroundRecovery):
         entry = self._background_processes.get(workspace_id, {}).get(cleaned)
         if entry is None:
             raise ValueError(
-                f"Background process {cleaned} not found "
-                f"for workspace {workspace_id}"
+                f"Background process {cleaned} not found for workspace {workspace_id}"
             )
         return entry
 
@@ -367,9 +364,7 @@ class BackgroundProcessManager(BackgroundRecovery):
             runtime, info.instance_id, entry.exit_path
         )
         async with self._background_lock:
-            self._background_processes.get(workspace_id, {}).pop(
-                entry.process_id, None
-            )
+            self._background_processes.get(workspace_id, {}).pop(entry.process_id, None)
         logger.info(
             "background_process_stopped",
             workspace_id=str(workspace_id),

@@ -89,7 +89,7 @@ async def test_cancelled_delivery_during_fsync_still_executes_once_and_drains(
 
     async def handler(data):
         calls.append(data)
-        result = CommandResult('workspace:created', {})
+        result = CommandResult("workspace:created", {})
         return result
 
     socket = Socket(handler)
@@ -131,13 +131,14 @@ async def test_terminal_inspection_keeps_target_fenced_but_allows_other_targets(
 
     async def handler(data):
         calls.append(data["operation_id"])
-        result = CommandResult('workspace:created', {})
+        result = CommandResult("workspace:created", {})
         return result
 
     socket = Socket(handler)
     journal = Journal(str(tmp_path))
     executor = make_executor(
-        socket, journal,
+        socket,
+        journal,
         observer=SimpleNamespace(workspace_incarnation=incarnation),
     )
     wrapped = socket.handlers["/"]["task:create_workspace"]
@@ -165,9 +166,7 @@ async def test_recovery_retries_transient_inspection_and_continues_other_records
     for operation_id in ("first", "second"):
         journal.begin("task:create_workspace", command(operation_id, operation_id))
     socket = Socket(AsyncMock())
-    reconciler = AsyncMock(
-        side_effect=[OSError("runtime unavailable"), None, None]
-    )
+    reconciler = AsyncMock(side_effect=[OSError("runtime unavailable"), None, None])
     executor = make_executor(socket, journal, reconciler=reconciler)
     monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     await executor.replay()
@@ -211,14 +210,16 @@ async def test_terminal_delivery_does_not_overwrite_lifecycle_checkpoint(tmp_pat
     journal = Journal(str(tmp_path))
     incarnation = {"domain": "workspace"}
     newer_proof = {
-        "event": "workspace:credentials_injected", "credentials_present": True,
-        "initialized": True, "state": "running",
+        "event": "workspace:credentials_injected",
+        "credentials_present": True,
+        "initialized": True,
+        "state": "running",
     }
 
     async def handler(data):
         # A later lifecycle effect has already replaced the old operation proof.
         await journal.call("checkpoint", "workspace", incarnation, newer_proof)
-        result = CommandResult('workspace:created', {'credentials_present': False})
+        result = CommandResult("workspace:created", {"credentials_present": False})
         return result
 
     observer = SimpleNamespace(
@@ -269,23 +270,31 @@ async def test_capture_recovery_matches_workspace_target_and_published_image_ide
         inventory=AsyncMock(
             return_value=RuntimeInventory(
                 complete=True,
-                resources=[StorageResource(
-                    resource_id="/managed/captured.qcow2", kind="image", managed=True,
-                    state="ready", virtual_bytes=50 * 1024**3,
-                    metadata={
-                        "operation_id": "capture",
-                        "image_instance_id": "captured-image",
-                        "instance_id": source, "credential_clean": True,
-                        "name": "captured", "created_at": "2026-01-01T00:00:00Z",
-                        "size_bytes": 100,
-                    },
-                )],
+                resources=[
+                    StorageResource(
+                        resource_id="/managed/captured.qcow2",
+                        kind="image",
+                        managed=True,
+                        state="ready",
+                        virtual_bytes=50 * 1024**3,
+                        metadata={
+                            "operation_id": "capture",
+                            "image_instance_id": "captured-image",
+                            "instance_id": source,
+                            "credential_clean": True,
+                            "name": "captured",
+                            "created_at": "2026-01-01T00:00:00Z",
+                            "size_bytes": 100,
+                        },
+                    )
+                ],
             )
         ),
     )
     service = WorkspaceService(runtime, RunnerSettings(state_dir=str(tmp_path)))
     identity = {
-        **command("capture"), "failure_event": "image_instance:failed",
+        **command("capture"),
+        "failure_event": "image_instance:failed",
         "image_instance_id": "captured-image",
     }
     evidence = await service.publication_evidence(identity)
@@ -307,17 +316,24 @@ async def test_orphan_guest_script_keeps_build_unfinished_until_guest_stops(
 ):
     snapshot = {
         "complete": True,
-        "runtimes": [{"resources": [{
-            "kind": "workspace", "state": "running",
-            "metadata": {"workspace_id": "image-build-orphan"},
-        }]}],
+        "runtimes": [
+            {
+                "resources": [
+                    {
+                        "kind": "workspace",
+                        "state": "running",
+                        "metadata": {"workspace_id": "image-build-orphan"},
+                    }
+                ]
+            }
+        ],
     }
     observer = SimpleNamespace(inventory_for_runner=AsyncMock(return_value=snapshot))
     journal = Journal(str(tmp_path), defer_recovery=True)
     data = command("build", "image")
 
     async def failed_build(payload):
-        result = CommandResult('image:build_failed', {'error': 'cleanup failed'})
+        result = CommandResult("image:build_failed", {"error": "cleanup failed"})
         return result
 
     socket = Socket(failed_build)
@@ -366,7 +382,9 @@ async def test_executor_requires_only_commands_storage_and_publisher(tmp_path):
     try:
         await executor.execute("task:create_workspace", port_command())
         assert executor.emit is publisher
-        commands.execute.assert_awaited_once_with("task:create_workspace", port_command())
+        commands.execute.assert_awaited_once_with(
+            "task:create_workspace", port_command()
+        )
         assert journal.pending()[0][0] == "workspace:created"
         # Replacing an outbound connection does not alter port_command execution.
         executor.emit = AsyncMock()

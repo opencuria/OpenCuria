@@ -78,10 +78,14 @@ async def test_largest_file_read_reply_is_chunked_below_the_limit() -> None:
 def test_bounded_replies_fit_one_frame_in_the_worst_case() -> None:
     """Exec output and desktop frames at their caps still encode."""
     worst = "\x01" * HARNESS_STREAM_LIMIT  # six bytes per byte once escaped
-    assert _frame_bytes(
-        {"request_id": "r", "exit_code": 0, "stdout": worst, "stderr": worst}
-    ) <= SOCKETIO_MAX_FRAME_BYTES
+    assert (
+        _frame_bytes(
+            {"request_id": "r", "exit_code": 0, "stdout": worst, "stderr": worst}
+        )
+        <= SOCKETIO_MAX_FRAME_BYTES
+    )
     frame = base64.b64encode(b"\x00" * MAX_RAW_BYTES_PER_FRAME).decode()
-    assert _frame_bytes(
-        {"tunnel_id": "t" * 64, "data": frame, "encoding": "base64"}
-    ) <= SOCKETIO_MAX_FRAME_BYTES
+    assert (
+        _frame_bytes({"tunnel_id": "t" * 64, "data": frame, "encoding": "base64"})
+        <= SOCKETIO_MAX_FRAME_BYTES
+    )

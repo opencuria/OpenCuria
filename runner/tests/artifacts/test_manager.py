@@ -138,7 +138,9 @@ async def test_cache_hash_mismatch_triggers_a_verified_redownload(setup_manager)
 
 
 @pytest.mark.asyncio
-async def test_rejects_unsupported_guest_platform_and_unapproved_artifact(setup_manager):
+async def test_rejects_unsupported_guest_platform_and_unapproved_artifact(
+    setup_manager,
+):
     manager, runtime, _info, _payload, _digest = setup_manager
     runtime.platform = "linux-riscv64"
     with pytest.raises(ValueError, match="Unsupported workspace platform"):
@@ -377,7 +379,12 @@ def test_guest_installer_stages_and_publishes_the_platform_binary_name(
 
     code, output = _guest_script(
         artifacts.GUEST_INSTALLER,
-        str(source), digest, "2.1.321", stage_name, str(root), binary,
+        str(source),
+        digest,
+        "2.1.321",
+        stage_name,
+        str(root),
+        binary,
     )
 
     assert (code, output) == (0, "2.1.321\n")
@@ -393,9 +400,10 @@ def test_guest_installer_stages_and_publishes_the_platform_binary_name(
         artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", binary
     ) == (0, "2.1.321\n")
     other = "claude" if binary == "claude.exe" else "claude.exe"
-    assert _guest_script(
-        artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", other
-    )[0] == 4
+    assert (
+        _guest_script(artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", other)[0]
+        == 4
+    )
 
 
 @pytest.mark.parametrize(
@@ -409,7 +417,12 @@ def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
 
     code, output = _guest_script(
         artifacts.GUEST_INSTALLER,
-        str(source), digest, "2.1.321", stage_name, str(root), binary,
+        str(source),
+        digest,
+        "2.1.321",
+        stage_name,
+        str(root),
+        binary,
     )
 
     assert (code, output) == (2, "")
@@ -434,7 +447,9 @@ async def test_oversized_download_is_rejected_before_network(tmp_path, monkeypat
         lambda **_kwargs: pytest.fail("oversized request reached the network"),
     )
 
-    with pytest.raises(ArtifactProvisionError, match="size is outside the allowed limit"):
+    with pytest.raises(
+        ArtifactProvisionError, match="size is outside the allowed limit"
+    ):
         await manager._download(
             "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude",
             artifacts.ARTIFACT_MAX_DOWNLOAD_SIZE + 1,
@@ -448,7 +463,9 @@ async def test_provision_failure_is_sanitized(setup_manager):
     manager, runtime, _info, _payload, _digest = setup_manager
     runtime.put_archive.side_effect = RuntimeError("secret stdout or env")
 
-    with pytest.raises(ArtifactProvisionError, match="Runtime artifact provisioning failed") as exc:
+    with pytest.raises(
+        ArtifactProvisionError, match="Runtime artifact provisioning failed"
+    ) as exc:
         await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
 
     assert "secret" not in str(exc.value)
@@ -475,6 +492,7 @@ async def test_cancelled_archive_upload_is_settled_then_temp_is_removed(setup_ma
 
     runtime.platform = "linux-x64"
     runtime.put_archive.side_effect = upload
+
     async def platform_exec(_instance, command, workdir=None, env=None, *, max_output):
         if "uname" in command[2]:
             return 0, "linux-x64\n"
@@ -513,7 +531,9 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
     source = Path(os.environ["CLAUDE_TEST_BINARY"])
     expected, size = artifacts.CLAUDE_PLATFORM_PINS["linux-x64"]
     assert source.stat().st_size == size
-    digest = await asyncio.to_thread(lambda: hashlib.file_digest(source.open("rb"), "sha256").hexdigest())
+    digest = await asyncio.to_thread(
+        lambda: hashlib.file_digest(source.open("rb"), "sha256").hexdigest()
+    )
     assert digest == expected
 
     root = tmp_path / "guest"
@@ -528,6 +548,7 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
         manifest_path=artifacts.ARTIFACT_MANIFEST_PATH,
         guest_runtime_root="/opt/opencuria/runtimes",
     )
+
     class FakeResponseContent:
         async def iter_chunked(self, chunk_size):
             stream = await asyncio.to_thread(source.open, "rb")
@@ -563,7 +584,10 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
             return None
 
         def get(self, url, *, allow_redirects):
-            assert url == "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude"
+            assert (
+                url
+                == "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude"
+            )
             assert allow_redirects is False
             return FakeResponse()
 
@@ -580,7 +604,10 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
             uploaded_names.append(member.name)
             destination = root / "tmp" / member.name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with archive_file.extractfile(member) as contents, destination.open("wb") as output:
+            with (
+                archive_file.extractfile(member) as contents,
+                destination.open("wb") as output,
+            ):
                 shutil.copyfileobj(contents, output, length=1024 * 1024)
             destination.chmod(0o600)
 
@@ -591,14 +618,22 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
         archive_source = f"/tmp/{uploaded_names[-1]}"
         local_source = str(root / "tmp" / archive_source.rsplit("/", 1)[1])
         script = script.replace(archive_source, local_source)
-        script = script.replace("/opt/opencuria/runtimes", str(root / "opt/opencuria/runtimes"))
+        script = script.replace(
+            "/opt/opencuria/runtimes", str(root / "opt/opencuria/runtimes")
+        )
         args = [
-            local_source if arg == archive_source else
-            str(root / "opt/opencuria/runtimes") if arg == "/opt/opencuria/runtimes" else arg
+            local_source
+            if arg == archive_source
+            else str(root / "opt/opencuria/runtimes")
+            if arg == "/opt/opencuria/runtimes"
+            else arg
             for arg in command[3:]
         ]
         completed = await asyncio.create_subprocess_exec(
-            "sh", "-c", script, *args,
+            "sh",
+            "-c",
+            script,
+            *args,
             cwd=str(root),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -630,9 +665,10 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
     inode = installed.stat().st_ino
 
     # Idempotent ensure keeps the same pinned executable inode.
-    assert await manager.ensure_runtime_artifact(
-        workspace_id, "claude-agent", "2.1.321"
-    ) == result
+    assert (
+        await manager.ensure_runtime_artifact(workspace_id, "claude-agent", "2.1.321")
+        == result
+    )
     assert installed.stat().st_ino == inode
 
     installed.chmod(0o755)
@@ -641,9 +677,7 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
         side_effect=RuntimeError("corrupt guest executable")
     )
     with pytest.raises(ArtifactProvisionError):
-        await manager.ensure_runtime_artifact(
-            workspace_id, "claude-agent", "2.1.321"
-        )
+        await manager.ensure_runtime_artifact(workspace_id, "claude-agent", "2.1.321")
 
 
 class DummyService:

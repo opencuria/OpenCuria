@@ -62,8 +62,10 @@ class GitSnapshots(GitExecutor):
         )
         if exit_code != 0:
             raise GitError(
-                "git_failed", "Git HEAD read failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "Git HEAD read failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         reads = parse_git_reads(output, marker, count=2)
         for code, text in reads:
@@ -101,13 +103,19 @@ class GitSnapshots(GitExecutor):
         timeout = GIT_READ_TIMEOUT_S
         marker = uuid.uuid4().hex
         exit_code, output = await self._git_exec(
-            runtime, instance_id, snapshot_read_argv(marker),
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            snapshot_read_argv(marker),
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             raise GitError(
-                "git_failed", "Git snapshot read failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "Git snapshot read failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         reads = parse_git_reads(output, marker, count=4, stop_on_first_error=True)
         for code, text in reads:
@@ -115,11 +123,15 @@ class GitSnapshots(GitExecutor):
         exit_code, status_out = reads[0]
         if exit_code != 0:
             raise GitError(
-                "git_failed", "git status failed",
-                exit_code=exit_code, stderr=status_out,
+                "git_failed",
+                "git status failed",
+                exit_code=exit_code,
+                stderr=status_out,
             )
-        (exit_code_r, refs_out), (exit_code_m, remotes_out), (
-            exit_code_d, default_out
+        (
+            (exit_code_r, refs_out),
+            (exit_code_m, remotes_out),
+            (exit_code_d, default_out),
         ) = reads[1:]
         changes, branch_header = changes_from_status_v2(status_out)
 
@@ -231,19 +243,23 @@ class GitSnapshots(GitExecutor):
         us = FIELD_SEP
         rs = RECORD_SEP
         log_format = (
-            f"%H{us}%h{us}%P{us}%aN{us}%aE{us}%aI{us}"
-            f"%cN{us}%cE{us}%cI{us}%s{us}%b{rs}"
+            f"%H{us}%h{us}%P{us}%aN{us}%aE{us}%aI{us}%cN{us}%cE{us}%cI{us}%s{us}%b{rs}"
         )
         argv = [
-            "git", "log", "--exclude=refs/notes/*", "--exclude=refs/stash",
+            "git",
+            "log",
+            "--exclude=refs/notes/*",
+            "--exclude=refs/stash",
         ]
         if branch is not None:
             argv.append(f"refs/heads/{branch}")
         else:
             argv.append("--all")
         argv += [
-            "--date-order", f"--format={log_format}",
-            f"--max-count={capped_limit + 1}", f"--skip={capped_skip}",
+            "--date-order",
+            f"--format={log_format}",
+            f"--max-count={capped_limit + 1}",
+            f"--skip={capped_skip}",
         ]
         exit_code_l, log_out = await self._git_exec(
             runtime,
@@ -277,9 +293,12 @@ class GitSnapshots(GitExecutor):
         if exit_code_l != 0:
             # Unborn repo: no commits exist yet — empty page, not an error.
             exit_code_h, _ = await self._git_exec(
-                runtime, instance_id,
+                runtime,
+                instance_id,
                 ["git", "rev-parse", "--verify", "HEAD"],
-                workdir=repo_root, env=env, timeout=timeout,
+                workdir=repo_root,
+                env=env,
+                timeout=timeout,
             )
             if exit_code_h != 0:
                 return {
@@ -322,8 +341,7 @@ class GitSnapshots(GitExecutor):
         us = FIELD_SEP
         rs = RECORD_SEP
         stash_format = (
-            f"%gd{us}%H{us}%P{us}%aN{us}%aE{us}%aI{us}"
-            f"%cN{us}%cE{us}%cI{us}%s{rs}"
+            f"%gd{us}%H{us}%P{us}%aN{us}%aE{us}%aI{us}%cN{us}%cE{us}%cI{us}%s{rs}"
         )
         exit_code, stash_out = await self._git_exec(
             runtime,
@@ -370,8 +388,12 @@ class GitSnapshots(GitExecutor):
             return state
         try:
             git_dir = await self._git_realpath_contained(
-                runtime, instance_id, git_dir_raw, env,
-                context="metadata", display=repo_root,
+                runtime,
+                instance_id,
+                git_dir_raw,
+                env,
+                context="metadata",
+                display=repo_root,
             )
         except (GitError, ValueError):
             return state
@@ -400,8 +422,12 @@ class GitSnapshots(GitExecutor):
             runtime, instance_id, repo_root, env
         )
         history = await self._git_repo_history(
-            runtime, instance_id, repo_root, env,
-            limit=GIT_HISTORY_PAGE_SIZE, skip=0,
+            runtime,
+            instance_id,
+            repo_root,
+            env,
+            limit=GIT_HISTORY_PAGE_SIZE,
+            skip=0,
         )
         history["stashes"] = await self._git_stash_list(
             runtime, instance_id, repo_root, env
@@ -437,8 +463,12 @@ class GitSnapshots(GitExecutor):
     ) -> None:
         """Reject a branch name Git refuses or that already exists."""
         exit_code, _ = await self._git_exec(
-            runtime, instance_id, ["git", "check-ref-format", "--branch", branch],
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            runtime,
+            instance_id,
+            ["git", "check-ref-format", "--branch", branch],
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         if exit_code != 0:
             raise ValueError(f"Invalid branch: {branch!r}")
@@ -446,10 +476,11 @@ class GitSnapshots(GitExecutor):
             runtime, instance_id, repo_root, env, branch
         ):
             raise GitError(
-                "branch_exists", f"Branch already exists: {branch}",
-                exit_code=None, stderr="",
+                "branch_exists",
+                f"Branch already exists: {branch}",
+                exit_code=None,
+                stderr="",
             )
-
 
     async def _git_op_repo_snapshot(
         self, runtime, instance_id, repo_root, env, params, timeout, **_: Any
@@ -467,8 +498,10 @@ class GitSnapshots(GitExecutor):
             runtime, instance_id, repo_root, env, branch
         ):
             raise GitError(
-                "unknown_branch", f"Unknown branch: {branch}",
-                exit_code=None, stderr="",
+                "unknown_branch",
+                f"Unknown branch: {branch}",
+                exit_code=None,
+                stderr="",
             )
         try:
             history_limit = int(params.get("history_limit", GIT_HISTORY_PAGE_SIZE))
@@ -483,8 +516,13 @@ class GitSnapshots(GitExecutor):
                 f"Invalid history_skip: {params.get('history_skip')!r}"
             ) from exc
         history = await self._git_repo_history(
-            runtime, instance_id, repo_root, env,
-            limit=history_limit, skip=history_skip, branch=branch,
+            runtime,
+            instance_id,
+            repo_root,
+            env,
+            limit=history_limit,
+            skip=history_skip,
+            branch=branch,
         )
         # Stash list is unpaginated and tiny (only loaded on the first page;
         # later pages reuse the snapshot copy).

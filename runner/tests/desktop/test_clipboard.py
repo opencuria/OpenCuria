@@ -43,7 +43,9 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("xclip -selection clipboard -o", args[1][2])
         self.service.desktop._exec_desktop_shell.assert_not_awaited()
 
-    async def test_selection_copy_uses_bounded_local_python_and_returns_fresh_text(self):
+    async def test_selection_copy_uses_bounded_local_python_and_returns_fresh_text(
+        self,
+    ):
         result = await self.service.desktop.read_desktop_clipboard(
             self.workspace_id, copy_selection=True, shift=True
         )
@@ -61,7 +63,9 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
             {"shift": True},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                await self.service.desktop.read_desktop_clipboard(self.workspace_id, **kwargs)
+                await self.service.desktop.read_desktop_clipboard(
+                    self.workspace_id, **kwargs
+                )
         self.service.desktop._exec_desktop_shell.assert_not_awaited()
 
     async def test_unactivated_agent_and_computeruse_leases_block_keyboard(self):
@@ -100,9 +104,7 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(4)
 
         self.service.desktop._exec_desktop_shell.side_effect = hang
-        with self.assertRaisesRegex(
-            RuntimeError, "Failed to copy desktop selection"
-        ):
+        with self.assertRaisesRegex(RuntimeError, "Failed to copy desktop selection"):
             await self.service.desktop.read_desktop_clipboard(
                 self.workspace_id, copy_selection=True
             )

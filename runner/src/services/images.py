@@ -212,7 +212,9 @@ class ImageManager:
         runtime = self._runtime
 
         info = WorkspaceInfo(
-            workspace_id=new_workspace_id, instance_id="", status="creating",
+            workspace_id=new_workspace_id,
+            instance_id="",
+            status="creating",
         )
         if self._store_workspace is None:
             raise RuntimeError("ImageManager has no workspace store configured")

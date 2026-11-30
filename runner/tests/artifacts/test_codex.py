@@ -952,9 +952,7 @@ def test_ntfs_verification_accepts_synthesized_modes_but_not_changes(
         codex.verify_tree(root, hashes)
 
 
-def test_verify_tree_requires_hashes_of_a_complete_target_layout(
-    tmp_path, monkeypatch
-):
+def test_verify_tree_requires_hashes_of_a_complete_target_layout(tmp_path, monkeypatch):
     monkeypatch.setattr(codex, "cygwin_runtime", lambda: True)
     root, hashes = _ntfs_like_install(tmp_path)
     helper = root / "codex-resources/codex-windows-sandbox-setup.exe"

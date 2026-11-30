@@ -46,7 +46,9 @@ class _FakeService:
         def __init__(self, outer: _FakeService) -> None:
             self._outer = outer
 
-        async def read_file(self, workspace_id, path, max_size=None, *, allow_external=False):
+        async def read_file(
+            self, workspace_id, path, max_size=None, *, allow_external=False
+        ):
             return await self._outer._read_file_impl(
                 workspace_id, path, max_size=max_size, allow_external=allow_external
             )
@@ -55,11 +57,17 @@ class _FakeService:
             self, workspace_id, path, content_b64, mode=0o644, *, allow_external=False
         ):
             return await self._outer._write_file_content_impl(
-                workspace_id, path, content_b64, mode=mode, allow_external=allow_external
+                workspace_id,
+                path,
+                content_b64,
+                mode=mode,
+                allow_external=allow_external,
             )
 
         async def list_files(self, workspace_id, path, *, allow_external=False):
-            return await self._outer._list_files_impl(workspace_id, path, allow_external=allow_external)
+            return await self._outer._list_files_impl(
+                workspace_id, path, allow_external=allow_external
+            )
 
         async def find_files(self, workspace_id, query="", limit=50):
             return await self._outer._find_files_impl(
@@ -73,9 +81,7 @@ class _FakeService:
             self.epoch = "fake-desktop-epoch"
 
         async def desktop_action(self, workspace_id, action, args=None):
-            return await self._outer._desktop_action_impl(
-                workspace_id, action, args
-            )
+            return await self._outer._desktop_action_impl(workspace_id, action, args)
 
         def get_desktop_state_payload(self, workspace_id):
             return self._outer._get_desktop_state_payload_impl(workspace_id)
@@ -108,9 +114,12 @@ class _FakeService:
                 if args.get("kind") == "computeruse"
                 else set()
             )
-            fresh.generation = getattr(
-                self.desktop._desktop_sessions.get(workspace_id), "generation", 0
-            ) + 1
+            fresh.generation = (
+                getattr(
+                    self.desktop._desktop_sessions.get(workspace_id), "generation", 0
+                )
+                + 1
+            )
             self.desktop._desktop_sessions[workspace_id] = fresh
             return {
                 "ok": True,
@@ -182,9 +191,7 @@ class _FakeService:
     @staticmethod
     def _is_external_path(path) -> bool:
         normalized = os.path.normpath(str(path))
-        return normalized != "/workspace" and not normalized.startswith(
-            "/workspace/"
-        )
+        return normalized != "/workspace" and not normalized.startswith("/workspace/")
 
     async def _read_file_impl(
         self, workspace_id, path, max_size=None, *, allow_external=False
@@ -233,7 +240,9 @@ class _FakeService:
 
 
 def _interface(service: _FakeService) -> WebSocketInterface:
-    interface = WebSocketInterface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
+    interface = WebSocketInterface(
+        service, RunnerSettings(state_dir=tempfile.mkdtemp())
+    )
     interface._sio.emit = AsyncMock()
     return interface
 
@@ -313,15 +322,10 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
 
         emitted = {
-            call.args[0]: call.args[1]
-            for call in interface._sio.emit.await_args_list
+            call.args[0]: call.args[1] for call in interface._sio.emit.await_args_list
         }
-        self.assertEqual(
-            emitted["harness:read_file_result"]["mime_type"], "text/plain"
-        )
-        self.assertEqual(
-            emitted["harness:list_result"]["entries"][0]["name"], "a.txt"
-        )
+        self.assertEqual(emitted["harness:read_file_result"]["mime_type"], "text/plain")
+        self.assertEqual(emitted["harness:list_result"]["entries"][0]["name"], "a.txt")
 
     async def test_harness_file_rpcs_allow_external_paths(self) -> None:
         service = _FakeService()
@@ -338,16 +342,13 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
 
         emitted = {
-            call.args[0]: call.args[1]
-            for call in interface._sio.emit.await_args_list
+            call.args[0]: call.args[1] for call in interface._sio.emit.await_args_list
         }
         self.assertEqual(
             emitted["harness:read_file_result"]["content"],
             base64.b64encode(b"hi").decode(),
         )
-        self.assertEqual(
-            emitted["harness:list_result"]["entries"][0]["name"], "a.txt"
-        )
+        self.assertEqual(emitted["harness:list_result"]["entries"][0]["name"], "a.txt")
         self.assertEqual(
             service.file_access_calls,
             [
@@ -423,13 +424,10 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         workspace_id = uuid.uuid4()
         handlers = interface._sio.handlers["/"]
 
-        await handlers["files:list"](
-            _payload(workspace_id, "l-external", path="/etc")
-        )
+        await handlers["files:list"](_payload(workspace_id, "l-external", path="/etc"))
 
         emitted = {
-            call.args[0]: call.args[1]
-            for call in interface._sio.emit.await_args_list
+            call.args[0]: call.args[1] for call in interface._sio.emit.await_args_list
         }
         self.assertEqual(emitted["files:list_result"]["entries"], [])
         self.assertIn(
@@ -586,9 +584,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 args={"kind": "computeruse", "run_id": "run-1"},
             )
         )
-        events2 = [
-            call.args[0] for call in interface2._sio.emit.await_args_list
-        ]
+        events2 = [call.args[0] for call in interface2._sio.emit.await_args_list]
         self.assertIn("desktop:stopped", events2)
         # Lifecycle stop is announced before the action result so the
         # backend clears proxy routing before the child tears down its
@@ -702,7 +698,9 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNot(service.desktop._desktop_sessions[workspace_id], sentinel)
 
-    async def test_stop_desktop_releases_viewer_lease_and_keeps_computer_use(self) -> None:
+    async def test_stop_desktop_releases_viewer_lease_and_keeps_computer_use(
+        self,
+    ) -> None:
         """Viewer release with computer-use hold keeps the process cached."""
         from unittest.mock import MagicMock
 
@@ -737,7 +735,11 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(task=task, lease=lease):
                     interface._sio.emit.reset_mock()
                     await interface._sio.handlers["/"][f"task:{task}"](
-                        {"task_id": "invalid", "workspace_id": str(workspace_id), **lease}
+                        {
+                            "task_id": "invalid",
+                            "workspace_id": str(workspace_id),
+                            **lease,
+                        }
                     )
                     self.assertEqual(service.desktop_action_calls, [])
                     event, error = interface._sio.emit.await_args.args
@@ -773,9 +775,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
         await cancel({"request_id": "d-record"})
         self.assertNotIn("harness:d-record", interface._running_tasks)
         await handler_task
-        emitted_events = [
-            call.args[0] for call in interface._sio.emit.await_args_list
-        ]
+        emitted_events = [call.args[0] for call in interface._sio.emit.await_args_list]
         self.assertNotIn("harness:desktop_action_result", emitted_events)
 
 

@@ -77,9 +77,31 @@ PINNED_FILES = (VIRTIO_WIN, OPENSSH, MSYS2)
 #: MSYS2 packages every Windows guest provides (guest-side runner helpers use
 #: python3, git, tar, coreutils and friends exactly like on Linux guests).
 MSYS2_PACKAGES = (
-    "git", "python", "openssh", "procps-ng", "util-linux", "tar", "zstd", "file",
-    "which", "unzip", "zip", "curl", "wget", "vim", "nano", "less", "diffutils",
-    "patch", "grep", "sed", "gawk", "findutils", "coreutils", "make", "rsync",
+    "git",
+    "python",
+    "openssh",
+    "procps-ng",
+    "util-linux",
+    "tar",
+    "zstd",
+    "file",
+    "which",
+    "unzip",
+    "zip",
+    "curl",
+    "wget",
+    "vim",
+    "nano",
+    "less",
+    "diffutils",
+    "patch",
+    "grep",
+    "sed",
+    "gawk",
+    "findutils",
+    "coreutils",
+    "make",
+    "rsync",
     "man-db",
 )
 
@@ -118,7 +140,8 @@ def windows_edition(base_distro: str) -> str:
     edition = (match.group("edition") if match else None) or "pro"
     if not match or edition not in EDITIONS:
         raise OperationRejectedError(
-            WINDOWS_MEDIA_UNAVAILABLE, f"Unsupported Windows base distro {base_distro!r}"
+            WINDOWS_MEDIA_UNAVAILABLE,
+            f"Unsupported Windows base distro {base_distro!r}",
         )
     return edition
 
@@ -127,7 +150,9 @@ def render_autounattend(edition: str) -> str:
     """Return the installation answer file for one edition."""
     image_name, setup_key = EDITIONS[edition]
     template = (ASSETS / "autounattend.xml").read_text()
-    return template.replace("{edition_name}", image_name).replace("{setup_key}", setup_key)
+    return template.replace("{edition_name}", image_name).replace(
+        "{setup_key}", setup_key
+    )
 
 
 def assets_digest() -> str:
@@ -177,7 +202,9 @@ class WindowsMedia:
             stat = base.stat()
         except (OSError, ValueError):
             return False
-        return record.get("size_bytes") == stat.st_size and record.get("path") == str(base)
+        return record.get("size_bytes") == stat.st_size and record.get("path") == str(
+            base
+        )
 
     def cached_base(self, edition: str) -> Path | None:
         """Return a ready base of ``edition`` built with the current assets.
@@ -204,14 +231,21 @@ class WindowsMedia:
         marker = self.base_marker(base)
         temp = marker.with_name(marker.name + f".{uuid.uuid4().hex}.tmp")
         temp.write_text(
-            json.dumps({**details, "path": str(base), "size_bytes": base.stat().st_size})
+            json.dumps(
+                {**details, "path": str(base), "size_bytes": base.stat().st_size}
+            )
         )
         os.replace(temp, marker)
 
-    def _download(self, url: str, target: Path, *, size: int | None, sha256: str | None) -> None:
+    def _download(
+        self, url: str, target: Path, *, size: int | None, sha256: str | None
+    ) -> None:
         temp = target.with_name(target.name + f".{uuid.uuid4().hex}.tmp")
         try:
-            with urllib.request.urlopen(url, timeout=300) as response, temp.open("wb") as out:
+            with (
+                urllib.request.urlopen(url, timeout=300) as response,
+                temp.open("wb") as out,
+            ):
                 shutil.copyfileobj(response, out, length=4 * 1024 * 1024)
             self._verify(temp, size=size, sha256=sha256)
             temp.chmod(FILE_MODE)
@@ -258,7 +292,9 @@ class WindowsMedia:
         content hash so a changed URL never reuses stale media.
         """
         source = (getattr(self._settings, "windows_iso", "") or "").strip()
-        expected = (getattr(self._settings, "windows_iso_sha256", "") or "").strip().lower()
+        expected = (
+            (getattr(self._settings, "windows_iso_sha256", "") or "").strip().lower()
+        )
         if not source:
             raise OperationRejectedError(
                 WINDOWS_MEDIA_UNAVAILABLE,
@@ -266,7 +302,11 @@ class WindowsMedia:
             )
         self._ensure_cache()
         if re.match(r"https?://", source):
-            name = "windows-11-" + hashlib.sha256(source.encode()).hexdigest()[:16] + ".iso"
+            name = (
+                "windows-11-"
+                + hashlib.sha256(source.encode()).hexdigest()[:16]
+                + ".iso"
+            )
             target = self._cache / name
             if not target.exists():
                 logger.info("windows_iso_download")
@@ -274,7 +314,8 @@ class WindowsMedia:
                     self._download(source, target, size=None, sha256=expected or None)
                 except Exception as exc:
                     raise OperationRejectedError(
-                        WINDOWS_MEDIA_UNAVAILABLE, f"Could not download the Windows ISO: {exc}"
+                        WINDOWS_MEDIA_UNAVAILABLE,
+                        f"Could not download the Windows ISO: {exc}",
                     ) from exc
             path = target
         else:
@@ -294,7 +335,9 @@ class WindowsMedia:
         """Hash an ISO once per (inode, size, mtime); hashing 9 GB takes a while."""
         stat = path.stat()
         record = self._cache / (
-            "iso-" + hashlib.sha256(str(path.absolute()).encode()).hexdigest()[:16] + ".sha256"
+            "iso-"
+            + hashlib.sha256(str(path.absolute()).encode()).hexdigest()[:16]
+            + ".sha256"
         )
         identity = f"{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}"
         try:
@@ -327,13 +370,25 @@ class WindowsMedia:
                 )
             )
             for pin in (OPENSSH, MSYS2):
-                shutil.copyfile(self.ensure_pinned(pin), stage / "installers" / pin.name)
+                shutil.copyfile(
+                    self.ensure_pinned(pin), stage / "installers" / pin.name
+                )
             tool = shutil.which("genisoimage") or shutil.which("mkisofs")
             if tool is None:
                 raise RuntimeError("Neither genisoimage nor mkisofs found")
             subprocess.run(
-                [tool, "-quiet", "-output", str(target), "-volid", "OCSETUP",
-                 "-joliet", "-joliet-long", "-rock", str(stage)],
+                [
+                    tool,
+                    "-quiet",
+                    "-output",
+                    str(target),
+                    "-volid",
+                    "OCSETUP",
+                    "-joliet",
+                    "-joliet-long",
+                    "-rock",
+                    str(stage),
+                ],
                 check=True,
                 capture_output=True,
                 timeout=600,

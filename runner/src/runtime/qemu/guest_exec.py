@@ -28,6 +28,7 @@ _TERMINAL_MODES = {PTY_IUTF8: 1}
 #: Bytes read per call from a bounded command's stdout or stderr.
 _EXEC_READ_CHUNK = 64 * 1024
 
+
 async def _read_bounded(
     process: asyncssh.SSHClientProcess, max_output: int
 ) -> tuple[bytes, bytes]:
@@ -55,6 +56,7 @@ async def _read_bounded(
             reader.cancel()
         await asyncio.gather(*readers, return_exceptions=True)
     return stdout, stderr
+
 
 #: Longest transport command for Windows guests: Win32-OpenSSH truncates exec
 #: commands near 8 KiB (measured), far below the CreateProcess limit.
@@ -224,7 +226,8 @@ class QemuGuestExec(QemuSSH):
             # Win32-OpenSSH appends a PTY command to the shell's command line
             # without quoting; a single-token launcher keeps it intact.
             cmd_str = await self._guest_script(
-                instance_id, f'export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n{cmd_str}\n'
+                instance_id,
+                f'export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n{cmd_str}\n',
             )
         process = await ssh.create_process(
             cmd_str,

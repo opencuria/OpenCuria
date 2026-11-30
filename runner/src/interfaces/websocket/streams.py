@@ -25,6 +25,7 @@ STREAM_SENDER_BYTES = 4 * 1024 * 1024
 #: ACK timeout for one workspace:stream_output event.
 STREAM_OUTPUT_ACK_TIMEOUT = 15.0
 
+
 class StreamOutputRejected(RuntimeError):
     """Raised when the backend NACKs a stream output chunk."""
 
@@ -40,6 +41,7 @@ def _stream_echo(
         ws if isinstance(ws, str) else "",
         conn if isinstance(conn, str) else "",
     )
+
 
 def _decode_stream_data(raw: object) -> bytes:
     """Strictly validate one base64 stream input chunk (bounded raw)."""
@@ -245,11 +247,7 @@ class StreamHandlers(Connection):
                     "connection_id": connection_id,
                     "workspace_id": workspace_id,
                     **close_evidence,
-                    **(
-                        {"exit_code": int(exit_code)}
-                        if exit_code is not None
-                        else {}
-                    ),
+                    **({"exit_code": int(exit_code)} if exit_code is not None else {}),
                 },
             )
         except asyncio.CancelledError:

@@ -130,6 +130,7 @@ finally:
 TCP_RELAY_ARGV = ("/usr/bin/python3", "-I", "-u", "-c", TCP_RELAY_CODE, "--")
 _TCP_HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$")
 
+
 def validate_stream_host(host: str) -> str:
     """Validate a TCP relay host (DNS name, IPv4/IPv6, or workspace-localhost)."""
     cleaned = (host or "").strip()
@@ -148,6 +149,7 @@ def validate_stream_host(host: str) -> str:
         raise ValueError(f"Invalid stream host: {host!r}")
     return cleaned
 
+
 def validate_stream_port(port: object) -> int:
     """Validate a TCP relay port (1..65535)."""
     try:
@@ -157,5 +159,3 @@ def validate_stream_port(port: object) -> int:
     if isinstance(port, bool) or not 1 <= number <= 65535:
         raise ValueError(f"Invalid stream port: {port!r}")
     return number
-
-

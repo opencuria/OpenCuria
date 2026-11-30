@@ -77,7 +77,9 @@ class StreamWrapperLocalProcessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pidfile = os.path.join(tmp, "stream-test.pid")
             argv = stream_wrapper_argv(
-                pidfile, tmp, {"STREAM_TEST": "ok"},
+                pidfile,
+                tmp,
+                {"STREAM_TEST": "ok"},
                 ["sh", "-c", "echo started; exec sleep 60"],
             )
             proc = subprocess.Popen(

@@ -203,9 +203,10 @@ async def test_hostile_guest_base64_cannot_grow_runner_memory(directory: Path) -
 async def test_read_limit_covers_the_largest_allowed_read() -> None:
     """The output bound fits headers plus wrapped base64 of the read limit."""
     content = bytes(range(256)) * 4096 + b"tail"
-    output = f"{len(content)}\napplication/octet-stream\n" + base64.encodebytes(
-        content
-    ).decode()
+    output = (
+        f"{len(content)}\napplication/octet-stream\n"
+        + base64.encodebytes(content).decode()
+    )
     assert len(output) <= file_read_output_limit(len(content))
     assert file_read_output_limit(FILE_READ_ABSOLUTE_MAX_SIZE) < 2 * (
         FILE_READ_ABSOLUTE_MAX_SIZE

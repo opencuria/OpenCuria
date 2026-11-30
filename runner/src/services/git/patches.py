@@ -149,7 +149,7 @@ def _c_style_unquote(token: str) -> str:
             out.append(_C_QUOTE_ESCAPES[nxt])
             index += 2
         elif nxt.isdigit():
-            digits = body[index + 1:index + 4]
+            digits = body[index + 1 : index + 4]
             if len(digits) == 3 and digits.isdigit():
                 raw_bytes.append(int(digits, 8) & 0xFF)
                 index += 4
@@ -213,7 +213,7 @@ def split_patch_per_file(patch: str) -> dict[str, str]:
         if line.startswith("diff --git "):
             if header_rest is not None:
                 sections.append((header_rest, current))
-            header_rest = line[len("diff --git "):]
+            header_rest = line[len("diff --git ") :]
             current = [line]
         elif header_rest is not None:
             current.append(line)
@@ -293,7 +293,7 @@ def _parse_rename_rest(rest: str) -> str | None:
         token = _extract_quoted_token(line)
         if token is None:
             return None
-        trailing = line[len(token):]
+        trailing = line[len(token) :]
         if trailing.strip(" \t") != "":
             return None
         path = _c_style_unquote(token)
@@ -317,13 +317,13 @@ def _fallback_from_diff_git_header(rest: str) -> str | None:
         first = _extract_quoted_token(text)
         if first is None:
             return None
-        remainder = text[len(first):].lstrip(" \t")
+        remainder = text[len(first) :].lstrip(" \t")
         if not remainder.startswith('"'):
             return None
         second = _extract_quoted_token(remainder)
         if second is None:
             return None
-        if remainder[len(second):].strip() != "":
+        if remainder[len(second) :].strip() != "":
             return None
         old = _c_style_unquote(first)
         new = _c_style_unquote(second)
@@ -358,7 +358,7 @@ def _resolve_section_path(header_rest: str, section: list[str]) -> str | None:
         if line.startswith("--- "):
             minus_seen = True
             if minus_path is None and not marker_broken:
-                parsed = _parse_marker_rest(line[len("--- "):])
+                parsed = _parse_marker_rest(line[len("--- ") :])
                 if parsed is not None:
                     minus_path = parsed
                 else:
@@ -366,7 +366,7 @@ def _resolve_section_path(header_rest: str, section: list[str]) -> str | None:
         elif line.startswith("+++ "):
             plus_seen = True
             if plus_path is None and not marker_broken:
-                parsed = _parse_marker_rest(line[len("+++ "):])
+                parsed = _parse_marker_rest(line[len("+++ ") :])
                 if parsed is not None:
                     plus_path = parsed
                 else:
@@ -390,11 +390,11 @@ def _resolve_section_path(header_rest: str, section: list[str]) -> str | None:
         if line.startswith("@@ "):
             break
         if line.startswith("rename to "):
-            parsed = _parse_rename_rest(line[len("rename to "):])
+            parsed = _parse_rename_rest(line[len("rename to ") :])
             if parsed is not None:
                 return parsed
         elif line.startswith("copy to "):
-            parsed = _parse_rename_rest(line[len("copy to "):])
+            parsed = _parse_rename_rest(line[len("copy to ") :])
             if parsed is not None:
                 return parsed
     # Binary/mode sections without markers/rename: safe header fallback.

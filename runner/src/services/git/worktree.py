@@ -28,8 +28,16 @@ class GitWorktreeOps(GitSnapshots):
     """Mutate the index and working tree, returning a fresh snapshot."""
 
     async def _git_op_editor(
-        self, runtime, instance_id, repo_root, env, params, timeout,
-        *, operation: str, **_: Any,
+        self,
+        runtime,
+        instance_id,
+        repo_root,
+        env,
+        params,
+        timeout,
+        *,
+        operation: str,
+        **_: Any,
     ) -> dict[str, Any]:
         """Read complete Git text or apply a version-checked single-file patch."""
         path = normalize_relative_path(params.get("path", ""))
@@ -58,8 +66,12 @@ class GitWorktreeOps(GitSnapshots):
             if not isinstance(params.get("patch"), str):
                 raise ValueError("patch must be unified diff hunks")
         code, output = await self._git_exec(
-            runtime, instance_id, editor_command(EDITOR_GIT_SCRIPT, arguments),
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            editor_command(EDITOR_GIT_SCRIPT, arguments),
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if code:
             raise GitError("git_failed", "Editor Git operation failed")
@@ -90,13 +102,19 @@ class GitWorktreeOps(GitSnapshots):
         """Stage paths via ``git add -- <paths>``."""
         paths = self._git_require_paths(params, "stage")
         exit_code, output = await self._git_exec(
-            runtime, instance_id, ["git", "add", "--", *paths],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "add", "--", *paths],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             raise GitError(
-                "git_failed", "git add failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git add failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -107,25 +125,39 @@ class GitWorktreeOps(GitSnapshots):
         """Unstage paths (unborn-safe via ``rm --cached`` fallback)."""
         paths = self._git_require_paths(params, "unstage")
         exit_code, output = await self._git_exec(
-            runtime, instance_id, ["git", "restore", "--staged", "--", *paths],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "restore", "--staged", "--", *paths],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             head_code, _ = await self._git_exec(
-                runtime, instance_id, ["git", "rev-parse", "--verify", "HEAD"],
-                workdir=repo_root, env=env, timeout=timeout,
+                runtime,
+                instance_id,
+                ["git", "rev-parse", "--verify", "HEAD"],
+                workdir=repo_root,
+                env=env,
+                timeout=timeout,
             )
             if head_code != 0:
                 # Detect an unborn repo by exit status, not Git-version- or
                 # locale-dependent restore diagnostics. Preserve worktree files.
                 exit_code, output = await self._git_exec(
-                    runtime, instance_id, ["git", "rm", "--cached", "-r", "--", *paths],
-                    workdir=repo_root, env=env, timeout=timeout,
+                    runtime,
+                    instance_id,
+                    ["git", "rm", "--cached", "-r", "--", *paths],
+                    workdir=repo_root,
+                    env=env,
+                    timeout=timeout,
                 )
         if exit_code != 0:
             raise GitError(
-                "git_failed", "git unstage failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git unstage failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -136,15 +168,26 @@ class GitWorktreeOps(GitSnapshots):
         """Discard worktree changes; untracked paths are cleaned exactly."""
         paths = self._git_require_paths(params, "discard")
         exit_code, status_out = await self._git_exec(
-            runtime, instance_id,
-            ["git", "status", "--porcelain=v2", "--branch",
-             "--untracked-files=all", "-z"],
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            runtime,
+            instance_id,
+            [
+                "git",
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--untracked-files=all",
+                "-z",
+            ],
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         if exit_code != 0:
             raise GitError(
-                "git_failed", "git status failed",
-                exit_code=exit_code, stderr=status_out,
+                "git_failed",
+                "git status failed",
+                exit_code=exit_code,
+                stderr=status_out,
             )
         changes, _ = changes_from_status_v2(status_out)
         by_path = {item["path"]: item for item in changes}
@@ -160,25 +203,36 @@ class GitWorktreeOps(GitSnapshots):
                 to_restore.append(rel)
         if to_restore:
             exit_code, output = await self._git_exec(
-                runtime, instance_id,
+                runtime,
+                instance_id,
                 ["git", "restore", "--worktree", "--", *to_restore],
-                workdir=repo_root, env=env, timeout=timeout,
+                workdir=repo_root,
+                env=env,
+                timeout=timeout,
             )
             if exit_code != 0:
                 raise GitError(
-                    "git_failed", "git discard failed",
-                    exit_code=exit_code, stderr=output,
+                    "git_failed",
+                    "git discard failed",
+                    exit_code=exit_code,
+                    stderr=output,
                 )
         if to_clean:
             # One call for all untracked paths keeps "discard all" fast in VMs.
             exit_code, output = await self._git_exec(
-                runtime, instance_id, ["git", "clean", "-f", "--", *to_clean],
-                workdir=repo_root, env=env, timeout=timeout,
+                runtime,
+                instance_id,
+                ["git", "clean", "-f", "--", *to_clean],
+                workdir=repo_root,
+                env=env,
+                timeout=timeout,
             )
             if exit_code != 0:
                 raise GitError(
-                    "git_failed", "git clean failed",
-                    exit_code=exit_code, stderr=output,
+                    "git_failed",
+                    "git clean failed",
+                    exit_code=exit_code,
+                    stderr=output,
                 )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -204,12 +258,20 @@ class GitWorktreeOps(GitSnapshots):
         # missing side is supplied via ``-c`` from the backend fallback.
         extra: list[str] = []
         exit_code_n, _ = await self._git_exec(
-            runtime, instance_id, ["git", "config", "--get", "user.name"],
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            runtime,
+            instance_id,
+            ["git", "config", "--get", "user.name"],
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         exit_code_e, _ = await self._git_exec(
-            runtime, instance_id, ["git", "config", "--get", "user.email"],
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            runtime,
+            instance_id,
+            ["git", "config", "--get", "user.email"],
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         if exit_code_n != 0 or exit_code_e != 0:
             # Backend-supplied fallback identity; only actually used
@@ -225,22 +287,37 @@ class GitWorktreeOps(GitSnapshots):
                     str(params.get("author_email", "") or "opencuria@localhost"),
                 )
                 extra += ["-c", f"user.email={author_email}"]
-        commit_argv = ["git", *extra, "commit", "--quiet",
-                       "--allow-empty-message", "-m", text]
+        commit_argv = [
+            "git",
+            *extra,
+            "commit",
+            "--quiet",
+            "--allow-empty-message",
+            "-m",
+            text,
+        ]
         exit_code, output = await self._git_exec(
-            runtime, instance_id, commit_argv,
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            commit_argv,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             lowered = output.lower()
             if "nothing to commit" in lowered or "no changes added" in lowered:
                 raise GitError(
-                    "nothing_to_commit", "Nothing to commit",
-                    exit_code=exit_code, stderr=output,
+                    "nothing_to_commit",
+                    "Nothing to commit",
+                    exit_code=exit_code,
+                    stderr=output,
                 )
             raise GitError(
-                "git_failed", "git commit failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git commit failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -251,8 +328,12 @@ class GitWorktreeOps(GitSnapshots):
         """Apply a stash entry without dropping it (conflicts surface)."""
         selector = validate_stash_selector(str(params.get("stash", "")))
         exit_code, output = await self._git_exec(
-            runtime, instance_id, ["git", "stash", "apply", "--", selector],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "stash", "apply", "--", selector],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         if exit_code != 0:
@@ -271,8 +352,10 @@ class GitWorktreeOps(GitSnapshots):
                     output=output,
                 )
             raise GitError(
-                "git_failed", "git stash apply failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git stash apply failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         return self._git_mutation_result(snapshot, repo_path=repo_root)
 
@@ -282,8 +365,12 @@ class GitWorktreeOps(GitSnapshots):
         """Apply a stash entry and drop it (conflicts surface, entry kept)."""
         selector = validate_stash_selector(str(params.get("stash", "")))
         exit_code, output = await self._git_exec(
-            runtime, instance_id, ["git", "stash", "pop", "--", selector],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "stash", "pop", "--", selector],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         if exit_code != 0:
@@ -303,8 +390,10 @@ class GitWorktreeOps(GitSnapshots):
                     output=output,
                 )
             raise GitError(
-                "git_failed", "git stash pop failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git stash pop failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         return self._git_mutation_result(snapshot, repo_path=repo_root)
 
@@ -314,13 +403,19 @@ class GitWorktreeOps(GitSnapshots):
         """Drop a stash entry (no worktree changes)."""
         selector = validate_stash_selector(str(params.get("stash", "")))
         exit_code, output = await self._git_exec(
-            runtime, instance_id, ["git", "stash", "drop", "--", selector],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "stash", "drop", "--", selector],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             raise GitError(
-                "git_failed", "git stash drop failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git stash drop failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -331,21 +426,24 @@ class GitWorktreeOps(GitSnapshots):
         """Create + checkout a branch from a stash, dropping the entry."""
         selector = validate_stash_selector(str(params.get("stash", "")))
         branch = validate_branch_name(str(params.get("branch", "")))
-        await self._git_require_new_branch(
-            runtime, instance_id, repo_root, env, branch
-        )
+        await self._git_require_new_branch(runtime, instance_id, repo_root, env, branch)
         exit_code, output = await self._git_exec(
-            runtime, instance_id,
+            runtime,
+            instance_id,
             ["git", "stash", "branch", "--", branch, selector],
-            workdir=repo_root, env=env, timeout=timeout,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             lowered = output.lower()
             if DIRTY_WORKTREE_MARKER in lowered:
                 raise dirty_worktree_error(exit_code, output)
             raise GitError(
-                "git_failed", "git stash branch failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git stash branch failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)

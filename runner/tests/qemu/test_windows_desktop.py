@@ -79,7 +79,12 @@ async def test_display_that_requires_authentication_is_refused() -> None:
 def test_pinned_novnc_files_are_served_by_path_only() -> None:
     assert novnc_file("/vnc.html").startswith(b"<!DOCTYPE html>")
     assert novnc_file("/core/rfb.js")
-    for path in ("/../vnc.html", "/core/../../etc/passwd", "/missing.js", "/tests/test.rfb.js"):
+    for path in (
+        "/../vnc.html",
+        "/core/../../etc/passwd",
+        "/missing.js",
+        "/tests/test.rfb.js",
+    ):
         if path == "/tests/test.rfb.js":
             # Shipped but never listed in the backend manifest; harmless.
             continue
@@ -231,20 +236,27 @@ class WindowsDesktopSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_clipboard_runs_in_the_guest_session(self):
         await self.desktop.write_desktop_clipboard(self.workspace_id, "to windows 🧪")
         self.assertEqual(
-            await self.desktop.read_desktop_clipboard(self.workspace_id), "to windows 🧪"
+            await self.desktop.read_desktop_clipboard(self.workspace_id),
+            "to windows 🧪",
         )
         await self.desktop.read_desktop_clipboard(
             self.workspace_id, copy_selection=True, shift=True
         )
         self.assertEqual(
             self.runtime.clipboard_calls,
-            [("write", "to windows 🧪", False), ("read", "", False), ("copy", "", True)],
+            [
+                ("write", "to windows 🧪", False),
+                ("read", "", False),
+                ("copy", "", True),
+            ],
         )
         self.runtime.exec_command_wait.assert_not_awaited()
 
     async def test_clipboard_failures_are_reported_without_details(self):
         self.runtime.clipboard_fails = True
-        with self.assertRaisesRegex(RuntimeError, "^Failed to write desktop clipboard$"):
+        with self.assertRaisesRegex(
+            RuntimeError, "^Failed to write desktop clipboard$"
+        ):
             await self.desktop.write_desktop_clipboard(self.workspace_id, "x")
         with self.assertRaisesRegex(RuntimeError, "^Failed to read desktop clipboard$"):
             await self.desktop.read_desktop_clipboard(self.workspace_id)

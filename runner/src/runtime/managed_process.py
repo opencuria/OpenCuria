@@ -38,21 +38,23 @@ def guest_token():
 """
 
 TOKEN_PROBE_CODE = (
-    "import json\n"
-    + GUEST_TOKEN_CODE
-    + "print(json.dumps(guest_token()))\n"
+    "import json\n" + GUEST_TOKEN_CODE + "print(json.dumps(guest_token()))\n"
 )
 
 
 # Executed inside the guest. flock serializes publish/fork with durable close.
 # An isolated agent gets a minimal HOME/PATH and its explicit environment over
 # stdin. Values never appear in argv, durable control JSON, or logs.
-MANAGED_CODE = r"""
+MANAGED_CODE = (
+    r"""
 import fcntl, json, os, re, shutil, signal, subprocess, sys, time
-""" + GUEST_TOKEN_CODE + f"""
+"""
+    + GUEST_TOKEN_CODE
+    + f"""
 WINDOWS_AGENT_PATH = {WINDOWS_AGENT_PATH!r}
 WINDOWS_SYSTEM_ENV = {WINDOWS_SYSTEM_ENV!r}
-""" + r"""
+"""
+    + r"""
 path, action = sys.argv[1:3]
 os.umask(0o077)
 os.makedirs(path, mode=0o700, exist_ok=True)
@@ -294,6 +296,7 @@ elif action == 'close':
 else:
     sys.exit(127)
 """
+)
 
 
 def validate_guest_token(token: object) -> dict[str, str]:

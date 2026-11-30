@@ -131,7 +131,8 @@ class ArtifactTransfers:
         try:
             code, output = await asyncio.wait_for(
                 runtime.exec_command_wait(
-                    instance_id, ["sh", "-c", GUEST_PLATFORM_PROBE],
+                    instance_id,
+                    ["sh", "-c", GUEST_PLATFORM_PROBE],
                     max_output=PROBE_OUTPUT_LIMIT,
                 ),
                 timeout=30,

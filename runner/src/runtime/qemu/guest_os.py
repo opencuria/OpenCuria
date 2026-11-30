@@ -198,8 +198,15 @@ class WindowsGuest(GuestOS):
         ET.SubElement(features, "smm", state="on")
         hyperv = ET.SubElement(features, "hyperv", mode="custom")
         for name in (
-            "relaxed", "vapic", "vpindex", "runtime", "synic", "stimer",
-            "frequencies", "tlbflush", "ipi",
+            "relaxed",
+            "vapic",
+            "vpindex",
+            "runtime",
+            "synic",
+            "stimer",
+            "frequencies",
+            "tlbflush",
+            "ipi",
         ):
             ET.SubElement(hyperv, name, state="on")
         ET.SubElement(hyperv, "spinlocks", state="on", retries="8191")
@@ -234,7 +241,9 @@ class WindowsGuest(GuestOS):
             ET.SubElement(source, "clipboard", copypaste="yes")
             ET.SubElement(source, "mouse", mode="client")
             ET.SubElement(channel, "target", type="virtio", name="com.redhat.spice.0")
-        graphics = ET.SubElement(devices, "graphics", type="vnc", sharePolicy="force-shared")
+        graphics = ET.SubElement(
+            devices, "graphics", type="vnc", sharePolicy="force-shared"
+        )
         ET.SubElement(graphics, "listen", type="none")
         video = ET.SubElement(devices, "video")
         ET.SubElement(video, "model", type="virtio", heads="1")
@@ -386,5 +395,7 @@ def cloud_init_files(
         "meta-data": _CLOUD_INIT_META.format(bootstrap_id=bootstrap_id),
     }
     if vm_ip and gateway:
-        files["network-config"] = _CLOUD_INIT_NETWORK.format(vm_ip=vm_ip, gateway=gateway)
+        files["network-config"] = _CLOUD_INIT_NETWORK.format(
+            vm_ip=vm_ip, gateway=gateway
+        )
     return files

@@ -245,7 +245,9 @@ class DesktopManager(DesktopLeases):
         runtime = await self._qemu_display(workspace_id)
         if runtime is None:
             raise RuntimeError("Workspace desktop is not a QEMU display")
-        reader, writer = await runtime.open_display(self._get_cached(workspace_id).instance_id)
+        reader, writer = await runtime.open_display(
+            self._get_cached(workspace_id).instance_id
+        )
         return DisplayStream(reader, writer)
 
     def get_desktop_guest_ip(self, workspace_id: uuid.UUID) -> str:

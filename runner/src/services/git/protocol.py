@@ -94,12 +94,22 @@ GIT_ALLOWED_ARGS: dict[str, frozenset] = {
     "working_diff": frozenset(),
     "commit_details": frozenset({"commit"}),
     "file_content": frozenset({"path", "revision"}),
-    "stage_patch": frozenset({"path", "patch", "expected_index_revision", "expected_worktree_revision"}),
-    "unstage_patch": frozenset({
-        "path", "patch", "old_path", "expected_head_revision",
-        "expected_index_revision", "expected_worktree_revision",
-    }),
-    "discard_patch": frozenset({"path", "patch", "expected_index_revision", "expected_worktree_revision"}),
+    "stage_patch": frozenset(
+        {"path", "patch", "expected_index_revision", "expected_worktree_revision"}
+    ),
+    "unstage_patch": frozenset(
+        {
+            "path",
+            "patch",
+            "old_path",
+            "expected_head_revision",
+            "expected_index_revision",
+            "expected_worktree_revision",
+        }
+    ),
+    "discard_patch": frozenset(
+        {"path", "patch", "expected_index_revision", "expected_worktree_revision"}
+    ),
     "stage": frozenset({"paths"}),
     "unstage": frozenset({"paths"}),
     "discard": frozenset({"paths"}),
@@ -175,6 +185,7 @@ def dirty_worktree_error(exit_code: int | None, output: str) -> GitError:
         stderr=output,
     )
 
+
 def redact_git_output(text: str) -> str:
     """Redact credential-looking material from git output/errors (bounded)."""
     redacted = redact_credentials(text)
@@ -202,8 +213,12 @@ def git_error_payload(exc: BaseException) -> dict[str, Any]:
         if msg.startswith(("Unknown argument", "Unknown git operation")):
             code = "invalid_argument"
         else:
-            code = "not_a_repo" if "epository" in msg or "epo" in msg else (
-                "invalid_argument" if isinstance(exc, ValueError) else "not_a_repo"
+            code = (
+                "not_a_repo"
+                if "epository" in msg or "epo" in msg
+                else (
+                    "invalid_argument" if isinstance(exc, ValueError) else "not_a_repo"
+                )
             )
         return {
             "ok": False,

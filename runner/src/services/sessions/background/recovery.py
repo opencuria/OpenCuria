@@ -69,14 +69,10 @@ class BackgroundRecovery(BackgroundGuest):
         except Exception as exc:
             for candidate in expected:
                 raw_id = (
-                    candidate.get("process_id")
-                    if isinstance(candidate, dict)
-                    else None
+                    candidate.get("process_id") if isinstance(candidate, dict) else None
                 )
                 results.append(
-                    _status_dict(
-                        str(raw_id or ""), "unknown", None, None, str(exc)
-                    )
+                    _status_dict(str(raw_id or ""), "unknown", None, None, str(exc))
                 )
             return results
 
@@ -135,18 +131,16 @@ class BackgroundRecovery(BackgroundGuest):
                     candidate.get("exit_path"), ".exit"
                 )
                 async with self._background_lock:
-                    tracked = self._background_processes.get(
-                        workspace_id, {}
-                    ).get(cleaned_process_id)
+                    tracked = self._background_processes.get(workspace_id, {}).get(
+                        cleaned_process_id
+                    )
                 if tracked is not None:
                     status = await self._background_status_locked(
                         runtime, info.instance_id, tracked
                     )
                     results.append(status)
                     continue
-                if await self._probe_background_pid(
-                    runtime, info.instance_id, pid
-                ):
+                if await self._probe_background_pid(runtime, info.instance_id, pid):
                     command = candidate.get("command", "")
                     if not isinstance(command, str):
                         command = ""
@@ -169,13 +163,13 @@ class BackgroundRecovery(BackgroundGuest):
                         name=name,
                     )
                     async with self._background_lock:
-                        existing = self._background_processes.get(
-                            workspace_id, {}
-                        ).get(cleaned_process_id)
+                        existing = self._background_processes.get(workspace_id, {}).get(
+                            cleaned_process_id
+                        )
                         if existing is None:
-                            self._background_processes.setdefault(
-                                workspace_id, {}
-                            )[cleaned_process_id] = entry
+                            self._background_processes.setdefault(workspace_id, {})[
+                                cleaned_process_id
+                            ] = entry
                         else:
                             # A concurrent start won the slot while the
                             # probes were in flight: report the winner's
@@ -206,9 +200,7 @@ class BackgroundRecovery(BackgroundGuest):
                     )
                 else:
                     results.append(
-                        _status_dict(
-                            cleaned_process_id, "exited", exit_code, pid
-                        )
+                        _status_dict(cleaned_process_id, "exited", exit_code, pid)
                     )
             except Exception as exc:
                 logger.exception(
@@ -217,9 +209,7 @@ class BackgroundRecovery(BackgroundGuest):
                     process_id=cleaned_process_id,
                 )
                 results.append(
-                    _status_dict(
-                        cleaned_process_id, "unknown", None, pid, str(exc)
-                    )
+                    _status_dict(cleaned_process_id, "unknown", None, pid, str(exc))
                 )
         return results
 
@@ -245,9 +235,7 @@ class BackgroundRecovery(BackgroundGuest):
         kill_attempted = False
         try:
             info = (
-                self._get_cached(workspace_id)
-                if self._get_cached is not None
-                else None
+                self._get_cached(workspace_id) if self._get_cached is not None else None
             )
         except ValueError:
             # Registry cache miss (``WorkspaceRegistry.get_cached``

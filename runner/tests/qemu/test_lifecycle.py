@@ -1,6 +1,5 @@
 """Guest lifecycle isolation and durable publication failure regressions."""
 
-
 import asyncio
 import os
 import subprocess
@@ -236,7 +235,8 @@ async def test_invalid_reconfigure_preserves_running_guest(builder, failure):
         await asyncio.to_thread(
             subprocess.run,
             ["qemu-img", "resize", str(r._disk_path(instance_id)), "2G"],
-            check=True, capture_output=True,
+            check=True,
+            capture_output=True,
         )
         old_size = 2 * 1024**3
     else:
@@ -259,7 +259,9 @@ async def test_invalid_reconfigure_preserves_running_guest(builder, failure):
         assert domain.state()[0] == libvirt.VIR_DOMAIN_RUNNING
         assert domain.XMLDesc(0) == old_xml
         if failure != "disk-inspection":
-            assert (await r._image_info(r._disk_path(instance_id)))["virtual-size"] == old_size
+            assert (await r._image_info(r._disk_path(instance_id)))[
+                "virtual-size"
+            ] == old_size
     finally:
         if failure == "disk-inspection":
             del r._image_info
@@ -302,8 +304,11 @@ async def test_reconfigure_failure_leaves_guest_stopped(builder):
     try:
         with pytest.raises(OSError, match="disk write failed"):
             await r.reconfigure_workspace(
-                instance_id, qemu_vcpus=1, qemu_memory_mb=128,
-                qemu_disk_size_gb=1, restart=True,
+                instance_id,
+                qemu_vcpus=1,
+                qemu_memory_mb=128,
+                qemu_disk_size_gb=1,
+                restart=True,
             )
         assert r._get_domain(instance_id).state()[0] == libvirt.VIR_DOMAIN_SHUTOFF
     finally:
@@ -322,7 +327,9 @@ _HYPERVISOR_STATES = [
 ]
 
 
-@pytest.mark.parametrize("name,state", _HYPERVISOR_STATES, ids=[s[0] for s in _HYPERVISOR_STATES])
+@pytest.mark.parametrize(
+    "name,state", _HYPERVISOR_STATES, ids=[s[0] for s in _HYPERVISOR_STATES]
+)
 async def test_hypervisor_state_start(tmp_path, name, state):
     r, domain, current = state_runtime(tmp_path, state)
     if name in ("nostate", "shutdown", "crashed"):
@@ -337,11 +344,15 @@ async def test_hypervisor_state_start(tmp_path, name, state):
     assert domain.create.call_count == int(name == "shutoff")
     assert domain.resume.call_count == int(name == "paused")
     assert domain.pMWakeup.call_count == int(name == "suspended")
-    assert r._wait_for_ssh.await_count == int(name in ("shutoff", "paused", "suspended"))
+    assert r._wait_for_ssh.await_count == int(
+        name in ("shutoff", "paused", "suspended")
+    )
     domain.destroy.assert_not_called()
 
 
-@pytest.mark.parametrize("name,state", _HYPERVISOR_STATES, ids=[s[0] for s in _HYPERVISOR_STATES])
+@pytest.mark.parametrize(
+    "name,state", _HYPERVISOR_STATES, ids=[s[0] for s in _HYPERVISOR_STATES]
+)
 async def test_hypervisor_state_stop(tmp_path, monkeypatch, name, state):
     from src.runtime.qemu import lifecycle
 
@@ -354,16 +365,21 @@ async def test_hypervisor_state_stop(tmp_path, monkeypatch, name, state):
     await r.stop_workspace("guest")
     assert current[0] == libvirt.VIR_DOMAIN_SHUTOFF
     assert domain.shutdown.call_count == int(name in ("running", "blocked"))
-    assert domain.destroy.call_count == int(name in ("nostate", "paused", "crashed", "suspended"))
+    assert domain.destroy.call_count == int(
+        name in ("nostate", "paused", "crashed", "suspended")
+    )
 
 
 @pytest.mark.parametrize("state", ["running", "paused"])
 async def test_quiesce_interrupted_workspace_stops_exact_owned_guest(builder, state):
     r = builder
     instance_id = str(uuid.uuid4())
-    await r.create_workspace(WorkspaceConfig(
-        workspace_id=instance_id, image=str(r._resolve_build_base_image.return_value)
-    ))
+    await r.create_workspace(
+        WorkspaceConfig(
+            workspace_id=instance_id,
+            image=str(r._resolve_build_base_image.return_value),
+        )
+    )
     if state == "paused":
         r._get_domain(instance_id).suspend()
     try:
@@ -383,14 +399,19 @@ async def test_quiesce_interrupted_workspace_rejects_unverified_identity(
 
     r = builder
     instance_id = str(uuid.uuid4())
-    await r.create_workspace(WorkspaceConfig(
-        workspace_id=instance_id, image=str(r._resolve_build_base_image.return_value)
-    ))
+    await r.create_workspace(
+        WorkspaceConfig(
+            workspace_id=instance_id,
+            image=str(r._resolve_build_base_image.return_value),
+        )
+    )
     domain = r._get_domain(instance_id)
     original = domain.XMLDesc(0)
     root = ET.fromstring(original)
     if corruption == "metadata":
-        node = root.find("./metadata/{https://opencuria.dev/libvirt}workspace/{https://opencuria.dev/libvirt}workspace-id")
+        node = root.find(
+            "./metadata/{https://opencuria.dev/libvirt}workspace/{https://opencuria.dev/libvirt}workspace-id"
+        )
         node.text = str(uuid.uuid4())
     else:
         root.find("./devices/disk[@device='disk']/source").set("file", "/foreign.qcow2")
@@ -412,16 +433,21 @@ async def test_quiesce_interrupted_workspace_rejects_unverified_identity(
 async def test_quiesce_interrupted_workspace_rejects_changed_incarnation(builder):
     r = builder
     instance_id = str(uuid.uuid4())
-    await r.create_workspace(WorkspaceConfig(
-        workspace_id=instance_id, image=str(r._resolve_build_base_image.return_value)
-    ))
+    await r.create_workspace(
+        WorkspaceConfig(
+            workspace_id=instance_id,
+            image=str(r._resolve_build_base_image.return_value),
+        )
+    )
     original_stop = r.stop_workspace
 
     async def change_incarnation(instance):
         await original_stop(instance)
         old = r._disk_path(instance)
         replacement = old.with_suffix(".replacement")
-        await asyncio.to_thread(subprocess.run, ["cp", str(old), str(replacement)], check=True)
+        await asyncio.to_thread(
+            subprocess.run, ["cp", str(old), str(replacement)], check=True
+        )
         replacement.replace(old)
 
     r.stop_workspace = AsyncMock(side_effect=change_incarnation)
@@ -451,9 +477,12 @@ async def test_quiesce_interrupted_workspace_absence_requires_all_resources_gone
 async def test_quiesce_interrupted_workspace_stop_failure_is_not_quiescence(builder):
     r = builder
     instance_id = str(uuid.uuid4())
-    await r.create_workspace(WorkspaceConfig(
-        workspace_id=instance_id, image=str(r._resolve_build_base_image.return_value)
-    ))
+    await r.create_workspace(
+        WorkspaceConfig(
+            workspace_id=instance_id,
+            image=str(r._resolve_build_base_image.return_value),
+        )
+    )
     r.stop_workspace = AsyncMock(side_effect=OSError("libvirt connection lost"))
     try:
         with pytest.raises(OSError, match="connection lost"):
@@ -510,11 +539,13 @@ async def test_invalid_initial_resources_have_no_effects(builder, activation, in
     }
     with pytest.raises(OperationRejectedError, match="positive") as error:
         if activation == "create":
-            await r.create_workspace(WorkspaceConfig(
-                workspace_id=instance_id,
-                image=str(r._resolve_build_base_image.return_value),
-                **resources,
-            ))
+            await r.create_workspace(
+                WorkspaceConfig(
+                    workspace_id=instance_id,
+                    image=str(r._resolve_build_base_image.return_value),
+                    **resources,
+                )
+            )
         else:
             await r.create_workspace_from_image_instance(
                 "not-needed-before-validation", instance_id, **resources

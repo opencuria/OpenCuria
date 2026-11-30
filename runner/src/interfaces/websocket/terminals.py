@@ -92,9 +92,7 @@ class TerminalHandlers(Connection):
                                     {
                                         "workspace_id": str(workspace_id),
                                         "terminal_id": terminal_id,
-                                        "data": base64.b64encode(chunk).decode(
-                                            "ascii"
-                                        ),
+                                        "data": base64.b64encode(chunk).decode("ascii"),
                                     },
                                 )
                     except asyncio.CancelledError:
@@ -108,7 +106,10 @@ class TerminalHandlers(Connection):
                             )
                         except Exception:
                             log.exception("terminal_cleanup_failed")
-                        if self._running_tasks.get(reader_key) is asyncio.current_task():
+                        if (
+                            self._running_tasks.get(reader_key)
+                            is asyncio.current_task()
+                        ):
                             self._running_tasks.pop(reader_key, None)
 
                 reader_key = f"terminal:{terminal_id}"
@@ -169,9 +170,7 @@ class TerminalHandlers(Connection):
             if terminal_id is None:
                 return
             try:
-                await self._service.terminal_manager.close_terminal(
-                    terminal_id, CLOSED
-                )
+                await self._service.terminal_manager.close_terminal(terminal_id, CLOSED)
             except Exception:
                 logger.exception("terminal_close_failed", terminal_id=terminal_id)
 

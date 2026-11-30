@@ -45,8 +45,9 @@ class HeldRuntime(FakeGitRuntime):
             return command[-1]
         return None
 
-    async def exec_command_wait(self, instance_id, command, workdir=None, env=None,
-                                *, max_output: int):
+    async def exec_command_wait(
+        self, instance_id, command, workdir=None, env=None, *, max_output: int
+    ):
         key = self._held_key(list(command), workdir)
         if key is None:
             return await super().exec_command_wait(
@@ -196,7 +197,9 @@ async def test_read_budget_is_shared_across_requests(held) -> None:
                 queued.set()
             return await super().acquire()
 
-    slots = "_untracked_diff_slots" if runtime.phase == "untracked" else "_git_list_slots"
+    slots = (
+        "_untracked_diff_slots" if runtime.phase == "untracked" else "_git_list_slots"
+    )
     setattr(service, slots, ObservedSemaphore(4))
     first = asyncio.create_task(operation())
     second = None
@@ -225,7 +228,9 @@ async def test_capture_waits_until_every_child_read_settles(tmp_path: Path) -> N
     service, workspace_id = git_service(runtime)
     fence = service.capture_fence = CaptureFence()
     runtime.fail = True
-    task = asyncio.create_task(service.execute_git_operation(workspace_id, "list_repos"))
+    task = asyncio.create_task(
+        service.execute_git_operation(workspace_id, "list_repos")
+    )
     drain = None
     try:
         await asyncio.wait_for(runtime.four_active.wait(), 5)
@@ -245,8 +250,11 @@ async def test_capture_waits_until_every_child_read_settles(tmp_path: Path) -> N
 
 @pytest.mark.parametrize(
     "operation,batch",
-    [("list_repos", "opencuria-git-head"), ("repo_snapshot", "opencuria-git-snapshot"),
-     ("working_diff", "diff")],
+    [
+        ("list_repos", "opencuria-git-head"),
+        ("repo_snapshot", "opencuria-git-snapshot"),
+        ("working_diff", "diff"),
+    ],
 )
 async def test_cancelled_read_releases_the_repo_lock_for_queued_reads(
     tmp_path: Path, operation: str, batch: str
@@ -257,8 +265,9 @@ async def test_cancelled_read_releases_the_repo_lock_for_queued_reads(
     batches = 0
 
     class FirstBatchBlocks(FakeGitRuntime):
-        async def exec_command_wait(self, instance_id, command, workdir=None,
-                                    env=None, *, max_output: int):
+        async def exec_command_wait(
+            self, instance_id, command, workdir=None, env=None, *, max_output: int
+        ):
             nonlocal batches
             if batch in command[3:6]:
                 batches += 1

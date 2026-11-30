@@ -32,7 +32,11 @@ def snapshot(state=None, *, workspace_id: str = WORKSPACE, complete: bool = True
     resources = []
     if state is not None:
         resources.append(
-            {"kind": "workspace", "state": state, "metadata": {"workspace_id": workspace_id}}
+            {
+                "kind": "workspace",
+                "state": state,
+                "metadata": {"workspace_id": workspace_id},
+            }
         )
     return {"complete": complete, "runtimes": [{"resources": resources}]}
 
@@ -143,8 +147,7 @@ class FakeWorkspaceService:
                 if session is not None and args.get("kind") == "viewer":
                     session.viewer_held = False
                 process_alive = bool(
-                    session
-                    and (session.viewer_held or session.computeruse_run_ids)
+                    session and (session.viewer_held or session.computeruse_run_ids)
                 )
                 if not process_alive:
                     self.sessions.pop(workspace_id, None)

@@ -521,14 +521,16 @@ class DesktopProcesses:
             log.info("desktop_stopped")
             return
         exit_code, output = await runtime.exec_command_wait(
-            info.instance_id, ["bash", "-lc", DESKTOP_STOP_COMMAND],
+            info.instance_id,
+            ["bash", "-lc", DESKTOP_STOP_COMMAND],
             max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             log.warning("desktop_stop_nonzero", exit_code=exit_code, output=output)
         # Confirm exit separately before releasing desktop ownership.
         exit_code, output = await runtime.exec_command_wait(
-            info.instance_id, ["sh", "-lc", DESKTOP_STOPPED_PROBE],
+            info.instance_id,
+            ["sh", "-lc", DESKTOP_STOPPED_PROBE],
             max_output=PROBE_OUTPUT_LIMIT,
         )
         if exit_code != 0:

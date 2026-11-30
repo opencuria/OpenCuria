@@ -43,6 +43,7 @@ class QemuWindowsInstall(QemuLifecycle):
         caps = ET.fromstring(
             self._libvirt_conn().getDomainCapabilities(None, "x86_64", "q35", "kvm", 0)
         )
+
         def values(path: str) -> set[str]:
             return {node.text or "" for node in caps.findall(path)}
 
@@ -83,7 +84,9 @@ class QemuWindowsInstall(QemuLifecycle):
         temp, setup_iso = self._windows_install_files(operation_id, base)
         try:
             await asyncio.to_thread(media.build_setup_iso, edition, setup_iso)
-            await self._allocate_windows_install(instance_id, temp, iso, virtio, setup_iso)
+            await self._allocate_windows_install(
+                instance_id, temp, iso, virtio, setup_iso
+            )
             await self._await_windows_install(instance_id, progress_callback)
             await self._cleanup_build_instance(instance_id)
             await asyncio.to_thread(os.replace, temp, base)
@@ -97,7 +100,9 @@ class QemuWindowsInstall(QemuLifecycle):
             await asyncio.to_thread(temp.unlink, missing_ok=True)
             await asyncio.to_thread(setup_iso.unlink, missing_ok=True)
 
-    async def _configure_windows_build(self, instance_id: str, progress_callback) -> None:
+    async def _configure_windows_build(
+        self, instance_id: str, progress_callback
+    ) -> None:
         """Apply the runner's current guest configuration and scripts to a build.
 
         Published images therefore carry this runner's bootstrap, generalize
@@ -122,7 +127,9 @@ class QemuWindowsInstall(QemuLifecycle):
         await self._invalidate_ssh(instance_id)
         await self._wait_for_ssh(instance_id)
 
-    def _windows_install_files(self, operation_id: str, base: Path) -> tuple[Path, Path]:
+    def _windows_install_files(
+        self, operation_id: str, base: Path
+    ) -> tuple[Path, Path]:
         """Return the operation-owned temporary system disk and setup media."""
         identity = uuid.UUID(operation_id).hex
         instance_id = f"{self._build_instance_id(operation_id)}-base"
@@ -138,13 +145,21 @@ class QemuWindowsInstall(QemuLifecycle):
         """Define a guest that boots the installer onto an empty system disk."""
         guest = guest_for("windows")
         proc = await asyncio.create_subprocess_exec(
-            "qemu-img", "create", "-q", "-f", "qcow2", str(disk), f"{BASE_DISK_GB}G",
+            "qemu-img",
+            "create",
+            "-q",
+            "-f",
+            "qcow2",
+            str(disk),
+            f"{BASE_DISK_GB}G",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         _, stderr = await proc.communicate()
         if proc.returncode != 0:
-            raise RuntimeError(f"Failed to create the Windows system disk: {stderr.decode()}")
+            raise RuntimeError(
+                f"Failed to create the Windows system disk: {stderr.decode()}"
+            )
         await asyncio.to_thread(disk.chmod, FILE_MODE)
         guest_network = await self._create_workspace_network(instance_id, dhcp=True)
         seed = await self._create_cloud_init_iso(
@@ -174,7 +189,9 @@ class QemuWindowsInstall(QemuLifecycle):
         system = devices.find("./disk[@device='disk']")
         ET.SubElement(system, "boot", order="1")
         for target, source, order in (
-            ("sdb", iso, "2"), ("sdc", virtio, None), ("sdd", setup_iso, None)
+            ("sdb", iso, "2"),
+            ("sdc", virtio, None),
+            ("sdd", setup_iso, None),
         ):
             cdrom = ET.SubElement(devices, "disk", type="file", device="cdrom")
             ET.SubElement(cdrom, "driver", name="qemu", type="raw")
@@ -218,13 +235,17 @@ class QemuWindowsInstall(QemuLifecycle):
                     BUILD_SCRIPT_TIMEOUT,
                     f"Windows installation exceeded its {timeout:g}s limit",
                 )
-            lines = await asyncio.to_thread(self._serial_lines, serial, "opencuria-setup: ")
+            lines = await asyncio.to_thread(
+                self._serial_lines, serial, "opencuria-setup: "
+            )
             if progress_callback is not None:
                 for line in lines[reported:]:
                     await progress_callback(line)
                 if loop.time() >= next_heartbeat:
                     minutes = int((loop.time() - started) // 60)
-                    await progress_callback(f"Windows installation running ({minutes} min)")
+                    await progress_callback(
+                        f"Windows installation running ({minutes} min)"
+                    )
                     next_heartbeat += 300
             reported = len(lines)
             await asyncio.sleep(10)
@@ -235,7 +256,8 @@ class QemuWindowsInstall(QemuLifecycle):
                 "no result reported",
             )
             raise OperationError(
-                BUILD_SCRIPT_FAILED, f"Windows base installation failed: {failure[-300:]}"
+                BUILD_SCRIPT_FAILED,
+                f"Windows base installation failed: {failure[-300:]}",
             )
 
     @staticmethod
@@ -249,5 +271,7 @@ class QemuWindowsInstall(QemuLifecycle):
         for raw in text.replace("\r", "\n").split("\n"):
             line = "".join(ch for ch in raw if ch.isprintable()).strip()
             if prefix in line:
-                lines.append(line[line.index(prefix) + len(prefix):] if prefix else line)
+                lines.append(
+                    line[line.index(prefix) + len(prefix) :] if prefix else line
+                )
         return lines

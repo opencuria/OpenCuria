@@ -67,9 +67,13 @@ def state_runtime(tmp_path: Path, state: int):
     r._invalidate_ssh = AsyncMock()
     r._wait_for_ssh = AsyncMock()
     for action in (domain.create, domain.resume, domain.pMWakeup):
-        action.side_effect = lambda *args: current.__setitem__(0, libvirt.VIR_DOMAIN_RUNNING)
+        action.side_effect = lambda *args: current.__setitem__(
+            0, libvirt.VIR_DOMAIN_RUNNING
+        )
     for action in (domain.destroy, domain.shutdown):
-        action.side_effect = lambda *args: current.__setitem__(0, libvirt.VIR_DOMAIN_SHUTOFF)
+        action.side_effect = lambda *args: current.__setitem__(
+            0, libvirt.VIR_DOMAIN_SHUTOFF
+        )
     return r, domain, current
 
 

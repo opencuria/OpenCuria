@@ -42,16 +42,18 @@ class FakeChunkService:
         self.read_calls: list[tuple] = []
         self.write_calls: list[dict] = []
 
-    # Step 4: websocket files/harness handlers call ``service.files``
-    # directly. Mirror that surface so handler tests exercise the same
-    # path; the underlying impls stay directly awaitable.
+        # Step 4: websocket files/harness handlers call ``service.files``
+        # directly. Mirror that surface so handler tests exercise the same
+        # path; the underlying impls stay directly awaitable.
         self.files = self._FakeFiles(self)
 
     class _FakeFiles:
         def __init__(self, outer) -> None:
             self._outer = outer
 
-        async def read_file(self, workspace_id, path, max_size=None, *, allow_external=False):
+        async def read_file(
+            self, workspace_id, path, max_size=None, *, allow_external=False
+        ):
             return await self._outer._read_file_impl(
                 workspace_id, path, max_size=max_size
             )
@@ -65,18 +67,30 @@ class FakeChunkService:
 
     async def _read_file_impl(self, workspace_id, path, max_size=None):
         self.read_calls.append((workspace_id, path, max_size))
-        return {"content": self.read_content, "size": len(self.read_content),
-                "truncated": False, "mime_type": "text/plain"}
+        return {
+            "content": self.read_content,
+            "size": len(self.read_content),
+            "truncated": False,
+            "mime_type": "text/plain",
+        }
 
     async def _write_file_content_impl(
         self, workspace_id, path, content_b64, mode=0o644
     ):
-        self.write_calls.append({"workspace_id": workspace_id, "path": path,
-                                 "content_b64": content_b64, "mode": mode})
+        self.write_calls.append(
+            {
+                "workspace_id": workspace_id,
+                "path": path,
+                "content_b64": content_b64,
+                "mode": mode,
+            }
+        )
 
 
 def _interface(service) -> WebSocketInterface:
-    interface = WebSocketInterface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
+    interface = WebSocketInterface(
+        service, RunnerSettings(state_dir=tempfile.mkdtemp())
+    )
     interface._sio.emit = AsyncMock()
     return interface
 
@@ -144,7 +158,8 @@ async def test_harness_read_large_emits_ordered_chunks() -> None:
     interface = _interface(service)
     workspace_id = uuid.uuid4()
     await interface._sio.handlers["/"]["harness:read_file"](
-        _payload(workspace_id, "hr-big", path="/workspace/a.txt"))
+        _payload(workspace_id, "hr-big", path="/workspace/a.txt")
+    )
     chunks = _emits_of(interface, "harness:read_file_chunk")
     assert len(chunks) >= 2
     total = chunks[0]["total_chunks"]
@@ -187,8 +202,12 @@ async def test_harness_write_out_of_order_happy(content: str) -> None:
     for index in reversed(range(total)):
         await handlers["harness:write_file_chunk"](
             _payload(
-                workspace_id, request_id, path=path,
-                index=index, total_chunks=total, content=chunks[index],
+                workspace_id,
+                request_id,
+                path=path,
+                index=index,
+                total_chunks=total,
+                content=chunks[index],
             )
         )
     await handlers["harness:write_file_finish"](
@@ -211,8 +230,16 @@ async def test_harness_write_unknown_chunk_errors_small() -> None:
     service = FakeChunkService()
     interface = _interface(service)
     workspace_id = uuid.uuid4()
-    await interface._sio.handlers["/"]["harness:write_file_chunk"](_payload(workspace_id,
-        "w-ghost", path="/workspace/a.txt", index=0, total_chunks=1, content="QUJD"))
+    await interface._sio.handlers["/"]["harness:write_file_chunk"](
+        _payload(
+            workspace_id,
+            "w-ghost",
+            path="/workspace/a.txt",
+            index=0,
+            total_chunks=1,
+            content="QUJD",
+        )
+    )
     results = _emits_of(interface, "harness:write_file_result")
     assert len(results) == 1 and results[0].get("error")
     assert len(json.dumps(results[0])) < _SMALL_JSON
@@ -249,8 +276,8 @@ async def test_harness_read_malformed_workspace_answers_small_error() -> None:
     service = FakeChunkService()
     interface = _interface(service)
     await interface._sio.handlers["/"]["harness:read_file"](
-        {"workspace_id": "bad", "request_id": "hr-bad",
-         "path": "/workspace/a.txt"})
+        {"workspace_id": "bad", "request_id": "hr-bad", "path": "/workspace/a.txt"}
+    )
     results = _emits_of(interface, "harness:read_file_result")
     assert len(results) == 1
     assert results[0]["workspace_id"] == "bad" and results[0].get("error")
@@ -260,13 +287,21 @@ async def test_harness_read_malformed_workspace_answers_small_error() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ["start", "chunk", "finish"])
-async def test_harness_write_malformed_workspace_answers_small_error(stage: str) -> None:
+async def test_harness_write_malformed_workspace_answers_small_error(
+    stage: str,
+) -> None:
     service = FakeChunkService()
     interface = _interface(service)
     await interface._sio.handlers["/"][f"harness:write_file_{stage}"](
-        {"workspace_id": "bad", "request_id": "w-bad",
-         "path": "/workspace/a.txt", "index": 0, "total_chunks": 1,
-         "content": "QUJD"})
+        {
+            "workspace_id": "bad",
+            "request_id": "w-bad",
+            "path": "/workspace/a.txt",
+            "index": 0,
+            "total_chunks": 1,
+            "content": "QUJD",
+        }
+    )
     results = _emits_of(interface, "harness:write_file_result")
     assert len(results) == 1
     assert results[0]["workspace_id"] == "bad" and results[0].get("error")
@@ -613,7 +648,9 @@ async def test_finish_keeps_namespace_specific_error_precedence(
     await handlers[f"{prefix}_finish"](
         {**payload, field: invalid[field], "total_chunks": None}
     )
-    expected = f"{'workspace' if field == 'workspace_id' else 'path'} mismatch for write"
+    expected = (
+        f"{'workspace' if field == 'workspace_id' else 'path'} mismatch for write"
+    )
     assert _emits_of(interface, f"{prefix}_result")[-1]["error"] == expected
     assert service.write_calls == []
 

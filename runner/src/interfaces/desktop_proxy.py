@@ -212,7 +212,12 @@ class DesktopProxy:
         if await self._serves_display(workspace_id):
             body = self._display_file(rest_path) if self._display_file else None
             if body is None:
-                return {"status": 404, "headers": [], "body": "", "body_encoding": "base64"}
+                return {
+                    "status": 404,
+                    "headers": [],
+                    "body": "",
+                    "body_encoding": "base64",
+                }
             return {
                 "status": 200,
                 "headers": [["Content-Length", str(len(body))]],

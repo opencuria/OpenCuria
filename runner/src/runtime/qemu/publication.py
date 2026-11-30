@@ -145,10 +145,7 @@ class QemuPublication(QemuLifecycle):
         reference = identity.get("image_path")
         if not reference:
             reference = (
-                str(
-                    self._build_image_dir
-                    / f"{image_instance_id}.qcow2"
-                )
+                str(self._build_image_dir / f"{image_instance_id}.qcow2")
                 if identity.get("failure_event") == "image:build_failed"
                 else image_instance_id
             )

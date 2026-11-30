@@ -1,4 +1,3 @@
-
 import asyncio
 import contextlib
 import sqlite3
@@ -100,9 +99,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
 
                 async def list_workspaces(self):
                     return [
-                        RuntimeWorkspaceInfo(
-                            str(workspace_id), "instance-1", "running"
-                        )
+                        RuntimeWorkspaceInfo(str(workspace_id), "instance-1", "running")
                     ]
 
                 def get_guest_ip(self, instance_id, workspace_id):
@@ -259,7 +256,8 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
 
         # Replace only this module's clock reference, not asyncio's clock.
         fresh_host_clock = patch(
-            "src.interfaces.websocket.interface.time", SimpleNamespace(monotonic=lambda: 1.0)
+            "src.interfaces.websocket.interface.time",
+            SimpleNamespace(monotonic=lambda: 1.0),
         )
         fresh_host_clock.start()
         self.addCleanup(fresh_host_clock.stop)
@@ -396,9 +394,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         lease = self._viewer_lease(workspace_id)
 
         handler = interface._sio.handlers["/"]["task:stop_desktop"]
-        await handler(
-            {"task_id": task_id, "workspace_id": str(workspace_id), **lease}
-        )
+        await handler({"task_id": task_id, "workspace_id": str(workspace_id), **lease})
 
         service.desktop.desktop_action.assert_awaited_once_with(
             workspace_id, "release", lease
@@ -584,9 +580,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         lease = self._viewer_lease(workspace_id)
 
         handler = interface._sio.handlers["/"]["task:stop_desktop"]
-        await handler(
-            {"task_id": task_id, "workspace_id": str(workspace_id), **lease}
-        )
+        await handler({"task_id": task_id, "workspace_id": str(workspace_id), **lease})
 
         service.desktop.desktop_action.assert_awaited_once_with(
             workspace_id, "release", lease
@@ -766,8 +760,10 @@ class WebSocketCredentialInjectTests(unittest.IsolatedAsyncioTestCase):
         result = await handler(
             {
                 "task_id": task_id,
-                "operation_id": task_id, "target": str(workspace_id),
-                "attempt": 1, "runner_id": "runner",
+                "operation_id": task_id,
+                "target": str(workspace_id),
+                "attempt": 1,
+                "runner_id": "runner",
                 "workspace_id": str(workspace_id),
                 "env_vars": {"GITHUB_TOKEN": "secret"},
                 "files": [],
@@ -781,9 +777,12 @@ class WebSocketCredentialInjectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(emitted.args[1]["event"], "workspace:credentials_injected")
         self.assertTrue(emitted.args[1]["data"]["credentials_present"])
 
+
 @pytest.mark.asyncio
 async def test_start_retries_initial_backend_outage_without_leaving_runner(tmp_path):
-    interface = WebSocketInterface(FakeWorkspaceService(), RunnerSettings(state_dir=str(tmp_path)))
+    interface = WebSocketInterface(
+        FakeWorkspaceService(), RunnerSettings(state_dir=str(tmp_path))
+    )
     interface._sio.connect = AsyncMock(
         side_effect=[socketio.exceptions.ConnectionError("backend offline"), None]
     )
@@ -803,7 +802,9 @@ async def test_start_retries_initial_backend_outage_without_leaving_runner(tmp_p
 
 @pytest.mark.asyncio
 async def test_stop_wakes_startup_backoff_without_waiting_for_backend(tmp_path):
-    interface = WebSocketInterface(FakeWorkspaceService(), RunnerSettings(state_dir=str(tmp_path)))
+    interface = WebSocketInterface(
+        FakeWorkspaceService(), RunnerSettings(state_dir=str(tmp_path))
+    )
     interface._sio.connect = AsyncMock(
         side_effect=socketio.exceptions.ConnectionError("backend offline")
     )

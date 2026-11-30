@@ -49,17 +49,17 @@ def parse_status_v2(output: str) -> dict[str, Any]:
         if not record:
             continue
         if record.startswith("# branch.oid "):
-            value = record[len("# branch.oid "):].strip()
+            value = record[len("# branch.oid ") :].strip()
             branch["oid"] = None if value in {"(initial)", ""} else value
         elif record.startswith("# branch.head "):
-            value = record[len("# branch.head "):].strip()
+            value = record[len("# branch.head ") :].strip()
             branch["head"] = None if value in {"(detached)", ""} else value
         elif record.startswith("# branch.upstream "):
-            value = record[len("# branch.upstream "):].strip()
+            value = record[len("# branch.upstream ") :].strip()
             branch["upstream"] = value or None
         elif record.startswith("# branch.ab "):
             ahead = behind = 0
-            for token in record[len("# branch.ab "):].split():
+            for token in record[len("# branch.ab ") :].split():
                 if token.startswith("+"):
                     with contextlib.suppress(ValueError):
                         ahead = int(token[1:])
@@ -103,7 +103,9 @@ def parse_status_v2(output: str) -> dict[str, Any]:
                     "old_path": old_path,
                     "x": x,
                     "y": y,
-                    "kind": "renamed" if x in {"R", "C"} or y in {"R", "C"} else "ordinary",
+                    "kind": "renamed"
+                    if x in {"R", "C"} or y in {"R", "C"}
+                    else "ordinary",
                 }
             )
         elif record.startswith("u "):
@@ -241,8 +243,17 @@ def parse_log_us_rs(output: str) -> list[dict[str, Any]]:
         if len(fields) < 11:
             continue
         (
-            full, short, parents, author, author_email, author_date,
-            committer, committer_email, committer_date, subject, body,
+            full,
+            short,
+            parents,
+            author,
+            author_email,
+            author_date,
+            committer,
+            committer_email,
+            committer_date,
+            subject,
+            body,
         ) = fields[:11]
         full = full.strip()
         if not full:
@@ -281,7 +292,9 @@ def parse_stash_list(output: str) -> list[dict[str, Any]]:
         if len(fields) < 10:
             continue
         selector_raw, full, parents = (
-            fields[0].strip(), fields[1].strip(), fields[2],
+            fields[0].strip(),
+            fields[1].strip(),
+            fields[2],
         )
         try:
             selector = validate_stash_selector(selector_raw)
@@ -291,10 +304,14 @@ def parse_stash_list(output: str) -> list[dict[str, Any]]:
             continue
         parent_hashes = [p for p in parents.split() if p]
         author, author_email, author_date = (
-            fields[3].strip(), fields[4].strip(), fields[5].strip(),
+            fields[3].strip(),
+            fields[4].strip(),
+            fields[5].strip(),
         )
         committer, committer_email, committer_date = (
-            fields[6].strip(), fields[7].strip(), fields[8].strip(),
+            fields[6].strip(),
+            fields[7].strip(),
+            fields[8].strip(),
         )
         message = fields[9].strip()
         stashes.append(
@@ -315,7 +332,9 @@ def parse_stash_list(output: str) -> list[dict[str, Any]]:
     return stashes
 
 
-def parse_for_each_ref(output: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def parse_for_each_ref(
+    output: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Parse ``git for-each-ref`` US-separated output into branches/remotes."""
     branches: list[dict[str, Any]] = []
     remotes: list[dict[str, Any]] = []
@@ -372,7 +391,9 @@ def split_nul_fields(output: str) -> list[str]:
     return fields
 
 
-def discovery_repo_roots(find_output: str, *, limit: int = GIT_DISCOVERY_MAX_REPOS) -> list[str]:
+def discovery_repo_roots(
+    find_output: str, *, limit: int = GIT_DISCOVERY_MAX_REPOS
+) -> list[str]:
     """Map ``find -print0`` output to repo root paths (pure helper)."""
     roots: list[str] = []
     for field in split_nul_fields(find_output):

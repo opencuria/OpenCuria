@@ -155,7 +155,9 @@ class RuntimeInventory:
     """Observed physical storage graph of one runtime."""
 
     complete: bool = False
-    collected_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    collected_at: str = field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
     resources: list[StorageResource] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     filesystems: list[dict] = field(default_factory=list)
@@ -377,7 +379,9 @@ class RuntimeBackend(abc.ABC):
         )
 
     async def close_managed_process(
-        self, instance_id: str, control_path: str,
+        self,
+        instance_id: str,
+        control_path: str,
     ) -> bool:
         """Fence late starts and verify group termination; raise if unknown."""
         code, _ = await self.exec_command_wait(
@@ -445,9 +449,7 @@ class RuntimeBackend(abc.ABC):
         """Write raw bytes (stdin) to the PTY."""
 
     @abc.abstractmethod
-    async def pty_resize(
-        self, handle: PtyHandle, cols: int, rows: int
-    ) -> None:
+    async def pty_resize(self, handle: PtyHandle, cols: int, rows: int) -> None:
         """Resize the PTY window."""
 
     @abc.abstractmethod
@@ -456,10 +458,13 @@ class RuntimeBackend(abc.ABC):
 
     # --- Image instances -----------------------------------------------------
 
-
     async def create_image_instance(
-        self, instance_id: str, name: str, *,
-        image_instance_id: str | None = None, operation_id: str | None = None,
+        self,
+        instance_id: str,
+        name: str,
+        *,
+        image_instance_id: str | None = None,
+        operation_id: str | None = None,
         credential_clean: bool = False,
     ) -> ImageInstanceInfo:
         """Capture the workspace as the image instance ``image_instance_id``."""

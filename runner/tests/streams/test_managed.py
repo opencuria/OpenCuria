@@ -537,7 +537,9 @@ async def test_confirm_workspace_ended_durable_without_cache(
 async def test_confirmation_pending_spawn_bounded_and_retained(tmp_path, monkeypatch):
     from src.runtime.base import RuntimeStatus
 
-    monkeypatch.setattr("src.services.sessions.streams.manager.STREAM_SETTLE_TIMEOUT", 0.05)
+    monkeypatch.setattr(
+        "src.services.sessions.streams.manager.STREAM_SETTLE_TIMEOUT", 0.05
+    )
 
     class ProofRuntime(ManagedProcessRuntime):
         async def get_workspace_status(self, instance_id):

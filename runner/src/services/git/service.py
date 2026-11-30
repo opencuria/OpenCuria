@@ -75,24 +75,32 @@ class GitService(GitDiffs, GitWorktreeOps, GitBranchOps):
         try:
             outcome = await asyncio.wait_for(
                 self._execute_git_operation_inner(
-                    workspace_id, info.instance_id, runtime,
-                    operation, repo_path, params,
+                    workspace_id,
+                    info.instance_id,
+                    runtime,
+                    operation,
+                    repo_path,
+                    params,
                 ),
                 timeout + 30.0,
             )
             if not isinstance(outcome, dict):
                 return {
-                    "ok": False, "code": "git_failed",
+                    "ok": False,
+                    "code": "git_failed",
                     "message": "Git operation returned no result",
-                    "stderr": "", "exit_code": None,
+                    "stderr": "",
+                    "exit_code": None,
                 }
             outcome.setdefault("ok", True)
             return outcome
         except asyncio.TimeoutError:
             return {
-                "ok": False, "code": "timeout",
+                "ok": False,
+                "code": "timeout",
                 "message": "Git operation timed out",
-                "stderr": "", "exit_code": None,
+                "stderr": "",
+                "exit_code": None,
             }
         except Exception as exc:  # noqa: BLE001 - contract is structured errors
             is_transport_failure = getattr(runtime, "is_transport_failure", None)
@@ -130,9 +138,7 @@ class GitService(GitDiffs, GitWorktreeOps, GitBranchOps):
             remote = params.get("remote")
             if remote is None or str(remote).strip() == "":
                 raise ValueError("remote is required when branch is set for pull")
-        async with github_askpass_context(
-            runtime, instance_id
-        ) as askpass:
+        async with github_askpass_context(runtime, instance_id) as askpass:
             env = build_git_env(askpass_script=askpass)
             if operation == "list_repos":
                 repos = await self._git_discover_repos(runtime, instance_id, env)
@@ -201,6 +207,12 @@ class GitService(GitDiffs, GitWorktreeOps, GitBranchOps):
                     "stash_branch": self._git_op_stash_branch,
                 }[operation]
                 return await handler(
-                    runtime, instance_id, repo_root, env, params, timeout,
-                    workspace_id=workspace_id, operation=operation,
+                    runtime,
+                    instance_id,
+                    repo_root,
+                    env,
+                    params,
+                    timeout,
+                    workspace_id=workspace_id,
+                    operation=operation,
                 )

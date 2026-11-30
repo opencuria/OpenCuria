@@ -122,7 +122,11 @@ def normalize_relative_path(path: str) -> str:
     if os.path.isabs(cleaned):
         raise ValueError(f"path must be repo-relative: {path!r}")
     normalized = os.path.normpath(cleaned)
-    if normalized in {".", ".."} or normalized.startswith("../") or normalized.startswith("..\\"):
+    if (
+        normalized in {".", ".."}
+        or normalized.startswith("../")
+        or normalized.startswith("..\\")
+    ):
         raise ValueError(f"path escapes repository: {path!r}")
     if normalized.startswith("/"):
         raise ValueError(f"path escapes repository: {path!r}")

@@ -23,7 +23,9 @@ def builder(tmp_path, monkeypatch):
     monkeypatch.setattr(
         libvirt.virDomain,
         "undefineFlags",
-        lambda domain, flags: undefine(domain, flags & ~libvirt.VIR_DOMAIN_UNDEFINE_NVRAM),
+        lambda domain, flags: undefine(
+            domain, flags & ~libvirt.VIR_DOMAIN_UNDEFINE_NVRAM
+        ),
     )
     for domain in connection.listAllDomains(0):
         if domain.isActive():

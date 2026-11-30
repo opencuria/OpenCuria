@@ -81,6 +81,7 @@ class FakeRuntime:
 
     async def get_workspace_status(self, instance_id):
         from types import SimpleNamespace
+
         return SimpleNamespace(status="running")
 
     # Unused abstract surface for service tests.
@@ -149,7 +150,9 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
 
         result = await service.background.stop_background_process(ws_id, "proc-1")
         self.assertTrue(result["stopped"])
-        self.assertNotIn("proc-1", service.background._background_processes.get(ws_id, {}))
+        self.assertNotIn(
+            "proc-1", service.background._background_processes.get(ws_id, {})
+        )
 
     async def test_exit_detection_short_lived_process(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
@@ -167,7 +170,8 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
         await _start_process(service, ws_id, "proc-k", "sleep 999")
         runtime.exit_codes["proc-k"] = 143
         with unittest.mock.patch(
-            "src.services.sessions.background.guest.asyncio.sleep", new_callable=AsyncMock
+            "src.services.sessions.background.guest.asyncio.sleep",
+            new_callable=AsyncMock,
         ):
             result = await service.background.stop_background_process(ws_id, "proc-k")
         self.assertTrue(result["stopped"])
@@ -541,9 +545,12 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         await _start_process(service, ws_id, "p2", "sleep 10")
         calls_before = len(runtime.calls)
         with unittest.mock.patch(
-            "src.services.sessions.background.guest.asyncio.sleep", new_callable=AsyncMock
+            "src.services.sessions.background.guest.asyncio.sleep",
+            new_callable=AsyncMock,
         ) as sleep_mock:
-            await service.background._kill_all_background_processes(ws_id, reason="test")
+            await service.background._kill_all_background_processes(
+                ws_id, reason="test"
+            )
         # Grace polling happened (sleeps) before KILL was sent.
         self.assertTrue(sleep_mock.await_count >= 1)
         self.assertTrue(any("TERM" in cmd for cmd in runtime.killed))
@@ -590,7 +597,9 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         service.background._get_runtime = _boom  # type: ignore[method-assign]
 
         with self.assertRaises(OSError):
-            await service.background._kill_all_background_processes(ws_id, reason="test")
+            await service.background._kill_all_background_processes(
+                ws_id, reason="test"
+            )
 
     async def test_remove_workspace_with_evicted_cache_is_rejected(self) -> None:
         """Removal must preserve tracking when physical identity is unavailable."""

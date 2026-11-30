@@ -1,6 +1,5 @@
 """Durable runner lifecycle delivery and interruption contracts."""
 
-
 import asyncio
 import uuid
 from unittest.mock import AsyncMock
@@ -83,7 +82,9 @@ async def test_duplicate_and_outage_dont_abort_work(tmp_path):
         calls.append(data)
         entered.set()
         await release.wait()
-        result = CommandResult('workspace:created', {'task_id': 'task', 'workspace_id': 'workspace'})
+        result = CommandResult(
+            "workspace:created", {"task_id": "task", "workspace_id": "workspace"}
+        )
         return result
 
     sio.handlers["/"] = {event: handler for event in COMMANDS}
@@ -152,7 +153,9 @@ async def test_inspect_running_and_interrupted_are_distinct(tmp_path):
     async def handler(data):
         entered.set()
         await gate.wait()
-        result = CommandResult('workspace:error', {'error': 'SECRET', 'task_id': 'task'})
+        result = CommandResult(
+            "workspace:error", {"error": "SECRET", "task_id": "task"}
+        )
         return result
 
     sio.handlers["/"] = {event: handler for event in COMMANDS}
@@ -233,7 +236,7 @@ async def test_safe_transient_start_retry_is_bounded_and_terminal_only_after_fin
 
     async def handler(data):
         calls.append(data)
-        result = CommandResult('workspace:error', {'error': 'transient secret'})
+        result = CommandResult("workspace:error", {"error": "transient secret"})
         assert not executor.journal.pending()  # effect not finished yet
         return result
 
@@ -275,7 +278,9 @@ async def test_finished_capture_enospc_with_exact_scrub_checkpoint_stays_known(
     sio = Socket()
 
     async def handler(data):
-        result = CommandResult('image_instance:failed', {'error': 'No space left on device /secret'})
+        result = CommandResult(
+            "image_instance:failed", {"error": "No space left on device /secret"}
+        )
         return result
 
     sio.handlers["/"] = {event: handler for event in COMMANDS}
@@ -406,7 +411,14 @@ async def test_resume_result_checkpoint_matches_terminal_envelope(
     sio = Socket()
 
     async def handler(data):
-        result = CommandResult('workspace:resumed', {'task_id': data['task_id'], 'workspace_id': data['workspace_id'], 'credentials_present': credentials_present})
+        result = CommandResult(
+            "workspace:resumed",
+            {
+                "task_id": data["task_id"],
+                "workspace_id": data["workspace_id"],
+                "credentials_present": credentials_present,
+            },
+        )
         return result
 
     sio.handlers["/"] = {event: handler for event in COMMANDS}

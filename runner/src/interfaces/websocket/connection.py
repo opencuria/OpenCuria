@@ -108,8 +108,12 @@ class Connection(Interface):
             ),
             events=self._sio,
             capture_fence=getattr(service, "capture_fence", None),
-            desktop_kind=lambda workspace_id: service.desktop.desktop_kind(workspace_id),
-            open_display=lambda workspace_id: service.desktop.open_display(workspace_id),
+            desktop_kind=lambda workspace_id: service.desktop.desktop_kind(
+                workspace_id
+            ),
+            open_display=lambda workspace_id: service.desktop.open_display(
+                workspace_id
+            ),
             display_file=novnc_file,
             # Each guest frame travels base64-encoded in one event.
             max_frame_bytes=MAX_RAW_BYTES_PER_FRAME,

@@ -286,13 +286,19 @@ async def test_admitted_desktop_waiter_is_rechecked_after_stop_epoch(service, tm
     svc.configure_desktop_leases(str(tmp_path), "epoch")
     lock = await svc.desktop._desktop_lock(ws)
     async with lock:
-        task = asyncio.create_task(svc.desktop.desktop_action(ws, "hold", {
-            "lease_id": "viewer",
-            "kind": "viewer",
-            "owner_id": "viewer",
-            "revision": 1,
-            "epoch": "epoch",
-        }))
+        task = asyncio.create_task(
+            svc.desktop.desktop_action(
+                ws,
+                "hold",
+                {
+                    "lease_id": "viewer",
+                    "kind": "viewer",
+                    "owner_id": "viewer",
+                    "revision": 1,
+                    "epoch": "epoch",
+                },
+            )
+        )
         await asyncio.sleep(0)
         assert svc.capture_fence._users
         async with svc.registry.lifecycle(ws):
@@ -368,7 +374,9 @@ async def test_started_guest_with_failed_injection_is_unknown(interface):
 async def test_known_no_effect_failure_uses_exact_checkpoint(interface, state, present):
     iface, service, runtime, ws, incarnation = interface
     runtime.workspace_incarnation.return_value = (incarnation, state)
-    service.lifecycle.resume_workspace = AsyncMock(side_effect=RuntimeError("preflight refused"))
+    service.lifecycle.resume_workspace = AsyncMock(
+        side_effect=RuntimeError("preflight refused")
+    )
     iface._operations.safe_retry = AsyncMock(return_value=False)
     iface._operations.journal.checkpoint(
         str(ws),
@@ -411,7 +419,9 @@ async def test_missing_or_changed_runtime_proof_cannot_use_cache(
 async def test_inspection_failure_is_unknown(interface):
     iface, _service, runtime, ws, _ = interface
     runtime.workspace_incarnation.side_effect = RuntimeError("inspection unavailable")
-    assert await iface._operations.commands._workspace_failure_evidence(ws) == {"outcome_known": False}
+    assert await iface._operations.commands._workspace_failure_evidence(ws) == {
+        "outcome_known": False
+    }
 
 
 async def test_journal_recovery_preserves_explicit_unknown_outcome(tmp_path):
@@ -477,7 +487,9 @@ async def test_partial_stop_without_proof_emits_unknown_wrapped_result(
 async def test_known_stop_failure_uses_live_checkpoint(interface, state, present):
     iface, service, runtime, ws, incarnation = interface
     runtime.workspace_incarnation.return_value = (incarnation, state)
-    service.lifecycle.stop_workspace = AsyncMock(side_effect=RuntimeError("stop refused"))
+    service.lifecycle.stop_workspace = AsyncMock(
+        side_effect=RuntimeError("stop refused")
+    )
     iface._operations.safe_retry = AsyncMock(return_value=False)
     iface._operations.journal.checkpoint(
         str(ws),

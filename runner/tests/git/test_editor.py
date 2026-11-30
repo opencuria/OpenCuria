@@ -21,8 +21,9 @@ from tests.support.git import FakeGitRuntime, commit_file, git, make_repo
 class EditorRuntime(FakeGitRuntime):
     """Run the production editor scripts against the translated workspace."""
 
-    async def exec_command_wait(self, instance_id, command, workdir=None, env=None,
-                                *, max_output: int):
+    async def exec_command_wait(
+        self, instance_id, command, workdir=None, env=None, *, max_output: int
+    ):
         if command[:2] == ["python3", "-c"]:
             script = command[2].replace(
                 'root="/workspace"', f"root={self.workspace_root!r}"
@@ -33,8 +34,13 @@ class EditorRuntime(FakeGitRuntime):
                     payload[key] = self.host_path(payload[key])
             argv = ["python3", "-c", script, json.dumps(payload)]
             result = await asyncio.to_thread(
-                subprocess.run, argv, cwd=self.host_path(workdir), capture_output=True,
-                text=True, timeout=15, check=False,
+                subprocess.run,
+                argv,
+                cwd=self.host_path(workdir),
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
             )
             return result.returncode, result.stdout + result.stderr
         if command[:3] == ["rm", "-f", "--"]:
@@ -59,7 +65,9 @@ class Editor:
         self.workspace_id = uuid.uuid4()
         info = WorkspaceInfo(self.workspace_id, "editor-instance", "running")
         self.git = GitService(lambda _: info, lambda _: runtime)
-        self.files = FileManager(get_cached=lambda _: info, get_runtime=lambda _: runtime)
+        self.files = FileManager(
+            get_cached=lambda _: info, get_runtime=lambda _: runtime
+        )
 
     async def op(self, operation: str, **args) -> dict:
         return await self.git.execute_git_operation(
@@ -101,7 +109,9 @@ def editor(tmp_path: Path, git_env: None) -> Editor:
     return Editor(tmp_path)
 
 
-async def test_partial_stage_unstage_and_revert_keep_other_hunks(editor: Editor) -> None:
+async def test_partial_stage_unstage_and_revert_keep_other_hunks(
+    editor: Editor,
+) -> None:
     original = "one\ntwo\nthree\nfour\nfive\nsix\n"
     commit_file(editor.repo, "source.txt", original, "Source")
     (editor.repo / "source.txt").write_text("one\nTWO\nthree\nfour\nFIVE\nsix\n")
@@ -114,11 +124,13 @@ async def test_partial_stage_unstage_and_revert_keep_other_hunks(editor: Editor)
     # A stale click never applies the same patch to a different state.
     assert (await editor.op("discard_patch", **args))["code"] == "stale_document"
 
-    _, unstaged = await editor.patch("unstage_patch", "source.txt", first,
-                                     old_path="source.txt")
+    _, unstaged = await editor.patch(
+        "unstage_patch", "source.txt", first, old_path="source.txt"
+    )
     assert unstaged["ok"] and editor.index("source.txt") == original
-    _, reverted = await editor.patch("discard_patch", "source.txt",
-                                     "@@ -5,1 +5,1 @@\n-five\n+FIVE\n")
+    _, reverted = await editor.patch(
+        "discard_patch", "source.txt", "@@ -5,1 +5,1 @@\n-five\n+FIVE\n"
+    )
     assert reverted["ok"]
     assert (editor.repo / "source.txt").read_text() == original.replace("two", "TWO")
 
@@ -134,8 +146,9 @@ async def test_new_files_and_missing_sides(editor: Editor) -> None:
     _, staged = await editor.patch("stage_patch", path, "@@ -0,0 +2,1 @@\n+second\n")
     assert staged["ok"] and editor.index(path) == "second\n"
     assert not (editor.repo / "INJECTED").exists()
-    _, unstaged = await editor.patch("unstage_patch", path,
-                                     "@@ -0,0 +1,1 @@\n+second\n", old_path=path)
+    _, unstaged = await editor.patch(
+        "unstage_patch", path, "@@ -0,0 +1,1 @@\n+second\n", old_path=path
+    )
     assert unstaged["ok"] and git(editor.repo, "ls-files", "--", path) == ""
     assert (editor.repo / path).read_text() == "first\nsecond\n"
 
@@ -161,13 +174,16 @@ async def test_unstage_keeps_renames_and_rejects_a_changed_head(editor: Editor) 
     (editor.repo / "new.txt").write_text("a\nB\n")
     git(editor.repo, "add", "new.txt")
 
-    _, result = await editor.patch("unstage_patch", "new.txt", "@@ -2 +2 @@\n-b\n+B\n",
-                                   old_path="old.txt")
+    _, result = await editor.patch(
+        "unstage_patch", "new.txt", "@@ -2 +2 @@\n-b\n+B\n", old_path="old.txt"
+    )
 
     assert result["ok"], result
     assert editor.index("new.txt") == "a\nb\n"
     assert (editor.repo / "new.txt").read_text() == "a\nB\n"
-    assert "R100\told.txt\tnew.txt" in git(editor.repo, "diff", "--cached", "--name-status")
+    assert "R100\told.txt\tnew.txt" in git(
+        editor.repo, "diff", "--cached", "--name-status"
+    )
 
     git(editor.repo, "commit", "-qm", "rename")
     commit_file(editor.repo, "README.md", "changed\n", "Second")
@@ -186,8 +202,9 @@ async def test_patches_and_paths_fail_closed(
 ) -> None:
     (editor.repo / "README.md").write_text("changed\n")
     (editor.repo / "victim").write_text("secret\n")
-    args, failed = await editor.patch("stage_patch", "README.md",
-                                      "@@ -1 +1 @@\n-wrong\n+new\n")
+    args, failed = await editor.patch(
+        "stage_patch", "README.md", "@@ -1 +1 @@\n-wrong\n+new\n"
+    )
     assert failed["code"] == "patch_failed"
     for smuggled in (
         "diff --git a/other b/other\n",
@@ -217,8 +234,9 @@ async def test_paths_stay_exact_and_literal(editor: Editor) -> None:
 
     assert (await editor.content(exact))["content"] == "original\n"
     assert (await editor.content(exact, "worktree"))["content"] == "edited\n"
-    assert (await editor.patch("stage_patch", exact,
-                               "@@ -1 +1 @@\n-original\n+edited\n"))[1]["ok"]
+    assert (
+        await editor.patch("stage_patch", exact, "@@ -1 +1 @@\n-original\n+edited\n")
+    )[1]["ok"]
     assert editor.index(exact) == "edited\n"
     assert editor.index(exact.strip()) == "sibling\n"
     assert (await editor.op("unstage", paths=[exact]))["ok"]
@@ -229,7 +247,9 @@ async def test_paths_stay_exact_and_literal(editor: Editor) -> None:
 
     (editor.root / " padded ").write_text("exact file\n")
     (editor.root / " padded").write_text("must stay unchanged\n")
-    opened = await editor.files.read_editor_file(editor.workspace_id, "/workspace/ padded ")
+    opened = await editor.files.read_editor_file(
+        editor.workspace_id, "/workspace/ padded "
+    )
     assert opened["content"] == "exact file\n"
     saved = await editor.files.save_editor_file(
         editor.workspace_id, "/workspace/ padded ", "changed\n", opened["revision"]
@@ -249,7 +269,9 @@ async def test_save_preserves_encoding_and_mode_and_rejects_stale_writes(
     assert opened["content"] == "#!/bin/sh\r\necho ä\r\n"
 
     saved = await files.save_editor_file(
-        workspace_id, "/workspace/script.sh", "#!/bin/sh\r\necho ö\r\n",
+        workspace_id,
+        "/workspace/script.sh",
+        "#!/bin/sh\r\necho ö\r\n",
         opened["revision"],
     )
 
@@ -260,14 +282,20 @@ async def test_save_preserves_encoding_and_mode_and_rejects_stale_writes(
         workspace_id, "/workspace/script.sh", "do not overwrite", opened["revision"]
     )
     assert stale["code"] == "stale_document"
-    created = await files.save_editor_file(workspace_id, "/workspace/new.txt", "", "missing")
+    created = await files.save_editor_file(
+        workspace_id, "/workspace/new.txt", "", "missing"
+    )
     assert created["ok"] and (editor.root / "new.txt").read_bytes() == b""
 
     (editor.root / "file").write_text("original\n")
-    revision = (await files.read_editor_file(workspace_id, "/workspace/file"))["revision"]
+    revision = (await files.read_editor_file(workspace_id, "/workspace/file"))[
+        "revision"
+    ]
     results = await asyncio.gather(
-        *(files.save_editor_file(workspace_id, "/workspace/file", text, revision)
-          for text in ("first\n", "second\n"))
+        *(
+            files.save_editor_file(workspace_id, "/workspace/file", text, revision)
+            for text in ("first\n", "second\n")
+        )
     )
     assert sorted(str(r.get("ok") or r.get("code")) for r in results) == [
         "True",
@@ -278,8 +306,11 @@ async def test_save_preserves_encoding_and_mode_and_rejects_stale_writes(
 
 @pytest.mark.parametrize(
     "data,code",
-    [(b"\x00binary", "binary_file"), (b"\xff", "binary_file"),
-     (b"x" * (5 * 1024 * 1024 + 1), "file_too_large")],
+    [
+        (b"\x00binary", "binary_file"),
+        (b"\xff", "binary_file"),
+        (b"x" * (5 * 1024 * 1024 + 1), "file_too_large"),
+    ],
     ids=["nul", "invalid-utf8", "too-large"],
 )
 async def test_read_never_returns_partial_or_binary_text(

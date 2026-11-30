@@ -132,7 +132,9 @@ class DesktopLeases(DesktopRecordings):
     async def _verify_binding(self, workspace_id: uuid.UUID) -> None:
         if (runtime := await self._qemu_display(workspace_id)) is not None:
             if not await self._probe_qemu_display(runtime, workspace_id):
-                raise RuntimeError("Desktop binding verification failed: display unavailable")
+                raise RuntimeError(
+                    "Desktop binding verification failed: display unavailable"
+                )
             return
         # XOpenDisplay performs an actual authenticated X11 handshake. ctypes
         # uses the guest's libX11, with no Python package dependency.
@@ -149,7 +151,9 @@ class DesktopLeases(DesktopRecordings):
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         rc, output = await runtime.exec_command_wait(
-            info.instance_id, ["python3", "-c", code], env=self._desktop_env(),
+            info.instance_id,
+            ["python3", "-c", code],
+            env=self._desktop_env(),
             max_output=COMMAND_OUTPUT_LIMIT,
         )
         if rc != 0:

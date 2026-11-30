@@ -75,7 +75,6 @@ class DummyRuntime:
         return "172.22.0.2"
 
 
-
 class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()

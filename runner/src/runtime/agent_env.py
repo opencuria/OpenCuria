@@ -28,13 +28,31 @@ WINDOWS_AGENT_PATH = (
 #: Without them native programs misbehave, e.g. the shell creates
 #: ``%SystemDrive%\ProgramData`` literally below the working directory.
 WINDOWS_SYSTEM_ENV = (
-    "SYSTEMDRIVE", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "OS",
-    "PROGRAMDATA", "ALLUSERSPROFILE", "PUBLIC", "PROGRAMFILES",
-    "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES",
-    "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "PROCESSOR_ARCHITECTURE",
-    "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION",
-    "NUMBER_OF_PROCESSORS", "COMPUTERNAME", "USERNAME", "USERDOMAIN",
-    "TEMP", "TMP",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "OS",
+    "PROGRAMDATA",
+    "ALLUSERSPROFILE",
+    "PUBLIC",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)",
+    "COMMONPROGRAMW6432",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER",
+    "PROCESSOR_LEVEL",
+    "PROCESSOR_REVISION",
+    "NUMBER_OF_PROCESSORS",
+    "COMPUTERNAME",
+    "USERNAME",
+    "USERDOMAIN",
+    "TEMP",
+    "TMP",
 )
 
 _AGENT_DESKTOP_ENV = {"DISPLAY": ":1", "XAUTHORITY": "/root/.Xauthority"}
@@ -103,6 +121,7 @@ _AGENT_ENV_ALLOWLIST = frozenset(
     }
 )
 
+
 def validate_config_root(config_root: object) -> str:
     """Require a clean absolute root; production callers use the fixed root."""
     if (
@@ -117,6 +136,7 @@ def validate_config_root(config_root: object) -> str:
     ):
         raise ValueError("Invalid managed Claude config root")
     return config_root
+
 
 def _validate_agent_config_dir(value: object, config_root: str) -> str:
     """Require the engine's absolute, session-scoped config directory."""
@@ -134,6 +154,7 @@ def _validate_agent_config_dir(value: object, config_root: str) -> str:
         raise ValueError("Invalid Claude config directory")
     return value
 
+
 def _config_root_for_env(
     env: dict[str, str] | None, config_root: str = ISOLATED_AGENT_CONFIG_ROOT
 ) -> str:
@@ -142,6 +163,7 @@ def _config_root_for_env(
     config_dir = (env or {}).get("CLAUDE_CONFIG_DIR")
     _validate_agent_config_dir(config_dir, config_root)
     return config_root
+
 
 def isolated_agent_profile(
     env: dict[str, str] | None,
@@ -167,6 +189,7 @@ def isolated_agent_profile(
         return "codex", root
     return "claude", _config_root_for_env(env, config_root)
 
+
 def _validate_codex_config_dir(value: object, root: str) -> str:
     """Codex config is UUID-session scoped, with an optional safe resume suffix."""
     value = _validate_agent_config_dir(value, root)
@@ -174,6 +197,7 @@ def _validate_codex_config_dir(value: object, root: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", session):
         raise ValueError("Invalid Codex config directory")
     return value
+
 
 def isolated_agent_env(
     env: dict[str, str] | None,
@@ -252,6 +276,7 @@ def isolated_agent_env(
             raise ValueError("Invalid Claude agent limit")
         result[key] = value
     return result
+
 
 def isolated_agent_env_preamble(
     env: dict[str, str] | None,

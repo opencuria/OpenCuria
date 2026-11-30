@@ -306,9 +306,7 @@ async def test_restart_recovers_stop_checkpoint_without_rerun(tmp_path):
     service.journal = journal
     handler = AsyncMock()
     socket = Socket(handler)
-    executor = make_executor(
-        socket, journal, reconciler=service.publication_evidence
-    )
+    executor = make_executor(socket, journal, reconciler=service.publication_evidence)
     await executor.replay()
     assert journal.lookup(OPERATION)[1] == "workspace:stopped"
     assert journal.lookup(OPERATION)[2]["credentials_present"] is False
@@ -423,19 +421,28 @@ async def test_confirmed_workspace_checkpoint_prevents_recovery_shutdown(tmp_pat
     executor.journal.close()
 
 
-@pytest.mark.parametrize("event,valid", [
-    ("task:create_workspace", True),
-    ("task:create_workspace_from_image_instance", True),
-    ("task:stop_workspace", False),
-    ("task:remove_workspace", False),
-])
+@pytest.mark.parametrize(
+    "event,valid",
+    [
+        ("task:create_workspace", True),
+        ("task:create_workspace_from_image_instance", True),
+        ("task:stop_workspace", False),
+        ("task:remove_workspace", False),
+    ],
+)
 def test_workspace_allocation_ownership_survives_ack_restart(tmp_path, event, valid):
     journal = Journal(str(tmp_path), defer_recovery=True)
     data = command()
     journal.begin(event, data)
-    journal.finish(OPERATION, "workspace:error", {
-        **data, "error": "interrupted", "outcome_known": False,
-    })
+    journal.finish(
+        OPERATION,
+        "workspace:error",
+        {
+            **data,
+            "error": "interrupted",
+            "outcome_known": False,
+        },
+    )
     journal.acknowledge(data)
     journal.close()
     journal = Journal(str(tmp_path), defer_recovery=True)
@@ -485,18 +492,33 @@ def test_known_failed_create_does_not_grant_allocation_ownership(tmp_path):
     journal = Journal(str(tmp_path), defer_recovery=True)
     try:
         journal.begin("task:create_workspace", command())
-        journal.finish(OPERATION, "workspace:error", {
-            **command(), "error": "Rejected before allocation", "outcome_known": True,
-        })
+        journal.finish(
+            OPERATION,
+            "workspace:error",
+            {
+                **command(),
+                "error": "Rejected before allocation",
+                "outcome_known": True,
+            },
+        )
         assert not journal.owns_workspace_allocation(WORKSPACE)
     finally:
         journal.close()
 
 
-@pytest.mark.parametrize("state", [
-    "running", "paused", "suspended", "stopping", "failed", "unknown", "stopped",
-    "exited",
-])
+@pytest.mark.parametrize(
+    "state",
+    [
+        "running",
+        "paused",
+        "suspended",
+        "stopping",
+        "failed",
+        "unknown",
+        "stopped",
+        "exited",
+    ],
+)
 def test_nonstopped_domain_observation_revokes_old_scrub_proof(tmp_path, state):
     journal = Journal(str(tmp_path), defer_recovery=True)
     incarnation = {"domain_uuid": "exact", "disk": {"inode": 1}}

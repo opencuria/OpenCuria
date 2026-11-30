@@ -146,7 +146,9 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
         """
         guest = await self._resolve_guest(instance_id)
         await self._create_cloud_init_iso(instance_id, guest=guest, action="generalize")
-        await asyncio.to_thread(self._serial_log_path(instance_id).unlink, missing_ok=True)
+        await asyncio.to_thread(
+            self._serial_log_path(instance_id).unlink, missing_ok=True
+        )
         domain = await asyncio.to_thread(self._get_domain, instance_id)
         await asyncio.to_thread(domain.create)
         await self._await_generalized(instance_id)
@@ -182,8 +184,12 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
         for line in log.splitlines():
             if "OPENCURIA_GENERALIZE_FAILED" in line:
                 reason = line.split("OPENCURIA_GENERALIZE_FAILED", 1)[1].strip()[:300]
-        logger.warning("vm_guest_generalize_failed", instance_id=instance_id, reason=reason)
-        raise OperationError(GENERALIZE_FAILED, f"Guest generalization failed: {reason}")
+        logger.warning(
+            "vm_guest_generalize_failed", instance_id=instance_id, reason=reason
+        )
+        raise OperationError(
+            GENERALIZE_FAILED, f"Guest generalization failed: {reason}"
+        )
 
     async def build_image(
         self,
@@ -278,7 +284,9 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
             if guest.name == LINUX:
                 disk = await self._prepare_build_instance(instance_id, base_image)
             else:
-                disk = await self._prepare_build_instance(instance_id, base_image, guest)
+                disk = await self._prepare_build_instance(
+                    instance_id, base_image, guest
+                )
             await self._wait_for_ssh(instance_id)
             await self._wait_for_cloud_init(instance_id)
 
@@ -301,6 +309,7 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
                 info.size = len(script_bytes)
                 tar.addfile(info, io.BytesIO(script_bytes))
             archive.seek(0)
+
             async def provision() -> None:
                 await self.put_archive(instance_id, "/tmp", archive.getvalue())
                 await self._stream_ssh_process(

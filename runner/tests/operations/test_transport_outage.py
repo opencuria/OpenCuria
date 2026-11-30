@@ -33,9 +33,7 @@ class LocalRuntime:
     async def list_workspaces(self) -> list[RuntimeWorkspaceInfo]:
         if not self.workspace_id:
             return []
-        return [
-            RuntimeWorkspaceInfo(self.workspace_id, self.workspace_id, "running")
-        ]
+        return [RuntimeWorkspaceInfo(self.workspace_id, self.workspace_id, "running")]
 
     async def workspace_incarnation(self, workspace_id: str):
         if workspace_id != self.workspace_id:
@@ -60,7 +58,8 @@ async def test_wire_outage_keeps_lifecycle_and_replays_durable_terminal_once(tmp
 
     runtime = LocalRuntime()
     settings = RunnerSettings(
-        backend_url=f"http://127.0.0.1:{port}", state_dir=str(tmp_path),
+        backend_url=f"http://127.0.0.1:{port}",
+        state_dir=str(tmp_path),
         inventory_interval=3600,
     )
     # Short ticks keep the integration test bounded without replacing clocks or
@@ -120,9 +119,15 @@ async def test_wire_outage_keeps_lifecycle_and_replays_durable_terminal_once(tmp
             applied.setdefault(data["operation_id"], envelope)
             await server.emit(
                 "operation:ack",
-                {key: data[key] for key in (
-                    "operation_id", "attempt", "target", "runner_id",
-                )},
+                {
+                    key: data[key]
+                    for key in (
+                        "operation_id",
+                        "attempt",
+                        "target",
+                        "runner_id",
+                    )
+                },
                 to=sid,
             )
 
@@ -149,9 +154,13 @@ async def test_wire_outage_keeps_lifecycle_and_replays_durable_terminal_once(tmp
         sid = await asyncio.wait_for(registered.get(), 8)
         workspace_id = str(uuid.uuid4())
         payload = {
-            "task_id": "wire-create", "operation_id": "wire-create",
-            "attempt": 1, "runner_id": "isolated-runner", "target": workspace_id,
-            "workspace_id": workspace_id, "repos": [],
+            "task_id": "wire-create",
+            "operation_id": "wire-create",
+            "attempt": 1,
+            "runner_id": "isolated-runner",
+            "target": workspace_id,
+            "workspace_id": workspace_id,
+            "repos": [],
             "base_image_path": "/isolated-test/base.qcow2",
         }
         await backend.emit("task:create_workspace", payload, to=sid)

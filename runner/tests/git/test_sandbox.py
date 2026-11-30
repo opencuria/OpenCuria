@@ -40,8 +40,16 @@ def _ran_data_command(argvs: list[list[str]]) -> bool:
 
 
 def _external_gitdir(ws: GitWorkspace, ext: Path) -> list[str]:
-    git(ext, "init", "-q", "-b", "main", "--separate-git-dir", str(ext / "x.git"),
-        str(ws.root / "evil"))
+    git(
+        ext,
+        "init",
+        "-q",
+        "-b",
+        "main",
+        "--separate-git-dir",
+        str(ext / "x.git"),
+        str(ws.root / "evil"),
+    )
     return [str(ext)]
 
 
@@ -95,8 +103,16 @@ async def test_internal_worktrees_and_submodules_are_accepted(ws: GitWorkspace) 
     main = make_repo(ws.root / "main")
     git(main, "worktree", "add", "-q", str(ws.root / "wt"))
     make_repo(ws.root / "subsrc")
-    git(main, "-c", "protocol.file.allow=always", "submodule", "add", "-q",
-        str(ws.root / "subsrc"), "sub")
+    git(
+        main,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        str(ws.root / "subsrc"),
+        "sub",
+    )
     git(main, "commit", "-qm", "add sub")
 
     for repo in ("main", "wt", "main/sub"):
@@ -109,8 +125,11 @@ async def test_internal_worktrees_and_submodules_are_accepted(ws: GitWorkspace) 
 
 @pytest.mark.parametrize(
     "repo,code",
-    [("/etc/passwd", "not_a_repo"), ("/workspace/plain", "not_a_repo"),
-     ("/workspace/repo/sub", "not_a_repo")],
+    [
+        ("/etc/passwd", "not_a_repo"),
+        ("/workspace/plain", "not_a_repo"),
+        ("/workspace/repo/sub", "not_a_repo"),
+    ],
 )
 async def test_explicit_roots_must_be_repository_roots(
     ws: GitWorkspace, repo: str, code: str
@@ -167,8 +186,10 @@ async def test_distinct_external_common_dir_is_unsafe() -> None:
     assert "/outside" not in str(error.value)
 
 
-@pytest.mark.parametrize("failing,code", [("/workspace/repo", "not_a_repo"),
-                                          ("/workspace/repo/.git", "unsafe_repository")])
+@pytest.mark.parametrize(
+    "failing,code",
+    [("/workspace/repo", "not_a_repo"), ("/workspace/repo/.git", "unsafe_repository")],
+)
 async def test_realpath_failures_fail_closed(
     ws: GitWorkspace, failing: str, code: str
 ) -> None:
@@ -205,10 +226,14 @@ async def test_metadata_resolution_budget(ws: GitWorkspace) -> None:
     make_repo(ws.root / "main")
     git(ws.root / "main", "worktree", "add", "-q", str(ws.root / "linked"))
 
-    assert await ws.service._git_verify_repo_root(
-        ws.runtime, "i", "/workspace/main", {}
-    ) == "/workspace/main"
-    assert ws.argv_since(0) == [COMBINED_PROBE, ["realpath", "-m", "/workspace/main/.git"]]
+    assert (
+        await ws.service._git_verify_repo_root(ws.runtime, "i", "/workspace/main", {})
+        == "/workspace/main"
+    )
+    assert ws.argv_since(0) == [
+        COMBINED_PROBE,
+        ["realpath", "-m", "/workspace/main/.git"],
+    ]
 
     ws.runtime.calls.clear()
     await ws.service._git_verify_repo_root(ws.runtime, "i", "/workspace/linked", {})
@@ -271,4 +296,3 @@ async def test_guest_transport_failure_is_not_a_git_failure() -> None:
     runtime.is_transport_failure = lambda error: False
     payload = await service.execute_git_operation(workspace_id, "list_repos")
     assert payload["code"] == "git_failed"
-

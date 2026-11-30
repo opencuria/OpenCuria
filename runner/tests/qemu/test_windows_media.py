@@ -73,15 +73,23 @@ def test_local_iso_is_hashed_once_and_checked(tmp_path) -> None:
     # The cached digest is reused for an unchanged file.
     assert media._iso_digest(iso) == digest
 
-    wrong = _media(tmp_path / "cache", windows_iso=str(iso), windows_iso_sha256="0" * 64)
+    wrong = _media(
+        tmp_path / "cache", windows_iso=str(iso), windows_iso_sha256="0" * 64
+    )
     with pytest.raises(OperationRejectedError, match="checksum"):
         wrong.resolve_iso()
 
 
-def test_pinned_files_are_verified_and_replaced_when_corrupt(tmp_path, monkeypatch) -> None:
+def test_pinned_files_are_verified_and_replaced_when_corrupt(
+    tmp_path, monkeypatch
+) -> None:
     content = b"component"
-    pin = PinnedFile("c.bin", "https://example.invalid/c.bin",
-                     hashlib.sha256(content).hexdigest(), len(content))
+    pin = PinnedFile(
+        "c.bin",
+        "https://example.invalid/c.bin",
+        hashlib.sha256(content).hexdigest(),
+        len(content),
+    )
     media = _media(tmp_path)
     downloads = []
 
@@ -144,7 +152,8 @@ def test_generalize_survives_packages_that_refuse_removal() -> None:
 
 
 @pytest.mark.skipif(
-    not (shutil.which("genisoimage") or shutil.which("mkisofs")) or not shutil.which("isoinfo"),
+    not (shutil.which("genisoimage") or shutil.which("mkisofs"))
+    or not shutil.which("isoinfo"),
     reason="ISO tools are not installed",
 )
 def test_setup_media_layout(tmp_path, monkeypatch) -> None:
@@ -158,7 +167,10 @@ def test_setup_media_layout(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(media, "ensure_pinned", pinned)
     iso = media.build_setup_iso("pro", tmp_path / "setup.iso")
     listing = subprocess.run(
-        ["isoinfo", "-J", "-f", "-i", str(iso)], capture_output=True, text=True, check=True
+        ["isoinfo", "-J", "-f", "-i", str(iso)],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.split()
     assert "/autounattend.xml" in listing
     for name in windows_media.SETUP_SCRIPTS:
@@ -166,7 +178,8 @@ def test_setup_media_layout(tmp_path, monkeypatch) -> None:
     assert f"/installers/{windows_media.MSYS2.name}" in listing
     manifest = subprocess.run(
         ["isoinfo", "-J", "-x", "/opencuria/media.json", "-i", str(iso)],
-        capture_output=True, check=True,
+        capture_output=True,
+        check=True,
     ).stdout
     assert json.loads(manifest)["msys2_packages"] == list(windows_media.MSYS2_PACKAGES)
     assert not (tmp_path / "setup.iso.stage").exists()
@@ -223,7 +236,10 @@ def test_results_come_only_from_the_scripts_json_line() -> None:
         "code": "0xC004F074",
     }
     assert _parse_result(1, "boom") == {"status": "failed", "code": "exit_1"}
-    assert _parse_result(0, '{"status":"maybe"}') == {"status": "failed", "code": "exit_0"}
+    assert _parse_result(0, '{"status":"maybe"}') == {
+        "status": "failed",
+        "code": "exit_0",
+    }
 
 
 class _Runtime:
@@ -253,7 +269,7 @@ async def test_product_key_travels_on_stdin_only() -> None:
         uuid.uuid4(), {"mode": "key", "product_key": KEY}
     )
     assert result == {"status": "activated", "code": ""}
-    (command, stdin), = runtime.calls
+    ((command, stdin),) = runtime.calls
     assert KEY not in " ".join(command)
     assert json.loads(stdin) == {"mode": "key", "product_key": KEY}
     path, archive = runtime.archives[0]

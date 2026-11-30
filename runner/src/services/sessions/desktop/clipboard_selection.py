@@ -152,15 +152,10 @@ class _XFixes:
                     and notification.subtype == 0
                     and notification.selection == self._selection
                     and notification.owner
-                    and (
-                        previous_owner is None
-                        or notification.owner != previous_owner
-                    )
+                    and (previous_owner is None or notification.owner != previous_owner)
                 ):
                     return int(notification.owner)
-            threading.Event().wait(
-                min(0.01, max(0.0, deadline - time.monotonic()))
-            )
+            threading.Event().wait(min(0.01, max(0.0, deadline - time.monotonic())))
         raise ClipboardSelectionError
 
     def wait_for_owner(self, previous_owner: int, deadline: float) -> int:
@@ -204,10 +199,7 @@ def _clipboard_targets(deadline: float) -> set[str] | None:
         result = _run_xclip_read("TARGETS", deadline)
         if result.returncode != 0:
             return None
-        return {
-            item.decode("ascii")
-            for item in result.stdout.split()
-        }
+        return {item.decode("ascii") for item in result.stdout.split()}
     except (ClipboardSelectionError, UnicodeDecodeError):
         return None
 
@@ -237,9 +229,7 @@ def _read_clipboard(deadline: float, *, owner_exists: bool) -> bytes:
     return result.stdout
 
 
-def _read_previous_plain_text(
-    targets: set[str], deadline: float
-) -> bytes | None:
+def _read_previous_plain_text(targets: set[str], deadline: float) -> bytes | None:
     """Snapshot a supported text target in UTF-8 for the temporary owner."""
     # UTF8_STRING conversion is the safest path even when the owner advertises
     # only TEXT/COMPOUND_TEXT or a text/plain target.
@@ -365,15 +355,9 @@ def copy_selection(shift: bool) -> str:
             targets = _clipboard_targets(deadline)
             # Clipboard contents may change independently of runner keyboard
             # calls; never restore a stale snapshot over a newer owner.
-            if (
-                xfixes.owner() == previous_owner
-                and _is_plain_text_only(targets)
-            ):
+            if xfixes.owner() == previous_owner and _is_plain_text_only(targets):
                 previous_text = _read_previous_plain_text(targets, deadline)
-                if (
-                    previous_text is not None
-                    and xfixes.owner() == previous_owner
-                ):
+                if previous_text is not None and xfixes.owner() == previous_owner:
                     process = _start_temporary_owner(
                         previous_text, deadline, xfixes, previous_owner
                     )
@@ -392,9 +376,7 @@ def copy_selection(shift: bool) -> str:
         # Discard setup notifications; only events after the single chord count.
         xfixes._drain_events()
         _run_copy_key(shift, deadline)
-        new_owner = xfixes.wait_for_copy(
-            min(deadline, time.monotonic() + _COPY_WAIT_S)
-        )
+        new_owner = xfixes.wait_for_copy(min(deadline, time.monotonic() + _COPY_WAIT_S))
         fresh_text = _read_clipboard(deadline, owner_exists=True)
         if xfixes.owner() != new_owner:
             raise ClipboardSelectionError

@@ -58,7 +58,8 @@ async def helper_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[HelperCase]:
     monkeypatch.setattr(
-        "src.services.sessions.streams.start.STREAM_CONTROL_ROOT", str(tmp_path / "control")
+        "src.services.sessions.streams.start.STREAM_CONTROL_ROOT",
+        str(tmp_path / "control"),
     )
     workspace = uuid.uuid4()
     owner = {"lease_id": str(uuid.uuid4()), "epoch": str(uuid.uuid4())}
@@ -182,7 +183,9 @@ async def test_helper_rejects_ended_or_mismatched_lease(
     if ended == "closing":
         await case.leases.mark_closing(case.owner["lease_id"])
     elif ended == "expired":
-        monkeypatch.setattr("src.services.sessions.streams.start.time.time", lambda: 1e12)
+        monkeypatch.setattr(
+            "src.services.sessions.streams.start.time.time", lambda: 1e12
+        )
     owner = dict(case.owner)
     if ended == "stale":
         owner["epoch"] = "old-epoch"

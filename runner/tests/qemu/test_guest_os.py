@@ -93,12 +93,19 @@ def test_windows_definition_meets_windows_11_requirements() -> None:
 
     os_node = root.find("./os")
     assert os_node.get("firmware") == "efi"
-    features = {f.get("name"): f.get("enabled") for f in os_node.findall("./firmware/feature")}
+    features = {
+        f.get("name"): f.get("enabled") for f in os_node.findall("./firmware/feature")
+    }
     assert features == {"secure-boot": "yes", "enrolled-keys": "yes"}
     assert root.find("./features/smm").get("state") == "on"
     assert root.find("./features/hyperv/synic").get("state") == "on"
     topology = root.find("./cpu/topology")
-    assert topology.attrib == {"sockets": "1", "dies": "1", "cores": "6", "threads": "1"}
+    assert topology.attrib == {
+        "sockets": "1",
+        "dies": "1",
+        "cores": "6",
+        "threads": "1",
+    }
     assert root.find("./devices/tpm/backend").attrib == {
         "type": "emulator",
         "version": "2.0",
@@ -181,7 +188,10 @@ async def test_windows_guests_follow_the_host_libvirt(
     runtime._create_cloud_init_iso = AsyncMock(return_value=tmp_path / "seed.iso")
 
     await runtime._define_and_start_guest(
-        "ws", guest=guest_for(WINDOWS), disk=tmp_path / "ws.qcow2", vcpus=2,
+        "ws",
+        guest=guest_for(WINDOWS),
+        disk=tmp_path / "ws.qcow2",
+        vcpus=2,
         memory_mb=4096,
     )
 
@@ -201,8 +211,12 @@ def test_guests_without_network_have_no_interface() -> None:
 
 
 def test_seed_files_follow_the_guest() -> None:
-    spec = SeedSpec(bootstrap_id="id-1", public_key="ssh-ed25519 KEY", vm_ip="10.0.0.2",
-                    gateway="10.0.0.1")
+    spec = SeedSpec(
+        bootstrap_id="id-1",
+        public_key="ssh-ed25519 KEY",
+        vm_ip="10.0.0.2",
+        gateway="10.0.0.1",
+    )
     linux = guest_for(LINUX).seed_files(spec)
     assert set(linux) == {"user-data", "meta-data", "network-config"}
     assert "instance-id: id-1" in linux["meta-data"]
@@ -249,7 +263,9 @@ def test_guest_selection() -> None:
     with pytest.raises(ValueError):
         validate_guest_os("macos")
     windows = guest_for(WINDOWS)
-    assert windows.dhcp and windows.compress_publication and windows.generalize_on_publish
+    assert (
+        windows.dhcp and windows.compress_publication and windows.generalize_on_publish
+    )
     assert "powershell.exe" in windows.build_script().command
     assert guest_for(LINUX).build_script().command == (
         "sudo -E bash /tmp/opencuria-image-build.sh"
@@ -290,7 +306,9 @@ def test_image_guest_comes_from_the_manifest(tmp_path) -> None:
 async def test_guest_is_read_from_domain_metadata_and_cached(tmp_path) -> None:
     runtime = _runtime(tmp_path)
     domain = MagicMock()
-    domain.XMLDesc.return_value = ET.tostring(_xml(guest_for(WINDOWS)), encoding="unicode")
+    domain.XMLDesc.return_value = ET.tostring(
+        _xml(guest_for(WINDOWS)), encoding="unicode"
+    )
     runtime._get_domain = MagicMock(return_value=domain)
 
     assert (await runtime._resolve_guest("ws")).name == WINDOWS
@@ -321,7 +339,9 @@ async def test_generalize_result_comes_from_the_serial_log(tmp_path) -> None:
     runtime._get_domain = MagicMock(return_value=_shutoff_domain())
     log = runtime._serial_log_path("copy")
 
-    log.write_text("boot noise\r\nopencuria-bootstrap: generalizing\r\nOPENCURIA_GENERALIZE_OK\r\n")
+    log.write_text(
+        "boot noise\r\nopencuria-bootstrap: generalizing\r\nOPENCURIA_GENERALIZE_OK\r\n"
+    )
     await runtime._await_generalized("copy")
 
     log.write_text("OPENCURIA_GENERALIZE_FAILED sysprep failed (0x8007): appx\r\n")
@@ -349,8 +369,13 @@ async def test_generalize_wait_is_bounded(tmp_path) -> None:
 
 def test_serial_lines_strip_control_characters(tmp_path) -> None:
     log = tmp_path / "serial.log"
-    log.write_bytes(b"\x1b[2Jopencuria-setup: installing MSYS2\r\nnoise\r\nopencuria-setup: done\r\n")
-    assert QemuRuntime._serial_lines(log, "opencuria-setup: ") == ["installing MSYS2", "done"]
+    log.write_bytes(
+        b"\x1b[2Jopencuria-setup: installing MSYS2\r\nnoise\r\nopencuria-setup: done\r\n"
+    )
+    assert QemuRuntime._serial_lines(log, "opencuria-setup: ") == [
+        "installing MSYS2",
+        "done",
+    ]
     assert QemuRuntime._serial_lines(tmp_path / "missing.log", "") == []
 
 
@@ -359,8 +384,12 @@ def _capture_runtime(tmp_path: Path, guest: str) -> QemuRuntime:
     runtime._snapshot_dir = tmp_path
     runtime._managed_image_path = lambda reference: tmp_path / f"{reference}.qcow2"
     runtime._guest_cache["ws"] = guest
-    published = {"created_at": "2026-11-15T00:00:00+00:00", "size_bytes": 7,
-                 "min_disk_size_gb": 64, "virtual_size_bytes": 64 * 1024**3}
+    published = {
+        "created_at": "2026-11-15T00:00:00+00:00",
+        "size_bytes": 7,
+        "min_disk_size_gb": 64,
+        "virtual_size_bytes": 64 * 1024**3,
+    }
     runtime._publish_capture = AsyncMock(return_value=published)
     runtime._prepare_capture_copy = AsyncMock(return_value=tmp_path / "copy.qcow2")
     runtime._await_generalized = AsyncMock()
@@ -372,10 +401,15 @@ _IMAGE = "11111111-1111-4111-8111-111111111111"
 _OPERATION = "22222222-2222-4222-8222-222222222222"
 
 
-async def test_windows_capture_generalizes_a_copy_and_keeps_the_source(tmp_path) -> None:
+async def test_windows_capture_generalizes_a_copy_and_keeps_the_source(
+    tmp_path,
+) -> None:
     runtime = _capture_runtime(tmp_path, WINDOWS)
     await runtime.create_image_instance(
-        "ws", "Captured", image_instance_id=_IMAGE, operation_id=_OPERATION,
+        "ws",
+        "Captured",
+        image_instance_id=_IMAGE,
+        operation_id=_OPERATION,
         credential_clean=True,
     )
     copy_id = f"image-capture-{_OPERATION}"
@@ -388,22 +422,32 @@ async def test_windows_capture_generalizes_a_copy_and_keeps_the_source(tmp_path)
     runtime._cleanup_build_instance.assert_awaited_once_with(copy_id)
 
 
-async def test_failed_generalize_removes_the_copy_and_publishes_nothing(tmp_path) -> None:
+async def test_failed_generalize_removes_the_copy_and_publishes_nothing(
+    tmp_path,
+) -> None:
     runtime = _capture_runtime(tmp_path, WINDOWS)
     runtime._await_generalized.side_effect = OperationError(GENERALIZE_FAILED, "x")
     with pytest.raises(OperationError):
         await runtime.create_image_instance(
-            "ws", "Captured", image_instance_id=_IMAGE, operation_id=_OPERATION,
+            "ws",
+            "Captured",
+            image_instance_id=_IMAGE,
+            operation_id=_OPERATION,
             credential_clean=True,
         )
     runtime._publish_capture.assert_not_awaited()
-    runtime._cleanup_build_instance.assert_awaited_once_with(f"image-capture-{_OPERATION}")
+    runtime._cleanup_build_instance.assert_awaited_once_with(
+        f"image-capture-{_OPERATION}"
+    )
 
 
 async def test_linux_capture_publishes_the_source_disk_unchanged(tmp_path) -> None:
     runtime = _capture_runtime(tmp_path, LINUX)
     await runtime.create_image_instance(
-        "ws", "Captured", image_instance_id=_IMAGE, operation_id=_OPERATION,
+        "ws",
+        "Captured",
+        image_instance_id=_IMAGE,
+        operation_id=_OPERATION,
         credential_clean=True,
     )
     runtime._prepare_capture_copy.assert_not_awaited()
@@ -446,7 +490,10 @@ async def test_reconfigure_keeps_the_cpu_topology_in_sync(monkeypatch) -> None:
     root = ET.fromstring(runtime._libvirt_conn.return_value.defineXML.call_args.args[0])
     assert root.find("./vcpu").text == "6"
     assert root.find("./cpu/topology").attrib == {
-        "sockets": "1", "dies": "1", "cores": "6", "threads": "1",
+        "sockets": "1",
+        "dies": "1",
+        "cores": "6",
+        "threads": "1",
     }
     # Firmware, TPM and the display survive a resource change.
     assert root.find("./os").get("firmware") == "efi"
@@ -472,7 +519,10 @@ def test_windows_guest_token_combines_instance_and_boot_counter() -> None:
         "Session Manager/Memory Management/PrefetchParameters/BootId"
     )
     namespace = _token_namespace(
-        {key: (7).to_bytes(4, "little"), "/c/ProgramData/opencuria/instance-id": b"seed-1\r\n"}
+        {
+            key: (7).to_bytes(4, "little"),
+            "/c/ProgramData/opencuria/instance-id": b"seed-1\r\n",
+        }
     )
     assert namespace["guest_token"]() == {
         "boot_id": "windows-seed-1-7",
@@ -548,7 +598,9 @@ async def test_oversized_windows_commands_are_uploaded_first(tmp_path) -> None:
     assert command in script
 
 
-async def test_windows_terminals_start_through_a_single_token_launcher(tmp_path) -> None:
+async def test_windows_terminals_start_through_a_single_token_launcher(
+    tmp_path,
+) -> None:
     runtime = _runtime(tmp_path)
     runtime._guest_cache["ws"] = WINDOWS
     ssh, calls = _upload_ssh()
@@ -599,7 +651,9 @@ async def test_clipboard_text_travels_on_stdin_to_the_session_task(tmp_path) -> 
 
     runtime = _runtime(tmp_path)
     runtime._guest_cache["ws"] = WINDOWS
-    answer = json.dumps({"ok": True, "text": b64.b64encode("zurück\r\nok".encode()).decode()})
+    answer = json.dumps(
+        {"ok": True, "text": b64.b64encode("zurück\r\nok".encode()).decode()}
+    )
     runtime.exec_with_input = AsyncMock(return_value=(0, answer + "\n", ""))
 
     text = await runtime.guest_clipboard("ws", "write", "geheim 🧪")
@@ -611,7 +665,9 @@ async def test_clipboard_text_travels_on_stdin_to_the_session_task(tmp_path) -> 
     assert b64.b64decode(request["text"]).decode() == "geheim 🧪"
     assert text == "zurück\nok"
 
-    runtime.exec_with_input = AsyncMock(return_value=(0, '{"ok": false, "error": "x"}', ""))
+    runtime.exec_with_input = AsyncMock(
+        return_value=(0, '{"ok": false, "error": "x"}', "")
+    )
     with pytest.raises(RuntimeError):
         await runtime.guest_clipboard("ws", "read")
     with pytest.raises(ValueError):

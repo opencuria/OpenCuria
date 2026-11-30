@@ -141,16 +141,17 @@ async def test_terminal_manager_pty_lifecycle_and_unknown_id_error() -> None:
     assert len(runtime.closed) == 1 and runtime.closed[0].closed
 
 
-
-
 class _ComposedRuntime:
-
     def __init__(self) -> None:
         self.clone_calls: list[tuple[str, str]] = []
         self.archives: list[tuple[str, str, bytes]] = []
 
     async def exec_command_wait(
-        self, instance_id: str, command, workdir=None, env=None,
+        self,
+        instance_id: str,
+        command,
+        workdir=None,
+        env=None,
         *,
         max_output: int,
     ) -> tuple[int, str]:
@@ -320,7 +321,12 @@ async def test_create_workspace_clones_with_persistent_credentials(
     assert "GITHUB_TOKEN=secret" in env_file
     assert "mock" in ssh_key
     assert clone_args.read_text().splitlines() == [
-        "clone", "--", repos[0], "clone", "--", repos[1],
+        "clone",
+        "--",
+        repos[0],
+        "clone",
+        "--",
+        repos[1],
     ]
     assert not (tmp_path / "injected").exists()
     assert service.registry.get_cached(workspace_id).status == "running"

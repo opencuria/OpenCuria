@@ -52,7 +52,9 @@ def _setup():
         instance_id="instance-1",
         status="running",
     )
-    interface = WebSocketInterface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
+    interface = WebSocketInterface(
+        service, RunnerSettings(state_dir=tempfile.mkdtemp())
+    )
     interface._sio.emit = AsyncMock()
     interface._sio.call = AsyncMock(return_value={"ok": True})
     handlers = interface._sio.handlers["/"]
@@ -68,23 +70,36 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {**payload, "ok": True, "closed": False})
         svc.streams.stream_close.side_effect = RuntimeError("unverified")
         result = await handlers["workspace:stream_close"](payload)
-        self.assertEqual(result, {
-            **payload, "ok": False, "closed": False, "error": "unverified",
-        })
+        self.assertEqual(
+            result,
+            {
+                **payload,
+                "ok": False,
+                "closed": False,
+                "error": "unverified",
+            },
+        )
         interface._sio.emit.assert_not_awaited()
 
     async def test_natural_eof_does_not_confirm_unverified_termination(self) -> None:
         svc, _rt, ws_id, interface, handlers = _setup()
         svc.streams.stream_close = AsyncMock(return_value={"closed": False})
-        await handlers["workspace:stream_start"]({
-            "workspace_id": str(ws_id), "connection_id": "eof-unverified",
-            "kind": "process", "command": ["true"],
-        })
+        await handlers["workspace:stream_start"](
+            {
+                "workspace_id": str(ws_id),
+                "connection_id": "eof-unverified",
+                "kind": "process",
+                "command": ["true"],
+            }
+        )
         task = interface._running_tasks.get("stream:eof-unverified")
         if task:
             await task
-        notices = [call.args[1] for call in interface._sio.emit.await_args_list
-                   if call.args[0] == "workspace:stream_closed"]
+        notices = [
+            call.args[1]
+            for call in interface._sio.emit.await_args_list
+            if call.args[0] == "workspace:stream_closed"
+        ]
         self.assertTrue(notices)
         self.assertFalse(notices[-1]["closed"])
         self.assertIn("unverified", notices[-1]["error"])
@@ -391,10 +406,10 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         errors = [
             c.args[1]
             for c in interface._sio.emit.await_args_list
-            if c.args[0] == "workspace:stream_closed"
-            and c.args[1].get("error")
+            if c.args[0] == "workspace:stream_closed" and c.args[1].get("error")
         ]
         self.assertTrue(errors)
+
 
 class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
     """Chunks queued behind a pending ACK share one backend round trip."""

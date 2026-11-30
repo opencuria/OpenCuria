@@ -247,12 +247,15 @@ class QemuSSH(QemuNetwork):
         deadline = loop.time() + timeout
         while (remaining := deadline - loop.time()) > 0:
             try:
+
                 async def probe():
                     ssh = await self._get_ssh(instance_id)
                     return await ssh.run(guest.first_boot_probe(), check=False)
 
                 result = await asyncio.wait_for(probe(), min(10, remaining))
-                state = guest.first_boot_state(result.exit_status, str(result.stdout or ""))
+                state = guest.first_boot_state(
+                    result.exit_status, str(result.stdout or "")
+                )
                 if state == "degraded":
                     logger.warning("vm_cloud_init_degraded", instance_id=instance_id)
                 if state in ("done", "degraded"):
@@ -265,7 +268,9 @@ class QemuSSH(QemuNetwork):
                 pass
             except RuntimeError as exc:
                 cause = exc.__cause__
-                if not isinstance(cause, (OSError, asyncssh.Error, asyncio.TimeoutError)):
+                if not isinstance(
+                    cause, (OSError, asyncssh.Error, asyncio.TimeoutError)
+                ):
                     raise
                 if isinstance(cause, asyncssh.HostKeyNotVerifiable):
                     raise

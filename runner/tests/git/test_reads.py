@@ -41,7 +41,11 @@ def _frame(reads: list[tuple[int, str]]) -> str:
 
 def _run(argv: list[str], cwd: Path, env: dict | None = None) -> tuple[int, str]:
     result = subprocess.run(
-        argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        argv,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         timeout=10,
     )
     return result.returncode, result.stdout.decode()
@@ -117,7 +121,10 @@ async def test_list_and_snapshot_head_states(ws: GitWorkspace, state: str) -> No
     branch = "main" if state == "root" else None
     assert (listed[0]["current_branch"], listed[0]["head_hash"]) == (branch, head)
     expected_branch = None if state == "detached" else "main"
-    assert (snapshot["current_branch"], snapshot["head_hash"]) == (expected_branch, head)
+    assert (snapshot["current_branch"], snapshot["head_hash"]) == (
+        expected_branch,
+        head,
+    )
     if state == "unborn":
         assert snapshot["commits"] == []
 
@@ -249,12 +256,24 @@ async def test_history_spans_all_branches_and_lists_stashes_separately(
 def test_snapshot_batch_matches_separate_commands(tmp_path: Path) -> None:
     """NULs, separators, Unicode and shell syntax in paths survive framing."""
     make_repo(tmp_path)
-    for name in ["line\nbreak", "tab\tname", "quotes'\"", "$(touch INJECTED)", "é\x1e\x1f"]:
+    for name in [
+        "line\nbreak",
+        "tab\tname",
+        "quotes'\"",
+        "$(touch INJECTED)",
+        "é\x1e\x1f",
+    ]:
         (tmp_path / name).write_text("untracked\n")
     argv = _local(snapshot_read_argv(MARKER))
     commands = list(SNAPSHOT_COMMANDS)
-    commands[1] = ["git", "for-each-ref", f"--format={argv[-1]}", "refs/heads",
-                   "refs/remotes", "refs/tags"]
+    commands[1] = [
+        "git",
+        "for-each-ref",
+        f"--format={argv[-1]}",
+        "refs/heads",
+        "refs/remotes",
+        "refs/tags",
+    ]
 
     code, output = _run(argv, tmp_path)
 
@@ -354,15 +373,21 @@ async def test_snapshot_optional_read_failure_keeps_other_fields(
     failed_read: int,
 ) -> None:
     refs = FIELD_SEP.join(["refs/heads/main", "main", "b" * 40, "commit", "", "", "*"])
-    reads = [(0, STATUS), (0, refs + RECORD_SEP), (0, "origin\n"),
-             (0, "refs/remotes/origin/main\n")]
+    reads = [
+        (0, STATUS),
+        (0, refs + RECORD_SEP),
+        (0, "origin\n"),
+        (0, "refs/remotes/origin/main\n"),
+    ]
     reads[failed_read] = (1, "optional failure")
     service, _ = git_service(None)
     service._git_exec = AsyncMock(return_value=(0, _frame(reads)))
     service._git_merge_state = AsyncMock(return_value={})
 
     with _fixed_marker():
-        snapshot = await service._git_repo_snapshot_no_log(None, "i", "/workspace/r", {})
+        snapshot = await service._git_repo_snapshot_no_log(
+            None, "i", "/workspace/r", {}
+        )
 
     assert snapshot["current_branch"] == "main"
     assert len(snapshot["branches"]) == (0 if failed_read == 1 else 1)
@@ -408,7 +433,8 @@ async def test_primary_read_errors_keep_code_and_diagnostics(
     service, _ = git_service(None)
     service._git_exec = AsyncMock(return_value=(0, _frame(reads)))
     read = (
-        service._git_repo_snapshot_no_log if reader == "snapshot"
+        service._git_repo_snapshot_no_log
+        if reader == "snapshot"
         else service._git_list_entry
     )
     with _fixed_marker(), pytest.raises(GitError) as error:
@@ -502,7 +528,9 @@ async def test_merge_state_is_neutral_for_unverified_or_failed_probes(
     runtime = AsyncMock()
     runtime.exec_command_wait.side_effect = responses
     service, _ = git_service(runtime)
-    assert await service._git_merge_state(runtime, "i", "/workspace/repo", {}) == NEUTRAL
+    assert (
+        await service._git_merge_state(runtime, "i", "/workspace/repo", {}) == NEUTRAL
+    )
     assert runtime.exec_command_wait.await_count == len(responses)
 
 

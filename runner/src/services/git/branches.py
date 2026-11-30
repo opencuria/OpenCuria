@@ -39,13 +39,19 @@ class GitBranchOps(GitSnapshots):
         if remote:
             argv.append(remote)
         exit_code, output = await self._git_exec(
-            runtime, instance_id, argv,
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            argv,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             raise GitError(
-                "network_failed", "git fetch failed",
-                exit_code=exit_code, stderr=output,
+                "network_failed",
+                "git fetch failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -62,15 +68,21 @@ class GitBranchOps(GitSnapshots):
             if branch:
                 argv.append(validate_branch_name(str(branch)))
         exit_code, output = await self._git_exec(
-            runtime, instance_id, argv,
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            argv,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             lowered = output.lower()
             if "no tracking information" in lowered or "no upstream" in lowered:
                 raise GitError(
-                    "no_upstream", "No upstream configured for the current branch",
-                    exit_code=exit_code, stderr=output,
+                    "no_upstream",
+                    "No upstream configured for the current branch",
+                    exit_code=exit_code,
+                    stderr=output,
                 )
             if "conflict" in lowered or "automatic merge failed" in lowered:
                 snapshot = await self._git_fresh_snapshot(
@@ -82,8 +94,10 @@ class GitBranchOps(GitSnapshots):
                     "Merge conflict — resolve or run merge_abort",
                 )
             raise GitError(
-                "network_failed", "git pull failed",
-                exit_code=exit_code, stderr=output,
+                "network_failed",
+                "git pull failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -103,14 +117,19 @@ class GitBranchOps(GitSnapshots):
         current = await self._git_current_branch(runtime, instance_id, repo_root, env)
         if current is None:
             raise GitError(
-                "detached_head", "Cannot push while HEAD is detached",
-                exit_code=None, stderr="",
+                "detached_head",
+                "Cannot push while HEAD is detached",
+                exit_code=None,
+                stderr="",
             )
         explicit_remote = self._git_remote_arg(params)
         exit_code_u, upstream_out = await self._git_exec(
-            runtime, instance_id,
+            runtime,
+            instance_id,
             ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         has_upstream = exit_code_u == 0 and bool(upstream_out.strip())
         set_upstream = bool(params.get("set_upstream"))
@@ -122,13 +141,19 @@ class GitBranchOps(GitSnapshots):
         else:
             argv = ["git", "push", "-u", explicit_remote or "origin", current]
         exit_code, output = await self._git_exec(
-            runtime, instance_id, argv,
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            argv,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             raise GitError(
-                "network_failed", "git push failed",
-                exit_code=exit_code, stderr=output,
+                "network_failed",
+                "git push failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -155,8 +180,12 @@ class GitBranchOps(GitSnapshots):
         """Checkout a local branch (dirty-worktree errors surface)."""
         branch = validate_branch_name(str(params.get("branch", "")))
         exit_code_c, _ = await self._git_exec(
-            runtime, instance_id, ["git", "check-ref-format", "--branch", branch],
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            runtime,
+            instance_id,
+            ["git", "check-ref-format", "--branch", branch],
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         if exit_code_c != 0:
             raise ValueError(f"Invalid branch: {branch!r}")
@@ -164,20 +193,28 @@ class GitBranchOps(GitSnapshots):
             runtime, instance_id, repo_root, env, branch
         ):
             raise GitError(
-                "unknown_branch", f"Unknown branch: {branch}",
-                exit_code=None, stderr="",
+                "unknown_branch",
+                f"Unknown branch: {branch}",
+                exit_code=None,
+                stderr="",
             )
         exit_code, output = await self._git_exec(
-            runtime, instance_id, ["git", "checkout", branch, "--"],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "checkout", branch, "--"],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             lowered = output.lower()
             if DIRTY_WORKTREE_MARKER in lowered:
                 raise dirty_worktree_error(exit_code, output)
             raise GitError(
-                "git_failed", "git checkout failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git checkout failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -188,8 +225,12 @@ class GitBranchOps(GitSnapshots):
         """Detach HEAD at *commit* (dirty-worktree errors surface)."""
         commit = validate_commit_hash(str(params.get("commit", "")))
         exit_code, output = await self._git_exec(
-            runtime, instance_id, ["git", "checkout", "--detach", commit, "--"],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "checkout", "--detach", commit, "--"],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             lowered = output.lower()
@@ -197,12 +238,16 @@ class GitBranchOps(GitSnapshots):
                 raise dirty_worktree_error(exit_code, output)
             if "unknown revision" in lowered or "bad revision" in lowered:
                 raise GitError(
-                    "unknown_commit", f"Unknown commit: {commit}",
-                    exit_code=exit_code, stderr=output,
+                    "unknown_commit",
+                    f"Unknown commit: {commit}",
+                    exit_code=exit_code,
+                    stderr=output,
                 )
             raise GitError(
-                "git_failed", "git checkout failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git checkout failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -222,24 +267,34 @@ class GitBranchOps(GitSnapshots):
             else validate_branch_name(_short, field="local_name")
         )
         exit_code_f, fetch_out = await self._git_exec(
-            runtime, instance_id, ["git", "fetch", _remote],
-            workdir=repo_root, env=env, timeout=GIT_NETWORK_TIMEOUT_S,
+            runtime,
+            instance_id,
+            ["git", "fetch", _remote],
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_NETWORK_TIMEOUT_S,
         )
         if exit_code_f != 0:
             raise GitError(
-                "network_failed", "git fetch failed",
-                exit_code=exit_code_f, stderr=fetch_out,
+                "network_failed",
+                "git fetch failed",
+                exit_code=exit_code_f,
+                stderr=fetch_out,
             )
         exit_code_r, _ = await self._git_exec(
-            runtime, instance_id,
-            ["git", "show-ref", "--verify", "--quiet",
-             f"refs/remotes/{remote_ref}"],
-            workdir=repo_root, env=env, timeout=GIT_READ_TIMEOUT_S,
+            runtime,
+            instance_id,
+            ["git", "show-ref", "--verify", "--quiet", f"refs/remotes/{remote_ref}"],
+            workdir=repo_root,
+            env=env,
+            timeout=GIT_READ_TIMEOUT_S,
         )
         if exit_code_r != 0:
             raise GitError(
-                "unknown_branch", f"Unknown remote branch: {remote_ref}",
-                exit_code=exit_code_r, stderr="",
+                "unknown_branch",
+                f"Unknown remote branch: {remote_ref}",
+                exit_code=exit_code_r,
+                stderr="",
             )
         if await self._git_verify_branch_exists(
             runtime, instance_id, repo_root, env, local
@@ -248,16 +303,22 @@ class GitBranchOps(GitSnapshots):
         else:
             argv = ["git", "checkout", "-b", local, "--track", remote_ref, "--"]
         exit_code, output = await self._git_exec(
-            runtime, instance_id, argv,
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            argv,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             lowered = output.lower()
             if DIRTY_WORKTREE_MARKER in lowered or "overwritten by checkout" in lowered:
                 raise dirty_worktree_error(exit_code, output)
             raise GitError(
-                "git_failed", "git checkout failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git checkout failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -267,9 +328,7 @@ class GitBranchOps(GitSnapshots):
     ) -> dict[str, Any]:
         """Create a branch; optionally check it out (``checkout=True``)."""
         branch = validate_branch_name(str(params.get("branch", "")))
-        await self._git_require_new_branch(
-            runtime, instance_id, repo_root, env, branch
-        )
+        await self._git_require_new_branch(runtime, instance_id, repo_root, env, branch)
         start = params.get("start_point")
         argv = ["git", "branch", "--", branch]
         if start:
@@ -283,28 +342,42 @@ class GitBranchOps(GitSnapshots):
                 runtime, instance_id, repo_root, env, start_ref
             ):
                 raise GitError(
-                    "unknown_commit", f"Unknown start point: {start}",
-                    exit_code=None, stderr="",
+                    "unknown_commit",
+                    f"Unknown start point: {start}",
+                    exit_code=None,
+                    stderr="",
                 )
             argv.append(start_ref)
         exit_code, output = await self._git_exec(
-            runtime, instance_id, argv,
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            argv,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             raise GitError(
-                "git_failed", "git branch failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git branch failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         if params.get("checkout"):
             exit_code_o, output_o = await self._git_exec(
-                runtime, instance_id, ["git", "checkout", branch, "--"],
-                workdir=repo_root, env=env, timeout=timeout,
+                runtime,
+                instance_id,
+                ["git", "checkout", branch, "--"],
+                workdir=repo_root,
+                env=env,
+                timeout=timeout,
             )
             if exit_code_o != 0:
                 raise GitError(
-                    "git_failed", "git checkout failed",
-                    exit_code=exit_code_o, stderr=output_o,
+                    "git_failed",
+                    "git checkout failed",
+                    exit_code=exit_code_o,
+                    stderr=output_o,
                 )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -314,36 +387,48 @@ class GitBranchOps(GitSnapshots):
     ) -> dict[str, Any]:
         """Rename a branch (defaults to the current branch)."""
         old = str(params.get("old_branch") or "").strip()
-        new = validate_branch_name(str(params.get("new_branch", "")), field="new_branch")
-        await self._git_require_new_branch(
-            runtime, instance_id, repo_root, env, new
+        new = validate_branch_name(
+            str(params.get("new_branch", "")), field="new_branch"
         )
+        await self._git_require_new_branch(runtime, instance_id, repo_root, env, new)
         if old:
             old_validated = validate_branch_name(old, field="old_branch")
             if not await self._git_verify_branch_exists(
                 runtime, instance_id, repo_root, env, old_validated
             ):
                 raise GitError(
-                    "unknown_branch", f"Unknown branch: {old_validated}",
-                    exit_code=None, stderr="",
+                    "unknown_branch",
+                    f"Unknown branch: {old_validated}",
+                    exit_code=None,
+                    stderr="",
                 )
             argv = ["git", "branch", "-m", "--", old_validated, new]
         else:
-            current = await self._git_current_branch(runtime, instance_id, repo_root, env)
+            current = await self._git_current_branch(
+                runtime, instance_id, repo_root, env
+            )
             if current is None:
                 raise GitError(
-                    "detached_head", "Cannot rename while HEAD is detached",
-                    exit_code=None, stderr="",
+                    "detached_head",
+                    "Cannot rename while HEAD is detached",
+                    exit_code=None,
+                    stderr="",
                 )
             argv = ["git", "branch", "-m", "--", new]
         exit_code, output = await self._git_exec(
-            runtime, instance_id, argv,
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            argv,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             raise GitError(
-                "git_failed", "git branch rename failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git branch rename failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -356,30 +441,42 @@ class GitBranchOps(GitSnapshots):
         current = await self._git_current_branch(runtime, instance_id, repo_root, env)
         if current is not None and current == branch:
             raise GitError(
-                "current_branch", "Cannot delete the current branch",
-                exit_code=None, stderr="",
+                "current_branch",
+                "Cannot delete the current branch",
+                exit_code=None,
+                stderr="",
             )
         if not await self._git_verify_branch_exists(
             runtime, instance_id, repo_root, env, branch
         ):
             raise GitError(
-                "unknown_branch", f"Unknown branch: {branch}",
-                exit_code=None, stderr="",
+                "unknown_branch",
+                f"Unknown branch: {branch}",
+                exit_code=None,
+                stderr="",
             )
         exit_code, output = await self._git_exec(
-            runtime, instance_id, ["git", "branch", "-d", "--", branch],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "branch", "-d", "--", branch],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             lowered = output.lower()
             if "not fully merged" in lowered:
                 raise GitError(
-                    "not_merged", f"Branch is not fully merged: {branch}",
-                    exit_code=exit_code, stderr=output,
+                    "not_merged",
+                    f"Branch is not fully merged: {branch}",
+                    exit_code=exit_code,
+                    stderr=output,
                 )
             raise GitError(
-                "git_failed", "git branch delete failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git branch delete failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -405,14 +502,19 @@ class GitBranchOps(GitSnapshots):
             runtime, instance_id, repo_root, env, branch
         ):
             raise GitError(
-                "unknown_branch", f"Unknown branch: {branch}",
-                exit_code=None, stderr="",
+                "unknown_branch",
+                f"Unknown branch: {branch}",
+                exit_code=None,
+                stderr="",
             )
-        argv = ["git", "merge", "--no-edit", *self._git_merge_msg(params),
-                "--", branch]
+        argv = ["git", "merge", "--no-edit", *self._git_merge_msg(params), "--", branch]
         exit_code, output = await self._git_exec(
-            runtime, instance_id, argv,
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            argv,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         if exit_code != 0:
@@ -425,16 +527,25 @@ class GitBranchOps(GitSnapshots):
                     output=output,
                 )
             raise GitError(
-                "git_failed", "git merge failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git merge failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         result = self._git_mutation_result(snapshot, repo_path=repo_root)
         result["conflict"] = False
         return result
 
     async def _git_op_merge_current_into(
-        self, runtime, instance_id, repo_root, env, params, timeout,
-        workspace_id: uuid.UUID | None = None, **_: Any
+        self,
+        runtime,
+        instance_id,
+        repo_root,
+        env,
+        params,
+        timeout,
+        workspace_id: uuid.UUID | None = None,
+        **_: Any,
     ) -> dict[str, Any]:
         """Merge the current branch into *target* and return to the start branch.
 
@@ -452,34 +563,47 @@ class GitBranchOps(GitSnapshots):
             runtime, instance_id, repo_root, env, target
         ):
             raise GitError(
-                "unknown_branch", f"Unknown branch: {target}",
-                exit_code=None, stderr="",
+                "unknown_branch",
+                f"Unknown branch: {target}",
+                exit_code=None,
+                stderr="",
             )
         source = await self._git_current_branch(runtime, instance_id, repo_root, env)
         if source is None:
             raise GitError(
-                "detached_head", "Cannot merge while HEAD is detached",
-                exit_code=None, stderr="",
+                "detached_head",
+                "Cannot merge while HEAD is detached",
+                exit_code=None,
+                stderr="",
             )
         if source == target:
             raise ValueError("source and target branches must differ")
         exit_code_o, output_o = await self._git_exec(
-            runtime, instance_id, ["git", "checkout", target, "--"],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "checkout", target, "--"],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code_o != 0:
             lowered = output_o.lower()
             if DIRTY_WORKTREE_MARKER in lowered:
                 raise dirty_worktree_error(exit_code_o, output_o)
             raise GitError(
-                "git_failed", "git checkout failed",
-                exit_code=exit_code_o, stderr=output_o,
+                "git_failed",
+                "git checkout failed",
+                exit_code=exit_code_o,
+                stderr=output_o,
             )
-        argv = ["git", "merge", "--no-edit", *self._git_merge_msg(params),
-                "--", source]
+        argv = ["git", "merge", "--no-edit", *self._git_merge_msg(params), "--", source]
         exit_code, output = await self._git_exec(
-            runtime, instance_id, argv,
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            argv,
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             lowered = output.lower()
@@ -499,25 +623,36 @@ class GitBranchOps(GitSnapshots):
             # Non-conflict failure: best-effort return to the source branch.
             try:
                 await self._git_exec(
-                    runtime, instance_id, ["git", "checkout", source, "--"],
-                    workdir=repo_root, env=env, timeout=timeout,
+                    runtime,
+                    instance_id,
+                    ["git", "checkout", source, "--"],
+                    workdir=repo_root,
+                    env=env,
+                    timeout=timeout,
                 )
             except Exception:  # noqa: BLE001 - best effort return
                 pass
             raise GitError(
-                "git_failed", "git merge failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git merge failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         # Success: return to the original branch.
         exit_code_b, output_b = await self._git_exec(
-            runtime, instance_id, ["git", "checkout", source, "--"],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "checkout", source, "--"],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code_b != 0:
             raise GitError(
                 "git_failed",
                 f"Merged into {target} but could not return to {source}",
-                exit_code=exit_code_b, stderr=output_b,
+                exit_code=exit_code_b,
+                stderr=output_b,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         result = self._git_mutation_result(snapshot, repo_path=repo_root)
@@ -534,17 +669,25 @@ class GitBranchOps(GitSnapshots):
         state = await self._git_merge_state(runtime, instance_id, repo_root, env)
         if not state.get("merging"):
             raise GitError(
-                "no_merge", "No merge in progress",
-                exit_code=None, stderr="",
+                "no_merge",
+                "No merge in progress",
+                exit_code=None,
+                stderr="",
             )
         exit_code, output = await self._git_exec(
-            runtime, instance_id, ["git", "merge", "--abort"],
-            workdir=repo_root, env=env, timeout=timeout,
+            runtime,
+            instance_id,
+            ["git", "merge", "--abort"],
+            workdir=repo_root,
+            env=env,
+            timeout=timeout,
         )
         if exit_code != 0:
             raise GitError(
-                "git_failed", "git merge --abort failed",
-                exit_code=exit_code, stderr=output,
+                "git_failed",
+                "git merge --abort failed",
+                exit_code=exit_code,
+                stderr=output,
             )
         snapshot = await self._git_fresh_snapshot(runtime, instance_id, repo_root, env)
         return self._git_mutation_result(snapshot, repo_path=repo_root)

@@ -55,9 +55,8 @@ class BackgroundProcess:
     log_path: str
     exit_path: str
     name: str = ""
-    started_at: datetime = field(
-        default_factory=lambda: datetime.now(timezone.utc)
-    )
+    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
 
 def _status_dict(
     process_id: str,
@@ -114,9 +113,9 @@ class BackgroundGuest:
         # workspace/process ids, cleared on restart) — same rationale as
         # the desktop locks: dropping a lock object while a holder waits
         # would hand the next caller a different lock.
-        self._background_start_lock_map: KeyedLockMap[
-            tuple[uuid.UUID, str]
-        ] = KeyedLockMap()
+        self._background_start_lock_map: KeyedLockMap[tuple[uuid.UUID, str]] = (
+            KeyedLockMap()
+        )
 
     @staticmethod
     def _sanitize_background_file_path(value: str, suffix: str) -> str:
@@ -242,9 +241,7 @@ class BackgroundGuest:
 
         Return the retained lock for this workspace/process pair.
         """
-        return await self._background_start_lock_map.get(
-            (workspace_id, process_id)
-        )
+        return await self._background_start_lock_map.get((workspace_id, process_id))
 
     async def _await_background_exit(
         self, runtime: RuntimeBackend, instance_id: str, pid: int
