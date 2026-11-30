@@ -373,10 +373,20 @@ test_update_refuses_without_env_but_with_database() {
 
 test_update_rejects_incomplete_env() {
   install_full
+  sed -i '/^DB_PASSWORD=/d' /opt/opencuria/.env
+  run update
+  expect_status 1
+  expect_out "/opt/opencuria/.env has no DB_PASSWORD"
+}
+
+test_update_refuses_pre_1_0_control_plane() {
+  install_full
   sed -i '/^REDIS_PASSWORD=/d' /opt/opencuria/.env
   run update
   expect_status 1
-  expect_out "/opt/opencuria/.env has no REDIS_PASSWORD"
+  expect_out "This control plane predates OpenCuria 1.0 and cannot be updated"
+  expect_out "-s -- uninstall) and install fresh."
+  expect_not_called "docker compose"
 }
 
 test_update_recreates_missing_database() {

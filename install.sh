@@ -576,7 +576,10 @@ EOF
 
 validate_server_env() {
   local env_file="${INSTALL_DIR}/.env" key
-  for key in PUBLIC_URL DJANGO_SECRET_KEY DB_PASSWORD REDIS_PASSWORD CREDENTIAL_ENCRYPTION_KEY; do
+  # Every 1.0 control plane has a Redis password.
+  [[ -n "$(env_value "${env_file}" REDIS_PASSWORD)" ]] ||
+    die "This control plane predates OpenCuria 1.0 and cannot be updated: uninstall it (curl -fsSL ${INSTALL_URL} | sudo bash -s -- uninstall) and install fresh."
+  for key in PUBLIC_URL DJANGO_SECRET_KEY DB_PASSWORD CREDENTIAL_ENCRYPTION_KEY; do
     [[ -n "$(env_value "${env_file}" "${key}")" ]] ||
       die "${env_file} has no ${key}. Restore the file from your backup, or uninstall OpenCuria to start over."
   done
