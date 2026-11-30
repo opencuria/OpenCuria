@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTaskRun
-from apps.scheduled_tasks.services import ScheduledTaskScheduler, ScheduledTaskService
+from apps.scheduled_tasks.scheduler import ScheduledTaskScheduler
 
 
 class FakeRepository:
@@ -36,9 +37,9 @@ async def test_scheduler_fails_duplicate_start_before_recovery(monkeypatch):
         async def release(self):
             events.append("release")
 
-    monkeypatch.setattr("apps.scheduled_tasks.lease.ScheduledTaskLease", FakeLease)
+    monkeypatch.setattr("apps.scheduled_tasks.scheduler.ScheduledTaskLease", FakeLease)
     scheduler = ScheduledTaskScheduler(
-        service=ScheduledTaskService(repository=FakeRepository())
+        launcher=ScheduledRunLauncher(repository=FakeRepository())
     )
     with pytest.raises(RuntimeError, match="Another backend process"):
         await scheduler.start()
@@ -71,10 +72,10 @@ async def test_scheduler_recovers_under_lease_before_dispatch(
     async def skip_due():
         events.append("skip_due")
 
-    monkeypatch.setattr("apps.scheduled_tasks.lease.ScheduledTaskLease", FakeLease)
-    service = ScheduledTaskService(repository=FakeRepository())
+    monkeypatch.setattr("apps.scheduled_tasks.scheduler.ScheduledTaskLease", FakeLease)
+    service = ScheduledRunLauncher(repository=FakeRepository())
     service.skip_due_on_startup = skip_due
-    scheduler = ScheduledTaskScheduler(service=service, recovery=FakeRecovery())
+    scheduler = ScheduledTaskScheduler(launcher=service, recovery=FakeRecovery())
     if recovery_fails:
         with pytest.raises(RuntimeError, match="recovery failed"):
             await scheduler.start()
@@ -120,10 +121,10 @@ async def test_scheduler_does_not_dispatch_until_harness_repair_finishes(monkeyp
     async def dispatch():
         events.append("dispatch")
 
-    monkeypatch.setattr("apps.scheduled_tasks.lease.ScheduledTaskLease", FakeLease)
-    service = ScheduledTaskService(repository=FakeRepository())
+    monkeypatch.setattr("apps.scheduled_tasks.scheduler.ScheduledTaskLease", FakeLease)
+    service = ScheduledRunLauncher(repository=FakeRepository())
     service.skip_due_on_startup = skip_due
-    scheduler = ScheduledTaskScheduler(service=service, recovery=FakeRecovery())
+    scheduler = ScheduledTaskScheduler(launcher=service, recovery=FakeRecovery())
     scheduler._run = dispatch
     await scheduler.start(before_dispatch=repair)
     try:
@@ -160,7 +161,7 @@ async def test_scheduler_launches_due_work_supervised_without_waiting(monkeypatc
         scheduled_task=task,
     )
     repo.runs_for_occurrence = lambda task_id, scheduled_for: None
-    service = ScheduledTaskService(repository=repo)
+    service = ScheduledRunLauncher(repository=repo)
     started = asyncio.Event()
     gate = asyncio.Event()
 
@@ -168,8 +169,8 @@ async def test_scheduler_launches_due_work_supervised_without_waiting(monkeypatc
         started.set()
         await gate.wait()
 
-    service._dispatch_claimed = slow_dispatch
-    scheduler = ScheduledTaskScheduler(service=service, interval=0.01)
+    service.dispatch_claimed = slow_dispatch
+    scheduler = ScheduledTaskScheduler(launcher=service, interval=0.01)
     scheduler._supervise_launch = lambda task, scheduled_for, ledger: (
         scheduler._launch_tasks.add(
             asyncio.create_task(slow_dispatch(task, scheduled_for, ledger=ledger))

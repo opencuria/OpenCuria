@@ -17,6 +17,7 @@ from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, NotFoundError
 from common.request_context import get_organization_id
 
+from .launcher import ScheduledRunLauncher
 from .models import ScheduledTask, ScheduledTaskRun
 from .services import ScheduledTaskService
 
@@ -32,10 +33,10 @@ def _require_membership(request: HttpRequest, org_id: uuid.UUID) -> None:
     try:
         OrganizationService().require_membership(request.user, org_id)
     except NotFoundError as exc:
-        raise _OrganizationNotFound(exc.message) from exc
+        raise _OrganizationNotFoundError(exc.message) from exc
 
 
-class _OrganizationNotFound(Exception):
+class _OrganizationNotFoundError(Exception):
     """Internal signal for an inaccessible organization scope."""
 
 
@@ -184,7 +185,7 @@ def list_scheduled_tasks(request: HttpRequest):
                 )
             ],
         )
-    except _OrganizationNotFound as exc:
+    except _OrganizationNotFoundError as exc:
         return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
         return Status(400, {"detail": str(exc), "code": "validation_error"})
@@ -209,7 +210,7 @@ async def create_scheduled_task(request: HttpRequest, payload: ScheduledTaskIn):
         return Status(201, _task_out(task))
     except NotFoundError as exc:
         return Status(404, {"detail": exc.message, "code": exc.code})
-    except _OrganizationNotFound as exc:
+    except _OrganizationNotFoundError as exc:
         return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
         return Status(400, {"detail": str(exc), "code": "validation_error"})
@@ -225,7 +226,7 @@ def get_scheduled_task(request: HttpRequest, task_id: uuid.UUID):
     try:
         org_id = get_organization_id(request)
         _require_membership(request, org_id)
-    except _OrganizationNotFound as exc:
+    except _OrganizationNotFoundError as exc:
         return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
         return Status(400, {"detail": str(exc), "code": "validation_error"})
@@ -256,7 +257,7 @@ async def patch_scheduled_task(
     try:
         org_id = get_organization_id(request)
         await sync_to_async(_require_membership)(request, org_id)
-    except _OrganizationNotFound as exc:
+    except _OrganizationNotFoundError as exc:
         return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
         return Status(400, {"detail": str(exc), "code": "validation_error"})
@@ -293,7 +294,7 @@ def delete_scheduled_task(request: HttpRequest, task_id: uuid.UUID):
     try:
         org_id = get_organization_id(request)
         _require_membership(request, org_id)
-    except _OrganizationNotFound as exc:
+    except _OrganizationNotFoundError as exc:
         return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
         return Status(400, {"detail": str(exc), "code": "validation_error"})
@@ -319,7 +320,7 @@ async def run_scheduled_task(request: HttpRequest, task_id: uuid.UUID):
     try:
         org_id = get_organization_id(request)
         await sync_to_async(_require_membership)(request, org_id)
-    except _OrganizationNotFound as exc:
+    except _OrganizationNotFoundError as exc:
         return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
         return Status(400, {"detail": str(exc), "code": "validation_error"})
@@ -328,7 +329,7 @@ async def run_scheduled_task(request: HttpRequest, task_id: uuid.UUID):
         task = await sync_to_async(service.get)(
             task_id, organization_id=org_id, owner_id=request.user.id
         )
-        run = await service.run_now(task)
+        run = await ScheduledRunLauncher().run_now(task)
         return Status(202, _run_out(run))
     except NotFoundError as exc:
         return Status(404, {"detail": exc.message, "code": exc.code})
@@ -346,7 +347,7 @@ def list_scheduled_task_runs(request: HttpRequest, task_id: uuid.UUID):
     try:
         org_id = get_organization_id(request)
         _require_membership(request, org_id)
-    except _OrganizationNotFound as exc:
+    except _OrganizationNotFoundError as exc:
         return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
         return Status(400, {"detail": str(exc), "code": "validation_error"})

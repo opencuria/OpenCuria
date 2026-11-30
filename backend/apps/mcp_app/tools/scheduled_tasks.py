@@ -6,6 +6,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services import ScheduledTaskService
 
 from .. import resolve
@@ -412,7 +413,7 @@ async def scheduled_task_run_now(
 ) -> dict[str, Any]:
     task = await sync_to_async(resolve.scheduled_task)(ctx, args["scheduled_task"])
     ctx.mode_for(task.mode)
-    run = await ScheduledTaskService().run_now(task)
+    run = await ScheduledRunLauncher().run_now(task)
     data: dict[str, Any] = {"scheduled_task": task.name}
     data["run"] = await sync_to_async(_run)(run)
     if run.session_id and args.get("wait_seconds"):

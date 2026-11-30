@@ -11,8 +11,8 @@ from django.utils import timezone
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage
 from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-from apps.scheduled_tasks.services import ScheduledTaskService
 
 from .conftest import fails, ok
 
@@ -226,7 +226,7 @@ async def test_run_now_and_history(world, monkeypatch):
 
         return await sync_to_async(record)()
 
-    monkeypatch.setattr(ScheduledTaskService, "run_now", run_now)
+    monkeypatch.setattr(ScheduledRunLauncher, "run_now", run_now)
 
     result = await ok(ctx, "scheduled_task_run_now", scheduled_task="Nightly")
     detail = await ok(ctx, "scheduled_task_get", scheduled_task="Nightly")

@@ -22,6 +22,7 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.utils import generate_api_token, hash_token
@@ -108,7 +109,7 @@ def test_run_now_links_provider_backed_chat_and_terminal_outcome(
         status=ScheduledTaskRun.Status.SKIPPED,
     )
     monkeypatch.setattr(
-        "apps.scheduled_tasks.services.get_harness_service", lambda: service
+        "apps.scheduled_tasks.launcher.get_harness_service", lambda: service
     )
     monkeypatch.setattr(
         HarnessService,
@@ -128,7 +129,7 @@ def test_run_now_links_provider_backed_chat_and_terminal_outcome(
     service._provider_factory = lambda _org: SlowProvider()
 
     async def complete_run():
-        result = await ScheduledTaskService(harness=service).run_now(task)
+        result = await ScheduledRunLauncher(harness=service).run_now(task)
         gate.set()
         await service.run_registry.get_task(str(result.session_id))
         return result
@@ -175,7 +176,7 @@ def test_rest_run_now_default_model_and_effort_and_unauthorized_actions(
     reset_default_harness_service()
     harness = HarnessService(provider_factory=lambda _org: TestProvider())
     monkeypatch.setattr(
-        "apps.scheduled_tasks.services.get_harness_service", lambda: harness
+        "apps.scheduled_tasks.launcher.get_harness_service", lambda: harness
     )
     monkeypatch.setattr(
         HarnessService,
@@ -308,7 +309,7 @@ def test_real_harness_failure_and_abort_settle_before_idle(
     harness._on_run_task_done = lambda task, key: None
 
     async def complete():
-        run = await ScheduledTaskService(harness=harness).run_now(task)
+        run = await ScheduledRunLauncher(harness=harness).run_now(task)
         running = harness.run_registry.get_task(str(run.session_id))
         await asyncio.wait_for(entered.wait(), timeout=5)
         if outcome == "abort":
@@ -420,7 +421,7 @@ def test_projection_failure_preserves_live_run_and_idle_cleanup_then_history_rep
     )
 
     async def complete():
-        run = await ScheduledTaskService(harness=harness).run_now(task)
+        run = await ScheduledRunLauncher(harness=harness).run_now(task)
         key = str(run.session_id)
         background = harness.run_registry.get_task(key)
         await sync_to_async(run.refresh_from_db)()

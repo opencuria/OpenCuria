@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from apps.plugins.skills import PluginSkillService
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService
 
@@ -196,7 +197,7 @@ def test_claude_run_dispatch_passes_harness_and_owner_without_secret(name):
             return SimpleNamespace(id=uuid.uuid4())
 
     repo = Repository()
-    service = ScheduledTaskService(
+    service = ScheduledRunLauncher(
         repository=repo, harness=FakeHarness(), runner=Runner()
     )
     task = SimpleNamespace(
@@ -218,7 +219,9 @@ def test_claude_run_dispatch_passes_harness_and_owner_without_secret(name):
         configuration_snapshot={"harness_id": "claude"},
     )
 
-    result = asyncio.run(service._create_and_start_run(task, run, service._harness()))
+    result = asyncio.run(
+        service._create_and_start_run(task, run, service.harness_service())
+    )
 
     assert result.status == ScheduledTaskRun.Status.RUNNING
     assert captured["harness_id"] == "claude"

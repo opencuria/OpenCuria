@@ -203,9 +203,9 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
         PluginMcpServer,
         WorkspacePluginActivation,
     )
+    from apps.scheduled_tasks.launcher import ScheduledRunLauncher
     from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
     from apps.scheduled_tasks.repositories import ScheduledTaskRepository
-    from apps.scheduled_tasks.services import ScheduledTaskService
 
     org = harness_workspace.runner.organization
     task = ScheduledTask.objects.create(
@@ -260,7 +260,7 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
     monkeypatch.setattr(
         service.metadata, "generate_title", lambda **kw: asyncio.sleep(0)
     )
-    scheduler = ScheduledTaskService(harness=service)
+    scheduler = ScheduledRunLauncher(harness=service)
     run = await scheduler._create_and_start_run(task, ledger, service)
     background = service.run_registry.get_task(str(run.session_id))
     if background is not None:

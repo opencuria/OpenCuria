@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from apps.runners.enums import WorkspaceOperation
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.exceptions import ConflictError
@@ -116,7 +117,7 @@ class FakeConversations:
 
 
 def make_service(repo, *, runner=None, harness=None):
-    return ScheduledTaskService(
+    return ScheduledRunLauncher(
         repository=repo,
         runner=runner or FakeRunner(),
         harness=harness,
@@ -163,7 +164,7 @@ async def test_dispatch_skips_missed_occurrence_and_advances_without_catchup():
         enabled=True,
     )
     repo.rows = [task]
-    service = ScheduledTaskService(repository=repo)
+    service = ScheduledRunLauncher(repository=repo)
     await service.dispatch_due(now=datetime(2025, 1, 3, 12, tzinfo=timezone.utc))
     assert repo.advanced == [datetime(2025, 1, 4, 9, tzinfo=timezone.utc)]
     assert repo.skipped == ["missed_occurrence"]
@@ -412,14 +413,14 @@ async def test_resume_waits_when_status_is_resuming(monkeypatch):
         return None
 
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
-    assert await service._wait_for_workspace_running(uuid.uuid4(), timeout_seconds=1)
+    assert await service.admission._wait_for_workspace_running(uuid.uuid4(), timeout_seconds=1)
 
 
 @pytest.mark.asyncio
 async def test_cancelled_launch_is_interrupted_not_left_claimed():
     repo = FakeRepository()
     run = repo.create_run(SimpleNamespace(id=uuid.uuid4()), datetime.now(timezone.utc))
-    service = ScheduledTaskService(repository=repo)
+    service = ScheduledRunLauncher(repository=repo)
     started = asyncio.Event()
 
     async def launch(*args, **kwargs):
@@ -428,7 +429,7 @@ async def test_cancelled_launch_is_interrupted_not_left_claimed():
 
     service._launch = launch
     task = asyncio.create_task(
-        service._dispatch_claimed(run.scheduled_task, run.scheduled_for, ledger=run)
+        service.dispatch_claimed(run.scheduled_task, run.scheduled_for, ledger=run)
     )
     await started.wait()
     task.cancel()
@@ -449,7 +450,7 @@ async def test_manual_launch_cancellation_is_interrupted_not_left_claimed():
         owner_id=1,
         next_run_at=datetime.now(timezone.utc),
     )
-    service = ScheduledTaskService(repository=repo)
+    service = ScheduledRunLauncher(repository=repo)
     run = repo.create_run(task, task.next_run_at)
     repo.create_manual_run = lambda *_: run
     started = asyncio.Event()
@@ -774,7 +775,7 @@ async def test_admission_conflict_uses_fresh_lifecycle_state(
         run = await service.run_now(task)
     else:
         run = repo.create_run(task, task.next_run_at)
-        await service._dispatch_claimed(task, task.next_run_at, ledger=run)
+        await service.dispatch_claimed(task, task.next_run_at, ledger=run)
     assert run.status == ScheduledTaskRun.Status.SKIPPED
     assert run.reason == reason
     assert run.error == "Admission denied"
@@ -817,7 +818,7 @@ async def test_one_time_task_claims_or_misses_its_only_occurrence(now, expected)
 
     repo.claim = claim
     repo.mark_missed = mark_missed
-    service = ScheduledTaskService(repository=repo)
+    service = ScheduledRunLauncher(repository=repo)
     await service.dispatch_due(now=now, on_claim=lambda *_args: None)
     # No following occurrence: the repository disables the finished task.
     assert outcomes == [(expected, None)]

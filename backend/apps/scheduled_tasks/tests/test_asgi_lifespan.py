@@ -24,7 +24,7 @@ async def test_asgi_lifespan_owns_only_reply_transport(monkeypatch, startup_fail
     )
     notifications = Mock(side_effect=AssertionError("API must not own background jobs"))
     monkeypatch.setattr(
-        "apps.scheduled_tasks.services.ScheduledTaskScheduler", scheduler
+        "apps.scheduled_tasks.scheduler.ScheduledTaskScheduler", scheduler
     )
     monkeypatch.setattr(
         "apps.harness.execution.recovery_worker.HarnessRecoveryWorker", recovery

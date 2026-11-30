@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from common.exceptions import ConflictError, ServiceError
 
-from .services import ScheduledTaskService
+from .launcher import ScheduledRunLauncher
 
 log = structlog.get_logger(__name__)
 
@@ -57,19 +57,19 @@ class ScheduledMessageDispatcher:
 
     def __init__(
         self,
-        tasks: ScheduledTaskService,
+        launcher: ScheduledRunLauncher,
         *,
         messages: ScheduledMessages | None = None,
         missed_after: timedelta = MISSED_AFTER,
     ) -> None:
-        self.tasks = tasks
+        self.launcher = launcher
         self._messages = messages
         self.missed_after = missed_after
 
     @property
     def messages(self) -> ScheduledMessages:
         """The harness service, resolved lazily like the harness itself."""
-        return self._messages or self.tasks._harness().scheduled_messages
+        return self._messages or self.launcher.harness_service().scheduled_messages
 
     async def dispatch_due(
         self, *, now: datetime | None = None, on_claim: ClaimFn | None = None
@@ -94,19 +94,21 @@ class ScheduledMessageDispatcher:
                 return
             session = message.session
             try:
-                skip = await self.tasks.prepare_workspace(
+                skip = await self.launcher.admission.prepare_workspace(
                     workspace_id=session.workspace_id,
                     owner_id=message.created_by_id,
                     organization_id=session.organization_id,
                 )
             except ConflictError as exc:
-                skip = await self.tasks.classify_workspace_conflict(
+                skip = await self.launcher.admission.classify_workspace_conflict(
                     session.workspace_id, exc
                 )
             if skip is not None:
                 await self.messages.fail(message, skip.error)
                 return
-            await self.messages.deliver(message, harness=self.tasks._harness())
+            await self.messages.deliver(
+                message, harness=self.launcher.harness_service()
+            )
         except asyncio.CancelledError:
             await asyncio.shield(
                 self.messages.fail(message, self.messages.INTERRUPTED_ERROR)
@@ -125,7 +127,7 @@ class ScheduledMessageDispatcher:
             return
         await self.messages.complete(message)
         try:
-            await self.tasks._runner().workspace_lifecycle.touch_workspace_activity(
+            await self.launcher.runner_service().workspace_lifecycle.touch_workspace_activity(
                 message.session.workspace_id
             )
         except Exception:

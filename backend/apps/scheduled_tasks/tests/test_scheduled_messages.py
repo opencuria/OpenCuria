@@ -18,8 +18,9 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.messages import MISSED_ERROR, ScheduledMessageDispatcher
-from apps.scheduled_tasks.services import ScheduledTaskScheduler, ScheduledTaskService
+from apps.scheduled_tasks.scheduler import ScheduledTaskScheduler
 from common.utils import hash_token
 
 
@@ -106,9 +107,9 @@ def chat(db):
 def _dispatcher(
     runner: FakeRunner, delivery: FakeDelivery
 ) -> ScheduledMessageDispatcher:
-    tasks = ScheduledTaskService(runner=runner, harness=delivery)
+    launcher = ScheduledRunLauncher(runner=runner, harness=delivery)
     return ScheduledMessageDispatcher(
-        tasks, messages=ScheduledMessageService(emit=_drop)
+        launcher, messages=ScheduledMessageService(emit=_drop)
     )
 
 
@@ -172,7 +173,7 @@ async def test_scheduler_delivers_claimed_messages_in_supervised_tasks(chat):
     )
     delivery = FakeDelivery()
     dispatcher = _dispatcher(FakeRunner(), delivery)
-    scheduler = ScheduledTaskScheduler(service=dispatcher.tasks, messages=dispatcher)
+    scheduler = ScheduledTaskScheduler(launcher=dispatcher.launcher, messages=dispatcher)
 
     await dispatcher.dispatch_due(on_claim=scheduler._supervise_message)
     assert scheduler._launch_tasks

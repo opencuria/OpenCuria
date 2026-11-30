@@ -18,8 +18,8 @@ from apps.runners.models.workspaces import (
     Workspace,
 )
 from apps.runners.tests.factories import create_workspace
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-from apps.scheduled_tasks.services import ScheduledTaskService
 
 
 @pytest.fixture
@@ -73,7 +73,7 @@ def test_real_harness_admission_rollback_under_lifecycle_fence(
         return await start(session, prompt, **kwargs)
 
     monkeypatch.setattr(harness, "start_run", fenced_start)
-    run = async_to_sync(ScheduledTaskService(harness=harness).run_now)(schedule)
+    run = async_to_sync(ScheduledRunLauncher(harness=harness).run_now)(schedule)
     run.refresh_from_db()
     assert run.status == ScheduledTaskRun.Status.SKIPPED
     assert run.reason == reason
@@ -96,7 +96,7 @@ def _claimed_chat(schedule):
 def _cleanup(schedule, session, run):
     notify = AsyncMock()
     harness = SimpleNamespace(conversation_events=SimpleNamespace(emit=notify))
-    async_to_sync(ScheduledTaskService()._cleanup_unstarted_session)(
+    async_to_sync(ScheduledRunLauncher()._cleanup_unstarted_session)(
         harness, session, run, schedule
     )
     return notify
