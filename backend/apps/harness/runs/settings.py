@@ -23,7 +23,6 @@ from ..engines.connections import EngineConnectionService
 from ..engines.service import EngineCatalogService
 from ..harness_service import HarnessService, get_harness_service
 from ..models import HarnessSession
-from ..provider_accounts.service import WorkspaceAccountRequiredError
 from ..providers.models_catalog import normalize_reasoning_effort
 
 
@@ -108,7 +107,7 @@ class RunSettingsService:
         # the connection again for each actual run.
         try:
             EngineConnectionService().resolve(organization_id, owner_id)
-        except (WorkspaceAccountRequiredError, NotFoundError) as exc:
+        except NotFoundError as exc:
             raise ValueError(
                 "Connect your personal Claude authorization before scheduling "
                 "Claude tasks"

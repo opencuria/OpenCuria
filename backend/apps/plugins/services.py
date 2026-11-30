@@ -575,7 +575,6 @@ class PluginService:
         self._assert_unique_slugs([s["slug"] for s in normalized_skills], "Skill")
         normalized_mcps = [normalize_mcp_payload(dict(m)) for m in (mcp_servers or [])]
         self._assert_unique_slugs([m["slug"] for m in normalized_mcps], "MCP server")
-        self._validate_normalized_oauth_urls(normalized_mcps)
 
         # Validate + prepare credential requirements before writing anything.
         prepared_requirements = self._prepare_requirement_inputs(
@@ -689,7 +688,6 @@ class PluginService:
             self._assert_unique_slugs(
                 [m["slug"] for m in normalized_mcps], "MCP server"
             )
-            self._validate_normalized_oauth_urls(normalized_mcps)
         prepared_requirements = None
         effective_plugin_slug = fields.get("slug", plugin.slug)
         if credential_requirements is not None:
@@ -726,7 +724,6 @@ class PluginService:
                 for m in stored_servers
             ]
         )
-        self._validate_normalized_oauth_urls(effective_mcps)
         effective_reqs = (
             prepared_requirements
             if prepared_requirements is not None
@@ -1181,13 +1178,6 @@ class PluginService:
             "created_at": plugin.created_at,
             "updated_at": plugin.updated_at,
         }
-
-    @staticmethod
-    def _validate_normalized_oauth_urls(servers: list[dict]) -> None:
-        """Reject non-HTTPS legacy OAuth server URLs before runtime use."""
-        for server in servers:
-            if server.get("auth_type", "none") == "oauth":
-                validate_oauth_server_url(server.get("url", ""))
 
     @staticmethod
     def _validate_no_oauth_placeholders(

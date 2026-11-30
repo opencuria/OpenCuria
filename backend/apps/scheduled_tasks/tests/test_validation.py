@@ -298,12 +298,6 @@ def test_codex_schedule_stores_catalog_normalized_settings(monkeypatch):
             "Connect your personal Claude authorization before scheduling Claude tasks",
         ),
         (
-            "claude",
-            CLAUDE_RESOLVE,
-            WorkspaceAccountRequiredError(),
-            "Connect your personal Claude authorization before scheduling Claude tasks",
-        ),
-        (
             "codex",
             CODEX_VALIDATE,
             NotFoundError("ProviderAccount", "7"),

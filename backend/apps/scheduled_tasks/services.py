@@ -717,8 +717,7 @@ class ScheduledTaskService:
             "skill_ids": list(task.skill_ids or []),
             "user_id": task.owner_id,
         }
-        # Native remains the backwards-compatible create_session default; the
-        # non-default selector is forwarded explicitly to engines supporting it.
+        # create_session defaults to the native engine; forward any other.
         if harness_id != "native":
             session_values["harness_id"] = harness_id
         session = await sync_to_async(service.create_session)(**session_values)

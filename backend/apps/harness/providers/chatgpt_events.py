@@ -27,29 +27,16 @@ class ResponsesEventParser:
         self.name = provider
         self.state: dict[str, Any] = {}
 
-    @staticmethod
-    def _stream_key(
-        raw_id: Any, state: dict[str, Any], *, reuse_last: bool = False
-    ) -> str:
-        """Return the provider-local stream key for a function-call item.
+    def _item_key(self, raw_id: Any) -> str:
+        """Return the stream key of a function-call item (its Responses item id).
 
-        Non-empty string ids are used verbatim (parallel calls keep
-        distinct keys); missing ids fall back to a deterministic
-        per-stream counter so fragments still group stably. With
-        ``reuse_last``, a missing id reuses the most recent key (used for
-        ``done``/``delta`` continuations of an ``added`` slot that had no
-        id); ``added`` always mints a fresh key so parallel id-less items
-        never share one slot.
+        Parallel calls keep distinct keys; the protocol always sends an id.
         """
         if isinstance(raw_id, str) and raw_id:
-            state["last_key"] = raw_id
             return raw_id
-        if reuse_last and isinstance(state.get("last_key"), str):
-            return str(state["last_key"])
-        counter = int(state.get("fallback_counter", 0) or 0)
-        state["fallback_counter"] = counter + 1
-        state["last_key"] = str(counter)
-        return str(counter)
+        raise ProviderResponseError(
+            "Function call event without an item id", provider=self.name
+        )
 
     @staticmethod
     def _summary_boundary_prefix(summary_index: Any, state: dict[str, Any]) -> str:
@@ -140,7 +127,7 @@ class ResponsesEventParser:
                 return None
             state = stream_state
             state["has_tool_calls"] = True
-            key = self._stream_key(item.get("id"), state)
+            key = self._item_key(item.get("id"))
             call_id = str(item.get("call_id", "") or "") or key
             name = str(item.get("name", "") or "")
             arguments = str(item.get("arguments", "") or "")
@@ -164,11 +151,7 @@ class ResponsesEventParser:
                 return None
             state = stream_state
             state["has_tool_calls"] = True
-            key = self._stream_key(
-                item_id if isinstance(item_id, str) and item_id else None,
-                state,
-                reuse_last=True,
-            )
+            key = self._item_key(item_id)
             args_sent = state.setdefault("args_sent", {})
             args_sent[key] = int(args_sent.get(key, 0) or 0) + len(fragment)
             return Delta(tool_calls=({"index": key, "arguments": fragment},))
@@ -177,7 +160,7 @@ class ResponsesEventParser:
             if isinstance(item, dict) and item.get("type") == "function_call":
                 state = stream_state
                 state["has_tool_calls"] = True
-                key = self._stream_key(item.get("id"), state, reuse_last=True)
+                key = self._item_key(item.get("id"))
                 call_id = str(item.get("call_id", "") or "") or key
                 name = str(item.get("name", "") or "")
                 full_arguments = str(item.get("arguments", "") or "")

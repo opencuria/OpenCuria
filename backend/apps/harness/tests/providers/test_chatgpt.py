@@ -82,6 +82,7 @@ async def test_chat_stream_happy_path_text_toolcall_reasoning_usage(
                 "type": "response.output_item.done",
                 "item": {
                     "type": "function_call",
+                    "id": "fc_1",
                     "call_id": "call_1",
                     "name": "read",
                     "arguments": '{"path":"a"}',

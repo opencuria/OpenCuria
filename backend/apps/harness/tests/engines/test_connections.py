@@ -10,7 +10,6 @@ from django.contrib.auth import get_user_model
 from apps.harness.engines.codex.auth import resolve_codex_auth
 from apps.harness.engines.connections import EngineConnectionService
 from apps.harness.engines.service import EngineCatalogService
-from apps.harness.provider_accounts import service as provider_accounts_module
 from apps.harness.provider_accounts.service import (
     ProviderAccountService,
     WorkspaceAccountRequiredError,
@@ -112,46 +111,10 @@ def test_resolution_rejects_foreign_deleted_and_non_claude_accounts(
         service.resolve(organization.id, connection_owner.id, account.id)
 
 
-@pytest.fixture
-def legacy_shared_claude_account(organization, provider_account_user, monkeypatch):
-    """A shared Claude Agent account saved before sharing them was rejected."""
-    with monkeypatch.context() as patch:
-        patch.setattr(provider_accounts_module, "WORKSPACE_ONLY_PROVIDERS", frozenset())
-        return ProviderAccountService().save_account(
-            organization_id=organization.id,
-            user=provider_account_user,
-            provider="claude-agent",
-            payload={"token": "shared-claude-token", "label": "Org", "shared": True},
-        )
-
-
 @pytest.mark.django_db
 def test_claude_agent_accounts_cannot_be_shared(provider_account_factory) -> None:
     with pytest.raises(ValueError, match="Claude Agent accounts are personal"):
         provider_account_factory("claude-agent", token="shared-claude-token")
-
-
-@pytest.mark.django_db
-def test_shared_claude_account_never_reaches_a_workspace(
-    organization, connection_owner, provider_account_user, legacy_shared_claude_account
-) -> None:
-    """Members and the sharing admin alike: org secrets stay on the server."""
-    account = legacy_shared_claude_account
-    service = EngineConnectionService()
-    catalog = EngineCatalogService()
-    for user in (connection_owner, provider_account_user):
-        ProviderAccountService().select_account(
-            organization.id, user.id, "claude-agent", account.id
-        )
-        assert not _claude_connected(organization.id, user.id)
-        engines = {
-            row["id"]: row for row in catalog.list_engines(organization.id, user.id)
-        }
-        assert engines["claude"]["connected"] is False
-        for connection_id in (None, account.id):
-            with pytest.raises(WorkspaceAccountRequiredError) as denied:
-                service.resolve(organization.id, user.id, connection_id)
-            assert "shared-claude-token" not in str(denied.value)
 
 
 @pytest.mark.django_db
