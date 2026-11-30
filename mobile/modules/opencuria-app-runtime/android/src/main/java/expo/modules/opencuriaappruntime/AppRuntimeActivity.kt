@@ -131,7 +131,7 @@ class AppRuntimeActivity :
         }
       }
     )
-    start()
+    startAfterClearingCookies()
     applyTriggers()
     // The note shows with the app's first screen, or now if that is slow.
     handler.postDelayed(showCloseHint, CLOSE_HINT_FALLBACK_MS)
@@ -165,6 +165,17 @@ class AppRuntimeActivity :
     launch.backgroundColor?.let { return it }
     val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     return if (night == Configuration.UI_MODE_NIGHT_YES) Color.BLACK else Color.WHITE
+  }
+
+  /**
+   * Start an instance once OpenCuria's cookies are gone ([HostCookies]), so
+   * the app cannot send or read them; a stop in between cancels the start.
+   */
+  private fun startAfterClearingCookies() {
+    val id = instance
+    HostCookies.clear {
+      if (id == instance && !isFinishing && !isDestroyed) start()
+    }
   }
 
   @OptIn(UnstableReactNativeAPI::class)
@@ -265,7 +276,7 @@ class AppRuntimeActivity :
     if (isFinishing || isDestroyed) return
     dialog?.dismiss()
     stop()
-    start()
+    startAfterClearingCookies()
   }
 
   private fun onAppFailed(error: Exception) {

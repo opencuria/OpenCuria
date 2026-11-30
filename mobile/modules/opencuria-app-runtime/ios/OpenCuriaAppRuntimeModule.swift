@@ -34,6 +34,7 @@ public final class OpenCuriaAppRuntimeModule: Module, AppRecorderListener {
       // Hooks are global and idempotent; OpenCuria's own instance installs
       // them before any app runs.
       AppGateway.install()
+      AppWebViewFiles.install()
       Task { @MainActor in AppGatewayFetch.install() }
       OpenCuriaAppRuntimeModule.current = self
       AppRecorder.shared.listener = self
@@ -61,6 +62,11 @@ public final class OpenCuriaAppRuntimeModule: Module, AppRecorderListener {
       if let current = AppRuntimeViewController.current {
         current.close()
       }
+    }.runOnQueue(.main)
+
+    // The desktop viewer's cookies must not outlive it (`HostCookies`).
+    AsyncFunction("clearCookies") { (promise: Promise) in
+      HostCookies.clear { promise.resolve(nil) }
     }.runOnQueue(.main)
 
     AsyncFunction("clearData") { (appId: String) in

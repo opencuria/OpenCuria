@@ -6,6 +6,7 @@ import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ViewManager
+import com.reactnativecommunity.webview.RNCWebViewPackage
 import expo.modules.adapters.react.ModuleRegistryAdapter
 import expo.modules.adapters.react.ReactModuleRegistryProvider
 import expo.modules.core.ModulePriorities
@@ -23,7 +24,8 @@ private const val TAG = "OpenCuriaAppRuntime"
  * React packages of an installed app: the autolinked native modules
  * OpenCuria ships (Expo Go's model), except OpenCuria's own modules and
  * development tooling. Expo modules get the app's sandbox and `ExpoUpdates`
- * shim; React Native's file and network access its [AppFileAccess].
+ * shim; React Native's file and network access and react-native-webview
+ * ([AppWebViewPackage]) its [AppFileAccess].
  */
 object AppRuntimePackages {
   private const val EXPO_MODULES_PACKAGE = "expo.modules.ExpoModulesPackage"
@@ -48,7 +50,7 @@ object AppRuntimePackages {
   fun create(application: Application, sandbox: AppSandbox, reload: () -> Unit): List<ReactPackage> {
     val autolinked = autolinkedPackages(application).filterNot { pkg ->
       pkg.javaClass.name == EXPO_MODULES_PACKAGE || isHostOnly(pkg.javaClass)
-    }
+    }.map { pkg -> if (pkg is RNCWebViewPackage) AppWebViewPackage(sandbox.files) else pkg }
     // After `MainReactPackage`, whose networking and ImageStore it replaces.
     return autolinked + SandboxedCorePackage(sandbox.files) + SandboxedExpoModulesPackage(sandbox, reload)
   }

@@ -1,5 +1,5 @@
 import React from "react";
-import { Dimensions, StyleSheet } from "react-native";
+import { Dimensions, Platform, StyleSheet } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
   act,
@@ -25,16 +25,26 @@ jest.mock("expo-clipboard", () => ({
   setStringAsync: jest.fn(async () => true),
 }));
 
+const mockClearSharedCookies = jest.fn(async () => undefined);
+jest.mock("../../apps/appRuntime", () => ({
+  clearSharedCookies: () => mockClearSharedCookies(),
+}));
+
 const mockInjected: string[] = [];
 let mockPageMessage: ((data: string) => void) | null = null;
 let mockPageLoads = 0;
+let mockIncognito: boolean | undefined;
 jest.mock("react-native-webview", () => {
   const React = require("react");
   const { View } = require("react-native");
   return {
     WebView: React.forwardRef(
       (
-        props: { source: { uri: string }; onMessage: (event: unknown) => void },
+        props: {
+          source: { uri: string };
+          incognito?: boolean;
+          onMessage: (event: unknown) => void;
+        },
         ref: React.Ref<unknown>,
       ) => {
         React.useImperativeHandle(ref, () => ({
@@ -43,6 +53,7 @@ jest.mock("react-native-webview", () => {
         React.useEffect(() => {
           mockPageLoads += 1;
         }, []);
+        mockIncognito = props.incognito;
         mockPageMessage = (data: string) =>
           props.onMessage({ nativeEvent: { data } });
         return (
@@ -177,6 +188,8 @@ beforeEach(() => {
   mockInjected.length = 0;
   mockPageMessage = null;
   mockPageLoads = 0;
+  mockIncognito = undefined;
+  mockClearSharedCookies.mockClear();
 });
 
 afterEach(() => {
@@ -213,6 +226,16 @@ it("starts the desktop when shown and loads the viewer once the lease is held", 
   // The remote pointer is synced to the native cursor once connected.
   expect(mockInjected.at(-1)).toContain(".pointer(960,540,0,");
   expect(screen.getByTestId("desktop-show-keyboard")).toBeTruthy();
+});
+
+it("keeps the viewer's cookie from installed apps", async () => {
+  await renderConnected();
+  // iOS keeps it in the viewer's own data store; Android has one per process.
+  expect(mockIncognito).toBe(Platform.OS === "ios");
+  expect(mockClearSharedCookies).not.toHaveBeenCalled();
+  // Closing the viewer clears the cookies apps share.
+  screen.unmount();
+  expect(mockClearSharedCookies).toHaveBeenCalledTimes(1);
 });
 
 it("sends typed text and backspaces from the hidden keyboard input", async () => {

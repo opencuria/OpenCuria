@@ -15,4 +15,14 @@ describe("app runtime spec", () => {
       serializeAppRuntime(computeAppRuntime()),
     );
   });
+
+  it("offers no library that opens files past an app's sandbox", () => {
+    // They open any path natively (SQLite ATTACH and extensions, Skia URI
+    // loads), so apps could read OpenCuria's files (runtime README).
+    const { packages } = JSON.parse(readFileSync(RUNTIME, "utf8")) as {
+      packages: Record<string, string>;
+    };
+    for (const name of ["expo-sqlite", "@shopify/react-native-skia"])
+      expect(Object.keys(packages)).not.toContain(name);
+  });
 });

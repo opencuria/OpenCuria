@@ -179,7 +179,7 @@ export function PickerRow({
           </ListItem.SupportingContent>
           <ListItem.TrailingContent>
             <Icon
-              source={require("../../assets/native-icons/expand-more.xml")}
+              source={require("../../../assets/native-icons/expand-more.xml")}
               tint={theme.mutedText}
               size={24}
             />

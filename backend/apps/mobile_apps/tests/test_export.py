@@ -136,13 +136,15 @@ def test_dependency_warnings_name_the_fix():
             "react-native": "0.86.3",
             "react": "19.2.0",
             "react-native-ble-plx": "^3.0.0",
+            "@shopify/react-native-skia": "2.6.2",
             "lodash": "^4.17.0",
         },
         RUNTIME,
     )
-    assert len(warnings) == 2
-    assert "npx expo install expo-camera" in warnings[0]
-    assert warnings[1].startswith("react-native-ble-plx is not part")
+    assert len(warnings) == 3
+    assert warnings[0].startswith("@shopify/react-native-skia is not part")
+    assert "npx expo install expo-camera" in warnings[1]
+    assert warnings[2].startswith("react-native-ble-plx is not part")
 
 
 def test_shipped_runtime_matches_the_mobile_app():

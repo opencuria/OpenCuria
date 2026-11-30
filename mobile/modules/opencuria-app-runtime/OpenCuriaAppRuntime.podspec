@@ -16,7 +16,7 @@ Pod::Spec.new do |s|
   # The inspector script installed apps run; shared with Android.
   s.resources = ['inspector/app-inspector.js']
   s.swift_version = '5.9'
-  s.frameworks = 'UIKit', 'Security'
+  s.frameworks = 'UIKit', 'Security', 'WebKit'
   s.dependency 'ExpoModulesCore'
   s.dependency 'Expo'
   s.dependency 'React-RCTAppDelegate'

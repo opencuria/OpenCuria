@@ -43,4 +43,6 @@ dependencies {
   implementation 'com.google.android.material:material:1.13.0'
   // Installed apps get their own constants (`SandboxConstantsService`).
   compileOnly expoModule('expo-constants', 'expo.modules.constants')
+  // Installed apps get a WebView confined to their files (`AppWebViewPackage`).
+  compileOnly project(':react-native-webview')
 }

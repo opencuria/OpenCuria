@@ -56,6 +56,11 @@ class OpenCuriaAppRuntimeModule : Module(), AppRecorder.Listener, AppCompanionHo
       AppRuntimeActivity.close()
     }.runOnQueue(Queues.MAIN)
 
+    // The desktop viewer's cookie must not outlive it ([HostCookies]).
+    AsyncFunction("clearCookies") { promise: Promise ->
+      HostCookies.clear { promise.resolve(null) }
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("clearData") { appId: String ->
       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
       AppSandbox.clear(context, appId)

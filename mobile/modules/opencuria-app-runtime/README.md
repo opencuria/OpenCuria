@@ -13,12 +13,13 @@ data and draws the Android Apps widget.
 - **Offline:** an app-only `ExpoUpdates` module maps asset hashes to downloaded files
   and provides the app's Expo config.
 - **Sandbox:** each app has its own document, cache and SecureStore scope (own
-  Keystore/Keychain namespace); SQLite databases only on iOS. Native code derives
-  an app's directories from its id and never shows apps OpenCuria's own modules
-  (`opencuria-*`, dev client, widgets; `src/apps/appRuntimeHostModules.test.ts`).
+  Keystore/Keychain namespace). Native code derives an app's directories from its
+  id and never shows apps OpenCuria's own modules (`opencuria-*`, dev client,
+  widgets; `src/apps/appRuntimeHostModules.test.ts`).
   One file policy (`AppFileAccess`) gates Expo modules, React Native's networking
-  and ImageStore and `expo/fetch`: an app reads and writes its data and cache,
-  reads its installed files and nothing else of OpenCuria. On iOS the Expo part
+  and ImageStore, `expo/fetch` and WebViews (`AppWebViewPackage`, iOS
+  `AppWebViewFiles`): an app reads and writes its data and cache, reads its
+  installed files and nothing else of OpenCuria. On iOS the Expo part
   needs `patches/expo-modules-core+57.0.23.patch` (root `postinstall`); without it
   the runtime does not compile. It only takes effect because `app.config.ts` turns
   off Expo's precompiled frameworks (`ios.usePrecompiledModules: false`), so
@@ -29,8 +30,15 @@ data and draws the Android Apps widget.
   the patch with
   `npx patch-package expo-modules-core --include '^ios/FileSystemUtilities/'`.
   Notifications, AsyncStorage and background tasks are not scoped, and libraries
-  that open paths on their own (expo-sqlite, WebView file access, Skia and others)
-  are not confined yet.
+  that open paths without Expo's file permission service (on Android e.g.
+  expo-image-manipulator, expo-media-library) are not confined yet. expo-sqlite
+  and Skia are not offered: they open any path natively (SQLite `ATTACH` and
+  extensions, Skia URI loads).
+- **Cookies:** WebViews and React Native's networking share the process's cookie
+  store with OpenCuria, so an app instance starts only after it is cleared
+  (`HostCookies`). OpenCuria signs in with bearer tokens; the desktop viewer gets
+  a new `desktop_auth` cookie from a ticket whenever it opens (iOS: in its own
+  data store) and clears the shared store when it closes.
 - **Workspace backends:** `AppGateway` rewrites `http://<process>.opencuria.local[:port]`
   to the API gateway and adds the session token, which the app never sees. Android
   routes clients created through `OkHttpClientProvider` only.

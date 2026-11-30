@@ -46,7 +46,9 @@ def app_runtime() -> AppRuntime:
 _VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 #: Dependency names that usually ship native code. Unknown packages outside
 #: these families are assumed to be plain JavaScript.
-_NATIVE_FAMILIES = re.compile(r"^(expo-|react-native-|@react-native|@expo/ui$)")
+_NATIVE_FAMILIES = re.compile(
+    r"^(expo-|react-native-|@react-native|@expo/ui$|@[^/]+/react-native-)"
+)
 
 
 def _parse(version: str) -> tuple[int, int, int] | None:

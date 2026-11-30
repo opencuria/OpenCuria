@@ -46,6 +46,7 @@ export interface AppLaunchRequest {
 interface AppRuntimeModule {
   open(request: string): Promise<void>;
   clearData(appId: string): Promise<void>;
+  clearCookies(): Promise<void>;
   close(): Promise<void>;
   /** Android only: iOS draws its widget with expo-widgets. */
   updateAppsWidget?(snapshot: string): Promise<void>;
@@ -76,6 +77,16 @@ export async function closeOpenApp(): Promise<void> {
 /** Remove what the native runtime keeps for an app (cache, SecureStore). */
 export async function clearAppRuntimeData(appId: string): Promise<void> {
   await native?.clearData(appId);
+}
+
+/**
+ * Remove the cookies of OpenCuria's process, which installed apps share
+ * (WebViews and React Native's networking). The native runtime clears them
+ * before an app starts; the desktop viewer clears them when it closes, so
+ * its `desktop_auth` cookie never outlives it.
+ */
+export async function clearSharedCookies(): Promise<void> {
+  await native?.clearCookies();
 }
 
 /** Whether this build draws the Android home screen widget. */

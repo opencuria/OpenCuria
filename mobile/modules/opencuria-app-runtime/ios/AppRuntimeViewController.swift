@@ -121,7 +121,7 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
     ) { [weak self] _ in
       self?.claimShake()
     }
-    start()
+    startAfterClearingCookies()
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -171,6 +171,16 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
     case "canary": return .Canary
     case "experimental": return .Experimental
     default: return .Stable
+    }
+  }
+
+  /// Start an instance once OpenCuria's cookies are gone (`HostCookies`), so
+  /// the app cannot send or read them; a stop in between cancels the start.
+  private func startAfterClearingCookies() {
+    let id = instance
+    HostCookies.clear { [weak self] in
+      guard let self, self.instance == id, self.isViewLoaded else { return }
+      self.start()
     }
   }
 
@@ -237,7 +247,7 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
     guard isViewLoaded, view.window != nil || presentingViewController != nil else { return }
     presentedViewController?.dismiss(animated: false)
     stop()
-    start()
+    startAfterClearingCookies()
   }
 
   /// Whether this controller runs the version a launch asks for.
@@ -317,7 +327,7 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
       self?.close()
     })
     alert.addAction(UIAlertAction(title: "Reload", style: .default) { [weak self] _ in
-      self?.start()
+      self?.startAfterClearingCookies()
     })
     // The app menu or a modal of the app would keep the alert from showing,
     // leaving a blank screen without a way to close the app.
