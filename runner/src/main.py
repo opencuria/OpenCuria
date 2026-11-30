@@ -14,6 +14,7 @@ from typing import Annotated
 
 import structlog
 import typer
+from pydantic import ValidationError
 
 from .config import RunnerSettings
 
@@ -48,6 +49,20 @@ def _configure_logging(settings: RunnerSettings) -> None:
     )
 
 
+def _load_settings(**overrides: str) -> RunnerSettings:
+    """Return the settings with CLI *overrides*; exit with code 2 if invalid."""
+    try:
+        return RunnerSettings(**overrides)
+    except ValidationError as exc:
+        lines = ["Invalid runner configuration:"]
+        for error in exc.errors(include_url=False):
+            field = "_".join(str(part) for part in error["loc"]).upper()
+            message = error["msg"].removeprefix("Value error, ")
+            lines.append(f"  RUNNER_{field}: {message}" if field else f"  {message}")
+        typer.echo("\n".join(lines), err=True)
+        raise typer.Exit(code=2) from None
+
+
 # ---------------------------------------------------------------------------
 # Main Typer app
 # ---------------------------------------------------------------------------
@@ -76,7 +91,7 @@ def serve(
         overrides["backend_url"] = backend_url
     if api_token:
         overrides["api_token"] = api_token
-    settings = RunnerSettings(**overrides)
+    settings = _load_settings(**overrides)
 
     _configure_logging(settings)
     log = structlog.get_logger("runner")
@@ -122,9 +137,7 @@ def serve(
 
 
 def main() -> None:
-    """Entry point for ``python -m src.main``."""
-    settings = RunnerSettings()
-    _configure_logging(settings)
+    """Entry point for ``python -m src``; settings load once the CLI is parsed."""
     app()
 
 
