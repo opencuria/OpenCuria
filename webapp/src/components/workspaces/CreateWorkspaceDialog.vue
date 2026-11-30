@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { onMounted, computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onMounted, computed, nextTick, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
 import { useAuthStore } from '@/stores/auth'
-import { useNotificationStore } from '@/stores/notifications'
-import { readWorkspaceDraft, removeWorkspaceDraft, saveWorkspaceDraft } from '@/lib/workspaceDraft'
-import type { WorkspaceDraftFields } from '@/lib/workspaceDraft'
+import {
+  useWorkspaceDraftHandoff,
+  workspaceReturnPath,
+  type CredentialLink,
+} from '@/composables/useWorkspaceDraftHandoff'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -51,9 +53,7 @@ const workspaceStore = useWorkspaceStore()
 const runnerStore = useRunnerStore()
 const imageStore = useImageStore()
 const route = useRoute()
-const router = useRouter()
 const authStore = useAuthStore()
-const notifications = useNotificationStore()
 
 const props = withDefaults(defineProps<{ resumeDraftId?: string; hideTrigger?: boolean }>(), {
   hideTrigger: false,
@@ -70,10 +70,6 @@ const name = ref('')
 const selectedCredentialIds = ref<string[]>([])
 const selectedPluginIds = ref<string[]>([])
 const pluginSelectionValid = ref(false)
-const draftError = ref<string | null>(null)
-const restoringDraftId = ref<string | null>(null)
-let preserveDraftOnClose = false
-let resetTimer: ReturnType<typeof setTimeout> | undefined
 const runnerId = ref('')
 const qemuVcpus = ref(2)
 const qemuMemoryMb = ref(4096)
@@ -85,44 +81,41 @@ const submitting = ref(false)
 // Image-based creation
 const selectedImageValue = ref('')
 
-function identity() {
-  return { userId: authStore.user?.id ?? '', organizationId: authStore.activeOrganizationId ?? '' }
-}
 const restorationPending = ref(false)
-function restoreDraft(id: string): void {
-  if (!authStore.initialized || !authStore.user || !authStore.activeOrganizationId) return
-  const result = readWorkspaceDraft(id, identity())
-  if (result.status !== 'ok' || result.draft.fields.mode !== 'create') {
-    draftError.value = `Workspace draft could not be restored (${result.status}). Start a new configuration.`
-    return
-  }
-  const fields = result.draft.fields
-  restorationPending.value = true
-  restoringDraftId.value = id
-  name.value = fields.name
-  selectedCredentialIds.value = [...fields.credentialIds]
-  selectedPluginIds.value = [...fields.pluginIds]
-  repos.value = [...(fields.repos ?? [])]
-  runnerId.value = fields.runnerId ?? ''
-  qemuVcpus.value = fields.qemuVcpus ?? 2
-  qemuMemoryMb.value = fields.qemuMemoryMb ?? 4096
-  qemuDiskSizeGb.value = fields.qemuDiskSizeGb ?? 50
-  selectedImageValue.value =
-    fields.imageValue ?? (fields.imageArtifactId ? `captured:${fields.imageArtifactId}` : '')
-  open.value = true
-}
-watch(
-  [
-    () => props.resumeDraftId,
-    () => authStore.initialized,
-    () => authStore.user?.id,
-    () => authStore.activeOrganizationId,
-  ],
-  ([id, initialized, userId, organizationId]) => {
-    if (id && initialized && userId !== undefined && organizationId) restoreDraft(id)
+const draft = useWorkspaceDraftHandoff({
+  open,
+  resumeDraftId: () => props.resumeDraftId,
+  restore: (fields) => {
+    if (fields.mode !== 'create') return false
+    restorationPending.value = true
+    name.value = fields.name
+    selectedCredentialIds.value = [...fields.credentialIds]
+    selectedPluginIds.value = [...fields.pluginIds]
+    repos.value = [...(fields.repos ?? [])]
+    runnerId.value = fields.runnerId ?? ''
+    qemuVcpus.value = fields.qemuVcpus ?? 2
+    qemuMemoryMb.value = fields.qemuMemoryMb ?? 4096
+    qemuDiskSizeGb.value = fields.qemuDiskSizeGb ?? 50
+    selectedImageValue.value = fields.imageValue ?? ''
+    return true
   },
-  { immediate: true },
-)
+  resetFields: () => {
+    activeTab.value = 'basic'
+    name.value = ''
+    selectedCredentialIds.value = []
+    selectedPluginIds.value = []
+    runnerId.value = ''
+    qemuVcpus.value = 2
+    qemuMemoryMb.value = 4096
+    qemuDiskSizeGb.value = 50
+    repoInput.value = ''
+    repos.value = []
+    selectedImageValue.value = ''
+  },
+  onSaveError: (message) => emit('draftError', message),
+  onHandoff: () => emit('handoff'),
+})
+const { restoringDraftId, draftError, close: handleClose } = draft
 
 const imageReadiness = useWorkspaceImageReadiness()
 const groupedImageOptions = imageReadiness.imageOptions
@@ -252,10 +245,6 @@ watch(
   { immediate: true },
 )
 
-onUnmounted(() => {
-  if (resetTimer) clearTimeout(resetTimer)
-})
-
 onMounted(async () => {
   await imageReadiness.check()
   if (props.resumeDraftId) {
@@ -384,90 +373,34 @@ async function handleSubmit(): Promise<void> {
   submitting.value = false
 
   if (success) {
-    if (restoringDraftId.value) removeWorkspaceDraft(restoringDraftId.value)
-    restoringDraftId.value = null
     handleClose()
     emit('created', createdWorkspaceId)
   }
 }
 
-function handleClose(): void {
-  open.value = false
-  if (resetTimer) clearTimeout(resetTimer)
-  if (!preserveDraftOnClose && restoringDraftId.value) removeWorkspaceDraft(restoringDraftId.value)
-  if (!preserveDraftOnClose) restoringDraftId.value = null
-  preserveDraftOnClose = false
-  resetTimer = setTimeout(() => {
-    if (open.value) return
-    activeTab.value = 'basic'
-    name.value = ''
-    selectedCredentialIds.value = []
-    selectedPluginIds.value = []
-    runnerId.value = ''
-    qemuVcpus.value = 2
-    qemuMemoryMb.value = 4096
-    qemuDiskSizeGb.value = 50
-    repoInput.value = ''
-    repos.value = []
-    selectedImageValue.value = ''
-    draftError.value = null
-    resetTimer = undefined
-  }, 200)
-}
 watch(open, (isOpen) => {
-  if (isOpen && resetTimer) {
-    clearTimeout(resetTimer)
-    resetTimer = undefined
-  }
   // The dialog stays mounted between uses; runners and images may have changed.
   if (isOpen) void imageReadiness.check()
 })
 
-async function navigateToCredentials(serviceId?: string, reconnectId?: string): Promise<void> {
+function navigateToCredentials(link: CredentialLink): Promise<void> {
   addRepo()
-  const fields: WorkspaceDraftFields = {
-    mode: 'create',
-    name: name.value,
-    credentialIds: [...selectedCredentialIds.value],
-    pluginIds: [...selectedPluginIds.value],
-    repos: [...repos.value],
-    runnerId: runnerId.value,
-    qemuVcpus: qemuVcpus.value,
-    qemuMemoryMb: qemuMemoryMb.value,
-    qemuDiskSizeGb: qemuDiskSizeGb.value,
-    imageValue: selectedImageValue.value,
-    imageArtifactId:
-      selectedImageOption.value?.kind === 'captured'
-        ? selectedImageOption.value.imageArtifact.id
-        : undefined,
-  }
-  const result = saveWorkspaceDraft(
-    fields,
-    identity(),
-    route.path === '/workspaces' || /^\/workspaces\/[\w-]+$/.test(route.path)
-      ? (route.path as '/workspaces' | `/workspaces/${string}`)
-      : '/',
-  )
-  if (result.error) {
-    draftError.value = result.error
-    emit('draftError', result.error)
-    notifications.error('Draft not saved', result.error)
-    return
-  }
-  restoringDraftId.value = result.id
-  preserveDraftOnClose = true
-  emit('handoff')
-  handleClose()
-  restoringDraftId.value = null
-  await router.push({
-    path: '/',
-    query: {
-      settings: 'credentials',
-      ...(serviceId ? { add_credential: serviceId } : {}),
-      ...(reconnectId ? { reconnect_credential: reconnectId } : {}),
-      workspace_draft: result.id,
+  return draft.handoff(
+    {
+      mode: 'create',
+      name: name.value,
+      credentialIds: [...selectedCredentialIds.value],
+      pluginIds: [...selectedPluginIds.value],
+      repos: [...repos.value],
+      runnerId: runnerId.value,
+      qemuVcpus: qemuVcpus.value,
+      qemuMemoryMb: qemuMemoryMb.value,
+      qemuDiskSizeGb: qemuDiskSizeGb.value,
+      imageValue: selectedImageValue.value,
     },
-  })
+    workspaceReturnPath(route.path),
+    link,
+  )
 }
 
 const resourceSelectionValid = computed(
@@ -605,8 +538,8 @@ const isValid = computed(
             v-model:credential-ids="selectedCredentialIds"
             :active="open"
             @validity-change="pluginSelectionValid = $event"
-            @add-credential="navigateToCredentials"
-            @reconnect-credential="(id) => navigateToCredentials(undefined, id)"
+            @add-credential="(serviceId) => navigateToCredentials({ serviceId })"
+            @reconnect-credential="(reconnectId) => navigateToCredentials({ reconnectId })"
           />
           <p v-if="draftError" class="text-xs text-destructive" role="alert">{{ draftError }}</p>
           <p v-if="!resourceSelectionValid" class="text-xs text-destructive" role="alert">

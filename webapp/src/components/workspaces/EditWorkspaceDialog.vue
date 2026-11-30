@@ -5,8 +5,7 @@
   mounted so the selection keeps validating and summarizing while hidden.
 -->
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, ref, watch } from 'vue'
 import { AlertCircle, ChevronLeft, ChevronRight, Pencil, Puzzle, RotateCw } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import {
@@ -20,8 +19,6 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
-import { useAuthStore } from '@/stores/auth'
-import { useNotificationStore } from '@/stores/notifications'
 import { useCredentialStore } from '@/stores/credentials'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
@@ -39,8 +36,10 @@ import {
   workspaceUpdatePayload,
 } from '@opencuria/chat-core/workspaceCreation'
 import type { WorkspaceSelectionSummary } from '@opencuria/chat-core/workspaceConfiguration'
-import { readWorkspaceDraft, removeWorkspaceDraft, saveWorkspaceDraft } from '@/lib/workspaceDraft'
-import type { WorkspaceDraftFields } from '@/lib/workspaceDraft'
+import {
+  useWorkspaceDraftHandoff,
+  type CredentialLink,
+} from '@/composables/useWorkspaceDraftHandoff'
 
 const props = withDefaults(
   defineProps<{
@@ -65,15 +64,10 @@ watch(
   },
 )
 const runnerStore = useRunnerStore()
-const authStore = useAuthStore()
-const notifications = useNotificationStore()
-const router = useRouter()
 const name = ref('')
 const selectedCredentialIds = ref<string[]>([])
 const selectedPluginIds = ref<string[]>([])
 const pluginSelectionValid = ref(false)
-const draftError = ref<string | null>(null)
-const restoringDraftId = ref<string | null>(null)
 const qemuVcpus = ref(2)
 const qemuMemoryMb = ref(4096)
 const qemuDiskSizeGb = ref(50)
@@ -86,8 +80,6 @@ const selectionSummary = ref<WorkspaceSelectionSummary | null>(null)
 const accessRow = ref<HTMLButtonElement | null>(null)
 const backButton = ref<InstanceType<typeof Button> | null>(null)
 const accessScroller = ref<HTMLElement | null>(null)
-let preserveDraftOnClose = false
-let resetTimer: ReturnType<typeof setTimeout> | undefined
 const diskSizeField = ref<InstanceType<typeof Input> | null>(null)
 /** Push or pop the sub page and move focus to where the eye goes. */
 async function showPage(next: 'main' | 'access'): Promise<void> {
@@ -147,49 +139,30 @@ watch(
   },
   { immediate: true, deep: true },
 )
-function restoreDraft(id: string): void {
-  if (!authStore.initialized || !authStore.user || !authStore.activeOrganizationId) return
-  const result = readWorkspaceDraft(id, {
-    userId: authStore.user.id,
-    organizationId: authStore.activeOrganizationId,
-  })
-  if (
-    result.status !== 'ok' ||
-    result.draft.fields.mode !== 'edit' ||
-    result.draft.fields.workspaceId !== props.workspace.id
-  ) {
-    draftError.value = `Workspace draft could not be restored (${result.status}). Start a new configuration.`
-    return
-  }
-  const fields = result.draft.fields
-  restoringDraftId.value = id
-  name.value = fields.name
-  selectedCredentialIds.value = [...fields.credentialIds]
-  selectedPluginIds.value = [...fields.pluginIds]
-  qemuVcpus.value = fields.qemuVcpus ?? props.workspace.qemu_vcpus
-  qemuMemoryMb.value = fields.qemuMemoryMb ?? props.workspace.qemu_memory_mb
-  qemuDiskSizeGb.value = fields.qemuDiskSizeGb ?? props.workspace.qemu_disk_size_gb
-  desktopWidth.value = fields.desktopWidth ?? props.workspace.desktop_width
-  desktopHeight.value = fields.desktopHeight ?? props.workspace.desktop_height
-  // Drafts come from adding a credential, which only the sub page offers.
-  page.value = 'access'
-  open.value = true
-}
-watch(
-  [
-    () => props.resumeDraftId,
-    () => authStore.initialized,
-    () => authStore.user?.id,
-    () => authStore.activeOrganizationId,
-  ],
-  ([id, initialized, userId, organizationId]) => {
-    if (id && initialized && userId !== undefined && organizationId) restoreDraft(id)
+const draft = useWorkspaceDraftHandoff({
+  open,
+  resumeDraftId: () => props.resumeDraftId,
+  restore: (fields) => {
+    if (fields.mode !== 'edit' || fields.workspaceId !== props.workspace.id) return false
+    name.value = fields.name
+    selectedCredentialIds.value = [...fields.credentialIds]
+    selectedPluginIds.value = [...fields.pluginIds]
+    qemuVcpus.value = fields.qemuVcpus ?? props.workspace.qemu_vcpus
+    qemuMemoryMb.value = fields.qemuMemoryMb ?? props.workspace.qemu_memory_mb
+    qemuDiskSizeGb.value = fields.qemuDiskSizeGb ?? props.workspace.qemu_disk_size_gb
+    desktopWidth.value = fields.desktopWidth ?? props.workspace.desktop_width
+    desktopHeight.value = fields.desktopHeight ?? props.workspace.desktop_height
+    // Drafts come from adding a credential, which only the sub page offers.
+    page.value = 'access'
+    return true
   },
-  { immediate: true },
-)
-onUnmounted(() => {
-  if (resetTimer) clearTimeout(resetTimer)
+  resetFields: () => {
+    page.value = 'main'
+    syncForm(props.workspace)
+  },
+  onSaveError: (message) => emit('draftError', message),
 })
+const { restoringDraftId, draftError, close: handleClose } = draft
 async function handleOpen(): Promise<void> {
   if (props.disabled) return
   open.value = true
@@ -232,8 +205,7 @@ async function handleSubmit(): Promise<void> {
   try {
     const saved = await workspaceStore.updateWorkspace(props.workspace.id, buildPayload())
     if (!saved) return
-    if (restoringDraftId.value) removeWorkspaceDraft(restoringDraftId.value)
-    restoringDraftId.value = null
+    draft.discardDraft()
     await workspaceStore.fetchWorkspaceDetail(props.workspace.id)
     syncForm(props.workspace)
     open.value = false
@@ -241,63 +213,23 @@ async function handleSubmit(): Promise<void> {
     submitting.value = false
   }
 }
-function handleClose(): void {
-  open.value = false
-  if (resetTimer) clearTimeout(resetTimer)
-  if (!preserveDraftOnClose && restoringDraftId.value) removeWorkspaceDraft(restoringDraftId.value)
-  if (!preserveDraftOnClose) restoringDraftId.value = null
-  preserveDraftOnClose = false
-  resetTimer = setTimeout(() => {
-    if (open.value) return
-    draftError.value = null
-    page.value = 'main'
-    syncForm(props.workspace)
-    resetTimer = undefined
-  }, 200)
-}
-watch(open, (value) => {
-  if (value && resetTimer) {
-    clearTimeout(resetTimer)
-    resetTimer = undefined
-  }
-})
-async function navigateToCredentials(serviceId?: string, reconnectId?: string): Promise<void> {
-  const fields: WorkspaceDraftFields = {
-    mode: 'edit',
-    workspaceId: props.workspace.id,
-    name: name.value,
-    credentialIds: [...selectedCredentialIds.value],
-    pluginIds: [...selectedPluginIds.value],
-    qemuVcpus: qemuVcpus.value,
-    qemuMemoryMb: qemuMemoryMb.value,
-    qemuDiskSizeGb: qemuDiskSizeGb.value,
-    desktopWidth: desktopWidth.value,
-    desktopHeight: desktopHeight.value,
-  }
-  const result = saveWorkspaceDraft(
-    fields,
-    { userId: authStore.user?.id ?? '', organizationId: authStore.activeOrganizationId ?? '' },
-    `/workspaces/${props.workspace.id}`,
-  )
-  if (result.error) {
-    draftError.value = result.error
-    emit('draftError', result.error)
-    notifications.error('Draft not saved', result.error)
-    return
-  }
-  restoringDraftId.value = result.id
-  preserveDraftOnClose = true
-  handleClose()
-  restoringDraftId.value = null
-  await router.push({
-    path: '/',
-    query: {
-      settings: 'credentials',
-      ...(serviceId ? { add_credential: serviceId } : {}),
-      ...(reconnectId ? { reconnect_credential: reconnectId } : {}),
-      workspace_draft: result.id,
+function navigateToCredentials(link: CredentialLink): Promise<void> {
+  return draft.handoff(
+    {
+      mode: 'edit',
+      workspaceId: props.workspace.id,
+      name: name.value,
+      credentialIds: [...selectedCredentialIds.value],
+      pluginIds: [...selectedPluginIds.value],
+      qemuVcpus: qemuVcpus.value,
+      qemuMemoryMb: qemuMemoryMb.value,
+      qemuDiskSizeGb: qemuDiskSizeGb.value,
+      desktopWidth: desktopWidth.value,
+      desktopHeight: desktopHeight.value,
     },
-  })
+    `/workspaces/${props.workspace.id}`,
+    link,
+  )
 }
 const form = computed(() => ({
   name: name.value,
@@ -629,8 +561,8 @@ defineExpose({ show: handleOpen })
             :active="open"
             @validity-change="pluginSelectionValid = $event"
             @summary-change="selectionSummary = $event"
-            @add-credential="navigateToCredentials"
-            @reconnect-credential="(id) => navigateToCredentials(undefined, id)"
+            @add-credential="(serviceId) => navigateToCredentials({ serviceId })"
+            @reconnect-credential="(reconnectId) => navigateToCredentials({ reconnectId })"
           />
           <p v-if="draftError" class="mt-4 text-xs text-destructive" role="alert">
             {{ draftError }}

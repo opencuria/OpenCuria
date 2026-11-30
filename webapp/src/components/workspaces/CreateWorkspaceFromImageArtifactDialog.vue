@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,11 +14,12 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useImageStore } from '@/stores/images'
-import { useAuthStore } from '@/stores/auth'
-import { useNotificationStore } from '@/stores/notifications'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
-import { readWorkspaceDraft, removeWorkspaceDraft, saveWorkspaceDraft } from '@/lib/workspaceDraft'
-import type { WorkspaceDraftFields } from '@/lib/workspaceDraft'
+import {
+  useWorkspaceDraftHandoff,
+  workspaceReturnPath,
+  type CredentialLink,
+} from '@/composables/useWorkspaceDraftHandoff'
 import type { ImageArtifact } from '@opencuria/client/types/images'
 
 const props = defineProps<{
@@ -30,60 +31,29 @@ const props = defineProps<{
 const route = useRoute()
 const router = useRouter()
 const imageStore = useImageStore()
-const authStore = useAuthStore()
-const notifications = useNotificationStore()
 const open = ref(false)
 const name = ref('')
 const selectedCredentialIds = ref<string[]>([])
 const selectedPluginIds = ref<string[]>([])
 const pluginSelectionValid = ref(false)
-const draftError = ref<string | null>(null)
-const restoringDraftId = ref<string | null>(null)
 const submitting = ref(false)
-let resetTimer: ReturnType<typeof setTimeout> | undefined
-let preserveDraftOnClose = false
 
 const isValid = computed(() => name.value.trim().length > 0 && pluginSelectionValid.value)
 
-function identity() {
-  return {
-    userId: authStore.user?.id ?? '',
-    organizationId: authStore.activeOrganizationId ?? '',
-  }
-}
-function restoreDraft(id: string): void {
-  if (!authStore.initialized || !authStore.user || !authStore.activeOrganizationId) return
-  const result = readWorkspaceDraft(id, identity())
-  if (
-    result.status !== 'ok' ||
-    result.draft.fields.mode !== 'create' ||
-    result.draft.fields.imageArtifactId !== props.imageArtifact.id
-  ) {
-    draftError.value = `Workspace draft could not be restored (${result.status}). Start a new configuration.`
-    return
-  }
-  restoringDraftId.value = id
-  name.value = result.draft.fields.name
-  selectedCredentialIds.value = [...result.draft.fields.credentialIds]
-  selectedPluginIds.value = [...result.draft.fields.pluginIds]
-  open.value = true
-}
-watch(
-  () => route.query.resume_workspace,
-  (id) => {
-    if (typeof id === 'string') restoreDraft(id)
+// The resumed draft opens the general create dialog with this image selected.
+const draft = useWorkspaceDraftHandoff({
+  open,
+  resetFields: () => {
+    name.value = ''
+    selectedCredentialIds.value = []
+    selectedPluginIds.value = []
   },
-  { immediate: true },
-)
-
-onUnmounted(() => {
-  if (resetTimer) clearTimeout(resetTimer)
 })
+const { draftError, close: handleClose } = draft
 
 async function handleSubmit(): Promise<void> {
   if (props.disabled || !isValid.value) return
   submitting.value = true
-  const previousDraftId = restoringDraftId.value
   const data = {
     name: name.value.trim(),
     credential_ids: selectedCredentialIds.value,
@@ -92,70 +62,23 @@ async function handleSubmit(): Promise<void> {
   const workspaceId = await imageStore.createWorkspaceFromCapturedImage(props.capturedImageId, data)
   submitting.value = false
   if (workspaceId) {
-    if (previousDraftId) removeWorkspaceDraft(previousDraftId)
-    restoringDraftId.value = null
     handleClose()
     await router.push(`/workspaces/${workspaceId}`)
   }
 }
 
-function handleClose(): void {
-  open.value = false
-  if (resetTimer) clearTimeout(resetTimer)
-  if (!preserveDraftOnClose && restoringDraftId.value) removeWorkspaceDraft(restoringDraftId.value)
-  if (!preserveDraftOnClose) restoringDraftId.value = null
-  preserveDraftOnClose = false
-  resetTimer = setTimeout(() => {
-    if (open.value) return
-    name.value = ''
-    selectedCredentialIds.value = []
-    selectedPluginIds.value = []
-    draftError.value = null
-    resetTimer = undefined
-  }, 200)
-}
-watch(open, (value) => {
-  if (value && resetTimer) {
-    clearTimeout(resetTimer)
-    resetTimer = undefined
-  }
-})
-
-async function navigateToCredentials(serviceId?: string, reconnectId?: string): Promise<void> {
-  const fields: WorkspaceDraftFields = {
-    mode: 'create',
-    name: name.value,
-    credentialIds: [...selectedCredentialIds.value],
-    pluginIds: [...selectedPluginIds.value],
-    imageValue: `captured:${props.imageArtifact.id}`,
-    imageArtifactId: props.imageArtifact.id,
-  }
-  const result = saveWorkspaceDraft(
-    fields,
-    identity(),
-    route.path === '/workspaces' ? '/workspaces' : '/',
-  )
-  if (result.error) {
-    draftError.value = result.error
-    notifications.error('Draft not saved', result.error)
-    return
-  }
-  if (restoringDraftId.value && restoringDraftId.value !== result.id) {
-    removeWorkspaceDraft(restoringDraftId.value)
-  }
-  restoringDraftId.value = result.id
-  preserveDraftOnClose = true
-  handleClose()
-  restoringDraftId.value = null
-  await router.push({
-    path: '/',
-    query: {
-      settings: 'credentials',
-      ...(serviceId ? { add_credential: serviceId } : {}),
-      ...(reconnectId ? { reconnect_credential: reconnectId } : {}),
-      workspace_draft: result.id,
+function navigateToCredentials(link: CredentialLink): Promise<void> {
+  return draft.handoff(
+    {
+      mode: 'create',
+      name: name.value,
+      credentialIds: [...selectedCredentialIds.value],
+      pluginIds: [...selectedPluginIds.value],
+      imageValue: `captured:${props.imageArtifact.id}`,
     },
-  })
+    workspaceReturnPath(route.path),
+    link,
+  )
 }
 </script>
 
@@ -194,8 +117,8 @@ async function navigateToCredentials(serviceId?: string, reconnectId?: string): 
             v-model:credential-ids="selectedCredentialIds"
             :active="open"
             @validity-change="pluginSelectionValid = $event"
-            @add-credential="navigateToCredentials"
-            @reconnect-credential="(id) => navigateToCredentials(undefined, id)"
+            @add-credential="(serviceId) => navigateToCredentials({ serviceId })"
+            @reconnect-credential="(reconnectId) => navigateToCredentials({ reconnectId })"
           />
           <p v-if="draftError" class="text-xs text-destructive" role="alert">{{ draftError }}</p>
           <p v-if="!isValid" class="text-xs text-destructive">
