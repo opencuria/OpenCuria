@@ -2,7 +2,7 @@
 
 Runs the pinned **0.166.0** standalone Codex app-server inside the workspace over
 private stdio and adapts its experimental internal API to OpenCuria's harness
-contracts. Setup and tests: [backend README](../../../../README.md#codex-harness).
+contracts. Setup and tests: [backend README](../../../../README.md#tests).
 
 | Module | Responsibility |
 | --- | --- |
