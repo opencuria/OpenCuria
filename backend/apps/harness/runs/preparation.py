@@ -30,8 +30,6 @@ log = structlog.get_logger(__name__)
 EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
-
-
 @dataclass(frozen=True)
 class RunPreparationPorts:
     """Authorization, engine readiness and immutable provider/skill selection."""

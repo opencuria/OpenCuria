@@ -43,8 +43,7 @@ def test_installer_preview_renders_watchdog_and_backend_dependency(tmp_path):
     assert "__" not in unit
     dependency = output / "opencuria-backend.service.d/20-lifecycle-recovery.conf"
     assert (
-        dependency.read_text()
-        == "[Unit]\nWants=opencuria-recover-lifecycle.service "
+        dependency.read_text() == "[Unit]\nWants=opencuria-recover-lifecycle.service "
         "opencuria-execution.service\n"
     )
 

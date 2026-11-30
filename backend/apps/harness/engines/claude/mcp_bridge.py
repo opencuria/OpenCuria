@@ -69,12 +69,14 @@ def sanitize_mcp_attachments(
             raise ValueError("MCP attachments exceed Claude's aggregate media limit")
         filename = str(attachment.get("filename") or "")
         filename = PurePosixPath(filename.replace("\\", "/")).name[:255]
-        safe.append({
-            "type": "file",
-            "mime": mime,
-            "url": f"data:{mime};base64,{encoded}",
-            "filename": filename,
-        })
+        safe.append(
+            {
+                "type": "file",
+                "mime": mime,
+                "url": f"data:{mime};base64,{encoded}",
+                "filename": filename,
+            }
+        )
     return safe
 
 

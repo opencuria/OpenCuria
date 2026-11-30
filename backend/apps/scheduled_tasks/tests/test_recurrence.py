@@ -94,9 +94,7 @@ def test_cron_names_macros_and_sunday_seven():
     assert _cron(after, "0 12 * * sun") == sunday_noon
     assert _cron(after, "0 12 * * 7") == sunday_noon
     assert _cron(after, "@hourly") == datetime(2025, 1, 6, 11, tzinfo=UTC)
-    assert _cron(after, "0 9 1 JAN-MAR *") == datetime(
-        2025, 2, 1, 9, tzinfo=UTC
-    )
+    assert _cron(after, "0 9 1 JAN-MAR *") == datetime(2025, 2, 1, 9, tzinfo=UTC)
 
 
 def test_cron_day_of_month_or_weekday_when_both_restricted():

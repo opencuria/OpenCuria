@@ -83,6 +83,4 @@ def test_uuid_wins_then_exact_names_within_the_session_scope(
         session_id=records["sessions"][session] if session else None,
     )
 
-    assert getattr(process, "id", None) == (
-        records[expected].id if expected else None
-    )
+    assert getattr(process, "id", None) == (records[expected].id if expected else None)

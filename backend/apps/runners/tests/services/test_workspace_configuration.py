@@ -244,8 +244,12 @@ def test_plugin_write_failure_rolls_back_workspace_and_selections(
         fresh = Workspace.objects.get(pk=workspace_id)
         assert fresh.updated_at == workspace.updated_at
         for field in (
-            "name", "qemu_vcpus", "qemu_memory_mb", "qemu_disk_size_gb",
-            "desktop_width", "desktop_height",
+            "name",
+            "qemu_vcpus",
+            "qemu_memory_mb",
+            "qemu_disk_size_gb",
+            "desktop_width",
+            "desktop_height",
         ):
             assert getattr(fresh, field) == getattr(workspace, field)
         assert not fresh.credentials.exists()

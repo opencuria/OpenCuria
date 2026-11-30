@@ -237,6 +237,7 @@ def test_postgres_duplicate_retries_allocate_only_one_successor(
     from django.db import connection
 
     from apps.runners.tests.support import race
+
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")
     row = _operation(runner, workspace)

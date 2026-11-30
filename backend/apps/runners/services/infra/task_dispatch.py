@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from ..infra.frontend_bus import FrontendBusService
     from ..ports import RunnerTransport
 
+
 class TaskDispatchService:
     """Workspace task dispatch helpers with explicitly supplied collaborators."""
 

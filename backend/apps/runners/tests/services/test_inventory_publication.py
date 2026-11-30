@@ -124,6 +124,7 @@ def published_build(runner, user):
     """Build a real task-bound current generation without touching the runner FS."""
     from apps.runners.models.images import ImageDefinition
     from apps.runners.tests.support import finish_build, request_build
+
     definition = ImageDefinition.objects.create(
         name="Publication projection", organization=runner.organization
     )
@@ -175,6 +176,7 @@ def test_corrupt_current_publication_fails_assignment_and_summary(runner, user):
 )
 def test_corrupt_publication_preserves_newer_or_inactive_assignment(runner, user, mode):
     from apps.runners.tests.support import finish_build, request_build
+
     definition, job, image, _ = published_build(runner, user)
     if mode in {"newer_pending", "pending", "building", "newer_current"}:
         job, newer, new_task = request_build(definition, runner, user)
@@ -208,6 +210,7 @@ def test_corrupt_current_can_rebuild_without_stale_result_promotion(
     runner, workspace, user
 ):
     from apps.runners.tests.support import finish_build, request_build
+
     definition, job, first, original = published_build(runner, user)
     workspace.base_image_instance = first
     workspace.save(update_fields=["base_image_instance"])
@@ -243,6 +246,7 @@ def test_failed_rebuild_with_corrupt_current_remains_retryable(
     runner, user, corrupt_before_retry
 ):
     from apps.runners.tests.support import finish_build, request_build
+
     definition, job, first, original = published_build(runner, user)
     if corrupt_before_retry:
         assert InventoryRepository.record(

@@ -84,9 +84,13 @@ def generate_ssh_keypair() -> tuple[str, str]:
         format=PrivateFormat.OpenSSH,
         encryption_algorithm=NoEncryption(),
     ).decode()
-    public_openssh = private_key.public_key().public_bytes(
-        encoding=Encoding.OpenSSH,
-        format=PublicFormat.OpenSSH,
-    ).decode()
+    public_openssh = (
+        private_key.public_key()
+        .public_bytes(
+            encoding=Encoding.OpenSSH,
+            format=PublicFormat.OpenSSH,
+        )
+        .decode()
+    )
 
     return private_pem, public_openssh

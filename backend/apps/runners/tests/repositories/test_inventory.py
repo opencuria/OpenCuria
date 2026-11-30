@@ -244,9 +244,7 @@ def test_workspace_state_authority_not_disk_order(runner, workspace, reverse, st
     observe(runner, [], complete=False)
     detail = InventoryInspectionService.inspect(runner)
     assert detail["generations"][0]["dependencies"][0]["observed_state"] == state
-    assert not detail["runtimes"][0][
-        "fresh"
-    ]
+    assert not detail["runtimes"][0]["fresh"]
     # Disk-only ownership still links dependents but never supplies runtime state.
     observe(runner, [r for r in resources if r["kind"] != "workspace"])
     assert (

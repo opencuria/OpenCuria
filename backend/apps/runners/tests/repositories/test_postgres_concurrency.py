@@ -271,6 +271,7 @@ def test_stale_configuration_vs_inter_child_capture(
     from apps.runners.models.workspaces import CaptureRequest
     from apps.runners.services.capture import CaptureService as Capture
     from apps.runners.tests.support import result
+
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")
     configuration = WorkspaceConfigurationService()
@@ -340,6 +341,7 @@ def test_duplicate_capture_completion_finishes_parent_once(
     )
     from apps.runners.services.capture import CaptureService as Capture
     from apps.runners.tests.support import result
+
     if connection.vendor != "postgresql":
         pytest.skip("requires real PostgreSQL row locks")
     workspace = stopped_workspace

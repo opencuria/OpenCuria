@@ -107,14 +107,12 @@ class SessionSettingsService:
         """
         session_model = (session.model or "").strip()
         if getattr(session, "harness_id", "native") == "codex":
-            session.model, session.reasoning_effort = (
-                self.validate_codex_config(
-                    session,
-                    session_model,
-                    session.reasoning_effort,
-                    user_id=user_id,
-                    account_ids=account_ids,
-                )
+            session.model, session.reasoning_effort = self.validate_codex_config(
+                session,
+                session_model,
+                session.reasoning_effort,
+                user_id=user_id,
+                account_ids=account_ids,
             )
             return session.model
         if getattr(session, "harness_id", "native") == "claude":

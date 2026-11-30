@@ -373,11 +373,7 @@ class ScheduledMessageService:
     def _validate_send_at(value: datetime, *, now: datetime | None) -> datetime:
         if not isinstance(value, datetime):
             raise ValueError("send_at must be a date and time")
-        moment = (
-            value
-            if timezone.is_aware(value)
-            else timezone.make_aware(value, UTC)
-        )
+        moment = value if timezone.is_aware(value) else timezone.make_aware(value, UTC)
         current = now or timezone.now()
         if moment <= current:
             raise ValueError("send_at must be in the future")

@@ -75,7 +75,9 @@ def test_unprepared_intent_and_lost_lease_bounded(runner, workspace):
     LifecycleCommand.objects.filter(task=task).update(
         created_at=timezone.now() - timedelta(minutes=2)
     )
-    OperationRepository.candidates(delivery_allowed=DeletionProgressRepository.delivery_allowed)
+    OperationRepository.candidates(
+        delivery_allowed=DeletionProgressRepository.delivery_allowed
+    )
     task.refresh_from_db()
     workspace.refresh_from_db()
     assert task.status == "failed"
@@ -114,7 +116,9 @@ def test_sanitized_outbox_and_offline_expiry(runner, workspace):
     LifecycleCommand.objects.filter(task=task).update(
         deadline_at=timezone.now() - timedelta(seconds=1)
     )
-    OperationRepository.candidates(delivery_allowed=DeletionProgressRepository.delivery_allowed)
+    OperationRepository.candidates(
+        delivery_allowed=DeletionProgressRepository.delivery_allowed
+    )
     task.refresh_from_db()
     assert task.status == "pending"  # unissued offline work remains queued
 
@@ -179,14 +183,18 @@ def test_fresh_execution_heartbeat_suppresses_duplicate_delivery(runner, workspa
     LifecycleCommand.objects.filter(task=task).update(
         deadline_at=timezone.now() - timedelta(seconds=1)
     )
-    OperationRepository.candidates(delivery_allowed=DeletionProgressRepository.delivery_allowed)
+    OperationRepository.candidates(
+        delivery_allowed=DeletionProgressRepository.delivery_allowed
+    )
     task.refresh_from_db()
     assert task.status == "pending"  # a live operation may legitimately take hours
     LifecycleCommand.objects.filter(task=task).update(
         deadline_at=timezone.now() - timedelta(seconds=1),
         heartbeat_at=timezone.now() - timedelta(minutes=5),
     )
-    OperationRepository.candidates(delivery_allowed=DeletionProgressRepository.delivery_allowed)
+    OperationRepository.candidates(
+        delivery_allowed=DeletionProgressRepository.delivery_allowed
+    )
     task.refresh_from_db()
     assert task.status == "failed"
 
@@ -243,7 +251,7 @@ def test_resume_envelope_applies_exact_credential_acknowledgement(
     forwarded = []
     monkeypatch.setattr(
         service.frontend_bus,
-        'forward_to_frontend',
+        "forward_to_frontend",
         lambda *args, **_kwargs: forwarded.append(args),
     )
     for mismatch in [

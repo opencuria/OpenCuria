@@ -202,8 +202,6 @@ def test_patch_moves_schedule_to_another_owned_workspace(
     assert client.get(url).json()["workspace_id"] == str(other.id)
 
 
-
-
 def test_create_requires_harness_run_permission(schedule_api_setup):
     org, owner, _, workspace = schedule_api_setup
     client = schedule_client(owner, org, [APIKeyPermission.HARNESS_READ.value])

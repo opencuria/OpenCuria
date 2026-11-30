@@ -322,5 +322,3 @@ def test_authorization_rows_are_locked_in_one_transaction_before_writing(
         "membership",
         "get_reconnect_target" if reconnect else "service_active_for_org",
     ]
-
-

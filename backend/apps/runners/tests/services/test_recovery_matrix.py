@@ -308,6 +308,7 @@ def test_parent_interruption_matrix(service, runner, workspace, user, mode):
         )
         if mode in {"recreate-create", "recreate-stop"}:
             from apps.runners.tests.support import result
+
             assert result(service, runner, task, "workspace:removed", result="deleted")
             RecreateService.tick()
             parent.refresh_from_db()

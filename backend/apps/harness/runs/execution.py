@@ -49,9 +49,8 @@ async def _refresh_plugins(
         change.tools.added_tools.append("skill")
     return change
 
+
 EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
-
-
 
 
 @dataclass(frozen=True)
@@ -320,9 +319,7 @@ class RunExecution:
                 organization_id=str(organization_id),
                 small_model=small_model,
                 current_user_message_id=str(
-                    self.ports.run_registry.get_context(key).get(
-                        "user_message_id", ""
-                    )
+                    self.ports.run_registry.get_context(key).get("user_message_id", "")
                 ),
                 # Selected skills apply in full; plugin skills are listed and
                 # loaded on demand with the skill tool.

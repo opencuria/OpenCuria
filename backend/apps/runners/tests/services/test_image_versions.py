@@ -1,6 +1,5 @@
 """Versioned images: capture versions, recreate (reset/update) and retention."""
 
-
 import pytest
 from django.contrib.auth import get_user_model
 
@@ -225,9 +224,7 @@ def test_remove_failure_fails_workspace_keeps_target_and_allows_retry(
     assert ws.status == "failed" and ws.active_operation is None
     assert ws.pending_base_image_instance_id == v2.id
     assert ws.base_image_instance_id == v1.id
-    _, _, retry = RecreateService.allocate(
-        ws.id, v2.id, has_busy_agent=has_busy_agent
-    )
+    _, _, retry = RecreateService.allocate(ws.id, v2.id, has_busy_agent=has_busy_agent)
     assert retry.phase == "remove" and retry.final_running is True
 
 
@@ -245,9 +242,7 @@ def test_create_failure_fails_workspace_on_target_and_reset_retries(
     ws.refresh_from_db()
     assert ws.base_image_instance_id == v2.id
     assert ws.pending_base_image_instance_id is None
-    _, _, retry = RecreateService.allocate(
-        ws.id, v2.id, has_busy_agent=has_busy_agent
-    )
+    _, _, retry = RecreateService.allocate(ws.id, v2.id, has_busy_agent=has_busy_agent)
     assert retry.reason == "reset"
 
 
@@ -320,6 +315,7 @@ def test_retention_keeps_latest_and_newest_and_waits_for_pins(runner, user):
 def test_definition_generations_follow_the_same_retention(runner, user):
     from apps.runners.models.images import ImageDefinition
     from apps.runners.tests.support import finish_build, request_build
+
     definition = ImageDefinition.objects.create(
         name="Retained recipe",
         organization=runner.organization,

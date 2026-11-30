@@ -97,9 +97,7 @@ def _parse_field(
             start = _parse_value(base, names, label)
             end = high if step_raw else start
         if not (low <= start <= high and low <= end <= high):
-            raise ValueError(
-                f"Cron {label} values must be between {low} and {high}"
-            )
+            raise ValueError(f"Cron {label} values must be between {low} and {high}")
         if start > end:
             raise ValueError(f"Invalid range '{base}' in cron {label} field")
         values.update(range(start, end + 1, step))
@@ -133,9 +131,7 @@ def parse_cron(expression: str) -> CronSpec:
 def split_cron_expressions(value: str) -> list[str]:
     """Split ``;``/newline separated expressions into normalized parts."""
     return [
-        " ".join(part.split())
-        for part in re.split(r"[;\n]", value)
-        if part.strip()
+        " ".join(part.split()) for part in re.split(r"[;\n]", value) if part.strip()
     ]
 
 
@@ -192,9 +188,7 @@ def _once_occurrence(
     return instant
 
 
-def _next_cron_occurrence(
-    after: datetime, expression: str, zone: ZoneInfo
-) -> datetime:
+def _next_cron_occurrence(after: datetime, expression: str, zone: ZoneInfo) -> datetime:
     specs = [parse_cron(part) for part in split_cron_expressions(expression)]
     if not specs:
         raise ValueError("cron_expression is required for cron recurrence")

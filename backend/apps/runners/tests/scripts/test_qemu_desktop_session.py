@@ -69,9 +69,9 @@ def test_repaired_desktop_install_requires_installed_package_and_binary(
 @pytest.mark.parametrize("failed_property", [None, "IsEnabled", "ScreenReaderEnabled"])
 def test_desktop_enables_accessibility_before_starting_apps(tmp_path, failed_property):
     recipe = RECIPE.read_text()
-    session = recipe.split("<<'DESKTOP_SESSION'\n", 1)[1].split(
-        "\nDESKTOP_SESSION", 1
-    )[0]
+    session = recipe.split("<<'DESKTOP_SESSION'\n", 1)[1].split("\nDESKTOP_SESSION", 1)[
+        0
+    ]
     calls = tmp_path / "calls"
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
@@ -116,9 +116,9 @@ def test_desktop_enables_accessibility_before_starting_apps(tmp_path, failed_pro
 
 def test_desktop_launchers_inherit_toolkit_accessibility_settings(tmp_path):
     recipe = RECIPE.read_text()
-    startup = recipe.split("<<'DESKTOP_SESSION'\n", 1)[1].split(
-        "\nDESKTOP_SESSION", 1
-    )[0]
+    startup = recipe.split("<<'DESKTOP_SESSION'\n", 1)[1].split("\nDESKTOP_SESSION", 1)[
+        0
+    ]
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     for name in ("mkdir", "chmod", "grep"):

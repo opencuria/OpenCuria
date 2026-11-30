@@ -72,9 +72,7 @@ class RunnerHarnessGateway:
     def has_busy_computeruse_session(self, workspace_id: uuid.UUID) -> bool:
         """Return True when a computer-use session is busy in the workspace."""
         return bool(
-            HarnessSessionRepository.list_busy_computeruse_for_workspace(
-                workspace_id
-            )
+            HarnessSessionRepository.list_busy_computeruse_for_workspace(workspace_id)
         )
 
     def has_busy_session(self, workspace_id: uuid.UUID) -> bool:

@@ -47,6 +47,7 @@ VALID_DECISIONS = (ALLOW, ASK, DENY)
 #: No built-in secret-file ask rule; explicit global rules still apply.
 DEFAULT_GLOBAL_RULES: dict[str, Any] = {}
 
+
 @dataclass
 class PermissionRule:
     """One compiled rule: tool pattern -> decision or granular mapping."""

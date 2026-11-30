@@ -47,4 +47,3 @@ def default_tool_registry(guest: GuestPlatform = LINUX_GUEST) -> ToolRegistry:
     ):
         registry.register(tool)
     return registry
-

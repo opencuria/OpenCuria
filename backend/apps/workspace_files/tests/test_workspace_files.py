@@ -612,8 +612,7 @@ def test_image_thumbnails_without_ffmpeg_are_rendered_by_the_backend(file_world)
     assert status == 200
     with Image.open(io.BytesIO(body)) as image:
         assert (
-            image.size[1] == thumbnails.THUMBNAIL_EDGE
-            and image.size[0] < image.size[1]
+            image.size[1] == thumbnails.THUMBNAIL_EDGE and image.size[0] < image.size[1]
         )
     status, _, body = call("GET", _api(links["/workspace/clip.mp4"]["thumbnail_url"]))
     assert status == 404 and json.loads(body)["code"] == "no_thumbnail"

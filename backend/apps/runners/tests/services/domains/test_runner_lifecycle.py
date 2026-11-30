@@ -48,7 +48,7 @@ def test_disconnect_only_affects_the_current_online_session(
         service.stream_transport, "fail_streams_for_runner", fail_streams
     )
     monkeypatch.setattr(
-        service.frontend_bus, 'forward_runner_status_to_frontend', notify
+        service.frontend_bus, "forward_runner_status_to_frontend", notify
     )
 
     service.runner_lifecycle.unregister_runner(sid)
@@ -118,17 +118,13 @@ def test_runner_status_events_preserve_workspace_recipients(
 ) -> None:
     """Only removed/failed workspaces are excluded, and runner scope is exact."""
     workspaces = [
-        create_workspace(
-            runner=runner, name=state, status=state, created_by=user
-        )
+        create_workspace(runner=runner, name=state, status=state, created_by=user)
         for state in WorkspaceStatus.values
     ]
-    create_workspace(
-        runner=offline_runner, name="Other runner", created_by=user
-    )
+    create_workspace(runner=offline_runner, name="Other runner", created_by=user)
     forwarded = Mock()
     service = RunnerService()
-    monkeypatch.setattr(service.frontend_bus, 'forward_to_frontend', forwarded)
+    monkeypatch.setattr(service.frontend_bus, "forward_to_frontend", forwarded)
 
     service.frontend_bus.forward_runner_status_to_frontend(runner, status)
 

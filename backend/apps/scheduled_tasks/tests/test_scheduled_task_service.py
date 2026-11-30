@@ -125,8 +125,6 @@ def make_service(repo, *, runner=None, harness=None):
     )
 
 
-
-
 @pytest.mark.asyncio
 async def test_dispatch_skips_missed_occurrence_and_advances_without_catchup():
     repo = FakeRepository()

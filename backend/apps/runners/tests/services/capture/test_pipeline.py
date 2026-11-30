@@ -449,7 +449,7 @@ def test_safe_failure_final_diagnostics_and_recovery_event(
     assert workspace.current_task_id is None
     assert workspace.active_operation == "capturing_image"
     frontend = Mock()
-    monkeypatch.setattr(FrontendBusService, 'forward_to_frontend', frontend)
+    monkeypatch.setattr(FrontendBusService, "forward_to_frontend", frontend)
     with django_capture_on_commit_callbacks(execute=True):
         async_to_sync(RecoveryService().tick)(sio_mock)
     request.refresh_from_db()

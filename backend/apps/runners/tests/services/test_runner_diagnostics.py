@@ -239,8 +239,7 @@ def test_only_the_owner_reads_the_retained_diagnostic(runner, stopped_workspace,
     )
     permissions = [APIKeyPermission.WORKSPACES_READ, APIKeyPermission.RUNNERS_READ]
     owner = api_client(user, runner.organization, permissions)
-    other = api_client(stranger, runner.organization, permissions
-    )
+    other = api_client(stranger, runner.organization, permissions)
     workspace_url = f"/api/v1/workspaces/{stopped_workspace.id}/"
     operation_url = f"/api/v1/runners/operations/{task.id}/"
 

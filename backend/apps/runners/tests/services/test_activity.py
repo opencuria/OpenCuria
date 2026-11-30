@@ -39,7 +39,10 @@ def test_rest_exposes_grouped_activity(
 
     command(workspace, "intervention")
     storage_detail(user, runner)
-    client = api_client(user, runner.organization, [APIKeyPermission.RUNNERS_READ],
+    client = api_client(
+        user,
+        runner.organization,
+        [APIKeyPermission.RUNNERS_READ],
     )
     response = client.get(f"/api/v1/runners/{runner.id}/storage/")
     assert response.status_code == 200

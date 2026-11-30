@@ -1,6 +1,5 @@
 """Interrupted capture children must release reservations without losing images."""
 
-
 import pytest
 
 from apps.runners.models.workspaces import (

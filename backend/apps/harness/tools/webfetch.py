@@ -55,9 +55,7 @@ class WebfetchArgs(BaseModel):
     url: str = Field(description="The HTTP or HTTPS URL to fetch content from")
     format: WebfetchFormat = Field(
         default="markdown",
-        description=(
-            "The format to return the content in. Defaults to markdown."
-        ),
+        description=("The format to return the content in. Defaults to markdown."),
     )
     timeout: float | None = Field(
         default=None,
@@ -105,10 +103,7 @@ def _accept_header(fmt: WebfetchFormat) -> str:
             "text/plain;q=0.8, text/html;q=0.7, */*;q=0.1"
         )
     if fmt == "text":
-        return (
-            "text/plain;q=1.0, text/markdown;q=0.9, "
-            "text/html;q=0.8, */*;q=0.1"
-        )
+        return "text/plain;q=1.0, text/markdown;q=0.9, text/html;q=0.8, */*;q=0.1"
     return (
         "text/html;q=1.0, application/xhtml+xml;q=0.9, "
         "text/plain;q=0.8, text/markdown;q=0.7, */*;q=0.1"
@@ -340,9 +335,7 @@ class WebfetchTool(Tool):
             target = _http_url(str(redirect.url))
         raise ToolError(f"Too many redirects fetching {url}", tool=self.name)
 
-    async def _consume_response(
-        self, response: httpx.Response
-    ) -> tuple[bytes, str]:
+    async def _consume_response(self, response: httpx.Response) -> tuple[bytes, str]:
         """Validate the MIME type and read a size-capped body."""
         content_type = response.headers.get("content-type") or ""
         mime = _mime_from(content_type)

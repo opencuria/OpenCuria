@@ -568,9 +568,7 @@ def timeline_to_out(
         ],
         "permissions": pending.permissions,
         "questions": pending_questions,
-        "steers": [
-            entry.to_payload() for entry in pending_steers(session.id)
-        ],
+        "steers": [entry.to_payload() for entry in pending_steers(session.id)],
         "scheduled_messages": (
             scheduled_messages(session.id) if scheduled_messages else []
         ),
