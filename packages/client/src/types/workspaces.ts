@@ -172,7 +172,7 @@ export interface FileFindResultEvent {
   workspace_id: string;
   request_id: string;
   query: string;
-  paths: Array<FileFindPath | string>;
+  paths: FileFindPath[];
   truncated: boolean;
   error?: string;
 }

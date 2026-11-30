@@ -14,11 +14,7 @@ import type {
   HarnessSubtaskStartedEvent,
   HarnessTodoUpdatedEvent,
 } from "@opencuria/chat-core/harness";
-import type {
-  FileFindResult,
-  FileFindResultEvent,
-  FileListResult,
-} from "./types/workspaces";
+import type { FileFindResultEvent, FileListResult } from "./types/workspaces";
 
 export interface RealtimeEventMap {
   "workspace:status_changed": {
@@ -117,74 +113,42 @@ export interface RealtimeOptions {
   onContextChange?: (callback: () => void) => () => void;
   refreshAccessToken: () => Promise<boolean>;
   socketFactory?: SocketFactory;
-  timeoutMs?: number;
-  createRequestId?: () => string;
 }
 
-/** List and find requests fail after this long without a reply. */
-const FILE_REQUEST_TIMEOUT_MS = 30_000;
-/** Requests made while reconnecting wait this long (capped by the timeout). */
-const CONNECT_WAIT_MS = 10_000;
+/** What request/response transports built on the realtime client use of it. */
+export interface RealtimeRequestPort {
+  /** Throws once disposed; applies a pending auth, organization or server change. */
+  ensureContext(): void;
+  /** A transport exists and is not suspended; it may still be reconnecting. */
+  available(): boolean;
+  connected(): boolean;
+  /** Reconnect now if Socket.IO stopped retrying, as after a refused handshake. */
+  revive(): void;
+  emit(event: string, payload: unknown): void;
+  /** Join a workspace room until released; a release after a context change is a no-op. */
+  holdWorkspace(workspaceId: string): () => void;
+  /** Server events of the current transport. */
+  on(event: string, callback: (data: unknown) => void): () => void;
+  /** After each connect, once workspace rooms are joined again. */
+  onConnect(callback: () => void): () => void;
+  /** In-flight requests can no longer be answered: disconnect, suspend, context change or dispose. */
+  onInterrupt(callback: (error: Error) => void): () => void;
+}
+
 /** Reconnect backoff of Socket.IO; recovery from refused handshakes uses it too. */
 const RECONNECT_DELAY_MS = 1_000;
 const RECONNECT_DELAY_MAX_MS = 10_000;
 
 type AnyCallback = (data: unknown) => void;
-type PendingFile = {
-  requestId: string;
-  workspaceId: string;
-  path: string;
-  kind: "list" | "find";
-  resolve: (data: any) => void;
-  reject: (error: Error) => void;
-  timer?: ReturnType<typeof setTimeout>;
-  /** Emits the request once the transport connects; unset after sending. */
-  send?: () => void;
-  releaseRoom?: () => void;
-  removeAbortListener?: () => void;
-};
 
 function reconnectDelay(attempt: number): number {
   return Math.min(RECONNECT_DELAY_MS * 2 ** attempt, RECONNECT_DELAY_MAX_MS);
 }
 
-function notConnected(): FileTransferError {
-  return new FileTransferError("Socket is not connected", "disconnected");
-}
-
-function makeId(): string {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  return `file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
-function normalizedPath(path: string): string {
-  return path || "/workspace";
-}
-
-function isSafeWorkspacePath(path: unknown): path is string {
-  if (
-    typeof path !== "string" ||
-    !(path === "/workspace" || path.startsWith("/workspace/"))
-  )
-    return false;
-  if (path.includes("\\") || /[\u0000-\u001f\u007f]/.test(path)) return false;
-  return path.split("/").every((part) => part !== "." && part !== "..");
-}
-
-function errorFromPayload(
-  payload: { error?: string; code?: string },
-  fallback: string,
-): Error | null {
-  if (!payload.error) return null;
-  return new FileTransferError(
-    payload.error || fallback,
-    payload.code || "file_transfer_error",
-  );
-}
-
 /**
- * Framework-neutral Socket.IO event client and request-correlated workspace file transport.
- * Logical event listeners and workspace room ownership survive transport reconnects.
+ * Framework-neutral Socket.IO event client. Logical event listeners and
+ * workspace room ownership survive transport reconnects; request/response
+ * transports (`realtimeFiles.ts`) build on its `requestPort()`.
  */
 export class RealtimeClient {
   private socket: RealtimeSocket | null = null;
@@ -204,17 +168,13 @@ export class RealtimeClient {
   private workspaceOwners = new Map<string, number>();
   private workspaceEpoch = 0;
   private reconnectListeners = new Set<() => void>();
-  private pendingFiles = new Map<string, PendingFile>();
+  private connectHooks = new Set<() => void>();
+  private interruptHooks = new Set<(error: Error) => void>();
   /** Consecutive refused handshakes; drives the recovery backoff. */
   private authFailures = 0;
   private authRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private contextKey: string;
-  private readonly timeoutMs: number;
   constructor(private readonly options: RealtimeOptions) {
-    this.timeoutMs = Math.max(
-      1,
-      options.timeoutMs ?? FILE_REQUEST_TIMEOUT_MS,
-    );
     this.contextKey = options.getContextKey();
   }
 
@@ -255,19 +215,19 @@ export class RealtimeClient {
   disconnect(): void {
     if (this.disposed) return;
     this.clearAuthRetry();
-    this.rejectAllFiles(
+    this.interrupt(
       new FileTransferError("Socket disconnected", "disconnected"),
     );
     this.socket?.disconnect();
   }
 
-  /** Permanently release listeners, rooms, socket, and pending file requests. */
+  /** Permanently release listeners, rooms, socket, and pending requests. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.detachContextListener?.();
     this.detachContextListener = undefined;
-    this.rejectAllFiles(
+    this.interrupt(
       new FileTransferError("Realtime client disposed", "disposed"),
     );
     this.detachSocket();
@@ -275,6 +235,8 @@ export class RealtimeClient {
     this.listenerSubscriptions.clear();
     this.workspaceOwners.clear();
     this.reconnectListeners.clear();
+    this.connectHooks.clear();
+    this.interruptHooks.clear();
   }
 
   /** Pause or resume native foreground transport without losing logical subscriptions. */
@@ -283,9 +245,7 @@ export class RealtimeClient {
     this.active = active;
     if (!active) {
       this.clearAuthRetry();
-      this.rejectAllFiles(
-        new FileTransferError("Socket suspended", "disconnected"),
-      );
+      this.interrupt(new FileTransferError("Socket suspended", "disconnected"));
       this.socket?.disconnect();
     } else {
       this.connect();
@@ -325,6 +285,9 @@ export class RealtimeClient {
     };
   }
 
+  /** Releasing a context-changed subscription is intentionally a no-op. Obtain
+   * fresh workspace handles after organization, auth, or API-base changes.
+   */
   subscribeWorkspace(workspaceId: string): () => void {
     this.assertNotDisposed();
     this.resetForContextChange();
@@ -352,9 +315,6 @@ export class RealtimeClient {
     return true;
   }
 
-  /** Releasing a context-changed subscription is intentionally a no-op. Obtain
-   * fresh workspace handles after organization, auth, or API-base changes.
-   */
   get isConnected(): boolean {
     return Boolean(this.socket?.connected);
   }
@@ -371,48 +331,28 @@ export class RealtimeClient {
     return "disconnected";
   }
 
-  /** Search workspace-relative names. Wire `{path,name}` entries become full paths at the client boundary. */
-  async findFiles(
-    workspaceId: string,
-    query: string,
-    limit = 50,
-    signal?: AbortSignal,
-  ): Promise<FileFindResult> {
-    const result = await this.requestFile<FileFindResultEvent>(
-      "find",
-      workspaceId,
-      query,
-      "files:find_result",
-      "frontend:files_find",
-      { query, limit },
-      signal,
-    );
-    return {
-      ...result,
-      paths: result.paths.flatMap((entry) => {
-        const path = typeof entry === "string" ? entry : entry?.path;
-        // Require absolute paths in /workspace. Do not synthesize from a name;
-        // this avoids turning malicious/out-of-root names into trusted targets.
-        return isSafeWorkspacePath(path) ? [path] : [];
-      }),
+  /** Port for request/response transports such as `RealtimeFileRequests`. */
+  requestPort(): RealtimeRequestPort {
+    const hook = <T>(hooks: Set<T>, callback: T) => {
+      hooks.add(callback);
+      return () => hooks.delete(callback);
     };
-  }
-
-  listFiles(
-    workspaceId: string,
-    path: string,
-    signal?: AbortSignal,
-  ): Promise<FileListResult> {
-    const wantedPath = normalizedPath(path);
-    return this.requestFile(
-      "list",
-      workspaceId,
-      wantedPath,
-      "files:list_result",
-      "frontend:files_list",
-      { path: wantedPath },
-      signal,
-    );
+    return {
+      ensureContext: () => {
+        this.assertNotDisposed();
+        this.resetForContextChange();
+      },
+      available: () => this.active && Boolean(this.socket),
+      connected: () => this.isConnected,
+      revive: () => this.revive(),
+      emit: (event, payload) => {
+        this.socket?.emit(event, payload);
+      },
+      holdWorkspace: (workspaceId) => this.subscribeWorkspace(workspaceId),
+      on: (event, callback) => this.on(event, callback),
+      onConnect: (callback) => hook(this.connectHooks, callback),
+      onInterrupt: (callback) => hook(this.interruptHooks, callback),
+    };
   }
 
   private bindSocket(socket: RealtimeSocket): void {
@@ -424,13 +364,13 @@ export class RealtimeClient {
       this.clearAuthRetry();
       for (const workspaceId of this.workspaceOwners.keys())
         this.emitRoom("frontend:subscribe_workspace", workspaceId);
-      this.sendDeferredFiles();
+      for (const callback of [...this.connectHooks]) callback();
       if (reconnect)
         for (const callback of [...this.reconnectListeners]) callback();
     });
     socket.on("disconnect", () => {
       if (socket === this.socket)
-        this.rejectAllFiles(
+        this.interrupt(
           new FileTransferError("Socket disconnected", "disconnected"),
         );
     });
@@ -449,10 +389,6 @@ export class RealtimeClient {
           this.retryHandshake(socket, refreshed ? 0 : reconnectDelay(attempt)),
         );
     });
-    for (const event of ["files:list_result", "files:find_result"])
-      socket.on(event, (data: any) => {
-        if (socket === this.socket) this.onFileResult(event, data);
-      });
     for (const [event, callbacks] of this.listeners) {
       const subscriptions =
         this.listenerSubscriptions.get(event) ??
@@ -532,7 +468,7 @@ export class RealtimeClient {
     const next = this.options.getContextKey();
     if (next === this.contextKey) return;
     this.contextKey = next;
-    this.rejectAllFiles(
+    this.interrupt(
       new FileTransferError(
         "Authentication or organization context changed",
         "context_changed",
@@ -571,181 +507,8 @@ export class RealtimeClient {
       this.socket.emit(event, { workspace_id: workspaceId });
   }
 
-  private requestFile<T>(
-    kind: PendingFile["kind"],
-    workspaceId: string,
-    path: string,
-    resultEvent: string,
-    requestEvent: string,
-    extra: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<T> {
-    this.assertNotDisposed();
-    this.resetForContextChange();
-    if (signal?.aborted) {
-      return Promise.reject(
-        new FileTransferError("File read cancelled", "cancelled"),
-      );
-    }
-    if (!this.socket || !this.active) return Promise.reject(notConnected());
-    // A reconnecting transport gets a moment instead of failing the request
-    // (often a user's retry) right away.
-    this.revive();
-    const requestId = this.newRequestId();
-    if (!requestId || this.pendingFiles.has(requestId)) {
-      return Promise.reject(
-        new FileTransferError(
-          "Duplicate file request id",
-          "duplicate_request_id",
-        ),
-      );
-    }
-    const promise = this.registerFile(kind, workspaceId, path, requestId);
-    const pending = this.pendingFiles.get(requestId)!;
-    if (signal) {
-      const abort = () =>
-        this.failPending(
-          requestId,
-          new FileTransferError("File read cancelled", "cancelled"),
-        );
-      signal.addEventListener("abort", abort, { once: true });
-      pending.removeAbortListener = () =>
-        signal.removeEventListener("abort", abort);
-    }
-    // addWorkspaceOwner emits a join before the correlated request; while
-    // disconnected, the connect handler joins and then sends.
-    const send = () =>
-      this.socket?.emit(requestEvent, {
-        workspace_id: workspaceId,
-        request_id: requestId,
-        ...extra,
-      });
-    if (this.socket.connected) {
-      send();
-    } else {
-      pending.send = send;
-      this.armFileTimer(
-        pending,
-        Math.min(CONNECT_WAIT_MS, this.timeoutMs),
-        notConnected(),
-      );
-    }
-    void resultEvent;
-    return promise;
-  }
-
-  private registerFile(
-    kind: PendingFile["kind"],
-    workspaceId: string,
-    path: string,
-    requestId: string,
-  ): Promise<any> {
-    return new Promise((resolve, reject) => {
-      // Transfer requests use their own ephemeral room reference. It is released
-      // at settlement and is never retained across an auth/org context change.
-      const epoch = this.workspaceEpoch;
-      const releaseRoom = this.addWorkspaceOwner(workspaceId);
-      const pending: PendingFile = {
-        requestId,
-        workspaceId,
-        path,
-        kind,
-        resolve,
-        reject,
-        releaseRoom: () => {
-          if (epoch === this.workspaceEpoch) releaseRoom();
-        },
-      };
-      this.pendingFiles.set(requestId, pending);
-      this.armTransferTimer(pending);
-    });
-  }
-
-  private armTransferTimer(pending: PendingFile): void {
-    this.armFileTimer(
-      pending,
-      this.timeoutMs,
-      new FileTransferError("File transfer timed out", "timeout"),
-    );
-  }
-
-  private armFileTimer(
-    pending: PendingFile,
-    delay: number,
-    error: Error,
-  ): void {
-    clearTimeout(pending.timer);
-    pending.timer = setTimeout(
-      () => this.failPending(pending.requestId, error),
-      delay,
-    );
-  }
-
-  /** Send requests held while disconnected; their reply deadline starts now. */
-  private sendDeferredFiles(): void {
-    for (const pending of [...this.pendingFiles.values()]) {
-      const send = pending.send;
-      if (!send) continue;
-      pending.send = undefined;
-      this.armTransferTimer(pending);
-      send();
-    }
-  }
-
-  private onFileResult(eventName: string, data: any): void {
-    if (!data || typeof data.request_id !== "string") return;
-    const pending = this.pendingFiles.get(data.request_id);
-    if (!pending) return;
-    if (
-      pending.workspaceId !== data.workspace_id ||
-      (pending.kind !== "find" && pending.path !== data.path)
-    ) {
-      this.failPending(
-        data.request_id,
-        new FileTransferError(
-          "File result context mismatch",
-          "correlation_error",
-        ),
-      );
-      return;
-    }
-    const expectedEvent: Record<PendingFile["kind"], string> = {
-      list: "files:list_result",
-      find: "files:find_result",
-    };
-    if (expectedEvent[pending.kind] !== eventName) return;
-    const payloadError = errorFromPayload(data, "File request failed");
-    if (payloadError) {
-      this.failPending(data.request_id, payloadError);
-      return;
-    }
-    pending.resolve(data);
-    this.clearPending(data.request_id);
-  }
-
-  private clearPending(requestId: string): void {
-    const pending = this.pendingFiles.get(requestId);
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    pending.removeAbortListener?.();
-    pending.releaseRoom?.();
-    this.pendingFiles.delete(requestId);
-  }
-
-  private failPending(requestId: string, error: Error): void {
-    const pending = this.pendingFiles.get(requestId);
-    if (!pending) return;
-    this.clearPending(requestId);
-    pending.reject(error);
-  }
-
-  private rejectAllFiles(error: Error): void {
-    for (const requestId of [...this.pendingFiles.keys()])
-      this.failPending(requestId, error);
-  }
-
-  private newRequestId(): string {
-    return this.options.createRequestId?.() ?? makeId();
+  private interrupt(error: Error): void {
+    for (const callback of [...this.interruptHooks]) callback(error);
   }
 
   private isAuthError(message: string): boolean {

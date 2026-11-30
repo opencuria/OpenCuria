@@ -27,6 +27,7 @@ import {
   type RealtimeOptions,
   type SocketFactory,
 } from "./realtime";
+import { RealtimeFileRequests } from "./realtimeFiles";
 import type {
   AgentActivitySnapshot,
   MobileDevice,
@@ -171,7 +172,8 @@ export interface OpenCuriaClient {
    * Workspace files: signed HTTP links (stream, download, blurred preview),
    * uploads and partial reads; listing and search over Socket.IO.
    */
-  files: Pick<RealtimeClient, "findFiles" | "listFiles"> & WorkspaceFilesApi;
+  files: Pick<RealtimeFileRequests, "findFiles" | "listFiles"> &
+    WorkspaceFilesApi;
 }
 
 function segment(value: string): string {
@@ -206,10 +208,12 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
     onContextChange: (callback) => api.onContextChange(callback),
     refreshAccessToken: () => api.refreshAccessToken(),
     socketFactory: options.socketFactory,
-    timeoutMs: options.fileTransferTimeoutMs,
-    createRequestId: options.createFileRequestId,
   };
   const realtime = new RealtimeClient(realtimeOptions);
+  const fileRequests = new RealtimeFileRequests(realtime.requestPort(), {
+    timeoutMs: options.fileTransferTimeoutMs,
+    createRequestId: options.createFileRequestId,
+  });
   const harness = createHarnessApi(() => api);
 
   return {
@@ -339,8 +343,8 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
     voice: createVoiceApi(() => api),
     realtime,
     files: {
-      listFiles: realtime.listFiles.bind(realtime),
-      findFiles: realtime.findFiles.bind(realtime),
+      listFiles: fileRequests.listFiles.bind(fileRequests),
+      findFiles: fileRequests.findFiles.bind(fileRequests),
       ...createWorkspaceFilesApi(() => api, options.fetch),
     },
   };

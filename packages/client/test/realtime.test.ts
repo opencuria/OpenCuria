@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import { FileTransferError } from "../src/files";
 import type { SocketFactory } from "../src/realtime";
 import type { FileFindResultEvent } from "../src/types/workspaces";
-import { clientOptions, jsonResponse, MockSocket, mockSocketFactory } from "./support";
+import {
+  clientOptions,
+  jsonResponse,
+  MockSocket,
+  mockSocketFactory,
+} from "./support";
 
 describe("realtime and file transfers", () => {
   it("does not double bind listeners on repeated connect and reconnects after auth refusal", async () => {
@@ -286,14 +291,36 @@ describe("realtime and file transfers", () => {
         { name: "escape", path: "/tmp/private" },
         { name: "traversal", path: "/workspace/../../secret" },
         { name: "missing-path" } as any,
-        "/workspace/legacy.py",
       ],
       truncated: false,
     };
     socket.trigger("files:find_result", actualRunnerPayload);
     await expect(find).resolves.toMatchObject({
-      paths: ["/workspace/src/hello.py", "/workspace/legacy.py"],
+      paths: ["/workspace/src/hello.py"],
     });
+    client.realtime.dispose();
+  });
+
+  it("fails pending file requests and leaves their room when the organization changes", async () => {
+    const sockets: MockSocket[] = [];
+    let organization = "org-a";
+    const client = clientOptions().create(
+      vi.fn() as any,
+      {
+        socketFactory: mockSocketFactory(sockets),
+        getOrganizationId: () => organization,
+      } as any,
+    );
+    client.realtime.connect();
+    sockets[0].connect();
+    const list = client.files.listFiles("ws-1", "/workspace");
+
+    organization = "org-b";
+    client.realtime.connect();
+
+    await expect(list).rejects.toMatchObject({ code: "context_changed" });
+    sockets[1].connect();
+    expect(sockets[1].emitted).toEqual([]);
     client.realtime.dispose();
   });
 
