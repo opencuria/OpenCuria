@@ -1,9 +1,15 @@
 """Use production SQLite locking semantics in concurrent backend tests."""
 
+import os
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
 from django.conf import settings
 from django.db import connection
 from django.test.utils import override_settings
+
+from common.process_ownership import ExecutionProcessGuard
 
 
 @pytest.fixture(scope="session")
@@ -84,3 +90,36 @@ def fake_dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
 
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
     return table
+
+
+class ExecutionGuards:
+    """Execution process guards of one test, released when the test ends.
+
+    A started guard keeps its lock until process exit; tests share one process,
+    so ``exit`` closes the descriptor in its place.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self.guards: list[ExecutionProcessGuard] = []
+
+    def __call__(self, name: str = "execution.lock") -> ExecutionProcessGuard:
+        """Return a new guard on the lock file *name* of this test."""
+        self.guards.append(ExecutionProcessGuard(self.directory / name))
+        return self.guards[-1]
+
+    @staticmethod
+    def exit(guard: ExecutionProcessGuard) -> None:
+        """Release *guard*'s lock as the end of its process would."""
+        if guard._fd is not None:
+            os.close(guard._fd)
+            guard._fd = None
+
+
+@pytest.fixture
+def execution_guards(tmp_path: Path) -> Iterator[ExecutionGuards]:
+    """Make execution process guards whose locks die with the test."""
+    guards = ExecutionGuards(tmp_path)
+    yield guards
+    for guard in guards.guards:
+        guards.exit(guard)

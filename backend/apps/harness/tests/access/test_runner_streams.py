@@ -16,6 +16,7 @@ from apps.harness.access.base import (
 )
 from apps.harness.access.runner_accessor import RunnerWorkspaceAccessor
 from apps.harness.access.runner_streams import (
+    fail_streams,
     route_stream_closed,
     route_stream_output,
     wait_stream_capacity,
@@ -205,14 +206,21 @@ async def test_cancel_via_aclose_sends_remote_close() -> None:
     assert len(transport.calls) == before
 
 
-async def test_offline_fails_streams() -> None:
+async def test_offline_fails_the_streams_of_matching_workspaces() -> None:
     transport = FakeCallTransport()
-    accessor = _accessor(transport)
-    stream = await accessor.open_process(["cat"])
-    accessor.fail_all_streams("runner gone")
+    stream = await _accessor(transport).open_process(["cat"])
+    other = await RunnerWorkspaceAccessor(
+        "ws-2", emit=transport.emit, call=transport.call
+    ).open_process(["cat"])
+
+    fail_streams(lambda workspace_id: workspace_id == "ws-1", "runner gone")
+
     with pytest.raises(StreamClosedError, match="runner gone"):
         await stream.receive()
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(other.receive(), 0.05)
     await stream.aclose()
+    await other.aclose()
 
 
 async def test_output_from_worker_thread() -> None:

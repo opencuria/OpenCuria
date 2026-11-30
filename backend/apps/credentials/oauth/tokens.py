@@ -380,20 +380,6 @@ def _finish_refresh(claim: _RefreshClaim, token: dict | None) -> str | None:
     return new_access
 
 
-def access_token_for_request(
-    credential_id: uuid.UUID, service_id: uuid.UUID, server_url: str
-) -> str | None:
-    """Resolve a validated bearer token, refreshing it when needed.
-
-    Synchronous variant of :func:`resolve_access_token` that does not wait
-    for another worker's refresh.
-    """
-    step = _prepare_access(credential_id, service_id, server_url)
-    if not isinstance(step, _RefreshClaim):
-        return None if step is _BUSY else step
-    return _finish_refresh(step, _exchange_refresh(step))
-
-
 async def resolve_access_token(
     credential_id: uuid.UUID, service_id: uuid.UUID, server_url: str
 ) -> str | None:

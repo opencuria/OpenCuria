@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
+from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import Client
@@ -26,7 +27,7 @@ from apps.credentials.models import (
     McpOAuthAuthorizationState,
     McpOAuthClientRegistration,
 )
-from apps.credentials.oauth import discovery, flow, transport
+from apps.credentials.oauth import discovery, flow, tokens, transport
 from apps.credentials.oauth.discovery import _post_registration, discover
 from apps.credentials.oauth.flow import start_flow
 from apps.credentials.oauth.repositories import McpOAuthRepository
@@ -525,10 +526,10 @@ def test_request_auth_refreshes_each_call_rotates_and_invalid_grant_reconnects(
             "email_domain": "new.example",
         }
 
-    from apps.credentials.oauth.tokens import access_token_for_request
+    resolve_token = async_to_sync(tokens.resolve_access_token)
 
     monkeypatch.setattr("apps.credentials.oauth.tokens.post_token", refresh)
-    assert access_token_for_request(credential.id, service.id, server.url) == "old"
+    assert resolve_token(credential.id, service.id, server.url) == "old"
     assert not refreshes
     stored = json.loads(
         decrypt_value(Credential.objects.get(pk=credential.pk).encrypted_value)
@@ -539,7 +540,7 @@ def test_request_auth_refreshes_each_call_rotates_and_invalid_grant_reconnects(
     data["expires_at"] = "2000-01-01T00:00:00+00:00"
     credential.encrypted_value = encrypt_value(json.dumps(data))
     credential.save(update_fields=["encrypted_value"])
-    assert access_token_for_request(credential.id, service.id, server.url) == "new"
+    assert resolve_token(credential.id, service.id, server.url) == "new"
     assert len(refreshes) == 1
     stored = json.loads(
         decrypt_value(Credential.objects.get(pk=credential.pk).encrypted_value)
@@ -547,7 +548,7 @@ def test_request_auth_refreshes_each_call_rotates_and_invalid_grant_reconnects(
     assert stored["refresh_token"] == "r1"
     assert stored["identity"]["workspace_id"] == "w1"
     assert stored["identity"]["email_domain"] == "new.example"
-    assert access_token_for_request(credential.id, service.id, server.url) == "new"
+    assert resolve_token(credential.id, service.id, server.url) == "new"
     assert len(refreshes) == 1
     monkeypatch.setattr(
         "apps.credentials.oauth.tokens.post_token",
@@ -556,7 +557,7 @@ def test_request_auth_refreshes_each_call_rotates_and_invalid_grant_reconnects(
     stored["expires_at"] = "2000-01-01T00:00:00+00:00"
     credential.encrypted_value = encrypt_value(json.dumps(stored))
     credential.save(update_fields=["encrypted_value"])
-    assert access_token_for_request(credential.id, service.id, server.url) is None
+    assert resolve_token(credential.id, service.id, server.url) is None
     credential.refresh_from_db()
     assert credential.oauth_status == "reconnect_required"
     assert credential.encrypted_value == ""

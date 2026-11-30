@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
+from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.db import connection
 from django.utils import timezone
@@ -235,6 +236,10 @@ def _connected(context, *, expires_at: str, **grant) -> Credential:  # noqa: F81
     )
 
 
+#: The production token path, driven from synchronous tests.
+_resolve = async_to_sync(tokens.resolve_access_token)
+
+
 def _grant(credential: Credential) -> dict:
     credential.refresh_from_db()
     return json.loads(decrypt_value(credential.encrypted_value))
@@ -253,14 +258,12 @@ def test_refresh_runs_outside_transactions_and_other_workers_keep_working(
     def post_token(*args, **kwargs):
         during.append(connection.in_atomic_block)
         # A second worker meanwhile neither blocks nor refreshes again.
-        during.append(
-            tokens.access_token_for_request(credential.id, service.id, server.url)
-        )
+        during.append(_resolve(credential.id, service.id, server.url))
         return {"access_token": "new", "refresh_token": "r1", "expires_in": 3600}
 
     monkeypatch.setattr(tokens, "post_token", post_token)
 
-    token = tokens.access_token_for_request(credential.id, service.id, server.url)
+    token = _resolve(credential.id, service.id, server.url)
 
     assert token == "new"
     assert during == [False, "old"]
@@ -283,9 +286,7 @@ def test_refresh_never_overwrites_a_grant_that_changed_meanwhile(
 
     monkeypatch.setattr(tokens, "post_token", post_token)
 
-    assert (
-        tokens.access_token_for_request(credential.id, service.id, server.url) is None
-    )
+    assert _resolve(credential.id, service.id, server.url) is None
     credential.refresh_from_db()
     assert credential.oauth_status == "disconnected"
     assert credential.encrypted_value == ""
@@ -301,9 +302,7 @@ def test_failed_refresh_releases_its_lease(context, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(tokens, "post_token", fail)
 
-    assert (
-        tokens.access_token_for_request(credential.id, service.id, server.url) is None
-    )
+    assert _resolve(credential.id, service.id, server.url) is None
     grant = _grant(credential)
     assert "refresh_lease_until" not in grant
     assert credential.oauth_status == "connected"
@@ -313,9 +312,7 @@ def test_failed_refresh_releases_its_lease(context, monkeypatch):  # noqa: F811
         "post_token",
         lambda *args, **kwargs: {"access_token": "new", "expires_in": 60},
     )
-    assert (
-        tokens.access_token_for_request(credential.id, service.id, server.url) == "new"
-    )
+    assert _resolve(credential.id, service.id, server.url) == "new"
 
 
 @pytest.mark.django_db(transaction=True)

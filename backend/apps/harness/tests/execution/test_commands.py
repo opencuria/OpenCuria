@@ -35,7 +35,6 @@ from apps.harness.harness_service import HarnessService
 from apps.harness.tests.fakes import FakeProvider
 from apps.harness.tests.helpers import create_session
 from common.exceptions import NotFoundError, ServiceUnavailableError
-from common.process_ownership import ExecutionProcessGuard
 
 
 @pytest.mark.django_db(transaction=True)
@@ -91,7 +90,7 @@ class HeldProvider(FakeProvider):
             yield delta
 
 
-def worker_for(service, tmp_path):
+def worker_for(service, execution_guards):
     if isinstance(service, SimpleNamespace):
         service.shutdown_runs = AsyncMock()
         service.request_stop = AsyncMock()
@@ -101,7 +100,7 @@ def worker_for(service, tmp_path):
 
     return ExecutionWorker(
         service,
-        guard=ExecutionProcessGuard(tmp_path / "execution.lock"),
+        guard=execution_guards(),
         scheduler=SimpleNamespace(
             start=AsyncMock(side_effect=scheduler_start), stop=AsyncMock()
         ),
@@ -115,11 +114,11 @@ def worker_for(service, tmp_path):
 
 @pytest.mark.django_db(transaction=True)
 async def test_api_waiter_can_disappear_without_cancelling_native_run(
-    harness_workspace, tmp_path
+    harness_workspace, execution_guards
 ):
     provider = HeldProvider()
     service = HarnessService(provider_factory=lambda _org: provider, emit=AsyncMock())
-    worker = worker_for(service, tmp_path)
+    worker = worker_for(service, execution_guards)
     session = await sync_to_async(create_session)(harness_workspace)
     api = RemoteHarnessService(
         HarnessService(), client=HarnessCommandClient(interval=0.001)
@@ -153,12 +152,11 @@ async def test_api_waiter_can_disappear_without_cancelling_native_run(
     finally:
         provider.release.set()
         await worker.stop()
-        worker.guard.release_failed_start()
 
 
 @pytest.mark.django_db(transaction=True)
 async def test_worker_handles_control_while_admission_waits_and_shutdown_settles(
-    tmp_path,
+    execution_guards,
 ):
     entered = asyncio.Event()
     gate = asyncio.Event()
@@ -177,7 +175,7 @@ async def test_worker_handles_control_while_admission_waits_and_shutdown_settles
         abort_run=AsyncMock(return_value=SimpleNamespace(id=session_id)),
         run_registry=SimpleNamespace(records={}),
     )
-    worker = worker_for(service, tmp_path)
+    worker = worker_for(service, execution_guards)
     await worker.start()
     start = await sync_to_async(Commands.enqueue)(
         "start", {"session_id": str(session_id), "prompt": "hello"}
@@ -198,7 +196,6 @@ async def test_worker_handles_control_while_admission_waits_and_shutdown_settles
     finally:
         gate.set()
         await worker.stop()
-        worker.guard.release_failed_start()
 
 
 async def test_dispatcher_allowlist_and_session_gate_identity():
@@ -231,24 +228,24 @@ async def test_dispatcher_allowlist_and_session_gate_identity():
     )
 
 
-async def test_worker_cannot_recover_while_another_execution_owner_lives(tmp_path):
-    owner = ExecutionProcessGuard(tmp_path / "execution.lock")
-    owner.acquire()
-    worker = worker_for(SimpleNamespace(), tmp_path)
-    try:
-        with pytest.raises(RuntimeError, match="one execution worker"):
-            await worker.start()
-        worker.recovery.start.assert_not_awaited()
-        worker.scheduler.start.assert_not_awaited()
-        worker.start_transport.assert_not_awaited()
-    finally:
-        owner.release_failed_start()
+async def test_worker_cannot_recover_while_another_execution_owner_lives(
+    execution_guards,
+):
+    execution_guards().acquire()
+    worker = worker_for(SimpleNamespace(), execution_guards)
+    with pytest.raises(RuntimeError, match="one execution worker"):
+        await worker.start()
+    worker.recovery.start.assert_not_awaited()
+    worker.scheduler.start.assert_not_awaited()
+    worker.start_transport.assert_not_awaited()
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_preentry_command_cancellation_is_completed_by_supervisor(tmp_path):
+async def test_preentry_command_cancellation_is_completed_by_supervisor(
+    execution_guards,
+):
     service = SimpleNamespace(run_registry=SimpleNamespace(records={}))
-    worker = worker_for(service, tmp_path)
+    worker = worker_for(service, execution_guards)
     queued = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
     claimed = await sync_to_async(Commands.claim)(worker.owner_id)
     entered = False
@@ -267,7 +264,9 @@ async def test_preentry_command_cancellation_is_completed_by_supervisor(tmp_path
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_result_storage_failure_retries_reply_without_repeating_effect(tmp_path):
+async def test_result_storage_failure_retries_reply_without_repeating_effect(
+    execution_guards,
+):
     from django.db import OperationalError
 
     calls = 0
@@ -282,7 +281,7 @@ async def test_result_storage_failure_retries_reply_without_repeating_effect(tmp
             return Commands.complete(*args)
 
     service = SimpleNamespace(run_registry=SimpleNamespace(records={}))
-    worker = worker_for(service, tmp_path)
+    worker = worker_for(service, execution_guards)
     worker.repository = Storage
     worker.dispatcher.execute = AsyncMock(return_value="already performed")
     queued = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
@@ -297,7 +296,7 @@ async def test_result_storage_failure_retries_reply_without_repeating_effect(tmp
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("control_kind", [None, "abort", "delete"])
 async def test_shutdown_during_completion_backoff_preserves_success(
-    tmp_path, monkeypatch, control_kind
+    execution_guards, monkeypatch, control_kind
 ):
     """A cancelled reply waiter cannot turn already performed effects into failure."""
     from django.db import OperationalError
@@ -324,7 +323,7 @@ async def test_shutdown_during_completion_backoff_preserves_success(
                 raise OperationalError("temporary storage outage")
             return Commands.complete(*args)
 
-    worker = worker_for(SimpleNamespace(), tmp_path)
+    worker = worker_for(SimpleNamespace(), execution_guards)
     worker.repository = Storage
     worker.interval = interval
     worker.dispatcher.execute = AsyncMock(return_value="effect already succeeded")
@@ -397,7 +396,9 @@ def test_prioritized_control_fences_only_earlier_queued_admissions(kind):
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_blocked_admissions_are_bounded_and_cannot_starve_control(tmp_path):
+async def test_blocked_admissions_are_bounded_and_cannot_starve_control(
+    execution_guards,
+):
     """Backpressure stays in durable storage while a reserved control lane drains."""
     admissions_ready, control_ready = asyncio.Event(), asyncio.Event()
     release_admissions, release_controls = asyncio.Event(), asyncio.Event()
@@ -429,7 +430,7 @@ async def test_blocked_admissions_are_bounded_and_cannot_starve_control(tmp_path
                 controls -= 1
         return "completed"
 
-    worker = worker_for(SimpleNamespace(), tmp_path)
+    worker = worker_for(SimpleNamespace(), execution_guards)
     worker.max_admissions = 2
     worker.max_controls = 1
     worker.dispatcher.execute = AsyncMock(side_effect=dispatch)
@@ -475,11 +476,12 @@ async def test_blocked_admissions_are_bounded_and_cannot_starve_control(tmp_path
         release_admissions.set()
         release_controls.set()
         await worker.stop()
-        worker.guard.release_failed_start()
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_repeated_poller_cancellation_cannot_abandon_committing_claim(tmp_path):
+async def test_repeated_poller_cancellation_cannot_abandon_committing_claim(
+    execution_guards,
+):
     import threading
 
     entered, release = threading.Event(), threading.Event()
@@ -491,7 +493,7 @@ async def test_repeated_poller_cancellation_cannot_abandon_committing_claim(tmp_
             assert release.wait(3)
             return super().claim(*args, **kwargs)
 
-    worker = worker_for(SimpleNamespace(), tmp_path)
+    worker = worker_for(SimpleNamespace(), execution_guards)
     worker.repository = Storage
     worker.dispatcher.execute = AsyncMock(return_value="finished")
     queued = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
@@ -507,7 +509,6 @@ async def test_repeated_poller_cancellation_cannot_abandon_committing_claim(tmp_
     finally:
         release.set()
         await worker.stop()
-        worker.guard.release_failed_start()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -515,7 +516,7 @@ async def test_repeated_poller_cancellation_cannot_abandon_committing_claim(tmp_
 @pytest.mark.parametrize("admission_kind", ["start", "edit"])
 @pytest.mark.parametrize("control_kind", ["abort", "delete"])
 async def test_control_joins_claimed_admission_before_it_can_enter_service(
-    tmp_path, admission_kind, control_kind, already_cancelling
+    execution_guards, admission_kind, control_kind, already_cancelling
 ):
     """Session rehydration cannot resume an older start after an acknowledged stop."""
     loading, rolling_back = asyncio.Event(), asyncio.Event()
@@ -540,7 +541,7 @@ async def test_control_joins_claimed_admission_before_it_can_enter_service(
         abort_run=AsyncMock(side_effect=control),
         delete_session=AsyncMock(side_effect=control),
     )
-    worker = worker_for(service, tmp_path)
+    worker = worker_for(service, execution_guards)
 
     async def request_stop(_):
         trace.append("stop_intent")
@@ -642,10 +643,10 @@ async def test_control_joins_claimed_admission_before_it_can_enter_service(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("control_kind", ["abort", "delete"])
 async def test_control_settles_a_claimed_admission_cancelled_before_entry(
-    tmp_path, control_kind
+    execution_guards, control_kind
 ):
     session_id = uuid.uuid4()
-    worker = worker_for(SimpleNamespace(), tmp_path)
+    worker = worker_for(SimpleNamespace(), execution_guards)
     worker.dispatcher.execute = AsyncMock(return_value="controlled")
     older = await sync_to_async(Commands.enqueue)(
         "start", {"session_id": str(session_id)}
@@ -687,7 +688,7 @@ def test_later_start_waits_for_stop_without_blocking_other_sessions():
 
 @pytest.mark.django_db(transaction=True)
 async def test_control_marks_registered_native_admission_as_explicit_user_stop(
-    harness_workspace, tmp_path
+    harness_workspace, execution_guards
 ):
     """Cancelling an admitted reply must retain the user's abort provenance."""
     from apps.harness.models import HarnessMessage
@@ -703,7 +704,7 @@ async def test_control_marks_registered_native_admission_as_explicit_user_stop(
 
     service = HarnessService(provider_factory=lambda _: provider, emit=emit)
     session = await sync_to_async(create_session)(harness_workspace)
-    worker = worker_for(service, tmp_path)
+    worker = worker_for(service, execution_guards)
     await worker.start()
     try:
         await sync_to_async(Commands.enqueue)(
@@ -729,7 +730,6 @@ async def test_control_marks_registered_native_admission_as_explicit_user_stop(
         release_busy.set()
         provider.release.set()
         await worker.stop()
-        worker.guard.release_failed_start()
 
 
 def _expire(owner_id: uuid.UUID) -> None:
@@ -867,11 +867,11 @@ async def test_reply_published_just_before_owner_stopped_is_returned():
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_worker_renews_presence_until_its_commands_are_settled(tmp_path):
+async def test_worker_renews_presence_until_its_commands_are_settled(execution_guards):
     crashed = uuid.uuid4()
     await sync_to_async(Heartbeats.beat)(crashed)
     await sync_to_async(_expire)(crashed)
-    worker = worker_for(SimpleNamespace(), tmp_path)
+    worker = worker_for(SimpleNamespace(), execution_guards)
     worker.heartbeat_interval = 0.01
     try:
         await worker.start()
@@ -896,7 +896,6 @@ async def test_worker_renews_presence_until_its_commands_are_settled(tmp_path):
         assert not await sync_to_async(Heartbeats.is_alive)()
     finally:
         await worker.stop()
-        worker.guard.release_failed_start()
 
 
 @pytest.fixture

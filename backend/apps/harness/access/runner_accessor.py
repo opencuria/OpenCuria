@@ -164,9 +164,7 @@ class RunnerWorkspaceAccessor(
         # timeout/error/cancel so partial transfers never linger.
         self._file_chunks: dict[str, dict[str, Any]] = {}
         try:
-            self._loop: asyncio.AbstractEventLoop | None = (
-                asyncio.get_running_loop()
-            )
+            self._loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
         except RuntimeError:
             self._loop = None
         # Stream control requires Socket.IO ACKs; file/exec RPCs use emit.
@@ -281,8 +279,7 @@ class RunnerWorkspaceAccessor(
             return result
         except TimeoutError as exc:
             raise TimeoutError(
-                f"Harness request '{event}' timed out "
-                f"after {timeout_s:.1f}s"
+                f"Harness request '{event}' timed out after {timeout_s:.1f}s"
             ) from exc
         finally:
             self._unregister(request_id)
@@ -418,7 +415,6 @@ class RunnerWorkspaceAccessor(
             raise RunnerAccessorError("Runtime artifact provisioning was not confirmed")
         return result
 
-
     # -- byte streams --------------------------------------------------------
 
     def get_stream_stderr_excerpt(self, connection_id: str = "") -> str:
@@ -428,10 +424,6 @@ class RunnerWorkspaceAccessor(
     def get_stream_diagnostics(self, connection_id: str = "") -> dict[str, Any]:
         """Return secret-free lifecycle counters of one stream (or the last)."""
         return self._streams.diagnostics(connection_id)
-
-    def fail_all_streams(self, error: str) -> None:
-        """Fail every open byte stream (runner disconnect path)."""
-        self._streams.fail_all(error)
 
     async def open_process(
         self,
@@ -462,9 +454,7 @@ class RunnerWorkspaceAccessor(
         timeout: float | None = None,
     ) -> WorkspaceByteStream:
         """Open a workspace-local TCP stream (DNS+connect in workspace)."""
-        return await self._streams.open_tcp(
-            host, port, tls, server_hostname, timeout
-        )
+        return await self._streams.open_tcp(host, port, tls, server_hostname, timeout)
 
 
 async def create_harness_accessor(
