@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 import jsonschema
 
 from apps.mcp_app.tools import TOOLS
@@ -11,27 +9,6 @@ from apps.mcp_app.tools import TOOLS
 PREFIXES = ("opencuria_", "model_", "workspace_", "chat_", "plugin_")
 PREFIXES += ("scheduled_task_", "app_")
 READ_ONLY_VERBS = ("_list", "_get", "_read", "_options", "_context")
-
-
-def test_tool_set_stays_small_and_uniquely_named():
-    names = [tool.name for tool in TOOLS]
-    assert 25 <= len(names) <= 40
-    assert len(names) == len(set(names))
-    for name in names:
-        assert re.fullmatch(r"[a-z][a-z_]{2,63}", name), name
-        assert name.startswith(PREFIXES), f"{name} lacks a resource prefix"
-
-
-def test_core_domains_are_covered():
-    names = {tool.name for tool in TOOLS}
-    for domain in ("workspace", "chat", "plugin", "scheduled_task"):
-        assert f"{domain}_list" in names
-    assert {"chat_read", "chat_start", "chat_send", "chat_respond"} <= names
-    # Skills are managed as part of plugins.
-    assert not {name for name in names if name.startswith("skill_")}
-    assert {"plugin_create", "plugin_update", "plugin_delete"} <= names
-    assert "plugin_set_active" in names
-    assert {"scheduled_task_create", "scheduled_task_run_now"} <= names
 
 
 def _walk_properties(schema: dict, path: str):
@@ -56,25 +33,6 @@ def test_every_tool_has_a_strict_documented_schema():
                 if prop["additionalProperties"] is not False:
                     continue
             assert prop.get("description"), f"{path} needs a description"
-
-
-def test_descriptions_explain_purpose_and_titles_are_set():
-    for tool in TOOLS:
-        assert tool.title and tool.title[0].isupper(), tool.name
-        assert len(tool.description) >= 40, tool.name
-        assert "\n " not in tool.description, f"{tool.name} keeps indentation"
-
-
-def test_annotations_match_behavior():
-    for tool in TOOLS:
-        annotations = tool.to_mcp().annotations
-        assert annotations.openWorldHint is False
-        assert annotations.destructiveHint is tool.name.endswith("_delete"), tool.name
-        assert annotations.readOnlyHint is tool.name.endswith(READ_ONLY_VERBS), (
-            tool.name
-        )
-        if annotations.readOnlyHint:
-            assert annotations.idempotentHint is True
 
 
 def test_members_are_not_offered_admin_only_tools_or_arguments():

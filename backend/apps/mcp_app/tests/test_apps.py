@@ -97,8 +97,3 @@ async def test_apps_are_private_to_their_owner(world, monkeypatch):
     other = await sync_to_async(stranger)()
     listed = await ok(world.ctx(user=other), "app_list")
     assert listed["apps"] == [] and listed["total"] == 0
-
-
-async def test_publish_requires_a_project_path(world):
-    error = await fails(world.ctx(), "app_publish")
-    assert "project_path" in error

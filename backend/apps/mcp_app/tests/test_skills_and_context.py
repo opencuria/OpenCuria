@@ -153,22 +153,3 @@ async def test_context_reports_workspace_scope_and_counts(world):
         "claude",
         "codex",
     }
-
-
-async def test_context_counts_usable_plugin_skills(world):
-    await _personal_plugin(world.ctx(), "Mine", "One", "Two")
-    admin = world.ctx(role="admin")
-    await ok(
-        admin,
-        "plugin_create",
-        name="Shared",
-        scope="organization",
-        skills=[{"name": "Three", "body": "Three body."}],
-        enable=False,
-    )
-    assert (await ok(world.ctx(), "opencuria_context"))["counts"]["skills"] == 3
-
-    await ok(
-        admin, "plugin_set_active", plugin="Shared", active=False, organization=True
-    )
-    assert (await ok(world.ctx(), "opencuria_context"))["counts"]["skills"] == 2

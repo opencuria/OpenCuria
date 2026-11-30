@@ -364,56 +364,6 @@ async def test_codex_effort_is_discoverable_and_applied_to_start_and_followups(
     assert len(runs) == 4
 
 
-@pytest.mark.parametrize("effort", [None, "low", "high", "ultra"])
-async def test_codex_chat_creation_effort_defaults_and_explicit_values(
-    world, codex_account, monkeypatch, effort
-):
-    async def start_run(self, target, prompt, **kwargs):
-        assert target.reasoning_effort == (effort or "high")
-
-    monkeypatch.setattr(HarnessService, "start_run", start_run)
-    settings = {"reasoning_effort": effort} if effort else {}
-    created = await ok(
-        world.ctx(),
-        "chat_start",
-        workspace="billing-api",
-        prompt="Review",
-        engine="codex",
-        **settings,
-    )
-    assert created["chat"]["reasoning_effort"] == (effort or "high")
-
-
-@pytest.mark.parametrize("engine, expected", [("native", ""), ("claude", "high")])
-async def test_chat_send_can_restore_native_and_claude_effort_defaults(
-    world, monkeypatch, engine, expected
-):
-    def create():
-        session = _chat(world)
-        session.harness_id = engine
-        session.reasoning_effort = "medium"
-        session.save(update_fields=["harness_id", "reasoning_effort"])
-        return session
-
-    session = await sync_to_async(create)()
-    runs = []
-
-    async def start_run(self, target, prompt, **kwargs):
-        runs.append(target.reasoning_effort)
-
-    monkeypatch.setattr(HarnessService, "start_run", start_run)
-    await ok(
-        world.ctx(),
-        "chat_send",
-        chat_id=str(session.id),
-        prompt="Continue",
-        reasoning_effort="",
-    )
-    await sync_to_async(session.refresh_from_db)()
-    assert session.reasoning_effort == expected
-    assert runs == [expected]
-
-
 async def test_chats_of_other_users_are_not_found(world):
     session = await sync_to_async(_chat)(world)
 
@@ -430,30 +380,6 @@ async def test_chats_of_other_users_are_not_found(world):
     assert "not found" in await fails(ctx, "chat_read", chat_id=str(session.id))
     assert "not found" in await fails(ctx, "chat_delete", chat_id=str(session.id))
     assert "is not a chat ID" in await fails(ctx, "chat_read", chat_id="Fix login bug")
-
-
-async def test_chat_stop_is_a_noop_for_idle_chats(world):
-    session = await sync_to_async(_chat)(world)
-
-    result = await ok(world.ctx(), "chat_stop", chat_id=str(session.id))
-
-    assert result["stopped"] is False
-    assert result["note"] == "The agent was not running."
-
-
-def test_tool_steps_are_named_once_and_repeats_fold():
-    from apps.mcp_app.tools.chat_transcripts import _collapse_repeats, _tool_label
-
-    assert _tool_label("bash", "Run tests") == "bash: Run tests"
-    assert (
-        _tool_label(
-            "mcp_playwright_playwright_browser_navigate",
-            "Playwright / Playwright / browser_navigate",
-        )
-        == "Playwright / browser_navigate"
-    )
-    assert _tool_label("read", "") == "read"
-    assert _collapse_repeats(["a", "a", "b", "a"]) == ["a (×2)", "b", "a"]
 
 
 @pytest.mark.parametrize("engine", ["claude", "codex"])

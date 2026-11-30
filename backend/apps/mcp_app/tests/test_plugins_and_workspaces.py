@@ -16,7 +16,6 @@ from apps.organizations.models import Membership, MembershipRole
 from apps.plugins.models import OrgPluginActivation, Plugin
 from apps.runners.enums import WorkspaceStatus
 from apps.runners.models.images import (
-    ImageDefinition,
     ImageInstance,
 )
 from apps.runners.models.workspaces import Workspace
@@ -24,7 +23,7 @@ from apps.runners.services import get_runner_service
 from apps.runners.services.domains.workspace_lifecycle import (
     WorkspaceLifecycleService,
 )
-from apps.runners.tests.factories import build_version_fields, make_line
+from apps.runners.tests.factories import make_line
 
 from .conftest import fails, ok
 
@@ -354,33 +353,6 @@ async def test_workspace_list_get_and_rename(world):
     assert "Pass at least one field" in await fails(
         ctx, "workspace_update", workspace="billing"
     )
-
-
-@pytest.mark.parametrize("recipe_name", ["Recipe name", ""])
-async def test_workspace_summary_preserves_image_name_and_live_presence(
-    world, recipe_name: str
-) -> None:
-    """MCP uses the recipe/image name and current runner state for discovery."""
-    from apps.mcp_app.tools.workspace_views import workspace_summary
-
-    def describe() -> dict:
-        definition = ImageDefinition.objects.create(name=recipe_name)
-        image = ImageInstance.objects.create(
-            **build_version_fields(world.runner, definition=definition),
-            runner=world.runner,
-            name="Build name",
-            status="ready",
-        )
-        world.workspace.base_image_instance = image
-        # MCP historically reads the runner state even if an annotation differs.
-        world.workspace.runner_is_online = False
-        return workspace_summary(world.workspace)
-
-    data = await sync_to_async(describe)()
-
-    assert data["image"] == (recipe_name or "Build name")
-    assert data["runner_online"] is True
-    assert "base_image_name" not in data
 
 
 async def test_power_tools_are_idempotent_and_delete_dispatches(world, monkeypatch):

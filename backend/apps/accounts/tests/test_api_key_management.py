@@ -276,3 +276,14 @@ def test_restricted_api_key_still_reads_workspaces(
     assert response.status_code == 200
     assert response.json() == []
     assert client.get(ORGANIZATION_URL, **api_key_headers).status_code == 403
+
+
+@pytest.mark.django_db
+def test_every_permission_is_listed_with_a_group_and_description():
+    from apps.accounts.models import APIKeyPermission
+
+    response = Client().get("/api/v1/auth/api-key-permissions/")
+    assert response.status_code == 200
+    listed = {entry["value"]: entry for entry in response.json()}
+    assert set(listed) == {permission.value for permission in APIKeyPermission}
+    assert all(e["group"] and e["description"].strip() for e in listed.values())

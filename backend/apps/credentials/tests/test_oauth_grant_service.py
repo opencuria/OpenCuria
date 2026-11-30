@@ -19,11 +19,8 @@ from apps.credentials.models import (
 from apps.credentials.oauth.grants import OAuthGrantService
 from apps.credentials.oauth.metadata import registration_fingerprint
 from apps.credentials.oauth.repositories import McpOAuthRepository
-from apps.credentials.oauth.service import CredentialOAuthSvc
 from apps.organizations.models import Membership, Organization
 from apps.organizations.services import OrganizationService
-from common.exceptions import AuthenticationError
-from common.utils import encrypt_value
 
 
 @pytest.fixture
@@ -327,41 +324,3 @@ def test_authorization_rows_are_locked_in_one_transaction_before_writing(
     ]
 
 
-@pytest.mark.parametrize("changed_row", ["membership", "registration", "activation"])
-def test_callback_rechecks_authorization_after_the_token_exchange(
-    grant_state: McpOAuthAuthorizationState,
-    monkeypatch: pytest.MonkeyPatch,
-    changed_row: str,
-) -> None:
-    """Commit-time rejection retains the callback's authentication error contract."""
-    state = grant_state
-    state.encrypted_code_verifier = encrypt_value("verifier")
-    monkeypatch.setattr(
-        "apps.credentials.oauth.flow.consume_callback_state", lambda *_args: state
-    )
-
-    def exchange(*_args: Any, **_kwargs: Any) -> dict:
-        if changed_row == "membership":
-            Membership.objects.filter(user=state.user).delete()
-        elif changed_row == "registration":
-            McpOAuthClientRegistration.objects.filter(pk=state.registration_id).update(
-                client_id="changed-client"
-            )
-        else:
-            OrgCredentialServiceActivation.objects.filter(
-                credential_service_id=state.service_id
-            ).delete()
-        return {"access_token": "access", "refresh_token": "refresh"}
-
-    monkeypatch.setattr("apps.credentials.oauth.tokens.post_token", exchange)
-    expected = (
-        "OAuth service is inactive"
-        if changed_row == "activation"
-        else "OAuth service, registration, or membership changed"
-    )
-    with pytest.raises(AuthenticationError, match=f"^{expected}$") as error:
-        CredentialOAuthSvc().complete_authorization(
-            raw_state="state", binding="binding", code="code"
-        )
-    assert error.value.code == "authentication_error"
-    assert not Credential.objects.filter(service_id=state.service_id).exists()

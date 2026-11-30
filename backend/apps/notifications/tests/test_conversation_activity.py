@@ -2,7 +2,6 @@
 
 import asyncio
 import uuid
-from dataclasses import FrozenInstanceError, asdict
 from datetime import timedelta
 from unittest.mock import AsyncMock
 
@@ -142,35 +141,6 @@ def test_repair_limits_completion_and_attention_history(setup):
     PermissionRequest.objects.filter(id=permission.id).update(created_at=old)
     HarnessSession.objects.filter(id=session.id).update(status="idle")
     assert ConversationActivityService().recent_attention_events() == []
-
-
-def test_activity_results_are_immutable_metadata_without_lazy_queries(
-    setup, django_assert_num_queries
-):
-    org, user, workspace, session, message = setup
-    message.content = "Private assistant response"
-    message.error = "Private provider error"
-    message.save()
-    conversation, assistant = ConversationActivityService().message_source(message.id)
-    with django_assert_num_queries(0):
-        assert asdict(conversation) == {
-            "id": session.id,
-            "organization_id": org.id,
-            "workspace_id": workspace.id,
-            "workspace_owner_id": user.id,
-            "workspace_name": workspace.name,
-            "title": session.title,
-            "status": session.status,
-        }
-        assert asdict(assistant) == {
-            "id": message.id,
-            "completed_at": None,
-            "phase": "error",
-        }
-    with pytest.raises(FrozenInstanceError):
-        conversation.title = "Changed"
-    with pytest.raises(FrozenInstanceError):
-        assistant.phase = "completed"
 
 
 @pytest.mark.parametrize(

@@ -57,7 +57,9 @@ def test_api_key_without_org_write_cannot_update_workspace_policy(client: Client
     )
     org = Organization.objects.create(name="Policy Org", slug="policy-org")
     Membership.objects.create(user=user, organization=org, role=MembershipRole.ADMIN)
-    token = _create_api_key(user=user, permissions=[APIKeyPermission.ORGANIZATIONS_READ.value])
+    token = _create_api_key(
+        user=user, permissions=[APIKeyPermission.ORGANIZATIONS_READ.value]
+    )
 
     response = client.patch(
         f"/api/v1/organizations/{org.id}/workspace-policy/",

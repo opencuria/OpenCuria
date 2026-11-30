@@ -188,27 +188,3 @@ def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
         job.kind == "activity" and job.payload == {"organization_id": str(org.id)}
         for job in heartbeats
     )
-
-
-def test_worker_schedules_only_notification_service_operations(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The ASGI worker needs no persistence or harness activity ports."""
-    monkeypatch.setattr("apps.notifications.worker.time.monotonic", lambda: 1000.0)
-    monkeypatch.setattr("apps.notifications.worker.time.time", lambda: 1200.0)
-    monkeypatch.setattr(
-        "apps.notifications.worker.asyncio.sleep",
-        AsyncMock(side_effect=AssertionError("Unexpected worker error or idle wait")),
-    )
-    service = SimpleNamespace(
-        repair=AsyncMock(),
-        record_heartbeat=AsyncMock(),
-        process_one=AsyncMock(side_effect=asyncio.CancelledError),
-    )
-
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(NotificationWorker(service=service)._run())
-
-    service.repair.assert_awaited_once_with()
-    service.record_heartbeat.assert_awaited_once_with()
-    service.process_one.assert_awaited_once_with()

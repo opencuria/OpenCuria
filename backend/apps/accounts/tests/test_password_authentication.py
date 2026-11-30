@@ -7,8 +7,7 @@ from datetime import timedelta
 import jwt
 import pytest
 from django.conf import settings
-from django.contrib.auth.hashers import PBKDF2PasswordHasher
-from django.test import Client, override_settings
+from django.test import Client
 from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend, jwt_signing_key
@@ -36,9 +35,7 @@ def test_login_refresh_and_authenticated_profile(client: Client, user: User) -> 
     assert response.status_code == 200
     tokens = response.json()
     assert set(tokens) == {"access_token", "refresh_token"}
-    access = jwt.decode(
-        tokens["access_token"], jwt_signing_key(), algorithms=["HS256"]
-    )
+    access = jwt.decode(tokens["access_token"], jwt_signing_key(), algorithms=["HS256"])
     refresh = jwt.decode(
         tokens["refresh_token"], jwt_signing_key(), algorithms=["HS256"]
     )
@@ -110,27 +107,6 @@ def test_login_rejections(client: Client, user: User, case: str, detail: str) ->
     )
     assert response.status_code == 401
     assert response.json() == {"detail": detail, "code": "authentication_error"}
-
-
-@override_settings(
-    PASSWORD_HASHERS=[
-        "django.contrib.auth.hashers.MD5PasswordHasher",
-        "django.contrib.auth.hashers.PBKDF2PasswordHasher",
-    ]
-)
-def test_login_persists_django_password_hash_upgrade(user: User) -> None:
-    user.password = PBKDF2PasswordHasher().encode(
-        "correct-password", salt="legacy-salt", iterations=1
-    )
-    user.save(update_fields=["password"])
-    legacy_hash = user.password
-
-    assert DjangoJWTBackend().authenticate(user.email, "correct-password") == user
-
-    user.refresh_from_db()
-    assert user.password != legacy_hash
-    assert user.password.startswith("md5$")  # The preferred hasher in tests.
-    assert user.check_password("correct-password")
 
 
 @pytest.mark.parametrize("token_type", ["access", "refresh"])

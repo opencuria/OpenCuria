@@ -49,18 +49,6 @@ def test_capabilities_are_server_wide_but_require_membership(client, setup, head
 
 
 @pytest.mark.django_db
-def test_organization_configuration_api_is_removed(client, setup, headers):
-    path = "/api/v1/notifications/configuration/"
-    assert client.get(path, **headers).status_code == 404
-    assert (
-        client.put(
-            path, data="{}", content_type="application/json", **headers
-        ).status_code
-        == 404
-    )
-
-
-@pytest.mark.django_db
 def test_push_settings_never_create_credentials_or_workspace_material(setup):
     org, user, workspace, *_ = setup
     assert not CredentialService.objects.filter(

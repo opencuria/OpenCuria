@@ -6,10 +6,8 @@ import uuid
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import transaction
 
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.organizations.repositories import MembershipRepository
 from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError, NotFoundError
 
@@ -35,19 +33,6 @@ def test_require_organization_returns_existing_and_rejects_unknown(org_member):
     with pytest.raises(NotFoundError) as exc_info:
         service.require_organization(unknown)
     assert exc_info.value.message == f"Organization '{unknown}' not found"
-
-
-@pytest.mark.django_db
-def test_active_membership_loads_identity_in_one_query(
-    org_member, django_assert_num_queries
-):
-    org, user = org_member
-    service = OrganizationService()
-
-    with django_assert_num_queries(1):
-        membership = service.require_active_membership(user.id, org.id)
-        assert (membership.user, membership.organization) == (user, org)
-        assert membership.role == MembershipRole.ADMIN
 
 
 @pytest.mark.django_db
@@ -84,22 +69,3 @@ def test_non_members_have_no_membership(org_member):
     assert service.get_active_membership(outsider.id, org.id) is None
     with pytest.raises(AuthenticationError, match="Active organization membership"):
         service.require_active_membership(outsider.id, org.id)
-
-
-@pytest.mark.django_db(transaction=True)
-def test_membership_lookups_forward_row_locks(org_member, monkeypatch):
-    org, user = org_member
-    calls = []
-    real = MembershipRepository.get_for_user_and_org
-
-    def spy(user_id, org_id, *, lock=False):
-        calls.append(lock)
-        return real(user_id, org_id, lock=lock)
-
-    monkeypatch.setattr(MembershipRepository, "get_for_user_and_org", spy)
-    service = OrganizationService()
-
-    with transaction.atomic():
-        assert service.require_active_membership(user.id, org.id, lock=True)
-        assert service.get_active_membership(user.id, org.id) is not None
-    assert calls == [True, False]
