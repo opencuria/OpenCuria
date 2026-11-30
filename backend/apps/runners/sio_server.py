@@ -125,19 +125,11 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
 
     @sio.event
     async def connect(sid: str, environ: dict, auth: dict | None = None):
-        """
-        Handle runner connection.
-
-        Authenticate using the Bearer token from the Authorization header.
-        """
+        """Authenticate a runner by its Bearer header or ``auth.token``."""
         service = get_runner_service()
-
-        # Accept the Authorization header or Socket.IO auth payload.
         token = _extract_bearer_token(environ)
         if not token and isinstance(auth, dict):
-            candidate = str(auth.get("token") or "").strip()
-            if candidate:
-                token = candidate
+            token = str(auth.get("token") or "").strip()
         if not token:
             logger.warning("Connection rejected: no Bearer token (sid=%s)", sid)
             raise socketio.exceptions.ConnectionRefusedError(
@@ -522,5 +514,5 @@ def _extract_bearer_token(environ: dict) -> str | None:
     """Extract the Bearer token from the Authorization header."""
     auth_header = environ.get("HTTP_AUTHORIZATION", "")
     if auth_header.startswith("Bearer "):
-        return auth_header[7:]
+        return auth_header[7:].strip() or None
     return None

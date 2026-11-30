@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from apps.organizations.models import MembershipRole
 from apps.runners import frontend_socket, sio_server
-from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import RunnerStatus, TaskStatus, TaskType, WorkspaceStatus
 from apps.runners.frontend_socket import _frontend_user_can_access_workspace
 from apps.runners.models.inventory import InventorySnapshot
 from apps.runners.models.runners import (
@@ -22,6 +22,7 @@ from apps.runners.repositories.lifecycle import OperationRepository, TaskReposit
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import RESULT_METHODS
 from apps.runners.tests.factories import create_member, create_user, create_workspace
+from common.utils import hash_token
 
 
 def test_runner_reply_registration() -> None:
@@ -290,6 +291,70 @@ async def test_operation_heartbeat_marks_only_the_bound_attempt_executing(
     command.refresh_from_db()
     assert command.phase == "executing"
     assert command.heartbeat_at > timezone.now() - timedelta(seconds=5)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("environ", "auth"),
+    [
+        ({}, None),
+        ({}, {}),
+        ({}, "runner-secret"),
+        ({}, {"token": ""}),
+        ({}, {"token": "   "}),
+        ({}, {"token": "wrong"}),
+        ({"HTTP_AUTHORIZATION": "Bearer "}, None),
+        ({"HTTP_AUTHORIZATION": "Bearer    "}, {}),
+        ({"HTTP_AUTHORIZATION": "Bearer wrong"}, None),
+        ({"HTTP_AUTHORIZATION": "runner-secret"}, None),
+        ({"HTTP_AUTHORIZATION": "Basic runner-secret"}, None),
+    ],
+)
+async def test_runner_connect_refuses_missing_or_invalid_tokens(
+    runner_sio, runner, environ, auth
+):
+    Runner.objects.filter(pk=runner.pk).update(
+        api_token_hash=hash_token("runner-secret")
+    )
+    runner_sio.save_session = AsyncMock()
+
+    with pytest.raises(socketio.exceptions.ConnectionRefusedError):
+        await runner_sio.handlers["/"]["connect"]("sid-new", environ, auth)
+
+    runner_sio.save_session.assert_not_awaited()
+    runner.refresh_from_db()
+    assert runner.sid == "test-sid-123"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("environ", "auth"),
+    [
+        ({"HTTP_AUTHORIZATION": "Bearer runner-secret"}, None),
+        ({}, {"token": " runner-secret "}),
+        # An empty Bearer header falls back to the auth payload.
+        ({"HTTP_AUTHORIZATION": "Bearer "}, {"token": "runner-secret"}),
+    ],
+)
+async def test_runner_connect_binds_the_session_to_the_token_runner(
+    runner_sio, runner, environ, auth
+):
+    Runner.objects.filter(pk=runner.pk).update(
+        api_token_hash=hash_token("runner-secret"),
+        status=RunnerStatus.OFFLINE,
+        sid="",
+    )
+    runner_sio.save_session = AsyncMock()
+
+    await runner_sio.handlers["/"]["connect"]("sid-new", environ, auth)
+
+    runner_sio.save_session.assert_awaited_once_with(
+        "sid-new", {"runner_id": str(runner.id)}
+    )
+    runner.refresh_from_db()
+    assert (runner.status, runner.sid) == (RunnerStatus.ONLINE, "sid-new")
 
 
 @pytest.mark.django_db(transaction=True)
