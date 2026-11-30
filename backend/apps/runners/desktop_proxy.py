@@ -690,7 +690,7 @@ async def _ws_proxy_loop(
                 service.workspace_access.resolve_desktop_viewer
             )(user_id, workspace_id)
             while True:
-                await service.interactive_sessions.renew_desktop(
+                await service.desktop_sessions.renew_desktop(
                     uuid.UUID(workspace_id),
                     user=user,
                     organization_id=organization_id,
@@ -760,7 +760,7 @@ def _redeem_ticket(ticket: str, workspace_id: str) -> int | None:
 def _get_desktop_proxy_target(workspace_id: str) -> dict | None:
     """Resolve the active desktop state and online runner socket for a workspace."""
     try:
-        return get_runner_service().interactive_sessions.get_desktop_proxy_target(
+        return get_runner_service().desktop_sessions.get_desktop_proxy_target(
             workspace_id
         )
     except Exception:

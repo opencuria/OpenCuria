@@ -25,14 +25,15 @@ from ..repositories.runners import (
 )
 from ..repositories.workspaces import WorkspaceRepository
 from .domains.credential_sync import CredentialSyncService
+from .domains.desktop_sessions import DesktopSessionsService
 from .domains.file_transfer import FileTransferService
 from .domains.git_operations import GitOperationsService
 from .domains.heartbeat_reconciler import HeartbeatReconcilerService
 from .domains.image_lifecycle import ImageLifecycleService
-from .domains.interactive_sessions import InteractiveSessionsService
 from .domains.process_manager import ProcessManagerService
 from .domains.runner_lifecycle import RunnerLifecycleService
 from .domains.stream_transport import StreamTransportService
+from .domains.terminal_sessions import TerminalSessionsService
 from .domains.workspace_access import WorkspaceAccessService
 from .domains.workspace_lifecycle import (
     WorkspaceLifecycleService,
@@ -211,7 +212,14 @@ class RunnerService:
             session_store=self.session_store,
             workspace_lifecycle=self.workspace_lifecycle,
         )
-        self.interactive_sessions = InteractiveSessionsService(
+        self.terminal_sessions = TerminalSessionsService(
+            tasks=repositories.tasks,
+            workspaces=repositories.workspaces,
+            state=state,
+            ownership=self.ownership,
+            runner_transport=self.runner_transport,
+        )
+        self.desktop_sessions = DesktopSessionsService(
             tasks=repositories.tasks,
             workspaces=repositories.workspaces,
             state=state,

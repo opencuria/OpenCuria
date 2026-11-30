@@ -152,7 +152,7 @@ def test_composition_owns_all_mutable_state_per_instance() -> None:
     assert second.heartbeat_reconciler.pending_process_verify == {}
     assert second.git_operations.git_locks == {}
     assert first.ownership.state is first.session_store.state
-    assert first.interactive_sessions.state is first.session_store.state
+    assert first.desktop_sessions.state is first.session_store.state
 
 
 def test_repository_injection_reaches_only_explicit_consumers() -> None:

@@ -367,7 +367,7 @@ def test_workspace_shutdown_cleans_desktop_state(
         else TaskType.REMOVE_WORKSPACE,
         status=TaskStatus.IN_PROGRESS,
     )
-    getattr(service.workspace_lifecycle, f"handle_workspace_{operation}")(
+    getattr(service.workspace_results, f"handle_workspace_{operation}")(
         str(task.id), ws_id, runner_id=str(runner.id)
     )
     assert service.session_store.get_desktop_info(ws_id) is None

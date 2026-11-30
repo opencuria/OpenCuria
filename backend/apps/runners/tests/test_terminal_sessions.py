@@ -69,10 +69,10 @@ def _connect(sid: str, user_id: str, workspace_id: str | None = None) -> None:
 
 
 async def _open(service, workspace, *, client_id=None, user_id=USER, terminal="t1"):
-    task = await service.interactive_sessions.start_terminal(
+    task = await service.terminal_sessions.start_terminal(
         workspace.id, user_id=user_id, client_id=client_id
     )
-    await service.interactive_sessions.handle_terminal_started(
+    await service.terminal_sessions.handle_terminal_started(
         str(task.id), str(workspace.id), terminal, str(workspace.runner.id)
     )
     return terminal
@@ -94,10 +94,10 @@ async def test_disconnect_of_the_requesting_client_closes_its_terminal(terminals
     _connect("tab-b", USER, workspace_id)
     await _open(service, workspace, client_id="tab-a")
 
-    await service.interactive_sessions.release_frontend_terminals("tab-b")
+    await service.terminal_sessions.release_frontend_terminals("tab-b")
     assert _runner_events(service) == []
 
-    await service.interactive_sessions.release_frontend_terminals("tab-a")
+    await service.terminal_sessions.release_frontend_terminals("tab-a")
     assert _runner_events(service) == [
         ("terminal:close", {"workspace_id": workspace_id, "terminal_id": "t1"})
     ]
@@ -111,12 +111,12 @@ async def test_leaving_a_workspace_releases_only_its_terminals(terminals):
     _connect("tab", USER, workspace_id)
     await _open(service, workspace, client_id="tab")
 
-    await service.interactive_sessions.release_frontend_terminals(
+    await service.terminal_sessions.release_frontend_terminals(
         "tab", str(uuid.uuid4())
     )
     assert _runner_events(service) == []
 
-    await service.interactive_sessions.release_frontend_terminals("tab", workspace_id)
+    await service.terminal_sessions.release_frontend_terminals("tab", workspace_id)
     assert [event for event, _ in _runner_events(service)] == ["terminal:close"]
 
 
@@ -171,11 +171,11 @@ async def test_heartbeat_renews_only_attached_terminals_of_that_runner(terminals
     await _open(service, workspace, client_id="tab", terminal="kept")
     _connect("closing", USER, workspace_id)
     await _open(service, workspace, client_id="closing", terminal="released")
-    await service.interactive_sessions.release_frontend_terminals("closing")
+    await service.terminal_sessions.release_frontend_terminals("closing")
     service.runner_transport.emit_to_runner.reset_mock()
 
-    await service.interactive_sessions.renew_terminal_leases(workspace.runner)
-    await service.interactive_sessions.renew_terminal_leases(
+    await service.terminal_sessions.renew_terminal_leases(workspace.runner)
+    await service.terminal_sessions.renew_terminal_leases(
         SimpleNamespace(id=uuid.uuid4())
     )
 
@@ -193,12 +193,12 @@ async def test_runner_close_drops_route_and_forwards_reason(terminals):
     _connect("tab", USER, workspace_id)
     await _open(service, workspace, client_id="tab")
 
-    await service.interactive_sessions.handle_terminal_closed(
+    await service.terminal_sessions.handle_terminal_closed(
         workspace_id, "t1", str(uuid.uuid4()), reason="idle"
     )
     assert "t1" in service.session_store.state.terminals
 
-    await service.interactive_sessions.handle_terminal_closed(
+    await service.terminal_sessions.handle_terminal_closed(
         workspace_id, "t1", str(workspace.runner.id), reason="idle"
     )
     assert service.session_store.state.terminals == {}
@@ -217,9 +217,9 @@ async def test_client_close_stops_renewal_immediately(terminals):
     _connect("tab", USER, workspace_id)
     await _open(service, workspace, client_id="tab")
 
-    await service.interactive_sessions.forward_terminal_close(workspace_id, "t1")
+    await service.terminal_sessions.forward_terminal_close(workspace_id, "t1")
     service.runner_transport.emit_to_runner.reset_mock()
-    await service.interactive_sessions.renew_terminal_leases(workspace.runner)
+    await service.terminal_sessions.renew_terminal_leases(workspace.runner)
 
     service.runner_transport.emit_to_runner.assert_not_awaited()
 
@@ -232,7 +232,7 @@ async def test_offline_runner_does_not_break_release(terminals):
     await _open(service, workspace, client_id="tab")
     service.runner_transport.emit_to_runner.side_effect = RuntimeError("offline")
 
-    await service.interactive_sessions.release_frontend_terminals("tab")
+    await service.terminal_sessions.release_frontend_terminals("tab")
 
     assert service.session_store.state.terminals == {}
 
@@ -247,7 +247,7 @@ async def test_output_of_unknown_terminals_is_dropped(terminals):
     await _open(service, workspace, client_id="tab")
     frontends.emit.reset_mock()
 
-    sessions = service.interactive_sessions
+    sessions = service.terminal_sessions
     await sessions.handle_terminal_output(workspace_id, "unknown", "eA==", runner_id)
     await sessions.handle_terminal_output(
         str(uuid.uuid4()), "t1", "eA==", str(uuid.uuid4())
@@ -268,7 +268,7 @@ async def test_forged_terminal_started_is_ignored(terminals, forgery):
     service, workspace, frontends = terminals
     workspace_id = str(workspace.id)
     _connect("tab", USER, workspace_id)
-    task = await service.interactive_sessions.start_terminal(
+    task = await service.terminal_sessions.start_terminal(
         workspace.id, user_id=USER, client_id="tab"
     )
     task_id, runner_id = str(task.id), str(workspace.runner.id)
@@ -279,7 +279,7 @@ async def test_forged_terminal_started_is_ignored(terminals, forgery):
     else:
         workspace_id = str(uuid.uuid4())
 
-    await service.interactive_sessions.handle_terminal_started(
+    await service.terminal_sessions.handle_terminal_started(
         task_id, workspace_id, "t1", runner_id
     )
 
@@ -304,7 +304,7 @@ async def test_socket_disconnect_and_unsubscribe_release_terminals(
         sio_server, "_frontend_user_can_access_workspace", AsyncMock(return_value=True)
     )
     service = SimpleNamespace(
-        interactive_sessions=SimpleNamespace(release_frontend_terminals=AsyncMock())
+        terminal_sessions=SimpleNamespace(release_frontend_terminals=AsyncMock())
     )
     monkeypatch.setattr(sio_server, "get_runner_service", lambda: service)
     _connect("tab", "123", "workspace")
@@ -315,6 +315,6 @@ async def test_socket_disconnect_and_unsubscribe_release_terminals(
     )
     await handlers["disconnect"]("tab")
 
-    releases = service.interactive_sessions.release_frontend_terminals.await_args_list
+    releases = service.terminal_sessions.release_frontend_terminals.await_args_list
     assert [call.args for call in releases] == [("tab", "workspace"), ("tab",)]
     assert realtime.frontend_user("tab") is None

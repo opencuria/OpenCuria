@@ -147,10 +147,10 @@ async def test_start_desktop_payload_includes_geometry(desktop_api) -> None:
 
     service = RunnerService(sio_server=AsyncMock())
     service.runner_transport.emit_to_runner = AsyncMock()
-    service.interactive_sessions._viewer_rpc = AsyncMock(
+    service.desktop_sessions._viewer_rpc = AsyncMock(
         return_value={"epoch": "runner-epoch"}
     )
-    await service.interactive_sessions.start_desktop(
+    await service.desktop_sessions.start_desktop(
         workspace.id,
         user=desktop_api["user"],
         organization_id=desktop_api["org"].id,

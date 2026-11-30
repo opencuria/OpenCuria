@@ -47,7 +47,7 @@ def test_desktop_routes_delegate_workspace_authorization() -> None:
 
 def test_interactive_sessions_leave_access_policy_to_workspace_access() -> None:
     """Lifecycle and clipboard flows must not decide owner/admin access inline."""
-    path = BACKEND_ROOT / "apps/runners/services/domains/interactive_sessions.py"
+    path = BACKEND_ROOT / "apps/runners/services/domains/desktop_sessions.py"
     tree = ast.parse(path.read_text())
     violations = [
         f"{node.lineno}: {node.attr}"

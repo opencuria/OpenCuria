@@ -59,7 +59,7 @@ async def start_terminal(
 
         cols = payload.cols if payload else 80
         rows = payload.rows if payload else 24
-        task = await service.interactive_sessions.start_terminal(
+        task = await service.terminal_sessions.start_terminal(
             workspace_id,
             cols=cols,
             rows=rows,
@@ -89,7 +89,7 @@ async def start_desktop(
     org_id = get_organization_id(request)
     service = get_runner_service()
     try:
-        task = await service.interactive_sessions.start_desktop(
+        task = await service.desktop_sessions.start_desktop(
             workspace_id,
             user=request.user,
             organization_id=org_id,
@@ -113,7 +113,7 @@ async def issue_desktop_ticket(request: HttpRequest, workspace_id: uuid.UUID):
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
     try:
-        ticket = await get_runner_service().interactive_sessions.issue_desktop_ticket(
+        ticket = await get_runner_service().desktop_sessions.issue_desktop_ticket(
             workspace_id,
             user=request.user,
             organization_id=get_organization_id(request),
@@ -141,7 +141,7 @@ async def stop_desktop(
     org_id = get_organization_id(request)
     service = get_runner_service()
     try:
-        task = await service.interactive_sessions.stop_desktop(
+        task = await service.desktop_sessions.stop_desktop(
             workspace_id,
             user=request.user,
             organization_id=org_id,
@@ -167,7 +167,7 @@ async def renew_desktop(
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
     try:
-        result = await get_runner_service().interactive_sessions.renew_desktop(
+        result = await get_runner_service().desktop_sessions.renew_desktop(
             workspace_id,
             user=request.user,
             organization_id=get_organization_id(request),
@@ -198,7 +198,7 @@ async def take_desktop_control(
     org_id = get_organization_id(request)
     service = get_runner_service()
     try:
-        aborted_ids = await service.interactive_sessions.take_desktop_control(
+        aborted_ids = await service.desktop_sessions.take_desktop_control(
             workspace_id, user=request.user, organization_id=org_id
         )
         return Status(200, DesktopTakeControlOut(aborted_session_ids=aborted_ids))
@@ -224,7 +224,7 @@ async def desktop_status(
     org_id = get_organization_id(request)
     service = get_runner_service()
     try:
-        result = await service.interactive_sessions.viewer_desktop_status(
+        result = await service.desktop_sessions.viewer_desktop_status(
             workspace_id,
             user=request.user,
             organization_id=org_id,
@@ -259,10 +259,10 @@ async def desktop_clipboard_write(
     org_id = get_organization_id(request)
     service = get_runner_service()
     try:
-        await service.interactive_sessions.write_desktop_clipboard(
+        await service.desktop_sessions.write_desktop_clipboard(
             workspace_id, payload.text, user=request.user, organization_id=org_id
         )
-        text = await service.interactive_sessions.read_desktop_clipboard(
+        text = await service.desktop_sessions.read_desktop_clipboard(
             workspace_id, user=request.user, organization_id=org_id
         )
         return Status(200, DesktopClipboardReadOut(text=text))
@@ -297,7 +297,7 @@ async def desktop_clipboard_read(
     options = payload or DesktopClipboardReadIn()
     try:
         if options.copy_selection:
-            text = await service.interactive_sessions.read_desktop_clipboard(
+            text = await service.desktop_sessions.read_desktop_clipboard(
                 workspace_id,
                 user=request.user,
                 organization_id=org_id,
@@ -305,7 +305,7 @@ async def desktop_clipboard_read(
                 shift=options.shift,
             )
         else:
-            text = await service.interactive_sessions.read_desktop_clipboard(
+            text = await service.desktop_sessions.read_desktop_clipboard(
                 workspace_id, user=request.user, organization_id=org_id
             )
         return Status(200, DesktopClipboardReadOut(text=text))

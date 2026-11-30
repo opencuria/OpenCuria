@@ -1245,7 +1245,7 @@ class TestAutoStopInactiveWorkspaces:
         self, service, workspace
     ):
         before = workspace.last_activity_at
-        await service.interactive_sessions.forward_terminal_input(
+        await service.terminal_sessions.forward_terminal_input(
             workspace_id=str(workspace.id),
             terminal_id="term-1",
             data="ls\n",
@@ -1411,7 +1411,7 @@ class TestStartTerminal:
         )
         workspace.credentials.add(credential)
 
-        task = await service.interactive_sessions.start_terminal(workspace.id)
+        task = await service.terminal_sessions.start_terminal(workspace.id)
 
         assert task.type == TaskType.START_TERMINAL
         event, payload = sio_mock.emit.await_args.args[:2]

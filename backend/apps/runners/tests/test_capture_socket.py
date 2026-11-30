@@ -177,7 +177,7 @@ async def test_capture_allows_subscriptions_and_status_delivery(capture_socket):
 @pytest.mark.asyncio
 async def test_unrelated_service_errors_are_not_swallowed(capture_socket):
     server, service, workspace, _ = capture_socket
-    service.interactive_sessions.forward_terminal_input = AsyncMock(
+    service.terminal_sessions.forward_terminal_input = AsyncMock(
         side_effect=RuntimeError("unexpected")
     )
     with pytest.raises(RuntimeError, match="unexpected"):

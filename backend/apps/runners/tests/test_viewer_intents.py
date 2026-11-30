@@ -11,23 +11,21 @@ from pydantic import ValidationError
 from apps.runners.desktop_proxy import _viewer_query, build_vnc_redirect_url
 from apps.runners.schemas.workspaces import DesktopViewerIntentIn
 from apps.runners.services import RunnerService
-from apps.runners.services.domains.interactive_sessions import (
-    InteractiveSessionsService,
-)
+from apps.runners.services.domains.desktop_sessions import DesktopSessionsService
 from common.exceptions import ConflictError
 
 
 def test_identity_scopes_client_to_user_and_workspace():
     workspace, other_workspace, client = [uuid.uuid4() for _ in range(3)]
-    identity = InteractiveSessionsService.viewer_identity(workspace, 1, client)
-    assert identity == InteractiveSessionsService.viewer_identity(workspace, 1, client)
+    identity = DesktopSessionsService.viewer_identity(workspace, 1, client)
+    assert identity == DesktopSessionsService.viewer_identity(workspace, 1, client)
     assert (
         identity["lease_id"]
-        != InteractiveSessionsService.viewer_identity(workspace, 2, client)["lease_id"]
+        != DesktopSessionsService.viewer_identity(workspace, 2, client)["lease_id"]
     )
     assert (
         identity["lease_id"]
-        != InteractiveSessionsService.viewer_identity(other_workspace, 1, client)[
+        != DesktopSessionsService.viewer_identity(other_workspace, 1, client)[
             "lease_id"
         ]
     )
@@ -60,12 +58,12 @@ def test_redirect_preserves_viewer_in_nested_websocket_path():
 @pytest.mark.parametrize("state", ["unknown", "expired", "released", "closing"])
 async def test_renew_does_not_recreate_ended_intent(state):
     service = RunnerService(sio_server=Mock())
-    service.interactive_sessions._viewer_workspace = AsyncMock()
-    service.interactive_sessions._viewer_rpc = AsyncMock(
+    service.desktop_sessions._viewer_workspace = AsyncMock()
+    service.desktop_sessions._viewer_rpc = AsyncMock(
         return_value={"lease_state": state, "revision": 3, "epoch": "epoch"}
     )
     with pytest.raises(ConflictError):
-        await service.interactive_sessions.renew_desktop(
+        await service.desktop_sessions.renew_desktop(
             uuid.uuid4(),
             user=SimpleNamespace(id=1),
             organization_id=uuid.uuid4(),
@@ -74,15 +72,15 @@ async def test_renew_does_not_recreate_ended_intent(state):
         )
     assert [
         call.args[1]
-        for call in service.interactive_sessions._viewer_rpc.await_args_list
+        for call in service.desktop_sessions._viewer_rpc.await_args_list
     ] == ["lease_status"]
 
 
 @pytest.mark.asyncio
 async def test_renew_only_existing_matching_revision_and_status_is_private():
     service = RunnerService(sio_server=Mock())
-    service.interactive_sessions._viewer_workspace = AsyncMock()
-    service.interactive_sessions._viewer_rpc = AsyncMock(
+    service.desktop_sessions._viewer_workspace = AsyncMock()
+    service.desktop_sessions._viewer_rpc = AsyncMock(
         side_effect=[
             {"lease_state": "held", "revision": 4, "epoch": "e"},
             {"lease_state": "held", "revision": 4, "epoch": "e"},
@@ -93,23 +91,23 @@ async def test_renew_only_existing_matching_revision_and_status_is_private():
     kwargs = dict(
         user=SimpleNamespace(id=1), organization_id=org, viewer_client_id=client
     )
-    result = await service.interactive_sessions.renew_desktop(
+    result = await service.desktop_sessions.renew_desktop(
         workspace, **kwargs, intent_revision=4
     )
     assert result == {"viewer_lease_state": "held", "revision": 4, "epoch": "e"}
     assert (
-        service.interactive_sessions._viewer_rpc.await_args_list[1].args[1] == "renew"
+        service.desktop_sessions._viewer_rpc.await_args_list[1].args[1] == "renew"
     )
     assert (
-        service.interactive_sessions._viewer_rpc.await_args_list[1].args[2]["epoch"]
+        service.desktop_sessions._viewer_rpc.await_args_list[1].args[2]["epoch"]
         == "e"
     )
-    result = await service.interactive_sessions.viewer_desktop_status(
+    result = await service.desktop_sessions.viewer_desktop_status(
         workspace, **kwargs
     )
     assert result["viewer_lease_state"] == "held"
     assert "owner_id" not in result and "lease_id" not in result
-    service.interactive_sessions._viewer_workspace.assert_awaited()
+    service.desktop_sessions._viewer_workspace.assert_awaited()
 
 
 @pytest.mark.asyncio
@@ -128,22 +126,22 @@ async def test_service_auth_rejects_other_owner_and_org(monkeypatch):
     monkeypatch.setattr(OrganizationService, "get_active_membership", membership)
     admin = SimpleNamespace(id=1)
     with pytest.raises(WorkspaceNotFoundError):
-        await service.interactive_sessions._viewer_workspace(
+        await service.desktop_sessions._viewer_workspace(
             uuid.uuid4(), user=admin, organization_id=org
         )
     owner = SimpleNamespace(id=2)
     assert (
-        await service.interactive_sessions._viewer_workspace(
+        await service.desktop_sessions._viewer_workspace(
             uuid.uuid4(), user=owner, organization_id=org
         )
         is workspace
     )
     with pytest.raises(WorkspaceNotFoundError):
-        await service.interactive_sessions._viewer_workspace(
+        await service.desktop_sessions._viewer_workspace(
             uuid.uuid4(), user=owner, organization_id=uuid.uuid4()
         )
     membership.return_value = None
     with pytest.raises(WorkspaceNotFoundError):
-        await service.interactive_sessions._viewer_workspace(
+        await service.desktop_sessions._viewer_workspace(
             uuid.uuid4(), user=owner, organization_id=org
         )

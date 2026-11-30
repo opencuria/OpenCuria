@@ -72,19 +72,20 @@ async def test_capture_blocks_interactive_dispatch(
             "apps.organizations.services.OrganizationService.get_active_membership",
             lambda self, user_id, organization_id: SimpleNamespace(user_id=user_id),
         )
-        service.interactive_sessions._viewer_rpc = AsyncMock()
+        service.desktop_sessions._viewer_rpc = AsyncMock()
         kwargs = {
             "user": user,
             "organization_id": org_id,
         }
         if method in {"start_desktop", "stop_desktop"}:
             kwargs.update(viewer_client_id=uuid.uuid4(), intent_revision=1)
+    sessions = (
+        service.terminal_sessions if "terminal" in method else service.desktop_sessions
+    )
     with pytest.raises(ConflictError):
-        await getattr(service.interactive_sessions, method)(
-            workspace_id, *args, **kwargs
-        )
+        await getattr(sessions, method)(workspace_id, *args, **kwargs)
     if kwargs:
-        service.interactive_sessions._viewer_rpc.assert_not_awaited()
+        service.desktop_sessions._viewer_rpc.assert_not_awaited()
     service.runner_transport.emit_to_runner.assert_not_awaited()
     service.runner_transport.call_runner.assert_not_awaited()
     service.tasks.create.assert_not_called()
@@ -167,7 +168,7 @@ async def test_normal_terminal_input_dispatches(interaction_service):
     service, workspace = interaction_service
     workspace.active_operation = ""
     workspace.current_task_id = None
-    await service.interactive_sessions.forward_terminal_input(
+    await service.terminal_sessions.forward_terminal_input(
         str(workspace.id), "term", "ok"
     )
     service.runner_transport.emit_to_runner.assert_awaited_once()

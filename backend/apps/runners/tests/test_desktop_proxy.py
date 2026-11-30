@@ -1469,9 +1469,9 @@ async def test_manual_tunnel_renews_existing_lease_and_closes_without_release(
         renewed.set()
         return {"viewer_lease_state": "held"}
 
-    monkeypatch.setattr(service.interactive_sessions, "renew_desktop", renew)
+    monkeypatch.setattr(service.desktop_sessions, "renew_desktop", renew)
     stop = AsyncMock()
-    monkeypatch.setattr(service.interactive_sessions, "stop_desktop", stop)
+    monkeypatch.setattr(service.desktop_sessions, "stop_desktop", stop)
     resolve = Mock(return_value=(viewer, organization_id))
     monkeypatch.setattr(service.workspace_access, "resolve_desktop_viewer", resolve)
     sio = SimpleNamespace(emit=AsyncMock())
@@ -1507,7 +1507,7 @@ async def test_renew_lookup_failure_explicitly_closes_browser(monkeypatch):
 
     service = get_runner_service()
     renew = AsyncMock()
-    monkeypatch.setattr(service.interactive_sessions, "renew_desktop", renew)
+    monkeypatch.setattr(service.desktop_sessions, "renew_desktop", renew)
     monkeypatch.setattr(
         service.workspace_access,
         "resolve_desktop_viewer",

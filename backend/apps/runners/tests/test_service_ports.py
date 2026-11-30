@@ -149,7 +149,7 @@ def test_viewer_rpc_maps_harness_failures_to_conflict():
     svc = RunnerService(harness_gateway=gateway)
     workspace_id = uuid.uuid4()
     assert asyncio.run(
-        svc.interactive_sessions._viewer_rpc(workspace_id, "status", {})
+        svc.desktop_sessions._viewer_rpc(workspace_id, "status", {})
     ) == {"ok": True}
     assert gateway.calls == [("desktop_action", str(workspace_id), "status", {})]
 
@@ -160,7 +160,7 @@ def test_viewer_rpc_maps_harness_failures_to_conflict():
         gateway.desktop_action = _fail
         with pytest.raises(ConflictError, match="could not be confirmed"):
             asyncio.run(
-                svc.interactive_sessions._viewer_rpc(workspace_id, "status", {})
+                svc.desktop_sessions._viewer_rpc(workspace_id, "status", {})
             )
 
 
@@ -177,7 +177,7 @@ def test_take_desktop_control_checks_availability_before_gateway():
     )
     context = {"user": types.SimpleNamespace(id=1), "organization_id": uuid.uuid4()}
     assert asyncio.run(
-        svc.interactive_sessions.take_desktop_control(workspace.id, **context)
+        svc.desktop_sessions.take_desktop_control(workspace.id, **context)
     ) == [uuid.UUID(int=1)]
     svc.workspace_access.get_workspace_for_user.assert_called_once_with(
         workspace.id, **context
@@ -188,7 +188,7 @@ def test_take_desktop_control_checks_availability_before_gateway():
     workspace.active_operation = "stopping"
     with pytest.raises(ConflictError):
         asyncio.run(
-            svc.interactive_sessions.take_desktop_control(workspace.id, **context)
+            svc.desktop_sessions.take_desktop_control(workspace.id, **context)
         )
     assert gateway.calls == []
 

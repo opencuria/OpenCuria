@@ -295,7 +295,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await service.interactive_sessions.handle_terminal_started(
+        await service.terminal_sessions.handle_terminal_started(
             task_id=data["task_id"],
             workspace_id=data["workspace_id"],
             terminal_id=data["terminal_id"],
@@ -309,7 +309,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await service.interactive_sessions.handle_terminal_output(
+        await service.terminal_sessions.handle_terminal_output(
             workspace_id=data["workspace_id"],
             terminal_id=data["terminal_id"],
             data=data["data"],
@@ -324,7 +324,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
             return
         service = get_runner_service()
         reason = data.get("reason")
-        await service.interactive_sessions.handle_terminal_closed(
+        await service.terminal_sessions.handle_terminal_closed(
             workspace_id=data["workspace_id"],
             terminal_id=data["terminal_id"],
             runner_id=runner_id,
@@ -340,7 +340,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await service.interactive_sessions.handle_desktop_started(
+        await service.desktop_sessions.handle_desktop_started(
             task_id=data.get("task_id"),
             workspace_id=data["workspace_id"],
             port=data["port"],
@@ -361,7 +361,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await service.interactive_sessions.handle_desktop_process(
+        await service.desktop_sessions.handle_desktop_process(
             workspace_id=data["workspace_id"],
             port=data["port"],
             guest_ip=data["guest_ip"],
@@ -381,7 +381,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await service.interactive_sessions.handle_desktop_stopped(
+        await service.desktop_sessions.handle_desktop_stopped(
             task_id=data.get("task_id"),
             workspace_id=data["workspace_id"],
             runner_id=runner_id,
@@ -396,7 +396,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await service.interactive_sessions.handle_desktop_viewer_released(
+        await service.desktop_sessions.handle_desktop_viewer_released(
             task_id=data["task_id"],
             workspace_id=data["workspace_id"],
             runner_id=runner_id,
@@ -544,7 +544,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         await sync_to_async(service.runner_lifecycle.record_runner_heartbeat)(runner)
         # Leases lapse on the runner unless an attached client is confirmed.
         try:
-            await service.interactive_sessions.renew_terminal_leases(runner)
+            await service.terminal_sessions.renew_terminal_leases(runner)
         except Exception:
             logger.exception("Terminal lease renewal failed for runner %s", runner_id)
         if data.get("workspace_states_observed") is False:
@@ -675,7 +675,7 @@ def _register_frontend_handlers(sio: socketio.AsyncServer) -> None:
         """Clean up subscriptions and terminals when a frontend disconnects."""
         drop_frontend(sid)
         try:
-            await get_runner_service().interactive_sessions.release_frontend_terminals(
+            await get_runner_service().terminal_sessions.release_frontend_terminals(
                 sid
             )
         except Exception:
@@ -707,7 +707,7 @@ def _register_frontend_handlers(sio: socketio.AsyncServer) -> None:
 
         await sio.leave_room(sid, f"workspace:{workspace_id}", namespace="/frontend")
         unsubscribe_frontend(sid, workspace_id)
-        await get_runner_service().interactive_sessions.release_frontend_terminals(
+        await get_runner_service().terminal_sessions.release_frontend_terminals(
             sid, workspace_id
         )
         logger.debug("Frontend %s unsubscribed from workspace %s", sid, workspace_id)
@@ -724,7 +724,7 @@ def _register_frontend_handlers(sio: socketio.AsyncServer) -> None:
             return
 
         service = get_runner_service()
-        await service.interactive_sessions.forward_terminal_input(
+        await service.terminal_sessions.forward_terminal_input(
             workspace_id=data["workspace_id"],
             terminal_id=data["terminal_id"],
             data=data["data"],
@@ -740,7 +740,7 @@ def _register_frontend_handlers(sio: socketio.AsyncServer) -> None:
             return
 
         service = get_runner_service()
-        await service.interactive_sessions.forward_terminal_resize(
+        await service.terminal_sessions.forward_terminal_resize(
             workspace_id=data["workspace_id"],
             terminal_id=data["terminal_id"],
             cols=data.get("cols", 80),
@@ -757,7 +757,7 @@ def _register_frontend_handlers(sio: socketio.AsyncServer) -> None:
             return
 
         service = get_runner_service()
-        await service.interactive_sessions.forward_terminal_close(
+        await service.terminal_sessions.forward_terminal_close(
             workspace_id=data["workspace_id"],
             terminal_id=data["terminal_id"],
         )
