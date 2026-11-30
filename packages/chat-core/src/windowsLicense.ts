@@ -6,9 +6,9 @@
 
 /** Minimal workspace fields the license label reads. */
 export interface WorkspaceGuestInput {
-  status?: string;
-  guest_os?: string | null;
-  windows_license?: {
+  status: string;
+  guest_os: "linux" | "windows";
+  windows_license: {
     activation_status: string;
     activation_code?: string | null;
   } | null;

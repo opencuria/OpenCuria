@@ -796,7 +796,7 @@ describe("drafts", () => {
       expect(mockSavedAccount.saveDrafts).toHaveBeenLastCalledWith(
         expect.arrayContaining([
           expect.objectContaining({
-            key: "chat-input-workspace-a-default",
+            key: "chat-input-workspace-a-default-native",
             text: "New chat idea",
           }),
           expect.objectContaining({
@@ -804,7 +804,7 @@ describe("drafts", () => {
             text: "Answer for Claude",
           }),
           expect.objectContaining({
-            key: "chat-input-workspace-a-idle-chat",
+            key: "chat-input-workspace-a-idle-chat-native",
             text: "Answer for the idle chat",
           }),
         ]),

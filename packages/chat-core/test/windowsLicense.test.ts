@@ -13,7 +13,11 @@ const license = (activation_status: string, activation_code = "") => ({
 describe("Windows workspace license view", () => {
   it("has no label for Linux workspaces", () => {
     expect(
-      workspaceWindowsView({ status: "running", guest_os: "linux" }),
+      workspaceWindowsView({
+        status: "running",
+        guest_os: "linux",
+        windows_license: null,
+      }),
     ).toBeNull();
   });
 

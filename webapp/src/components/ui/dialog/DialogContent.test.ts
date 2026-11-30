@@ -5,16 +5,16 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './index'
 
 const StackHarness = defineComponent({
-  components: { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle },
+  components: { DialogRoot: Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle },
   template: `
-    <Dialog :open="true">
+    <DialogRoot :open="true">
       <DialogContent class="z-(--z-desktop-modal)" overlay-class="z-(--z-desktop-modal)">
         <DialogHeader>
           <DialogTitle>Desktop</DialogTitle>
           <DialogDescription>Remote desktop.</DialogDescription>
         </DialogHeader>
       </DialogContent>
-    </Dialog>
+    </DialogRoot>
   `,
 })
 

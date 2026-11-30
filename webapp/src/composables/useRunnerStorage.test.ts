@@ -27,6 +27,7 @@ const snapshot = (id: string, complete = true): RunnerStorage => ({
     },
   ],
   generations: [],
+  activities: [],
   operations: [],
   capture_requests: [],
 })

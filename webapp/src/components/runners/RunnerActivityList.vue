@@ -23,7 +23,7 @@ const groups = computed(() => {
     { key: 'history', title: 'History', entries: grouped.history },
   ]
 })
-const hasActivity = computed(() => props.data.activities?.length)
+const hasActivity = computed(() => props.data.activities.length > 0)
 const deletion = (id: string) => props.deletions.find((request) => request.id === id)
 function cancel(id: string) {
   if (!props.busy && deletion(id)?.can_cancel) emit('cancel', id)
@@ -37,13 +37,7 @@ function review(id: string, name: string) {
 
 <template>
   <div id="runner-operations" class="min-w-0 space-y-4">
-    <p v-if="!hasActivity" class="text-sm text-muted-foreground">
-      {{
-        data.activities
-          ? 'No recorded activity'
-          : 'Activity status unavailable. Refresh to try again.'
-      }}
-    </p>
+    <p v-if="!hasActivity" class="text-sm text-muted-foreground">No recorded activity</p>
     <template v-for="group in groups" :key="group.key">
       <Collapsible v-if="group.entries.length" :open="group.key === 'history' ? undefined : true">
         <CollapsibleTrigger v-if="group.key === 'history'" as-child>

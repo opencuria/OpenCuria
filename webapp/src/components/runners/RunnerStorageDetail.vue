@@ -148,7 +148,6 @@ const inventoryProblems = computed(
 )
 const activityGroups = computed(() => runnerActivityGroups(data.value?.activities))
 const activityProblems = computed(() => activityGroups.value.attention.length)
-const activityUnavailable = computed(() => !!data.value && !data.value.activities)
 const activeActivities = computed(() => activityProblems.value + activityGroups.value.active.length)
 /** Versions of one image stay together, newest first. */
 function byVersionLine(images: RunnerStorageGeneration[]): RunnerStorageGeneration[] {
@@ -336,7 +335,7 @@ async function rebuild(definition: string) {
           @sample="freshMetrics = $event"
         />
         <div
-          v-if="inventoryProblems || activityProblems || activityUnavailable"
+          v-if="inventoryProblems || activityProblems"
           class="flex flex-wrap gap-2"
           aria-label="Runner attention"
         >
@@ -349,15 +348,13 @@ async function rebuild(definition: string) {
             ><TriangleAlert />Inventory diagnostics · {{ inventoryProblems }}</Button
           >
           <Button
-            v-if="activityProblems || activityUnavailable"
+            v-if="activityProblems"
             variant="outline"
             size="sm"
             class="border-warning/30 text-warning"
             @click="tab = 'activities'"
             ><TriangleAlert />{{
-              activityUnavailable
-                ? 'Activity status unavailable'
-                : `${activityProblems} ${activityProblems === 1 ? 'activity needs' : 'activities need'} attention`
+              `${activityProblems} ${activityProblems === 1 ? 'activity needs' : 'activities need'} attention`
             }}</Button
           >
         </div>

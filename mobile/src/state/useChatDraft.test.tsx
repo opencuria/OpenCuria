@@ -82,12 +82,12 @@ it("moves the draft along with the next chat a rule allows", async () => {
 it("shows saved drafts once loaded, unless something was typed", async () => {
   const saved = [
     {
-      key: "chat-input-w1-default",
+      key: "chat-input-w1-default-native",
       text: "saved idea",
       editedAt: new Date().toISOString(),
     },
     {
-      key: "chat-input-w1-s1",
+      key: "chat-input-w1-s1-native",
       text: "saved reply",
       editedAt: new Date().toISOString(),
     },
@@ -122,7 +122,7 @@ it("saves when the app leaves the foreground and on unmount", async () => {
   await waitFor(() =>
     expect(device.saveDrafts).toHaveBeenCalledWith([
       expect.objectContaining({
-        key: "chat-input-w1-s1",
+        key: "chat-input-w1-s1-native",
         text: "almost done",
       }),
     ]),
@@ -136,7 +136,7 @@ it("saves when the app leaves the foreground and on unmount", async () => {
 it("adds to the draft of a chat that is not on screen without hiding its saved text", async () => {
   const device = account([
     {
-      key: "chat-input-w1-s1",
+      key: "chat-input-w1-s1-native",
       text: "Saved reply",
       editedAt: new Date().toISOString(),
     },
@@ -154,7 +154,7 @@ it("adds to the draft of a chat that is not on screen without hiding its saved t
   expect(view.result.current.draft).toBe("");
   expect(device.saveDrafts).toHaveBeenLastCalledWith([
     expect.objectContaining({
-      key: "chat-input-w1-s1",
+      key: "chat-input-w1-s1-native",
       text: "Saved reply\nDictated.",
     }),
   ]);

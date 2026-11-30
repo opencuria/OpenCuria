@@ -18,9 +18,7 @@ from typing import Any, Literal
 
 #: Base64 characters per chunk event, a multiple of 4 so concatenated chunks
 #: stay valid without re-padding. Must stay in sync with the backend copy in
-#: ``backend/apps/harness/access/runner_accessor.py`` (``HARNESS_CHUNK_B64_SIZE``)
-#: and the shared client constant in ``packages/chat-core/src/fileChunks.ts``
-#: (``FILE_CHUNK_B64_SIZE``).
+#: ``backend/apps/harness/access/runner_files.py`` (``HARNESS_CHUNK_B64_SIZE``).
 CHUNK_B64_SIZE = 256 * 1024
 
 #: Upper bound for the number of chunks per ``harness:write_file_*`` transfer.

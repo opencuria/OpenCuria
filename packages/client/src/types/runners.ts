@@ -219,7 +219,7 @@ export interface RunnerStorage {
   latest_complete: boolean;
   runtimes: RunnerStorageRuntime[];
   generations: RunnerStorageGeneration[];
-  activities?: RunnerActivity[];
+  activities: RunnerActivity[];
   operations: Array<{
     task_id: string;
     task__status: string;
