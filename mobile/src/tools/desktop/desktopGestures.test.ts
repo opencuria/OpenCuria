@@ -1,21 +1,23 @@
 import { describe, expect, it } from "vitest";
 import {
   GESTURE,
-  screenDown,
-  screenIdle,
-  screenMove,
-  screenUp,
   trackpadCancel,
   trackpadDown,
   trackpadIdle,
   trackpadMove,
   trackpadUp,
   trackpadWake,
-  type ScreenAction,
-  type ScreenState,
   type TrackpadAction,
   type TrackpadState,
 } from "./desktopGestures";
+import {
+  screenDown,
+  screenIdle,
+  screenMove,
+  screenUp,
+  type ScreenAction,
+  type ScreenState,
+} from "./screenGestures";
 
 /** Drives the trackpad machine like the gesture handler does. */
 function trackpad() {

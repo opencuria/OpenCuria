@@ -25,7 +25,7 @@ import {
   screenMove,
   screenUp,
   type ScreenStep,
-} from "./desktopGestures";
+} from "./screenGestures";
 import {
   clamp,
   clampPan,

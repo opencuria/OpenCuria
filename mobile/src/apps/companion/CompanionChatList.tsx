@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
-import { ConversationRow } from "../../components/WorkspaceSidebar";
+import { ConversationRow } from "../../components/SidebarRows";
 import { useChromeTopInset, useHiddenBottom } from "../../ui/chromeInset";
 import { useTheme } from "../../ui/theme";
 

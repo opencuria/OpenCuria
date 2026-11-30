@@ -1,0 +1,274 @@
+/** A page of the picture viewer and its thumbnail strip. */
+import React, { useCallback, useEffect, useRef } from "react";
+import {
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
+import { Image } from "expo-image";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
+import { Button, NativeAction } from "../ui/controls";
+import { useTheme } from "../ui/theme";
+import { mediaKey } from "./chatGallery";
+import type { MarkdownMedia } from "./markdownMedia";
+import { MediaPlaceholder } from "./MediaPlaceholder";
+import { FADE } from "./mediaViewerGesture";
+import {
+  placeholderState,
+  type WorkspaceMediaState,
+} from "./useWorkspaceMedia";
+
+export const THUMB = 40;
+const THUMB_GAP = 4;
+const THUMB_STEP = THUMB + THUMB_GAP;
+/** The strip's padding above and below its thumbnails. */
+export const THUMB_STRIP_PADDING = 20;
+/** Thumbnails loaded around the strip's visible range before it reports one. */
+export const THUMB_WINDOW = 4;
+interface PageZoom {
+  /** Page being shown; only it follows pinch and pan. */
+  current: SharedValue<number>;
+  scale: SharedValue<number>;
+  offsetX: SharedValue<number>;
+  offsetY: SharedValue<number>;
+}
+
+export function ViewerPage({
+  item,
+  state,
+  position,
+  width,
+  height,
+  zoom,
+  onSize,
+  onRetry,
+  onDisplayError,
+}: {
+  item: MarkdownMedia;
+  state: WorkspaceMediaState;
+  position: number;
+  width: number;
+  height: number;
+  zoom: PageZoom;
+  onSize: (width: number, height: number) => void;
+  onRetry: () => void;
+  onDisplayError: () => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const { current, scale, offsetX, offsetY } = zoom;
+  const placeholder = placeholderState(state);
+  const zoomStyle = useAnimatedStyle(() => {
+    const shown = current.value === position;
+    return {
+      transform: [
+        { translateX: shown ? offsetX.value : 0 },
+        { translateY: shown ? offsetY.value : 0 },
+        { scale: shown ? scale.value : 1 },
+      ],
+    };
+  });
+  return (
+    <View style={[styles.page, { left: position * width, width, height }]}>
+      {state.status === "ready" ? (
+        <Animated.View style={[styles.fill, zoomStyle]}>
+          <Image
+            source={{ uri: state.uri }}
+            contentFit="contain"
+            style={styles.fill}
+            accessibilityLabel={item.label}
+            onLoad={({ source }) => onSize(source.width, source.height)}
+            onError={item.path ? onDisplayError : undefined}
+          />
+        </Animated.View>
+      ) : placeholder ? (
+        // A page loads once shown; until then it shows its preview.
+        <MediaPlaceholder
+          state={placeholder}
+          kind="image"
+          label={item.label}
+          style={{ width, height, backgroundColor: "transparent" }}
+        />
+      ) : state.status === "failed" ? (
+        <View style={styles.status}>
+          <Text style={[styles.statusText, { color: theme.mutedText }]}>
+            Image unavailable
+          </Text>
+          {item.path ? (
+            <Button title="Try again" compact onPress={onRetry} />
+          ) : null}
+        </View>
+      ) : (
+        <View style={styles.status}>
+          <ActivityIndicator color={theme.subtleText} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** Small previews of every picture; the shown one stays centered. */
+export function ThumbnailStrip({
+  items,
+  index,
+  width,
+  visible,
+  bottomInset,
+  stateOf,
+  onSelect,
+  onRangeChange,
+}: {
+  items: readonly MarkdownMedia[];
+  index: number;
+  width: number;
+  visible: boolean;
+  bottomInset: number;
+  stateOf: (item: MarkdownMedia) => WorkspaceMediaState | undefined;
+  onSelect: (index: number) => void;
+  onRangeChange: (range: [number, number]) => void;
+}): React.JSX.Element {
+  const { theme } = useTheme();
+  const scrollRef = useRef<ScrollView>(null);
+  const range = useRef<[number, number]>([-1, -1]);
+  const inset = Math.max(0, (width - THUMB) / 2);
+  const shown = useSharedValue(visible ? 1 : 0);
+  useEffect(() => {
+    shown.value = withTiming(visible ? 1 : 0, FADE);
+  }, [shown, visible]);
+  const fadeStyle = useAnimatedStyle(() => ({
+    opacity: shown.value,
+    transform: [{ translateY: (1 - shown.value) * 12 }],
+  }));
+  const placed = useRef(false);
+  useEffect(() => {
+    if (placed.current)
+      scrollRef.current?.scrollTo({ x: index * THUMB_STEP, animated: true });
+  }, [index]);
+  const reportRange = useCallback(
+    (offset: number) => {
+      const first = Math.max(0, Math.floor((offset - inset) / THUMB_STEP));
+      const lastVisible = Math.min(
+        items.length - 1,
+        Math.floor((offset + width - inset) / THUMB_STEP),
+      );
+      if (range.current[0] === first && range.current[1] === lastVisible)
+        return;
+      range.current = [first, lastVisible];
+      onRangeChange([first, lastVisible]);
+    },
+    [inset, items.length, onRangeChange, width],
+  );
+  const onScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) =>
+      reportRange(event.nativeEvent.contentOffset.x),
+    [reportRange],
+  );
+  return (
+    <Animated.View
+      pointerEvents={visible ? "auto" : "none"}
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
+      style={[
+        styles.strip,
+        { paddingBottom: bottomInset + 10, backgroundColor: theme.background },
+        fadeStyle,
+      ]}
+    >
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: inset, gap: THUMB_GAP }}
+        onContentSizeChange={() => {
+          // Open centered on the shown picture, without scrolling there.
+          if (placed.current) return;
+          placed.current = true;
+          scrollRef.current?.scrollTo({
+            x: index * THUMB_STEP,
+            animated: false,
+          });
+          reportRange(index * THUMB_STEP);
+        }}
+        onScroll={onScroll}
+        scrollEventThrottle={100}
+        testID="image-preview-thumbnails"
+      >
+        {items.map((item, position) => {
+          const state = stateOf(item);
+          const selected = position === index;
+          // Large pictures keep their blurred preview here.
+          const thumbUri =
+            state?.status === "ready"
+              ? state.uri
+              : placeholderState(state)?.preview.thumbnailUrl;
+          return (
+            <NativeAction
+              key={`${mediaKey(item)}:${position}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Show image ${position + 1} of ${items.length}${item.label ? `, ${item.label}` : ""}`}
+              accessibilityState={{ selected }}
+              onPress={() => onSelect(position)}
+              style={styles.thumbButton}
+            >
+              <View
+                style={[
+                  styles.thumb,
+                  {
+                    backgroundColor: theme.surfaceMuted,
+                    borderColor: selected ? theme.text : "transparent",
+                    opacity: selected ? 1 : 0.7,
+                  },
+                ]}
+              >
+                {thumbUri ? (
+                  <Image
+                    source={{ uri: thumbUri }}
+                    contentFit="cover"
+                    style={styles.fill}
+                    recyclingKey={mediaKey(item)}
+                  />
+                ) : null}
+              </View>
+            </NativeAction>
+          );
+        })}
+      </ScrollView>
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  page: { position: "absolute", top: 0, overflow: "hidden" },
+  status: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    padding: 32,
+  },
+  statusText: { fontSize: 15, textAlign: "center" },
+  strip: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingTop: 10,
+  },
+  thumbButton: { width: THUMB, height: THUMB },
+  thumb: {
+    width: THUMB,
+    height: THUMB,
+    borderRadius: 6,
+    borderWidth: 2,
+    overflow: "hidden",
+  },
+});
