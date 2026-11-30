@@ -1,14 +1,9 @@
-"""
-Domain-specific exceptions for the credentials app.
-"""
-
-from __future__ import annotations
-
-from common.exceptions import NotFoundError
+"""Errors of the credentials app shared by its OAuth workflows and transport."""
 
 
-class CredentialNotFoundError(NotFoundError):
-    """Raised when a credential is not found."""
+class OAuthError(ValueError):
+    """Sanitized OAuth protocol/configuration error."""
 
-    def __init__(self, credential_id: str) -> None:
-        super().__init__("Credential", credential_id)
+
+class McpOAuthUnauthorizedError(RuntimeError):
+    """The bound OAuth credential is unavailable or rejected."""

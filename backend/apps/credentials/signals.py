@@ -7,7 +7,7 @@ from django.dispatch import receiver
 from apps.organizations.events import organization_created
 from apps.organizations.models import Organization
 
-from .services import OrgCredentialServiceActivationSvc
+from .service_definitions import OrgCredentialServiceActivationSvc
 
 
 @receiver(organization_created)

@@ -6,7 +6,7 @@ import uuid
 from collections import defaultdict
 from typing import Any
 
-from apps.credentials.mcp_oauth import oauth_credential_status
+from apps.credentials.oauth.tokens import oauth_credential_status
 from apps.credentials.services import CredentialSvc
 from common.exceptions import ConflictError, NotFoundError
 

@@ -14,7 +14,8 @@ from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
 
 from apps.credentials.models import CredentialService
-from apps.credentials.services import CredentialServiceSvc, CredentialSvc
+from apps.credentials.service_definitions import CredentialServiceSvc
+from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, Organization
 
 from ..configuration import get_push_settings

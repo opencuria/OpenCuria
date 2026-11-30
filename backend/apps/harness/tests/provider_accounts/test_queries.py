@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.credentials.models import CredentialService
-from apps.credentials.services import CredentialSvc
+from apps.credentials.provider_secrets import ProviderSecretService
 from apps.harness.provider_accounts.models import ProviderConnection, ProviderSelection
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.organizations.models import Membership, Organization
@@ -35,7 +35,7 @@ def _account(
     org: Organization, user: User, *, provider: str = "openrouter", shared: bool = False
 ) -> ProviderConnection:
     """Create a correctly scoped synthetic account with an encrypted secret."""
-    secret = CredentialSvc().create_provider_secret(
+    secret = ProviderSecretService().create_provider_secret(
         organization_id=org.id,
         user_id=None if shared else user.id,
         provider=provider,
@@ -119,7 +119,7 @@ def test_batch_secrets_exclude_foreign_private_and_deleted_accounts(
     deleted = _account(org, user)
     ProviderConnection.objects.filter(pk=deleted.id).update(deleted_at=timezone.now())
     ids = [row.id for row in [shared, personal, private, foreign, deleted]]
-    secrets = CredentialSvc().get_provider_secrets(
+    secrets = ProviderSecretService().get_provider_secrets(
         organization_id=org.id, user_id=user.id, account_ids=ids
     )
     assert set(secrets) == {shared.id, personal.id}
@@ -160,7 +160,7 @@ def test_single_and_batch_secrets_reject_malformed_bindings(
             **{field: "invalid"}
         )
     with pytest.raises(NotFoundError):
-        CredentialSvc().get_provider_secret(
+        ProviderSecretService().get_provider_secret(
             account.credential_id,
             organization_id=account.organization_id,
             user_id=account.user_id,
@@ -168,7 +168,7 @@ def test_single_and_batch_secrets_reject_malformed_bindings(
             account_id=account.id,
         )
     assert (
-        CredentialSvc().get_provider_secrets(
+        ProviderSecretService().get_provider_secrets(
             organization_id=account.organization_id,
             user_id=user.id,
             account_ids=[account.id],
@@ -226,7 +226,7 @@ def test_empty_and_disconnected_account_reads(reader: Reader) -> None:
     org, user, service = reader
     with CaptureQueriesContext(connection) as queries:
         assert (
-            CredentialSvc().get_provider_secrets(
+            ProviderSecretService().get_provider_secrets(
                 organization_id=org.id, user_id=user.id, account_ids=[]
             )
             == {}

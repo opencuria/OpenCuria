@@ -9,10 +9,10 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[2]
 CREDENTIALS = BACKEND / "apps" / "credentials"
 #: Leaf modules the OAuth transport may share; they have no app dependencies.
-SHARED_LEAVES = {"apps.credentials.oauth_errors", "common.public_egress"}
+SHARED_LEAVES = {"apps.credentials.exceptions", "common.public_egress"}
 
 
-def _imports(tree: ast.Module) -> set[str]:
+def _imports(tree: ast.Module, package: str = "apps.credentials") -> set[str]:
     """Resolve imports, including package and function-local imports."""
     modules = set()
     for node in ast.walk(tree):
@@ -21,7 +21,7 @@ def _imports(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
-                module = resolve_name("." * node.level + module, "apps.credentials")
+                module = resolve_name("." * node.level + module, package)
             modules.add(module)
             modules.update(f"{module}.{alias.name}" for alias in node.names)
     return modules
@@ -30,8 +30,9 @@ def _imports(tree: ast.Module) -> set[str]:
 def test_oauth_http_has_no_application_or_persistence_dependencies() -> None:
     """The transport shares only the leaf error contract with its callers."""
     violations = []
-    for name in ("oauth_http.py", "oauth_errors.py"):
-        imports = _imports(ast.parse((CREDENTIALS / name).read_text()))
+    for name in ("oauth/transport.py", "exceptions.py"):
+        package = ".".join(["apps.credentials", *Path(name).parent.parts])
+        imports = _imports(ast.parse((CREDENTIALS / name).read_text()), package)
         for module in imports:
             if module.split(".")[0] not in {"apps", "common", "config", "django"}:
                 continue
@@ -56,7 +57,15 @@ def test_public_egress_is_a_leaf() -> None:
 
 def test_oauth_workflow_delegates_outbound_connections_to_http_boundary() -> None:
     """Discovery and grants own OAuth policy without creating network clients."""
-    tree = ast.parse((CREDENTIALS / "mcp_oauth.py").read_text())
+    workflow = ("discovery", "flow", "tokens", "service", "grants")
+    tree = ast.Module(
+        body=[
+            node
+            for name in workflow
+            for node in ast.parse((CREDENTIALS / "oauth" / f"{name}.py").read_text()).body
+        ],
+        type_ignores=[],
+    )
     violations = sorted(
         module
         for module in _imports(tree)
@@ -70,7 +79,7 @@ def test_oauth_workflow_delegates_outbound_connections_to_http_boundary() -> Non
         and node.attr in {"Client", "HTTPTransport", "ConnectionPool", "getaddrinfo"}
     )
     assert violations == [], (
-        "Use oauth_http for checked DNS, pinned TLS and bounded HTTP requests:\n"
+        "Use transport for checked DNS, pinned TLS and bounded HTTP requests:\n"
         + "\n".join(violations)
     )
 

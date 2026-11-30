@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
-from apps.credentials.oauth_metadata import (
+from apps.credentials.oauth.metadata import (
     grant_metadata,
     registration_fingerprint,
     registration_metadata_safe,

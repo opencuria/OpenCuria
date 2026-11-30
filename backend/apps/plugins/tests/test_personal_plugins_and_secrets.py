@@ -24,7 +24,8 @@ from apps.credentials.models import (
     CredentialService,
     OrgCredentialServiceActivation,
 )
-from apps.credentials.services import CredentialServiceSvc, CredentialSvc
+from apps.credentials.service_definitions import CredentialServiceSvc
+from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins import runtime as plugin_runtime
 from apps.plugins.models import (

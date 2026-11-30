@@ -16,10 +16,10 @@ from apps.credentials.models import (
     McpOAuthClientRegistration,
     OrgCredentialServiceActivation,
 )
-from apps.credentials.oauth_grant_service import OAuthGrantService
-from apps.credentials.oauth_metadata import registration_fingerprint
-from apps.credentials.repositories import McpOAuthRepository
-from apps.credentials.services import CredentialOAuthSvc
+from apps.credentials.oauth.grants import OAuthGrantService
+from apps.credentials.oauth.metadata import registration_fingerprint
+from apps.credentials.oauth.repositories import McpOAuthRepository
+from apps.credentials.oauth.service import CredentialOAuthSvc
 from apps.organizations.models import Membership, Organization
 from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError
@@ -337,7 +337,7 @@ def test_callback_rechecks_authorization_after_the_token_exchange(
     state = grant_state
     state.encrypted_code_verifier = encrypt_value("verifier")
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._consume_callback_state", lambda *_args: state
+        "apps.credentials.oauth.flow.consume_callback_state", lambda *_args: state
     )
 
     def exchange(*_args: Any, **_kwargs: Any) -> dict:
@@ -353,7 +353,7 @@ def test_callback_rechecks_authorization_after_the_token_exchange(
             ).delete()
         return {"access_token": "access", "refresh_token": "refresh"}
 
-    monkeypatch.setattr("apps.credentials.mcp_oauth._post_token", exchange)
+    monkeypatch.setattr("apps.credentials.oauth.tokens.post_token", exchange)
     expected = (
         "OAuth service is inactive"
         if changed_row == "activation"

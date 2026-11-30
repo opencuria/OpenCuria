@@ -6,7 +6,8 @@ import pytest
 from django.contrib.auth import get_user_model
 
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
-from apps.credentials.services import CredentialServiceSvc, CredentialSvc
+from apps.credentials.service_definitions import CredentialServiceSvc
+from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Organization
 from common.exceptions import ConflictError
 

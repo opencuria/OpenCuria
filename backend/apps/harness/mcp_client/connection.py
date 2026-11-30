@@ -289,7 +289,7 @@ class McpServerConnection(McpTransports):
         except McpServerHealthError:
             raise
         except Exception as exc:
-            from apps.credentials.mcp_oauth import McpOAuthUnauthorizedError
+            from apps.credentials.exceptions import McpOAuthUnauthorizedError
 
             if isinstance(exc, McpOAuthUnauthorizedError):
                 raise McpServerHealthError(
@@ -545,7 +545,7 @@ class McpServerConnection(McpTransports):
                 await cleanup_rpc(self.notify_turn_ended("Interrupt"))
                 raise
             except Exception as exc:
-                from apps.credentials.mcp_oauth import McpOAuthUnauthorizedError
+                from apps.credentials.exceptions import McpOAuthUnauthorizedError
 
                 if isinstance(exc, McpOAuthUnauthorizedError):
                     raise ToolError(

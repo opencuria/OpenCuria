@@ -6,8 +6,8 @@ import uuid
 
 from apps.organizations.services import OrganizationService
 
-from .models import Credential, McpOAuthAuthorizationState
-from .oauth_metadata import registration_fingerprint, registration_metadata_safe
+from ..models import Credential, McpOAuthAuthorizationState
+from .metadata import registration_fingerprint, registration_metadata_safe
 from .repositories import McpOAuthRepository
 
 

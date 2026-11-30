@@ -18,22 +18,19 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend
-from apps.credentials import oauth_http
 from apps.credentials.enums import CredentialType
-from apps.credentials.mcp_oauth import (
-    McpOAuthHTTPAuth,
-    _discover,
-    _post_registration,
-    start_flow,
-)
+from apps.credentials.exceptions import OAuthError
 from apps.credentials.models import (
     Credential,
     CredentialService,
     McpOAuthAuthorizationState,
     McpOAuthClientRegistration,
 )
-from apps.credentials.oauth_errors import OAuthError
-from apps.credentials.repositories import McpOAuthRepository
+from apps.credentials.oauth import discovery, flow, transport
+from apps.credentials.oauth.discovery import _post_registration, discover
+from apps.credentials.oauth.flow import start_flow
+from apps.credentials.oauth.repositories import McpOAuthRepository
+from apps.credentials.oauth.tokens import McpOAuthHTTPAuth
 from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin, PluginCredentialRequirement, PluginMcpServer
@@ -253,10 +250,9 @@ def test_oauth_service_crud_is_prohibited_and_resolution_filters_tokens(context)
 def test_dcr_is_json_and_discovery_requires_prm_matching_resource_and_s256(
     monkeypatch,
 ):
-    from apps.credentials import mcp_oauth
 
     monkeypatch.setattr(
-        oauth_http,
+        transport,
         "validate_endpoint",
         lambda url, **kwargs: (url, ("93.184.216.34",)),
     )
@@ -266,7 +262,7 @@ def test_dcr_is_json_and_discovery_requires_prm_matching_resource_and_s256(
         seen.update(method=method, url=url, **kwargs)
         return 201, {}, {"client_id": "registered"}
 
-    monkeypatch.setattr(oauth_http, "request", fake_request)
+    monkeypatch.setattr(transport, "request", fake_request)
     assert _post_registration(
         "https://auth.example/register", {"redirect_uris": ["https://back/cb"]}
     ) == {"client_id": "registered"}
@@ -285,7 +281,7 @@ def test_dcr_is_json_and_discovery_requires_prm_matching_resource_and_s256(
         "code_challenge_methods_supported": ["S256"],
     }
     monkeypatch.setattr(
-        oauth_http,
+        transport,
         "request",
         lambda method, url, **kwargs: (
             401,
@@ -296,25 +292,24 @@ def test_dcr_is_json_and_discovery_requires_prm_matching_resource_and_s256(
         ),
     )
     monkeypatch.setattr(
-        mcp_oauth,
+        discovery,
         "_get_json",
         lambda url: prm if "protected-resource" in url else metadata,
     )
-    discovered = _discover("https://mcp.example/mcp")
+    discovered = discover("https://mcp.example/mcp")
     assert discovered[2] == "https://mcp.example"
     assert discovered[0]["_challenge_scope"] == "mcp:read mcp:write"
     prm["resource"] = "https://evil.example/mcp"
     with pytest.raises(OAuthError, match="unavailable or mismatched"):
-        _discover("https://mcp.example/mcp")
+        discover("https://mcp.example/mcp")
     prm["resource"] = "https://mcp.example"
     metadata["code_challenge_methods_supported"] = []
     with pytest.raises(OAuthError, match="PKCE S256"):
-        _discover("https://mcp.example/mcp")
+        discover("https://mcp.example/mcp")
 
 
 @pytest.mark.django_db
 def test_ssrf_rejects_private_dns_and_callback_urls_are_fixed(monkeypatch, settings):
-    from apps.credentials import mcp_oauth
 
     settings.MCP_OAUTH_CALLBACK_URL = "http://127.0.0.1:8000/api/v1/mcp-oauth/callback/"
 
@@ -324,7 +319,7 @@ def test_ssrf_rejects_private_dns_and_callback_urls_are_fixed(monkeypatch, setti
         lambda *args, **kwargs: [(2, 1, 6, "", ("127.0.0.1", 443))],
     )
     with pytest.raises(OAuthError, match="private or local"):
-        oauth_http.validate_endpoint("https://evil.example/token")
+        transport.validate_endpoint("https://evil.example/token")
     for url in (
         "http://mcp.example/mcp",
         "https://user:pass@mcp.example/mcp",
@@ -332,26 +327,26 @@ def test_ssrf_rejects_private_dns_and_callback_urls_are_fixed(monkeypatch, setti
         "https://mcp.example/mcp#fragment",
     ):
         with pytest.raises(OAuthError):
-            mcp_oauth._discover(url)
+            discovery.discover(url)
     settings.MCP_OAUTH_CALLBACK_URL = "https://attacker.example/redirect"
     with pytest.raises(OAuthError, match="fixed valid callback"):
-        mcp_oauth.callback_url()
+        flow.callback_url()
     settings.MCP_OAUTH_CALLBACK_URL = "https://app.example/api/v1/mcp-oauth/callback/"
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = "https://app.example/?settings=credentials"
     assert (
-        mcp_oauth.frontend_return_url() == "https://app.example/?settings=credentials"
+        flow.frontend_return_url() == "https://app.example/?settings=credentials"
     )
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = "https://attacker.example/path"
     with pytest.raises(OAuthError, match="fixed safe"):
-        mcp_oauth.frontend_return_url()
+        flow.frontend_return_url()
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = "https://app.example/?settings=plugins"
     with pytest.raises(OAuthError, match="settings=credentials"):
-        mcp_oauth.frontend_return_url()
+        flow.frontend_return_url()
 
     settings.MCP_OAUTH_CALLBACK_URL = "https://api.example/api/v1/mcp-oauth/callback/"
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = "https://app.example/?settings=credentials"
     with pytest.raises(OAuthError, match="same hostname and scheme"):
-        mcp_oauth._validate_browser_flow_origins()
+        flow._validate_browser_flow_origins()
 
 
 @pytest.mark.django_db
@@ -363,7 +358,7 @@ def test_start_flow_persists_hashed_state_verifier_and_scoped_cookie(
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = "https://web.example/?settings=credentials"
     registration = _registration(server)
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._discover",
+        "apps.credentials.oauth.flow.discover",
         lambda url: (
             {"_challenge_scope": "mcp:read mcp:write"},
             {"issuer": registration.issuer},
@@ -371,10 +366,10 @@ def test_start_flow_persists_hashed_state_verifier_and_scoped_cookie(
         ),
     )
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._registration", lambda *args: registration
+        "apps.credentials.oauth.flow.register_client", lambda *args: registration
     )
     monkeypatch.setattr(
-        "apps.credentials.oauth_http.validate_endpoint",
+        "apps.credentials.oauth.transport.validate_endpoint",
         lambda url, **kwargs: (url, ("93.184.216.34",)),
     )
     auth_url, binding, cookie_name = start_flow(
@@ -396,7 +391,6 @@ def test_start_flow_persists_hashed_state_verifier_and_scoped_cookie(
 
 @pytest.mark.django_db
 def test_start_flow_revalidates_cached_authorization_endpoint(context, monkeypatch):
-    from apps.credentials import mcp_oauth
 
     user, org, service, _, server, _ = context
     settings.MCP_OAUTH_CALLBACK_URL = "https://web.example/api/v1/mcp-oauth/callback/"
@@ -405,15 +399,15 @@ def test_start_flow_revalidates_cached_authorization_endpoint(context, monkeypat
     registration.authorization_endpoint = "http://127.0.0.1/authorize"
     registration.save(update_fields=["authorization_endpoint"])
     monkeypatch.setattr(
-        mcp_oauth,
-        "_discover",
+        flow,
+        "discover",
         lambda url: (
             {"_challenge_scope": ""},
             {"issuer": registration.issuer},
             "https://mcp.example",
         ),
     )
-    monkeypatch.setattr(mcp_oauth, "_registration", lambda *args: registration)
+    monkeypatch.setattr(flow, "register_client", lambda *args: registration)
 
     with pytest.raises(OAuthError, match="valid HTTPS"):
         start_flow(
@@ -434,7 +428,7 @@ def test_callback_consumes_mismatch_and_failure_and_stores_bound_token(
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = "https://web.example/?settings=credentials"
     registration = _registration(server)
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._discover",
+        "apps.credentials.oauth.flow.discover",
         lambda url: (
             {"scopes_supported": []},
             {"issuer": registration.issuer},
@@ -442,13 +436,13 @@ def test_callback_consumes_mismatch_and_failure_and_stores_bound_token(
         ),
     )
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._registration", lambda *args: registration
+        "apps.credentials.oauth.flow.register_client", lambda *args: registration
     )
     monkeypatch.setattr(
-        "apps.credentials.oauth_http.validate_endpoint",
+        "apps.credentials.oauth.transport.validate_endpoint",
         lambda url, **kwargs: (url, ("93.184.216.34",)),
     )
-    from apps.credentials.services import CredentialOAuthSvc
+    from apps.credentials.oauth.service import CredentialOAuthSvc
 
     oauth = CredentialOAuthSvc()
     auth_url, binding, cookie_name = start_flow(
@@ -471,7 +465,7 @@ def test_callback_consumes_mismatch_and_failure_and_stores_bound_token(
     )
     state = parse_qs(urlparse(auth_url).query)["state"][0]
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._post_token",
+        "apps.credentials.oauth.tokens.post_token",
         lambda *args, **kwargs: {
             "access_token": "access-secret",
             "refresh_token": "refresh-secret",
@@ -596,9 +590,9 @@ def test_request_auth_refreshes_each_call_rotates_and_invalid_grant_reconnects(
             "email_domain": "new.example",
         }
 
-    from apps.credentials.mcp_oauth import access_token_for_request
+    from apps.credentials.oauth.tokens import access_token_for_request
 
-    monkeypatch.setattr("apps.credentials.mcp_oauth._post_token", refresh)
+    monkeypatch.setattr("apps.credentials.oauth.tokens.post_token", refresh)
     assert access_token_for_request(credential.id, service.id, server.url) == "old"
     assert not refreshes
     stored = json.loads(
@@ -621,7 +615,7 @@ def test_request_auth_refreshes_each_call_rotates_and_invalid_grant_reconnects(
     assert access_token_for_request(credential.id, service.id, server.url) == "new"
     assert len(refreshes) == 1
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._post_token",
+        "apps.credentials.oauth.tokens.post_token",
         lambda *args, **kwargs: {"error": "invalid_grant"},
     )
     stored["expires_at"] = "2000-01-01T00:00:00+00:00"
@@ -644,12 +638,12 @@ def test_auth_handler_resolves_each_request_and_never_leaks_on_redirect(
         return f"token-{credential_id}"
 
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth.sync_to_async",
+        "apps.credentials.oauth.tokens.sync_to_async",
         lambda func, thread_sensitive=True: (
             lambda *args: asyncio.sleep(0, result=func(*args))
         ),
     )
-    monkeypatch.setattr("apps.credentials.mcp_oauth.resolve_access_token", resolve)
+    monkeypatch.setattr("apps.credentials.oauth.tokens.resolve_access_token", resolve)
     auth = McpOAuthHTTPAuth(uuid.uuid4(), service.id, server.url)
 
     async def run_flow():
@@ -692,7 +686,7 @@ def test_api_requires_real_jwt_and_status_disconnect_permissions(
     assert response.json() == []
     registration = _registration(server)
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._discover",
+        "apps.credentials.oauth.flow.discover",
         lambda url: (
             {"_challenge_scope": ""},
             {"issuer": registration.issuer},
@@ -700,11 +694,11 @@ def test_api_requires_real_jwt_and_status_disconnect_permissions(
         ),
     )
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._registration",
+        "apps.credentials.oauth.flow.register_client",
         lambda *args: registration,
     )
     monkeypatch.setattr(
-        "apps.credentials.oauth_http.validate_endpoint",
+        "apps.credentials.oauth.transport.validate_endpoint",
         lambda url, **kwargs: (url, ("93.184.216.34",)),
     )
     response = client.post(
@@ -910,7 +904,7 @@ def test_disconnect_preserves_attachment_and_allows_workspace_detach(context):
         plugin_ids=[plugin.id],
     )
     from apps.credentials.deletion_guards import collect_deletion_blockers
-    from apps.credentials.mcp_oauth import disconnect_credential
+    from apps.credentials.oauth.tokens import disconnect_credential
 
     assert disconnect_credential(credential.id)
     credential.refresh_from_db()

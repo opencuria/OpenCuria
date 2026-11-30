@@ -105,12 +105,12 @@ def pinned(monkeypatch):
 
 @pytest.fixture
 def oauth_token(monkeypatch):
-    from apps.credentials import mcp_oauth
+    from apps.credentials.oauth import tokens
 
     async def resolve(*_args):
         return TOKEN
 
-    monkeypatch.setattr(mcp_oauth, "resolve_access_token", resolve, raising=True)
+    monkeypatch.setattr(tokens, "resolve_access_token", resolve, raising=True)
 
 
 async def test_streamable_oauth_server_is_reached_from_the_backend_only(
@@ -149,7 +149,7 @@ async def test_sse_oauth_clients_are_backend_clients(
 ):
     from mcp.client import sse
 
-    from apps.credentials.mcp_oauth import McpOAuthHTTPAuth
+    from apps.credentials.oauth.tokens import McpOAuthHTTPAuth
 
     built: list[httpx.AsyncClient] = []
 

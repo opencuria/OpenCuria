@@ -81,7 +81,7 @@ def _prepare_plugin_dependencies(body: dict, headers: dict) -> dict:
     """Adapt concise test fixtures to the top-level service_id API contract."""
     if "credential_requirements" not in body:
         return body
-    from apps.credentials.services import (
+    from apps.credentials.service_definitions import (
         CredentialServiceSvc,
         OrgCredentialServiceActivationSvc,
     )
@@ -300,7 +300,7 @@ def test_create_nested_plugin_with_service_and_requirement(client: Client):
 @pytest.mark.django_db
 def test_oauth_plugin_references_existing_service_endpoint(client: Client):
     ctx = _ctx()
-    from apps.credentials.services import CredentialServiceSvc
+    from apps.credentials.service_definitions import CredentialServiceSvc
 
     service = CredentialServiceSvc().create_service(
         name="Reusable MCP",
@@ -351,7 +351,7 @@ def test_oauth_plugin_references_existing_service_endpoint(client: Client):
 def test_plugin_rejects_oauth_endpoint_change(client: Client):
     """OAuth plugin endpoints cannot diverge from their service endpoint."""
     ctx = _ctx()
-    from apps.credentials.services import CredentialServiceSvc
+    from apps.credentials.service_definitions import CredentialServiceSvc
 
     service = CredentialServiceSvc().create_service(
         name="Connect One",

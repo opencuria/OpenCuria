@@ -13,7 +13,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from apps.credentials.services import CredentialServiceSvc
+from apps.credentials.service_definitions import CredentialServiceSvc
 from apps.plugins.services import PluginService
 from apps.plugins.validation import placeholder_keys
 from apps.plugins.workspace_selection import WorkspacePluginService

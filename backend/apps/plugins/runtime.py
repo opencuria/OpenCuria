@@ -483,7 +483,7 @@ def resolve_runtime_oauth_credentials(
                 credential is not None
                 and credential.service.credential_type == "mcp_oauth"
             ):
-                from apps.credentials.mcp_oauth import oauth_credential_status
+                from apps.credentials.oauth.tokens import oauth_credential_status
 
                 if (
                     credential.oauth_server_url == server.url

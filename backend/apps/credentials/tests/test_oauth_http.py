@@ -13,8 +13,8 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
-from apps.credentials import oauth_http
-from apps.credentials.oauth_errors import OAuthError
+from apps.credentials.exceptions import OAuthError
+from apps.credentials.oauth import transport
 from common import public_egress
 
 
@@ -22,7 +22,7 @@ from common import public_egress
 def http_boundary(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Keep real response parsing while replacing DNS and the network client."""
     monkeypatch.setattr(
-        oauth_http, "_public_addresses", lambda host, port: ("93.184.216.34",)
+        transport, "_public_addresses", lambda host, port: ("93.184.216.34",)
     )
     handler = MagicMock()
     client_class = httpx.Client
@@ -32,9 +32,9 @@ def http_boundary(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         return handler.client
 
     constructor = MagicMock(side_effect=make_client)
-    monkeypatch.setattr(oauth_http.httpx, "Client", constructor)
+    monkeypatch.setattr(transport.httpx, "Client", constructor)
     monkeypatch.setattr(
-        oauth_http.httpx, "HTTPTransport", lambda **kwargs: httpx.MockTransport(handler)
+        transport.httpx, "HTTPTransport", lambda **kwargs: httpx.MockTransport(handler)
     )
     handler.constructor = constructor
     return handler
@@ -58,7 +58,7 @@ def test_request_preserves_status_headers_and_json_body(
     )
     http_boundary.return_value = response
 
-    status, headers, body = oauth_http.request(
+    status, headers, body = transport.request(
         "POST",
         "https://auth.example/token",
         data={"code": "example"},
@@ -69,7 +69,7 @@ def test_request_preserves_status_headers_and_json_body(
     options = http_boundary.constructor.call_args.kwargs
     assert options["trust_env"] is False
     assert options["follow_redirects"] is False
-    assert options["timeout"] == oauth_http.HTTP_TIMEOUT
+    assert options["timeout"] == transport.HTTP_TIMEOUT
     request = http_boundary.call_args.args[0]
     assert request.method == "POST"
     assert str(request.url) == "https://auth.example/token"
@@ -86,15 +86,15 @@ def test_response_limit_and_resource_cleanup(
 ) -> None:
     response = httpx.Response(
         200,
-        stream=httpx.ByteStream(b" " * (oauth_http.MAX_RESPONSE - 4 + extra) + b"null"),
+        stream=httpx.ByteStream(b" " * (transport.MAX_RESPONSE - 4 + extra) + b"null"),
     )
     http_boundary.return_value = response
 
     if extra:
         with pytest.raises(OAuthError, match="OAuth endpoint response is too large"):
-            oauth_http.request("GET", "https://auth.example/metadata")
+            transport.request("GET", "https://auth.example/metadata")
     else:
-        assert oauth_http.request("GET", "https://auth.example/metadata")[2] is None
+        assert transport.request("GET", "https://auth.example/metadata")[2] is None
 
     assert response.is_closed
     assert http_boundary.client.is_closed
@@ -105,7 +105,7 @@ def test_network_errors_are_sanitized_and_client_is_closed(
 ) -> None:
     http_boundary.side_effect = RuntimeError("secret transport detail")
     with pytest.raises(OAuthError, match="^OAuth endpoint request failed$") as error:
-        oauth_http.request("GET", "https://auth.example/metadata")
+        transport.request("GET", "https://auth.example/metadata")
     assert error.value.__suppress_context__
     assert http_boundary.client.is_closed
 
@@ -124,7 +124,7 @@ def test_dns_rejects_mixed_public_and_private_answers(
         ],
     )
     with pytest.raises(OAuthError, match="private or local"):
-        oauth_http.validate_endpoint("https://auth.example/token")
+        transport.validate_endpoint("https://auth.example/token")
 
 
 def test_pinned_request_uses_checked_ip_and_disables_redirects(
@@ -190,13 +190,13 @@ def test_pinned_request_uses_checked_ip_and_disables_redirects(
         )
 
     monkeypatch.setattr(
-        oauth_http.ssl, "create_default_context", trusted_default_context
+        transport.ssl, "create_default_context", trusted_default_context
     )
     monkeypatch.setattr(
-        oauth_http, "_public_addresses", lambda host, port: ("127.0.0.1",)
+        transport, "_public_addresses", lambda host, port: ("127.0.0.1",)
     )
     try:
-        status, headers, _ = oauth_http.request(
+        status, headers, _ = transport.request(
             "GET", f"https://mcp.test:{server.server_port}/mcp"
         )
         assert status == 302

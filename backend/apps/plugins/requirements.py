@@ -5,7 +5,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from apps.credentials.services import CredentialServiceSvc, CredentialSvc
+from apps.credentials.service_definitions import CredentialServiceSvc
+from apps.credentials.services import CredentialSvc
 from common.exceptions import ConflictError
 
 from .models import SCOPE_ORGANIZATION, SCOPE_PERSONAL, Plugin

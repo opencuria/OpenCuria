@@ -599,7 +599,8 @@ def test_foreign_credential_attach_ignored(db, caplog):
 
     from django.contrib.auth import get_user_model
 
-    from apps.credentials.services import CredentialServiceSvc, CredentialSvc
+    from apps.credentials.service_definitions import CredentialServiceSvc
+    from apps.credentials.services import CredentialSvc
     from apps.organizations.models import Membership, MembershipRole, Organization
     from apps.plugins import runtime as plugin_runtime
     from apps.plugins.models import Plugin
@@ -661,7 +662,7 @@ def test_foreign_credential_attach_ignored(db, caplog):
     workspace.plugin_activations.create(plugin=plugin)
     # Attach a credential owned by the OTHER org directly (simulated
     # corruption bypassing attach-time guards).
-    from apps.credentials.services import CredentialServiceSvc
+    from apps.credentials.service_definitions import CredentialServiceSvc
 
     foreign_svc = CredentialServiceSvc().create_service(
         name="S",

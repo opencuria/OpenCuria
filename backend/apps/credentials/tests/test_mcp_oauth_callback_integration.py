@@ -74,7 +74,7 @@ def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_re
     )
 
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._discover",
+        "apps.credentials.oauth.flow.discover",
         lambda _url: (
             {"_challenge_scope": ""},
             {
@@ -99,9 +99,9 @@ def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_re
             token_endpoint_auth_method="none",
         )
 
-    monkeypatch.setattr("apps.credentials.mcp_oauth._registration", registration)
+    monkeypatch.setattr("apps.credentials.oauth.flow.register_client", registration)
     monkeypatch.setattr(
-        "apps.credentials.oauth_http.validate_endpoint",
+        "apps.credentials.oauth.transport.validate_endpoint",
         lambda url, **_kwargs: (url, ("93.184.216.34",)),
     )
     token_exchange_calls = []
@@ -114,7 +114,7 @@ def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_re
             "expires_in": 3600,
         }
 
-    monkeypatch.setattr("apps.credentials.mcp_oauth._post_token", exchange_token)
+    monkeypatch.setattr("apps.credentials.oauth.tokens.post_token", exchange_token)
 
     client = Client()
     token = DjangoJWTBackend().generate_tokens(user).access_token
@@ -172,8 +172,8 @@ def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_re
 
 
 def test_cross_site_or_hostname_browser_flow_mismatch_is_explicit(settings):
-    from apps.credentials.mcp_oauth import _validate_browser_flow_origins
-    from apps.credentials.oauth_errors import OAuthError
+    from apps.credentials.exceptions import OAuthError
+    from apps.credentials.oauth.flow import _validate_browser_flow_origins
 
     settings.DEBUG = True
     settings.MCP_OAUTH_CALLBACK_URL = "http://localhost:8000/api/v1/mcp-oauth/callback/"

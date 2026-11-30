@@ -97,7 +97,7 @@ class McpTransports:
                 f"MCP server {self.desc} is not a public HTTPS endpoint: {exc}"
             ) from None
 
-        from apps.credentials.mcp_oauth import McpOAuthHTTPAuth
+        from apps.credentials.oauth.tokens import McpOAuthHTTPAuth
 
         def oauth_client(
             headers: dict[str, str], timeout: httpx.Timeout

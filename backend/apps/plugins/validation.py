@@ -8,7 +8,7 @@ import uuid
 
 from django.utils.text import slugify
 
-from apps.credentials.oauth_metadata import validate_oauth_server_url
+from apps.credentials.oauth.metadata import validate_oauth_server_url
 from common.exceptions import ConflictError
 
 from .models import PluginTransport

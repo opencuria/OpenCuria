@@ -8,7 +8,8 @@ import pytest
 from django.contrib.auth import get_user_model
 
 from apps.credentials.models import Credential, CredentialService
-from apps.credentials.services import CredentialOAuthSvc, CredentialSvc
+from apps.credentials.oauth.service import CredentialOAuthSvc
+from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Organization
 
 

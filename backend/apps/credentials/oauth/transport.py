@@ -30,7 +30,7 @@ from common.public_egress import (
     resolve_public_addresses,
 )
 
-from .oauth_errors import OAuthError
+from ..exceptions import OAuthError
 
 HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 MAX_RESPONSE = 256 * 1024

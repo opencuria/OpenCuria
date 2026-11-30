@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from apps.credentials.services import CredentialSvc
+from apps.credentials.provider_secrets import ProviderSecretService
 from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError, NotFoundError
 
@@ -50,7 +50,7 @@ class ProviderAccountService:
 
     def __init__(self, repository: type[ProviderAccountRepository] | None = None):
         self.repository = repository or ProviderAccountRepository
-        self.secret_service = CredentialSvc()
+        self.secret_service = ProviderSecretService()
         self.organizations = OrganizationService()
 
     @staticmethod

@@ -17,10 +17,10 @@ from django.conf import settings
 from django.db import connection
 from django.utils import timezone
 
-from apps.credentials import mcp_oauth, oauth_http
+from apps.credentials.exceptions import OAuthError
 from apps.credentials.models import Credential, McpOAuthAuthorizationState
-from apps.credentials.oauth_errors import OAuthError
-from apps.credentials.services import CredentialOAuthSvc
+from apps.credentials.oauth import flow, tokens, transport
+from apps.credentials.oauth.service import CredentialOAuthSvc
 from apps.credentials.tests.test_mcp_oauth import _registration, context  # noqa: F401
 from apps.organizations.models import Membership
 from common.public_egress import pinned_transport
@@ -80,22 +80,22 @@ def test_requests_carry_a_deadline_and_the_flow_budget_ends_them(monkeypatch):
         deadlines.append(deadline)
         return httpx.MockTransport(lambda request: httpx.Response(200, json={}))
 
-    monkeypatch.setattr(oauth_http, "pinned_transport", capture)
+    monkeypatch.setattr(transport, "pinned_transport", capture)
     monkeypatch.setattr(
-        oauth_http, "_public_addresses", lambda host, port: ("93.184.216.34",)
+        transport, "_public_addresses", lambda host, port: ("93.184.216.34",)
     )
 
     before = time.monotonic()
-    oauth_http.request("GET", "https://auth.example/metadata")
+    transport.request("GET", "https://auth.example/metadata")
     after = time.monotonic()
-    assert before < deadlines[0] <= after + oauth_http.REQUEST_SECONDS
+    assert before < deadlines[0] <= after + transport.REQUEST_SECONDS
 
-    with oauth_http.flow_deadline(0.2):
-        oauth_http.request("GET", "https://auth.example/metadata")
+    with transport.flow_deadline(0.2):
+        transport.request("GET", "https://auth.example/metadata")
         assert deadlines[1] <= time.monotonic() + 0.2
         time.sleep(0.25)
         with pytest.raises(OAuthError, match="timed out"):
-            oauth_http.request("GET", "https://auth.example/metadata")
+            transport.request("GET", "https://auth.example/metadata")
     assert len(deadlines) == 2
 
 
@@ -105,21 +105,21 @@ def _start(context, monkeypatch):  # noqa: F811
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = "https://web.example/?settings=credentials"
     registration = _registration(server)
     monkeypatch.setattr(
-        mcp_oauth,
-        "_discover",
+        flow,
+        "discover",
         lambda url: (
             {"scopes_supported": []},
             {"issuer": registration.issuer},
             "https://mcp.example",
         ),
     )
-    monkeypatch.setattr(mcp_oauth, "_registration", lambda *args: registration)
+    monkeypatch.setattr(flow, "register_client", lambda *args: registration)
     monkeypatch.setattr(
-        oauth_http,
+        transport,
         "validate_endpoint",
         lambda url, **kwargs: (url, ("93.184.216.34",)),
     )
-    auth_url, binding, _ = mcp_oauth.start_flow(
+    auth_url, binding, _ = flow.start_flow(
         user=user, organization=org, service=service, organization_credential=False
     )
     return parse_qs(urlparse(auth_url).query)["state"][0], binding
@@ -142,7 +142,7 @@ def test_callback_exchanges_the_code_outside_any_transaction(
         seen.append(connection.in_atomic_block)
         return _token()
 
-    monkeypatch.setattr(mcp_oauth, "_post_token", post_token)
+    monkeypatch.setattr(tokens, "post_token", post_token)
 
     credential_id = CredentialOAuthSvc().complete_authorization(
         raw_state=state, binding=binding, code="code"
@@ -164,7 +164,7 @@ def test_callback_revalidates_after_the_exchange(context, monkeypatch):  # noqa:
         Membership.objects.filter(user=user, organization=org).delete()
         return _token()
 
-    monkeypatch.setattr(mcp_oauth, "_post_token", post_token)
+    monkeypatch.setattr(tokens, "post_token", post_token)
 
     with pytest.raises(Exception, match="changed"):
         CredentialOAuthSvc().complete_authorization(
@@ -254,13 +254,13 @@ def test_refresh_runs_outside_transactions_and_other_workers_keep_working(
         during.append(connection.in_atomic_block)
         # A second worker meanwhile neither blocks nor refreshes again.
         during.append(
-            mcp_oauth.access_token_for_request(credential.id, service.id, server.url)
+            tokens.access_token_for_request(credential.id, service.id, server.url)
         )
         return {"access_token": "new", "refresh_token": "r1", "expires_in": 3600}
 
-    monkeypatch.setattr(mcp_oauth, "_post_token", post_token)
+    monkeypatch.setattr(tokens, "post_token", post_token)
 
-    token = mcp_oauth.access_token_for_request(credential.id, service.id, server.url)
+    token = tokens.access_token_for_request(credential.id, service.id, server.url)
 
     assert token == "new"
     assert during == [False, "old"]
@@ -278,13 +278,13 @@ def test_refresh_never_overwrites_a_grant_that_changed_meanwhile(
     credential = _connected(context, expires_at="2000-01-01T00:00:00+00:00")
 
     def post_token(*args, **kwargs):
-        mcp_oauth.disconnect_credential(credential.id)
+        tokens.disconnect_credential(credential.id)
         return {"access_token": "new", "refresh_token": "r1", "expires_in": 3600}
 
-    monkeypatch.setattr(mcp_oauth, "_post_token", post_token)
+    monkeypatch.setattr(tokens, "post_token", post_token)
 
     assert (
-        mcp_oauth.access_token_for_request(credential.id, service.id, server.url)
+        tokens.access_token_for_request(credential.id, service.id, server.url)
         is None
     )
     credential.refresh_from_db()
@@ -300,10 +300,10 @@ def test_failed_refresh_releases_its_lease(context, monkeypatch):  # noqa: F811
     def fail(*args, **kwargs):
         raise OAuthError("OAuth endpoint request timed out")
 
-    monkeypatch.setattr(mcp_oauth, "_post_token", fail)
+    monkeypatch.setattr(tokens, "post_token", fail)
 
     assert (
-        mcp_oauth.access_token_for_request(credential.id, service.id, server.url)
+        tokens.access_token_for_request(credential.id, service.id, server.url)
         is None
     )
     grant = _grant(credential)
@@ -311,12 +311,12 @@ def test_failed_refresh_releases_its_lease(context, monkeypatch):  # noqa: F811
     assert credential.oauth_status == "connected"
 
     monkeypatch.setattr(
-        mcp_oauth,
-        "_post_token",
+        tokens,
+        "post_token",
         lambda *args, **kwargs: {"access_token": "new", "expires_in": 60},
     )
     assert (
-        mcp_oauth.access_token_for_request(credential.id, service.id, server.url)
+        tokens.access_token_for_request(credential.id, service.id, server.url)
         == "new"
     )
 
@@ -333,16 +333,16 @@ def test_expired_token_waits_for_the_running_refresh(
         expires_at="2000-01-01T00:00:00+00:00",
         refresh_lease_until=lease,
     )
-    monkeypatch.setattr(mcp_oauth, "REFRESH_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(tokens, "REFRESH_POLL_SECONDS", 0.05)
 
     def unexpected(*args, **kwargs):
         raise AssertionError("a second refresh must not start")
 
-    monkeypatch.setattr(mcp_oauth, "_post_token", unexpected)
+    monkeypatch.setattr(tokens, "post_token", unexpected)
 
     async def scenario() -> str | None:
         waiting = asyncio.create_task(
-            mcp_oauth.resolve_access_token(credential.id, service.id, server.url)
+            tokens.resolve_access_token(credential.id, service.id, server.url)
         )
         await asyncio.sleep(0.2)
         assert not waiting.done()
@@ -375,12 +375,12 @@ def test_waiting_for_a_stuck_refresh_is_bounded(context, monkeypatch):  # noqa: 
         expires_at="2000-01-01T00:00:00+00:00",
         refresh_lease_until=lease,
     )
-    monkeypatch.setattr(mcp_oauth, "REFRESH_POLL_SECONDS", 0.05)
-    monkeypatch.setattr(mcp_oauth, "REFRESH_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(tokens, "REFRESH_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(tokens, "REFRESH_WAIT_SECONDS", 0.3)
 
     started = time.monotonic()
     token = asyncio.run(
-        mcp_oauth.resolve_access_token(credential.id, service.id, server.url)
+        tokens.resolve_access_token(credential.id, service.id, server.url)
     )
 
     assert token is None

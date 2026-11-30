@@ -15,10 +15,10 @@ from apps.credentials.api import (
     credential_service_router,
     org_credential_service_router,
 )
-from apps.credentials.oauth_api import (
+from apps.credentials.oauth.api import (
     callback as mcp_oauth_callback,
 )
-from apps.credentials.oauth_api import credential_oauth_router, service_oauth_router
+from apps.credentials.oauth.api import credential_oauth_router, service_oauth_router
 from apps.harness.api.conversations import conversation_router
 from apps.harness.api.scheduled_messages import scheduled_message_router
 from apps.harness.api.sessions import session_router

@@ -15,9 +15,9 @@ from apps.accounts.models import APIKeyPermission
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 
-from .mcp_oauth import frontend_return_url, state_cookie_name
-from .oauth_errors import OAuthError
-from .services import CredentialOAuthSvc
+from ..exceptions import OAuthError
+from .flow import frontend_return_url, state_cookie_name
+from .service import CredentialOAuthSvc
 
 
 class OAuthConnectIn(Schema):

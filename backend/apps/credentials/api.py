@@ -21,6 +21,7 @@ from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
+from .oauth.tokens import oauth_credential_status
 from .schemas import (
     CredentialCreateIn,
     CredentialOut,
@@ -31,7 +32,11 @@ from .schemas import (
     CredentialUpdateIn,
     PublicKeyOut,
 )
-from .services import CredentialServiceSvc, CredentialSvc
+from .service_definitions import (
+    CredentialServiceSvc,
+    OrgCredentialServiceActivationSvc,
+)
+from .services import CredentialSvc
 
 
 def _perm_denied(permission: APIKeyPermission):
@@ -66,7 +71,6 @@ def _oauth_safe_status(cred) -> dict:
             "reconnect_required": False,
             "expires_at": None,
         }
-    from .mcp_oauth import oauth_credential_status
 
     return oauth_credential_status(cred)
 
@@ -144,7 +148,6 @@ def list_credential_services(request: HttpRequest):
     org_service.require_membership(request.user, org_id)
 
     svc = CredentialServiceSvc()
-    from .services import OrgCredentialServiceActivationSvc
 
     services = list(svc.list_services(org_id=org_id, user=request.user))
     active_ids = OrgCredentialServiceActivationSvc().activated_service_ids(org_id)
@@ -391,7 +394,6 @@ org_credential_service_router = Router(tags=["org-credential-services"])
 )
 def list_org_credential_services(request: HttpRequest):
     """Return visible credential services with activation status for the org."""
-    from .services import OrgCredentialServiceActivationSvc
 
     if not check_api_key_permission(
         request, APIKeyPermission.ORG_CREDENTIAL_SERVICES_READ
@@ -424,7 +426,6 @@ def create_org_credential_service(
     request: HttpRequest, payload: CredentialServiceCreateIn
 ):
     """Create a new credential service and activate it for the current organization."""
-    from .services import OrgCredentialServiceActivationSvc
 
     if not check_api_key_permission(
         request, APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE
@@ -476,7 +477,6 @@ def toggle_org_credential_service_activation(
 
     Credential service activation is independent of plugin activation.
     """
-    from .services import OrgCredentialServiceActivationSvc
 
     if not check_api_key_permission(
         request, APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE

@@ -18,7 +18,7 @@ from apps.credentials.models import (
     McpOAuthClientRegistration,
     OrgCredentialServiceActivation,
 )
-from apps.credentials.services import CredentialOAuthSvc
+from apps.credentials.oauth.service import CredentialOAuthSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.exceptions import AuthenticationError, ConflictError
 from common.utils import decrypt_value, encrypt_value
@@ -58,7 +58,7 @@ def test_callback_commit_rechecks_registration_membership_service_and_activation
         token_endpoint="https://auth.recheck.test/token",
     )
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._discover",
+        "apps.credentials.oauth.flow.discover",
         lambda _url: (
             {"_challenge_scope": ""},
             {"issuer": registration.issuer},
@@ -66,15 +66,15 @@ def test_callback_commit_rechecks_registration_membership_service_and_activation
         ),
     )
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._registration", lambda *_args: registration
+        "apps.credentials.oauth.flow.register_client", lambda *_args: registration
     )
     monkeypatch.setattr(
-        "apps.credentials.oauth_http.validate_endpoint",
+        "apps.credentials.oauth.transport.validate_endpoint",
         lambda url, **_kwargs: (url, ("93.184.216.34",)),
     )
     token_calls = []
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._post_token",
+        "apps.credentials.oauth.tokens.post_token",
         lambda *_args, **_kwargs: (
             token_calls.append(True)
             or {
@@ -184,7 +184,7 @@ def test_connect_without_plugin_creates_independent_named_accounts_and_reconnect
         encrypted_client_secret=encrypt_value("test-secret"),
     )
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._discover",
+        "apps.credentials.oauth.flow.discover",
         lambda url: (
             {"_challenge_scope": ""},
             {"issuer": registration.issuer},
@@ -192,10 +192,10 @@ def test_connect_without_plugin_creates_independent_named_accounts_and_reconnect
         ),
     )
     monkeypatch.setattr(
-        "apps.credentials.mcp_oauth._registration", lambda *args: registration
+        "apps.credentials.oauth.flow.register_client", lambda *args: registration
     )
     monkeypatch.setattr(
-        "apps.credentials.oauth_http.validate_endpoint",
+        "apps.credentials.oauth.transport.validate_endpoint",
         lambda url, **kwargs: (url, ("93.184.216.34",)),
     )
     token_calls = []
@@ -208,7 +208,7 @@ def test_connect_without_plugin_creates_independent_named_accounts_and_reconnect
             "expires_in": 3600,
         }
 
-    monkeypatch.setattr("apps.credentials.mcp_oauth._post_token", exchange_token)
+    monkeypatch.setattr("apps.credentials.oauth.tokens.post_token", exchange_token)
 
     client = Client()
     token = DjangoJWTBackend().generate_tokens(user).access_token
