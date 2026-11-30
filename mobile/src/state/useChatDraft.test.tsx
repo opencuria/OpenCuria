@@ -133,16 +133,6 @@ it("saves when the app leaves the foreground and on unmount", async () => {
   await waitFor(() => expect(device.saveDrafts).toHaveBeenLastCalledWith([]));
 });
 
-it("keeps nothing without a chat", () => {
-  const device = account();
-  device.release();
-  const view = renderDraft(device, null);
-  act(() => view.result.current.setDraft("loose text"));
-  expect(view.result.current.draft).toBe("loose text");
-  view.rerender({ current: newChat });
-  expect(view.result.current.draft).toBe("");
-});
-
 it("adds to the draft of a chat that is not on screen without hiding its saved text", async () => {
   const device = account([
     {

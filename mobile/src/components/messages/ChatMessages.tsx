@@ -86,12 +86,6 @@ export interface ChatMessagesProps {
     partId: string,
   ) => Promise<HarnessPart | void>;
   onOpenFile?: (path: string) => void;
-  /** Parent-owned handler for non-image tool attachments such as PDFs. */
-  onOpenAttachment?: (attachment: {
-    uri: string;
-    filename: string;
-    mime: string;
-  }) => void;
   mediaScopeKey?: string | number;
   /** Extra top padding for host overlays such as status banners. */
   contentInsetTop?: number;
@@ -139,7 +133,6 @@ export function ChatMessages({
   onOpenSubtask,
   onRequestPartDetail,
   onOpenFile,
-  onOpenAttachment,
   mediaScopeKey,
   contentInsetTop = 0,
   onPullUpAtEnd,
@@ -247,7 +240,6 @@ export function ChatMessages({
   const handleOpenSubtask = useLatestHandler(onOpenSubtask);
   const handleRequestPartDetail = useLatestHandler(onRequestPartDetail);
   const handleOpenFile = useLatestHandler(onOpenFile);
-  const handleOpenAttachment = useLatestHandler(onOpenAttachment);
   const renderItem = useCallback(
     ({ item }: { item: HarnessMessage }) => (
       <MessageRow
@@ -272,7 +264,6 @@ export function ChatMessages({
         onOpenSubtask={handleOpenSubtask}
         onRequestPartDetail={handleRequestPartDetail}
         onOpenFile={handleOpenFile}
-        onOpenAttachment={handleOpenAttachment}
       />
     ),
     [
@@ -282,7 +273,6 @@ export function ChatMessages({
       handleCopy,
       handleEdit,
       handleFork,
-      handleOpenAttachment,
       handleOpenFile,
       handleOpenSubtask,
       handleRequestPartDetail,

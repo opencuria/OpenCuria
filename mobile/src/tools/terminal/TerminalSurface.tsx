@@ -1,6 +1,6 @@
 // Adapted from t3code (https://github.com/pingdotgg/t3code), MIT License,
 // Copyright (c) 2026 T3 Tools Inc. See mobile/modules/opencuria-terminal/LICENSE.
-import React, {
+import {
   memo,
   useEffect,
   useImperativeHandle,

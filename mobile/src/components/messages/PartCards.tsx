@@ -1,7 +1,6 @@
 /** Cards for tool attachments, published apps, questions, code and todos. */
 import React, { useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { Image } from "expo-image";
 import {
   ArrowRight,
   Check,
@@ -22,26 +21,25 @@ import { MentionImage } from "./PromptBubble";
 import { PartDetailProps } from "./ActivityBlocks";
 import { PublishedAppContext, styles } from "./transcriptShared";
 
+/** A tool's picture inline; other files open in the file viewer. */
 export function ToolAttachmentCard({
   attachment,
-  onOpenAttachment,
   onOpenFile,
   resolveMedia,
   mediaVisible = true,
   mediaScopeKey,
 }: {
   attachment: ReturnType<typeof toolAttachments>[number];
-} & Omit<PartDetailProps, "onRequestPartDetail">): React.JSX.Element {
+} & Omit<PartDetailProps, "onRequestPartDetail">): React.JSX.Element | null {
   const { theme } = useTheme();
-  const { path, url, mime } = attachment;
+  const { path, mime } = attachment;
+  if (!path) return null;
   const filename =
     attachment.filename ||
     (mime.toLowerCase() === "application/pdf"
       ? "PDF attachment"
       : "Tool attachment");
-  const isImage = mime.toLowerCase().startsWith("image/");
-  // Current parts reference a workspace file; legacy parts inline a data URL.
-  if (path && isImage)
+  if (mime.toLowerCase().startsWith("image/"))
     return (
       <MentionImage
         path={path}
@@ -51,38 +49,11 @@ export function ToolAttachmentCard({
         mediaScopeKey={mediaScopeKey}
       />
     );
-  const open = () => {
-    if (path) onOpenFile?.(path);
-    else if (url) onOpenAttachment?.({ uri: url, filename, mime });
-  };
-  if (isImage && url) {
-    return (
-      <NativeAction
-        accessibilityRole="button"
-        accessibilityLabel={`Open image preview ${filename}`}
-        onPress={open}
-        style={styles.toolAttachmentImage}
-      >
-        <Image
-          source={{ uri: url }}
-          contentFit="contain"
-          style={styles.attachmentImage}
-          accessibilityLabel={filename}
-        />
-        <Text
-          numberOfLines={1}
-          style={{ color: theme.subtleText, fontSize: 12 }}
-        >
-          {filename}
-        </Text>
-      </NativeAction>
-    );
-  }
   return (
     <NativeAction
       accessibilityRole="button"
       accessibilityLabel={`Open attachment ${filename}`}
-      onPress={open}
+      onPress={() => onOpenFile?.(path)}
       style={[styles.pdfCard, { backgroundColor: theme.surfaceMuted }]}
     >
       <FileCode2 size={18} color={theme.mutedText} />

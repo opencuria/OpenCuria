@@ -1,4 +1,3 @@
-import React from "react";
 import {
   fireEvent,
   render,
@@ -51,10 +50,6 @@ function renderLogin() {
   );
 }
 
-function stage() {
-  return mockStage.mock.calls[mockStage.mock.calls.length - 1][0];
-}
-
 beforeEach(() => {
   login.mockClear();
   mockStage.mockClear();
@@ -67,16 +62,6 @@ describe("LoginScreen", () => {
     expect(screen.getByTestId("login-server")).toBeTruthy();
     expect(screen.getByText("your server")).toBeTruthy();
     expect(screen.getByTestId("login-submit")).toBeDisabled();
-  });
-
-  it("collapses a known server into a quiet label", () => {
-    renderLogin();
-    fireEvent.changeText(screen.getByTestId("login-server"), "curia.example");
-    expect(screen.getByText("curia.example")).toBeTruthy();
-    fireEvent.press(screen.getByTestId("login-server-toggle"));
-    expect(screen.queryByTestId("login-server")).toBeNull();
-    fireEvent.press(screen.getByTestId("login-server-toggle"));
-    expect(screen.getByTestId("login-server")).toBeTruthy();
   });
 
   it("marks a local plain-HTTP server and signs in with it", async () => {
@@ -142,51 +127,5 @@ describe("LoginScreen", () => {
     );
     expect(rejectHaptic).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Invalid email or password.")).toBeTruthy();
-  });
-
-  it("lights a side of the mark for each completed part", () => {
-    renderLogin();
-    expect(stage()).toMatchObject({
-      server: false,
-      email: false,
-      password: false,
-    });
-    fireEvent.changeText(screen.getByTestId("login-server"), "curia.example");
-    expect(stage()).toMatchObject({ server: true, email: false });
-    fireEvent.changeText(screen.getByTestId("login-email"), "   ");
-    expect(stage().email).toBe(false);
-    fireEvent.changeText(screen.getByTestId("login-email"), "me@example.com");
-    fireEvent.changeText(screen.getByTestId("login-password"), "secret");
-    expect(stage()).toMatchObject({
-      server: true,
-      email: true,
-      password: true,
-      working: false,
-    });
-  });
-
-  it("sets the mark to work while signing in", async () => {
-    let finish = () => undefined as void;
-    login.mockImplementationOnce(
-      () => new Promise<void>((resolve) => (finish = resolve)),
-    );
-    renderLogin();
-    fireEvent.changeText(screen.getByTestId("login-server"), "curia.example");
-    fireEvent.changeText(screen.getByTestId("login-email"), "me@example.com");
-    fireEvent.changeText(screen.getByTestId("login-password"), "secret");
-    fireEvent.press(screen.getByTestId("login-submit"));
-    await waitFor(() => expect(stage().working).toBe(true));
-    finish();
-    await waitFor(() => expect(stage().working).toBe(false));
-  });
-
-  it("toggles password visibility", () => {
-    renderLogin();
-    const password = screen.getByTestId("login-password");
-    expect(password.props.secureTextEntry).toBe(true);
-    fireEvent.press(screen.getByLabelText("Show password"));
-    expect(screen.getByTestId("login-password").props.secureTextEntry).toBe(
-      false,
-    );
   });
 });

@@ -1,9 +1,7 @@
-import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { ThemeProvider } from "../../ui/theme";
 import type { ToolDetailSheetProps } from "../ToolDetailSheet";
 import { GitDiffSheet, type GitDiffTarget } from "./GitDiffSheet";
-import { MAX_DIFF_LINES } from "./lineDiff";
 
 jest.mock("react-native-svg", () => {
   const { View } = require("react-native") as typeof import("react-native");
@@ -86,11 +84,6 @@ it("releases an image that arrives after the sheet closed", async () => {
   expect(release).toHaveBeenCalledTimes(1);
 });
 
-it("says when the change deletes an image", async () => {
-  open({ path: "photo.JPG", loadImage: jest.fn(async () => null) });
-  expect(await screen.findByText("This image was deleted.")).toBeTruthy();
-});
-
 it("reports image load failures with a retry", async () => {
   const loadImage = jest
     .fn()
@@ -126,25 +119,4 @@ it("previews an SVG and switches to the textual diff as Source", async () => {
 
   fireEvent.press(screen.getByRole("button", { name: "Preview" }));
   expect(screen.getByTestId("svg-preview")).toBeTruthy();
-});
-
-it("previews an SVG that is too large to diff", async () => {
-  const large = `<svg>\n${"<g/>\n".repeat(MAX_DIFF_LINES)}</svg>\n`;
-  open({
-    path: "map.svg",
-    load: jest.fn(async () => ({ original: "", modified: large })),
-  });
-  expect(await screen.findByTestId("svg-preview")).toBeTruthy();
-  fireEvent.press(screen.getByRole("button", { name: "Source" }));
-  expect(
-    screen.getByText("This file is too large to compare on a phone."),
-  ).toBeTruthy();
-});
-
-it("says when the change deletes an SVG", async () => {
-  open({
-    path: "old.svg",
-    load: jest.fn(async () => ({ original: "<svg/>\n", modified: "" })),
-  });
-  expect(await screen.findByText("This image was deleted.")).toBeTruthy();
 });

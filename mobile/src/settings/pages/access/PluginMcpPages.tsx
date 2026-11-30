@@ -1,7 +1,6 @@
+/** An MCP server of the plugin being edited, and importing one from JSON. */
 import React, { useMemo, useState } from "react";
 import {
-  PLACEHOLDER_EXAMPLE,
-  emptyRequirementForm,
   emptyVariableRow,
   isSavedSecret,
   looksSecret,
@@ -9,190 +8,33 @@ import {
   setMcpAuthentication,
   setMcpKind,
   setMcpOAuthRequirement,
-  setRequirementService,
   updateEntry,
   type McpKind,
   type McpUrlTransport,
-  type PluginFormModel,
   type PluginMcpForm,
-  type PluginRequirementForm,
-  type PluginSkillForm,
   type SecretSource,
   type VariableRow,
 } from "@opencuria/chat-core/pluginForms";
-import {
-  applySkillMarkdown,
-  parseMcpConfig,
-  parseSkillMarkdown,
-} from "@opencuria/chat-core/pluginFormImports";
+import { parseMcpConfig } from "@opencuria/chat-core/pluginFormImports";
 import {
   entryErrors,
   mcpLabel,
-  requirementLabel,
-  skillLabel,
-  validatePluginForm,
 } from "@opencuria/chat-core/pluginFormValidation";
 import type { Credential } from "@opencuria/client/types/credentials";
-import type {
-  NativeFormEmptyState,
-  NativeFormRow,
-  NativeFormSection,
-} from "../../../ui/NativeForm.types";
-import { errorRows } from "../../../ui/formStates";
-import { useResource } from "../../resources";
-import { route } from "../../routes";
-import { useSettings, useSettingsNavigation } from "../../SettingsContext";
+import type { NativeFormSection } from "../../../ui/NativeForm.types";
+import { useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
-import { serviceTypeLabel } from "./credentialServices";
-import { ACTIVE_SERVICES, CREDENTIALS, loadServices } from "./resources";
 import { usePluginDraft } from "./usePluginDraft";
-
-const REMOVED: NativeFormEmptyState = {
-  title: "Removed",
-  description: "This entry is no longer part of the plugin.",
-  symbol: "trash",
-};
-
-const NO_DRAFT: NativeFormEmptyState = {
-  title: "Draft unavailable",
-  description: "Open the plugin again to edit it.",
-  symbol: "exclamationmark.triangle",
-};
-
-/** Credential services, shared with the editor. */
-function useServices() {
-  const { client, resources } = useSettings();
-  return useResource(resources, ACTIVE_SERVICES, () => loadServices(client));
-}
-
-/** Credentials a plugin may use: organization plugins share organization ones only. */
-function useUsableCredentials(
-  scope: PluginFormModel["scope"] | undefined,
-): Credential[] {
-  const { client, resources } = useSettings();
-  const credentials = useResource(resources, CREDENTIALS, () =>
-    client.credentials.list(),
-  );
-  return (credentials.data ?? []).filter(
-    (credential) =>
-      scope !== "organization" || credential.scope === "organization",
-  );
-}
-
-const EACH_WORKSPACE = ":each-workspace";
-const ENTER_VALUE = ":value";
-
-/** Validation of the whole draft, for the errors of one entry. */
-function useDraftErrors(form: PluginFormModel | undefined): string[] {
-  const services = useServices();
-  return form
-    ? validatePluginForm({ ...form, availableServices: services.data ?? [] })
-    : [];
-}
-
-/** A "Remove …" button that drops the entry and goes back. */
-function removeSection(title: string, onPress: () => void): NativeFormSection {
-  return {
-    id: "remove",
-    rows: [
-      {
-        kind: "button",
-        id: "remove",
-        title,
-        symbol: "trash",
-        destructive: true,
-        onPress,
-      },
-    ],
-  };
-}
-
-/**
- * One skill of a plugin draft. Pasting a SKILL.md fills in an empty name
- * and description from its frontmatter.
- */
-export function PluginSkillPage({
-  draftKey,
-  uid,
-}: {
-  draftKey: string;
-  uid: string;
-}): React.JSX.Element {
-  const navigation = useSettingsNavigation();
-  const { draft, update } = usePluginDraft(draftKey);
-  const errors = useDraftErrors(draft?.form);
-  const index =
-    draft?.form.skills.findIndex((entry) => entry.uid === uid) ?? -1;
-  const skill = index >= 0 ? draft!.form.skills[index] : undefined;
-  if (!skill)
-    return <SettingsPage title="Skill" sections={[]} empty={REMOVED} />;
-
-  const edit = (change: (entry: PluginSkillForm) => PluginSkillForm) =>
-    update((form) => updateEntry(form, "skills", uid, change));
-  const problems = entryErrors(errors, skillLabel(index));
-  return (
-    <SettingsPage
-      title={skill.name.trim() || "Skill"}
-      sections={[
-        {
-          id: "skill",
-          footer:
-            "Agents see the description and load the instructions when a task matches it.",
-          rows: [
-            {
-              kind: "text",
-              id: "skill-name",
-              label: "Name",
-              value: skill.name,
-              autoFocus: !skill.id && !skill.name,
-              onChange: (name) => edit((entry) => ({ ...entry, name })),
-            },
-            {
-              kind: "text",
-              id: "skill-description",
-              label: "Description",
-              value: skill.description,
-              multiline: true,
-              prose: true,
-              lines: [2, 4],
-              onChange: (description) =>
-                edit((entry) => ({ ...entry, description })),
-            },
-          ],
-        },
-        {
-          id: "instructions",
-          footer: problems.join(" ") || undefined,
-          footerTone: "danger",
-          rows: [
-            {
-              kind: "text",
-              id: "skill-body",
-              label: "Instructions",
-              value: skill.body,
-              multiline: true,
-              prose: true,
-              lines: [8, 20],
-              onChange: (body) =>
-                edit((entry) => {
-                  // Only a real SKILL.md header; a leading "---" rule stays text.
-                  const document = parseSkillMarkdown(body);
-                  return document.name || document.description
-                    ? applySkillMarkdown(entry, body)
-                    : { ...entry, body };
-                }),
-            },
-          ],
-        },
-        removeSection("Remove skill", () => {
-          navigation.pop();
-          update((form) => removeEntry(form, "skills", uid));
-        }),
-      ]}
-      testID="settings-plugin-skill"
-    />
-  );
-}
+import {
+  EACH_WORKSPACE,
+  ENTER_VALUE,
+  NO_DRAFT,
+  REMOVED,
+  removeSection,
+  useDraftErrors,
+  useServices,
+  useUsableCredentials,
+} from "./pluginEntryParts";
 
 /**
  * Environment variables (command) or headers (URL), one card each: name,
@@ -611,240 +453,6 @@ export function PluginMcpImportPage({
         testID: "add-pasted-servers",
       }}
       testID="settings-plugin-mcp-import"
-    />
-  );
-}
-
-/** Credentials the plugin needs besides its secret variables. */
-export function PluginRequirementsPage({
-  draftKey,
-}: {
-  draftKey: string;
-}): React.JSX.Element {
-  const navigation = useSettingsNavigation();
-  const services = useServices();
-  const { draft, update } = usePluginDraft(draftKey);
-  const errors = useDraftErrors(draft?.form);
-  if (!draft)
-    return (
-      <SettingsPage title="More credentials" sections={[]} empty={NO_DRAFT} />
-    );
-
-  const entryRoute = (uid: string) =>
-    route("plugin-requirement", draftKey, uid);
-  return (
-    <SettingsPage
-      title="More credentials"
-      sections={[
-        {
-          id: "requirements",
-          footer: `Credentials besides secret variables, such as an OAuth sign-in. Use them in values as ${PLACEHOLDER_EXAMPLE}.`,
-          rows: [
-            ...draft.form.requirements.map((requirement, index) => {
-              const problems = entryErrors(
-                errors,
-                requirementLabel(requirement, index),
-              );
-              const service = services.data?.find(
-                (entry) => entry.id === requirement.serviceId,
-              );
-              return {
-                kind: "link" as const,
-                id: `requirement-${requirement.uid}`,
-                title: requirement.reqKey.trim() || `Requirement #${index + 1}`,
-                subtitle:
-                  problems[0] ??
-                  [
-                    service?.name,
-                    requirement.required ? "Required" : "Optional",
-                    requirement.credentialId ? "Own credential" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
-                subtitleTone: problems.length
-                  ? ("danger" as const)
-                  : ("muted" as const),
-                route: entryRoute(requirement.uid),
-              };
-            }),
-            ...(services.error
-              ? errorRows(
-                  "services",
-                  `Couldn’t load credential services: ${services.error}`,
-                  () => void services.reload(),
-                  services.loading,
-                )
-              : []),
-            {
-              kind: "button",
-              id: "add-requirement",
-              title: "Add credential",
-              symbol: "plus",
-              onPress: () => {
-                const requirement = emptyRequirementForm();
-                update((form) => ({
-                  ...form,
-                  requirements: [...form.requirements, requirement],
-                }));
-                navigation.push(entryRoute(requirement.uid));
-              },
-            },
-          ],
-        },
-      ]}
-      testID="settings-plugin-requirements"
-    />
-  );
-}
-
-/** One credential requirement of a plugin draft and its service. */
-export function PluginRequirementPage({
-  draftKey,
-  uid,
-}: {
-  draftKey: string;
-  uid: string;
-}): React.JSX.Element {
-  const { organizationId } = useSettings();
-  const navigation = useSettingsNavigation();
-  const services = useServices();
-  const { draft, update } = usePluginDraft(draftKey);
-  const usable = useUsableCredentials(draft?.form.scope);
-  const errors = useDraftErrors(draft?.form);
-  const index =
-    draft?.form.requirements.findIndex((entry) => entry.uid === uid) ?? -1;
-  const requirement = index >= 0 ? draft!.form.requirements[index] : undefined;
-  if (!requirement)
-    return <SettingsPage title="Requirement" sections={[]} empty={REMOVED} />;
-
-  const available = (services.data ?? []).filter(
-    (service) =>
-      !service.organization_id || service.organization_id === organizationId,
-  );
-  const service = available.find((entry) => entry.id === requirement.serviceId);
-  const problems = entryErrors(errors, requirementLabel(requirement, index));
-  const edit = (next: Partial<PluginRequirementForm>) =>
-    update((form) =>
-      updateEntry(form, "requirements", uid, (entry) => ({
-        ...entry,
-        ...next,
-      })),
-    );
-  const placeholder = `{{credential.${requirement.reqKey.trim() || "KEY"}}}`;
-  const ofService = usable.filter(
-    (credential) => credential.service_id === requirement.serviceId,
-  );
-  const linked = ofService.find(
-    (credential) => credential.id === requirement.credentialId,
-  );
-
-  const rows: NativeFormRow[] = [
-    {
-      kind: "value",
-      id: "requirement-service",
-      label: "Credential service",
-      value: service?.name ?? "Choose",
-      onPress: () =>
-        navigation.choose({
-          title: "Credential service",
-          value: requirement.serviceId,
-          emptyText: services.error ?? "No credential services are available.",
-          groups: [
-            {
-              options: available.map((entry) => ({
-                value: entry.id,
-                label: entry.name,
-                subtitle: `${serviceTypeLabel(entry.credential_type)}${entry.is_active ? "" : " (inactive)"}`,
-              })),
-            },
-          ],
-          onSelect: (id) => {
-            const chosen = available.find((entry) => entry.id === id);
-            if (chosen)
-              update((form) => setRequirementService(form, uid, chosen));
-          },
-        }),
-    },
-    {
-      kind: "value",
-      id: "requirement-credential",
-      label: "Credential",
-      value: requirement.credentialId
-        ? (linked?.name ?? "Chosen credential")
-        : "Each workspace adds its own",
-      onPress: requirement.serviceId
-        ? () =>
-            navigation.choose({
-              title: "Credential",
-              value: requirement.credentialId || EACH_WORKSPACE,
-              groups: [
-                {
-                  options: [
-                    {
-                      value: EACH_WORKSPACE,
-                      label: "Each workspace adds its own",
-                    },
-                  ],
-                },
-                ...(ofService.length
-                  ? [
-                      {
-                        title: "Always use",
-                        options: ofService.map((credential) => ({
-                          value: credential.id,
-                          label: credential.name,
-                        })),
-                      },
-                    ]
-                  : []),
-              ],
-              onSelect: (value) =>
-                edit({
-                  credentialId: value === EACH_WORKSPACE ? "" : value,
-                }),
-            })
-        : undefined,
-    },
-    {
-      kind: "text",
-      id: "requirement-key",
-      label: "Key",
-      monospace: true,
-      value: requirement.reqKey,
-      onChange: (reqKey) => edit({ reqKey }),
-    },
-    {
-      kind: "text",
-      id: "requirement-description",
-      label: "Description",
-      prose: true,
-      value: requirement.description,
-      onChange: (description) => edit({ description }),
-    },
-    {
-      kind: "toggle",
-      id: "requirement-required",
-      label: "Required",
-      value: requirement.required,
-      onChange: (required) => edit({ required }),
-    },
-  ];
-  return (
-    <SettingsPage
-      title={requirement.reqKey.trim() || "Requirement"}
-      sections={[
-        {
-          id: "service",
-          footer: problems.join(" ") || `Use it in values as ${placeholder}.`,
-          footerTone: problems.length ? "danger" : "muted",
-          rows,
-        },
-        removeSection("Remove requirement", () => {
-          navigation.pop();
-          update((form) => removeEntry(form, "requirements", uid));
-        }),
-      ]}
-      testID="settings-plugin-requirement"
     />
   );
 }

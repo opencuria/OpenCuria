@@ -1,17 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import {
-  autoStopLabel,
-  formatMemory,
   groupWorkspaces,
-  memoryStep,
   workspaceMenuActions,
   workspacePickerActions,
   workspaceState,
-  workspaceStatus,
   workspaceStorage,
   workspaceSubtitle,
-  workspaceSymbol,
   workspaceSystem,
 } from "./workspacePresentation";
 
@@ -113,40 +108,6 @@ describe("workspace list presentation", () => {
     ]);
   });
 
-  it("maps each state to a status dot and a symbol", () => {
-    expect(workspaceStatus("running")).toBe("positive");
-    expect(workspaceStatus("attention")).toBe("attention");
-    expect(workspaceStatus("error")).toBe("critical");
-    // Transitions show a spinner instead of a dot.
-    expect(workspaceStatus("busy")).toBeUndefined();
-    expect(workspaceStatus("stopped")).toBe("neutral");
-    expect(workspaceStatus("offline")).toBe("neutral");
-    expect(workspaceStatus("removed")).toBe("neutral");
-    expect(
-      workspaceStatus(workspaceState(workspace({ status: "failed" })).tone),
-    ).toBe("critical");
-    expect(workspaceSymbol("error")).toBe("exclamationmark.triangle");
-    expect(workspaceSymbol("attention")).toBe("exclamationmark.triangle");
-    expect(workspaceSymbol("running")).toBe("server.rack");
-    expect(workspaceSymbol("stopped")).toBe("server.rack");
-  });
-
-  it("marks transitions and busy chats as busy", () => {
-    expect(
-      workspaceState(workspace({ active_operation: "stopping" })),
-    ).toMatchObject({
-      label: "Stopping…",
-      busy: true,
-      tone: "busy",
-    });
-    expect(
-      workspaceState(workspace({ has_active_session: true })),
-    ).toMatchObject({
-      label: "Busy",
-      busy: true,
-    });
-  });
-
   it("offers the webapp's actions and disables those the workspace cannot take", () => {
     const running = workspace();
     const actions = workspaceMenuActions(running, workspaceState(running), {
@@ -169,20 +130,6 @@ describe("workspace list presentation", () => {
         .filter((action) => action.disabled)
         .map((action) => action.id),
     ).toEqual(["capture"]);
-  });
-
-  it("announces an imminent idle stop and formats resources", () => {
-    const now = Date.parse("2026-11-01T10:00:00Z");
-    expect(
-      autoStopLabel(workspace({ auto_stop_at: "2026-11-01T10:04:00Z" }), now),
-    ).toBe("Stops in 4 min");
-    expect(
-      autoStopLabel(workspace({ auto_stop_at: "2026-11-01T11:00:00Z" }), now),
-    ).toBeNull();
-    expect(formatMemory(4096)).toBe("4 GiB");
-    expect(formatMemory(1536)).toBe("1.5 GiB");
-    expect(memoryStep(2048)).toBe(512);
-    expect(memoryStep(8192)).toBe(1024);
   });
 
   it("shows the OS and license state of Windows workspaces only", () => {

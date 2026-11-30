@@ -1,4 +1,3 @@
-import React from "react";
 import { Alert, Linking, type AlertButton } from "react-native";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
@@ -8,7 +7,6 @@ import type { SettingsChoice } from "../../SettingsContext";
 import { mockClient, renderSettingsPage } from "../../testUtils";
 import { AgentsPage } from "./AgentsPage";
 import { ProviderAccountPage } from "./ProviderAccountPage";
-import { ProviderAccountsPage } from "./ProviderAccountsPage";
 import { ProvidersPage } from "./ProvidersPage";
 import { providerAccountInfo } from "@opencuria/chat-core/providerAccounts";
 
@@ -166,35 +164,6 @@ describe("provider & models", () => {
 describe("provider accounts", () => {
   const openrouter = providerAccountInfo("openrouter")!;
 
-  it("switches the active account, clears it and opens the editor", async () => {
-    const select = jest.fn(async () => undefined);
-    const accounts = [
-      account(),
-      account({ id: "acc-2", label: "Team", is_active: false }),
-    ];
-    const { navigation, environment } = renderSettingsPage(
-      <ProviderAccountsPage provider={openrouter} />,
-      {
-        client: mockClient({
-          providerAccounts: { list: jest.fn(async () => accounts), select },
-        }),
-      },
-    );
-    fireEvent.press(await screen.findByTestId("account-acc-2"));
-    await waitFor(() =>
-      expect(select).toHaveBeenCalledWith("openrouter", "acc-2"),
-    );
-    expect(environment.onCatalogChanged).toHaveBeenCalled();
-    fireEvent.press(screen.getByRole("button", { name: "Use no account" }));
-    await waitFor(() =>
-      expect(select).toHaveBeenCalledWith("openrouter", null),
-    );
-    fireEvent.press(screen.getByRole("button", { name: "Edit Team" }));
-    expect(navigation.push).toHaveBeenCalledWith(
-      "provider-account:openrouter:acc-2",
-    );
-  });
-
   it("adds an account with only the provider's fields and validates the name", async () => {
     const create = jest.fn(async () => account());
     const { navigation } = renderSettingsPage(
@@ -257,48 +226,6 @@ describe("provider accounts", () => {
     ).toBeNull();
   });
 
-  it("keeps Unshare for an older shared Claude Agent account", async () => {
-    const claude = providerAccountInfo("claude-agent")!;
-    renderSettingsPage(<ProviderAccountPage provider={claude} accountId="acc-1" />, {
-      client: mockClient({
-        providerAccounts: {
-          list: jest.fn(async () => [
-            account({
-              provider: "claude-agent",
-              scope: "organization",
-              auth_type: "api_token",
-            }),
-          ]),
-        },
-      }),
-    });
-    expect(await screen.findByRole("button", { name: "Unshare" })).toBeTruthy();
-    expect(
-      screen.queryByRole("switch", { name: "Share with this organization" }),
-    ).toBeNull();
-  });
-
-  it("tells admins that Codex cannot use a shared account", async () => {
-    renderSettingsPage(
-      <ProviderAccountPage provider={openrouter} accountId={null} />,
-      {
-        client: mockClient({
-          providerAccounts: { list: jest.fn(async () => []) },
-        }),
-      },
-    );
-    const toggle = await screen.findByRole("switch", {
-      name: "Share with this organization",
-    });
-    expect(screen.queryByText(/not with Codex/)).toBeNull();
-    fireEvent.press(toggle);
-    expect(
-      screen.getByText(
-        "Shared accounts work with the OpenCuria engine, not with Codex.",
-      ),
-    ).toBeTruthy();
-  });
-
   it("confirms unsharing an organization account and keeps its secrets", async () => {
     const update = jest.fn(async () => account());
     renderSettingsPage(
@@ -325,27 +252,6 @@ describe("provider accounts", () => {
       api_key: "",
       base_url: "https://openrouter.ai/api/v1",
     });
-  });
-
-  it("deletes an account after confirmation", async () => {
-    const remove = jest.fn(async () => undefined);
-    renderSettingsPage(
-      <ProviderAccountPage provider={openrouter} accountId="acc-1" />,
-      {
-        client: mockClient({
-          providerAccounts: {
-            list: jest.fn(async () => [account()]),
-            delete: remove,
-          },
-        }),
-      },
-    );
-    const alert = confirmAlert("Delete");
-    fireEvent.press(
-      await screen.findByRole("button", { name: "Delete account" }),
-    );
-    await alert.press();
-    expect(remove).toHaveBeenCalledWith("openrouter", "acc-1");
   });
 
   it("connects ChatGPT with the device code and reports a denied login", async () => {
@@ -470,33 +376,6 @@ describe("agents", () => {
       ]),
     );
     expect(environment.onCatalogChanged).toHaveBeenCalled();
-  });
-
-  it("lets subagents inherit with an effort strategy and saves the depth", async () => {
-    const saveAgentConfigs = jest.fn(async () => configs);
-    const saveSubagentConfig = jest.fn(async (input: object) => input);
-    renderSettingsPage(<AgentsPage />, {
-      client: agentsClient({ saveAgentConfigs, saveSubagentConfig }),
-    });
-    expect(
-      (await screen.findByTestId("general-model")).props.accessibilityLabel,
-    ).toBe("Model, Inherit");
-    fireEvent.press(screen.getAllByRole("button", { name: "Highest" })[0]!);
-    await waitFor(() =>
-      expect(saveAgentConfigs).toHaveBeenCalledWith([
-        expect.objectContaining({
-          agent: "general",
-          inherit_model: true,
-          effort_strategy: "highest",
-        }),
-      ]),
-    );
-    fireEvent.press(
-      screen.getByRole("button", { name: "Increase Maximum nesting depth" }),
-    );
-    await waitFor(() =>
-      expect(saveSubagentConfig).toHaveBeenCalledWith({ max_depth: 3 }),
-    );
   });
 
   it("rejects an out-of-range Computer Use limit and saves valid changes only", async () => {

@@ -86,11 +86,3 @@ export function chunkTerminalWrite(data: string): ReadonlyArray<string> {
   }
   return chunks;
 }
-
-/** Returns null for unknown OSes so callers can try weaker signals. */
-export function hostPlatformFromOs(os: string | null): HostPlatform | null {
-  if (os === "darwin") return "mac";
-  if (os === "linux") return "linux";
-  if (os === "windows") return "windows";
-  return null;
-}

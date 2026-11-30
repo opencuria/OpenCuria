@@ -247,7 +247,6 @@ export function WorkspaceChatView({
               : controller!.requestPartDetail(sessionId, partId)
           }
           onOpenFile={offline ? undefined : (path) => chat.openFile(path)}
-          onOpenAttachment={(attachment) => chat.openFile(attachment)}
           onPullUpAtEnd={onPullUpAtEnd}
           pullUpLabel={pullUpLabel}
           renderPublishedApp={renderPublishedApp}

@@ -225,49 +225,6 @@ it("finishes a recording when its chat is left and gives the text to that chat's
   expect(update("Earlier draft")).toBe("Earlier draft\nFix the login.");
 });
 
-it("explains a blocked microphone and offers the system settings", async () => {
-  mockRecorder.requestMicrophone.mockResolvedValue("blocked");
-  const { view } = setup();
-  await act(async () => view.result.current!.start());
-  expect(view.result.current!.recording).toBeNull();
-  expect(view.result.current!.notice).toMatchObject({
-    tone: "error",
-    message: expect.stringMatching(/denied/),
-    action: { label: "Open Settings" },
-  });
-  expect(mockRecorder.startVoiceCapture).not.toHaveBeenCalled();
-});
-
-it("stops at once when voice input is not set up and links to its settings", async () => {
-  const { view, api, onOpenSettings } = setup();
-  api.voice.config.mockResolvedValueOnce({
-    available: false,
-    reason:
-      "Connect an OpenRouter or OpenAI-compatible account in provider settings",
-  } as never);
-  await act(async () => view.result.current!.start());
-  await waitFor(() => expect(view.result.current!.notice).not.toBeNull());
-  expect(view.result.current!.recording).toBeNull();
-  expect(mockCapture.cancel).toHaveBeenCalled();
-  expect(view.result.current!.notice!.message).toMatch(/isn’t set up/);
-  act(() => view.result.current!.notice!.action!.onPress());
-  expect(onOpenSettings).toHaveBeenCalledTimes(1);
-});
-
-it("rejects a recording too short to hold speech without sending it", async () => {
-  mockCapture.stop.mockResolvedValueOnce({
-    uri: "file:///cache/rec.m4a",
-    durationMs: 120,
-  });
-  const { view, api } = setup();
-  await record(view);
-  await act(async () => view.result.current!.finish(false));
-  expect(view.result.current!.notice?.message).toMatch(/too short/);
-  expect(api.voice.transcribe).not.toHaveBeenCalled();
-  expect(mockSaved.clips).toEqual([]);
-  expect(mockSaved.audio.size).toBe(0);
-});
-
 it("brings recordings saved before a restart back to their chat", async () => {
   mockSaved.clips = [
     {

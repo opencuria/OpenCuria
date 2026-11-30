@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chatGptOAuthOutcome, type ProviderAccountInput } from "@opencuria/chat-core/providerAccounts";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import { errorMessage } from "../../resources";
+import { errorMessage } from "../../../ui/formStates";
 
 export interface ChatGptLogin {
   /** A device code is shown and the server is polled. */

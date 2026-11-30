@@ -46,14 +46,6 @@ export interface WorkspaceState {
   operation: string | null;
 }
 
-export type WorkspaceActionId =
-  | "open"
-  | "details"
-  | "start"
-  | "stop"
-  | "capture"
-  | "reset"
-  | "remove";
 
 const GROUP_TITLES: Record<WorkspaceGroupId, string> = {
   running: "Running",

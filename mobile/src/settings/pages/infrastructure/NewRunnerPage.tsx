@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { showToast } from "../../../ui/toast";
-import { errorMessage, useResource } from "../../resources";
+import { useResource } from "../../resources";
+import { errorMessage } from "../../../ui/formStates";
 import { route } from "../../routes";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";

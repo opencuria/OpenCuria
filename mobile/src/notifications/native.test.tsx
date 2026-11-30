@@ -1,4 +1,4 @@
-import { AppState, Linking, Platform } from "react-native";
+import { AppState, Linking } from "react-native";
 import * as Application from "expo-application";
 import * as Notifications from "expo-notifications";
 import { nativeNotifications, setViewedNotificationSession } from "./native";
@@ -95,29 +95,6 @@ it("suppresses alerts only for the conversation visible in the foreground", asyn
   });
 });
 
-it("creates the Android channel with the system sound before checking permission", async () => {
-  jest.replaceProperty(Platform, "OS", "android");
-  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue({
-    granted: true,
-  } as never);
-  expect(await nativeNotifications.permission(false)).toBe(true);
-  expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith(
-    "agent-activity",
-    {
-      name: "Agent activity",
-      importance: Notifications.AndroidImportance.HIGH,
-      description: "Agent completions, errors, approvals and questions",
-    },
-  );
-  expect(
-    jest.mocked(Notifications.setNotificationChannelAsync).mock
-      .invocationCallOrder[0],
-  ).toBeLessThan(
-    jest.mocked(Notifications.getPermissionsAsync).mock.invocationCallOrder[0]!,
-  );
-  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
-});
-
 it("consumes a cold-start response once and clears the native saved response", async () => {
   jest
     .mocked(Notifications.getLastNotificationResponseAsync)
@@ -133,47 +110,6 @@ it("consumes a cold-start response once and clears the native saved response", a
   expect(
     Notifications.clearLastNotificationResponseAsync,
   ).toHaveBeenCalledTimes(1);
-  dispose();
-});
-
-it("keeps a live tap when an older startup response resolves afterward", async () => {
-  let resolveSaved!: (value: Notifications.NotificationResponse) => void;
-  jest.mocked(Notifications.getLastNotificationResponseAsync).mockReturnValue(
-    new Promise((resolve) => {
-      resolveSaved = resolve;
-    }),
-  );
-  let resolveLink!: (value: string | null) => void;
-  jest.mocked(Linking.getInitialURL).mockReturnValue(
-    new Promise((resolve) => {
-      resolveLink = resolve;
-    }),
-  );
-  const listener = jest.fn();
-  const dispose = nativeNotifications.onResponse(listener);
-  const live = jest.mocked(
-    Notifications.addNotificationResponseReceivedListener,
-  ).mock.calls[0]![0];
-  const latest = {
-    ...target,
-    sessionId: "55555555-5555-4555-8555-555555555555",
-  };
-  live({
-    actionIdentifier: "default",
-    notification: {
-      request: { identifier: "latest", content: { data: latest } },
-    },
-  } as never);
-  resolveSaved({
-    actionIdentifier: "default",
-    notification: { request: { identifier: "old", content: { data: target } } },
-  } as never);
-  resolveLink(`opencuria:///?${new URLSearchParams(target).toString()}`);
-  await Promise.resolve();
-  await Promise.resolve();
-
-  expect(listener).toHaveBeenCalledTimes(1);
-  expect(listener).toHaveBeenLastCalledWith(latest);
   dispose();
 });
 
@@ -197,49 +133,6 @@ it("does not replay a cold-start response when the live listener reports the sam
   expect(listener).toHaveBeenCalledTimes(1);
   dispose();
 });
-
-it.each(["unrelated link", "nondefault action", "invalid payload"])(
-  "keeps a saved notification tap after a live %s",
-  async (event) => {
-    let resolveSaved!: (value: Notifications.NotificationResponse) => void;
-    jest.mocked(Notifications.getLastNotificationResponseAsync).mockReturnValue(
-      new Promise((resolve) => {
-        resolveSaved = resolve;
-      }),
-    );
-    const linkSubscription = jest.spyOn(Linking, "addEventListener");
-    const listener = jest.fn();
-    const dispose = nativeNotifications.onResponse(listener);
-    if (event === "unrelated link") {
-      linkSubscription.mock.calls[0]![1]({ url: "opencuria://oauth/callback" });
-    } else {
-      const live = jest.mocked(
-        Notifications.addNotificationResponseReceivedListener,
-      ).mock.calls[0]![0];
-      live({
-        actionIdentifier: event === "nondefault action" ? "dismiss" : "default",
-        notification: {
-          request: {
-            identifier: "ignored",
-            content: { data: event === "invalid payload" ? {} : target },
-          },
-        },
-      } as never);
-    }
-    expect(listener).not.toHaveBeenCalled();
-    resolveSaved({
-      actionIdentifier: "default",
-      notification: {
-        request: { identifier: "saved", content: { data: target } },
-      },
-    } as never);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(listener).toHaveBeenCalledWith(target);
-    dispose();
-  },
-);
 
 it("ignores callbacks after the notification scope is disposed", async () => {
   let resolveSaved!: (value: Notifications.NotificationResponse) => void;

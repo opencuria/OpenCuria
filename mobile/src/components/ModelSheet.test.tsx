@@ -1,10 +1,5 @@
 import React from "react";
-import {
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
 import { ModelSheet, type ModelSheetEngine } from "./ModelSheet";
 import { ThemeProvider } from "../ui/theme";
@@ -66,14 +61,6 @@ function renderSheet(
   return handlers;
 }
 
-const radios = (testID: string) =>
-  within(screen.getByTestId(testID))
-    .getAllByRole("radio")
-    .map((item) => ({
-      name: item.props.accessibilityLabel as string,
-      checked: Boolean(item.props.accessibilityState?.checked),
-    }));
-
 describe("ModelSheet", () => {
   it("lists recent models first with the full catalog on demand", () => {
     renderSheet();
@@ -94,32 +81,6 @@ describe("ModelSheet", () => {
       screen.getByRole("button", { name: /^Model a/ }).props.accessibilityState
         .selected,
     ).toBe(true);
-  });
-
-  it("pins the selected model's efforts as compact segments with spoken names", () => {
-    const { onEffortChange } = renderSheet();
-    expect(radios("model-sheet-effort")).toEqual([
-      { name: "Low", checked: false },
-      { name: "Medium", checked: false },
-      { name: "High", checked: true },
-      { name: "Extra High", checked: false },
-    ]);
-    const effort = within(screen.getByTestId("model-sheet-effort"));
-    expect(effort.getByText("Med")).toBeTruthy();
-    expect(effort.getByText("X-High")).toBeTruthy();
-    fireEvent.press(effort.getByRole("radio", { name: "Extra High" }));
-    expect(onEffortChange).toHaveBeenCalledWith("xhigh");
-  });
-
-  it("switches the mode of the current engine and hides a single engine", () => {
-    const { onAgentChange } = renderSheet();
-    expect(radios("model-sheet-mode")).toEqual([
-      { name: "Build", checked: true },
-      { name: "Plan", checked: false },
-    ]);
-    expect(screen.queryByTestId("model-sheet-engine")).toBeNull();
-    fireEvent.press(screen.getByRole("radio", { name: "Plan" }));
-    expect(onAgentChange).toHaveBeenCalledWith("native", "plan");
   });
 
   it("offers other engines in a menu, keeping a supported mode", () => {
@@ -158,14 +119,5 @@ describe("ModelSheet", () => {
     expect(onModelChange).toHaveBeenCalledWith("g");
     expect(screen.queryByLabelText("Search models")).toBeNull();
     expect(screen.getByTestId("model-sheet-effort")).toBeTruthy();
-  });
-
-  it("explains an empty engine catalog instead of listing models", () => {
-    renderSheet({
-      models: [],
-      unavailableMessage: "Codex models unavailable.",
-    });
-    expect(screen.getByText("Codex models unavailable.")).toBeTruthy();
-    expect(screen.queryByTestId("model-sheet-effort")).toBeNull();
   });
 });

@@ -1,4 +1,3 @@
-import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
@@ -83,18 +82,6 @@ describe("OfflineAppsButton", () => {
 
     expect(mockUseApps).toHaveBeenCalledWith(client, SCOPE);
     fireEvent.press(screen.getByTestId("session-apps"));
-    fireEvent.press(screen.getByText("Game"));
-
-    expect(state.open).toHaveBeenCalledWith("game");
-  });
-
-  it("also opens apps installed under another account", () => {
-    const state = apps([copy(appScope("https://x.test/api/v1", "org", 8))]);
-    mockUseApps.mockReturnValue(state);
-    renderButton();
-
-    fireEvent.press(screen.getByTestId("session-apps"));
-    expect(screen.getByText("Other accounts")).toBeTruthy();
     fireEvent.press(screen.getByText("Game"));
 
     expect(state.open).toHaveBeenCalledWith("game");

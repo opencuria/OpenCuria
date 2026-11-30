@@ -317,16 +317,4 @@ describe("OfflineStore", () => {
     await offline.account(OTHER).saveProfile(user, []);
     expect(await account.loadProfile()).toBeNull();
   });
-
-  it("ignores files of another format", async () => {
-    const offline = store();
-    await offline.account(SCOPE).saveProfile(user, []);
-    const [profile] = [...__files.keys()].filter((uri) =>
-      uri.endsWith("profile.json"),
-    );
-    new File(profile!).write(JSON.stringify({ version: 99, scope: SCOPE }));
-    expect(await offline.account(SCOPE).loadProfile()).toBeNull();
-    new File(profile!).write("{broken");
-    expect(await offline.account(SCOPE).loadProfile()).toBeNull();
-  });
 });

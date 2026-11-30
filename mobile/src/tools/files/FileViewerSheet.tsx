@@ -21,7 +21,10 @@ import * as Clipboard from "expo-clipboard";
 import * as Sharing from "expo-sharing";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { previewLines, type Size } from "@opencuria/chat-core/visualRecording";
-import type { VisualSurface, VisualSurfaceSpec } from "@opencuria/chat-core/visualRecorder";
+import type {
+  VisualSurface,
+  VisualSurfaceSpec,
+} from "@opencuria/chat-core/visualRecorder";
 import { ChatMarkdown } from "../../components/ChatMarkdown";
 import type { ChatMediaResolver } from "../../components/useWorkspaceMedia";
 import type { MediaCache } from "../../platform/media";
@@ -47,17 +50,11 @@ import { hasNativePdfView, PdfPreview } from "./PdfPreview";
 import { SourceView } from "./SourceView";
 
 type Mode = "preview" | "source";
-/** A workspace path or an inline tool attachment from the chat. */
-export type FileViewerTarget =
-  | string
-  | { uri: string; filename: string; mime: string };
-
 type Content =
   | { phase: "loading" }
   | { phase: "error"; message: string; shareable?: boolean }
   | { phase: "text"; file: WorkspaceText }
-  | { phase: "image" | "video" | "pdf"; uri: string }
-  | { phase: "attachment" };
+  | { phase: "image" | "video" | "pdf"; uri: string };
 
 /** Source wrap preference for this app session. */
 let wrapSource = false;
@@ -111,7 +108,7 @@ export function FileViewerSheet({
   client,
   workspaceId,
   media,
-  file: target,
+  file: path,
   bottomInset,
   onInsertIntoChat,
   onClose,
@@ -119,7 +116,8 @@ export function FileViewerSheet({
   client: OpenCuriaClient;
   workspaceId: string;
   media: MediaCache | null;
-  file: FileViewerTarget | null;
+  /** Workspace path of the file shown. */
+  file: string | null;
   bottomInset: number;
   onInsertIntoChat?: (text: string) => void;
   onClose: () => void;
@@ -129,8 +127,6 @@ export function FileViewerSheet({
   const [mode, setMode] = useState<Mode>("preview");
   const [wrap, setWrap] = useState(wrapSource);
   const [attempt, setAttempt] = useState(0);
-  const path = typeof target === "string" ? target : null;
-  const attachment = typeof target === "object" ? target : null;
   // Pictures in a Markdown file load like those in the chat.
   const resolveMedia = useMemo<ChatMediaResolver | undefined>(
     () =>
@@ -143,47 +139,16 @@ export function FileViewerSheet({
   );
 
   useEffect(() => {
-    if (!path && !attachment) return;
+    if (!path) return;
     setMode(
-      !path || previewable(path) || isVideoPath(path) || isPdfPath(path)
+      previewable(path) || isVideoPath(path) || isPdfPath(path)
         ? "preview"
         : "source",
     );
     setContent({ phase: "loading" });
     let live = true;
     let release: (() => void) | undefined;
-    if (attachment) {
-      if (!media) {
-        setContent({
-          phase: "error",
-          message: "Attachments need a connected workspace.",
-        });
-        return;
-      }
-      const mime = attachment.mime.toLowerCase();
-      const phase = mime.startsWith("image/")
-        ? "image"
-        : mime.startsWith("video/")
-          ? "video"
-          : mime === "application/pdf" && hasNativePdfView()
-            ? "pdf"
-            : "attachment";
-      if (phase === "attachment") setContent({ phase });
-      else
-        media
-          .saveAttachment(attachment.uri)
-          .then((uri) => live && setContent({ phase, uri }))
-          .catch((error: unknown) => {
-            if (live)
-              setContent({
-                phase: "error",
-                message:
-                  error instanceof Error
-                    ? error.message
-                    : "Could not load the attachment",
-              });
-          });
-    } else if (path && (isImagePath(path) || isVideoPath(path))) {
+    if (isImagePath(path) || isVideoPath(path)) {
       const phase = isVideoPath(path) ? "video" : "image";
       if (!media) {
         setContent({
@@ -209,7 +174,7 @@ export function FileViewerSheet({
                   : "Could not load the media",
             });
         });
-    } else if (path && isPdfPath(path)) {
+    } else if (isPdfPath(path)) {
       if (!media || !hasNativePdfView()) {
         setContent({
           phase: "error",
@@ -233,7 +198,7 @@ export function FileViewerSheet({
                   : "Could not load the PDF",
             });
         });
-    } else if (path) {
+    } else {
       readWorkspaceText(client, workspaceId, path)
         .then((file) => live && setContent({ phase: "text", file }))
         .catch((error: unknown) => {
@@ -254,7 +219,7 @@ export function FileViewerSheet({
       live = false;
       release?.();
     };
-  }, [attempt, attachment, client, media, path, workspaceId]);
+  }, [attempt, client, media, path, workspaceId]);
 
   // What a running recording sees of this file.
   const text = content.phase === "text" ? content.file.text : null;
@@ -290,23 +255,16 @@ export function FileViewerSheet({
     lines?.length ?? 0,
   );
 
-  if (!target) return null;
-  const name = path?.split("/").pop() ?? attachment!.filename;
-  const folder = path
-    ? path.slice(0, path.length - name.length - 1) || "/"
-    : "";
+  if (!path) return null;
+  const name = path.split("/").pop() ?? path;
+  const folder = path.slice(0, path.length - name.length - 1) || "/";
   const relative = folder.replace(/^\/workspace\/?/, "");
-  const canToggle = path && previewable(path) && !isImagePath(path);
-  const delimiter = path ? delimiterFor(path) : null;
+  const canToggle = previewable(path) && !isImagePath(path);
+  const delimiter = delimiterFor(path);
 
   const share = async () => {
     if (!media) return;
     try {
-      if (attachment) {
-        await media.shareAttachment(attachment.uri);
-        return;
-      }
-      if (!path) return;
       // A PDF on screen is already downloaded.
       const opened =
         content.phase === "pdf"
@@ -418,15 +376,6 @@ export function FileViewerSheet({
             style={{ alignSelf: "center" }}
           />
         )}
-      </View>
-    );
-  else if (content.phase === "attachment")
-    body = (
-      <View style={styles.center}>
-        <Text style={[styles.detail, { color: theme.mutedText }]}>
-          Open or share this document with another app.
-        </Text>
-        <Button title="Share or open" onPress={() => void share()} />
       </View>
     );
   else if (content.phase === "video") body = <VideoPreview uri={content.uri} />;

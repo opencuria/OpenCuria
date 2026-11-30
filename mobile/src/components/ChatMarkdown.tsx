@@ -436,35 +436,6 @@ function NativeVideoCard({
   );
 }
 
-export function WorkspaceFileLabel({
-  path,
-  onPress,
-}: {
-  path: string;
-  onPress?: (path: string) => void;
-}): React.JSX.Element {
-  const { theme } = useTheme();
-  return (
-    <NativeAction
-      accessibilityRole="button"
-      accessibilityLabel={`Open file ${path}`}
-      onPress={() => onPress?.(path)}
-      style={styles.fileLabel}
-    >
-      <Text
-        numberOfLines={1}
-        style={{
-          color: theme.text,
-          fontSize: 14,
-          textDecorationLine: "underline",
-        }}
-      >
-        {path}
-      </Text>
-    </NativeAction>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { minWidth: 0 },
   inlineImageButton: {

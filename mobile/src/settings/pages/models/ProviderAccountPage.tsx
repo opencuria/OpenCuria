@@ -19,7 +19,8 @@ import type {
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
-import { errorMessage, useResource } from "../../resources";
+import { useResource } from "../../resources";
+import { errorMessage } from "../../../ui/formStates";
 import { loadFailure } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
@@ -372,7 +373,6 @@ export function ProviderAccountPage({
     setForm((current) => (current ? { ...current, ...next } : current));
   const chatgpt = provider.id === "chatgpt";
   const manageable = !account || account.can_manage;
-  // Older shared accounts of non-shareable providers keep the Unshare button.
   const shareable = isAdmin && providerAccountShareable(provider.id);
 
   const sections: NativeFormSection[] = form

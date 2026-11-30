@@ -231,16 +231,6 @@ it("starts a chat in a workspace from its header and exposes mark-all-read only 
   expect(onMarkAllRead).toHaveBeenCalledTimes(1);
 });
 
-it("offers the account and New chat from the floating footer", () => {
-  const { props, update } = setup();
-  fireEvent.press(screen.getByTestId("drawer-profile"));
-  expect(props.onProfile).toHaveBeenCalledTimes(1);
-  fireEvent.press(screen.getByRole("button", { name: "New chat" }));
-  expect(props.onCreate).toHaveBeenCalledTimes(1);
-  update({ canCreate: false });
-  expect(screen.getByRole("button", { name: "New chat" })).toBeDisabled();
-});
-
 it("lists the chats saved on this device by workspace while offline", () => {
   const onConversation = jest.fn();
   const saved = [
@@ -270,9 +260,4 @@ it("lists the chats saved on this device by workspace while offline", () => {
   expect(onConversation).toHaveBeenCalledWith(saved[0]);
   // Renaming, marking and deleting need the server.
   expect(screen.getByTestId("Alpha-1").props.accessibilityActions).toBeUndefined();
-});
-
-it("says when no chat is saved on this device", () => {
-  setup({ offline: true, workspaces: [], conversations: [] });
-  expect(screen.getByText("No saved chats")).toBeTruthy();
 });

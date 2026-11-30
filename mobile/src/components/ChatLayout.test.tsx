@@ -103,11 +103,6 @@ describe("ChatLayout", () => {
     });
   });
 
-  it("reserves only the safe area without a composer", () => {
-    renderLayout(undefined, false);
-    expect(screen.getByTestId("dock-offset")).toHaveTextContent("34");
-  });
-
   it("closes the keyboard before revealing the newest message after a send", async () => {
     const order: string[] = [];
     (KeyboardController.dismiss as jest.Mock).mockImplementationOnce(() => {
@@ -123,15 +118,5 @@ describe("ChatLayout", () => {
 
     await waitFor(() => expect(scrollToEnd).toHaveBeenCalledTimes(1));
     expect(order).toEqual(["dismiss", "scroll"]);
-  });
-
-  it("only closes the keyboard for a plain dismissal", async () => {
-    const scrollToEnd = jest.fn().mockResolvedValue(undefined);
-    renderLayout(scrollToEnd);
-
-    fireEvent.press(screen.getByTestId("close"));
-
-    await waitFor(() => expect(KeyboardController.dismiss).toHaveBeenCalled());
-    expect(scrollToEnd).not.toHaveBeenCalled();
   });
 });

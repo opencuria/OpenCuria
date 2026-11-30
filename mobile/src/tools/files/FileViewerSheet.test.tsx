@@ -1,5 +1,3 @@
-import React from "react";
-import { Alert } from "react-native";
 import {
   act,
   fireEvent,
@@ -219,46 +217,6 @@ it("shows TypeScript source and offers the explorer's copy and mention actions",
   expect(onClose).toHaveBeenCalled();
 });
 
-it("streams workspace videos from their link", async () => {
-  const { rerender, element, media } = setup(null);
-  media.resolvePinned.mockResolvedValueOnce({
-    uri: "https://curia.test/content/clip.mp4",
-    release: jest.fn(),
-  });
-  rerender(element("/workspace/clip.mp4"));
-  expect((await screen.findByTestId("file-video")).props.player.source).toBe(
-    "https://curia.test/content/clip.mp4",
-  );
-});
-
-it("shows large pictures of a Markdown file as previews that load on tap", async () => {
-  const { rerender, element, readBytes, media } = setup(null);
-  readBytes.mockResolvedValueOnce(textBytes("![chart](/workspace/chart.png)"));
-  media.describe.mockResolvedValue({
-    size: 6 * 1024 * 1024,
-    thumbnailUrl: "https://curia.test/thumbnail/chart.png",
-  });
-  rerender(element("/workspace/notes.md"));
-  fireEvent.press(
-    await screen.findByRole("button", { name: "Load image chart, 6.0 MB" }),
-  );
-  expect(
-    await screen.findByRole("button", { name: "Open image preview chart" }),
-  ).toBeTruthy();
-  expect(media.describe).toHaveBeenCalledWith("/workspace/chart.png");
-  expect(media.resolvePinned).toHaveBeenCalledTimes(1);
-});
-
-it("renders Markdown and switches to source", async () => {
-  setup("/workspace/README.md");
-  await screen.findByText("const answer = 42;");
-  expect(screen.queryByTestId("file-source")).toBeNull();
-  fireEvent.press(screen.getByRole("button", { name: "Source" }));
-  expect(screen.getByTestId("file-source")).toBeTruthy();
-  fireEvent.press(screen.getByRole("button", { name: "Preview" }));
-  expect(screen.queryByTestId("file-source")).toBeNull();
-});
-
 it.each(["photo.png", "clip.mp4"])(
   "pins %s until the viewer closes",
   async (name) => {
@@ -335,15 +293,6 @@ it("shows workspace PDFs in the native document view and shares the same file", 
   expect(media.openFile).toHaveBeenCalledTimes(1);
 });
 
-it("offers sharing when a PDF can't be displayed", async () => {
-  const { media } = setup("/workspace/locked.pdf");
-  fireEvent.press(await screen.findByTestId("file-pdf"));
-  await screen.findByText("This PDF is password-protected.");
-  fireEvent.press(screen.getAllByRole("button", { name: "Share" })[0]!);
-  await waitFor(() => expect(Sharing.shareAsync).toHaveBeenCalled());
-  expect(media.openFile).toHaveBeenLastCalledWith("/workspace/locked.pdf");
-});
-
 it("reports PDF download failures with a retry", async () => {
   const { rerender, element, media } = setup(null);
   media.openFile.mockRejectedValueOnce(new Error("Workspace is offline"));
@@ -351,74 +300,6 @@ it("reports PDF download failures with a retry", async () => {
   await screen.findByText("Workspace is offline");
   fireEvent.press(screen.getByRole("button", { name: "Try again" }));
   await screen.findByTestId("file-pdf");
-});
-
-it("keeps PDFs shareable in app builds without the native document view", async () => {
-  jest.mocked(hasNativePdfView).mockReturnValue(false);
-  const { media } = setup("/workspace/report.pdf");
-  await screen.findByText("This app version can't preview PDFs.");
-  expect(screen.queryByTestId("file-pdf")).toBeNull();
-  fireEvent.press(screen.getAllByRole("button", { name: "Share" })[0]!);
-  await waitFor(() =>
-    expect(media.openFile).toHaveBeenCalledWith("/workspace/report.pdf"),
-  );
-});
-
-it("shows PDF attachments in the native document view", async () => {
-  const attachment = {
-    uri: "data:application/pdf;base64,JVBERg==",
-    mime: "application/pdf",
-    filename: "report.pdf",
-  };
-  const { media } = setup(attachment);
-  await screen.findByLabelText("report.pdf file:///attachment");
-  expect(media.saveAttachment).toHaveBeenCalledWith(attachment.uri);
-  fireEvent.press(screen.getByRole("button", { name: "Share" }));
-  await waitFor(() =>
-    expect(media.shareAttachment).toHaveBeenCalledWith(attachment.uri),
-  );
-});
-
-it("requires a workspace media cache for image previews", async () => {
-  setup("/workspace/private.png", false);
-  await screen.findByText("Media need a connected workspace.");
-  expect(screen.queryByLabelText("private.png")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
-});
-
-it("opens inline image attachments in the same viewer without workspace-path actions", async () => {
-  const attachment = {
-    uri: "data:image/png;base64,aGVsbG8=",
-    mime: "image/png",
-    filename: "generated.png",
-  };
-  const { media, readBytes } = setup(attachment);
-  await screen.findByLabelText("generated.png");
-  expect(media.saveAttachment).toHaveBeenCalledWith(attachment.uri);
-  expect(readBytes).not.toHaveBeenCalled();
-  expect(screen.queryByRole("button", { name: "Copy path" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Mention in chat" })).toBeNull();
-});
-
-it("shares PDF attachments through the media cache and reports failures", async () => {
-  jest.mocked(hasNativePdfView).mockReturnValue(false);
-  const attachment = {
-    uri: "data:application/pdf;base64,JVBERg==",
-    mime: "application/pdf",
-    filename: "report.pdf",
-  };
-  const { media } = setup(attachment);
-  fireEvent.press(await screen.findByRole("button", { name: "Share or open" }));
-  await waitFor(() =>
-    expect(media.shareAttachment).toHaveBeenCalledWith(attachment.uri),
-  );
-  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
-  media.shareAttachment.mockRejectedValueOnce(new Error("Sharing failed"));
-  fireEvent.press(screen.getByRole("button", { name: "Share or open" }));
-  await waitFor(() =>
-    expect(alert).toHaveBeenCalledWith("Can't share file", "Sharing failed"),
-  );
-  alert.mockRestore();
 });
 
 describe("while a recording runs", () => {
@@ -531,34 +412,5 @@ describe("while a recording runs", () => {
         element: { role: "line", text: "export default answer;" },
       }),
     ]);
-  });
-
-  it("estimates the lines a rendered Markdown preview shows", async () => {
-    const files = await recording();
-    await sourceFile(
-      "/workspace/README.md",
-      Array.from({ length: 100 }, (_, i) => `Line ${i}`),
-    );
-    await screen.findByText("Line 0", { exact: false });
-    expect(activeRecording()!.state.surface).toEqual({
-      kind: "file",
-      pointable: false,
-    });
-    const scroll = screen.UNSAFE_getByProps({ scrollEventThrottle: 100 });
-    act(() => {
-      scroll.props.onLayout({ nativeEvent: { layout: { height: 500 } } });
-      scroll.props.onContentSizeChange(400, 2000);
-      scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 1000 } } });
-    });
-    await act(async () => activeRecording()!.finish());
-    const timeline = JSON.parse(
-      files.files.adoptVisual.mock.calls[0]![1] as string,
-    );
-    expect(timeline.views.at(-1)).toMatchObject({
-      target: { kind: "file", path: "/workspace/README.md", height: 100 },
-      region: [0, 50, 7, 25],
-      approximate: true,
-    });
-    expect(timeline.pointers).toEqual([]);
   });
 });

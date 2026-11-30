@@ -6,7 +6,6 @@ import {
   keyCommand,
   parseDesktopViewerMessage,
   pointerCommand,
-  scrollCommand,
   textCommand,
 } from "./viewerBridge";
 import { DESKTOP_KEYS } from "./desktopKeys";
@@ -115,18 +114,6 @@ describe("KasmVNC page bridge", () => {
     });
   });
 
-  it("keeps the page from staying wide while the view shrinks", () => {
-    const meta = document.createElement("meta");
-    meta.name = "viewport";
-    meta.content = "width=device-width,initial-scale=1";
-    document.head.append(meta);
-    delete (window as { __opencuriaDesktop?: unknown }).__opencuriaDesktop;
-    run(DESKTOP_VIEWER_BRIDGE);
-    expect(meta.content).toBe(
-      "width=device-width,initial-scale=1,shrink-to-fit=no",
-    );
-  });
-
   it("replays a click as canvas mouse events at the framebuffer pixel", () => {
     run(pointerCommand(960, 540, 1));
     run(pointerCommand(960, 540, 0));
@@ -144,16 +131,6 @@ describe("KasmVNC page bridge", () => {
       buttons: 1,
     });
     expect(events[3]).toMatchObject({ button: 0, buttons: 0 });
-  });
-
-  it("right-clicks and scrolls with the X11 button mapping", () => {
-    run(pointerCommand(10, 10, 2));
-    expect(events.find((event) => event.type === "mousedown")).toMatchObject({
-      button: 2,
-      buttons: 2,
-    });
-    run(scrollCommand(10, 10, 0, 120));
-    expect(events.at(-1)).toMatchObject({ type: "wheel", deltaY: 120 });
   });
 
   it("holds modifiers around a key and releases them afterwards", () => {

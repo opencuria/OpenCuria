@@ -194,13 +194,6 @@ export const styles = StyleSheet.create({
   codeText: { fontSize: 12, lineHeight: 18, fontFamily: "monospace" },
   diff: { maxHeight: 320, padding: 12, borderRadius: 12, marginBottom: 8 },
   diffText: { fontFamily: "monospace", fontSize: 12, lineHeight: 18 },
-  attachmentImage: { width: "100%", height: 220, borderRadius: 12 },
-  toolAttachmentImage: {
-    width: "100%",
-    minHeight: 44,
-    alignItems: "flex-start",
-    gap: 5,
-  },
   pdfCard: {
     minHeight: 52,
     borderRadius: 13,

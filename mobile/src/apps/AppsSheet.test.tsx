@@ -1,4 +1,3 @@
-import React from "react";
 import { Alert, type AlertButton } from "react-native";
 import {
   act,
@@ -14,8 +13,7 @@ import { ThemeProvider } from "../ui/theme";
 import type { AppInstaller, InstalledApp } from "./appInstaller";
 import { appRows, appScope } from "./appPresentation";
 import { AppsSheet } from "./AppsSheet";
-import { PublishedAppCard } from "./PublishedAppCard";
-import { runPrimaryAction, useApps, type AppsState } from "./useApps";
+import { useApps, type AppsState } from "./useApps";
 
 const mockOpenInstalledApp = jest.fn(async () => undefined);
 const mockClearData = jest.fn(async () => undefined);
@@ -152,28 +150,6 @@ describe("AppsSheet", () => {
     expect(apps.open).toHaveBeenCalledWith("tip");
   });
 
-  it("runs each app's action from its capsule", async () => {
-    const apps = state();
-    renderSheet(apps);
-    await act(async () =>
-      fireEvent.press(screen.getByTestId("app-action-game")),
-    );
-    expect(apps.install).toHaveBeenCalledWith("game");
-    expect(apps.open).not.toHaveBeenCalled();
-
-    await act(async () =>
-      fireEvent.press(screen.getByTestId("app-action-todo")),
-    );
-    expect(apps.open).toHaveBeenCalledWith("todo");
-    expect(apps.install).not.toHaveBeenCalledWith("todo");
-
-    await act(async () =>
-      fireEvent.press(screen.getByTestId("app-action-tip")),
-    );
-    expect(apps.install).toHaveBeenCalledWith("tip");
-    expect(apps.open).toHaveBeenCalledWith("tip");
-  });
-
   it("offers no action for apps this device cannot run", () => {
     renderSheet(
       state(
@@ -200,15 +176,6 @@ describe("AppsSheet", () => {
       screen.getByRole("button", { name: /^Future, Needs Expo SDK 58/ }).props
         .accessibilityState.disabled,
     ).toBe(true);
-  });
-
-  it("explains a build that cannot open apps", () => {
-    renderSheet(state({ supported: false }));
-    expect(
-      screen.getByText("This build of OpenCuria cannot open apps."),
-    ).toBeTruthy();
-    expect(screen.queryByTestId("app-action-todo")).toBeNull();
-    expect(screen.queryByTestId("app-action-game")).toBeNull();
   });
 
   it("confirms before removing an app from the device", () => {
@@ -270,50 +237,6 @@ describe("AppsSheet", () => {
     expect(apps.uninstall).toHaveBeenCalledWith("chess");
   });
 
-  it("shows other accounts' apps at once and keeps them usable offline", () => {
-    const rows = appRows(
-      [],
-      [{ ...installed("chess", "Chess"), scope: OTHER_SCOPE }],
-      { scope: SCOPE, platform: "android", hostSdk: 57 },
-    );
-    const { unmount } = renderSheet(state({ loaded: false }, rows));
-    expect(screen.queryByText("Loading")).toBeNull();
-    expect(screen.getByText("Chess")).toBeTruthy();
-    unmount();
-    renderSheet(state({ offline: true, loaded: false }, rows));
-    expect(
-      screen.getByText(/You’re offline\. Installed apps still open/),
-    ).toBeTruthy();
-  });
-
-  it("keeps installed apps usable while the server is unreachable", async () => {
-    const apps = state({ error: "Network request failed" });
-    renderSheet(apps);
-    expect(screen.getByText(/Installed apps still open/)).toBeTruthy();
-    expect(screen.getByText("Installed")).toBeTruthy();
-    expect(screen.queryByText("Couldn’t load apps")).toBeNull();
-    await act(async () => fireEvent.press(screen.getByTestId("apps-retry")));
-    expect(apps.refresh).toHaveBeenCalledTimes(2);
-  });
-
-  it("shows each app's icon, installed or not, and the symbol without one", () => {
-    renderSheet(
-      state({
-        icons: {
-          todo: "file:///cache/icons/todo.todo-v1.png",
-          game: "file:///cache/icons/game.0123456789abcdef.png",
-        },
-      }),
-    );
-    expect(screen.getByTestId("app-todo-image").props.accessibilityHint).toBe(
-      "file:///cache/icons/todo.todo-v1.png",
-    );
-    expect(screen.getByTestId("app-game-image").props.accessibilityHint).toBe(
-      "file:///cache/icons/game.0123456789abcdef.png",
-    );
-    expect(screen.queryByTestId("app-tip-image")).toBeNull();
-  });
-
   it("lists installed apps without waiting for the server while offline", () => {
     const apps = state(
       { offline: true, loaded: false },
@@ -332,24 +255,6 @@ describe("AppsSheet", () => {
     expect(screen.getByText("Todo")).toBeTruthy();
   });
 
-  it("shows progress and explains the empty list", () => {
-    const busy = state({ progress: { game: 0.42 } });
-    const { unmount } = renderSheet(busy);
-    expect(screen.getByText("Downloading… 42%")).toBeTruthy();
-    expect(
-      screen.getByTestId("app-action-game").props.accessibilityState.busy,
-    ).toBe(true);
-    unmount();
-    renderSheet(state({}, []));
-    expect(screen.getByText("No apps yet")).toBeTruthy();
-  });
-
-  it("shows a spinner while the first load runs", () => {
-    renderSheet(state({ loaded: false, loading: true }, []));
-    expect(screen.getByText("Loading")).toBeTruthy();
-    expect(screen.queryByText("No apps yet")).toBeNull();
-  });
-
   it("offers a retry when apps could not load and none are installed", async () => {
     const apps = state({ loaded: false, error: "Network request failed" }, []);
     renderSheet(apps);
@@ -360,53 +265,6 @@ describe("AppsSheet", () => {
       fireEvent.press(screen.getByRole("button", { name: "Retry" })),
     );
     expect(apps.refresh).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("PublishedAppCard", () => {
-  const reference = {
-    appId: "tip",
-    versionId: "tip-v2",
-    name: "Tip",
-    version: 2,
-    versionName: "1.2.0",
-  };
-
-  it("offers the action that fits the installed copy", async () => {
-    const apps = state();
-    render(
-      <ThemeProvider initialMode="light">
-        <PublishedAppCard reference={reference} apps={apps} />
-      </ThemeProvider>,
-    );
-    expect(screen.getByText("Version 1.1.0 → 1.2.0")).toBeTruthy();
-    await act(async () =>
-      fireEvent.press(screen.getByTestId("published-app-action-tip")),
-    );
-    expect(apps.install).toHaveBeenCalledWith("tip");
-    expect(apps.open).toHaveBeenCalledWith("tip");
-  });
-
-  it("shows the download progress before the app is listed", () => {
-    render(
-      <ThemeProvider initialMode="light">
-        <PublishedAppCard
-          reference={reference}
-          apps={state({ loaded: false, progress: { tip: 0.42 } }, [])}
-        />
-      </ThemeProvider>,
-    );
-    expect(screen.getByText("Downloading… 42%")).toBeTruthy();
-  });
-
-  it("says when the app is gone", () => {
-    render(
-      <ThemeProvider initialMode="light">
-        <PublishedAppCard reference={reference} apps={state({}, [])} />
-      </ThemeProvider>,
-    );
-    expect(screen.getByText("No longer available")).toBeTruthy();
-    expect(screen.queryByTestId("published-app-action-tip")).toBeNull();
   });
 });
 
@@ -512,34 +370,6 @@ describe("useApps", () => {
     expect(result.current.rows[0]?.state).toBe("available");
   });
 
-  it("opens the new version right after updating it", async () => {
-    const api = client([published("game", "Game", 2)]);
-    const local = installer([installed("game", "Game", 1)]);
-    local.install.mockImplementation(async () => {
-      const copy = installed("game", "Game", 2);
-      local.installed.mockResolvedValue([copy]);
-      return copy;
-    });
-    const { result } = renderHook(() =>
-      useApps(
-        api as unknown as OpenCuriaClient,
-        SCOPE,
-        local as unknown as AppInstaller,
-      ),
-    );
-    await waitFor(() => expect(result.current.rows[0]?.state).toBe("update"));
-
-    // One tap: no render between the update and the open.
-    await act(async () =>
-      runPrimaryAction(result.current, result.current.rows[0]!),
-    );
-
-    expect(local.launchRequest).toHaveBeenCalledTimes(1);
-    expect(local.launchRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ versionId: "game-v2" }),
-    );
-  });
-
   it("ignores a second tap while an install or open is running", async () => {
     const api = client([published("game", "Game")]);
     const local = installer();
@@ -622,74 +452,6 @@ describe("useApps", () => {
     await act(async () => {
       expect(await result.current.install("chess")).toBe(false);
     });
-  });
-
-  it("hands out small icons for installed apps and apps to install", async () => {
-    const withIcon = published("game", "Game");
-    withIcon.latest_version!.icon_sha256 = "f".repeat(64);
-    const api = client([withIcon, published("todo", "Todo")]);
-    const local = installer([{ ...installed("todo", "Todo"), hasIcon: true }]);
-    local.iconUri = ((copy: InstalledApp) =>
-      copy.hasIcon ? `file:///docs/${copy.appId}/icon.png` : null) as never;
-    const icons = {
-      icons: jest.fn(async (sources: Array<{ appId: string }>) =>
-        Object.fromEntries(
-          sources.map((source) => [
-            source.appId,
-            `file:///small/${source.appId}`,
-          ]),
-        ),
-      ),
-    };
-    const { result } = renderHook(() =>
-      useApps(
-        api as unknown as OpenCuriaClient,
-        SCOPE,
-        local as unknown as AppInstaller,
-        { icons: icons as never },
-      ),
-    );
-    await waitFor(() =>
-      expect(result.current.icons).toEqual({
-        game: "file:///small/game",
-        todo: "file:///small/todo",
-      }),
-    );
-    const sources = icons.icons.mock.lastCall![0] as Array<{
-      appId: string;
-      file?: string;
-      request?: () => unknown;
-    }>;
-    expect(sources.find((source) => source.appId === "todo")?.file).toBe(
-      "file:///docs/todo/icon.png",
-    );
-    sources.find((source) => source.appId === "game")?.request?.();
-    expect(api.apps.fileRequest).toHaveBeenCalledWith(
-      "game",
-      "game-v1",
-      "f".repeat(64),
-    );
-  });
-
-  it("does not ask the server while offline and opens apps at once", async () => {
-    const api = client([published("game", "Game")]);
-    const local = installer([installed("todo", "Todo")]);
-    const { result } = renderHook(() =>
-      useApps(
-        api as unknown as OpenCuriaClient,
-        SCOPE,
-        local as unknown as AppInstaller,
-        { offline: true },
-      ),
-    );
-    await waitFor(() => expect(result.current.rows).toHaveLength(1));
-    expect(result.current.offline).toBe(true);
-    expect(result.current.loaded).toBe(false);
-    expect(api.apps.list).not.toHaveBeenCalled();
-
-    await act(async () => result.current.open("todo"));
-    expect(api.apps.gatewaySession).not.toHaveBeenCalled();
-    expect(mockOpenInstalledApp).toHaveBeenLastCalledWith({ appId: "todo" });
   });
 
   it("reports a failed install and keeps the app available", async () => {

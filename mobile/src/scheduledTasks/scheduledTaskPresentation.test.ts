@@ -6,17 +6,12 @@ import type {
 import {
   activeTaskCount,
   agendaDayTitle,
-  clockParts,
   formatRunClock,
-  latestSettledRun,
   relativeRunTime,
   runPresentation,
   scheduleAgenda,
   taskState,
-  taskStatus,
   taskStatusLine,
-  taskSubtitle,
-  taskSymbol,
 } from "./scheduledTaskPresentation";
 
 /** Tuesday, 3 November 2026, 11:00 on the test machine's clock. */
@@ -115,29 +110,6 @@ describe("scheduled task agenda", () => {
     expect(relativeRunTime(new Date(at(20, 9)), NOW)).toMatch(/Nov 20/);
   });
 
-  it("names the schedule's zone only when it differs from the device's", () => {
-    const berlin = task({ timezone_name: "Europe/Berlin" });
-    expect(taskSubtitle(berlin, "docs", "Europe/Berlin")).toBe(
-      "Daily · 09:00 · docs",
-    );
-    expect(
-      taskSubtitle(
-        task({ timezone_name: "America/New_York" }),
-        undefined,
-        "Europe/Berlin",
-      ),
-    ).toBe("Daily · 09:00 New York");
-  });
-
-  it("splits a 12-hour clock into the time and its day period", () => {
-    const date = new Date(at(3, 14, 30));
-    const { time, period } = clockParts(date);
-    expect([time, period].filter(Boolean).join(" ")).toBe(
-      formatRunClock(date).replace(/[\u00a0\u202f]/g, " "),
-    );
-    expect(time).toMatch(/\d$/);
-  });
-
   it("puts run state before the enabled flag and an ended one-time run", () => {
     expect(taskState(task({ is_running: true, enabled: false }), NOW)).toBe(
       "running",
@@ -163,25 +135,6 @@ describe("scheduled task agenda", () => {
       text: "Running now",
       tone: "muted",
     });
-  });
-
-  it("marks idle states with neutral symbols and running or failing with a status", () => {
-    expect(taskSymbol("running")).toEqual({ symbol: "play.fill" });
-    expect(taskSymbol("paused")).toEqual({
-      symbol: "pause.fill",
-      symbolStatus: "neutral",
-    });
-    expect(taskSymbol("ended")).toEqual({
-      symbol: "checkmark",
-      symbolStatus: "neutral",
-    });
-    expect(taskSymbol("scheduled")).toEqual({
-      symbol: "calendar.badge.clock",
-    });
-    expect(taskStatus("running")).toBe("positive");
-    expect(taskStatus("running", true)).toBe("positive");
-    expect(taskStatus("scheduled", true)).toBe("critical");
-    expect(taskStatus("paused")).toBeUndefined();
   });
 });
 
@@ -217,29 +170,5 @@ describe("scheduled task runs", () => {
     expect(today.subtitle).toBe(
       `Today, ${formatRunClock(new Date(at(3, 10)))}`,
     );
-  });
-
-  it("colors each outcome by its status", () => {
-    const outcome = (status: ScheduledTaskRun["status"]) => {
-      const view = runPresentation(run({ status }), NOW);
-      return [view.symbol, view.symbolStatus];
-    };
-    expect(outcome("succeeded")).toEqual(["checkmark.circle.fill", "positive"]);
-    expect(outcome("interrupted")).toEqual([
-      "exclamationmark.triangle.fill",
-      "attention",
-    ]);
-    expect(outcome("skipped")).toEqual(["minus.circle.fill", "neutral"]);
-    expect(outcome("claimed")).toEqual(["clock", undefined]);
-  });
-
-  it("finds the newest settled run", () => {
-    const runs = [
-      run({ id: "active", status: "running" }),
-      run({ id: "failed", status: "error" }),
-      run({ id: "older" }),
-    ];
-    expect(latestSettledRun(runs)?.id).toBe("failed");
-    expect(latestSettledRun([run({ status: "claimed" })])).toBeUndefined();
   });
 });

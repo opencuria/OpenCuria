@@ -23,7 +23,6 @@ import {
   conversationFromSession,
 } from "../../offline/savedChats";
 import { useSession } from "../../screens/SessionContext";
-import type { FileViewerTarget } from "../../tools/files/FileViewerSheet";
 import { errorMessage } from "../../ui/formStates";
 import { useVoiceDictation } from "../../voice/useVoiceDictation";
 import { ChatController } from "../chat/chatController";
@@ -158,7 +157,7 @@ export function useWorkspaceChat(options: WorkspaceChatOptions = {}) {
   const [error, setError] = useState<string | null>(null);
   const [sheet, setSheet] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
-  const [file, setFile] = useState<FileViewerTarget | null>(null);
+  const [file, setFile] = useState<string | null>(null);
   const [offlineNoticeHidden, setOfflineNoticeHidden] = useState(false);
   const [noticeInset, setNoticeInset] = useState(0);
 
@@ -568,7 +567,7 @@ export function useWorkspaceChat(options: WorkspaceChatOptions = {}) {
         setSheet(null);
         setFile(null);
       };
-  const openFile = (target: FileViewerTarget) => {
+  const openFile = (target: string) => {
     setFile(target);
     openSheet("file");
   };

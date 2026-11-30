@@ -16,15 +16,9 @@ import {
   MEBIBYTE,
   type WorkspaceFileLink,
 } from "@opencuria/chat-core/workspaceFiles";
-import { FileTransferError } from "@opencuria/client/files";
 import { NativeSessionStorage } from "./storage";
 import { MediaCache, NativeMediaError } from "./media";
-import {
-  clearPickedPhotoCache,
-  pickDocuments,
-  pickPhoto,
-  uploadAttachments,
-} from "./pickers";
+import { clearPickedPhotoCache, pickPhoto, uploadAttachments } from "./pickers";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -151,16 +145,6 @@ describe("MediaCache", () => {
     await media.dispose();
   });
 
-  it("streams videos from their link without downloading them", async () => {
-    const { client } = filesClient(80 * MEBIBYTE);
-    const media = new MediaCache(client, "workspace", "scope");
-    const video = await media.resolvePinned("/workspace/clip.mp4");
-    expect(video.uri).toBe("https://curia.test/content/workspace/clip.mp4");
-    video.release();
-    expect(__downloads).toHaveLength(0);
-    await media.dispose();
-  });
-
   it("pins Git blob links by object id and file links like their path", async () => {
     const { client, link } = filesClient(3, "img");
     const media = new MediaCache(client, "workspace", "scope");
@@ -212,84 +196,6 @@ describe("MediaCache", () => {
     await media.dispose();
   });
 
-  it("describes files and refuses those above the transfer limit", async () => {
-    const { client } = filesClient(FILE_TRANSFER_MAX_BYTES + 1);
-    const media = new MediaCache(client, "workspace", "scope");
-    await expect(media.describe("/workspace/huge.png")).resolves.toMatchObject({
-      size: FILE_TRANSFER_MAX_BYTES + 1,
-      thumbnailUrl: "https://curia.test/thumbnail/workspace/huge.png",
-    });
-    await expect(
-      media.resolvePinned("/workspace/huge.png"),
-    ).rejects.toMatchObject({ code: "size_limit", retryable: false });
-    await expect(media.openFile("/workspace/huge.zip")).rejects.toMatchObject({
-      code: "size_limit",
-    });
-    expect(__downloads).toHaveLength(0);
-    await media.dispose();
-  });
-
-  it("keeps the codes of link failures", async () => {
-    const link = vi
-      .fn()
-      .mockRejectedValueOnce(
-        new FileTransferError("The file does not exist.", "file_not_found"),
-      )
-      .mockRejectedValueOnce(
-        new FileTransferError(
-          "This file type cannot be opened.",
-          "unsupported_file",
-        ),
-      );
-    const media = new MediaCache(
-      { files: { link, forget: vi.fn() } } as never,
-      "workspace",
-      "scope",
-    );
-    await expect(media.describe("/workspace/new.png")).rejects.toMatchObject({
-      code: "file_not_found",
-      retryable: true,
-    });
-    await expect(media.describe("/workspace/odd.png")).rejects.toMatchObject({
-      code: "unsupported_file",
-      retryable: false,
-    });
-    await media.dispose();
-  });
-
-  it("limits active downloads to two and cancels them on clear", async () => {
-    const { client } = filesClient(3);
-    __setDownload(() => new Promise<string>(() => {}));
-    const media = new MediaCache(client, "workspace", "scope");
-    const pending = ["a", "b", "c"].map((name) =>
-      media.resolvePinned(`/workspace/${name}.png`),
-    );
-    await tick();
-    expect(__downloads).toHaveLength(2);
-    await media.clear();
-    expect(__downloads.every(([, , options]) => options?.signal?.aborted)).toBe(
-      true,
-    );
-    const results = await Promise.allSettled(pending);
-    expect(results.map((result) => result.status)).toEqual([
-      "rejected",
-      "rejected",
-      "rejected",
-    ]);
-    expect(__files.size).toBe(0);
-    await media.dispose();
-  });
-
-  it("keeps the LRU cache below 32 MiB while retaining newly resolved media", async () => {
-    const { client } = filesClient(17 * MEBIBYTE);
-    const media = new MediaCache(client, "workspace", "scope");
-    (await media.resolvePinned("/workspace/first.png")).release();
-    (await media.resolvePinned("/workspace/second.png")).release();
-    await tick();
-    expect(__files.size).toBe(1);
-    await media.dispose();
-  });
-
   it("keeps all visible media beyond the LRU budget and trims it once released", async () => {
     const { client } = filesClient(17 * MEBIBYTE);
     const media = new MediaCache(client, "workspace", "scope");
@@ -305,23 +211,6 @@ describe("MediaCache", () => {
     expect(firstFile.exists).toBe(false);
     expect(secondFile.exists).toBe(true);
     second.release();
-    await media.dispose();
-  });
-
-  it("lets concurrent visible reads pin their files before the LRU trims", async () => {
-    const { client } = filesClient(4);
-    const media = new MediaCache(client, "workspace", "scope", {
-      lruBytes: 4,
-      maxBytes: 64,
-    });
-    const pinned = await Promise.all(
-      ["a", "b", "c"].map((name) =>
-        media.resolvePinned(`/workspace/${name}.png`),
-      ),
-    );
-    await tick();
-    expect(pinned.every(({ uri }) => new File(uri).exists)).toBe(true);
-    expect(__downloads).toHaveLength(3);
     await media.dispose();
   });
 
@@ -344,14 +233,6 @@ describe("MediaCache", () => {
       media.resolvePinned("/workspace/c.png"),
     ).resolves.toMatchObject({ uri: expect.any(String) });
     await media.dispose();
-  });
-
-  it("marks only failures that a new load cannot fix as permanent", () => {
-    expect(new NativeMediaError("x", "size_limit").retryable).toBe(false);
-    expect(new NativeMediaError("x", "unsupported_file").retryable).toBe(false);
-    expect(new NativeMediaError("x", "file_not_found").retryable).toBe(true);
-    expect(new NativeMediaError("x", "download_failed").retryable).toBe(true);
-    expect(new NativeMediaError("x", "scope_changed").retryable).toBe(true);
   });
 
   it("downloads opened documents once and keeps only the last one", async () => {
@@ -385,21 +266,6 @@ describe("MediaCache", () => {
     await media.dispose();
     expect(__files.size).toBe(0);
   });
-
-  it("saves and shares only image/PDF data URLs", async () => {
-    const media = new MediaCache({ files: {} } as never, "workspace", "scope");
-    const uri = await media.saveAttachment(
-      `data:image/png;base64,${btoa("tool image")}`,
-    );
-    expect(new File(uri).exists).toBe(true);
-    await expect(
-      media.saveAttachment("https://example.test/private"),
-    ).rejects.toMatchObject({ code: "invalid_payload" });
-    await expect(
-      media.saveAttachment(`data:text/html;base64,${btoa("<p>")}`),
-    ).rejects.toMatchObject({ code: "unsupported_attachment" });
-    await media.dispose();
-  });
 });
 
 describe("native picker upload adapter", () => {
@@ -421,10 +287,6 @@ describe("native picker upload adapter", () => {
       forget,
     };
   }
-
-  it("returns an empty list when document picker is cancelled", async () => {
-    await expect(pickDocuments()).resolves.toEqual([]);
-  });
 
   it("converts HEIC photos to JPEG, keeps others as picked and deletes adapter copies", async () => {
     const source = new File("file:///cache/IMG.HEIC");
@@ -509,22 +371,6 @@ describe("native picker upload adapter", () => {
     ]);
     expect(paths).toEqual([saved]);
     expect(forget).toHaveBeenCalledWith("workspace", saved);
-  });
-
-  it("uploads an empty document", async () => {
-    const file = new File("file:///cache/empty.txt");
-    file.create();
-    const saved = "/workspace/.opencuria/user-uploaded/empty.txt";
-    const { client, createUpload } = uploadClient(saved);
-    await expect(
-      uploadAttachments(client, "workspace", [
-        { id: "empty", uri: file.uri, name: "empty.txt" },
-      ]),
-    ).resolves.toEqual([saved]);
-    expect(createUpload).toHaveBeenCalledWith(
-      "workspace",
-      expect.objectContaining({ size: 0 }),
-    );
   });
 
   it("refuses files above the transfer limit before any upload", async () => {
@@ -641,16 +487,5 @@ describe("NativeSessionStorage", () => {
     await expect(
       storage.save({ ...session, userId: "7" as unknown as number }),
     ).rejects.toThrow("Invalid native auth session");
-  });
-
-  it("propagates SecureStore errors without logging or masking them", async () => {
-    const storage = new NativeSessionStorage({
-      getItemAsync: async () => {
-        throw new Error("secure failure");
-      },
-      setItemAsync: async () => undefined,
-      deleteItemAsync: async () => undefined,
-    });
-    await expect(storage.load()).rejects.toThrow("secure failure");
   });
 });

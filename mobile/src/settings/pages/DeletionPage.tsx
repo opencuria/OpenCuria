@@ -9,7 +9,7 @@ import type {
 import type { NativeFormRow, NativeFormSection } from "../../ui/NativeForm.types";
 import { errorRows } from "../../ui/formStates";
 import { showToast } from "../../ui/toast";
-import { errorMessage } from "../resources";
+import { errorMessage } from "../../ui/formStates";
 import { route } from "../routes";
 import { useSettings } from "../SettingsContext";
 import { SettingsPage } from "../SettingsPage";

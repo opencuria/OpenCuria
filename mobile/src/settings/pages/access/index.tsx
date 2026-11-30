@@ -9,13 +9,12 @@ import { NewApiKeyPage } from "./NewApiKeyPage";
 import { NewCredentialPage } from "./NewCredentialPage";
 import { NewCredentialServicePage } from "./NewCredentialServicePage";
 import { PluginEditorPage } from "./PluginEditorPage";
+import { PluginMcpImportPage, PluginMcpPage } from "./PluginMcpPages";
 import {
-  PluginMcpImportPage,
-  PluginMcpPage,
   PluginRequirementPage,
   PluginRequirementsPage,
-  PluginSkillPage,
-} from "./PluginEntryPages";
+} from "./PluginRequirementPages";
+import { PluginSkillPage } from "./PluginSkillPage";
 import { PluginPage } from "./PluginPage";
 import { PluginSkillViewPage } from "./PluginSkillViewPage";
 import { PluginsPage } from "./PluginsPage";

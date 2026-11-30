@@ -43,9 +43,6 @@ import {
 import {
   autoStopLabel,
   canRecreate,
-  formatDisk,
-  formatMemory,
-  formatVcpus,
   resetActionTitle,
   statusTextTone,
   workspaceImageLabel,

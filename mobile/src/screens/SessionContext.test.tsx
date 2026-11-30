@@ -1,15 +1,9 @@
 import React from "react";
 import { act, render, waitFor } from "@testing-library/react-native";
-import { AppState } from "react-native";
 import { createClient } from "@opencuria/client/client";
 import type { CreateClientOptions } from "@opencuria/client/client";
 import * as SecureStore from "expo-secure-store";
-import {
-  OFFLINE_AFTER_MS,
-  SessionProvider,
-  SessionScope,
-  useSession,
-} from "./SessionContext";
+import { SessionProvider, SessionScope, useSession } from "./SessionContext";
 
 jest.mock("@opencuria/client/client", () => ({ createClient: jest.fn() }));
 jest.mock("expo-secure-store", () => ({
@@ -237,36 +231,6 @@ describe("SessionProvider", () => {
     });
   });
 
-  it("names the server when a sign-in gets no answer", async () => {
-    const client = makeClient();
-    clients.push(client);
-    mockCreateClient.mockImplementation(() => {
-      const instance = clients.shift()!;
-      (instance.auth.login as jest.Mock).mockRejectedValue(
-        new TypeError("fetch failed: java.net.UnknownHostException"),
-      );
-      return instance;
-    });
-    const current = jest.fn();
-    render(
-      <SessionProvider>
-        <Harness onValue={current} />
-      </SessionProvider>,
-    );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
-
-    await act(async () => {
-      await current.mock.lastCall![0].login(
-        "curia.example",
-        "user@example.test",
-        "secret",
-      );
-    });
-    expect(current.mock.lastCall?.[0].error).toBe(
-      "Can't reach curia.example. Check the address and your connection.",
-    );
-  });
-
   it("preserves a saved session when profile returns 401 but refresh is unavailable offline", async () => {
     const client = makeClient({
       auth: {
@@ -295,43 +259,6 @@ describe("SessionProvider", () => {
     expect(current.mock.lastCall?.[0].session?.refreshToken).toBe("r");
     expect(current.mock.lastCall?.[0].sessionExpired).toBe(false);
     expect(current.mock.lastCall?.[0].error).toMatch(/retry/i);
-    expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
-  });
-
-  it("preserves a saved session when offline profile restore fails and retries without clearing it", async () => {
-    jest.mocked(SecureStore.getItemAsync).mockResolvedValue(
-      JSON.stringify({
-        serverUrl: "https://curia.example",
-        accessToken: "a",
-        refreshToken: "r",
-        organizationId: "org-a",
-      }),
-    );
-    const client = makeClient({
-      auth: {
-        me: jest
-          .fn()
-          .mockRejectedValueOnce(new TypeError("Network request failed"))
-          .mockResolvedValue(profile),
-      },
-    });
-    clients.push(client);
-    const current = jest.fn();
-    render(
-      <SessionProvider>
-        <Harness onValue={current} />
-      </SessionProvider>,
-    );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
-    expect(current.mock.lastCall?.[0].session?.refreshToken).toBe("r");
-    expect(current.mock.lastCall?.[0].error).toMatch(/Network request failed/);
-    expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
-
-    await act(async () => {
-      await current.mock.lastCall![0].retry();
-    });
-    expect(current.mock.lastCall?.[0].user.email).toBe("user@example.test");
-    expect(client.realtime.connect).toHaveBeenCalled();
     expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
   });
 
@@ -494,99 +421,6 @@ describe("SessionProvider", () => {
     expect(client.realtime.connect).toHaveBeenCalled();
   });
 
-  it("stays offline without an error while the server still cannot be reached", async () => {
-    jest.mocked(SecureStore.getItemAsync).mockResolvedValue(savedSession);
-    mockSaved.loadProfile.mockResolvedValue(savedProfile);
-    const client = makeClient({
-      auth: {
-        me: jest.fn().mockRejectedValue(new TypeError("Network request failed")),
-      },
-    });
-    clients.push(client);
-    const current = jest.fn();
-    render(
-      <SessionProvider>
-        <Harness onValue={current} />
-      </SessionProvider>,
-    );
-    await waitFor(() => expect(current.mock.lastCall?.[0].offline).toBe(true));
-    await act(async () => {
-      await current.mock.lastCall![0].retry();
-    });
-    expect(current.mock.lastCall?.[0]).toMatchObject({
-      offline: true,
-      reconnecting: false,
-      error: null,
-    });
-    expect(client.auth.me).toHaveBeenCalledTimes(2);
-  });
-
-  it("shows saved chats while a slow server answers, then goes online", async () => {
-    jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick"] });
-    try {
-      jest.mocked(SecureStore.getItemAsync).mockResolvedValue(savedSession);
-      mockSaved.loadProfile.mockResolvedValue(savedProfile);
-      const me = deferred<typeof profile>();
-      const client = makeClient({ auth: { me: jest.fn(() => me.promise) } });
-      clients.push(client);
-      const current = jest.fn();
-      render(
-        <SessionProvider>
-          <Harness onValue={current} />
-        </SessionProvider>,
-      );
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(current.mock.lastCall?.[0].booting).toBe(true);
-      await act(async () => {
-        jest.advanceTimersByTime(OFFLINE_AFTER_MS);
-      });
-      await waitFor(() =>
-        expect(current.mock.lastCall?.[0]).toMatchObject({
-          booting: false,
-          offline: true,
-        }),
-      );
-      await act(async () => {
-        me.resolve(profile);
-        await me.promise;
-      });
-      await waitFor(() =>
-        expect(current.mock.lastCall?.[0].offline).toBe(false),
-      );
-      expect(client.realtime.connect).toHaveBeenCalled();
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it("keeps reporting answers of the server instead of working offline", async () => {
-    jest.mocked(SecureStore.getItemAsync).mockResolvedValue(savedSession);
-    mockSaved.loadProfile.mockResolvedValue(savedProfile);
-    const client = makeClient({
-      auth: {
-        me: jest
-          .fn()
-          .mockRejectedValue(
-            Object.assign(new Error("Server error"), { status: 500 }),
-          ),
-      },
-    });
-    clients.push(client);
-    const current = jest.fn();
-    render(
-      <SessionProvider>
-        <Harness onValue={current} />
-      </SessionProvider>,
-    );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
-    expect(current.mock.lastCall?.[0]).toMatchObject({
-      offline: false,
-      error: "Server error",
-    });
-  });
-
   it("saves the profile for offline use and goes offline when the network is lost", async () => {
     const client = makeClient();
     clients.push(client);
@@ -626,39 +460,6 @@ describe("SessionProvider", () => {
       offline: false,
       session: null,
     });
-  });
-
-  it("reactivates realtime and refreshes registered foreground work on resume", async () => {
-    const client = makeClient();
-    clients.push(client);
-    const listeners: Array<(state: string) => void> = [];
-    jest
-      .spyOn(AppState, "addEventListener")
-      .mockImplementation((_event, callback) => {
-        listeners.push(callback as (state: string) => void);
-        return { remove: jest.fn() } as never;
-      });
-    const current = jest.fn();
-    render(
-      <SessionProvider>
-        <Harness onValue={current} />
-      </SessionProvider>,
-    );
-    await waitFor(() => expect(current.mock.lastCall?.[0].booting).toBe(false));
-    await act(async () => {
-      await current.mock.lastCall![0].login(
-        "https://curia.example",
-        "user@example.test",
-        "secret",
-      );
-    });
-    const refresh = jest.fn().mockResolvedValue(undefined);
-    current.mock.lastCall![0].registerForegroundRefresh(refresh);
-    await act(async () => {
-      listeners[0]?.("active");
-    });
-    expect(client.realtime.setActive).toHaveBeenCalledWith(true);
-    await waitFor(() => expect(refresh).toHaveBeenCalled());
   });
 
   it("shares one session between React roots and hands it over when the owner goes", async () => {

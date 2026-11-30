@@ -1,6 +1,4 @@
 import { Directory, File, Paths } from "expo-file-system";
-import * as Sharing from "expo-sharing";
-import { attachmentByteSize } from "@opencuria/chat-core/harnessAttachments";
 import {
   classifyWorkspaceFile,
   getWorkspaceFileExtension,
@@ -72,7 +70,7 @@ export interface PinnedWorkspaceMedia {
   release(): void;
 }
 
-type CacheKind = "image" | "document" | "attachment";
+type CacheKind = "image" | "document";
 type CacheEntry = {
   uri: string;
   mimeType: string;
@@ -101,10 +99,6 @@ export class MediaCache {
   private readonly pendingFiles = new Map<string, Promise<CacheEntry>>();
   private readonly waiters: TransferWaiter[] = [];
   private readonly activeTransfers = new Set<Promise<void>>();
-  private readonly savedAttachments = new Map<
-    string,
-    { key: string; mimeType: string; name: string }
-  >();
   private readonly temporaryFiles = new Set<string>();
   /** Cancels the downloads of the current generation. */
   private downloads = new AbortController();
@@ -254,87 +248,6 @@ export class MediaCache {
     return { uri: entry.uri, mimeType: entry.mimeType, name, kind };
   }
 
-  /**
-   * Persist a legacy inline image/PDF data URL (tool parts stored before
-   * workspace media) into this session's private cache. URLs are rejected.
-   */
-  async saveAttachment(data: string): Promise<string> {
-    const parsed = parseAttachmentDataUrl(data);
-    const generation = this.assertUsable();
-    return this.withTransfer(generation, async () => {
-      this.ensureDirectory();
-      const extension = extensionForMime(parsed.mimeType);
-      const file = new File(this.directory, `${randomId()}.${extension}`);
-      file.create({ intermediates: true });
-      this.temporaryFiles.add(file.uri);
-      const key = `attachment:${file.uri}`;
-      try {
-        file.write(parsed.base64, { encoding: "base64" });
-        if (file.size !== parsed.bytes) {
-          throw new NativeMediaError(
-            "The attachment could not be saved completely.",
-            "invalid_payload",
-          );
-        }
-        this.assertGeneration(generation);
-        this.cache.set(key, {
-          uri: file.uri,
-          mimeType: parsed.mimeType,
-          bytes: parsed.bytes,
-          lastUsed: ++this.useCounter,
-          pins: 0,
-          kind: "attachment",
-        });
-        this.temporaryFiles.delete(file.uri);
-        this.savedAttachments.set(file.uri, {
-          key,
-          mimeType: parsed.mimeType,
-          name: `attachment.${extension}`,
-        });
-        this.trimCache();
-        return file.uri;
-      } catch (error) {
-        this.deleteTemporary(file.uri);
-        this.cache.delete(key);
-        this.savedAttachments.delete(file.uri);
-        throw error;
-      }
-    });
-  }
-
-  /** Save and share a legacy inline image/PDF through the native share sheet. */
-  async shareAttachment(data: string): Promise<void> {
-    if (!(await Sharing.isAvailableAsync())) {
-      throw new NativeMediaError(
-        "Native file sharing is not available on this device.",
-        "sharing_unavailable",
-      );
-    }
-    const uri = await this.saveAttachment(data);
-    const saved = this.savedAttachments.get(uri);
-    const entry = saved ? this.cache.get(saved.key) : undefined;
-    if (!saved || !entry || !new File(uri).exists) {
-      throw new NativeMediaError(
-        "The attachment is no longer available. Save it again to share.",
-        "file_unavailable",
-      );
-    }
-    entry.pins += 1;
-    entry.lastUsed = ++this.useCounter;
-    try {
-      await Sharing.shareAsync(uri, {
-        mimeType: saved.mimeType,
-        dialogTitle: saved.name,
-      });
-    } finally {
-      entry.pins = Math.max(0, entry.pins - 1);
-      this.savedAttachments.delete(uri);
-      this.cache.delete(saved.key);
-      this.deleteTemporary(uri);
-      this.trimCache();
-    }
-  }
-
   /** Remove this scope's cache and pending ownership while keeping the adapter usable. */
   async clear(): Promise<void> {
     if (this.disposed)
@@ -347,7 +260,6 @@ export class MediaCache {
     for (const uri of [...this.cache.values()].map((entry) => entry.uri))
       this.deleteTemporary(uri);
     this.cache.clear();
-    this.savedAttachments.clear();
     this.openDocument = null;
     const active = [...this.activeTransfers];
     this.clearing = (async () => {
@@ -376,7 +288,6 @@ export class MediaCache {
       );
     }
     this.cache.clear();
-    this.savedAttachments.clear();
     this.openDocument = null;
     const active = [...this.activeTransfers];
     this.disposal = (async () => {
@@ -641,7 +552,6 @@ export class MediaCache {
     for (const [key, entry] of lru) {
       if (total <= this.lruBytes) break;
       this.cache.delete(key);
-      this.savedAttachments.delete(entry.uri);
       this.deleteTemporary(entry.uri);
       total -= entry.bytes;
     }
@@ -717,44 +627,6 @@ function toMediaError(error: unknown, fallback: string): NativeMediaError {
   const message =
     error instanceof Error && error.message ? error.message : fallback;
   return new NativeMediaError(message, code);
-}
-
-function parseAttachmentDataUrl(data: string): {
-  base64: string;
-  bytes: number;
-  mimeType: string;
-} {
-  const match = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([\s\S]*)$/i.exec(
-    data,
-  );
-  if (!match)
-    throw new NativeMediaError(
-      "Only inline image and PDF attachments can be shared.",
-      "invalid_payload",
-    );
-  const rawMime = match[1]!.toLowerCase();
-  const mimeType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
-  if (
-    !/^image\/(?:png|jpeg|gif|webp|avif)$/.test(mimeType) &&
-    mimeType !== "application/pdf"
-  ) {
-    throw new NativeMediaError(
-      "Only supported images and PDF attachments can be shared.",
-      "unsupported_attachment",
-    );
-  }
-  const bytes = attachmentByteSize(data);
-  if (bytes === null)
-    throw new NativeMediaError(
-      "The attachment contains invalid data.",
-      "invalid_payload",
-    );
-  if (!canTransferFile(bytes))
-    throw new NativeMediaError(
-      `The attachment is too large. ${fileTransferLimitMessage()}`,
-      "size_limit",
-    );
-  return { base64: match[2]!.replace(/\s+/g, ""), bytes, mimeType };
 }
 
 function safeMime(value?: string): string | null {

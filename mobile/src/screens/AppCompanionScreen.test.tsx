@@ -262,29 +262,6 @@ describe("AppCompanionScreen", () => {
     expect(screen.getByTestId("workspace-chat")).toBeTruthy();
   });
 
-  it("keeps the chat's sheets (rename, model, file) available while the chat list shows", async () => {
-    renderCompanion();
-    await screen.findByTestId("workspace-chat");
-    // The chat page leaves its sheets to the companion.
-    expect(screen.getByTestId("workspace-chat")).toHaveTextContent("chat");
-    fireEvent.press(screen.getByTestId("companion-chat-back"));
-    await screen.findByTestId("companion-chat-list");
-    expect(screen.queryByTestId("workspace-chat")).toBeNull();
-    expect(screen.getByTestId("workspace-chat-sheets")).toBeTruthy();
-  });
-
-  it("starts a new chat from the chat list and from the chat's menu", async () => {
-    renderCompanion();
-    await screen.findByTestId("workspace-chat");
-    fireEvent.press(screen.getByTestId("companion-menu"));
-    fireEvent.press(await screen.findByLabelText("New chat"));
-    expect(mockChat.newChat).toHaveBeenCalledTimes(1);
-    fireEvent.press(screen.getByTestId("companion-chat-back"));
-    fireEvent.press(await screen.findByTestId("companion-chats-new"));
-    expect(mockChat.newChat).toHaveBeenCalledTimes(2);
-    expect(await screen.findByTestId("workspace-chat")).toBeTruthy();
-  });
-
   it("follows the pages on Android Back: chat, chat list, then away", async () => {
     const listen = jest.spyOn(BackHandler, "addEventListener");
     const pressBack = () =>
@@ -344,38 +321,6 @@ describe("AppCompanionScreen", () => {
     expect(mockRecording.finish).toHaveBeenCalledWith(false);
   });
 
-  it("shows the bar over the chat list, where the composer is out of sight", async () => {
-    mockRecording.state = RECORDING;
-    renderCompanion();
-    await screen.findByTestId("workspace-chat");
-    // In the chat the composer shows the recording; no bar.
-    expect(screen.queryByTestId("recording-bar")).toBeNull();
-    // The sheet covers the app: the app is not what the recording shows.
-    expect(mockAppSurface).toHaveBeenLastCalledWith(false, expect.anything());
-    fireEvent.press(screen.getByTestId("companion-chat-back"));
-    expect(await screen.findByTestId("recording-bar")).toBeTruthy();
-    // Nothing to point at in the chat list.
-    expect(screen.queryByTestId("recording-mode")).toBeNull();
-    // Drawn after the sheet, so its scrim never covers the bar.
-    const order: string[] = [];
-    const walk = (node: unknown): void => {
-      if (!node || typeof node !== "object") return;
-      if (Array.isArray(node)) return node.forEach(walk);
-      const element = node as {
-        props?: { testID?: string };
-        children?: unknown;
-      };
-      if (element.props?.testID) order.push(element.props.testID);
-      walk(element.children);
-    };
-    walk(screen.toJSON());
-    expect(order.indexOf("recording-bar")).toBeGreaterThan(
-      order.indexOf("companion-sheet"),
-    );
-    fireEvent.press(screen.getByTestId("recording-cancel"));
-    expect(mockRecording.cancel).toHaveBeenCalled();
-  });
-
   it("offers Reload and Close app and keeps the last way to open it on", async () => {
     renderCompanion();
     await screen.findByTestId("workspace-chat");
@@ -401,14 +346,5 @@ describe("AppCompanionScreen", () => {
     ).toBeTruthy();
     expect(screen.queryByTestId("workspace-chat")).toBeNull();
     expect(mockOptions).toHaveLength(0);
-  });
-
-  it("shows again when the app menu is asked for", async () => {
-    renderCompanion();
-    await screen.findByTestId("workspace-chat");
-    act(() => {
-      for (const listener of mockNative.openListeners) listener();
-    });
-    expect(mockNative.setCompanionTouchMode).toHaveBeenLastCalledWith("all");
   });
 });

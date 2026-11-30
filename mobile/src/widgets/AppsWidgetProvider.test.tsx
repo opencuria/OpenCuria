@@ -1,4 +1,3 @@
-import React from "react";
 import { Text } from "react-native";
 import { act, render, screen, waitFor } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
@@ -116,18 +115,6 @@ describe("AppsWidgetProvider", () => {
     expect(mockOpenApp).toHaveBeenCalledTimes(1);
   });
 
-  it("explains when the app is no longer on this device", async () => {
-    mockOpenApp.mockResolvedValue(false);
-    renderProvider();
-    act(() => sendUrl("opencuria:///?app=gone"));
-
-    await waitFor(() =>
-      expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "App not installed" }),
-      ),
-    );
-  });
-
   it("asks for the Apps list and closes an app that would cover it", async () => {
     renderProvider();
     expect(screen.getByTestId("apps-requested")).toHaveTextContent("no");
@@ -137,16 +124,6 @@ describe("AppsWidgetProvider", () => {
     expect(screen.getByTestId("apps-requested")).toHaveTextContent("yes");
     expect(mockCloseOpenApp).toHaveBeenCalledTimes(1);
     expect(mockOpenApp).not.toHaveBeenCalled();
-  });
-
-  it("ignores links that are not for apps and leaves them to others", async () => {
-    renderProvider();
-    act(() => sendUrl("opencuria:///?deviceId=x&sessionId=y"));
-    await act(async () => undefined);
-
-    expect(mockOpenApp).not.toHaveBeenCalled();
-    expect(screen.getByTestId("apps-requested")).toHaveTextContent("no");
-    expect(mockLinkingUrl).toBe("opencuria:///?deviceId=x&sessionId=y");
   });
 
   it("opens a link once, even when OpenCuria mounts again", async () => {

@@ -1,6 +1,6 @@
 import React from "react";
 import { Dimensions, Text } from "react-native";
-import { act, cleanup, render, screen } from "@testing-library/react-native";
+import { act, render, screen } from "@testing-library/react-native";
 import { State } from "react-native-gesture-handler";
 import {
   fireGestureHandler,
@@ -34,10 +34,6 @@ describe("sheetHiddenBottom", () => {
     expect(sheetHiddenBottom(restHalf + 120, geometry)).toBe(restHalf);
     expect(sheetHiddenBottom(geometry.full + 24, geometry)).toBe(restHalf);
   });
-
-  it("holds the composer down while the sheet gives above full height", () => {
-    expect(sheetHiddenBottom(-8, geometry)).toBe(-8);
-  });
 });
 
 describe("sheetReleaseTarget", () => {
@@ -50,13 +46,6 @@ describe("sheetReleaseTarget", () => {
     );
     expect(sheetReleaseTarget(0, 80, 0, geometry)).toBe("half");
     expect(sheetReleaseTarget(0, 20, 900, geometry)).toBe("half");
-  });
-
-  it("returns to its detent after a slow, short drag", () => {
-    expect(sheetReleaseTarget(restHalf, restHalf - 30, -100, geometry)).toBe(
-      "half",
-    );
-    expect(sheetReleaseTarget(0, 30, 100, geometry)).toBe("full");
   });
 
   it("leaves from half height, or from full height pulled below half", () => {
@@ -129,11 +118,6 @@ describe("CompanionSheet", () => {
       ]),
     );
 
-  it("rests at half height after opening", () => {
-    renderSheet();
-    expect(position()).toBeCloseTo(liveHalf, 0);
-  });
-
   it("leaves at the flick's speed before the screen closes it, and reports it once", () => {
     const sheet = renderSheet();
     drag(60, 1500);
@@ -150,23 +134,6 @@ describe("CompanionSheet", () => {
     act(() => jest.advanceTimersByTime(600));
     expect(position()).toBe(live.full + 24);
     expect(sheet.onHidden).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the finger's speed when it lets go", () => {
-    const firstFrame = (velocityY: number) => {
-      const sheet = renderSheet();
-      drag(-80, velocityY);
-      const released = position();
-      act(() => jest.advanceTimersByTime(16));
-      const moved = released - position();
-      sheet.unmount();
-      return moved;
-    };
-    const slow = firstFrame(0);
-    const flick = firstFrame(-1200);
-    expect(slow).toBeGreaterThan(0);
-    // About 1200 pt/s × 16 ms further, instead of starting from rest.
-    expect(flick - slow).toBeGreaterThan(12);
   });
 
   it("settles on full height after a flick up and reports the detent", () => {

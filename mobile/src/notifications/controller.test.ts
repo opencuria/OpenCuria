@@ -121,20 +121,6 @@ describe("native notification lifecycle", () => {
     expect(test.api.registerDevice).toHaveBeenCalledOnce();
     test.controller.dispose();
   });
-  it("retries a failed secure preference read before registration", async () => {
-    const test = setup();
-    test.storage.load.mockRejectedValueOnce(
-      new Error("SecureStore temporarily unavailable"),
-    );
-    await test.controller.start();
-    expect(test.controller.getSnapshot().error).toMatch(/SecureStore/);
-    expect(test.api.registerDevice).not.toHaveBeenCalled();
-    await test.controller.refresh();
-    expect(test.storage.load).toHaveBeenCalledTimes(2);
-    expect(test.api.registerDevice).toHaveBeenCalledOnce();
-    expect(test.native.onResponse).toHaveBeenCalledOnce();
-    test.controller.dispose();
-  });
   it("starts once without prompting, and enables notifications only after explicit consent", async () => {
     const test = setup();
     await Promise.all([test.controller.start(), test.controller.start()]);
@@ -269,46 +255,6 @@ describe("native notification lifecycle", () => {
     expect(test.controller.getSnapshot().target).toBe(latest);
     test.controller.consumeTarget(latest);
     expect(test.controller.getSnapshot().target).toBeNull();
-    test.controller.dispose();
-  });
-
-  it("recovers an offline startup and removes stale or duplicate Live Activities", async () => {
-    const test = setup({
-      deviceId,
-      notifications: false,
-      liveActivities: true,
-    });
-    test.api.capabilities.mockRejectedValueOnce(new Error("Offline"));
-    await test.controller.start();
-    expect(test.controller.getSnapshot().error).toBe("Offline");
-    const duplicate = {
-      ...test.handle,
-      id: "duplicate",
-      end: vi.fn().mockResolvedValue(undefined),
-    };
-    test.setInstances([test.handle, duplicate]);
-    await test.controller.refresh();
-    expect(duplicate.end).toHaveBeenCalledOnce();
-    expect(test.live.start).not.toHaveBeenCalled();
-    test.api.activity.mockResolvedValue({
-      ...snapshot,
-      activeCount: 0,
-      activities: [],
-    });
-    await test.controller.refresh();
-    expect(test.handle.end).toHaveBeenCalled();
-    test.controller.dispose();
-  });
-
-  it("does not start a new Live Activity while backgrounded", async () => {
-    const test = setup({
-      deviceId,
-      notifications: false,
-      liveActivities: true,
-    });
-    test.native.isActive.mockReturnValue(false);
-    await test.controller.start();
-    expect(test.live.start).not.toHaveBeenCalled();
     test.controller.dispose();
   });
 

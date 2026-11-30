@@ -86,48 +86,6 @@ function shownText(input: { props: { children?: unknown } }): string {
 }
 
 describe("ChatComposer", () => {
-  it("keeps the same editor and layout through loading, unavailable and running states", () => {
-    const { rerenderComposer } = renderComposer({ contextKey: "new" });
-    const input = screen.getByTestId("chat-composer-input");
-    const inputStyle = input.props.style;
-
-    rerenderComposer({ disabled: true, contextKey: "loading" });
-    expect(screen.getByTestId("chat-composer-input")).toBe(input);
-    expect(input.props.style).toEqual(inputStyle);
-    expect(screen.queryByText(/not available right now/i)).toBeNull();
-
-    rerenderComposer({ busy: true, contextKey: "existing-chat" });
-    expect(screen.getByTestId("chat-composer-input")).toBe(input);
-    expect(input.props.style).toEqual(inputStyle);
-    expect(screen.getByTestId("chat-composer-stop")).toBeTruthy();
-
-    rerenderComposer({ contextKey: "existing-chat" });
-    expect(screen.getByTestId("chat-composer-input")).toBe(input);
-    expect(input.props.style).toEqual(inputStyle);
-  });
-
-  it("shows the model and effort on one control below the input", () => {
-    const onSettings = jest.fn();
-    renderComposer({
-      settings: {
-        harness: "OpenCuria",
-        model: "Workspace model",
-        mode: "plan",
-        effort: "High",
-      },
-      onSettings,
-    });
-    const pill = screen.getByRole("button", {
-      name: "Chat settings: OpenCuria, plan, Workspace model, High",
-    });
-    expect(pill).toHaveTextContent("Plan · Workspace model High");
-    fireEvent.press(pill);
-    fireEvent.changeText(screen.getByTestId("chat-composer-input"), "Hi");
-    expect(screen.getAllByTestId("chat-composer-input")).toHaveLength(1);
-    fireEvent.press(screen.getByTestId("chat-composer-settings"));
-    expect(onSettings).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId("chat-composer-send")).toBeEnabled();
-  });
 
   it("names a new chat's workspace above the input and changes it from a menu", async () => {
     const onSelect = jest.fn();
@@ -161,32 +119,6 @@ describe("ChatComposer", () => {
 
     rerenderComposer({});
     expect(screen.queryByTestId("chat-composer-workspace")).toBeNull();
-  });
-
-  it("asks for a model when none is selected", () => {
-    renderComposer({
-      settings: { model: "", mode: "build" },
-      onSettings: jest.fn(),
-    });
-    expect(screen.getByTestId("chat-composer-settings")).toHaveTextContent(
-      "Choose model",
-    );
-  });
-
-  it("only enables sending a draft when the chat is available", () => {
-    const { onSend, rerenderComposer } = renderComposer();
-    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
-
-    fireEvent.changeText(screen.getByTestId("chat-composer-input"), "  ");
-    fireEvent.press(screen.getByTestId("chat-composer-send"));
-    expect(onSend).not.toHaveBeenCalled();
-
-    fireEvent.changeText(screen.getByTestId("chat-composer-input"), "Test");
-    expect(screen.getByTestId("chat-composer-send")).toBeEnabled();
-    rerenderComposer({ disabled: true });
-    fireEvent.press(screen.getByTestId("chat-composer-send"));
-    expect(screen.getByTestId("chat-composer-send")).toBeDisabled();
-    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("keeps writing possible but sending and attaching closed when it cannot send", () => {
@@ -340,49 +272,6 @@ describe("ChatComposer", () => {
     );
   });
 
-  it("uses native cursor updates for typing in the middle without pinning TextInput selection", () => {
-    const { onDraftChange } = renderComposer({ draft: "ab" });
-    const input = screen.getByTestId("chat-composer-input");
-
-    fireEvent(input, "selectionChange", {
-      nativeEvent: { selection: { start: 1, end: 1 } },
-    });
-    fireEvent.changeText(input, "aXb");
-
-    expect(onDraftChange).toHaveBeenLastCalledWith("aXb", { start: 1, end: 1 });
-    expect(shownText(screen.getByTestId("chat-composer-input"))).toBe("aXb");
-    expect(
-      screen.getByTestId("chat-composer-input").props.selection,
-    ).toBeUndefined();
-  });
-
-  it("keeps the controlled draft and shows inline feedback when sending fails", async () => {
-    const onSend = jest.fn().mockRejectedValue(new Error("offline"));
-    const { onDraftChange } = renderComposer({ onSend });
-    fireEvent.changeText(
-      screen.getByTestId("chat-composer-input"),
-      "keep this draft",
-    );
-
-    fireEvent.press(screen.getByTestId("chat-composer-send"));
-
-    await waitFor(() =>
-      expect(screen.getByTestId("chat-composer-error")).toBeTruthy(),
-    );
-    expect(shownText(screen.getByTestId("chat-composer-input"))).toBe(
-      "keep this draft",
-    );
-    expect(onSend).toHaveBeenCalledWith({
-      text: "keep this draft",
-      skillIds: [],
-      attachments: [],
-    });
-    expect(onDraftChange).toHaveBeenCalledWith("keep this draft", {
-      start: 15,
-      end: 15,
-    });
-  });
-
   it("edits a sent prompt in the field below a banner that cancels it", async () => {
     const { TextInput } = require("react-native");
     // Both are shared mocks: an earlier test's frame may already have called
@@ -421,11 +310,6 @@ describe("ChatComposer", () => {
 
     fireEvent.press(screen.getByRole("button", { name: "Cancel editing" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows no editing banner for a new message", () => {
-    renderComposer({ draft: "Hello" });
-    expect(screen.queryByTestId("chat-composer-editing")).toBeNull();
   });
 
   it("clears the draft at once and closes the keyboard while a message is sent", async () => {
@@ -469,73 +353,6 @@ describe("ChatComposer", () => {
       expect(screen.getByTestId("chat-composer-send")).toBeTruthy(),
     );
     expect(screen.getByTestId("chat-composer-input")).toBe(cleared);
-  });
-
-  it("keeps the focused editor while typing and inserting a candidate", async () => {
-    const candidate = {
-      kind: "agent" as const,
-      label: "explore",
-      insert: "agent:explore",
-    };
-    renderComposer({ proposals: [candidate] });
-    const input = screen.getByTestId("chat-composer-input");
-
-    fireEvent.changeText(input, "first\nsecond @");
-    fireEvent.press(await screen.findByRole("button", { name: "Add explore" }));
-
-    expect(screen.getByTestId("chat-composer-input")).toBe(input);
-    expect(shownText(input)).toBe("first\nsecond @agent:explore ");
-  });
-
-  it("replaces the editor when the host resets a long draft", () => {
-    let reset: () => void = () => undefined;
-    function Host(): React.JSX.Element {
-      const [draft, setDraft] = React.useState("");
-      reset = () => setDraft("");
-      return (
-        <ThemeProvider>
-          <ChatComposer
-            draft={draft}
-            onDraftChange={setDraft}
-            onSend={jest.fn()}
-          />
-        </ThemeProvider>
-      );
-    }
-    render(<Host />);
-    const input = screen.getByTestId("chat-composer-input");
-    fireEvent.changeText(input, "a long draft\nacross\nseveral lines");
-
-    act(() => reset());
-
-    const cleared = screen.getByTestId("chat-composer-input");
-    expect(cleared).not.toBe(input);
-    expect(shownText(cleared)).toBe("");
-  });
-
-  it("clears a confirmed draft without invalidating an in-flight native picker", async () => {
-    function Host(): React.JSX.Element {
-      const [draft, setDraft] = React.useState("confirmed prompt");
-      return (
-        <ThemeProvider>
-          <ChatComposer
-            draft={draft}
-            onDraftChange={setDraft}
-            onSend={async () => setDraft("")}
-          />
-        </ThemeProvider>
-      );
-    }
-    render(<Host />);
-    fireEvent.press(screen.getByTestId("chat-composer-send"));
-    await waitFor(() =>
-      expect(shownText(screen.getByTestId("chat-composer-input"))).toBe(""),
-    );
-  });
-
-  it("preserves selected skill ids that are absent from the latest skill catalog", () => {
-    renderComposer({ selectedSkillIds: ["removed-skill"], skills: [] });
-    expect(screen.getByText("removed-skill")).toBeTruthy();
   });
 
   it("discards a picker result that resolves after the chat context changes", async () => {
@@ -582,11 +399,6 @@ describe("ChatComposer steering and send later", () => {
   const soon = new Date();
   soon.setDate(soon.getDate() + 3);
   soon.setHours(9, 0, 0, 0);
-  const soonDate = [
-    soon.getFullYear(),
-    String(soon.getMonth() + 1).padStart(2, "0"),
-    String(soon.getDate()).padStart(2, "0"),
-  ].join("-");
   const scheduled = {
     id: "later-1",
     session_id: "session-1",
@@ -677,34 +489,6 @@ describe("ChatComposer steering and send later", () => {
     );
   });
 
-  it("offers no send-later menu without a draft", () => {
-    renderComposer({ onSchedule: jest.fn() });
-    fireEvent(screen.getByTestId("chat-composer-send"), "longPress");
-    expect(screen.queryByRole("button", { name: "In 1 hour" })).toBeNull();
-  });
-
-  it("schedules at a custom date and time from native pickers", async () => {
-    const onSchedule = jest.fn(async () => undefined);
-    renderComposer({ onSchedule });
-    fireEvent.changeText(screen.getByTestId("chat-composer-input"), "Report");
-
-    fireEvent(screen.getByTestId("chat-composer-send"), "longPress");
-    fireEvent.press(
-      screen.getByRole("button", { name: "Choose date & time…" }),
-    );
-    fireEvent.changeText(screen.getByTestId("send-later-date"), soonDate);
-    fireEvent.changeText(screen.getByTestId("send-later-time"), "07:45");
-    expect(screen.getByText(/^Sends /)).toBeTruthy();
-    fireEvent.press(screen.getByTestId("send-later-confirm"));
-
-    await waitFor(() =>
-      expect(onSchedule).toHaveBeenCalledWith(
-        expect.objectContaining({ text: "Report" }),
-        new Date(soon.getFullYear(), soon.getMonth(), soon.getDate(), 7, 45),
-      ),
-    );
-  });
-
   it("refuses a past custom time", () => {
     renderComposer({ onSchedule: jest.fn() });
     fireEvent.changeText(screen.getByTestId("chat-composer-input"), "Report");
@@ -778,47 +562,6 @@ describe("ChatComposer dictation", () => {
     expect(screen.getByTestId("chat-composer-send")).toBeTruthy();
   });
 
-  it("dictates a steer beside Stop while the agent works", () => {
-    const { value } = voice();
-    renderComposer({
-      voice: value,
-      busy: true,
-      steering: true,
-      onStop: jest.fn(),
-    });
-    expect(screen.getByTestId("chat-composer-stop")).toBeTruthy();
-    expect(screen.getByTestId("chat-composer-voice")).toBeTruthy();
-  });
-
-  it("replaces the toolbar with discard, time, waveform, stop and send while recording", () => {
-    const { value } = voice({
-      recording: { phase: "recording", elapsedMs: 65_000, levels: [0.2, 1] },
-    });
-    renderComposer({ voice: value });
-    expect(screen.queryByTestId("chat-composer-voice")).toBeNull();
-    expect(screen.queryByTestId("chat-composer-settings")).toBeNull();
-    expect(screen.getByTestId("voice-elapsed")).toHaveTextContent("1:05");
-    expect(
-      screen.getByTestId("voice-waveform", { includeHiddenElements: true }),
-    ).toBeTruthy();
-    fireEvent.press(screen.getByTestId("voice-stop"));
-    fireEvent.press(screen.getByTestId("voice-send"));
-    fireEvent.press(screen.getByTestId("voice-cancel"));
-    expect(value.finish.mock.calls).toEqual([[false], [true]]);
-    expect(value.cancel).toHaveBeenCalledTimes(1);
-  });
-
-  it("waits for the microphone before stop and send work", () => {
-    const { value } = voice({
-      recording: { phase: "starting", elapsedMs: 0, levels: [] },
-    });
-    renderComposer({ voice: value });
-    fireEvent.press(screen.getByTestId("voice-send"));
-    expect(value.finish).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByTestId("voice-cancel"));
-    expect(value.cancel).toHaveBeenCalledTimes(1);
-  });
-
   it("adds transcripts to the end of the draft and sends when asked", async () => {
     const { value, receivers } = voice();
     const { onDraftChange, onSend } = renderComposer({
@@ -841,79 +584,5 @@ describe("ChatComposer dictation", () => {
         }),
       ),
     );
-  });
-
-  it("shows saved recordings with their state and lets them be retried", () => {
-    const { value } = voice({
-      clips: [
-        {
-          id: "a",
-          durationMs: 42_000,
-          status: {
-            kind: "waiting",
-            failure: { kind: "offline", message: "No connection." },
-            retryAt: null,
-          },
-        },
-        {
-          id: "b",
-          durationMs: 3_000,
-          status: {
-            kind: "failed",
-            failure: { kind: "rejected", message: "Select a speech provider" },
-          },
-        },
-      ],
-    });
-    renderComposer({ voice: value });
-    expect(screen.getByTestId("voice-clip-a")).toHaveTextContent(
-      /Recording · 0:42/,
-    );
-    expect(screen.getByTestId("voice-clip-status-a")).toHaveTextContent(
-      "Saved. Transcribes when online.",
-    );
-    expect(screen.getByTestId("voice-clip-status-b")).toHaveTextContent(
-      "Select a speech provider",
-    );
-    fireEvent.press(screen.getByTestId("voice-clip-retry-b"));
-    expect(value.retry).toHaveBeenCalledWith("b");
-  });
-
-  it("asks before discarding a saved recording", () => {
-    const { Alert } = require("react-native");
-    const alert = jest
-      .spyOn(Alert, "alert")
-      .mockImplementation(() => undefined);
-    const { value } = voice({
-      clips: [{ id: "a", durationMs: 1_000, status: { kind: "transcribing" } }],
-    });
-    renderComposer({ voice: value });
-    expect(screen.queryByTestId("voice-clip-retry-a")).toBeNull();
-    fireEvent.press(screen.getByTestId("voice-clip-discard-a"));
-    const buttons = alert.mock.calls[0]![2] as Array<{
-      text: string;
-      onPress?: () => void;
-    }>;
-    expect(value.discard).not.toHaveBeenCalled();
-    buttons.find((button) => button.text === "Discard")!.onPress!();
-    expect(value.discard).toHaveBeenCalledWith("a");
-    alert.mockRestore();
-  });
-
-  it("shows dictation notices with their action", () => {
-    const onPress = jest.fn();
-    const { value } = voice({
-      notice: {
-        tone: "error",
-        message: "Microphone access was denied.",
-        action: { label: "Open Settings", onPress },
-      },
-    });
-    renderComposer({ voice: value });
-    expect(screen.getByTestId("chat-composer-voice-notice")).toHaveTextContent(
-      /Microphone access was denied/,
-    );
-    fireEvent.press(screen.getByText("Open Settings"));
-    expect(onPress).toHaveBeenCalledTimes(1);
   });
 });

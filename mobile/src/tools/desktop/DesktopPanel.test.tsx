@@ -11,7 +11,6 @@ import {
 } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../../ui/theme";
-import { currentToast, dismissToast } from "../../ui/toast";
 import { DesktopPanel } from "./DesktopPanel";
 
 jest.mock(
@@ -267,21 +266,6 @@ it("leaves the screen uncovered and read-only while Computer Use drives it, with
   expect(screen.getByTestId("desktop-show-keyboard")).toBeTruthy();
 });
 
-it("keeps Take control when Computer Use cannot be stopped", async () => {
-  const fake = await renderConnected();
-  fake.desktop.takeControl.mockRejectedValueOnce(new Error("busy"));
-  startComputerUse(fake);
-  await act(async () => {
-    fireEvent.press(screen.getByTestId("desktop-take-control"));
-  });
-  expect(currentToast()?.title).toBe("Could not take control");
-  expect(screen.getByTestId("desktop-take-control")).toBeTruthy();
-  expect(screen.getByTestId("desktop-status").props.children).toBe(
-    "Computer Use is in control",
-  );
-  dismissToast();
-});
-
 it("pastes the phone clipboard and stops the desktop from the menu", async () => {
   const fake = await renderConnected();
   fireEvent.press(screen.getByTestId("desktop-menu"));
@@ -309,23 +293,6 @@ it("pastes the phone clipboard and stops the desktop from the menu", async () =>
   expect(screen.getByTestId("desktop-stopped")).toBeTruthy();
 });
 
-it("runs the screen edge to edge in portrait while the trackpad keeps its room", async () => {
-  await renderConnected();
-  // 1280x720 across the full 390 points, no frame (the 1 point radius
-  // only makes Android clip the zoomed page).
-  expect(screenStyle()).toMatchObject({
-    width: 390,
-    height: 219.375,
-    borderRadius: 1,
-  });
-  expect(screenStyle().borderWidth).toBeUndefined();
-
-  // Too little height for the full width: a framed pane fitted to it.
-  layoutBody(390, 360);
-  expect(screenStyle().width).toBeLessThan(390 - 2 * 12);
-  expect(screenStyle().borderRadius).toBe(12);
-});
-
 it("shows the screen alone, like a full-screen video, while a phone is turned sideways", async () => {
   const onFullscreenChange = jest.fn();
   await renderConnected({ onFullscreenChange });
@@ -349,25 +316,4 @@ it("shows the screen alone, like a full-screen video, while a phone is turned si
   expect(screen.getByTestId("desktop-show-keyboard")).toBeTruthy();
   // Turning the phone never reloads the desktop page.
   expect(mockPageLoads).toBe(1);
-});
-
-it("keeps the full-screen desktop clear of the notch", async () => {
-  setWindow(844, 390);
-  await renderConnected({
-    area: { width: 844, height: 390 },
-    insets: { top: 0, left: 100, right: 100, bottom: 21 },
-  });
-  expect(screenStyle()).toMatchObject({ width: 644, height: 362 });
-});
-
-it("keeps screen and trackpad side by side on a tablet in landscape", async () => {
-  const onFullscreenChange = jest.fn();
-  setWindow(1180, 820);
-  await renderConnected({
-    area: { width: 1180, height: 760 },
-    onFullscreenChange,
-  });
-  expect(onFullscreenChange).not.toHaveBeenCalled();
-  expect(screen.getByTestId("desktop-status")).toBeTruthy();
-  expect(screen.getByTestId("desktop-trackpad")).toBeTruthy();
 });

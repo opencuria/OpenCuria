@@ -67,7 +67,6 @@ export const MessageRow = memo(function MessageRow({
   onOpenSubtask,
   onRequestPartDetail,
   onOpenFile,
-  onOpenAttachment,
   mediaVisible,
   mediaScopeKey,
 }: MessageRowProps): React.JSX.Element {
@@ -171,7 +170,6 @@ export const MessageRow = memo(function MessageRow({
               onOpenFile={onOpenFile}
               onOpenSubtask={onOpenSubtask}
               onRequestPartDetail={onRequestPartDetail}
-              onOpenAttachment={onOpenAttachment}
             />
           ))}
           {todos?.length && todoPartId === null ? (

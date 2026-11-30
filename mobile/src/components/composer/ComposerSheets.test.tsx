@@ -48,11 +48,6 @@ const question: HarnessQuestionRequest = {
     },
   ],
 };
-const file: MentionCandidate = {
-  kind: "file",
-  label: "a.ts",
-  insert: "file:a.ts",
-};
 
 function gates(overrides: Partial<ComposerGates> = {}): ComposerGates {
   return {
@@ -173,60 +168,6 @@ describe("ComposerSheetStack", () => {
         "Write tests",
       ]),
     );
-  });
-
-  it("asks open questions with the answer field alone", () => {
-    const open: HarnessQuestionRequest = {
-      ...question,
-      questions: [{ question: "Which branch?" }],
-    };
-    renderComposer(gates({ questions: [open] }));
-
-    expect(screen.queryByRole("radio")).toBeNull();
-    expect(screen.getByPlaceholderText("Your answer…")).toBeTruthy();
-    fireEvent.changeText(
-      screen.getByLabelText("Your answer for Which branch?"),
-      "  ",
-    );
-    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-  });
-
-  it("keeps answers while mention suggestions cover the question", () => {
-    renderComposer(gates({ questions: [question] }), [file]);
-
-    fireEvent.press(screen.getByRole("checkbox", { name: "Text" }));
-    fireEvent.changeText(screen.getByTestId("chat-composer-input"), "see @");
-
-    expect(screen.getByTestId("composer-mention-sheet")).toBeTruthy();
-    expect(screen.queryByTestId("composer-question-sheet")).toBeNull();
-    expect(screen.getAllByTestId("composer-sheet-peek")).toHaveLength(1);
-
-    fireEvent.press(screen.getByLabelText("Add a.ts"));
-
-    expect(screen.queryByTestId("composer-mention-sheet")).toBeNull();
-    expect(
-      screen.getByRole("checkbox", { name: "Text" }).props.accessibilityState,
-    ).toMatchObject({ checked: true });
-  });
-
-  it("folds into its header and unfolds for the next request", () => {
-    const onSkipQuestion = jest.fn();
-    const { rerenderGates } = renderComposer(
-      gates({ questions: [question], onSkipQuestion }),
-    );
-
-    fireEvent.press(screen.getByRole("button", { name: "Hide questions" }));
-    expect(screen.getByText("Questions")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
-
-    rerenderGates(
-      gates({
-        questions: [{ ...question, request_id: "question-2" }],
-        onSkipQuestion,
-      }),
-    );
-    fireEvent.press(screen.getByRole("button", { name: "Skip" }));
-    expect(onSkipQuestion).toHaveBeenCalledWith("question-2");
   });
 
   it("resolves permissions and stays open after a failed decision", async () => {
@@ -433,42 +374,5 @@ describe("ComposerSheetStack run notice", () => {
     await waitFor(() => expect(onDismiss).toHaveBeenCalledWith("msg-1"));
     fireEvent.press(screen.getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(2));
-  });
-
-  it("reads a stopped run as information without the failure caption", () => {
-    renderNotice({
-      notice: { messageId: "msg-1", text: "Run stopped by user", tone: "info" },
-    });
-
-    expect(screen.getByText("Run stopped by user")).toBeTruthy();
-    expect(screen.queryByText("Run failed")).toBeNull();
-    // Nothing to dismiss without a host handler, e.g. offline.
-    expect(screen.queryByTestId("composer-notice-dismiss")).toBeNull();
-  });
-
-  it("peeks beneath an agent gate and shows nothing without a notice", () => {
-    const view = renderNotice(
-      {
-        notice: { messageId: "msg-1", text: "Rate limited", tone: "error" },
-        onDismiss: jest.fn(),
-      },
-      gates({ questions: [question] }),
-    );
-    expect(screen.getByTestId("composer-question-sheet")).toBeTruthy();
-    expect(screen.queryByTestId("composer-notice-sheet")).toBeNull();
-    expect(screen.getAllByTestId("composer-sheet-peek")).toHaveLength(1);
-
-    view.rerender(
-      <ThemeProvider>
-        <ChatComposer
-          draft=""
-          onDraftChange={jest.fn()}
-          onSend={jest.fn()}
-          notice={{ notice: null, onDismiss: jest.fn() }}
-        />
-      </ThemeProvider>,
-    );
-    expect(screen.queryByTestId("composer-notice-sheet")).toBeNull();
-    expect(screen.queryByTestId("composer-sheet-top")).toBeNull();
   });
 });

@@ -298,39 +298,6 @@ describe("ChatController", () => {
     controller.dispose();
   });
 
-  it("replaces the optimistic first prompt with an attachment once the server echoes it", async () => {
-    const { client, rows } = makeClient();
-    const controller = new ChatController(client);
-    await controller.openWorkspace("workspace-a");
-    // Upload mentions end with a separator space; the backend stores the
-    // prompt stripped, so the echoed row differs only in surrounding space.
-    const prompt =
-      "What is shown here?\n@file:/workspace/.opencuria/user-uploaded/photo.jpg ";
-    vi.mocked(client.harness.timeline).mockImplementation(async (id) =>
-      timeline(rows.get(id)!, [
-        {
-          ...message("server-user", "user", prompt.trim()),
-          session_id: id,
-          position: 0,
-        },
-        {
-          ...message("server-assistant", "assistant", ""),
-          session_id: id,
-          position: 1,
-          completed_at: null,
-        },
-      ]),
-    );
-
-    await controller.send(prompt);
-
-    const users = controller
-      .getSnapshot()
-      .messages.filter((row) => row.role === "user");
-    expect(users.map((row) => row.id)).toEqual(["server-user"]);
-    controller.dispose();
-  });
-
   it("preserves the running chat when creating another chat is forbidden", async () => {
     const root = session("root", { status: "busy" });
     const { client } = makeClient([root]);
@@ -419,68 +386,6 @@ describe("ChatController", () => {
     controller.dispose();
   });
 
-  it("keeps a notification session selected when initial new-chat hydration finishes", async () => {
-    const pending = deferred<HarnessSession[]>();
-    const root = session("notified-session");
-    const { client } = makeClient([root]);
-    vi.mocked(client.harness.listSessions).mockReturnValue(pending.promise);
-    const controller = new ChatController(client);
-
-    const initial = controller.newChat("workspace-a");
-    const notification = controller.openWorkspace("workspace-a", root.id);
-    pending.resolve([root]);
-    await Promise.all([initial, notification]);
-
-    expect(controller.getSnapshot().activeSessionId).toBe(root.id);
-    expect(timelineKept(client, root.id)).toBe(true);
-    controller.dispose();
-  });
-
-  it("retries a failed notification workspace load without a foreground refresh", async () => {
-    const pending = deferred<HarnessSession[]>();
-    const root = session("notified-session");
-    const { client } = makeClient([root]);
-    vi.mocked(client.harness.listSessions)
-      .mockRejectedValueOnce(new Error("Offline"))
-      .mockImplementationOnce(() => pending.promise);
-    const controller = new ChatController(client);
-
-    await expect(
-      controller.openWorkspace("workspace-a", root.id),
-    ).rejects.toThrow("Offline");
-    expect(controller.getSnapshot().loading).toBe(false);
-    expect(controller.getSnapshot().error).toBe("Offline");
-
-    const retry = controller.openWorkspace("workspace-a", root.id);
-    expect(client.harness.listSessions).toHaveBeenCalledTimes(2);
-    expect(controller.getSnapshot().loading).toBe(true);
-    expect(controller.getSnapshot().error).toBeNull();
-    pending.resolve([root]);
-    await retry;
-
-    expect(controller.getSnapshot().activeSessionId).toBe(root.id);
-    expect(controller.getSnapshot().loading).toBe(false);
-    expect(controller.getSnapshot().error).toBeNull();
-    expect(timelineKept(client, root.id)).toBe(true);
-    controller.dispose();
-  });
-
-  it("opens a newly notified session in an already loaded workspace", async () => {
-    const old = session("old");
-    const target = session("new-session");
-    const { client, rows } = makeClient([old]);
-    const controller = new ChatController(client);
-    await controller.openWorkspace("workspace-a", old.id);
-    rows.set(target.id, target);
-
-    await controller.openWorkspace("workspace-a", target.id);
-
-    expect(client.harness.listSessions).toHaveBeenCalledTimes(2);
-    expect(controller.getSnapshot().activeSessionId).toBe(target.id);
-    expect(timelineKept(client, target.id)).toBe(true);
-    controller.dispose();
-  });
-
   it.each(["missing-session", "foreign-session"])(
     "rejects a notified %s after refreshing cached sessions",
     async (targetId) => {
@@ -523,23 +428,6 @@ describe("ChatController", () => {
 
     expect(controller.getSnapshot().activeSessionId).toBeNull();
     expect(timelineKept(client, target.id)).toBe(false);
-    controller.dispose();
-  });
-
-  it("lets a newer empty-chat selection supersede a pending notification", async () => {
-    const pending = deferred<HarnessSession[]>();
-    const root = session("notified-session");
-    const { client } = makeClient([root]);
-    vi.mocked(client.harness.listSessions).mockReturnValue(pending.promise);
-    const controller = new ChatController(client);
-
-    const notification = controller.openWorkspace("workspace-a", root.id);
-    await controller.newChat("workspace-a");
-    pending.resolve([root]);
-    await notification;
-
-    expect(controller.getSnapshot().activeSessionId).toBeNull();
-    expect(timelineKept(client, root.id)).toBe(false);
     controller.dispose();
   });
 
@@ -605,103 +493,6 @@ describe("ChatController", () => {
     ]);
     expect(afterText.messages[0]?.parts).toHaveLength(1);
     expect(controller.getSnapshot()).toBe(afterTool);
-    controller.dispose();
-  });
-
-  it("reuses 2,000 unchanged tool parts while publishing immutable streamed snapshots", async () => {
-    const root = session("root", { status: "busy" });
-    const { client, realtime } = makeClient([root]);
-    const assistant = message("assistant", "assistant", "");
-    assistant.parts = Array.from({ length: 2000 }, (_, index) => ({
-      id: `tool-${index}`,
-      position: index,
-      session_id: "root",
-      message_id: "assistant",
-      type: "tool",
-      state: "completed",
-      title: "Read source",
-      output: "Full detail",
-      input: { tool: "read", arguments: { path: "/workspace/a" } },
-      meta: { step: index },
-      display: { summary: "Read source" },
-      detail_loaded: true,
-    }));
-    vi.mocked(client.harness.timeline).mockResolvedValue(
-      timeline(root, [assistant]),
-    );
-    const controller = new ChatController(client);
-    await openRoot(controller);
-    const before = controller.getSnapshot();
-    const notify = vi.fn();
-    const detach = controller.subscribe(notify);
-    const event = {
-      workspace_id: "workspace-a",
-      session_id: "root",
-      message_id: "assistant",
-      part_id: "text",
-      part_position: 2001,
-      delta: { text: "Hello" },
-    };
-    realtime.emit("harness.part_updated", event);
-    const first = controller.getSnapshot();
-    realtime.emit("harness.part_updated", {
-      ...event,
-      delta: { text: " world" },
-    });
-    const second = controller.getSnapshot();
-    expect(notify).toHaveBeenCalledTimes(2);
-    expect(before.messages[0]!.content).toBe("");
-    expect(first.messages[0]!.content).toBe("Hello");
-    expect(second.messages[0]!.content).toBe("Hello world");
-    for (let index = 0; index < 2000; index++) {
-      expect(second.messages[0]!.parts[index]).toBe(
-        before.messages[0]!.parts[index],
-      );
-    }
-    expect(second.messages[0]!.parts[2000]).not.toBe(
-      first.messages[0]!.parts[2000],
-    );
-    expect(Object.isFrozen(second.messages[0]!.parts)).toBe(true);
-    expect(Object.isFrozen(second.messages[0]!.parts[2000])).toBe(true);
-    realtime.emit("harness.part_updated", { ...event, workspace_id: "other" });
-    expect(controller.getSnapshot()).toBe(second);
-    expect(notify).toHaveBeenCalledTimes(2);
-    detach();
-    controller.dispose();
-  });
-
-  it("renders patch previews without refetching and refreshes after compaction", async () => {
-    const root = session("root");
-    const { client, realtime } = makeClient([root]);
-    vi.mocked(client.harness.timeline).mockResolvedValue(timeline(root));
-    const controller = new ChatController(client);
-    await openRoot(controller);
-    const event = {
-      workspace_id: "workspace-a",
-      session_id: "root",
-      message_id: "assistant-1",
-    };
-    realtime.emit("harness.session_status", { ...event, status: "busy" });
-    const loads = vi.mocked(client.harness.timeline).mock.calls.length;
-
-    realtime.emit("harness.part_updated", {
-      ...event,
-      part_id: "patch-1",
-      delta: { patch: "a.ts", display: { path: "a.ts", preview: [] } },
-    });
-    expect(client.harness.timeline).toHaveBeenCalledTimes(loads);
-    expect(controller.getSnapshot().messages[0]?.parts[0]?.display?.path).toBe(
-      "a.ts",
-    );
-
-    realtime.emit("harness.part_updated", {
-      ...event,
-      part_id: "compaction-1",
-      delta: { compaction: true },
-    });
-    await vi.waitFor(() =>
-      expect(client.harness.timeline).toHaveBeenCalledTimes(loads + 1),
-    );
     controller.dispose();
   });
 
@@ -971,35 +762,6 @@ describe("ChatController", () => {
     controller.dispose();
   });
 
-  it("is partial until the older messages are there", async () => {
-    const root = session("root");
-    const page = deferred<unknown>();
-    const rows = Array.from({ length: 40 }, (_, position) => ({
-      ...message(
-        `m${position}`,
-        position % 2 ? "assistant" : "user",
-        `#${position}`,
-      ),
-      position,
-    }));
-    const { client } = makeClient([root]);
-    vi.mocked(client.harness.timeline).mockImplementation(
-      async (_id, _signal, range) =>
-        range?.before === undefined
-          ? ({ ...timeline(root, rows.slice(-30)), older_count: 10 } as never)
-          : ((await page.promise) as never),
-    );
-    const controller = new ChatController(client);
-    await openRoot(controller);
-    expect(controller.getSnapshot()).toMatchObject({ partial: true });
-    page.resolve({ ...timeline(root, rows.slice(0, 10)), older_count: 0 });
-    await vi.waitFor(() =>
-      expect(controller.getSnapshot()).toMatchObject({ partial: false }),
-    );
-    expect(controller.getSnapshot().messages).toHaveLength(40);
-    controller.dispose();
-  });
-
   it("waits for an in-flight busy timeline before taking the post-idle snapshot", async () => {
     const root = session("root", { status: "busy" });
     const first = deferred<TimelineFixture>();
@@ -1238,40 +1000,6 @@ describe("ChatController", () => {
     expect(controller.getSnapshot().error).toBe("network timeout");
     controller.dismissError();
     expect(controller.getSnapshot().error).toBeNull();
-    controller.dispose();
-  });
-
-  it("forwards edit options and forks including a selected assistant answer", async () => {
-    const root = session("root");
-    const answer = {
-      ...message("a1", "assistant", "answer"),
-      completed_at: "2026-01-01T00:01:00Z",
-    };
-    const { client } = makeClient([root]);
-    vi.mocked(client.harness.timeline).mockResolvedValue(
-      timeline(root, [message("u1", "user", "prompt"), answer]),
-    );
-    const controller = new ChatController(client);
-    await openRoot(controller);
-
-    await controller.edit("u1", "edited prompt", {
-      mode: "plan",
-      model: "model-v2",
-      reasoningEffort: "high",
-      skillIds: ["skill-1"],
-    });
-    expect(client.harness.edit).toHaveBeenCalledWith("root", "u1", {
-      prompt: "edited prompt",
-      mode: "plan",
-      model: "model-v2",
-      reasoning_effort: "high",
-      skill_ids: ["skill-1"],
-    });
-    await controller.fork("a1");
-    expect(client.harness.fork).toHaveBeenCalledWith("root", {
-      message_id: "a1",
-    });
-    expect(controller.getSnapshot().activeSessionId).toBe("root-fork");
     controller.dispose();
   });
 

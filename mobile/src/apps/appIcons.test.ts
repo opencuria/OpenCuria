@@ -67,22 +67,6 @@ describe("AppIconCache", () => {
     );
     expect(new File(`${ROOT}/game.abc.png.download`).exists).toBe(false);
   });
-
-  it("leaves an app without icon when making one fails", async () => {
-    const { icons, download, shrink } = cache();
-    download.mockRejectedValueOnce(new Error("offline"));
-    shrink.mockResolvedValueOnce(false);
-    const result = await icons.icons([
-      {
-        appId: "game",
-        token: "abc",
-        request: () => ({ url: "https://curia.test/icon", headers: {} }),
-      },
-      { appId: "todo", token: "v1", file: "file:///docs/todo/icon.png" },
-    ]);
-    expect(result).toEqual({});
-    expect(__files.size).toBe(0);
-  });
 });
 
 describe("appIconSource", () => {

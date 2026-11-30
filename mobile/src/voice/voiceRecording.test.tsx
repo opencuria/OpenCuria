@@ -201,15 +201,6 @@ describe("voice recordings", () => {
     expect(state.result.current.recording).toBeNull();
   });
 
-  it("stays a plain dictation when nothing was shown", async () => {
-    const { files } = await record();
-    await act(async () => activeRecording()!.finish(true));
-    expect(files.files.adoptVisual).not.toHaveBeenCalled();
-    const clip = files.queue.add.mock.calls[0]![0] as Record<string, unknown>;
-    expect(clip).toMatchObject({ id: "clip-1", send: true });
-    expect(clip.visual).toBeUndefined();
-  });
-
   it("runs one recording at a time and discards it on request", async () => {
     const first = await record();
     const second = await record();

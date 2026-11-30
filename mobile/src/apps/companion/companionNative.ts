@@ -106,11 +106,6 @@ const native = requireOptionalNativeModule<CompanionModule>(
   "OpenCuriaAppRuntime",
 );
 
-/** Whether this build can show the companion over open apps. */
-export function isCompanionAvailable(): boolean {
-  return typeof native?.setCompanionTouchMode === "function";
-}
-
 /** The companion's React tree is ready for commands. */
 export function companionReady(): void {
   native?.companionReady?.();

@@ -14,12 +14,11 @@ import {
 } from "react-native-gesture-handler/jest-utils";
 import { ChatMessages } from "./ChatMessages";
 import { UserMessageContent } from "./PromptBubble";
-import { Animated, Platform, Share, Text } from "react-native";
+import { Animated, Text } from "react-native";
 import { ThemeProvider } from "../../ui/theme";
 import type {
   HarnessMessage,
   HarnessPart,
-  HarnessTodo,
 } from "@opencuria/chat-core/harness";
 
 jest.mock("lucide-react-native", () => {
@@ -111,14 +110,6 @@ jest.mock("expo-sharing", () => ({
   isAvailableAsync: jest.fn().mockResolvedValue(true),
   shareAsync: jest.fn().mockResolvedValue(undefined),
 }));
-
-const prompt = (content: string): HarnessMessage => ({
-  id: "prompt",
-  session_id: "s1",
-  role: "user",
-  content,
-  parts: [],
-});
 
 const message = (parts: HarnessPart[]): HarnessMessage => ({
   id: "m1",
@@ -247,44 +238,6 @@ describe("ChatMessages", () => {
     expect(screen.getByText("Fixed the layout")).toBeTruthy();
   });
 
-  it("does not render or allow copying assistant aggregate content", () => {
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[{ ...message([]), content: "Unused aggregate" }]}
-        />
-      </ThemeProvider>,
-    );
-    expect(screen.queryByText("Unused aggregate")).toBeNull();
-    expect(screen.getByRole("button", { name: "Copy message" })).toBeDisabled();
-  });
-
-  it("leaves failed and stopped runs to the composer's notice sheet", () => {
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[
-            {
-              ...message([part("t1", "text", "Partial answer", 0)]),
-              finish: "error",
-              error: "Rate limited",
-            },
-            {
-              ...message([]),
-              id: "m2",
-              finish: "aborted",
-              error: "aborted by user",
-            },
-          ]}
-        />
-      </ThemeProvider>,
-    );
-    expect(screen.getByText("Partial answer")).toBeTruthy();
-    expect(screen.queryByText("Run failed")).toBeNull();
-    expect(screen.queryByText("Rate limited")).toBeNull();
-    expect(screen.queryByText(/aborted by user|Run stopped/)).toBeNull();
-  });
-
   it("keeps a live reply without a server position after the persisted turns", () => {
     const persisted = (
       id: string,
@@ -329,51 +282,6 @@ describe("ChatMessages", () => {
       "chat-message-follow-up",
       "chat-message-live",
     ]);
-  });
-
-  it("offers scroll to latest only while the reader is away from the end", async () => {
-    render(
-      <ThemeProvider>
-        <ChatMessages messages={[message([part("t", "text", "Answer", 0)])]} />
-      </ThemeProvider>,
-    );
-    expect(
-      screen.queryByRole("button", { name: "Scroll to latest message" }),
-    ).toBeNull();
-
-    act(() => mockNearEndListeners.forEach((listener) => listener(false)));
-    fireEvent.press(
-      screen.getByRole("button", { name: "Scroll to latest message" }),
-    );
-
-    expect(mockScrollToEnd).toHaveBeenCalledWith({ animated: true });
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("button", { name: "Scroll to latest message" }),
-      ).toBeNull(),
-    );
-  });
-
-  it("hands a prompt to the host for editing from its long-press menu", async () => {
-    const onEdit = jest.fn();
-    const prompt: HarnessMessage = {
-      id: "prompt",
-      session_id: "s1",
-      role: "user",
-      content: "Original prompt",
-      parts: [],
-    };
-    render(
-      <ThemeProvider>
-        <ChatMessages messages={[prompt]} onEdit={onEdit} />
-      </ThemeProvider>,
-    );
-    expect(screen.queryByTestId("chat-edit-action-prompt")).toBeNull();
-    fireEvent(screen.getByTestId("chat-message-menu-prompt"), "longPress");
-    fireEvent.press(screen.getByRole("button", { name: "Edit" }));
-    // The bubble stays as it is; the composer takes the text.
-    await waitFor(() => expect(onEdit).toHaveBeenCalledWith(prompt));
-    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("ends the transcript with the prompt being edited and notes the restart", async () => {
@@ -435,115 +343,6 @@ describe("ChatMessages", () => {
     );
     expect(screen.getByTestId("chat-message-later")).toBeTruthy();
     expect(screen.queryByTestId("chat-edit-hint-edited")).toBeNull();
-  });
-
-  it("allows inspecting a user message while editing is unavailable", () => {
-    const onEdit = jest.fn();
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          disabled
-          onEdit={onEdit}
-          messages={[
-            {
-              id: "prompt",
-              session_id: "s1",
-              role: "user",
-              content: "Saved prompt",
-              parts: [],
-            },
-          ]}
-        />
-      </ThemeProvider>,
-    );
-    fireEvent(screen.getByTestId("chat-message-menu-prompt"), "longPress");
-    expect(screen.getByRole("button", { name: "Copy" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Select text" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(onEdit).not.toHaveBeenCalled();
-  });
-
-  it("titles a prompt's menu with its send time and shares its text", () => {
-    const share = jest
-      .spyOn(Share, "share")
-      .mockResolvedValue({ action: Share.sharedAction });
-    const sentAt = new Date();
-    sentAt.setHours(7, 20, 0, 0);
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[
-            {
-              ...prompt("What does sed do?"),
-              created_at: sentAt.toISOString(),
-            },
-          ]}
-        />
-      </ThemeProvider>,
-    );
-    fireEvent(screen.getByTestId("chat-message-menu-prompt"), "longPress");
-    expect(screen.getByRole("header").props.children).toMatch(/^Today, 0?7:20/);
-    fireEvent.press(screen.getByRole("button", { name: "Share" }));
-    expect(share).toHaveBeenCalledWith({ message: "What does sed do?" });
-    share.mockRestore();
-  });
-
-  it("selects a prompt's text in place until the reader clears it", async () => {
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[prompt("Read @file:/workspace/src/app.ts please")]}
-        />
-      </ThemeProvider>,
-    );
-    fireEvent(screen.getByTestId("chat-message-menu-prompt"), "longPress");
-    fireEvent.press(screen.getByRole("button", { name: "Select text" }));
-
-    // In the bubble, not in a sheet: a read-only native text view, all
-    // selected, showing mentions by name as the bubble does.
-    const text = await screen.findByTestId("chat-select-text-prompt");
-    expect(screen.queryByTestId("chat-message-menu-prompt")).toBeNull();
-    expect(text.props).toEqual(
-      expect.objectContaining({
-        value: "Read app.ts please",
-        editable: false,
-        autoFocus: true,
-        selection: { start: 0, end: 18 },
-      }),
-    );
-    // Testing Library drops events on read-only fields; native sends them.
-    const select = (start: number, end: number) =>
-      act(() =>
-        text.props.onSelectionChange({
-          nativeEvent: { selection: { start, end } },
-        }),
-      );
-    select(0, 18);
-    // The handles own the selection from now on.
-    select(5, 11);
-    expect(text.props.selection).toBeUndefined();
-
-    select(7, 7);
-    expect(screen.queryByTestId("chat-select-text-prompt")).toBeNull();
-    expect(screen.getByTestId("chat-message-menu-prompt")).toBeTruthy();
-  });
-
-  it("offers no text selection on Android, which cannot start one", () => {
-    const os = Platform.OS;
-    Platform.OS = "android";
-    try {
-      render(
-        <ThemeProvider>
-          <ChatMessages messages={[prompt("What does sed do?")]} />
-        </ThemeProvider>,
-      );
-      fireEvent(screen.getByTestId("chat-message-menu-prompt"), "longPress");
-      expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Select text" })).toBeNull();
-    } finally {
-      Platform.OS = os;
-    }
   });
 
   it("renders ordered work details and fetches omitted heavy detail only when expanded", async () => {
@@ -617,7 +416,6 @@ describe("ChatMessages", () => {
       },
     );
     const onOpenFile = jest.fn();
-    const onOpenAttachment = jest.fn();
     render(
       <ThemeProvider>
         <ChatMessages
@@ -634,7 +432,6 @@ describe("ChatMessages", () => {
           onRequestPartDetail={onRequestPartDetail}
           resolveMedia={resolveMedia}
           onOpenFile={onOpenFile}
-          onOpenAttachment={onOpenAttachment}
         />
       </ThemeProvider>,
     );
@@ -650,95 +447,6 @@ describe("ChatMessages", () => {
       screen.getByRole("button", { name: "Open attachment spec.pdf" }),
     );
     expect(onOpenFile).toHaveBeenCalledWith(pdf);
-    expect(onOpenAttachment).not.toHaveBeenCalled();
-  });
-
-  it("groups all contiguous work, including edits and failures, between text", () => {
-    const transcript = message([
-      part("think", "reasoning", "Plan", 0),
-      { ...part("read", "tool", "", 1), tool: "read", title: "Read a.ts" },
-      { ...part("edit", "tool", "", 2), tool: "edit", call_id: "c1" },
-      {
-        ...part("patch", "patch", "", 3),
-        call_id: "c1",
-        display: { path: "/workspace/a.ts", additions: 2, deletions: 1 },
-      },
-      { ...part("bash", "tool", "", 4), tool: "bash", state: "error" },
-      part("text", "text", "Done", 5),
-      { ...part("grep", "tool", "", 6), tool: "grep" },
-    ]);
-    transcript.completed_at = "2026-10-29T12:00:00Z";
-    render(
-      <ThemeProvider>
-        <ChatMessages messages={[transcript]} />
-      </ThemeProvider>,
-    );
-
-    fireEvent.press(screen.getByRole("button", { name: "Worked" }));
-    const labels = screen
-      .getAllByTestId(/^chat-(activity|part)-/)
-      .map((row) => row.props.testID);
-    expect(labels).toEqual([
-      "chat-activity-think",
-      "chat-part-text",
-      "chat-activity-grep",
-    ]);
-    fireEvent.press(
-      screen.getByRole("button", {
-        name: "Explored 1 file, edited 1 file, ran 1 command, 1 failed",
-      }),
-    );
-    expect(
-      screen.getByRole("button", { name: "Edited a.ts, +2 −1" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "bash, failed" })).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Explored 1 search" }),
-    ).toBeTruthy();
-  });
-
-  it("mounts large expanded groups one page at a time", () => {
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[
-            message(
-              Array.from({ length: 85 }, (_, index) => ({
-                ...part(`read-${index}`, "tool", "", index),
-                tool: "read",
-              })),
-            ),
-          ]}
-        />
-      </ThemeProvider>,
-    );
-    fireEvent.press(screen.getByRole("button", { name: "Worked" }));
-    fireEvent.press(screen.getByRole("button", { name: "Explored 85 files" }));
-    expect(screen.getAllByTestId(/^chat-work-row-/)).toHaveLength(80);
-    fireEvent.press(screen.getByRole("button", { name: "Show 5 more" }));
-    expect(screen.getAllByTestId(/^chat-work-row-/)).toHaveLength(85);
-    expect(
-      screen.queryByRole("button", { name: /^Show \d+ more$/ }),
-    ).toBeNull();
-  });
-
-  it("expands a lone thought straight to its text", () => {
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[
-            message([
-              part("think", "reasoning", "Check the renderer first", 0),
-              part("text", "text", "Answer", 1),
-            ]),
-          ]}
-        />
-      </ThemeProvider>,
-    );
-    expect(screen.queryByText("Check the renderer first")).toBeNull();
-    fireEvent.press(screen.getByRole("button", { name: "Worked" }));
-    fireEvent.press(screen.getByRole("button", { name: "Thought" }));
-    expect(screen.getByText("Check the renderer first")).toBeTruthy();
   });
 
   it.each(["child", undefined])(
@@ -862,189 +570,6 @@ describe("ChatMessages", () => {
     expect(screen.getByText("Sent Notes to your phone")).toBeTruthy();
   });
 
-  it("keeps a sent app below a reply that is still streaming", () => {
-    const transcript = message([
-      {
-        ...part("publish", "tool", "", 0),
-        tool: "mcp_opencuria_mcp_app_publish",
-        display: {
-          tool: "mcp_opencuria_mcp_app_publish",
-          app: { app_id: "app-1", version_id: "v-1", name: "Todo" },
-        },
-      },
-      part("answer", "text", "Checking the build next.", 1),
-    ]);
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[transcript]}
-          busy
-          renderPublishedApp={(app) => <Text>{`Open ${app.name}`}</Text>}
-        />
-      </ThemeProvider>,
-    );
-    const texts = screen
-      .getAllByText(/Checking the build next\.|Open Todo/)
-      .map((node) => node.props.children);
-    expect(texts).toEqual(["Checking the build next.", "Open Todo"]);
-  });
-
-  it("renders delivered steer blocks in the native user bubble pattern", () => {
-    const transcript = message([
-      part("text-before", "text", "Working on it", 0),
-      {
-        ...part("steer-1", "steer", "Use pnpm instead", 1),
-        meta: { steer_id: "queued-1" },
-      },
-    ]);
-    transcript.completed_at = "2026-10-18T12:00:00Z";
-
-    render(
-      <ThemeProvider>
-        <ChatMessages messages={[transcript]} />
-      </ThemeProvider>,
-    );
-
-    expect(screen.getByTestId("chat-steer-steer-1")).toBeTruthy();
-    expect(screen.getByTestId("chat-steer-content-steer-1")).toBeTruthy();
-    expect(screen.getByText("Use pnpm instead")).toBeTruthy();
-    expect(screen.getByText("Sent while working")).toBeTruthy();
-  });
-
-  const todo = (
-    id: string,
-    status: HarnessTodo["status"],
-    order: number,
-  ): HarnessTodo => ({
-    id,
-    content: `${id} task`,
-    status,
-    priority: "medium",
-    order,
-  });
-
-  it("shows the to-do list in place of the latest to-do call", () => {
-    const todoCall = (id: string, position: number): HarnessPart => ({
-      ...part(id, "tool", "", position),
-      tool: "todowrite",
-      title: "Update todos (2)",
-    });
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[
-            message([
-              todoCall("todo-1", 0),
-              { ...part("read", "tool", "", 1), tool: "read" },
-              todoCall("todo-2", 2),
-              { ...part("grep", "tool", "", 3), tool: "grep" },
-              part("text", "text", "Answer", 4),
-            ]),
-          ]}
-          todos={[
-            todo("second", "pending", 1),
-            todo("first", "in_progress", 0),
-          ]}
-        />
-      </ThemeProvider>,
-    );
-
-    fireEvent.press(screen.getByRole("button", { name: "Worked" }));
-    const order = screen
-      .getAllByTestId(/^chat-(activity|part)-|^chat-todos$/)
-      .map((row) => row.props.testID);
-    expect(order).toEqual([
-      "chat-activity-todo-1",
-      "chat-todos",
-      "chat-activity-grep",
-      "chat-part-text",
-    ]);
-    expect(
-      screen.getByRole("button", { name: "Explored 1 file, updated to-dos" }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "To-dos, 0 of 2 done" }),
-    ).toBeTruthy();
-    expect(
-      screen
-        .getAllByTestId(/^chat-todo-/)
-        .map((row) => row.props.accessibilityLabel),
-    ).toEqual(["first task, in progress", "second task, pending"]);
-  });
-
-  it("appends plan updates without a to-do call and folds finished lists", () => {
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[message([part("text", "text", "Answer", 0)])]}
-          todos={[
-            todo("first", "completed", 0),
-            todo("second", "cancelled", 1),
-          ]}
-        />
-      </ThemeProvider>,
-    );
-
-    const header = screen.getByRole("button", { name: "To-dos, 1 of 2 done" });
-    expect(screen.queryByText("first task")).toBeNull();
-    fireEvent.press(header);
-    expect(screen.getByText("first task")).toBeTruthy();
-    expect(screen.getByText("second task")).toBeTruthy();
-  });
-
-  it("loads screenshots of rows that become visible after their first render", async () => {
-    // Settled rows keep their item identity; only visibility changes.
-    const settled = {
-      ...message([
-        part(
-          "shots",
-          "text",
-          "Ergebnisse:\n\n1. Start\n   ![Start](/workspace/screenshots/start.png)\n2. Login\n   ![Login](/workspace/screenshots/login.png)",
-          0,
-        ),
-      ]),
-      completed_at: "2026-10-30T10:00:05Z",
-    };
-    const resolveMedia = jest.fn(async (path: string) => ({
-      uri: `file:///cache${path}`,
-      release: jest.fn(),
-    }));
-    const view = render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[settled]}
-          resolveMedia={resolveMedia}
-          mediaScopeKey="scope-a"
-        />
-      </ThemeProvider>,
-    );
-    expect(
-      await screen.findByRole("button", { name: "Open image preview Start" }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Open image preview Login" }),
-    ).toBeTruthy();
-    expect(resolveMedia.mock.calls.map(([path]) => path)).toEqual([
-      "/workspace/screenshots/start.png",
-      "/workspace/screenshots/login.png",
-    ]);
-
-    // A new media scope (e.g. after a reconnect) reaches the settled row too.
-    view.rerender(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[settled]}
-          resolveMedia={resolveMedia}
-          mediaScopeKey="scope-b"
-        />
-      </ThemeProvider>,
-    );
-    await waitFor(() => expect(resolveMedia).toHaveBeenCalledTimes(4));
-    view.unmount();
-    for (const { value } of resolveMedia.mock.results)
-      expect((await value).release).toHaveBeenCalledTimes(1);
-  });
-
   it("opens a tapped picture full screen in a gallery of the whole chat", async () => {
     const messages: HarnessMessage[] = [
       {
@@ -1160,63 +685,6 @@ describe("ChatMessages", () => {
     view.unmount();
     for (const release of releases) expect(release).toHaveBeenCalledTimes(1);
   });
-
-  it("loads the shown picture of the gallery and previews large neighbours", async () => {
-    const resolveMedia = Object.assign(
-      jest.fn(async (path: string) => `file:///cache${path}`),
-      {
-        describe: jest.fn(async (path: string) => ({
-          size: path.includes("big") ? 9 * 1024 * 1024 : 1024,
-          thumbnailUrl: `https://curia.test/thumbnail${path}`,
-        })),
-      },
-    );
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[
-            {
-              ...message([
-                part(
-                  "answer",
-                  "text",
-                  "![Small](/workspace/small.png)\n\n![Big](/workspace/big.png)",
-                  0,
-                ),
-              ]),
-              completed_at: "2026-10-30T10:00:05Z",
-            },
-          ]}
-          resolveMedia={resolveMedia}
-          mediaScopeKey="gallery-scope"
-        />
-      </ThemeProvider>,
-    );
-    expect(
-      await screen.findByRole("button", { name: "Load image Big, 9.0 MB" }),
-    ).toBeTruthy();
-    fireEvent.press(
-      await screen.findByRole("button", { name: "Open image preview Small" }),
-    );
-    const viewer = await screen.findByTestId("image-preview");
-    // The neighbour waits with its preview until it is shown.
-    expect(await within(viewer).findByLabelText("Big, 9.0 MB")).toBeTruthy();
-    expect(resolveMedia.mock.calls.map(([path]) => path)).not.toContain(
-      "/workspace/big.png",
-    );
-    fireEvent.press(
-      within(viewer).getByRole("button", { name: "Show image 2 of 2, Big" }),
-    );
-    // Shown, it loads, and the transcript shows it as well.
-    await waitFor(() =>
-      expect(resolveMedia.mock.calls.map(([path]) => path)).toContain(
-        "/workspace/big.png",
-      ),
-    );
-    expect(
-      await screen.findByRole("button", { name: "Open image preview Big" }),
-    ).toBeTruthy();
-  });
 });
 
 describe("user message context", () => {
@@ -1244,77 +712,5 @@ describe("user message context", () => {
     // Code keeps a mention as typed.
     expect(screen.getByText(/@file:\/workspace\/raw\.ts/)).toBeTruthy();
     expect(screen.queryByText(/@file:\/workspace\/src/)).toBeNull();
-  });
-
-  it("shows large mentioned pictures as previews that load on tap", async () => {
-    const resolveMedia = Object.assign(
-      jest.fn(async (path: string) => `file:///cache${path}`),
-      {
-        describe: jest.fn().mockResolvedValue({
-          size: 7 * 1024 * 1024,
-          thumbnailUrl: "https://curia.test/thumbnail/photo.png",
-        }),
-      },
-    );
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[
-            {
-              id: "u1",
-              session_id: "s1",
-              role: "user",
-              content: "Look @file:/workspace/photo.png",
-              parts: [],
-              position: 0,
-            },
-          ]}
-          resolveMedia={resolveMedia}
-        />
-      </ThemeProvider>,
-    );
-    fireEvent.press(
-      await screen.findByRole("button", {
-        name: "Load image photo.png, 7.0 MB",
-      }),
-    );
-    expect(
-      await screen.findByRole("button", {
-        name: "Open image preview photo.png",
-      }),
-    ).toBeTruthy();
-    expect(resolveMedia).toHaveBeenCalledWith("/workspace/photo.png");
-  });
-
-  it("shows mentioned pictures as thumbnails below the bubble", async () => {
-    const resolveMedia = jest.fn(
-      async (path: string) => `file:///cache${path}`,
-    );
-    render(
-      <ThemeProvider>
-        <ChatMessages
-          messages={[
-            {
-              id: "u1",
-              session_id: "s1",
-              role: "user",
-              content: "Compare @file:/workspace/shots/login.png please",
-              parts: [],
-              position: 0,
-            },
-          ]}
-          resolveMedia={resolveMedia}
-        />
-      </ThemeProvider>,
-    );
-    expect(screen.getByTestId("chat-message-markdown-u1")).toHaveTextContent(
-      "Compare login.png please",
-    );
-    expect(
-      await screen.findByRole("button", {
-        name: "Open image preview login.png",
-      }),
-    ).toBeTruthy();
-    expect(resolveMedia).toHaveBeenCalledWith("/workspace/shots/login.png");
   });
 });

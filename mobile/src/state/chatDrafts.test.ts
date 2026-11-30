@@ -105,13 +105,6 @@ describe("ChatDraftStore", () => {
     await store.flush();
     expect(device.saved).toEqual([draft("k", "text")]);
   });
-
-  it("keeps drafts in memory without an account", async () => {
-    const store = new ChatDraftStore(null);
-    store.setItem("k", "text");
-    await store.flush();
-    expect(store.getItem("k")).toBe("text");
-  });
 });
 
 describe("chatDraftStore", () => {
@@ -139,9 +132,5 @@ describe("chatDraftStore", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(device.saved.map((item) => item.text)).toEqual(["From the app"]);
     expect(chatDraftStore(device)).not.toBe(main);
-  });
-
-  it("keeps drafts without an account apart per caller", () => {
-    expect(chatDraftStore(null)).not.toBe(chatDraftStore(null));
   });
 });

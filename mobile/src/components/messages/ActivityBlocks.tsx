@@ -26,11 +26,7 @@ import { blockKey, stepLabel, styles, toolInput } from "./transcriptShared";
 
 interface BlockProps extends Pick<
   ChatMessagesProps,
-  | "resolveMedia"
-  | "onOpenFile"
-  | "onOpenSubtask"
-  | "onRequestPartDetail"
-  | "onOpenAttachment"
+  "resolveMedia" | "onOpenFile" | "onOpenSubtask" | "onRequestPartDetail"
 > {
   block: ActivityMessageBlock;
   elapsedLabel: string;
@@ -49,7 +45,6 @@ export function BlockView({
   onOpenFile,
   onOpenSubtask,
   onRequestPartDetail,
-  onOpenAttachment,
   mediaVisible,
   mediaScopeKey,
 }: BlockProps): React.JSX.Element | null {
@@ -64,7 +59,6 @@ export function BlockView({
         onOpenFile={onOpenFile}
         onOpenSubtask={onOpenSubtask}
         onRequestPartDetail={onRequestPartDetail}
-        onOpenAttachment={onOpenAttachment}
         mediaVisible={mediaVisible}
         mediaScopeKey={mediaScopeKey}
       />
@@ -103,7 +97,6 @@ export function BlockView({
       onRequestPartDetail={onRequestPartDetail}
       resolveMedia={resolveMedia}
       onOpenFile={onOpenFile}
-      onOpenAttachment={onOpenAttachment}
       mediaVisible={mediaVisible}
       mediaScopeKey={mediaScopeKey}
     />
@@ -167,7 +160,7 @@ function WorkedForBlock({
 
 export type PartDetailProps = Pick<
   ChatMessagesProps,
-  "onRequestPartDetail" | "resolveMedia" | "onOpenFile" | "onOpenAttachment"
+  "onRequestPartDetail" | "resolveMedia" | "onOpenFile"
 > & { mediaVisible?: boolean; mediaScopeKey?: string | number };
 
 interface PartDetailState {
@@ -372,7 +365,6 @@ function PartDetail({
   state,
   resolveMedia,
   onOpenFile,
-  onOpenAttachment,
   mediaVisible = true,
   mediaScopeKey,
 }: { state: PartDetailState } & PartDetailProps): React.JSX.Element {
@@ -440,7 +432,6 @@ function PartDetail({
         <ToolAttachmentCard
           key={`${attachment.filename}-${index}`}
           attachment={attachment}
-          onOpenAttachment={onOpenAttachment}
           onOpenFile={onOpenFile}
           resolveMedia={resolveMedia}
           mediaVisible={mediaVisible}

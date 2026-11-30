@@ -7,10 +7,7 @@ import {
   appScope,
   appSections,
   appSubtitle,
-  formatBytes,
   pendingAppCount,
-  scopeServerLabel,
-  sdkMajor,
 } from "./appPresentation";
 
 const SCOPE = appScope("https://curia", "org", 1);
@@ -129,16 +126,6 @@ describe("appRows", () => {
     expect(pendingAppCount(rows)).toBe(1);
   });
 
-  it("keeps the server's row when it lists an app another scope installed", () => {
-    const rows = appRows(
-      [published("app", "App")],
-      [installed("app", 1, appScope("https://alias.curia", "org", 1))],
-      options,
-    );
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ state: "available", otherAccount: null });
-  });
-
   it("never offers an update the device cannot run", () => {
     const [row] = appRows(
       [published("app", "App", { sdk_version: "58.0.0", number: 5 })],
@@ -163,22 +150,6 @@ describe("appSubtitle", () => {
     ]);
     const update = appRows([published("c", "C")], [installed("c", 1)], options);
     expect(appSubtitle(update[0]!, "android")).toBe("Version 1.0.0 → 1.1.0");
-  });
-
-  it("shows the download progress while an app installs", () => {
-    const [row] = appRows([published("a", "A")], [], options);
-    expect(appSubtitle(row!, "android", 0.416)).toBe("Downloading… 42%");
-    expect(appSubtitle(row!, "android", 0)).toBe("Downloading… 0%");
-  });
-
-  it("formats sizes and SDK versions", () => {
-    expect(formatBytes(800)).toBe("1 KB");
-    expect(formatBytes(3 * 1024 * 1024)).toBe("3.0 MB");
-    expect(sdkMajor("57.0.0")).toBe(57);
-    expect(sdkMajor(undefined)).toBeNull();
-    expect(scopeServerLabel(appScope("https://a.b/curia/api/v1", "o", 1))).toBe(
-      "a.b/curia",
-    );
   });
 });
 

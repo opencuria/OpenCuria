@@ -9,24 +9,28 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
-import { AppState, type AppStateStatus } from "react-native";
 import { createClient, type OpenCuriaClient } from "@opencuria/client/client";
-import type { AuthUser, Organization, TokenPair } from "@opencuria/client/types/account";
+import type {
+  AuthUser,
+  Organization,
+  TokenPair,
+} from "@opencuria/client/types/account";
 import { appScope } from "../apps/appPresentation";
-import { isUnreachable, watchNetwork } from "../offline/connectivity";
+import { isUnreachable } from "../offline/connectivity";
 import { offlineStore } from "../offline/offlineStore";
 import { clearVoiceClips } from "../voice/voiceClipStore";
-import { NativeSessionStorage, type NativeAuthSession } from "../platform/storage";
+import {
+  NativeSessionStorage,
+  type NativeAuthSession,
+} from "../platform/storage";
 import { describeServerUrl, normalizeServerUrl } from "./serverConfig";
+import { useConnectivity } from "./sessionConnectivity";
+import { errorMessage } from "../ui/formStates";
 
 const storage = new NativeSessionStorage();
 
 /** A slow server does not keep saved chats away for longer than this. */
 export const OFFLINE_AFTER_MS = 5_000;
-/** Offline, reconnecting is tried after these delays (the last one repeats). */
-export const RECONNECT_DELAYS_MS = [5_000, 10_000, 20_000, 30_000, 60_000];
-/** A dropped live connection gets this long to come back before a check. */
-export const DISCONNECT_GRACE_MS = 5_000;
 
 /** The account whose data is saved for offline use; null until it is known. */
 function savedScope(session: NativeAuthSession): string | null {
@@ -143,7 +147,7 @@ export function SessionProvider({
       return true;
     } catch (cause) {
       setError(
-        messageOf(cause, "Could not revoke this device's notifications."),
+        errorMessage(cause, "Could not revoke this device's notifications."),
       );
       return false;
     }
@@ -186,7 +190,7 @@ export function SessionProvider({
       await storage.clear();
     } catch (cause) {
       if (generation === generationRef.current)
-        setError(messageOf(cause, "Could not clear the saved session."));
+        setError(errorMessage(cause, "Could not clear the saved session."));
     }
   }, [disposeScope, setCurrentSession, setOffline]);
 
@@ -387,7 +391,7 @@ export function SessionProvider({
             !(await openOffline(authSession, generation))
           )
             setError(
-              messageOf(cause, "Could not reach this OpenCuria server."),
+              errorMessage(cause, "Could not reach this OpenCuria server."),
             );
         }
       } finally {
@@ -451,7 +455,7 @@ export function SessionProvider({
       })
       .catch((cause: unknown) => {
         if (alive && generation === generationRef.current) {
-          setError(messageOf(cause, "Could not read your secure session."));
+          setError(errorMessage(cause, "Could not read your secure session."));
           setBooting(false);
         }
       });
@@ -460,112 +464,17 @@ export function SessionProvider({
     };
   }, [authenticateExisting]);
 
-  useEffect(() => {
-    const handleAppState = (next: AppStateStatus) => {
-      const activeClient = clientRef.current;
-      if (!activeClient) return;
-      if (next === "active") {
-        activeClient.realtime.setActive(true);
-        if (offlineRef.current) {
-          void reconnectRef.current();
-          return;
-        }
-        for (const refresh of [...foregroundRefreshersRef.current]) {
-          try {
-            void Promise.resolve(refresh()).catch(() => undefined);
-          } catch {
-            /* Retry on next foreground. */
-          }
-        }
-      } else if (next === "background" || next === "inactive") {
-        activeClient.realtime.setActive(false);
-      }
-    };
-    const subscription = AppState.addEventListener("change", handleAppState);
-    return () => subscription.remove();
-  }, []);
-
-  // Offline: reconnect after a while, as soon as the network returns or the
-  // live connection gets through.
-  useEffect(() => {
-    if (!offline || !client) return;
-    let active = true;
-    let attempt = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => {
-      if (timer) clearTimeout(timer);
-      const delay =
-        RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)];
-      timer = setTimeout(() => {
-        attempt += 1;
-        void reconnectRef.current().finally(() => {
-          if (active && offlineRef.current) schedule();
-        });
-      }, delay);
-    };
-    schedule();
-    const now = () => {
-      attempt = 0;
-      void reconnectRef.current();
-      schedule();
-    };
-    const stopNetwork = watchNetwork((connected) => {
-      if (connected) now();
-    });
-    const stopConnect = client.realtime.on("connect", now);
-    return () => {
-      active = false;
-      if (timer) clearTimeout(timer);
-      stopNetwork();
-      stopConnect();
-    };
-  }, [offline, client]);
-
-  // Online: losing the network, or a live connection that stays down while
-  // the server no longer answers, switches to what this device saved.
-  useEffect(() => {
-    if (offline || !client) return;
-    const generation = generationRef.current;
-    const goOffline = () => {
-      if (
-        generation === generationRef.current &&
-        userRef.current &&
-        !offlineRef.current
-      )
-        setOffline(true);
-    };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const check = async () => {
-      if (
-        AppState.currentState !== "active" ||
-        client.realtime.isConnected ||
-        !userRef.current
-      )
-        return;
-      try {
-        await client.auth.me();
-      } catch (cause) {
-        if (isUnreachable(cause) && !client.realtime.isConnected) goOffline();
-      }
-    };
-    const stopNetwork = watchNetwork((connected) => {
-      if (!connected) goOffline();
-    });
-    const detach = [
-      client.realtime.on("disconnect", () => {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => void check(), DISCONNECT_GRACE_MS);
-      }),
-      client.realtime.on("connect", () => {
-        if (timer) clearTimeout(timer);
-      }),
-    ];
-    return () => {
-      if (timer) clearTimeout(timer);
-      stopNetwork();
-      detach.forEach((off) => off());
-    };
-  }, [offline, client, setOffline]);
+  useConnectivity({
+    client,
+    offline,
+    setOffline,
+    offlineRef,
+    userRef,
+    clientRef,
+    generationRef,
+    reconnectRef,
+    foregroundRefreshersRef,
+  });
 
   const login = useCallback(
     async (serverUrl: string, email: string, password: string) => {
@@ -573,7 +482,7 @@ export function SessionProvider({
       try {
         config = normalizeServerUrl(serverUrl);
       } catch (cause) {
-        setError(messageOf(cause, "Enter a valid server URL."));
+        setError(errorMessage(cause, "Enter a valid server URL."));
         return;
       }
       const generation = ++generationRef.current;
@@ -610,7 +519,7 @@ export function SessionProvider({
             // exception) means nothing to the person signing in.
             isUnreachable(cause)
               ? `Can't reach ${describeServerUrl(config.serverUrl)}. Check the address and your connection.`
-              : messageOf(
+              : errorMessage(
                   cause,
                   "Sign in failed. Check the server address and your credentials.",
                 ),
@@ -669,7 +578,7 @@ export function SessionProvider({
         generation === generationRef.current &&
         !(isUnreachable(cause) && (await openOffline(current, generation)))
       )
-        setError(messageOf(cause, "Could not reach this OpenCuria server."));
+        setError(errorMessage(cause, "Could not reach this OpenCuria server."));
     } finally {
       if (generation === generationRef.current) setBooting(false);
     }
@@ -701,7 +610,7 @@ export function SessionProvider({
     try {
       await storage.clear();
     } catch (cause) {
-      setError(messageOf(cause, "Could not clear the saved session."));
+      setError(errorMessage(cause, "Could not clear the saved session."));
     }
   }, [disposeScope, revokeDevices, setCurrentSession, setOffline]);
 
@@ -737,7 +646,7 @@ export function SessionProvider({
           generation === generationRef.current &&
           !(isUnreachable(cause) && (await openOffline(next, generation)))
         )
-          setError(messageOf(cause, "Could not change organization."));
+          setError(errorMessage(cause, "Could not change organization."));
       } finally {
         if (generation === generationRef.current) setBooting(false);
       }
@@ -912,6 +821,3 @@ function isUnauthorized(error: unknown): boolean {
   );
 }
 
-function messageOf(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}

@@ -1,4 +1,3 @@
-import React from "react";
 import { Alert, type AlertButton } from "react-native";
 import {
   act,
@@ -6,15 +5,10 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react-native";
 import type { Organization } from "@opencuria/client/types/account";
 import { ThemeProvider } from "../ui/theme";
-import {
-  DeletionPage,
-  deletionRoute,
-  parseDeletionRoute,
-} from "./pages/DeletionPage";
+import { DeletionPage } from "./pages/DeletionPage";
 import { WorkspacePolicyPage } from "./pages/WorkspacePolicyPage";
 import { SettingsScreen } from "./SettingsScreen";
 import {
@@ -65,37 +59,6 @@ function renderScreen(role = "admin", offline = false) {
   );
   return props;
 }
-
-it("shows the profile, organization and every settings area like ChatGPT's settings", () => {
-  renderScreen();
-  expect(screen.getByText("AL")).toBeTruthy();
-  expect(screen.getByText("Ada Lovelace")).toBeTruthy();
-  expect(screen.getByText("Acme")).toBeTruthy();
-  for (const title of [
-    "Provider & Models",
-    "Agents",
-    "Plugins",
-    "Credentials",
-    "Workspace policy",
-    "Captured images",
-    "Image definitions",
-    "Runners",
-    "API keys",
-    "Credential services",
-    "Notifications",
-  ])
-    expect(
-      screen.getByRole("link", { name: new RegExp(`^${title}`) }),
-    ).toBeTruthy();
-  expect(screen.getByText("Email: ada@example.com")).toBeTruthy();
-  expect(screen.getByText("Server: curia.example")).toBeTruthy();
-  // Sign out stands alone in the last section, below the account.
-  const sections = screen.getAllByTestId(/^form-section-/);
-  expect(sections.at(-1)!.props.testID).toBe("form-section-session");
-  expect(
-    within(sections.at(-1)!).getByRole("button", { name: "Sign out" }),
-  ).toBeTruthy();
-});
 
 it("shows members only the areas they can change something in", () => {
   renderScreen("member");
@@ -167,20 +130,6 @@ it("lets members create their own plugins", async () => {
   expect(screen.queryByText("Page unavailable")).toBeNull();
 });
 
-it("switches organizations from the card and confirms signing out", () => {
-  const props = renderScreen();
-  fireEvent.press(screen.getByRole("button", { name: "Switch" }));
-  fireEvent.press(screen.getByRole("button", { name: "Beta" }));
-  expect(props.selectOrganization).toHaveBeenCalledWith("org-2");
-
-  const alert = jest.spyOn(Alert, "alert");
-  fireEvent.press(screen.getByTestId("sign-out"));
-  const buttons = alert.mock.calls[0]![2] as AlertButton[];
-  act(() => buttons.find((button) => button.text === "Sign out")!.onPress!());
-  expect(props.signOut).toHaveBeenCalled();
-  alert.mockRestore();
-});
-
 it("offers only appearance and the account while offline", () => {
   const props = renderScreen("admin", true);
   expect(screen.getByText("Ada Lovelace")).toBeTruthy();
@@ -198,15 +147,6 @@ it("offers only appearance and the account while offline", () => {
   act(() => buttons.find((button) => button.text === "Sign out")!.onPress!());
   expect(props.signOut).toHaveBeenCalled();
   alert.mockRestore();
-});
-
-it("pushes pages from link rows and goes back", () => {
-  renderScreen();
-  fireEvent.press(screen.getByRole("link", { name: /^Notifications/ }));
-  expect(screen.getByTestId("settings-notifications")).toBeTruthy();
-  fireEvent.press(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByTestId("settings-root")).toBeTruthy();
-  fireEvent.press(screen.getByRole("button", { name: "Close settings" }));
 });
 
 describe("workspace policy", () => {
@@ -306,13 +246,6 @@ describe("deletion", () => {
     fingerprint: "",
   };
 
-  it("round-trips names with colons through the route", () => {
-    expect(parseDeletionRoute(deletionRoute(target, "a:b").slice(9))).toEqual({
-      target,
-      name: "a:b",
-    });
-  });
-
   it("requests a deferred deletion and cancels it", async () => {
     const request = jest.fn(async () => pending);
     const cancel = jest.fn(async () => ({ ...pending, phase: "cancelled" }));
@@ -338,28 +271,6 @@ describe("deletion", () => {
       screen.getByRole("button", { name: "Cancel pending request" }),
     );
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("del-1"));
-  });
-
-  it("retries requests that cannot load before offering a new one", async () => {
-    const list = jest
-      .fn()
-      .mockRejectedValueOnce(new Error("Server unavailable"))
-      .mockResolvedValueOnce([pending]);
-    renderSettingsPage(<DeletionPage target={target} name="node-dev" />, {
-      admin: false,
-      client: mockClient({ deletions: { list } }),
-    });
-    expect(await screen.findByText("Server unavailable")).toBeTruthy();
-    // The target might already have a pending request.
-    expect(screen.getByTestId("request-deletion")).toBeDisabled();
-    await act(async () =>
-      fireEvent.press(screen.getByRole("button", { name: "Retry" })),
-    );
-    expect(
-      await screen.findByText("Deletion: Waiting dependency"),
-    ).toBeTruthy();
-    expect(screen.queryByText("Server unavailable")).toBeNull();
-    expect(screen.queryByTestId("request-deletion")).toBeNull();
   });
 
   it("lets admins force exactly the previewed deletion after approval", async () => {

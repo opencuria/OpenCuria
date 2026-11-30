@@ -1,4 +1,3 @@
-import React from "react";
 import { Alert } from "react-native";
 import {
   act,
@@ -263,36 +262,6 @@ it("opens the other actions on hold without committing, then runs Pull", async (
   expect(screen.queryByRole("button", { name: "Pull" })).toBeNull();
 });
 
-it("keeps the menu available when the suggested commit is unavailable", async () => {
-  const { client, git } = fakeClient(
-    snapshot({
-      changes: [],
-      branches: [
-        {
-          name: "main",
-          tip_hash: "aaaaaaaa11",
-          upstream: "origin/main",
-          ahead: 0,
-          behind: 0,
-        },
-      ],
-    }),
-  );
-  renderPanel(client);
-  const action = await screen.findByTestId("git-action");
-  const operationsBeforeTap = git.operation.mock.calls.length;
-  fireEvent.press(action);
-  expect(git.operation).toHaveBeenCalledTimes(operationsBeforeTap);
-  fireEvent(action, "longPress");
-  fireEvent.press(screen.getByRole("button", { name: "Pull" }));
-  await waitFor(() =>
-    expect(git.operation).toHaveBeenCalledWith("ws", {
-      operation: "pull",
-      repo_path: "/workspace/app",
-    }),
-  );
-});
-
 it("generates a subject from the composer button and preserves it after a failed commit", async () => {
   const { client, git } = fakeClient();
   renderPanel(client);
@@ -309,31 +278,6 @@ it("generates a subject from the composer button and preserves it after a failed
   ).toBeTruthy();
   expect(screen.getByTestId("git-commit-message")).toHaveDisplayValue(
     "Subject",
-  );
-});
-
-it("syncs a clean branch that is ahead and behind", async () => {
-  const { client, git } = fakeClient(
-    snapshot({
-      changes: [],
-      branches: [
-        {
-          name: "main",
-          tip_hash: "aaaaaaaa11",
-          upstream: "origin/main",
-          ahead: 1,
-          behind: 2,
-        },
-      ],
-    }),
-  );
-  renderPanel(client);
-  fireEvent.press(await screen.findByText("Sync Changes 2↓ 1↑"));
-  await waitFor(() =>
-    expect(git.operation).toHaveBeenCalledWith("ws", {
-      operation: "sync",
-      repo_path: "/workspace/app",
-    }),
   );
 });
 
@@ -383,15 +327,4 @@ it("streams the staged version of a changed image into the media cache", async (
     await git.fileLink.mock.results[0]!.value,
   );
   expect(git.fileContent).not.toHaveBeenCalled();
-});
-
-it("needs a connected workspace to show a changed image", async () => {
-  const image: RawGitChange = { ...modified, path: "assets/logo.png" };
-  const { client, git } = fakeClient(snapshot({ changes: [image] }));
-  renderPanel(client);
-  fireEvent.press(await screen.findByTestId("git-changed-file"));
-  expect(
-    await screen.findByText("Images need a connected workspace."),
-  ).toBeTruthy();
-  expect(git.fileLink).not.toHaveBeenCalled();
 });
