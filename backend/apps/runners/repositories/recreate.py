@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 from django.db import transaction
 
-from ..locking import lock_runner
+from ..locking import lock_runner, lock_workspace_on_runner
 from ..models.images import (
     CapturedImage,
     ImageInstance,
@@ -36,15 +36,7 @@ class RecreateRepository:
     def lock_workspace(workspace_id: uuid.UUID) -> Iterator[Workspace]:
         """Keep admission, target pinning and the first child in one transaction."""
         with transaction.atomic():
-            runner_id = Workspace.objects.values_list("runner_id", flat=True).get(
-                pk=workspace_id
-            )
-            lock_runner(runner_id)
-            yield (
-                Workspace.objects.select_for_update(of=("self",))
-                .select_related("runner")
-                .get(pk=workspace_id)
-            )
+            yield lock_workspace_on_runner(workspace_id)
 
     @staticmethod
     @contextmanager
