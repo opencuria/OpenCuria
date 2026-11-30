@@ -18,9 +18,17 @@ const require = createRequire(join(mobileRoot, "package.json"));
 
 /**
  * Host-only packages that apps must not depend on. The app runtime hides
- * their native modules from apps (`src/apps/appRuntimeHostModules.test.ts`).
+ * their native modules from apps (`src/apps/appRuntimeHostModules.test.ts`):
+ * OpenCuria's own modules and tooling, its notifications, and expo-image,
+ * which loads any path and shares OpenCuria's image cache.
  */
-export const PRIVATE = [/^opencuria-/, /^expo-dev-/, /^expo-widgets$/];
+export const PRIVATE = [
+  /^opencuria-/,
+  /^expo-dev-/,
+  /^expo-widgets$/,
+  /^expo-notifications$/,
+  /^expo-image$/,
+];
 
 /** Installed directory of a dependency, as Node would resolve it. */
 export function packageDir(name) {

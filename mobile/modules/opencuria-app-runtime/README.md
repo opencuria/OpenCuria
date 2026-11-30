@@ -15,25 +15,32 @@ data and draws the Android Apps widget.
 - **Sandbox:** each app has its own document, cache and SecureStore scope (own
   Keystore/Keychain namespace). Native code derives an app's directories from its
   id and never shows apps OpenCuria's own modules (`opencuria-*`, dev client,
-  widgets; `src/apps/appRuntimeHostModules.test.ts`).
-  One file policy (`AppFileAccess`) gates Expo modules, React Native's networking
-  and ImageStore, `expo/fetch` and WebViews (`AppWebViewPackage`, iOS
-  `AppWebViewFiles`): an app reads and writes its data and cache, reads its
-  installed files and nothing else of OpenCuria. On iOS the Expo part
-  needs `patches/expo-modules-core+57.0.23.patch` (root `postinstall`); without it
-  the runtime does not compile. It only takes effect because `app.config.ts` turns
+  widgets, notifications, expo-image; `src/apps/appRuntimeHostModules.test.ts`).
+  One file policy (`AppFileAccess`) gates Expo modules, their image loads by URL
+  (`SandboxImageLoader`), React Native's networking and ImageStore, `expo/fetch`
+  and WebViews (`AppWebViewPackage`, no popups; iOS `AppWebViewFiles`): an app
+  reads and writes its data and cache, reads its installed files and nothing
+  else of OpenCuria. `patches/expo-file-system+57.0.7.patch` checks uploads,
+  watchers and (Android, built from source via `expo.autolinking`) `content:`
+  URIs of OpenCuria's own providers like the file they open. On iOS the Expo
+  part needs `patches/expo-modules-core+57.0.23.patch` (root `postinstall`);
+  without it the runtime does not compile. It only takes effect because `app.config.ts` turns
   off Expo's precompiled frameworks (`ios.usePrecompiledModules: false`), so
   `expo-modules-core` builds from the patched sources. Do not build only some
   modules from source instead (`expo.autolinking.ios.buildFromSource`): a
   precompiled module then links `ExpoModulesCore.framework`, which the app no
   longer contains, and iOS kills the app at launch. After an Expo upgrade regenerate
-  the patch with
-  `npx patch-package expo-modules-core --include '^ios/FileSystemUtilities/'`.
-  Notifications, AsyncStorage and background tasks are not scoped, and libraries
-  that open paths without Expo's file permission service (on Android e.g.
-  expo-image-manipulator, expo-media-library) are not confined yet. expo-sqlite
-  and Skia are not offered: they open any path natively (SQLite `ATTACH` and
-  extensions, Skia URI loads).
+  the patches with
+  `npx patch-package expo-modules-core --include '^ios/FileSystemUtilities/'` and
+  `npx patch-package expo-file-system --include '^(android/src/|ios/)'`.
+  Not offered, as they read, copy, print, capture or share any path natively:
+  expo-sqlite, Skia, expo-gl, expo-print, expo-media-library, expo-contacts,
+  expo-intent-launcher, expo-mail-composer, expo-sms, expo-video-thumbnails,
+  react-native-view-shot. AsyncStorage and background tasks are not scoped.
+  Players and image views (React Native's Image, svg, expo-video, expo-audio)
+  still open any local path they are given, and svg `toDataURL`, expo-video
+  thumbnails and expo-audio sampling return what they draw or play; apps cannot
+  list, watch or read OpenCuria's files to learn their names.
 - **Cookies:** WebViews and React Native's networking share the process's cookie
   store with OpenCuria, so an app instance starts only after it is cleared
   (`HostCookies`). OpenCuria signs in with bearer tokens; the desktop viewer gets

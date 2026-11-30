@@ -16,13 +16,27 @@ describe("app runtime spec", () => {
     );
   });
 
-  it("offers no library that opens files past an app's sandbox", () => {
-    // They open any path natively (SQLite ATTACH and extensions, Skia URI
-    // loads), so apps could read OpenCuria's files (runtime README).
+  it("offers no library that hands OpenCuria's data to an app", () => {
+    // They read, copy, print, capture or share any path or URI natively, or
+    // show OpenCuria's notifications (runtime README).
     const { packages } = JSON.parse(readFileSync(RUNTIME, "utf8")) as {
       packages: Record<string, string>;
     };
-    for (const name of ["expo-sqlite", "@shopify/react-native-skia"])
+    for (const name of [
+      "expo-sqlite",
+      "@shopify/react-native-skia",
+      "expo-gl",
+      "expo-image",
+      "expo-print",
+      "expo-media-library",
+      "expo-contacts",
+      "expo-intent-launcher",
+      "expo-mail-composer",
+      "expo-sms",
+      "expo-video-thumbnails",
+      "expo-notifications",
+      "react-native-view-shot",
+    ])
       expect(Object.keys(packages)).not.toContain(name);
   });
 });

@@ -3,6 +3,7 @@ package expo.modules.opencuriaappruntime
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.system.Os
 import expo.modules.kotlin.services.FilePermissionService.Permission
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -32,6 +33,7 @@ class AppFileAccess(
 ) {
   private val packageName = context.packageName
   private val packageManager = context.packageManager
+  private val contentResolver = context.contentResolver
   private val writable = listOf(dataDir, cacheDir).mapNotNull(::canonical)
   private val readable = listOfNotNull(canonical(installDir))
   private val closed = privateRoots(context).mapNotNull(::canonical)
@@ -59,11 +61,15 @@ class AppFileAccess(
   /**
    * Whether the app may read [uri] as React Native's `ContentResolver`
    * reads it: files by this policy, content of other apps' providers by the
-   * platform's rules, but never content OpenCuria itself serves.
+   * platform's rules, and content OpenCuria itself serves (its FileProviders
+   * map all of its storage) only as the file it opens, like
+   * `patches/expo-file-system+*.patch`.
    */
   fun canRead(uri: Uri): Boolean = when (uri.scheme?.lowercase()) {
     null, "file" -> uri.path?.let { Permission.READ in permissions(it) } == true
-    "content" -> uri.authority?.let { !isOpenCuriaProvider(it) } == true
+    "content" -> uri.authority?.let { authority ->
+      !isOpenCuriaProvider(authority) || servedFile(uri)?.let { Permission.READ in permissions(it) } == true
+    } == true
     "http", "https", "data", "blob", "android.resource" -> true
     else -> false
   }
@@ -75,6 +81,13 @@ class AppFileAccess(
   private fun isOpenCuriaProvider(authority: String): Boolean =
     packageManager.resolveContentProvider(authority.substringAfterLast('@'), 0)
       ?.packageName == packageName
+
+  /** The real path of the file one of OpenCuria's providers opens for [uri]. */
+  private fun servedFile(uri: Uri): String? = try {
+    contentResolver.openFileDescriptor(uri, "r")?.use { Os.readlink("/proc/self/fd/${it.fd}") }
+  } catch (_: Exception) {
+    null
+  }
 
   companion object {
     private const val SHARED_STORAGE = "/storage"

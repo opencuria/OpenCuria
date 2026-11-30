@@ -41,6 +41,9 @@ public final class OpenCuriaAppRuntimeModule: Module, AppRecorderListener {
     }
 
     AsyncFunction("open") { (request: String) in
+      guard AppWebViewFiles.install() else {
+        throw AppConfinementException()
+      }
       let launch = try AppLaunch.parse(request)
       var host = self.appContext?.utilities?.currentViewController()
       // One app at a time. The app that is open (e.g. tapped again on the
@@ -174,6 +177,12 @@ enum AppGatewayFetch {
     }
     config.protocolClasses = [AppFileURLProtocol.self, AppGatewayURLProtocol.self] + (config.protocolClasses ?? [])
     return config
+  }
+}
+
+final class AppConfinementException: Exception, @unchecked Sendable {
+  override var reason: String {
+    "This OpenCuria build cannot keep apps from OpenCuria's files."
   }
 }
 

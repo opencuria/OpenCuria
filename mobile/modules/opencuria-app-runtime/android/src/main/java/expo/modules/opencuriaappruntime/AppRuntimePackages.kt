@@ -12,6 +12,7 @@ import expo.modules.adapters.react.ReactModuleRegistryProvider
 import expo.modules.core.ModulePriorities
 import expo.modules.core.interfaces.Package
 import expo.modules.interfaces.constants.ConstantsInterface
+import expo.modules.interfaces.imageloader.ImageLoaderInterface
 import expo.modules.kotlin.ExpoModulesHelper
 import expo.modules.kotlin.ModulesProvider
 import expo.modules.kotlin.modules.Module
@@ -33,7 +34,9 @@ object AppRuntimePackages {
   /**
    * Native code only OpenCuria itself may call: its local modules
    * (`mobile/modules`, all in `expo.modules.opencuria*`), the development
-   * client and the home screen widgets. `mobile/scripts/sync-app-runtime.mjs`
+   * client, the home screen widgets, its notifications (an app would see and
+   * answer OpenCuria's) and expo-image (it loads any path for the app and
+   * shares OpenCuria's image cache). `mobile/scripts/sync-app-runtime.mjs`
    * keeps the same packages out of the runtime apps are built against, and
    * `src/apps/appRuntimeHostModules.test.ts` checks that their native code
    * matches these prefixes.
@@ -42,7 +45,9 @@ object AppRuntimePackages {
     "expo.modules.opencuria",
     "expo.modules.devlauncher.",
     "expo.modules.devmenu.",
-    "expo.modules.widgets."
+    "expo.modules.widgets.",
+    "expo.modules.notifications.",
+    "expo.modules.image."
   )
 
   internal fun isHostOnly(type: Class<*>) = HOST_ONLY_PREFIXES.any(type.name::startsWith)
@@ -107,6 +112,9 @@ private class SandboxedExpoModulesPackage(
           register(AppDirectoriesService::class.java, SandboxDirectoriesService(sandbox))
           register(FilePermissionService::class.java, SandboxFilePermissionService(sandbox))
           register(ConstantsInterface::class.java, SandboxConstantsService(sandbox))
+          appContext.service<ImageLoaderInterface>()?.let { base ->
+            register(ImageLoaderInterface::class.java, SandboxImageLoader(sandbox.files, base))
+          }
         }
         appContext.registry.register(
           AppUpdatesModule(sandbox.launch, reload),

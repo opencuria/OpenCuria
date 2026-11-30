@@ -22,8 +22,9 @@ private const val TAG = "OpenCuriaAppRuntime"
  * WebViews, for the page as for what the page loads, passes
  * [AppFileWebViewClient]; file pages never reach other files or origins
  * (`allowFileAccessFromFileURLs` and `allowUniversalAccessFromFileURLs` stay
- * off whatever the app asks). OpenCuria's own WebViews keep the stock
- * package.
+ * off whatever the app asks). There are no popups: react-native-webview
+ * would create them as stock WebViews outside this client, so pages open
+ * new windows in place. OpenCuria's own WebViews keep the stock package.
  */
 internal class AppWebViewPackage(private val files: AppFileAccess) : RNCWebViewPackage() {
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
@@ -31,9 +32,15 @@ internal class AppWebViewPackage(private val files: AppFileAccess) : RNCWebViewP
 }
 
 private class AppWebViewManager(private val files: AppFileAccess) : RNCWebViewManager() {
-  // The stock manager installs its client here, once per view.
+  // The stock manager installs its client here, once per view, after
+  // creating the view with multiple windows on.
   override fun addEventEmitters(reactContext: ThemedReactContext, view: RNCWebViewWrapper) {
     view.webView.setWebViewClient(AppFileWebViewClient(files))
+    view.webView.settings.setSupportMultipleWindows(false)
+  }
+
+  override fun setSetSupportMultipleWindows(view: RNCWebViewWrapper, value: Boolean) {
+    super.setSetSupportMultipleWindows(view, false)
   }
 
   override fun setAllowFileAccessFromFileURLs(view: RNCWebViewWrapper, value: Boolean) {

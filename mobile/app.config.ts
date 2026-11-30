@@ -39,12 +39,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         // Camera, photo library and microphone strings come from the
         // expo-image-picker plugin below. Apps agents publish run inside
         // OpenCuria (like Expo Go) and may ask for these when opened.
-        NSPhotoLibraryAddUsageDescription:
-          "Save photos and videos from apps you open in OpenCuria.",
         NSLocationWhenInUseUsageDescription:
           "Share your location with apps you open in OpenCuria.",
-        NSContactsUsageDescription:
-          "Let apps you open in OpenCuria use your contacts.",
         NSCalendarsUsageDescription:
           "Let apps you open in OpenCuria use your calendars.",
         NSCalendarsFullAccessUsageDescription:
@@ -81,15 +77,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Camera for chat photos; the rest for apps agents publish, which run
       // inside OpenCuria and request them at runtime like in Expo Go.
       // Microphone and location come from expo-image-picker and expo-location.
-      permissions: [
-        "CAMERA",
-        "READ_CONTACTS",
-        "WRITE_CONTACTS",
-        "READ_CALENDAR",
-        "WRITE_CALENDAR",
-        "READ_MEDIA_IMAGES",
-        "READ_MEDIA_VIDEO",
-      ],
+      permissions: ["CAMERA", "READ_CALENDAR", "WRITE_CALENDAR"],
     },
     plugins: [
       // First: Expo runs Xcode mods in reverse order, so it sees the widget target.
