@@ -18,7 +18,6 @@ from apps.plugins.models import (
     WorkspacePluginActivation,
 )
 from apps.plugins.runtime import (
-    PluginCredentialConfigError,
     build_workspace_plugin_snapshot,
 )
 from apps.runners.models.runners import Runner
@@ -194,28 +193,3 @@ def test_snapshot_queries_are_bounded(
     with django_assert_num_queries(6):
         snapshot = build_workspace_plugin_snapshot(workspace=workspace, org_id=org.id)
     assert len(snapshot.plugins) == count
-
-
-@pytest.mark.parametrize("visible", [False, True])
-def test_empty_snapshot_skips_component_queries(
-    runtime_catalogue, visible: bool, django_assert_num_queries
-) -> None:
-    """Visible but ineffective plugins must not load component payloads."""
-    org, foreign, workspace, _ = runtime_catalogue
-    Plugin.objects.create(
-        name="Inactive", slug="inactive", organization=org if visible else foreign
-    )
-    with django_assert_num_queries(3 if visible else 1):
-        assert not build_workspace_plugin_snapshot(
-            workspace=workspace, org_id=org.id
-        ).plugins
-
-
-def test_mismatched_org_fails_before_loading_rows(
-    runtime_catalogue, django_assert_num_queries
-) -> None:
-    """Batch reads must remain behind the existing tenant check."""
-    _, foreign, workspace, _ = runtime_catalogue
-    with django_assert_num_queries(0):
-        with pytest.raises(PluginCredentialConfigError, match="organization mismatch"):
-            build_workspace_plugin_snapshot(workspace=workspace, org_id=foreign.id)

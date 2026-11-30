@@ -57,7 +57,7 @@ def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_re
     OrgCredentialServiceActivation.objects.create(
         organization=organization, credential_service=service
     )
-    server = PluginMcpServer.objects.create(
+    PluginMcpServer.objects.create(
         plugin=plugin,
         name="MCP",
         slug="mcp",

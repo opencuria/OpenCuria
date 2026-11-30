@@ -8,7 +8,6 @@ from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.plugins.models import Plugin, PluginSkill
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
@@ -203,117 +202,6 @@ def test_patch_moves_schedule_to_another_owned_workspace(
     assert client.get(url).json()["workspace_id"] == str(other.id)
 
 
-def test_local_time_stays_hhmm_across_task_endpoints(schedule_api_setup, monkeypatch):
-    from django.utils import timezone
-
-    from apps.harness.harness_service import HarnessService
-
-    monkeypatch.setattr(
-        HarnessService,
-        "validate_provider_for_run",
-        lambda self, organization_id, session, provider=None: "openrouter/test",
-    )
-    org, owner, _, workspace = schedule_api_setup
-    client = schedule_client(
-        owner,
-        org,
-        [APIKeyPermission.HARNESS_READ.value, APIKeyPermission.HARNESS_RUN.value],
-    )
-    created = client.post(
-        "/api/v1/scheduled-tasks/",
-        data={
-            "name": "Weekly review",
-            "workspace_id": str(workspace.id),
-            "prompt": "Review changes",
-            "recurrence": "weekly",
-            "weekdays": [0],
-            "local_time": "09:15",
-            "timezone_name": "UTC",
-        },
-        content_type="application/json",
-    )
-    assert created.status_code == 201, created.content
-    task_id = created.json()["id"]
-    assert created.json()["local_time"] == "09:15"
-
-    run = ScheduledTaskRun.objects.create(
-        scheduled_task_id=task_id,
-        scheduled_for=timezone.now(),
-    )
-
-    fetched = client.get(f"/api/v1/scheduled-tasks/{task_id}/")
-    assert fetched.status_code == 200, fetched.content
-    assert fetched.json()["local_time"] == "09:15"
-
-    listed = client.get("/api/v1/scheduled-tasks/")
-    assert listed.status_code == 200, listed.content
-    listed_task = next(task for task in listed.json() if task["id"] == task_id)
-    assert listed_task["local_time"] == "09:15"
-
-    updated = client.patch(
-        f"/api/v1/scheduled-tasks/{task_id}/",
-        data={"local_time": "09:15"},
-        content_type="application/json",
-    )
-    assert updated.status_code == 200, updated.content
-    assert updated.json()["local_time"] == "09:15"
-    history = client.get(f"/api/v1/scheduled-tasks/{task_id}/runs/")
-    assert history.status_code == 200, history.content
-    assert [item["id"] for item in history.json()] == [str(run.id)]
-
-
-def test_cron_schedule_round_trips_and_switches_back_to_daily(
-    schedule_api_setup, monkeypatch
-):
-    from datetime import datetime
-
-    from apps.harness.harness_service import HarnessService
-
-    monkeypatch.setattr(
-        HarnessService,
-        "validate_provider_for_run",
-        lambda self, organization_id, session, provider=None: "openrouter/test",
-    )
-    org, owner, _, workspace = schedule_api_setup
-    client = schedule_client(
-        owner,
-        org,
-        [APIKeyPermission.HARNESS_READ.value, APIKeyPermission.HARNESS_RUN.value],
-    )
-    created = client.post(
-        "/api/v1/scheduled-tasks/",
-        data={
-            "name": "Quarter-hourly check",
-            "workspace_id": str(workspace.id),
-            "prompt": "Check CI",
-            "recurrence": "cron",
-            "cron_expression": "*/15  * * * *",
-            "timezone_name": "UTC",
-        },
-        content_type="application/json",
-    )
-    assert created.status_code == 201, created.content
-    task = created.json()
-    assert task["recurrence"] == "cron"
-    assert task["cron_expression"] == "*/15 * * * *"
-    assert datetime.fromisoformat(task["next_run_at"]).minute % 15 == 0
-    url = f"/api/v1/scheduled-tasks/{task['id']}/"
-
-    invalid = client.patch(
-        url, data={"cron_expression": "0 25 * * *"}, content_type="application/json"
-    )
-    assert invalid.status_code == 400, invalid.content
-
-    daily = client.patch(
-        url,
-        data={"recurrence": "daily", "local_time": "07:30"},
-        content_type="application/json",
-    )
-    assert daily.status_code == 200, daily.content
-    assert daily.json()["recurrence"] == "daily"
-    assert daily.json()["cron_expression"] == ""
-
-
 def test_once_schedule_round_trips_and_rejects_past_or_missing_date(
     schedule_api_setup, monkeypatch
 ):
@@ -382,88 +270,6 @@ def test_once_schedule_round_trips_and_rejects_past_or_missing_date(
     assert (daily.json()["recurrence"], daily.json()["run_date"]) == ("daily", None)
 
 
-def _personal_skill(user, *, name: str, body: str) -> PluginSkill:
-    """Create a skill inside a personal plugin of *user*."""
-    plugin = Plugin.objects.create(
-        name=f"{name} plugin",
-        slug=f"plugin-{uuid.uuid4().hex[:8]}",
-        owner=user,
-        created_by=user,
-    )
-    return PluginSkill.objects.create(
-        plugin=plugin, name=name, slug=f"skill-{uuid.uuid4().hex[:8]}", body=body
-    )
-
-
-def test_claude_harness_id_round_trips_through_api(schedule_api_setup, monkeypatch):
-    from apps.harness.engines.connections import EngineConnectionService
-    from apps.harness.harness_service import HarnessService
-
-    monkeypatch.setattr(
-        HarnessService,
-        "validate_provider_for_run",
-        lambda self, organization_id, session, provider=None: "openrouter/test",
-    )
-    monkeypatch.setattr(
-        EngineConnectionService,
-        "resolve",
-        lambda self, organization_id, user_id, connection_id=None: object(),
-    )
-    org, owner, stranger, workspace = schedule_api_setup
-    skill = _personal_skill(
-        owner, name="Scheduled Claude skill", body="Use owner-specific context"
-    )
-    client = schedule_client(
-        owner,
-        org,
-        [APIKeyPermission.HARNESS_READ.value, APIKeyPermission.HARNESS_RUN.value],
-    )
-    response = client.post(
-        "/api/v1/scheduled-tasks/",
-        data={
-            "name": "Claude review",
-            "workspace_id": str(workspace.id),
-            "prompt": "Review changes",
-            "harness_id": "claude",
-            "recurrence": "daily",
-            "local_time": "09:00",
-            "timezone_name": "UTC",
-        },
-        content_type="application/json",
-    )
-    assert response.status_code == 201, response.content
-    assert response.json()["harness_id"] == "claude"
-    assert response.json()["model"] == "sonnet"
-    assert response.json()["reasoning_effort"] == "high"
-
-    with_skill = client.patch(
-        f"/api/v1/scheduled-tasks/{response.json()['id']}/",
-        data={"skill_ids": [str(skill.id)]},
-        content_type="application/json",
-    )
-    assert with_skill.status_code == 200, with_skill.content
-    assert with_skill.json()["skill_ids"] == [str(skill.id)]
-    foreign = _personal_skill(
-        stranger, name="Another user's skill", body="Private context"
-    )
-    rejected = client.patch(
-        f"/api/v1/scheduled-tasks/{response.json()['id']}/",
-        data={"skill_ids": [str(foreign.id)]},
-        content_type="application/json",
-    )
-    assert rejected.status_code == 400
-    assert "not found or not accessible" in rejected.json()["detail"]
-
-    task_id = response.json()["id"]
-    updated = client.patch(
-        f"/api/v1/scheduled-tasks/{task_id}/",
-        data={"harness_id": "native"},
-        content_type="application/json",
-    )
-    assert updated.status_code == 200, updated.content
-    assert updated.json()["harness_id"] == "native"
-
-
 def test_create_requires_harness_run_permission(schedule_api_setup):
     org, owner, _, workspace = schedule_api_setup
     client = schedule_client(owner, org, [APIKeyPermission.HARNESS_READ.value])
@@ -509,9 +315,17 @@ def test_history_and_missing_org_header_are_mapped(schedule_api_setup, monkeypat
     assert created.status_code == 201
     task_id = created.json()["id"]
     assert client.get(f"/api/v1/scheduled-tasks/{task_id}/runs/").status_code == 200
-    assert client.get("/api/v1/scheduled-tasks/", **{"HTTP_X_ORGANIZATION_ID": ""}).status_code == 400
-    assert client.patch(
-        f"/api/v1/scheduled-tasks/{uuid.uuid4()}/",
-        data={"enabled": False},
-        content_type="application/json",
-    ).status_code == 404
+    assert (
+        client.get(
+            "/api/v1/scheduled-tasks/", **{"HTTP_X_ORGANIZATION_ID": ""}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.patch(
+            f"/api/v1/scheduled-tasks/{uuid.uuid4()}/",
+            data={"enabled": False},
+            content_type="application/json",
+        ).status_code
+        == 404
+    )

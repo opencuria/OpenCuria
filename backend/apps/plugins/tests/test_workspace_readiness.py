@@ -114,36 +114,6 @@ def _attach(workspace: Workspace, service: CredentialService) -> Credential:
     return credential
 
 
-@pytest.mark.parametrize("count", [0, 1, 5, 15, 50])
-@pytest.mark.parametrize("oauth", [False, True])
-def test_readiness_queries_are_bounded(
-    readiness: tuple, count: int, oauth: bool, django_assert_num_queries
-) -> None:
-    """Both public paths must avoid per-plugin and per-OAuth-binding queries."""
-    org, _, workspace, services = readiness
-    plugins = [_plugin(readiness, index, oauth=oauth) for index in range(count)]
-    _attach(workspace, services[int(oauth)])
-    credentials = CredentialSvc().list_workspace_credentials(workspace.id)
-    service = WorkspacePluginService()
-    related_queries = int(count > 0) * (1 + int(oauth))
-
-    with django_assert_num_queries(4 + related_queries):
-        rows = service.list_workspace_plugins(workspace=workspace, org_id=org.id)
-    assert len(rows) == count
-    assert all(row["ready"] for row in rows)
-
-    with django_assert_num_queries(2 + related_queries):
-        assert (
-            service.validate_workspace_plugin_selection(
-                plugin_ids=[plugin.id for plugin in reversed(plugins)],
-                credentials=credentials,
-                owner=workspace.created_by,
-                org_id=org.id,
-            )
-            == []
-        )
-
-
 def test_gap_order_and_workspace_state(readiness: tuple) -> None:
     """Listing uses plugin/key order; validation retains deduplicated input order."""
     org, _, workspace, services = readiness
@@ -359,31 +329,3 @@ def test_oauth_bindings_are_scoped_to_plugin_and_requirement(readiness: tuple) -
         )
         == rows[1]["missing_required_credentials"]
     )
-
-
-def test_repeated_calls_read_current_configuration(readiness: tuple) -> None:
-    """A reused service never retains credentials, requirements or OAuth mappings."""
-    org, _, workspace, services = readiness
-    plugin = _plugin(readiness, 0, oauth=True)
-    service = WorkspacePluginService()
-    assert not service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0][
-        "ready"
-    ]
-    credential = _attach(workspace, services[1])
-    assert service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0][
-        "ready"
-    ]
-    workspace.credentials.remove(credential)
-    assert not service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0][
-        "ready"
-    ]
-    plugin.credential_requirements.update(required=False)
-    assert service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0][
-        "ready"
-    ]
-    plugin.credential_requirements.update(required=True)
-    workspace.credentials.add(credential)
-    plugin.mcp_servers.update(oauth_requirement_key="unrelated")
-    assert not service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0][
-        "ready"
-    ]

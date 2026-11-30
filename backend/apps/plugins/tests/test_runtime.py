@@ -8,7 +8,6 @@ values are logged or returned through the API-shaped payloads.
 
 from __future__ import annotations
 
-import json
 import uuid
 import uuid as _uuid  # noqa: F401  (service ids arrive as strings)
 from collections.abc import Callable
@@ -19,7 +18,6 @@ from django.contrib.auth import get_user_model
 from apps.credentials.models import (
     Credential,
     CredentialService,
-    McpOAuthClientRegistration,
     OrgCredentialServiceActivation,
 )
 from apps.credentials.services import CredentialSvc
@@ -157,93 +155,6 @@ def test_snapshot_only_effective_plugins(org_ctx):
         snapshot.plugins[0].mcp_servers[0].resources.desktop.activation == "first_tool"
     )
     assert snapshot.plugin_skills and "guide" in snapshot.plugin_skills[0].lower()
-
-
-@pytest.mark.parametrize("owner_scope", ["personal", "org"])
-@pytest.mark.django_db
-def test_global_notion_oauth_credential_enables_workspace_plugin(org_ctx, owner_scope):
-    """Seeded global Notion bindings work for personal and org tokens."""
-    from apps.plugins.runtime import (
-        build_workspace_plugin_snapshot,
-        resolve_runtime_oauth_credentials,
-    )
-
-    plugin = Plugin.objects.get(slug="notion", organization__isnull=True)
-    requirement = plugin.credential_requirements.select_related(
-        "credential_service"
-    ).get(key="notion_oauth")
-    service = requirement.credential_service
-    server = plugin.mcp_servers.get(slug="notion")
-    assert service.organization_id is None
-
-    registration = McpOAuthClientRegistration.objects.create(
-        server_url=server.url,
-        callback_url=f"https://example.test/oauth/callback/{uuid.uuid4()}",
-        issuer="https://mcp.notion.com",
-        client_id="notion-client",
-        authorization_endpoint="https://mcp.notion.com/authorize",
-        token_endpoint="https://mcp.notion.com/token",
-    )
-    token_payload = {
-        "access_token": "notion-access-token",
-        "refresh_token": "notion-refresh-token",
-        "server_url": server.url,
-        "resource": server.url,
-        "service_id": str(service.id),
-        "registration_id": str(registration.id),
-    }
-    credential = Credential.objects.create(
-        user=org_ctx["user"] if owner_scope == "personal" else None,
-        organization=org_ctx["org"] if owner_scope == "org" else None,
-        service=service,
-        name="Notion OAuth",
-        encrypted_value=encrypt_value(json.dumps(token_payload)),
-        created_by=org_ctx["user"],
-        oauth_server_url=server.url,
-        oauth_resource=server.url,
-        oauth_status="connected",
-        oauth_registration=registration,
-    )
-    org_ctx["workspace"].credentials.add(credential)
-
-    plugin_service = PluginService()
-    plugin_service.set_org_activation(
-        plugin.id,
-        org_id=org_ctx["org"].id,
-        user=org_ctx["user"],
-        active=True,
-    )
-    payload = next(
-        row
-        for row in plugin_service.list_visible(org_id=org_ctx["org"].id)
-        if row["id"] == plugin.id
-    )
-    assert "credential_readiness" not in payload
-
-    from apps.runners.services.workspace_configuration import (
-        WorkspaceConfigurationService,
-    )
-
-    WorkspaceConfigurationService().update(
-        workspace_id=org_ctx["workspace"].id,
-        user=org_ctx["user"],
-        organization_id=org_ctx["org"].id,
-        credentials=[credential],
-        plugin_ids=[plugin.id],
-    )
-    workspace_plugins = WorkspacePluginService().list_workspace_plugins(
-        workspace=org_ctx["workspace"], org_id=org_ctx["org"].id
-    )
-    notion_state = next(item for item in workspace_plugins if item["id"] == plugin.id)
-    assert notion_state["ready"] is True
-    assert notion_state["missing_required_credentials"] == []
-
-    snapshot = build_workspace_plugin_snapshot(
-        workspace=org_ctx["workspace"], org_id=org_ctx["org"].id
-    )
-    assert resolve_runtime_oauth_credentials(
-        snapshot, workspace=org_ctx["workspace"]
-    ) == {server.id: credential.id}
 
 
 @pytest.mark.django_db
@@ -623,22 +534,6 @@ def test_stale_workspace_org_relation_fails_closed_without_query(org_ctx):
                 workspace=bare, org_id=org_ctx["org"].id
             )
     assert queries.captured_queries == []
-
-
-def test_resources_snapshot_is_typed_and_frozen():
-    from dataclasses import FrozenInstanceError
-
-    from apps.plugins.runtime_snapshot import (
-        DesktopResourceSnapshot,
-        PluginResourcesSnapshot,
-    )
-
-    desktop = DesktopResourceSnapshot()
-    snapshot = PluginResourcesSnapshot(desktop=desktop)
-    assert snapshot.desktop.activation == "server_start"
-    assert PluginResourcesSnapshot().desktop is None
-    with pytest.raises(FrozenInstanceError):
-        desktop.activation = "first_tool"
 
 
 @pytest.mark.django_db

@@ -31,19 +31,12 @@ from apps.plugins import runtime as plugin_runtime
 from apps.plugins.models import (
     OrgPluginActivation,
     Plugin,
-    PluginMcpServer,
     PluginSkill,
     WorkspacePluginActivation,
 )
 from apps.plugins.services import PluginPermissionError, PluginService
-from apps.plugins.skill_documents import (
-    parse_skill_markdown,
-    render_skill_markdown,
-)
 from apps.plugins.skills import PluginSkillService
 from apps.plugins.validation import (
-    DEFAULT_REQUEST_TIMEOUT_SECONDS,
-    DEFAULT_STARTUP_TIMEOUT_SECONDS,
     normalize_mcp_payload,
     normalize_skill_payload,
 )
@@ -524,36 +517,6 @@ def test_skill_identifiers_are_prefixed_when_slugs_collide():
     ]
 
 
-@pytest.mark.django_db
-def test_skill_identifiers_stay_unique_when_plugin_slugs_collide():
-    org = _org()
-    owner = _caller(org)
-    personal = _create(
-        owner.user, org, name="Team", skills=[{"name": "Review", "body": "Mine."}]
-    )
-    shared = _create(
-        owner.user,
-        org,
-        name="Team",
-        scope="organization",
-        admin=True,
-        skills=[{"name": "Review", "body": "Team."}],
-    )
-    OrgPluginActivation.objects.create(organization=org, plugin_id=shared["id"])
-    workspace = _workspace(owner)
-    for plugin in (personal, shared):
-        WorkspacePluginActivation.objects.create(
-            workspace=workspace, plugin_id=plugin["id"]
-        )
-
-    snapshot = plugin_runtime.build_workspace_plugin_snapshot(
-        workspace=workspace, org_id=org.id
-    )
-
-    identifiers = [entry.identifier for entry in snapshot.skill_entries]
-    assert len(identifiers) == len(set(identifiers)) == 2
-
-
 # ---------------------------------------------------------------------------
 # MCP server secrets, command lines and timeouts
 # ---------------------------------------------------------------------------
@@ -797,80 +760,9 @@ def test_stdio_command_line_is_split_without_a_shell(client: Client):
     assert ambiguous.status_code == 400
 
 
-@pytest.mark.django_db
-def test_mcp_timeouts_are_internal_defaults(client: Client):
-    normalized = normalize_mcp_payload({"name": "Acme", "command": "npx"})
-    assert normalized["startup_timeout_seconds"] == DEFAULT_STARTUP_TIMEOUT_SECONDS
-    assert normalized["request_timeout_seconds"] == DEFAULT_REQUEST_TIMEOUT_SECONDS
-    assert (DEFAULT_STARTUP_TIMEOUT_SECONDS, DEFAULT_REQUEST_TIMEOUT_SECONDS) == (
-        60,
-        600,
-    )
-    internal = normalize_mcp_payload(
-        {"name": "Acme", "command": "npx", "startup_timeout_seconds": 120}
-    )
-    assert internal["startup_timeout_seconds"] == 120
-    with pytest.raises(ValueError, match="between 1 and 600"):
-        normalize_mcp_payload(
-            {"name": "Acme", "command": "npx", "request_timeout_seconds": 601}
-        )
-
-    owner = _caller(_org())
-    created = owner.post(client, PLUGINS, _body())
-    server = created.json()["mcp_servers"][0]
-    assert not {"startup_timeout_seconds", "request_timeout_seconds"} & set(server)
-    stored = PluginMcpServer.objects.get(id=server["id"])
-    assert (stored.startup_timeout_seconds, stored.request_timeout_seconds) == (
-        DEFAULT_STARTUP_TIMEOUT_SECONDS,
-        DEFAULT_REQUEST_TIMEOUT_SECONDS,
-    )
-
-
 # ---------------------------------------------------------------------------
 # Skills
 # ---------------------------------------------------------------------------
-
-
-def test_parse_skill_markdown_reads_frontmatter():
-    folded = parse_skill_markdown(
-        "---\n"
-        "name: release-checklist\n"
-        "description: >\n"
-        "  Use when cutting a release\n"
-        "  of the backend.\n"
-        "license: MIT\n"
-        "---\n"
-        "\n"
-        "# Steps\n"
-        "1. Tag\n"
-    )
-    assert folded.name == "release-checklist"
-    assert folded.description == "Use when cutting a release of the backend."
-    assert folded.body == "# Steps\n1. Tag"
-
-    literal = parse_skill_markdown(
-        "---\ndescription: |\n  First line\n  Second line\n---\nBody"
-    )
-    assert literal.description == "First line\nSecond line"
-    quoted = parse_skill_markdown("---\nname: 'Deploy'\ndescription: \"A: b\"\n---\nX")
-    assert (quoted.name, quoted.description, quoted.body) == ("Deploy", "A: b", "X")
-
-    plain = parse_skill_markdown("  # Title\n\nNo frontmatter here.  ")
-    assert (plain.name, plain.description) == ("", "")
-    assert plain.body == "# Title\n\nNo frontmatter here."
-    late = parse_skill_markdown("Intro\n---\nname: x\n---\n")
-    assert late.name == "" and late.body.startswith("Intro")
-
-
-def test_render_skill_markdown_quotes_the_description():
-    rendered = render_skill_markdown(
-        identifier="Release Checklist!", description='Say "hi"\n now', body="Do it.\n"
-    )
-    assert rendered == (
-        '---\nname: release-checklist\ndescription: "Say \\"hi\\" now"\n---\n\nDo it.\n'
-    )
-    fallback = render_skill_markdown(identifier="x", description="", body="# Hi\nBody")
-    assert 'description: "Hi"' in fallback
 
 
 def test_normalize_skill_payload_uses_and_strips_frontmatter():

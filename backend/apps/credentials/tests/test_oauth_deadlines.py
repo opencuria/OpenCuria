@@ -284,8 +284,7 @@ def test_refresh_never_overwrites_a_grant_that_changed_meanwhile(
     monkeypatch.setattr(tokens, "post_token", post_token)
 
     assert (
-        tokens.access_token_for_request(credential.id, service.id, server.url)
-        is None
+        tokens.access_token_for_request(credential.id, service.id, server.url) is None
     )
     credential.refresh_from_db()
     assert credential.oauth_status == "disconnected"
@@ -303,8 +302,7 @@ def test_failed_refresh_releases_its_lease(context, monkeypatch):  # noqa: F811
     monkeypatch.setattr(tokens, "post_token", fail)
 
     assert (
-        tokens.access_token_for_request(credential.id, service.id, server.url)
-        is None
+        tokens.access_token_for_request(credential.id, service.id, server.url) is None
     )
     grant = _grant(credential)
     assert "refresh_lease_until" not in grant
@@ -316,8 +314,7 @@ def test_failed_refresh_releases_its_lease(context, monkeypatch):  # noqa: F811
         lambda *args, **kwargs: {"access_token": "new", "expires_in": 60},
     )
     assert (
-        tokens.access_token_for_request(credential.id, service.id, server.url)
-        == "new"
+        tokens.access_token_for_request(credential.id, service.id, server.url) == "new"
     )
 
 

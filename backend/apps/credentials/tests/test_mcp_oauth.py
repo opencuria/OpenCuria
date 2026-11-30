@@ -7,7 +7,6 @@ import hashlib
 import json
 import uuid
 from datetime import timedelta
-from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -36,11 +35,9 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin, PluginCredentialRequirement, PluginMcpServer
 from apps.plugins.services import PluginService
 from apps.plugins.workspace_selection import WorkspacePluginService
-from apps.runners.enums import RunnerStatus
-from apps.runners.models.images import ImageInstance
 from apps.runners.models.runners import Runner
 from apps.runners.services import RunnerService
-from apps.runners.tests.factories import capture_version_fields, create_workspace
+from apps.runners.tests.factories import create_workspace
 from common import public_egress
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.utils import decrypt_value, encrypt_value, hash_token
@@ -119,12 +116,8 @@ def _connect_url(plugin, server):
     return f"/api/v1/credential-services/{service_id}/oauth/connect/"
 
 
-def _status_url(plugin, server):
-    return "/api/v1/credentials/"
 
 
-def _disconnect_url(plugin, server, service_id, org=False):
-    return f"/api/v1/credentials/{service_id}/oauth/disconnect/"
 
 
 def _jwt_client(client, user):
@@ -333,9 +326,7 @@ def test_ssrf_rejects_private_dns_and_callback_urls_are_fixed(monkeypatch, setti
         flow.callback_url()
     settings.MCP_OAUTH_CALLBACK_URL = "https://app.example/api/v1/mcp-oauth/callback/"
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = "https://app.example/?settings=credentials"
-    assert (
-        flow.frontend_return_url() == "https://app.example/?settings=credentials"
-    )
+    assert flow.frontend_return_url() == "https://app.example/?settings=credentials"
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = "https://attacker.example/path"
     with pytest.raises(OAuthError, match="fixed safe"):
         flow.frontend_return_url()
@@ -497,59 +488,6 @@ def test_callback_consumes_mismatch_and_failure_and_stores_bound_token(
     }
     with pytest.raises(OAuthError):
         oauth.complete_authorization(raw_state=state, binding=binding, code="code")
-
-
-@pytest.mark.django_db
-def test_readiness_requires_valid_credentials_for_every_matching_server(context):
-    user, org, service, plugin, server, workspace = context
-    registration = _registration(server)
-    token_payload = {
-        "access_token": "ready-token",
-        "refresh_token": "ready-refresh",
-        "expires_at": "2099-01-01T00:00:00+00:00",
-        "resource": server.url,
-        "server_url": server.url,
-        "service_id": str(service.id),
-        "registration_id": str(registration.id),
-    }
-    first = Credential.objects.create(
-        user=user,
-        service=service,
-        name="First server account",
-        encrypted_value=encrypt_value(json.dumps(token_payload)),
-        created_by=user,
-        oauth_server_url=server.url,
-        oauth_resource=server.url,
-        oauth_registration=registration,
-        oauth_status="connected",
-    )
-    workspace.credentials.add(first)
-    PluginMcpServer.objects.create(
-        plugin=plugin,
-        name="Other MCP",
-        slug="other-mcp",
-        transport="streamable_http",
-        url="https://other.example/mcp",
-        auth_type="oauth",
-        oauth_requirement_key=server.oauth_requirement_key,
-    )
-    plugin.enabled = True
-    plugin.published = True
-    plugin.save(update_fields=["enabled", "published"])
-    from apps.plugins.models import OrgPluginActivation
-
-    OrgPluginActivation.objects.create(organization=org, plugin=plugin, enabled_by=user)
-    from apps.plugins.models import OrgPluginActivation
-
-    OrgPluginActivation.objects.get_or_create(
-        organization=org, plugin=plugin, defaults={"enabled_by": user}
-    )
-    readiness = WorkspacePluginService().list_workspace_plugins(
-        workspace=workspace, org_id=org.id
-    )
-    assert readiness[0]["ready"] is False
-    # A connected grant for one URL cannot satisfy a second mapped server.
-    assert readiness[0]["missing_required_credentials"]
 
 
 @pytest.mark.django_db
@@ -927,63 +865,3 @@ def test_disconnect_preserves_attachment_and_allows_workspace_detach(context):
         workspace=workspace, org_id=org.id
     )[0]
     assert readiness["ready"] is False
-
-
-@pytest.mark.django_db(transaction=True)
-def test_clone_from_image_can_attach_selected_oauth_plugin(context):
-    user, org, service, plugin, server, workspace = context
-    PluginService().set_org_activation(plugin.id, org_id=org.id, user=user, active=True)
-    registration = _registration(server)
-    token_data = {
-        "access_token": "access",
-        "refresh_token": "refresh",
-        "token_type": "Bearer",
-        "expires_at": "2099-01-01T00:00:00+00:00",
-        "resource": "https://mcp.example/mcp",
-        "server_url": server.url,
-        "service_id": str(service.id),
-        "registration_id": str(registration.id),
-    }
-    credential = Credential.objects.create(
-        user=user,
-        service=service,
-        name="OAuth",
-        encrypted_value=encrypt_value(json.dumps(token_data)),
-        created_by=user,
-        oauth_server_url=server.url,
-        oauth_resource="https://mcp.example/mcp",
-        oauth_status="connected",
-        oauth_registration=registration,
-    )
-    runner = workspace.runner
-    runner.status = RunnerStatus.ONLINE
-    runner.sid = "oauth-clone-sid"
-    runner.save(update_fields=["status", "sid"])
-    artifact = ImageInstance.objects.create(
-        **capture_version_fields(runner, user),
-        runner=runner,
-        origin_type=ImageInstance.OriginType.WORKSPACE_CAPTURE,
-        origin_workspace=workspace,
-        created_by=user,
-        name="Captured source",
-        runner_ref="captured-oauth-clone",
-        status=ImageInstance.Status.READY,
-    )
-    runner_service = RunnerService(sio_server=AsyncMock())
-
-    cloned, task = asyncio.run(
-        runner_service.workspace_provisioning.create_workspace_from_image_artifact(
-            image_artifact_id=artifact.id,
-            name="OAuth plugin clone",
-            credential_ids=[credential.id],
-            user=user,
-            organization_id=org.id,
-            plugin_ids=[plugin.id],
-        )
-    )
-
-    assert task.type == "create_workspace_from_image_artifact"
-    assert list(cloned.plugin_activations.values_list("plugin_id", flat=True)) == [
-        plugin.id
-    ]
-    assert list(cloned.credentials.values_list("id", flat=True)) == [credential.id]

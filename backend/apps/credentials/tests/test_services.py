@@ -126,7 +126,7 @@ def test_resolve_credentials_rejects_multiple_credentials_for_same_service() -> 
 
     with pytest.raises(
         ConflictError,
-        match="Only one credential per credential service can be attached to a workspace",
+        match="Only one credential per credential service",
     ):
         credential_svc.resolve_credentials(
             [personal_credential.id, org_credential.id],

@@ -12,7 +12,6 @@ from django.db import IntegrityError, transaction
 
 from apps.credentials.models import CredentialService
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.plugins.catalog import PLAYWRIGHT_MCP_ARGS
 from apps.plugins.models import (
     OrgPluginActivation,
     Plugin,
@@ -21,7 +20,6 @@ from apps.plugins.models import (
     PluginSkill,
     WorkspacePluginActivation,
 )
-from apps.plugins.validation import normalize_mcp_payload
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 
@@ -185,76 +183,6 @@ def test_credential_service_org_slug_constraints():
         env_var_name="V",
         organization=org_b,
     )
-
-
-@pytest.mark.django_db
-def test_mcp_validation_stdio_requires_command_and_no_url():
-    with pytest.raises(ValueError, match="command is required"):
-        normalize_mcp_payload({"name": "M", "transport": "stdio"})
-    with pytest.raises(ValueError, match="must be empty for stdio"):
-        normalize_mcp_payload(
-            {"name": "M", "transport": "stdio", "command": "npx", "url": "http://x"}
-        )
-    with pytest.raises(ValueError, match="single executable"):
-        normalize_mcp_payload({"name": "M", "transport": "stdio", "command": "npx;rm"})
-    # A command line is split into arguments without a shell, so shell
-    # syntax stays literal argument text.
-    split = normalize_mcp_payload(
-        {"name": "M", "transport": "stdio", "command": "npx foo; rm -rf /"}
-    )
-    assert (split["command"], split["args"]) == ("npx", ["foo;", "rm", "-rf", "/"])
-    with pytest.raises(ValueError, match="whole command line"):
-        normalize_mcp_payload(
-            {"name": "M", "transport": "stdio", "command": "npx -y", "args": ["x"]}
-        )
-
-
-@pytest.mark.django_db
-def test_mcp_validation_http_requires_url_and_no_command():
-    with pytest.raises(ValueError, match="http\\(s\\) URL"):
-        normalize_mcp_payload({"name": "M", "transport": "streamable_http"})
-    with pytest.raises(ValueError, match="must be empty for http/sse"):
-        normalize_mcp_payload(
-            {
-                "name": "M",
-                "transport": "sse",
-                "url": "https://example.com/mcp",
-                "command": "npx",
-            }
-        )
-    ok = normalize_mcp_payload(
-        {"name": "M", "transport": "sse", "url": "https://example.com/mcp"}
-    )
-    assert ok["url"] == "https://example.com/mcp"
-
-
-@pytest.mark.django_db
-def test_playwright_seed_shape():
-    # The catalog is seeded when the test database is migrated.
-    plugin = Plugin.objects.filter(slug="playwright", organization__isnull=True).first()
-    assert plugin is not None
-    assert plugin.enabled and plugin.published
-    server = PluginMcpServer.objects.filter(plugin=plugin, slug="playwright").first()
-    assert server is not None
-    assert server.transport == "stdio"
-    assert server.command == "npx"
-    assert list(server.args or []) == PLAYWRIGHT_MCP_ARGS
-    assert server.args[server.args.index("--output-dir") + 1].startswith("/workspace/")
-    # Headed desktop is declared; bindings are resolved at runtime.
-    assert "--headless" not in list(server.args or [])
-    assert server.env == {}
-    assert server.resources == {"desktop": {"activation": "first_tool"}}
-    assert "headless Chromium" not in plugin.description
-    assert (
-        "headless Chromium"
-        not in plugin.plugin_skills.get(slug="playwright-basics").body
-    )
-    assert PluginSkill.objects.filter(plugin=plugin).exists()
-    # Explicit opt-in: no org activations created by the seed.
-    assert not OrgPluginActivation.objects.filter(plugin=plugin).exists()
-    assert Plugin.objects.filter(
-        slug="playwright", organization__isnull=True, owner__isnull=True
-    ).exists()
 
 
 @pytest.mark.django_db

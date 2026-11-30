@@ -174,13 +174,9 @@ def test_once_update_requires_future_time_only_while_enabled():
     with pytest.raises(ValueError, match="must be in the future"):
         service.update(task, {"enabled": True})
     future = date.today() + timedelta(days=30)
-    updated = service.update(
-        task, {"run_date": future.isoformat(), "enabled": True}
-    )
+    updated = service.update(task, {"run_date": future.isoformat(), "enabled": True})
     assert updated.enabled is True
-    assert updated.next_run_at == datetime.combine(
-        future, time(9), tzinfo=timezone.utc
-    )
+    assert updated.next_run_at == datetime.combine(future, time(9), tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize("expression", [None, "", "61 * * * *", 5])

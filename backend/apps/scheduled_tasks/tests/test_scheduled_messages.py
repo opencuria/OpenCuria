@@ -173,7 +173,9 @@ async def test_scheduler_delivers_claimed_messages_in_supervised_tasks(chat):
     )
     delivery = FakeDelivery()
     dispatcher = _dispatcher(FakeRunner(), delivery)
-    scheduler = ScheduledTaskScheduler(launcher=dispatcher.launcher, messages=dispatcher)
+    scheduler = ScheduledTaskScheduler(
+        launcher=dispatcher.launcher, messages=dispatcher
+    )
 
     await dispatcher.dispatch_due(on_claim=scheduler._supervise_message)
     assert scheduler._launch_tasks

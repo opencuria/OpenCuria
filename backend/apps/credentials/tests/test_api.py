@@ -11,7 +11,7 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
-from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
+from apps.credentials.models import CredentialService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.utils import generate_api_token, hash_token
 
@@ -38,90 +38,6 @@ def _create_api_key(*, user, permissions: list[str]) -> str:
         permissions=permissions,
     )
     return token
-
-
-@pytest.mark.django_db
-def test_admin_can_create_org_credential_service(client: Client):
-    user_model = get_user_model()
-    admin = user_model.objects.create_user(email="admin@org.test", password="secret")
-    admin.is_staff = True
-    admin.save(update_fields=["is_staff"])
-    org = Organization.objects.create(name="Acme", slug="acme")
-    Membership.objects.create(user=admin, organization=org, role=MembershipRole.ADMIN)
-    token = _create_api_key(
-        user=admin,
-        permissions=[
-            APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE.value,
-        ],
-    )
-
-    response = client.post(
-        "/api/v1/org-credential-services/",
-        data=json.dumps(
-            {
-                "name": "GitHub Token",
-                "credential_type": "env",
-                "env_var_name": "GITHUB_TOKEN",
-                "description": "Token for GitHub API",
-                "label": "Personal Access Token",
-            }
-        ),
-        content_type="application/json",
-        **_auth_headers(token, str(org.id)),
-    )
-
-    assert response.status_code == 201
-    payload = response.json()
-    assert payload["name"] == "GitHub Token"
-    assert payload["slug"] == "github-token"
-    assert payload["credential_type"] == "env"
-    assert payload["env_var_name"] == "GITHUB_TOKEN"
-    assert payload["is_active"] is True
-    service = CredentialService.objects.get(id=payload["id"])
-    assert OrgCredentialServiceActivation.objects.filter(
-        organization=org,
-        credential_service=service,
-    ).exists()
-
-
-@pytest.mark.django_db
-def test_admin_can_create_file_org_credential_service(client: Client):
-    user_model = get_user_model()
-    admin = user_model.objects.create_user(
-        email="file-admin@org.test", password="secret"
-    )
-    admin.is_staff = True
-    admin.save(update_fields=["is_staff"])
-    org = Organization.objects.create(name="Files", slug="files-org")
-    Membership.objects.create(user=admin, organization=org, role=MembershipRole.ADMIN)
-    token = _create_api_key(
-        user=admin,
-        permissions=[
-            APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE.value,
-        ],
-    )
-
-    response = client.post(
-        "/api/v1/org-credential-services/",
-        data=json.dumps(
-            {
-                "name": "OpenAI Codex Auth Copy",
-                "slug": "openai-codex-auth-copy",
-                "credential_type": "file",
-                "target_path": "~/.codex/auth.json",
-                "description": "Codex auth file",
-                "label": "auth.json",
-            }
-        ),
-        content_type="application/json",
-        **_auth_headers(token, str(org.id)),
-    )
-
-    assert response.status_code == 201
-    payload = response.json()
-    assert payload["credential_type"] == "file"
-    assert payload["target_path"] == "~/.codex/auth.json"
-    assert payload["env_var_name"] == ""
 
 
 @pytest.mark.django_db

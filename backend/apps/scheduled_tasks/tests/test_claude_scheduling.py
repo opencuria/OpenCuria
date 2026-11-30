@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime, time, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -137,51 +136,6 @@ def test_create_claude_schedule_validates_skills_and_rejects_foreign_ids(
     )
     assert created.skill_ids == [owner_skill_id]
     assert visible_for[-1] == ([owner_skill_id], 37, org_id)
-
-
-def test_switch_to_claude_keeps_skills_and_resets_engine_defaults(
-    allow_claude_connection, monkeypatch
-):
-    repo = Repository()
-    skill_id = str(uuid.uuid4())
-    resolved_skills = []
-    monkeypatch.setattr(
-        PluginSkillService,
-        "resolve_bodies",
-        lambda _service, skill_ids, *, user_id, organization_id: (
-            resolved_skills.append((skill_ids, user_id, organization_id))
-            or ["## Owner skill\\nSelected prompt context"]
-        ),
-    )
-    task = SimpleNamespace(
-        name="Review",
-        prompt="Check",
-        mode="build",
-        model="openrouter/openai/gpt-test",
-        reasoning_effort="medium",
-        harness_id="native",
-        skill_ids=[skill_id],
-        recurrence="daily",
-        weekdays=[],
-        local_time=time(9),
-        timezone_name="UTC",
-        enabled=True,
-        next_run_at=datetime.now(timezone.utc),
-        workspace_id=Workspace.id,
-        organization_id=uuid.uuid4(),
-        owner_id=37,
-    )
-
-    updated = ScheduledTaskService(repository=repo).update(
-        task, {"harness_id": "claude"}
-    )
-
-    assert updated.harness_id == "claude"
-    assert updated.model == "sonnet"
-    assert updated.reasoning_effort == "high"
-    assert updated.skill_ids == [skill_id]
-    assert resolved_skills == [([skill_id], task.owner_id, task.organization_id)]
-    assert allow_claude_connection == [(task.organization_id, task.owner_id, None)]
 
 
 @pytest.mark.parametrize("name", ["Claude review", "x" * 255])

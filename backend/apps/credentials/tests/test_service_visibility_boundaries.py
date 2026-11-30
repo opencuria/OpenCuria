@@ -48,8 +48,9 @@ def _credential(
 
 
 @pytest.mark.django_db
-def test_credential_listing_filters_personal_credentials_by_service_visibility(
-) -> None:
+def test_credential_listing_filters_personal_credentials_by_service_visibility() -> (
+    None
+):
     """Global/current services remain listed and foreign-org services stay hidden."""
     user = get_user_model().objects.create_user(
         email=f"visibility-{uuid.uuid4().hex[:8]}@example.test", password="secret"
@@ -70,8 +71,9 @@ def test_credential_listing_filters_personal_credentials_by_service_visibility(
 
 
 @pytest.mark.django_db
-def test_foreign_service_credentials_cannot_be_updated_deleted_or_disconnected(
-) -> None:
+def test_foreign_service_credentials_cannot_be_updated_deleted_or_disconnected() -> (
+    None
+):
     """CRUD and OAuth disconnect fail closed when the service belongs elsewhere."""
     user = get_user_model().objects.create_user(
         email=f"hidden-mutation-{uuid.uuid4().hex[:8]}@example.test", password="secret"
