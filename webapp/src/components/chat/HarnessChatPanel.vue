@@ -15,7 +15,7 @@ import {
   type ContextSheetState,
   type NoticeSheetState,
 } from '@opencuria/chat-core/composerSheets'
-import { resolveSessionUsedTokens } from '@/lib/sessionContextUsage'
+import { resolveSessionUsedTokens } from '@opencuria/chat-core/harnessUsage'
 import { COMPOSER_MORPH_MS, consumeComposerTransition } from '@/lib/composerTransition'
 import { armPromptTransition } from '@/lib/promptTransition'
 import { useChatDropZone, useMentionMirror } from '@/composables/composer/useComposerHost'
