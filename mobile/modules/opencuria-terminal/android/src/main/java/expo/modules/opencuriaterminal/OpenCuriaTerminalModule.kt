@@ -10,13 +10,6 @@ class OpenCuriaTerminalModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("OpenCuriaTerminalSurface")
 
-    // Bumped when native hardware-keyboard handling changes; surfaced in the JS debug
-    // logs so a stale native binary is distinguishable from a broken key pipeline.
-    Constants(
-      "hardwareKeyRevision" to 2,
-      "outputRevision" to 1,
-    )
-
     View(OpenCuriaTerminalView::class) {
       AsyncFunction("writeOutput") { view: OpenCuriaTerminalView, data: String, reset: Boolean ->
         view.writeOutput(data, reset)

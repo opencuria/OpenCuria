@@ -2,7 +2,7 @@
 // Copyright (c) 2026 T3 Tools Inc. See mobile/modules/opencuria-terminal/LICENSE.
 import type { ComponentType, Ref } from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
-import { requireNativeView, requireOptionalNativeModule } from "expo";
+import { requireNativeView } from "expo";
 
 const NATIVE_TERMINAL_MODULE_NAME = "OpenCuriaTerminalSurface";
 
@@ -49,7 +49,7 @@ export interface NativeTerminalSurfaceHandle {
 let cachedView: ComponentType<NativeTerminalSurfaceProps> | undefined;
 let resolutionFailed = false;
 
-/** The libghostty view, or null in builds without the native module. */
+/** The libghostty view, or null where the native module is absent (web, tests). */
 export function resolveNativeTerminalSurfaceView(): ComponentType<NativeTerminalSurfaceProps> | null {
   if (cachedView) return cachedView;
   if (resolutionFailed) return null;
@@ -70,16 +70,4 @@ export function resolveNativeTerminalSurfaceView(): ComponentType<NativeTerminal
 
 export function hasNativeTerminalSurface(): boolean {
   return resolveNativeTerminalSurfaceView() !== null;
-}
-
-/** The native view accepts streamed output (`writeOutput`). */
-export function supportsNativeTerminalOutput(): boolean {
-  try {
-    const module = requireOptionalNativeModule<{
-      readonly outputRevision?: number;
-    }>(NATIVE_TERMINAL_MODULE_NAME);
-    return (module?.outputRevision ?? 0) >= 1 && hasNativeTerminalSurface();
-  } catch {
-    return false;
-  }
 }

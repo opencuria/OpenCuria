@@ -24,7 +24,6 @@ import {
 } from "react-native";
 import {
   resolveNativeTerminalSurfaceView,
-  supportsNativeTerminalOutput,
   type NativeTerminalSurfaceHandle,
 } from "./nativeTerminalModule";
 import { buildGhosttyThemeConfig, type TerminalTheme } from "./terminalTheme";
@@ -73,7 +72,7 @@ function estimateGridSize(input: {
   };
 }
 
-/** Plain text when the native terminal is missing from an older build. */
+/** Plain text where the native terminal view is absent (web, tests). */
 function useFallbackBuffer(session: TerminalSession): string {
   const generation = useSyncExternalStore(
     session.subscribe,
@@ -195,7 +194,6 @@ export const TerminalSurface = memo(function TerminalSurface(
   props: TerminalSurfaceProps,
 ) {
   const NativeView = resolveNativeTerminalSurfaceView();
-  const streaming = supportsNativeTerminalOutput();
   const nativeRef = useRef<NativeTerminalSurfaceHandle>(null);
   const [nativeReady, setNativeReady] = useState(false);
   const { session, onInput, onResize } = props;
@@ -206,7 +204,7 @@ export const TerminalSurface = memo(function TerminalSurface(
 
   useEffect(() => {
     const view = nativeRef.current;
-    if (!NativeView || !streaming || !nativeReady || !view) return;
+    if (!NativeView || !nativeReady || !view) return;
     // Writes are asynchronous native calls; a chain keeps their order.
     let queue: Promise<void> = Promise.resolve();
     let live = true;
@@ -221,9 +219,9 @@ export const TerminalSurface = memo(function TerminalSurface(
       live = false;
       stop();
     };
-  }, [NativeView, generation, nativeReady, session, streaming]);
+  }, [NativeView, generation, nativeReady, session]);
 
-  if (!NativeView || !streaming) return <FallbackTerminalSurface {...props} />;
+  if (!NativeView) return <FallbackTerminalSurface {...props} />;
 
   return (
     <View style={props.style}>
