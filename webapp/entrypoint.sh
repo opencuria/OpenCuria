@@ -1,11 +1,8 @@
 #!/bin/sh
-# Generate runtime configuration for the SPA.
-# This runs at container startup (via nginx's docker-entrypoint.d mechanism)
-# and writes a /config.json that the Vue app fetches at boot time.
-#
-# Environment variables:
-#   VITE_API_BASE_URL   — full URL to the backend API (e.g. https://api.example.com/api/v1)
-#   VITE_WS_BASE_URL    — full URL to the backend WebSocket (e.g. https://api.example.com)
+# Runs at container start (nginx docker-entrypoint.d) and writes the /config.json
+# the SPA loads at boot. Defaults serve web app and API from one origin.
+#   VITE_API_BASE_URL  backend API URL (default /api/v1)
+#   VITE_WS_BASE_URL   backend Socket.IO origin (default: the page origin)
 
 set -e
 

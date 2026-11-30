@@ -83,7 +83,7 @@ services:
     - ./secrets/push:/run/secrets:ro
     ports:
     - ${BACKEND_PORT:-127.0.0.1:8000}:8000
-    networks: &id002
+    networks: &backend_networks
     - opencuria-net
     healthcheck:
       test:
@@ -100,7 +100,7 @@ services:
     entrypoint: [python, manage.py, execute_harness]
     environment: *backend_environment
     volumes: *backend_volumes
-    networks: *id002
+    networks: *backend_networks
     depends_on:
       backend:
         condition: service_healthy
@@ -122,7 +122,7 @@ services:
     restart: unless-stopped
     environment: *backend_environment
     volumes: *backend_volumes
-    networks: *id002
+    networks: *backend_networks
     container_name: opencuria_recovery
     entrypoint:
     - python

@@ -36,15 +36,9 @@ setup_python_component() {
   )
 }
 
-setup_node_component() {
-  local component="$1"
-  local component_dir="$REPO_ROOT/$component"
-
-  print_section "Installing ${component} Node dependencies"
-  (
-    cd "$component_dir"
-    npm ci
-  )
+install_node_deps() {
+  print_section "Installing Node dependencies"
+  (cd "$REPO_ROOT" && npm ci)
 }
 
 write_backend_env() {
@@ -65,9 +59,6 @@ run_backend_migrations() {
     python manage.py migrate
   )
 }
-
-require_command python3
-require_command npm
 
 install_system_deps() {
   print_section "Installing system build dependencies"
@@ -101,10 +92,12 @@ install_system_deps() {
     genisoimage
 }
 
+require_command python3
+require_command npm
 install_system_deps
 setup_python_component backend
 setup_python_component runner
-setup_node_component .
+install_node_deps
 write_backend_env
 run_backend_migrations
 

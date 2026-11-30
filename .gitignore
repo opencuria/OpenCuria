@@ -20,7 +20,7 @@ dist/
 # IDE
 .vscode/
 .idea/
-# Local verification artifacts
+# Local test runtimes (scripts/fetch-codex-test-runtime.py)
 /.opencuria/
 
 # Generated native projects and Expo state (use Expo prebuild)

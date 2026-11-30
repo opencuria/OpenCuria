@@ -22,9 +22,8 @@ const release = client.realtime.subscribeWorkspace(workspaces[0].id)
 ```
 
 - Import modules directly (`@opencuria/client/<module>`); REST payload types live in
-  `src/types/<domain>.ts`. Groups: `api`, `auth`, `workspaces`, `conversations`,
-  `harness`, `skills`, `files`, `desktop`, `voice` (`src/client.ts`). The webapp builds
-  its chat bindings with `createHarnessApi` from `@opencuria/client/harness`.
+  `src/types/<domain>.ts`, endpoint groups in `src/client.ts`. The webapp builds its
+  chat bindings with `createHarnessApi` from `@opencuria/client/harness`.
 - Errors are `ApiRequestError` (`status`, `code`, `data`). A 401 refreshes once and
   retries; only a failed refresh expires the session.
 - Requests time out after 30 s (`requestTimeoutMs`) and are never replayed.

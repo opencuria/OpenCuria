@@ -14,11 +14,10 @@ decides and the runner executes. Installation: [install](../README.md#install).
 - Custom workspace images need Git 2.31+.
 - Windows 11 images (`windows:11[-edition]`) additionally need OVMF Secure Boot
   firmware and swtpm (`apt install ovmf swtpm-tools`) and a Windows 11 ISO set in
-  `RUNNER_WINDOWS_ISO`. Microsoft offers no cloud image: the runner installs each
-  edition once, unattended, with pinned virtio-win, OpenSSH and MSYS2 components
-  (`src/runtime/qemu/windows_media.py`), and caches the installed base under
-  `RUNNER_QEMU_IMAGE_CACHE_DIR/windows/`. A base install takes 30–60 minutes and
-  needs internet access; later builds reuse it.
+  `RUNNER_WINDOWS_ISO`. The runner installs each edition once, unattended, with
+  pinned components (`src/runtime/qemu/windows_media.py`) and caches the base under
+  `RUNNER_QEMU_IMAGE_CACHE_DIR/windows/`; this takes 30–60 minutes and needs
+  internet access.
 
 ## Configuration
 
@@ -79,4 +78,4 @@ the provider where possible.
 - `src/interfaces/`: Socket.IO transport (`websocket/`: connection plus one
   handler module per domain), desktop proxy and file transfers.
 
-The import graph must stay acyclic (`tests/test_module_dependencies.py`).
+The import graph must stay acyclic (`tests/test_architecture.py`).

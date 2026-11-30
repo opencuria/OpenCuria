@@ -18,14 +18,6 @@ dashboard, a mobile app and runners that execute agents in QEMU/KVM virtual mach
 - `runner/`: executes QEMU/KVM workspaces ([guide](./runner/README.md))
 - `packages/`: shared chat rules, API client and the Computer Use runtime
 
-Agents run on the built-in harness, the pinned Claude Code CLI or the pinned Codex
-app-server. Workspaces provide a desktop, terminal, Git and files; plugins
-(personal, shared with the organization or built in) add skills, MCP servers and
-credentials. A built-in OpenCuria MCP server lets agents manage workspaces, chats,
-plugins and scheduled tasks and publish Expo apps to the mobile app; a plugin an agent
-creates for its workspace reaches it within the same turn (native and Claude Agent
-engines; Codex picks it up with the next chat).
-
 ## Install
 
 ```bash
@@ -54,8 +46,9 @@ installed. Unattended: `… | sudo bash -s -- runner --url URL --token TOKEN`,
 `… -s -- update` or `… -s -- uninstall --yes` (`--help` lists all options).
 `… -s -- --dev` installs or updates to the latest build of the `dev` branch; updates
 stay on it until `--version latest`. Downgrades are unsupported: the backend refuses
-to start on a database a newer build has migrated. Installations from before 1.0
-cannot be updated; uninstall them and install fresh.
+to start on a database a newer build has migrated.
+
+Deployments from before 1.0 cannot be updated: uninstall them and install fresh.
 
 The control plane lives in `/opt/opencuria` (`compose.yml`, `.env`; back up the
 `.env`, it holds the database password and encryption key), the runner in
@@ -72,16 +65,10 @@ files stream through `/api/v1/workspace-files/`: allow request bodies of 500 MB 
 ## First workspace
 
 No image is built during installation. Once the runner is online, an admin builds
-an image definition on it under **Settings → Image Definitions**: the bundled
-`Ubuntu 24.04`, `Windows 11` or a custom one. Workspaces can be created once the
-build is ready. Agents answer once a model provider is connected under
-**Settings → Provider & Models** (an organization-shared account serves every
-member in the OpenCuria engine; Claude Agent and Codex run inside the workspace and
-use personal accounts only, so shared secrets never leave the server); the home
-screen of the web and mobile app walks through these steps.
-Windows workspaces follow the license model chosen under
-**Settings → Windows** (product keys, per-user licenses with KMS, or explicitly
-without license).
+an image under **Settings → Image Definitions** (`Ubuntu 24.04`, `Windows 11` or a
+custom definition) and connects a model provider under **Settings → Provider &
+Models**; the home screen walks through both. Windows workspaces need a license
+model under **Settings → Windows**.
 
 ## Develop from source
 
@@ -129,7 +116,8 @@ For a local runner, point `RUNNER_BACKEND_URL` at this backend and run
   private model hosts with `PROVIDER_PRIVATE_HOSTS=ollama.internal,10.0.0.5` in `.env`.
 
 CI publishes multi-arch images `ghcr.io/opencuria/backend` and
-`ghcr.io/opencuria/webapp` from `main`.
+`ghcr.io/opencuria/webapp`: `latest` from `main`, `dev` from `dev`, and the short
+commit SHA of both.
 
 ## License
 

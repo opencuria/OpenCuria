@@ -31,8 +31,9 @@ Follow SOLID, separation of concerns and DRY. Extend existing structures:
 
 ## Architecture
 
-- Backend: `api.py` (validation, routing) → `services.py` (business logic) →
-  `repositories.py` (ORM only). No business logic in API/Socket.IO, no ORM in services.
+- Backend: `api` (validation, routing) → `services` (business logic) →
+  `repositories` (ORM only), each a module or a package split by responsibility.
+  No business logic in API/Socket.IO, no ORM in services.
 - Runner and frontends never prompt, decide or own provider/tool/permission logic.
 - Webapp: only shadcn-vue components from `webapp/src/components/ui/`; use the shared
   `ModelPicker` and start list detail views with `DetailHeader`.

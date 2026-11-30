@@ -276,52 +276,47 @@ has_systemd() { command -v systemctl >/dev/null && [[ -d /run/systemd/system ]];
 
 docker_ready() { timeout 30 docker info >/dev/null 2>&1; }
 
-# start_docker ENABLE: start the daemon; with ENABLE=1 also at boot.
-start_docker() {
-  docker_ready && return 0
-  has_systemd || die "Docker is not running. Start it and run the installer again."
-  info "Starting Docker"
-  local out deadline=$((SECONDS + 90))
-  if [[ "$1" -eq 1 ]]; then
-    out="$(systemctl enable --now docker.service 2>&1)" ||
-      die "Docker is not running and could not be started: ${out}"
+# start_daemon NAME READY UNIT ENABLE: start UNIT (with ENABLE=1 also at boot)
+# unless READY already succeeds, then wait until it does.
+start_daemon() {
+  local name="$1" ready="$2" unit="$3" out deadline=$((SECONDS + 90))
+  "${ready}" && return 0
+  has_systemd || die "${name} is not running. Start it and run the installer again."
+  info "Starting ${name}"
+  if [[ "$4" -eq 1 ]]; then
+    out="$(systemctl enable --now "${unit}.service" 2>&1)" ||
+      die "${name} is not running and could not be started: ${out}"
   else
-    out="$(systemctl start docker.service 2>&1)" ||
-      die "Docker is not running and could not be started: ${out}"
+    out="$(systemctl start "${unit}.service" 2>&1)" ||
+      die "${name} is not running and could not be started: ${out}"
   fi
-  until docker_ready; do
+  until "${ready}"; do
     ((SECONDS < deadline)) ||
-      die "Docker did not become ready. Check: systemctl status docker; journalctl -u docker"
+      die "${name} did not become ready. Check: systemctl status ${unit}; journalctl -u ${unit}"
     sleep 2
   done
 }
+
+start_docker() { start_daemon Docker docker_ready docker "$1"; } # start_docker ENABLE
 
 virsh_() { timeout 120 virsh -q -c "${LIBVIRT_URI}" "$@"; }
 
 libvirt_ready() { timeout 30 virsh -q -c "${LIBVIRT_URI}" list --name >/dev/null 2>&1; }
 
+# Modular libvirt installs run virtqemud instead of libvirtd.
 start_libvirt() {
-  libvirt_ready && return 0
-  has_systemd || die "libvirt is not running. Start it and run the installer again."
-  info "Starting libvirt"
-  local unit=libvirtd out deadline=$((SECONDS + 90))
-  if ! systemctl cat libvirtd.service >/dev/null 2>&1 &&
+  local unit=libvirtd
+  if has_systemd && ! systemctl cat libvirtd.service >/dev/null 2>&1 &&
     systemctl cat virtqemud.service >/dev/null 2>&1; then
     unit=virtqemud
   fi
-  out="$(systemctl start "${unit}.service" 2>&1)" ||
-    die "libvirt is not running and could not be started: ${out}"
-  until libvirt_ready; do
-    ((SECONDS < deadline)) ||
-      die "libvirt did not become ready. Check: systemctl status ${unit}"
-    sleep 2
-  done
+  start_daemon libvirt libvirt_ready "${unit}" 0
 }
 
 # -- state detection -----------------------------------------------------------
 
-# A runner unit written by an earlier run names its directory; use it when no
-# --dir was passed and the default directory holds no installation.
+# The runner unit names the installation directory; use it when no --dir was
+# passed and the default directory holds no installation.
 resolve_install_dir() {
   [[ "${DIR_SET}" -eq 0 && -f "${RUNNER_UNIT}" ]] || return 0
   [[ ! -e "${INSTALL_DIR}/.env" && ! -d "${INSTALL_DIR}/runner" ]] || return 0
@@ -747,7 +742,7 @@ summarize_plan() {
     warn "The database volume ${DB_VOLUME} is missing: a new, empty database is created."
   fi
   if [[ "${INSTALLED_VERSION}" == dev && "${VERSION}" != dev ]]; then
-    warn "Leaving dev for ${VERSION}: downgrades are not supported; if dev migrated the database further, the control plane refuses to start. Installations from before 1.0 need a fresh install."
+    warn "Leaving dev for ${VERSION}: downgrades are not supported; if dev migrated the database further, the control plane refuses to start."
   fi
   if [[ "${MODE}" != server && "${RUNNER_FILES}" -eq 1 ]]; then
     warn "Updating restarts the runner; running agent commands are interrupted."
@@ -757,16 +752,17 @@ summarize_plan() {
 
 # -- source ----------------------------------------------------------------------
 
+source_tree() { [[ -f "$1/install.sh" && -f "$1/compose.yml" && -d "$1/runner" ]]; }
+
 fetch_source() {
   local ref="${VERSION}"
   [[ "${ref}" != "latest" ]] || ref="main"
-  local url="${OPENCURIA_SOURCE_URL:-https://github.com/${REPO}/archive/${ref}.tar.gz}"
+  local url="https://github.com/${REPO}/archive/${ref}.tar.gz"
   WORK_DIR="$(mktemp -d)"
   info "Downloading ${url}"
   curl -fsSL "${url}" | tar -xz -C "${WORK_DIR}" --strip-components=1 ||
     die "Could not download OpenCuria ${ref} from ${url}."
-  [[ -f "${WORK_DIR}/compose.yml" && -d "${WORK_DIR}/runner" ]] ||
-    die "The download from ${url} is not an OpenCuria source archive."
+  source_tree "${WORK_DIR}" || die "The download from ${url} is not an OpenCuria source archive."
   SRC_DIR="${WORK_DIR}"
 }
 
@@ -777,8 +773,6 @@ run_versioned_installer() {
   local args=() status=0
   step "Fetching OpenCuria ${VERSION}"
   fetch_source
-  [[ -f "${SRC_DIR}/install.sh" ]] || return 0
-  # Older installers know --version but not --dev.
   args=("${ACTION}" --dir "${INSTALL_DIR}" --version "${VERSION}")
   if [[ "${DOMAIN_SET}" -eq 1 ]]; then args+=(--domain "${DOMAIN}"); fi
   if [[ -n "${ADMIN_EMAIL}" ]]; then args+=(--admin-email "${ADMIN_EMAIL}"); fi
@@ -797,8 +791,7 @@ run_versioned_installer() {
 use_installer_source() {
   local dir="${OPENCURIA_INSTALLER_SOURCE:-}"
   [[ -n "${dir}" ]] || return 0
-  [[ -f "${dir}/compose.yml" && -d "${dir}/runner" ]] ||
-    die "OPENCURIA_INSTALLER_SOURCE=${dir} is not an OpenCuria source tree."
+  source_tree "${dir}" || die "OPENCURIA_INSTALLER_SOURCE=${dir} is not an OpenCuria source tree."
   SRC_DIR="${dir}"
 }
 
@@ -937,7 +930,7 @@ install_runner() {
   systemctl enable --now libvirtd >/dev/null 2>&1 ||
     die "Could not start libvirtd. Check: systemctl status libvirtd"
   # Workspace storage holds tenant data. QEMU only needs to traverse it; the
-  # runner keeps the files owner-only and tightens older ones on start.
+  # runner keeps the files in it owner-only.
   install -d -m 711 "${DATA_DIR}" "${DATA_DIR}"/{images,base-images,disks,snapshots}
 
   step "Installing the runner in ${dir}"
