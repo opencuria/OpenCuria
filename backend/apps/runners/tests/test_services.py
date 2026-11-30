@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from django.contrib.auth import get_user_model
+from pydantic import ValidationError
 from django.utils import timezone
 
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
@@ -37,6 +38,7 @@ from apps.runners.models import (
     Task,
     Workspace,
 )
+from apps.runners.schemas import WorkspaceCreateIn
 from apps.runners.services import RunnerService
 from apps.runners.tests.factories import (
     build_version_fields,
@@ -71,6 +73,33 @@ class TestRegisterRunner:
         service.runner_lifecycle.unregister_runner(runner.sid)
         runner.refresh_from_db()
         assert runner.status == RunnerStatus.OFFLINE
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [
+        "https://oauth2:glpat-secret@gitlab.com/acme/api.git",
+        "https://ghp_secret@github.com/acme/api.git",
+        "ssh://git:secret@github.com/acme/api.git",
+        "git:secret@github.com:acme/api.git",
+        "http://github.com/acme/api.git",
+        "file:///srv/repo",
+        "--upload-pack=touch /tmp/x",
+    ],
+)
+def test_workspace_repos_reject_embedded_credentials_and_other_schemes(repo):
+    with pytest.raises(ValidationError, match="credential"):
+        WorkspaceCreateIn(name="w", repos=[repo], image_artifact_id=uuid.uuid4())
+
+
+def test_workspace_repos_accept_https_and_ssh_addresses():
+    repos = [
+        "https://github.com/acme/api.git",
+        "ssh://git@github.com:2222/acme/api.git",
+        "git@github.com:acme/api.git",
+    ]
+    payload = WorkspaceCreateIn(name="w", repos=repos, image_artifact_id=uuid.uuid4())
+    assert payload.repos == repos
 
 
 @pytest.mark.django_db(transaction=True)
@@ -124,6 +153,22 @@ class TestCreateWorkspace:
         ]
         workspace.refresh_from_db()
         assert workspace.base_image_instance_id == artifact.id
+
+    @pytest.mark.asyncio
+    async def test_rejects_credential_urls_before_persisting(
+        self, service, sio_mock, runner, user
+    ):
+        """MCP and other service callers get the same repository URL rules."""
+        with pytest.raises(ValueError, match="credential"):
+            await service.workspace_lifecycle.create_workspace(
+                name="w",
+                repos=["https://user:token@gitlab.com/acme/api.git"],
+                image_artifact_id=uuid.uuid4(),
+                user=user,
+                organization_id=runner.organization_id,
+            )
+        assert not await Workspace.objects.aexists()
+        sio_mock.emit.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_runner_without_sid_fails_dispatch_and_rolls_back(
@@ -1005,17 +1050,6 @@ class TestWorkspaceOperationState:
     ):
         """No-op QEMU updates must not restart a running workspace."""
         service.task_dispatch.dispatch_workspace_task = AsyncMock()
-        workspace.qemu_vcpus = None
-        workspace.qemu_memory_mb = None
-        workspace.qemu_disk_size_gb = None
-        workspace.save(
-            update_fields=[
-                "qemu_vcpus",
-                "qemu_memory_mb",
-                "qemu_disk_size_gb",
-                "updated_at",
-            ]
-        )
 
         updated = await service.workspace_lifecycle.update_workspace(
             workspace.id,
@@ -1028,9 +1062,9 @@ class TestWorkspaceOperationState:
         assert updated is not None
         assert updated.active_operation is None
         assert workspace.active_operation is None
-        assert workspace.qemu_vcpus is None
-        assert workspace.qemu_memory_mb is None
-        assert workspace.qemu_disk_size_gb is None
+        assert workspace.qemu_vcpus == runner.qemu_default_vcpus
+        assert workspace.qemu_memory_mb == runner.qemu_default_memory_mb
+        assert workspace.qemu_disk_size_gb == runner.qemu_default_disk_size_gb
         assert not Task.objects.filter(
             workspace=workspace,
             type=TaskType.UPDATE_WORKSPACE,

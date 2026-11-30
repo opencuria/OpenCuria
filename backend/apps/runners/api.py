@@ -17,7 +17,6 @@ from __future__ import annotations
 import uuid
 
 from asgiref.sync import sync_to_async
-from django.core.exceptions import ObjectDoesNotExist, SynchronousOnlyOperation
 from django.http import HttpRequest
 from ninja import Body, Router, Schema
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
@@ -1641,17 +1640,11 @@ def _image_definition_to_out(defn) -> ImageDefinitionOut:
 
 
 def _build_job_to_out(build) -> ImageBuildJobOut:
-    artifact = None
-    try:
-        artifact = getattr(build, "image_instance", None)
-    except (ObjectDoesNotExist, SynchronousOnlyOperation):
-        artifact = None
-
     return ImageBuildJobOut(
         id=build.id,
         image_definition_id=build.image_definition_id,
         runner_id=build.runner_id,
-        image_artifact_id=getattr(artifact, "id", None),
+        image_artifact_id=build.current_generation_id,
         current_generation_id=build.current_generation_id,
         pending_generation_id=build.pending_generation_id,
         status=build.status,
@@ -1671,17 +1664,11 @@ def _build_job_to_list_out(build) -> ImageBuildJobListOut:
     """Convert a (build_log-deferred) build row to the polling-safe schema."""
     from .services.image_versions import ImageVersionService
 
-    artifact = None
-    try:
-        artifact = getattr(build, "image_instance", None)
-    except (ObjectDoesNotExist, SynchronousOnlyOperation):
-        artifact = None
-
     return ImageBuildJobListOut(
         id=build.id,
         image_definition_id=build.image_definition_id,
         runner_id=build.runner_id,
-        image_artifact_id=getattr(artifact, "id", None),
+        image_artifact_id=build.current_generation_id,
         current_generation_id=build.current_generation_id,
         pending_generation_id=build.pending_generation_id,
         status=build.status,

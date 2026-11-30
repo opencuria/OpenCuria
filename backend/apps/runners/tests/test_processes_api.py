@@ -119,9 +119,8 @@ def test_list_start_restart_stop_delete(client, service, workspace, process):
         assert payload["command"] == process.command
         assert payload["workdir"] == process.workdir
         assert payload["env"] == {}
-        suffix = "" if run_count == 1 else "_r2"
         assert payload["log_path"] == (
-            f"/workspace/.opencuria/processes/{process.id}{suffix}.log"
+            f"/workspace/.opencuria/processes/{process.id}_r{run_count}.log"
         )
     events = [
         call.kwargs["event"]

@@ -1049,12 +1049,9 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("name", models.CharField(blank=True, default="", max_length=255)),
-                ("qemu_vcpus", models.PositiveSmallIntegerField(blank=True, null=True)),
-                ("qemu_memory_mb", models.PositiveIntegerField(blank=True, null=True)),
-                (
-                    "qemu_disk_size_gb",
-                    models.PositiveIntegerField(blank=True, null=True),
-                ),
+                ("qemu_vcpus", models.PositiveSmallIntegerField()),
+                ("qemu_memory_mb", models.PositiveIntegerField()),
+                ("qemu_disk_size_gb", models.PositiveIntegerField()),
                 (
                     "desktop_width",
                     models.PositiveIntegerField(

@@ -62,11 +62,6 @@ def client_for_guest(guest_os: str | None) -> str:
     return NOVNC if guest_os == "windows" else KASMVNC
 
 
-def client_version(client: str = KASMVNC) -> str:
-    """Return the pinned client release, e.g. ``1.3.3``."""
-    return str(_manifest(client)["version"])
-
-
 def client_files(client: str = KASMVNC) -> dict[str, str]:
     """Return the pinned client files and their SHA-256 digests."""
     return dict(_manifest(client)["files"])  # type: ignore[arg-type]

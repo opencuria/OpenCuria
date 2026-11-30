@@ -33,21 +33,6 @@ class TaskDispatchService:
         self.frontend_bus = frontend_bus
         self.runner_transport = runner_transport
 
-    async def _set_workspace_operation(
-        self,
-        workspace: Workspace,
-        operation: WorkspaceOperation | None,
-    ) -> Workspace:
-        """Persist and broadcast a workspace operation change."""
-        workspace = await sync_to_async(self.workspaces.update_active_operation)(
-            workspace,
-            operation,
-        )
-        self.frontend_bus.forward_workspace_operation(
-            str(workspace.id), workspace.active_operation
-        )
-        return workspace
-
     async def dispatch_workspace_task(
         self,
         *,

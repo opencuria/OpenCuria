@@ -83,11 +83,6 @@ class RunnerRepository:
         return Runner.objects.all()
 
     @staticmethod
-    def list_online() -> QuerySet[Runner]:
-        """Return all online runners."""
-        return Runner.objects.filter(status=RunnerStatus.ONLINE)
-
-    @staticmethod
     def create(
         *,
         name: str = "",
@@ -373,9 +368,9 @@ class WorkspaceRepository:
         runner: Runner,
         name: str,
         base_image_instance: ImageInstance,
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
-        qemu_disk_size_gb: int | None = None,
+        qemu_vcpus: int,
+        qemu_memory_mb: int,
+        qemu_disk_size_gb: int,
         desktop_width: int | None = None,
         desktop_height: int | None = None,
         repos: list[str] | None = None,
@@ -680,13 +675,6 @@ class WorkspaceRepository:
         ).update(active_operation=None, updated_at=timezone.now())
 
     @staticmethod
-    def update_name(workspace: Workspace, name: str) -> Workspace:
-        """Update a workspace's name."""
-        workspace.name = name
-        workspace.save(update_fields=["name", "updated_at"])
-        return workspace
-
-    @staticmethod
     def update_qemu_resources(
         workspace: Workspace,
         *,
@@ -737,27 +725,6 @@ class WorkspaceRepository:
             ],
         )
         return [workspace.id for workspace in workspaces]
-
-    @staticmethod
-    def update_desktop_geometry(
-        workspace: Workspace,
-        *,
-        desktop_width: int,
-        desktop_height: int,
-    ) -> Workspace:
-        """Persist the fixed desktop framebuffer size."""
-        workspace.desktop_width = desktop_width
-        workspace.desktop_height = desktop_height
-        workspace.save(update_fields=["desktop_width", "desktop_height", "updated_at"])
-        return workspace
-
-    @staticmethod
-    def list_running_qemu_by_runner(runner_id: uuid.UUID) -> QuerySet[Workspace]:
-        """Return active QEMU workspaces for a runner."""
-        return Workspace.objects.filter(
-            runner_id=runner_id,
-            status=WorkspaceStatus.RUNNING,
-        )
 
     @staticmethod
     def list_reserved_qemu_by_runner(
@@ -868,21 +835,6 @@ class WorkspaceRepository:
             .values("payload", "task__status")
             .first()
             or {}
-        )
-
-    @staticmethod
-    def list_by_base_image_instance(
-        image_instance_id: uuid.UUID,
-    ) -> QuerySet[Workspace]:
-        """Return workspaces that still depend on an image instance."""
-        return Workspace.objects.filter(
-            base_image_instance_id=image_instance_id
-        ).exclude(
-            status__in=[
-                WorkspaceStatus.PENDING_DELETION,
-                WorkspaceStatus.DELETING,
-                WorkspaceStatus.DELETED,
-            ]
         )
 
     @staticmethod

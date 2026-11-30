@@ -7,7 +7,9 @@ credentials are resolved at delivery time.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from .enums import TaskType
 from .guest_os import image_minimums, normalize_guest_os
@@ -20,6 +22,53 @@ class ProvisioningCommand:
     task_type: str
     event: str
     payload: dict
+
+
+#: scp-like SSH clone address, e.g. ``git@github.com:acme/api.git``.
+_SCP_LIKE_URL = re.compile(r"(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+:[^\\:@][^:@]*")
+_REPOSITORY_URL_ERROR = (
+    "Repository URLs must be https:// or SSH addresses without embedded "
+    "credentials; attach a credential for private repositories"
+)
+
+
+def validate_repository_url(url: str) -> str:
+    """Return a clone URL that is https:// or SSH and carries no secret.
+
+    Private repositories authenticate through workspace credentials (tokens,
+    SSH keys), so an https URL has no userinfo and an SSH URL at most a user
+    name. Raises ``ValueError`` otherwise.
+    """
+    url = url.strip()
+    if (
+        not url
+        or url.startswith("-")
+        or len(url) > 2048
+        or any(c.isspace() or ord(c) < 32 for c in url)
+    ):
+        raise ValueError(_REPOSITORY_URL_ERROR)
+    if "://" not in url:
+        if _SCP_LIKE_URL.fullmatch(url) is None:
+            raise ValueError(_REPOSITORY_URL_ERROR)
+        return url
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 - validates the port
+    except ValueError as exc:
+        raise ValueError(_REPOSITORY_URL_ERROR) from exc
+    allowed_user = parts.scheme == "ssh" and parts.password is None
+    if (
+        parts.scheme not in {"https", "ssh"}
+        or not parts.hostname
+        or ("@" in parts.netloc and not allowed_user)
+    ):
+        raise ValueError(_REPOSITORY_URL_ERROR)
+    return url
+
+
+def validate_repository_urls(urls: list[str]) -> list[str]:
+    """Validate every clone URL of a workspace (see ``validate_repository_url``)."""
+    return [validate_repository_url(url) for url in urls]
 
 
 def uses_artifact_clone(image) -> bool:

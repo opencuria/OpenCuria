@@ -6,6 +6,7 @@ Separated into input (In) and output (Out) schemas for clarity.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -23,6 +24,7 @@ from .git_validation import (
     validate_git_args,
     validate_repo_path,
 )
+from .provisioning import validate_repository_urls
 
 #: Operating system of an image and the workspaces started from it.
 GuestOs = Literal["linux", "windows"]
@@ -148,9 +150,9 @@ class WorkspaceOut(Schema):
     intervention_required: bool = False
     lifecycle_diagnostic: str = ""
     name: str
-    qemu_vcpus: int | None = None
-    qemu_memory_mb: int | None = None
-    qemu_disk_size_gb: int | None = None
+    qemu_vcpus: int
+    qemu_memory_mb: int
+    qemu_disk_size_gb: int
     disk_usage: WorkspaceDiskUsageOut | None = None
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
@@ -207,6 +209,11 @@ class WorkspaceCreateIn(Schema):
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
     image_artifact_id: uuid.UUID
 
+    @field_validator("repos")
+    @classmethod
+    def _validate_repos(cls, value: list[str]) -> list[str]:
+        return validate_repository_urls(value)
+
     @field_validator("desktop_width")
     @classmethod
     def _validate_desktop_width(cls, value: int) -> int:
@@ -259,9 +266,9 @@ class WorkspaceUpdateOut(Schema):
     credentials_present: bool = False
     credential_sync_status: str = "not_required"
     credential_sync_detail: str | None = None
-    qemu_vcpus: int | None = None
-    qemu_memory_mb: int | None = None
-    qemu_disk_size_gb: int | None = None
+    qemu_vcpus: int
+    qemu_memory_mb: int
+    qemu_disk_size_gb: int
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
 
@@ -719,14 +726,30 @@ class GitRepoQuery(Schema):
         return validate_repo_path(value)
 
 
+#: Largest editor document in UTF-8 bytes; the runner enforces the same limit.
+EDITOR_MAX_BYTES = 5 * 1024 * 1024
+#: Largest JSON-escaped editor document, so the relayed save fits one
+#: Socket.IO frame (``common.realtime.SOCKETIO_MAX_FRAME_BYTES``).
+EDITOR_MAX_ENCODED_BYTES = 12 * 1024 * 1024
+
+
 class EditorFileWriteIn(Schema):
     """Complete text and the revision the editor originally read."""
 
     model_config = ConfigDict(extra="forbid")
 
     path: str = Field(..., min_length=1, max_length=4096)
-    content: str = Field(..., max_length=5 * 1024 * 1024)
+    content: str = Field(..., max_length=EDITOR_MAX_BYTES)
     expected_revision: str = Field(..., min_length=7, max_length=64)
+
+    @field_validator("content")
+    @classmethod
+    def _check_content_size(cls, value: str) -> str:
+        if len(value.encode("utf-8", errors="surrogatepass")) > EDITOR_MAX_BYTES:
+            raise ValueError("File content exceeds 5 MiB")
+        if len(json.dumps(value)) > EDITOR_MAX_ENCODED_BYTES:
+            raise ValueError("File content is too large to save")
+        return value
 
 
 class GitHistoryQuery(GitRepoQuery):

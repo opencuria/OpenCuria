@@ -77,11 +77,7 @@ class AgentDesktop:
             on_failure=self._on_failure,
         )
         self.lease = lease
-        binding = await lease.reserve()
-        if binding.get("protocol_version", 0) < 2:
-            await lease.aclose()
-            raise RuntimeError("Agent desktop requires an updated runner (protocol 2)")
-        self.binding = dict(binding)
+        self.binding = dict(await lease.reserve())
 
     async def _start(self) -> None:
         await self._reserve()

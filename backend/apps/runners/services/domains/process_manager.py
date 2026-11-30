@@ -180,13 +180,10 @@ class ProcessManagerService:
     ) -> tuple[str, str]:
         """Return the absolute (log_path, exit_path) for a process run.
 
-        The first run keeps the legacy ``<id>.log`` layout (backward
-        compat); later runs get ``<id>_r<run>.log`` so earlier logs are
-        never overwritten or deleted.
+        Every run gets ``<id>_r<run>.log`` so earlier logs are never
+        overwritten or deleted.
         """
-        base = f"/workspace/.opencuria/processes/{process_id}"
-        if (run_count or 0) > 1:
-            return (f"{base}_r{run_count}.log", f"{base}_r{run_count}.exit")
+        base = f"/workspace/.opencuria/processes/{process_id}_r{run_count}"
         return (f"{base}.log", f"{base}.exit")
 
     async def _resolve_process(

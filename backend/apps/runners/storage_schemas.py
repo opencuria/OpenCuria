@@ -9,12 +9,12 @@ from ninja import Schema
 class StorageWorkspaceOut(Schema):
     id: str
     name: str
-    owner_id: str | None
+    owner_id: str
     owner_label: str
     status: str
-    last_activity_at: datetime | None
+    last_activity_at: datetime
+    base_image_instance_id: str
     observed_state: str | None = None
-    base_image_instance_id: str | None = None
     pending_base_image_instance_id: str | None = None
     allocated_bytes: int | None = None
 
@@ -34,8 +34,8 @@ class StorageResourceOut(Schema):
     image_id: str | None
     workspace: StorageWorkspaceOut | None
     provenance: str
-    filesystem_id: str | None = None
-    file_identity: str | None = None
+    filesystem_id: str | None
+    file_identity: str | None
 
 
 class StorageRuntimeOut(Schema):

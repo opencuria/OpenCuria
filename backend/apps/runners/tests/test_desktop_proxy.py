@@ -21,6 +21,7 @@ from apps.accounts.auth_backends import get_auth_backend
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners import kasmvnc_client
 from apps.runners.desktop_proxy import (
+    MAX_BROWSER_FRAME_BYTES,
     _get_desktop_proxy_target,
     _proxy_websocket,
     _user_can_access_workspace,
@@ -44,6 +45,7 @@ from apps.runners.services.infra.desktop_tunnels import (
 )
 from apps.runners.tests.factories import create_workspace
 from apps.runners.voice_viewer_bridge import VOICE_VIEWER_BRIDGE
+from common import realtime
 from common.utils import hash_token
 
 
@@ -727,6 +729,60 @@ async def test_client_disconnect_closes_runner_tunnel(monkeypatch):
         "desktop:proxy_ws_close",
         {"tunnel_id": tunnel_id},
         to="runner-sid",
+    )
+
+
+async def _relay_one_browser_frame(monkeypatch, frame: dict) -> tuple[AsyncMock, list]:
+    sio = AsyncMock()
+    monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
+    messages = iter(
+        [{"type": "websocket.receive", **frame}, {"type": "websocket.disconnect"}]
+    )
+    sent: list[dict] = []
+
+    async def receive():
+        return next(messages)
+
+    async def send(message):
+        sent.append(message)
+
+    await _ws_proxy_loop(
+        receive, send, tunnel_id="t", runner_sid="runner-sid", queue=asyncio.Queue()
+    )
+    return sio, sent
+
+
+@pytest.mark.asyncio
+async def test_largest_browser_frame_fits_one_socketio_frame(monkeypatch):
+    sio, sent = await _relay_one_browser_frame(
+        monkeypatch, {"bytes": b"\xff" * MAX_BROWSER_FRAME_BYTES}
+    )
+
+    event, payload = sio.emit.await_args_list[0].args
+    assert event == "desktop:proxy_ws_send" and sent == []
+    packet = realtime.BoundedPacket(
+        realtime.socketio.packet.EVENT, data=[event, payload]
+    )
+    assert len(packet.encode()) < realtime.SOCKETIO_MAX_FRAME_BYTES
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "frame",
+    [
+        {"bytes": b"\0" * (MAX_BROWSER_FRAME_BYTES + 1)},
+        # Each control character becomes a six-byte JSON escape.
+        {"text": "\x01" * (MAX_BROWSER_FRAME_BYTES // 2)},
+    ],
+)
+async def test_oversized_browser_frames_close_the_tunnel_unrelayed(
+    monkeypatch, frame
+):
+    sio, sent = await _relay_one_browser_frame(monkeypatch, frame)
+
+    assert sent == [{"type": "websocket.close", "code": 1009}]
+    sio.emit.assert_awaited_once_with(
+        "desktop:proxy_ws_close", {"tunnel_id": "t"}, to="runner-sid"
     )
 
 

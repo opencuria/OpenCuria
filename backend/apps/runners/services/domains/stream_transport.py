@@ -57,11 +57,6 @@ class StreamTransportService:
         }
     )
 
-    @classmethod
-    def _is_stream_event(cls, event: str) -> bool:
-        """Return True for runner->backend stream events."""
-        return event in cls._STREAM_RESULT_EVENTS
-
     def _validate_stream_payload(
         self, event: str, data: dict
     ) -> tuple[str, str] | None:

@@ -32,7 +32,12 @@ from ...exceptions import (
     WorkspaceNotFoundError,
     WorkspaceStateError,
 )
-from ...provisioning import disk_size_for, provisioning_command, uses_artifact_clone
+from ...provisioning import (
+    disk_size_for,
+    provisioning_command,
+    uses_artifact_clone,
+    validate_repository_urls,
+)
 from ...workspace_operation_repository import WorkspaceOperationRepository
 from ..qemu_resources import resolve_qemu_resources, validate_runner_qemu_limits
 from ..recreate import RecreateService
@@ -173,10 +178,7 @@ class WorkspaceLifecycleService:
             ):
                 raise ConflictError("Selected image artifact is not active on runner")
             origin_definition = selected_build_job.image_definition
-            if origin_definition is not None and (
-                not origin_definition.is_active
-                or origin_definition.status != origin_definition.Status.ACTIVE
-            ):
+            if origin_definition is not None and not origin_definition.is_active:
                 raise ConflictError(
                     "Selected image definition is not available for new workspaces"
                 )
@@ -224,6 +226,7 @@ class WorkspaceLifecycleService:
         """
         if image_artifact_id is None:
             raise ConflictError("An image artifact is required")
+        repos = validate_repository_urls(repos)
 
         resolved = (
             await self.credential_sync.resolve_credential_selection(
@@ -252,9 +255,6 @@ class WorkspaceLifecycleService:
             raise RunnerOfflineError(str(runner.id))
 
         validate_runner_qemu_limits(runner)
-        resolved_qemu_vcpus: int | None = None
-        resolved_qemu_memory_mb: int | None = None
-        resolved_qemu_disk_size_gb: int | None = None
         (
             resolved_qemu_vcpus,
             resolved_qemu_memory_mb,
@@ -426,9 +426,9 @@ class WorkspaceLifecycleService:
             runner = workspace.runner
             validate_runner_qemu_limits(runner)
             current = (
-                workspace.qemu_vcpus or runner.qemu_default_vcpus,
-                workspace.qemu_memory_mb or runner.qemu_default_memory_mb,
-                workspace.qemu_disk_size_gb or runner.qemu_default_disk_size_gb,
+                workspace.qemu_vcpus,
+                workspace.qemu_memory_mb,
+                workspace.qemu_disk_size_gb,
             )
             qemu_values = resolve_qemu_resources(
                 runner=runner,
@@ -755,11 +755,8 @@ class WorkspaceLifecycleService:
             has_busy_agent=self.harness().has_busy_session,
             requested_by=user,
             qemu_disk_size_gb=disk_size_gb,
-            # Unset sizes stay unset; set ones are raised to the guest minimum.
-            qemu_vcpus=vcpus if workspace.qemu_vcpus is not None else None,
-            qemu_memory_mb=(
-                memory_mb if workspace.qemu_memory_mb is not None else None
-            ),
+            qemu_vcpus=vcpus,
+            qemu_memory_mb=memory_mb,
         )
         await sync_to_async(self.frontend_bus.forward_workspace_operation)(
             str(workspace_id), workspace.active_operation

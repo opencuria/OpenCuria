@@ -11,7 +11,12 @@ from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
 from apps.runners.git_validation import validate_git_args
-from apps.runners.schemas import GitOperationIn
+from apps.runners.schemas import (
+    EDITOR_MAX_BYTES,
+    EDITOR_MAX_ENCODED_BYTES,
+    EditorFileWriteIn,
+    GitOperationIn,
+)
 from apps.runners.services import RunnerService
 from apps.runners.tests.test_git_api import (
     _auth_headers,
@@ -82,6 +87,40 @@ def test_editor_file_read_save_permissions_and_stale_response(monkeypatch):
         "write",
         payload,
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "content",
+    [
+        "\N{GRINNING FACE}" * (EDITOR_MAX_BYTES // 4 + 1),
+        # Within 5 MiB of UTF-8, but each character becomes a 6-byte JSON escape.
+        "é" * (EDITOR_MAX_ENCODED_BYTES // 6 + 1),
+    ],
+    ids=["utf8-bytes", "json-escaped"],
+)
+def test_editor_save_rejects_content_beyond_the_encoded_limits(monkeypatch, content):
+    user, org, _, workspace = _make_context()
+    write = _create_api_key(user=user, permissions=[APIKeyPermission.WORKSPACES_UPDATE])
+    fake = install(monkeypatch)
+    response = Client().put(
+        f"/api/v1/workspaces/{workspace.id}/files/content/",
+        # Browsers send non-ASCII text unescaped.
+        json.dumps(
+            {"path": "/workspace/a", "content": content, "expected_revision": "a" * 7},
+            ensure_ascii=False,
+        ),
+        content_type="application/json",
+        **_auth_headers(write, org.id),
+    )
+    assert response.status_code == 422
+    fake.file_transfer.editor_file_operation.assert_not_called()
+
+
+def test_editor_save_accepts_a_full_size_document():
+    content = "a" * EDITOR_MAX_BYTES
+    payload = EditorFileWriteIn(path="a", content=content, expected_revision="a" * 7)
+    assert payload.content == content
 
 
 @pytest.mark.django_db

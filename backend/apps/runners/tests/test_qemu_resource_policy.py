@@ -175,9 +175,9 @@ def test_capacity_defaults_count_towards_aggregate_limits(
         id="existing",
         capacity_payload={},
         capacity_status=None,
-        qemu_vcpus=None,
-        qemu_memory_mb=None,
-        qemu_disk_size_gb=None,
+        qemu_vcpus=limits.qemu_default_vcpus,
+        qemu_memory_mb=limits.qemu_default_memory_mb,
+        qemu_disk_size_gb=limits.qemu_default_disk_size_gb,
     )
     monkeypatch.setattr(
         "apps.runners.services.workspace_capacity."

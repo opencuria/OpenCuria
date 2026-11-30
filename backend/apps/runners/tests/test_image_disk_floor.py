@@ -55,6 +55,8 @@ def create(runner, user, image, requested=20):
             "name": "Sized guest",
             "created_by": user,
             "base_image_instance": image,
+            "qemu_vcpus": runner.qemu_default_vcpus,
+            "qemu_memory_mb": runner.qemu_default_memory_mb,
             "qemu_disk_size_gb": requested,
         },
         runner=runner,

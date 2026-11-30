@@ -155,9 +155,8 @@ class TestStartProcess:
         assert payload["env"] == {}
         assert payload["run_count"] == 1
         assert payload["log_path"] == (
-            f"/workspace/.opencuria/processes/{definition.id}.log"
+            f"/workspace/.opencuria/processes/{definition.id}_r1.log"
         )
-        assert "_r2" not in payload["log_path"]
 
     @pytest.mark.asyncio
     async def test_start_integrity_error_retries_count_zero_winner(
@@ -196,9 +195,8 @@ class TestStartProcess:
         assert payload["process_id"] == str(winner.id)
         assert payload["run_count"] == 1
         assert payload["log_path"] == (
-            f"/workspace/.opencuria/processes/{winner.id}.log"
+            f"/workspace/.opencuria/processes/{winner.id}_r1.log"
         )
-        assert "_r2" not in payload["log_path"]
 
     @pytest.mark.asyncio
     async def test_start_runner_error_marks_failed(
@@ -332,9 +330,8 @@ class TestRestartProcess:
         assert payload["env"] == {}
         assert payload["run_count"] == 1
         assert payload["log_path"] == (
-            f"/workspace/.opencuria/processes/{definition.id}.log"
+            f"/workspace/.opencuria/processes/{definition.id}_r1.log"
         )
-        assert "_r2" not in payload["log_path"]
 
     @pytest.mark.asyncio
     async def test_concurrent_restarts_reject_second_stale_count_zero_copy(
@@ -390,9 +387,8 @@ class TestRestartProcess:
         assert payload["process_id"] == str(definition.id)
         assert payload["run_count"] == 1
         assert payload["log_path"] == (
-            f"/workspace/.opencuria/processes/{definition.id}.log"
+            f"/workspace/.opencuria/processes/{definition.id}_r1.log"
         )
-        assert "_r2" not in payload["log_path"]
         definition.refresh_from_db()
         assert definition.status == ProcessStatus.RUNNING
         assert definition.run_count == 1

@@ -68,4 +68,4 @@ def test_manifest_matches_the_kasmvnc_release_installed_in_desktop_images():
     ).read_text()
     versions = set(re.findall(r"KasmVNC/releases/download/v([\d.]+)/", recipe))
 
-    assert versions == {kasmvnc_client.client_version()}
+    assert versions == {kasmvnc_client._manifest()["version"]}

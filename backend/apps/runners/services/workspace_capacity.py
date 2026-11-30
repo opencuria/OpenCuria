@@ -15,7 +15,7 @@ from ..workspace_configuration_repository import WorkspaceConfigurationRepositor
 from .qemu_resources import resolve_qemu_resources
 
 if TYPE_CHECKING:
-    from ..models import Runner, Task, Workspace
+    from ..models import Task, Workspace
 
 
 class WorkspaceCapacityService:
@@ -28,7 +28,6 @@ class WorkspaceCapacityService:
         return {
             name: WorkspaceCapacityService._reserved_value(
                 workspace,
-                workspace.runner,
                 name,
                 command.get("payload", {}),
                 command.get("task__status"),
@@ -39,7 +38,6 @@ class WorkspaceCapacityService:
     @staticmethod
     def _reserved_value(
         workspace: Workspace,
-        runner: Runner,
         name: str,
         payload: dict,
         status: str | None,
@@ -49,9 +47,7 @@ class WorkspaceCapacityService:
             payload.get("_previous_qemu_resources", {}) if status != "completed" else {}
         )
         return max(
-            getattr(workspace, f"qemu_{name}")
-            or payload.get(f"qemu_{name}")
-            or getattr(runner, f"qemu_default_{name}"),
+            getattr(workspace, f"qemu_{name}"),
             previous.get(name, 0),
             (payload.get("qemu_disk_size_gb") or 0) if name == "disk_size_gb" else 0,
         )
@@ -100,7 +96,6 @@ class WorkspaceCapacityService:
             total = requested + sum(
                 WorkspaceCapacityService._reserved_value(
                     workspace,
-                    runner,
                     name,
                     workspace.capacity_payload or {},
                     workspace.capacity_status,

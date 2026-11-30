@@ -54,6 +54,9 @@ class TestWorkspaceRepository:
             runner=runner,
             name="Workspace",
             base_image_instance=create_image(runner, user),
+            qemu_vcpus=2,
+            qemu_memory_mb=4096,
+            qemu_disk_size_gb=20,
             created_by=user,
         )
         assert ws.status == WorkspaceStatus.CREATING

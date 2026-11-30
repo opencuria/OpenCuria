@@ -32,6 +32,10 @@ def create(runner, user, **resources):
             "name": "Capacity admission",
             "created_by": user,
             "base_image_instance": create_image(runner, user),
+            **{
+                f"qemu_{name}": getattr(runner, f"qemu_default_{name}")
+                for name in ("vcpus", "memory_mb", "disk_size_gb")
+            },
             **resources,
         },
         runner=runner,
@@ -479,7 +483,7 @@ def test_stopped_settings_reserve_disk_without_compute(
         with pytest.raises(ConflictError, match="disk limit exceeded"):
             WorkspaceConfigurationService().update(**kwargs)
         stopped_workspace.refresh_from_db()
-        assert stopped_workspace.qemu_disk_size_gb is None
+        assert stopped_workspace.qemu_disk_size_gb == runner.qemu_default_disk_size_gb
     else:
         updated = WorkspaceConfigurationService().update(**kwargs)
         assert (
@@ -583,54 +587,3 @@ def test_unissued_remove_is_failed_and_retryable(runner, workspace):
         task_type="remove_workspace",
     )
     assert retry.id != task.id
-
-
-@pytest.mark.parametrize("dimension", ["vcpus", "memory_mb", "disk_size_gb"])
-def test_legacy_null_resources_keep_confirmed_sizes_on_resume(
-    runner, workspace, user, dimension
-):
-    confirmed = getattr(runner, f"qemu_default_{dimension}") * 2
-    setattr(workspace, f"qemu_{dimension}", confirmed)
-    workspace.save()
-    original = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="resume_workspace",
-    )
-    TaskRepository.complete(original)
-    Workspace.objects.filter(pk=workspace.id).update(
-        **{f"qemu_{dimension}": None, "status": "running"}
-    )
-    setattr(runner, f"qemu_max_active_{dimension}", confirmed)
-    runner.save()
-    with pytest.raises(ConflictError, match="limit exceeded"):
-        create(runner, user)
-    from unittest.mock import AsyncMock
-
-    from asgiref.sync import async_to_sync
-
-    from apps.runners.services import RunnerService
-
-    default = getattr(runner, f"qemu_default_{dimension}")
-    setattr(runner, f"qemu_default_{dimension}", default * 4)
-    setattr(runner, f"qemu_max_active_{dimension}", default * 6)
-    runner.save()
-    create_workspace(
-        runner=runner,
-        created_by=user,
-        status="running",
-        **{f"qemu_{dimension}": default * 4},
-    )
-    Workspace.objects.filter(pk=workspace.id).update(status="stopped")
-    task = async_to_sync(
-        RunnerService(sio_server=AsyncMock()).workspace_lifecycle.resume_workspace
-    )(workspace.id)
-    workspace.refresh_from_db()
-    assert getattr(workspace, f"qemu_{dimension}") == confirmed
-    payload = LifecycleCommand.objects.get(task=task).payload
-    assert payload[f"qemu_{dimension}"] == confirmed
-    assert all(
-        type(payload[f"qemu_{name}"]) is int
-        for name in ("vcpus", "memory_mb", "disk_size_gb")
-    )

@@ -80,10 +80,15 @@ def create_image(
 
 
 def create_workspace(**fields: Any) -> Workspace:
-    """Create a workspace row; it gets a fresh base image unless one is given."""
+    """Create a workspace row with the runner's default sizes.
+
+    It gets a fresh base image unless one is given.
+    """
+    runner = fields.get("runner") or Runner.objects.get(pk=fields["runner_id"])
+    for name in ("vcpus", "memory_mb", "disk_size_gb"):
+        fields.setdefault(f"qemu_{name}", getattr(runner, f"qemu_default_{name}"))
     if fields.get("base_image_instance") is None and not fields.get(
         "base_image_instance_id"
     ):
-        runner = fields.get("runner") or Runner.objects.get(pk=fields["runner_id"])
         fields["base_image_instance"] = create_image(runner, fields.get("created_by"))
     return Workspace.objects.create(**fields)

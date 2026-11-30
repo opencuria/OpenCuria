@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import re
 import uuid
@@ -52,6 +53,14 @@ logger = logging.getLogger(__name__)
 _PATH_RE = re.compile(r"^/ws/desktop/(?P<workspace_id>[0-9a-f\-]{36})(?P<rest>/.*)$")
 
 _COOKIE_NAME = "desktop_auth"
+
+#: Room for the event name and fields around a relayed browser frame.
+_FRAME_ENVELOPE_BYTES = 64 * 1024
+#: Largest encoded browser frame (base64 or JSON-escaped text) relayed to the
+#: runner, so the ``desktop:proxy_ws_send`` event fits one Socket.IO frame.
+_MAX_ENCODED_FRAME_BYTES = realtime.SOCKETIO_MAX_FRAME_BYTES - _FRAME_ENVELOPE_BYTES
+#: Largest binary browser frame (about 12 MiB); base64 grows it by 4/3.
+MAX_BROWSER_FRAME_BYTES = _MAX_ENCODED_FRAME_BYTES * 3 // 4
 
 # KasmVNC 1.3.3 treats any iframe as Kasm VDI and starts a 5s idle timer
 # that reads ``UI.rfb.lastActiveAt`` with no null check. After a websocket
@@ -531,6 +540,17 @@ async def _close_runner_tunnel(runner_sid: str, tunnel_id: str) -> None:
         logger.error("Desktop WebSocket runner tunnel close failed")
 
 
+def _browser_frame_fits(message: dict) -> bool:
+    """Whether a browser frame fits one Socket.IO frame once encoded."""
+    if message.get("bytes"):
+        return len(message["bytes"]) <= MAX_BROWSER_FRAME_BYTES
+    text = message.get("text") or ""
+    # JSON escaping grows one character to at most 12 bytes.
+    if 12 * len(text) <= _MAX_ENCODED_FRAME_BYTES:
+        return True
+    return len(json.dumps(text)) <= _MAX_ENCODED_FRAME_BYTES
+
+
 def _sanitize_websocket_close_code(value) -> int:
     """Return a close code that is valid to send in an ASGI WebSocket frame."""
     try:
@@ -556,7 +576,7 @@ async def _ws_proxy_loop(
     """Bidirectional proxy between client ASGI WebSocket and the runner tunnel."""
 
     runner_close_task: asyncio.Task | None = None
-    unavailable_close_sent = False
+    client_close_sent = False
 
     async def close_runner_tunnel():
         nonlocal runner_close_task
@@ -567,11 +587,12 @@ async def _ws_proxy_loop(
         # Shield the close emit from cancellation of either forwarding task.
         await asyncio.shield(runner_close_task)
 
-    async def close_unavailable_client():
-        nonlocal unavailable_close_sent
-        if not unavailable_close_sent:
-            unavailable_close_sent = True
-            await send({"type": "websocket.close", "code": 4009})
+    async def close_client(code: int = 4009):
+        """Close the browser once; 4009 means the workspace became unavailable."""
+        nonlocal client_close_sent
+        if not client_close_sent:
+            client_close_sent = True
+            await send({"type": "websocket.close", "code": code})
 
     async def client_to_upstream():
         """Forward messages from the browser to KasmVNC."""
@@ -585,7 +606,11 @@ async def _ws_proxy_loop(
                         workspace_id is not None
                         and not await _desktop_workspace_available(workspace_id)
                     ):
-                        await close_unavailable_client()
+                        await close_client()
+                        return
+                    if not _browser_frame_fits(message):
+                        logger.warning("Desktop WebSocket frame exceeds the relay limit")
+                        await close_client(1009)
                         return
                     if "bytes" in message and message["bytes"]:
                         await realtime.get_sio_server().emit(
@@ -652,7 +677,7 @@ async def _ws_proxy_loop(
         except Exception:
             # A failed lifecycle check must never leave an input tunnel usable.
             logger.error("Desktop WebSocket lifecycle check failed")
-        await close_unavailable_client()
+        await close_client()
 
     async def renew_viewer():
         """Tunnel liveness extends existing ownership, independent of tab visibility."""
@@ -677,7 +702,7 @@ async def _ws_proxy_loop(
             raise
         except Exception:
             # Failure closes only this tunnel; never acquire or release here.
-            await close_unavailable_client()
+            await close_client()
 
     # Run both directions concurrently and always await/cancel the other side.
     tasks = [

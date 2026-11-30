@@ -139,9 +139,9 @@ class Workspace(models.Model):
         blank=True,
     )
     name = models.CharField(max_length=255, default="", blank=True)
-    qemu_vcpus = models.PositiveSmallIntegerField(null=True, blank=True)
-    qemu_memory_mb = models.PositiveIntegerField(null=True, blank=True)
-    qemu_disk_size_gb = models.PositiveIntegerField(null=True, blank=True)
+    qemu_vcpus = models.PositiveSmallIntegerField()
+    qemu_memory_mb = models.PositiveIntegerField()
+    qemu_disk_size_gb = models.PositiveIntegerField()
     desktop_width = models.PositiveIntegerField(
         default=1920,
         help_text=(
@@ -321,8 +321,8 @@ class WorkspaceProcess(models.Model):
     reports live state via ``harness:process_*`` RPC results and the
     per-workspace ``processes`` heartbeat payload. Log content stays
     decentralised as files inside the workspace
-    (``.opencuria/processes/<id>.log``, ``<id>_r<run>.log`` for later
-    runs); agents read them via file tools. Processes are
+    (``.opencuria/processes/<id>_r<run>.log``); agents read them via
+    file tools. Processes are
     workspace-bound: stopping or removing the workspace kills them.
     There is no auto-restart — every run is explicit (same name).
 
@@ -544,7 +544,7 @@ class ImageDefinition(models.Model):
 
     @property
     def is_active(self) -> bool:
-        """Compatibility view; lifecycle status is the single source of truth."""
+        """Whether the definition accepts new workspaces (derived from ``status``)."""
         return self.status == self.Status.ACTIVE
 
     @is_active.setter
@@ -630,11 +630,6 @@ class ImageBuildJob(models.Model):
         blank=True,
         related_name="pending_assignments",
     )
-
-    @property
-    def image_instance(self):
-        """Compatibility alias for the selected generation, not latest attempt."""
-        return self.current_generation
 
     status = models.CharField(
         max_length=20,

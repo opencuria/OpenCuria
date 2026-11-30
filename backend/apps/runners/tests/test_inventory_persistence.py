@@ -464,17 +464,6 @@ def test_sanitized_storage_identity_serialization(runner, workspace, identity):
         assert "metadata" not in observed and "private_recipe" not in observed
         assert "secret" not in str(observed)
         assert observed["allocated_bytes"] is None
-        # REST clients may still validate older payloads without these fields.
-        from apps.runners.storage_schemas import StorageResourceOut
-
-        old = dict(observed)
-        old.pop("filesystem_id")
-        old.pop("file_identity")
-        old["workspace"] = dict(old["workspace"])
-        old["workspace"].pop("base_image_instance_id")
-        validated = StorageResourceOut.model_validate(old)
-        assert validated.filesystem_id is None and validated.file_identity is None
-        assert validated.workspace.base_image_instance_id is None
 
 
 def test_exact_base_pin_serialized_without_physical_base(runner, workspace):
