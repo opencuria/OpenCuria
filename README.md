@@ -52,9 +52,9 @@ Deployments from before 1.0 cannot be updated: uninstall them and install fresh.
 
 The control plane lives in `/opt/opencuria` (`compose.yml`, `.env`; back up the
 `.env`, it holds the database password and encryption key; apply changes with
-`docker compose up -d` there), the runner in
-`/opt/opencuria/runner` (settings in its `.env`, see [runner/README.md](runner/README.md);
-Windows 11 images need a Windows 11 ISO in `RUNNER_WINDOWS_ISO`).
+`docker compose up -d` there), the runner in `/opt/opencuria/runner` (settings in
+its `.env`, see [runner/README.md](runner/README.md); Windows 11 images need a
+Windows 11 ISO in `RUNNER_WINDOWS_ISO`).
 
 To use your own reverse proxy instead of the bundled Caddy, remove
 `COMPOSE_PROFILES=proxy` from `.env`. The web app listens on `127.0.0.1:8080` and the
@@ -97,7 +97,7 @@ run on `localhost:6379` (`redis-server`, installed by setup-dev; override with
 .venv/bin/python manage.py recover_lifecycle
 ```
 
-For a local runner, create a token under **Settings → Runners**, put it into
+For a local runner, register one under **Settings → Runners**, put its token into
 `runner/.env` as `RUNNER_API_TOKEN` with `RUNNER_BACKEND_URL=http://127.0.0.1:8000`,
 then run `sudo .venv/bin/python -m src` in `runner/`. SQLite is for development; use
 PostgreSQL in production.
