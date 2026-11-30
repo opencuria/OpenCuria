@@ -54,7 +54,7 @@ export function isComposerTransitionPending(): boolean {
 }
 
 /**
- * Clear any armed transition (e.g. when navigation is aborted).
+ * Drop an armed transition that no chat will consume (aborted navigation).
  */
 export function clearComposerTransition(): void {
   pendingRect = null

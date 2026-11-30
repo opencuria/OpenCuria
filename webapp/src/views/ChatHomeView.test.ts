@@ -335,6 +335,29 @@ describe('ChatHomeView', () => {
     ])
   })
 
+  it('drops the composer handoff when the navigation to the chat is aborted', async () => {
+    const { wrapper, router } = await mountHome()
+    router.beforeEach((to) => to.name !== 'workspace-detail')
+    harnessStore.createSession.mockResolvedValue({ id: 'session-1' })
+
+    const vm = wrapper.vm as unknown as {
+      handleSend: (
+        prompt: string,
+        mode: 'build',
+        model: string,
+        skillIds: string[],
+        effort: string,
+      ) => Promise<void>
+    }
+    await vm.handleSend('hello', 'build', '', [], '')
+    await flushPromises()
+
+    expect(router.currentRoute.value.name).toBe('home')
+    expect(isComposerTransitionPending()).toBe(false)
+    expect(wrapper.get('[data-testid="chat-home-hero"]').classes()).not.toContain('opacity-0')
+    wrapper.unmount()
+  })
+
   it('schedules a new chat as a one-time task and stays home', async () => {
     const { wrapper, router } = await mountHome()
     const pushSpy = vi.spyOn(router, 'push')

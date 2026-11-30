@@ -17,7 +17,12 @@ import SidePanelToggle from '@/components/chat/SidePanelToggle.vue'
 import CreateWorkspaceDialog from '@/components/workspaces/CreateWorkspaceDialog.vue'
 import WorkspacePicker from '@/components/workspaces/WorkspacePicker.vue'
 import WorkspaceSetupCard from '@/components/workspaces/WorkspaceSetupCard.vue'
-import { HOME_EXIT_MS, armComposerTransition, prefersReducedMotion } from '@/lib/composerTransition'
+import {
+  HOME_EXIT_MS,
+  armComposerTransition,
+  clearComposerTransition,
+  prefersReducedMotion,
+} from '@/lib/composerTransition'
 import { armPromptTransition } from '@/lib/promptTransition'
 import { buildComposerSheets } from '@opencuria/chat-core/composerSheets'
 import { useChatDropZone, useMentionMirror } from '@/composables/composer/useComposerHost'
@@ -271,11 +276,17 @@ async function handleSend(
     // Seed the detail view so it renders immediately (no loading spinner);
     // the polling refresh merges fresh fields into it.
     workspaceStore.activeWorkspace = workspace
-    await router.push({
+    const failure = await router.push({
       name: 'workspace-detail',
       params: { id: workspace.id },
       query: { session: sessionId },
     })
+    if (failure) {
+      // An aborted or cancelled navigation never mounts the chat: drop the
+      // handoff so a later chat does not morph from this stale rect.
+      clearComposerTransition()
+      leaving.value = false
+    }
   } finally {
     sending.value = false
   }
