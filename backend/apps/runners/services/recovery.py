@@ -6,7 +6,7 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 
 from ..repositories.deletion_progress import DeletionProgressRepository
 from ..repositories.lifecycle import OperationRepository
@@ -75,7 +75,7 @@ class RecoveryService:
                     failures.append(("notification", error))
                     logger.exception("lifecycle_recovery_notification_failed")
         await stage("retention", ImageRetentionService.tick)
-        await stage("windows_licenses", WindowsLicenseService().release_deleted)
+        await stage("windows_licenses", WindowsLicenseAdmission().release_deleted)
         from ..repositories.inventory import InventoryRepository
 
         refreshes = await stage("inventory", InventoryRepository.refresh_candidates)

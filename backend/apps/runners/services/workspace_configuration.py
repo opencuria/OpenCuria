@@ -6,7 +6,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from apps.credentials.services import CredentialSvc
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from apps.plugins.workspace_selection import (
     PluginSelectionError,
     WorkspacePluginService,
@@ -36,7 +36,7 @@ class WorkspaceConfigurationService:
         self.tasks = TaskRepository
         self.repository = WorkspaceConfigurationRepository
         self.plugins = WorkspacePluginService()
-        self.licenses = WindowsLicenseService()
+        self.licenses = WindowsLicenseAdmission()
 
     def create(
         self,

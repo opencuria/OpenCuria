@@ -51,12 +51,14 @@ def _row(workspace) -> WindowsWorkspaceLicense:
     return WindowsWorkspaceLicense.objects.get(workspace=workspace)
 
 
-def test_activation_payload_per_license_kind(runner, admin, member, licenses):
+def test_activation_payload_per_license_kind(
+    runner, admin, member, licenses, admission
+):
     licenses.add_key(
         org_id=runner.organization_id, user=admin, product_key=product_key(7)
     )
     keyed = create(runner, member)
-    assert licenses.activation_payload(keyed) == {
+    assert admission.activation_payload(keyed) == {
         "mode": "key",
         "product_key": product_key(7),
     }
@@ -68,14 +70,14 @@ def test_activation_payload_per_license_kind(runner, admin, member, licenses):
         changes={"user_license_seats": 1},
     )
     licenses.grant_user(org_id=runner.organization_id, user=admin, user_id=member.id)
-    assert licenses.activation_payload(create(runner, member)) == {
+    assert admission.activation_payload(create(runner, member)) == {
         "mode": "kms",
         "kms_host": "kms.example.com",
     }
 
     _policy(runner.organization, mode="unlicensed")
-    assert licenses.activation_payload(create(runner, member)) == {"mode": "none"}
-    assert licenses.activation_payload(create(runner, member, LINUX)) is None
+    assert admission.activation_payload(create(runner, member)) == {"mode": "none"}
+    assert admission.activation_payload(create(runner, member, LINUX)) is None
 
 
 @pytest.mark.parametrize(

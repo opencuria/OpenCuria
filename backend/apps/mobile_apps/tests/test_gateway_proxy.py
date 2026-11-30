@@ -23,17 +23,16 @@ from wsproto.events import (
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.mobile_apps.gateway_protocol import BackendAddress
 from apps.mobile_apps.proxy import (
-    _MAX_CHUNK,
+    MAX_CHUNK,
     Upstream,
     UpstreamError,
-    _UpstreamSocket,
     forward_http,
-    forward_websocket,
     rewrite_location,
     rewrite_set_cookie,
     send_error,
     upstream_headers,
 )
+from apps.mobile_apps.websocket_proxy import _UpstreamSocket, forward_websocket
 
 from .conftest import SocketStream
 
@@ -289,7 +288,7 @@ async def test_websocket_frames_never_interleave():
     socket.ws.receive_data(process.send(AcceptConnection()))
     list(socket.ws.events())
     stream.data.clear()
-    big = "x" * (3 * _MAX_CHUNK)
+    big = "x" * (3 * MAX_CHUNK)
 
     # A large message from the app while the process's ping is answered.
     await asyncio.gather(

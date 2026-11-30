@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.repositories.lifecycle import OperationRepository
@@ -24,7 +24,7 @@ def stages(monkeypatch):
         "capture": (CaptureService, "tick"),
         "recreate": (RecreateService, "tick"),
         "retention": (ImageRetentionService, "tick"),
-        "windows_licenses": (WindowsLicenseService, "release_deleted"),
+        "windows_licenses": (WindowsLicenseAdmission, "release_deleted"),
         "inventory": (InventoryRepository, "refresh_candidates"),
         "inspection": (OperationRepository, "list_for_inspection"),
         "commands": (OperationRepository, "candidates"),

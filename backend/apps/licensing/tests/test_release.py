@@ -118,7 +118,7 @@ def test_heartbeat_observations_other_than_removal_keep_the_seat(runner, member,
     assert _held(workspace)
 
 
-def test_safety_net_frees_only_deleted_workspaces(runner, member, licenses):
+def test_safety_net_frees_only_deleted_workspaces(runner, member, licenses, admission):
     WindowsLicensePolicy.objects.create(
         organization=runner.organization, mode="unlicensed"
     )
@@ -135,8 +135,8 @@ def test_safety_net_frees_only_deleted_workspaces(runner, member, licenses):
     # A deletion recorded without releasing (e.g. before licensing existed).
     Workspace.objects.filter(pk=deleted.pk).update(status=WorkspaceStatus.DELETED)
 
-    assert licenses.release_deleted() == 1
-    assert licenses.release_deleted() == 0
+    assert admission.release_deleted() == 1
+    assert admission.release_deleted() == 0
 
     assert not _held(deleted)
     assert all(_held(workspace) for workspace in kept.values())

@@ -232,13 +232,15 @@ def test_workspace_without_a_row_is_admitted_like_a_create(
     assert _row(legacy).product_key_id == key.id
 
 
-def test_recreate_keeps_the_license_of_the_workspace(runner, admin, member, licenses):
+def test_recreate_keeps_the_license_of_the_workspace(
+    runner, admin, member, licenses, admission
+):
     """A reset never re-decides the license, even if a start would be refused."""
     _policy(runner.organization, mode="per_user")
     _grant(licenses, runner.organization, admin, member)
     workspace = settle(create(runner, member), WorkspaceStatus.STOPPED)
     licenses.revoke_user(org_id=runner.organization.id, user=admin, user_id=member.id)
-    licenses.preflight_recreate(workspace)
+    admission.preflight_recreate(workspace)
 
     RecreateService.allocate(
         workspace.id,
@@ -250,7 +252,7 @@ def test_recreate_keeps_the_license_of_the_workspace(runner, admin, member, lice
 
 
 def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
-    runner, member, licenses
+    runner, member, licenses, admission
 ):
     _policy(runner.organization, mode="unlicensed")
     running = settle(create(runner, member), WorkspaceStatus.RUNNING)
@@ -258,7 +260,7 @@ def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
     _policy(runner.organization, max_running=1)
 
     for check in (
-        licenses.preflight_recreate,
+        admission.preflight_recreate,
         lambda ws: RecreateService.allocate(
             ws.id, ws.base_image_instance_id, has_busy_agent=lambda _: False
         ),
@@ -267,7 +269,7 @@ def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
             check(stopped)
         assert error.value.code == "windows_running_limit"
 
-    licenses.preflight_recreate(running)
+    admission.preflight_recreate(running)
     RecreateService.allocate(
         running.id, running.base_image_instance_id, has_busy_agent=lambda _: False
     )
@@ -278,27 +280,29 @@ def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
     assert error.value.code == "windows_running_limit"
 
 
-def test_preflight_rejects_without_writes(runner, member, licenses):
+def test_preflight_rejects_without_writes(runner, member, licenses, admission):
     with pytest.raises(ConflictError) as error:
-        licenses.preflight(
+        admission.preflight(
             organization_id=runner.organization_id,
             guest_os="windows",
             owner_id=member.id,
         )
     assert error.value.code == "windows_license_unavailable"
-    licenses.preflight(
+    admission.preflight(
         organization_id=runner.organization_id, guest_os="linux", owner_id=member.id
     )
     assert not WindowsLicensePolicy.objects.exists()
 
 
-def test_preflight_workspace_allows_a_held_device_seat(runner, admin, member, licenses):
+def test_preflight_workspace_allows_a_held_device_seat(
+    runner, admin, member, licenses, admission
+):
     _key(licenses, runner.organization, admin, 1)
     workspace = settle(create(runner, member), WorkspaceStatus.STOPPED)
     # The only seat is held by this workspace itself.
-    licenses.preflight_workspace(workspace)
+    admission.preflight_workspace(workspace)
     with pytest.raises(ConflictError):
-        licenses.preflight(
+        admission.preflight(
             organization_id=runner.organization_id,
             guest_os="windows",
             owner_id=member.id,

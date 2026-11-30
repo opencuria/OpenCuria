@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from common.exceptions import ConflictError
 
 from ..enums import TaskType, WorkspaceStatus
@@ -143,7 +143,7 @@ class WorkspaceCapacityService:
                 disk_size_gb=disk_size_gb,
                 exclude_workspace_id=workspace.id,
             )
-            WindowsLicenseService().admit(workspace)
+            WindowsLicenseAdmission().admit(workspace)
             workspace = WorkspaceRepository.update_qemu_resources(
                 workspace,
                 qemu_vcpus=vcpus,

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import generate_uuid
 
@@ -206,7 +206,7 @@ class WorkspaceProvisioningService:
             memory_mb=resolved_qemu_memory_mb,
             disk_size_gb=resolved_qemu_disk_size_gb,
         )
-        await sync_to_async(WindowsLicenseService().preflight)(
+        await sync_to_async(WindowsLicenseAdmission().preflight)(
             organization_id=runner.organization_id,
             guest_os=selected_image.guest_os,
             owner_id=getattr(user, "id", None),
@@ -360,7 +360,7 @@ class WorkspaceProvisioningService:
             memory_mb=qemu_memory_mb,
             disk_size_gb=qemu_disk_size_gb,
         )
-        await sync_to_async(WindowsLicenseService().preflight)(
+        await sync_to_async(WindowsLicenseAdmission().preflight)(
             organization_id=runner.organization_id,
             guest_os=image.guest_os,
             owner_id=getattr(user, "id", None),

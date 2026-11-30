@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import generate_uuid
 
@@ -426,7 +426,7 @@ class WorkspaceLifecycleService:
             disk_size_gb=qemu_disk_size_gb,
             exclude_workspace_id=workspace.id,
         )
-        await sync_to_async(WindowsLicenseService().preflight_workspace)(workspace)
+        await sync_to_async(WindowsLicenseAdmission().preflight_workspace)(workspace)
 
         task_id = generate_uuid()
         workspace, task = await sync_to_async(WorkspaceCapacityService.resume)(
@@ -502,7 +502,7 @@ class WorkspaceLifecycleService:
                 exclude_workspace_id=workspace.id,
             )
             # The recreate boots a workspace that is not running.
-            await sync_to_async(WindowsLicenseService().preflight_recreate)(workspace)
+            await sync_to_async(WindowsLicenseAdmission().preflight_recreate)(workspace)
 
         try:
             await sync_to_async(

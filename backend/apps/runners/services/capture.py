@@ -12,7 +12,7 @@ from collections.abc import Callable
 import structlog
 
 from apps.credentials.services import CredentialSvc
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from common.exceptions import ConflictError, NotFoundError
 
 from ..models.images import CapturedImage
@@ -197,7 +197,7 @@ class CaptureService:
                         and ws.status == "stopped"
                     ):
                         try:
-                            WindowsLicenseService().admit(ws)
+                            WindowsLicenseAdmission().admit(ws)
                         except ConflictError as exc:
                             request.diagnostic += f"; workspace remains stopped: {exc}"
                         else:
@@ -232,7 +232,7 @@ class CaptureService:
                             disk_size_gb=ws.qemu_disk_size_gb,
                             exclude_workspace_id=ws.id,
                         )
-                        WindowsLicenseService().admit(ws)
+                        WindowsLicenseAdmission().admit(ws)
                     except ConflictError as exc:
                         request.diagnostic += f"; workspace remains stopped: {exc}"
                     else:
@@ -301,7 +301,7 @@ class CaptureService:
             )
         try:
             # The replacement boots the stopped source again (running cap).
-            WindowsLicenseService().admit_recreate(ws)
+            WindowsLicenseAdmission().admit_recreate(ws)
         except ConflictError as exc:
             return (
                 f"Image saved as v{image.generation}, but the workspace cannot "

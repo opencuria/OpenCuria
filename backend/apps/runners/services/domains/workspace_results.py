@@ -6,7 +6,7 @@ import logging
 import uuid
 from typing import TYPE_CHECKING
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 
 from ...enums import (
     TaskStatus,
@@ -113,7 +113,7 @@ class WorkspaceResultService:
                 workspace, bool(credentials_present)
             )
         if windows_activation_result is not None:
-            WindowsLicenseService().record_activation(
+            WindowsLicenseAdmission().record_activation(
                 workspace.id, windows_activation_result
             )
         self.tasks.complete(task)
@@ -180,7 +180,7 @@ class WorkspaceResultService:
                     workspace, credentials_present
                 )
             if windows_activation_result is not None:
-                WindowsLicenseService().record_activation(
+                WindowsLicenseAdmission().record_activation(
                     workspace.id, windows_activation_result
                 )
         self.tasks.complete(task)
