@@ -10,6 +10,7 @@ from common.exceptions import ConflictError
 
 from ..enums import TaskType, WorkspaceStatus
 from ..exceptions import RunnerOfflineError, WorkspaceStateError
+from ..repositories.capacity import WorkspaceCapacityRepository
 from ..repositories.lifecycle import TaskRepository
 from ..repositories.runners import RunnerRepository
 from ..repositories.workspace_configuration import WorkspaceConfigurationRepository
@@ -29,7 +30,7 @@ class WorkspaceCapacityService:
     @staticmethod
     def previous_resources(workspace: Workspace) -> dict[str, int]:
         """Keep pre-update sizing until the runner confirms a new configuration."""
-        command = WorkspaceRepository.last_resource_command(workspace.id)
+        command = WorkspaceCapacityRepository.last_resource_command(workspace.id)
         return {
             name: WorkspaceCapacityService._reserved_value(
                 workspace,
@@ -95,7 +96,7 @@ class WorkspaceCapacityService:
             limit = getattr(runner, f"qemu_max_active_{name}")
             if limit is None:
                 continue
-            workspaces = WorkspaceRepository.list_reserved_qemu_by_runner(
+            workspaces = WorkspaceCapacityRepository.list_reserved_qemu_by_runner(
                 runner_id, include_retained_disk=name == "disk_size_gb"
             )
             total = requested + sum(

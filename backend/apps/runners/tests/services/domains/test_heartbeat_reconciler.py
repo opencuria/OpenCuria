@@ -14,8 +14,8 @@ from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.runners.enums import ProcessStatus, WorkspaceOperation
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task, Workspace, WorkspaceProcess
+from apps.runners.repositories.capacity import WorkspaceCapacityRepository
 from apps.runners.repositories.lifecycle import TaskRepository
-from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
@@ -198,7 +198,7 @@ def test_unusable_runtime_fails_the_workspace_but_keeps_its_resources(
     with pytest.raises(ConflictError, match="runtime is unavailable"):
         WorkspaceAdmissionService().ensure_interactions_available(workspace.id)
     service.session_store.cleanup_desktop_state.assert_called_once()
-    reserved = WorkspaceRepository.list_reserved_qemu_by_runner(runner.id)
+    reserved = WorkspaceCapacityRepository.list_reserved_qemu_by_runner(runner.id)
     assert {row.id for row in reserved} == {workspace.id}
 
 

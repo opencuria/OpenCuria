@@ -15,8 +15,8 @@ from apps.runners.models.workspaces import (
     Task,
     Workspace,
 )
+from apps.runners.repositories.capacity import WorkspaceCapacityRepository
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
-from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
@@ -137,7 +137,7 @@ def test_parallel_admission_reserves_capacity(runner, user, dimension, operation
         [False, False] if overallocated else [False, True]
     )
     assert Task.objects.filter(status="pending").count() == (0 if overallocated else 1)
-    assert len(WorkspaceRepository.list_reserved_qemu_by_runner(runner.id)) == (
+    assert len(WorkspaceCapacityRepository.list_reserved_qemu_by_runner(runner.id)) == (
         0 if overallocated else (2 if operation == "update" else 1)
     )
     assert (
@@ -159,6 +159,7 @@ def test_unknown_create_outcome_keeps_capacity_until_resolved(runner, user):
     from apps.runners.services import RunnerService
     from apps.runners.services.disposition import DispositionService
     from apps.runners.tests.support import evidence
+
     assert DispositionService.recover_inspection(
         RunnerService(),
         str(runner.id),
@@ -294,6 +295,7 @@ def test_failed_guest_resource_reservation(runner, user, observed, dimension):
     from apps.runners.services import RunnerService
     from apps.runners.services.disposition import DispositionService
     from apps.runners.tests.support import evidence
+
     workspace, task = create(runner, user)
     command = LifecycleCommand.objects.get(task=task)
     assert DispositionService.recover_inspection(
@@ -489,7 +491,7 @@ def test_unissued_existing_guest_never_claims_absence(runner, workspace, kind, s
     OperationRepository.fail_unissued(task, "Payload preparation failed locally")
     command = LifecycleCommand.objects.get(task=task)
     assert command.payload.get("_observed_workspace_status") != "absent"
-    reserved = WorkspaceRepository.list_reserved_qemu_by_runner(
+    reserved = WorkspaceCapacityRepository.list_reserved_qemu_by_runner(
         runner.id, include_retained_disk=True
     )
     assert {row.id for row in reserved} == {workspace.id}
