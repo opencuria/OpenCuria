@@ -16,8 +16,7 @@ from PIL import Image
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership
-from apps.workspace_files import services as file_services
-from apps.workspace_files import tokens
+from apps.workspace_files import thumbnails, tokens, transfers
 from apps.workspace_files.http import parse_range
 
 from .conftest import call
@@ -302,7 +301,7 @@ def test_symlink_swapped_after_signing_is_refused(file_world):
 
 
 def test_oversized_files_are_refused(file_world, monkeypatch):
-    monkeypatch.setattr(file_services, "FILE_TRANSFER_MAX_BYTES", 10)
+    monkeypatch.setattr(transfers, "FILE_TRANSFER_MAX_BYTES", 10)
     (file_world.root / "big.bin").write_bytes(b"x" * 11)
     url = _api(
         file_world.links("/workspace/big.bin")["/workspace/big.bin"]["content_url"]
@@ -323,8 +322,8 @@ def test_client_disconnect_stops_the_guest_stream(file_world):
 
 
 def test_busy_workspaces_answer_retry_later(file_world, monkeypatch):
-    monkeypatch.setattr(file_services, "STREAMS_PER_WORKSPACE", 0)
-    monkeypatch.setattr(file_services, "STREAM_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(transfers, "STREAMS_PER_WORKSPACE", 0)
+    monkeypatch.setattr(transfers, "STREAM_WAIT_SECONDS", 0.01)
     (file_world.root / "a.txt").write_text("x")
     url = _api(file_world.links("/workspace/a.txt")["/workspace/a.txt"]["content_url"])
     status, headers, _ = call("GET", url)
@@ -461,7 +460,7 @@ def test_git_links_validate_input_permission_and_ownership(git_world):
 
 def test_oversized_git_blobs_are_refused(git_world, monkeypatch):
     link = _git_link(git_world, "index").json()["files"][0]
-    monkeypatch.setattr(file_services, "FILE_TRANSFER_MAX_BYTES", 10)
+    monkeypatch.setattr(transfers, "FILE_TRANSFER_MAX_BYTES", 10)
     status, _, body = call("GET", _api(link["content_url"]))
     assert status == 413 and json.loads(body)["code"] == "file_too_large"
 
@@ -528,7 +527,7 @@ def test_uploads_are_all_or_nothing(file_world):
 def test_upload_links_validate_names_sizes_and_permissions(file_world):
     assert _upload_url(file_world, size=1, filename="../x").status_code == 400
     assert _upload_url(file_world, size=1, directory="/etc").status_code == 400
-    too_big = _upload_url(file_world, size=file_services.FILE_TRANSFER_MAX_BYTES + 1)
+    too_big = _upload_url(file_world, size=transfers.FILE_TRANSFER_MAX_BYTES + 1)
     assert too_big.status_code == 413
     response = file_world.client(
         permissions=[APIKeyPermission.WORKSPACES_READ.value]
@@ -561,7 +560,7 @@ def test_thumbnails_are_tiny_blurred_jpegs_and_cached(file_world):
     status, headers, body = call("GET", _api(link["thumbnail_url"]))
     assert status == 200 and headers["content-type"] == "image/jpeg"
     with Image.open(io.BytesIO(body)) as image:
-        assert max(image.size) <= file_services.THUMBNAIL_EDGE
+        assert max(image.size) <= thumbnails.THUMBNAIL_EDGE
         assert image.size[0] > image.size[1]
     opened = len(file_world.accessor.streams)
     assert call("GET", _api(link["thumbnail_url"]))[2] == body
@@ -613,7 +612,7 @@ def test_image_thumbnails_without_ffmpeg_are_rendered_by_the_backend(file_world)
     assert status == 200
     with Image.open(io.BytesIO(body)) as image:
         assert (
-            image.size[1] == file_services.THUMBNAIL_EDGE
+            image.size[1] == thumbnails.THUMBNAIL_EDGE
             and image.size[0] < image.size[1]
         )
     status, _, body = call("GET", _api(links["/workspace/clip.mp4"]["thumbnail_url"]))
@@ -626,7 +625,7 @@ def test_lifecycle_fences_refuse_transfers_with_conflict(file_world):
     async def fenced(_workspace_id):
         raise ConflictError("Workspace is capturing an image.")
 
-    file_world.service._accessor_factory = fenced
+    file_world.service.streams.accessor_factory = fenced
     response = file_world.client().post(
         f"/api/v1/workspaces/{file_world.workspace.id}/files/links/",
         data=json.dumps({"paths": ["/workspace/a.txt"]}),
