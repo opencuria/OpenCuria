@@ -192,8 +192,8 @@ async def create_workspace_from_captured_image(
         latest = await sync_to_async(ImageVersionService().latest_captured_version)(
             request.user, org_id, captured_image_id
         )
-        lifecycle = service.workspace_lifecycle
-        workspace, task = await lifecycle.create_workspace_from_image_artifact(
+        provisioning = service.workspace_provisioning
+        workspace, task = await provisioning.create_workspace_from_image_artifact(
             image_artifact_id=latest.id,
             name=payload.name,
             credential_ids=payload.credential_ids,

@@ -72,8 +72,8 @@ async def _create_from_image(service, method, image, runner, user, name):
         "credential_ids": [],
     }
     if method == "create_workspace":
-        return await service.workspace_lifecycle.create_workspace(repos=[], **options)
-    return await service.workspace_lifecycle.create_workspace_from_image_artifact(
+        return await service.workspace_provisioning.create_workspace(repos=[], **options)
+    return await service.workspace_provisioning.create_workspace_from_image_artifact(
         **options
     )
 

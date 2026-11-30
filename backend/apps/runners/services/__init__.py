@@ -34,7 +34,12 @@ from .domains.process_manager import ProcessManagerService
 from .domains.runner_lifecycle import RunnerLifecycleService
 from .domains.stream_transport import StreamTransportService
 from .domains.workspace_access import WorkspaceAccessService
-from .domains.workspace_lifecycle import WorkspaceLifecycleService
+from .domains.workspace_lifecycle import (
+    WorkspaceLifecycleService,
+    workspace_operation_label,
+)
+from .domains.workspace_provisioning import WorkspaceProvisioningService
+from .domains.workspace_results import WorkspaceResultService
 from .infra.frontend_bus import FrontendBusService
 from .infra.harness_gateway import get_harness_gateway
 from .infra.ownership import OwnershipService
@@ -91,7 +96,7 @@ class RunnerService:
         self.ownership = OwnershipService(
             workspaces=repositories.workspaces,
             state=state,
-            operation_label=WorkspaceLifecycleService.workspace_operation_label,
+            operation_label=workspace_operation_label,
         )
         self.rpc_registry = RpcRegistryService()
         self.runner_transport = RunnerTransportService(
@@ -154,8 +159,22 @@ class RunnerService:
             ownership=self.ownership,
             process_manager=self.process_manager,
             runner_transport=self.runner_transport,
-            session_store=self.session_store,
             task_dispatch=self.task_dispatch,
+        )
+        self.workspace_provisioning = WorkspaceProvisioningService(
+            image_instances=repositories.image_instances,
+            credential_sync=self.credential_sync,
+            frontend_bus=self.frontend_bus,
+            task_dispatch=self.task_dispatch,
+        )
+        self.workspace_results = WorkspaceResultService(
+            tasks=repositories.tasks,
+            workspaces=repositories.workspaces,
+            credential_sync=self.credential_sync,
+            frontend_bus=self.frontend_bus,
+            ownership=self.ownership,
+            process_manager=self.process_manager,
+            session_store=self.session_store,
         )
         self.file_transfer = FileTransferService(
             workspaces=repositories.workspaces,

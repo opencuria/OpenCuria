@@ -607,7 +607,7 @@ async def workspace_create(ctx: ToolContext, args: dict[str, Any]) -> dict[str, 
         }
 
     prepared = await sync_to_async(plan)()
-    workspace, _task = await get_runner_service().workspace_lifecycle.create_workspace(
+    workspace, _task = await get_runner_service().workspace_provisioning.create_workspace(
         name=args["name"].strip(),
         repos=args.get("repos") or [],
         qemu_vcpus=args.get("vcpus"),

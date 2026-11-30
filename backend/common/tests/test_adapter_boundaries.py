@@ -531,7 +531,11 @@ def test_transitive_import_boundaries(
         ("adapters", "repositories", False),
         (
             ("apps.runners.services.domains.runner_lifecycle",),
-            ("apps.runners.services.domains.workspace_lifecycle",),
+            (
+                "apps.runners.services.domains.workspace_lifecycle",
+                "apps.runners.services.domains.workspace_provisioning",
+                "apps.runners.services.domains.workspace_results",
+            ),
             False,
         ),
         (

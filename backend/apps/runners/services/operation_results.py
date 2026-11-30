@@ -15,27 +15,27 @@ from .runner_diagnostics import failure_message
 
 RESULT_METHODS = {
     "workspace:created": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_created",
         {"create_workspace", "create_workspace_from_image_artifact"},
     ),
     "workspace:stopped": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_stopped",
         {"stop_workspace"},
     ),
     "workspace:resumed": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_resumed",
         {"resume_workspace"},
     ),
     "workspace:updated": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_updated",
         {"update_workspace"},
     ),
     "workspace:removed": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_removed",
         {"remove_workspace"},
     ),
@@ -45,7 +45,7 @@ RESULT_METHODS = {
         {"inject_credentials"},
     ),
     "workspace:error": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_error",
         LIFECYCLE_TYPES - {"build_image", "delete_image", "create_image_artifact"},
     ),

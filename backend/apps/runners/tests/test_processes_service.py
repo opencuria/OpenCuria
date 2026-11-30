@@ -1021,7 +1021,7 @@ class TestWorkspaceLifecycleKillsProcesses:
             workspace=workspace,
             type=TaskType.STOP_WORKSPACE,
         )
-        service.workspace_lifecycle.handle_workspace_stopped(
+        service.workspace_results.handle_workspace_stopped(
             str(task.id), str(workspace.id), runner_id=str(runner.id)
         )
         process.refresh_from_db()
@@ -1038,7 +1038,7 @@ class TestWorkspaceLifecycleKillsProcesses:
             workspace=workspace,
             type=TaskType.REMOVE_WORKSPACE,
         )
-        service.workspace_lifecycle.handle_workspace_removed(
+        service.workspace_results.handle_workspace_removed(
             str(task.id), str(workspace.id), runner_id=str(runner.id)
         )
         process.refresh_from_db()

@@ -265,7 +265,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         if not runner_id:
             return
         service = get_runner_service()
-        await sync_to_async(service.workspace_lifecycle.handle_workspace_rpc_error)(
+        await sync_to_async(service.workspace_results.handle_workspace_rpc_error)(
             task_id=data["task_id"],
             error=data["error"],
             runner_id=runner_id,

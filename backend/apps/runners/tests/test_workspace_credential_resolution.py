@@ -52,7 +52,7 @@ async def test_create_workspace_resolves_credentials_without_api_pre_resolution(
         org_id=runner.organization_id,
     )
 
-    workspace, _ = await service.workspace_lifecycle.create_workspace(
+    workspace, _ = await service.workspace_provisioning.create_workspace(
         name="Service-resolved credentials",
         repos=[],
         image_artifact_id=artifact.id,
@@ -71,7 +71,7 @@ async def test_create_workspace_resolves_credentials_without_api_pre_resolution(
     }
 
     # Only the runner's successful create acknowledgement updates disk state.
-    service.workspace_lifecycle.handle_workspace_created(
+    service.workspace_results.handle_workspace_created(
         task_id=str(workspace.tasks.get().id),
         workspace_id=str(workspace.id),
         status="created",
@@ -155,7 +155,7 @@ async def test_create_workspace_credentials_require_user_and_organization(runner
     )
 
     with pytest.raises(ConflictError, match="User and organization"):
-        await service.workspace_lifecycle.create_workspace(
+        await service.workspace_provisioning.create_workspace(
             name="Missing context",
             repos=[],
             image_artifact_id=artifact.id,
@@ -198,7 +198,7 @@ async def test_create_workspace_validates_credential_ownership(runner, user):
     )
 
     with pytest.raises(NotFoundError, match="Credential"):
-        await service.workspace_lifecycle.create_workspace(
+        await service.workspace_provisioning.create_workspace(
             name="Foreign credential",
             repos=[],
             image_artifact_id=artifact.id,
@@ -270,7 +270,7 @@ async def test_create_workspace_announces_the_new_workspace_to_its_owner(
         status=ImageInstance.Status.READY,
     )
 
-    workspace, task = await service.workspace_lifecycle.create_workspace(
+    workspace, task = await service.workspace_provisioning.create_workspace(
         name="Announced workspace",
         repos=[],
         image_artifact_id=artifact.id,

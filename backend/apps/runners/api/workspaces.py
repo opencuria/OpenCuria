@@ -98,7 +98,7 @@ async def create_workspace(request: HttpRequest, payload: WorkspaceCreateIn):
                     code="image_artifact_required",
                 ),
             )
-        workspace, task = await service.workspace_lifecycle.create_workspace(
+        workspace, task = await service.workspace_provisioning.create_workspace(
             name=payload.name,
             repos=payload.repos,
             qemu_vcpus=payload.qemu_vcpus,

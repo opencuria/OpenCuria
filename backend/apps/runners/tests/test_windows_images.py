@@ -259,7 +259,7 @@ async def test_create_raises_unset_resources_and_rejects_low_ones(
     await runner.asave()
     image = await sync_to_async(built_image)(runner, user)
 
-    workspace, task = await lifecycle.workspace_lifecycle.create_workspace(
+    workspace, task = await lifecycle.workspace_provisioning.create_workspace(
         name="Windows",
         repos=[],
         image_artifact_id=image.id,
@@ -273,7 +273,7 @@ async def test_create_raises_unset_resources_and_rejects_low_ones(
     assert command.payload["qemu_memory_mb"] == 4096
     assert command.payload["qemu_disk_size_gb"] == 64
     with pytest.raises(ConflictError) as caught:
-        await lifecycle.workspace_lifecycle.create_workspace(
+        await lifecycle.workspace_provisioning.create_workspace(
             name="Too small",
             repos=[],
             image_artifact_id=image.id,
@@ -293,7 +293,7 @@ async def test_create_fails_on_runners_too_small_for_windows(lifecycle, runner, 
     await runner.asave()
 
     with pytest.raises(ConflictError) as caught:
-        await lifecycle.workspace_lifecycle.create_workspace(
+        await lifecycle.workspace_provisioning.create_workspace(
             name="No room",
             repos=[],
             image_artifact_id=image.id,
@@ -322,7 +322,7 @@ async def test_clone_raises_the_source_resources_to_the_guest_minimum(
         guest_os="windows", origin_workspace=source, min_disk_size_gb=70
     )
 
-    clone, _ = await lifecycle.workspace_lifecycle.create_workspace_from_image_artifact(
+    clone, _ = await lifecycle.workspace_provisioning.create_workspace_from_image_artifact(
         image_artifact_id=image.id,
         name="Clone",
         user=user,

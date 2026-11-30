@@ -427,6 +427,7 @@ def test_resource_policy_is_not_reintroduced_as_lifecycle_or_dispatch_facades() 
     """Settings and workflows call sizing policy and capacity admission directly."""
     paths = [
         RUNNERS_DIR / "services" / "domains" / "workspace_lifecycle.py",
+        RUNNERS_DIR / "services" / "domains" / "workspace_provisioning.py",
         RUNNERS_DIR / "services" / "infra" / "task_dispatch.py",
     ]
     extracted = {

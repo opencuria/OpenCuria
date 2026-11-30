@@ -88,10 +88,10 @@ def test_captured_versions_cannot_start_other_users_workspaces(
         **headers(other, organization, [APIKeyPermission.WORKSPACES_CREATE]),
     )
     assert response.status_code == 404, response.content
-    lifecycle = get_runner_service().workspace_lifecycle
+    provisioning = get_runner_service().workspace_provisioning
     with pytest.raises(NotFoundError):
-        lifecycle._placement_for_image_instance(version, user=other)
-    assert lifecycle._placement_for_image_instance(version, user=member) == runner
+        provisioning._placement_for_image_instance(version, user=other)
+    assert provisioning._placement_for_image_instance(version, user=member) == runner
 
 
 def test_rename_captured_image(member, runner, organization):
@@ -133,7 +133,7 @@ def test_new_workspace_from_captured_image_uses_latest(
         return workspace, SimpleNamespace(id=workspace.id)
 
     monkeypatch.setattr(
-        get_runner_service().workspace_lifecycle,
+        get_runner_service().workspace_provisioning,
         "create_workspace_from_image_artifact",
         create,
     )

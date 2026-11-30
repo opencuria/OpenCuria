@@ -129,7 +129,7 @@ class TestCreateWorkspace:
         )
         build.current_generation = artifact
         build.save()
-        workspace, task = await service.workspace_lifecycle.create_workspace(
+        workspace, task = await service.workspace_provisioning.create_workspace(
             name="Test Workspace",
             repos=["https://github.com/test/repo"],
             image_artifact_id=artifact.id,
@@ -160,7 +160,7 @@ class TestCreateWorkspace:
     ):
         """MCP and other service callers get the same repository URL rules."""
         with pytest.raises(ValueError, match="credential"):
-            await service.workspace_lifecycle.create_workspace(
+            await service.workspace_provisioning.create_workspace(
                 name="w",
                 repos=["https://user:token@gitlab.com/acme/api.git"],
                 image_artifact_id=uuid.uuid4(),
@@ -202,7 +202,7 @@ class TestCreateWorkspace:
         build.current_generation = artifact
         build.save()
 
-        await service.workspace_lifecycle.create_workspace(
+        await service.workspace_provisioning.create_workspace(
             name="Test Workspace",
             repos=[],
             image_artifact_id=artifact.id,
@@ -222,7 +222,7 @@ class TestCreateWorkspace:
     async def test_requires_image_selection(self, service, runner, user):
         """Creating a workspace without an image should be rejected."""
         with pytest.raises(ConflictError):
-            await service.workspace_lifecycle.create_workspace(
+            await service.workspace_provisioning.create_workspace(
                 name="No Image Workspace",
                 repos=[],
                 user=user,
@@ -233,7 +233,7 @@ class TestCreateWorkspace:
     async def test_unknown_image_raises_not_found(self, service):
         """Selecting an unknown image should be rejected."""
         with pytest.raises(NotFoundError):
-            await service.workspace_lifecycle.create_workspace(
+            await service.workspace_provisioning.create_workspace(
                 name="No Runner Workspace",
                 repos=[],
                 image_artifact_id=uuid.uuid4(),
@@ -293,7 +293,7 @@ class TestCreateWorkspace:
         build.save()
 
         with pytest.raises(NotFoundError):
-            await service.workspace_lifecycle.create_workspace(
+            await service.workspace_provisioning.create_workspace(
                 name="cross-org",
                 repos=[],
                 image_artifact_id=artifact.id,
@@ -339,7 +339,7 @@ class TestCreateWorkspace:
             ConflictError,
             match="Selected runner does not have the selected image artifact",
         ):
-            await service.workspace_lifecycle.create_workspace(
+            await service.workspace_provisioning.create_workspace(
                 name="mismatch-runner",
                 repos=[],
                 image_artifact_id=artifact.id,
@@ -396,7 +396,7 @@ class TestCreateWorkspace:
         )
 
         with pytest.raises(NotFoundError):
-            await service.workspace_lifecycle.create_workspace(
+            await service.workspace_provisioning.create_workspace(
                 name="cross-org-image",
                 repos=[],
                 image_artifact_id=image.id,
@@ -418,7 +418,7 @@ class TestCreateWorkspace:
             status=ImageInstance.Status.READY,
         )
 
-        workspace, task = await service.workspace_lifecycle.create_workspace(
+        workspace, task = await service.workspace_provisioning.create_workspace(
             name="From Orphan Capture",
             repos=[],
             image_artifact_id=artifact.id,
@@ -684,7 +684,7 @@ class TestCreateWorkspaceFromImageArtifact:
         (
             workspace,
             task,
-        ) = await service.workspace_lifecycle.create_workspace_from_image_artifact(
+        ) = await service.workspace_provisioning.create_workspace_from_image_artifact(
             image_artifact_id=artifact.id,
             name="Clone Workspace",
             credential_ids=[credential.id],
@@ -755,7 +755,7 @@ class TestCreateWorkspaceFromImageArtifact:
         tasks_before = RunnerTask.objects.count()
 
         with pytest.raises(PluginSelectionError):
-            await service.workspace_lifecycle.create_workspace_from_image_artifact(
+            await service.workspace_provisioning.create_workspace_from_image_artifact(
                 image_artifact_id=artifact.id,
                 name="Atomic clone",
                 credential_ids=[],
@@ -792,7 +792,7 @@ class TestCreateWorkspaceFromImageArtifact:
         (
             workspace,
             task,
-        ) = await service.workspace_lifecycle.create_workspace_from_image_artifact(
+        ) = await service.workspace_provisioning.create_workspace_from_image_artifact(
             image_artifact_id=artifact.id,
             name="Clone Without Credentials",
             user=user,
@@ -841,7 +841,7 @@ class TestCreateWorkspaceFromImageArtifact:
         (
             workspace,
             task,
-        ) = await service.workspace_lifecycle.create_workspace_from_image_artifact(
+        ) = await service.workspace_provisioning.create_workspace_from_image_artifact(
             image_artifact_id=artifact.id,
             name="Clone After Delete",
             user=user,
@@ -871,7 +871,7 @@ class TestCreateWorkspaceFromImageArtifact:
         (
             workspace,
             task,
-        ) = await service.workspace_lifecycle.create_workspace_from_image_artifact(
+        ) = await service.workspace_provisioning.create_workspace_from_image_artifact(
             image_artifact_id=artifact.id,
             name="Clone Orphan Capture",
             user=user,
@@ -898,7 +898,7 @@ class TestHandleWorkspaceCreated:
         workspace.status = WorkspaceStatus.CREATING
         workspace.save()
 
-        service.workspace_lifecycle.handle_workspace_created(
+        service.workspace_results.handle_workspace_created(
             task_id=str(task.id),
             workspace_id=str(workspace.id),
             status="created",
@@ -925,7 +925,7 @@ class TestHandleWorkspaceError:
         workspace.status = WorkspaceStatus.CREATING
         workspace.save()
 
-        service.workspace_lifecycle.handle_workspace_error(
+        service.workspace_results.handle_workspace_error(
             task_id=str(task.id),
             error="clone failed",
         )
@@ -958,7 +958,7 @@ class TestHandleWorkspaceError:
             ]
         )
 
-        service.workspace_lifecycle.handle_workspace_error(
+        service.workspace_results.handle_workspace_error(
             task_id=str(task.id),
             error="runner delete failed",
         )
@@ -1769,7 +1769,7 @@ class TestPersistentWorkspaceCredentials:
         workspace.credentials_present = True
         workspace.save()
 
-        service.workspace_lifecycle.handle_workspace_created(
+        service.workspace_results.handle_workspace_created(
             task_id=str(task.id),
             workspace_id=str(workspace.id),
             status="created",
@@ -1791,7 +1791,7 @@ class TestPersistentWorkspaceCredentials:
         workspace.credentials_present = False
         workspace.save()
 
-        service.workspace_lifecycle.handle_workspace_created(
+        service.workspace_results.handle_workspace_created(
             task_id=str(task.id),
             workspace_id=str(workspace.id),
             status="created",
@@ -1813,7 +1813,7 @@ class TestPersistentWorkspaceCredentials:
             status=TaskStatus.IN_PROGRESS,
         )
 
-        service.workspace_lifecycle.handle_workspace_stopped(
+        service.workspace_results.handle_workspace_stopped(
             str(task.id), str(workspace.id), credentials_present=False
         )
 

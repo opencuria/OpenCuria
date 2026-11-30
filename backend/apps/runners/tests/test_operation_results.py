@@ -40,7 +40,7 @@ def test_callback_failure_rolls_back_state_journal_and_notifications(
     """A failed callback cannot commit partial state or publish its queued events."""
     task, data = pending_result
     service = RunnerService()
-    callback = service.workspace_lifecycle.handle_workspace_stopped
+    callback = service.workspace_results.handle_workspace_stopped
 
     def fail_after_callback(
         task_id: str,
@@ -55,7 +55,7 @@ def test_callback_failure_rolls_back_state_journal_and_notifications(
         raise RuntimeError("callback interrupted")
 
     monkeypatch.setattr(
-        service.workspace_lifecycle, "handle_workspace_stopped", fail_after_callback
+        service.workspace_results, "handle_workspace_stopped", fail_after_callback
     )
     with django_capture_on_commit_callbacks(execute=True):
         with pytest.raises(RuntimeError, match="callback interrupted"):
@@ -86,7 +86,7 @@ def test_nonterminal_callback_filters_and_normalizes_payload(
         received.append((task_id, runner_id, artifact_id, runner_ref))
 
     service = Mock()
-    service.workspace_lifecycle.handle_workspace_stopped = callback
+    service.workspace_results.handle_workspace_stopped = callback
     data = {**data, "image_artifact_id": "/image.qcow2", "unused_field": True}
     assert not apply_result(service, str(runner.id), "workspace:stopped", data)
     assert received == [(str(task.id), str(runner.id), "/image.qcow2", "/image.qcow2")]
@@ -113,7 +113,7 @@ def test_failure_message_does_not_create_a_hidden_intervention_fence(
         )
 
     service = Mock()
-    service.workspace_lifecycle.handle_workspace_stopped = callback
+    service.workspace_results.handle_workspace_stopped = callback
     assert apply_result(service, str(runner.id), "workspace:stopped", data)
     workspace.refresh_from_db()
     task.refresh_from_db()
