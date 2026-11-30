@@ -24,6 +24,9 @@ from xml.sax.saxutils import escape
 #: Filter referenced by every guest interface (workspaces, builds, clones).
 WORKSPACE_FILTER = "opencuria-workspace"
 
+#: Every guest network is a /30 in this pool, its gateway is a host address.
+WORKSPACE_POOL = ipaddress.IPv4Network("10.100.0.0/16")
+
 #: Guest-originated traffic to these networks is dropped.
 BLOCKED_NETWORKS: tuple[ipaddress.IPv4Network, ...] = tuple(
     ipaddress.IPv4Network(network)
@@ -137,12 +140,20 @@ def workspace_filter_xml(policy: EgressPolicy, *, name: str = WORKSPACE_FILTER) 
         for port in RUNNER_GUEST_PORTS
     )
     rules.append(_rule("drop", 200, dstipaddr="$GATEWAY"))
+    # One static rule covers every workspace gateway, including bridges that
+    # appear after the filter was defined. Listing pool addresses one by one
+    # would change the filter, and re-apply it to all guests, per network.
+    rules.append(_rule("drop", 205, **_network(WORKSPACE_POOL)))
     rules.extend(
-        _rule("drop", 210, dstipaddr=address) for address in policy.host_addresses
+        _rule("drop", 210, dstipaddr=address)
+        for address in policy.host_addresses
+        if address not in WORKSPACE_POOL
     )
     rules.extend(_rule("return", 300, **_network(n)) for n in policy.allowed_networks)
     rules.extend(_rule("drop", 400, **_network(n)) for n in BLOCKED_NETWORKS)
-    filter_uuid = uuid.uuid5(uuid.NAMESPACE_URL, f"https://opencuria.dev/nwfilter/{name}")
+    filter_uuid = uuid.uuid5(
+        uuid.NAMESPACE_URL, f"https://opencuria.dev/nwfilter/{name}"
+    )
     return (
         f"<filter name={_attr(name)} chain='{_CHAIN}' priority='{_CHAIN_PRIORITY}'>\n"
         f"  <uuid>{filter_uuid}</uuid>\n"
@@ -170,6 +181,7 @@ __all__ = [
     "BLOCKED_NETWORKS",
     "RUNNER_GUEST_PORTS",
     "WORKSPACE_FILTER",
+    "WORKSPACE_POOL",
     "EgressPolicy",
     "GuestNetwork",
     "ephemeral_port_range",

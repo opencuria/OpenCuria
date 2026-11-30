@@ -44,7 +44,8 @@ DHCP on their gateway, and answer the runner's SSH and desktop connections. Traf
 to this host's addresses, private (10/8, 172.16/12, 192.168/16), shared
 (100.64/10), link-local (169.254/16, cloud metadata), loopback, multicast and
 reserved IPv4 space is dropped, as is IPv6. Add LAN services guests need (package
-mirrors, Git servers, KMS hosts) to `RUNNER_WORKSPACE_ALLOWED_CIDRS`. The rules are
+mirrors, Git servers, KMS hosts) to `RUNNER_WORKSPACE_ALLOWED_CIDRS`; allowed networks
+never open this host's addresses or the workspace pool `10.100.0.0/16`. The rules are
 stateless bridge rules: guest replies pass only from ports 22/6901 to the host's
 ephemeral ports, so keep host services off that port range on guest-facing
 addresses. Still block instance credentials (cloud metadata) for the runner host at

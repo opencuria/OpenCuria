@@ -15,6 +15,7 @@ from src.runtime.qemu.host import build_domain_xml
 from src.runtime.qemu.network_filter import (
     BLOCKED_NETWORKS,
     WORKSPACE_FILTER,
+    WORKSPACE_POOL,
     EgressPolicy,
     GuestNetwork,
     ephemeral_port_range,
@@ -95,6 +96,45 @@ def test_guest_egress_verdicts(dst: str, packet: dict, verdict: str) -> None:
     assert _verdict(workspace_filter_xml(POLICY), dst, **packet) == verdict
 
 
+@pytest.mark.parametrize(
+    ("dst", "packet", "verdict"),
+    [
+        # The newest bridge is not among the observed host addresses yet.
+        ("10.100.0.9", {"dport": 8000}, "drop"),
+        ("10.100.0.5", {"dport": 22}, "drop"),
+        ("10.100.255.254", {"proto": "udp", "dport": 53}, "drop"),
+        (GATEWAY, {"proto": "udp", "dport": 53}, "return"),
+        (GATEWAY, {"sport": 22, "dport": 51000}, "return"),
+        ("10.20.0.7", {}, "drop"),
+        ("10.20.4.4", {}, "return"),
+    ],
+)
+def test_a_wide_allowed_network_never_opens_the_workspace_pool(
+    dst: str, packet: dict, verdict: str
+) -> None:
+    policy = EgressPolicy(
+        host_addresses=(
+            ipaddress.IPv4Address("10.20.0.7"),
+            ipaddress.IPv4Address("10.100.0.5"),
+        ),
+        allowed_networks=parse_allowed_networks("10.0.0.0/8"),
+    )
+    assert _verdict(workspace_filter_xml(policy), dst, **packet) == verdict
+
+
+def test_workspace_bridges_leave_the_filter_unchanged() -> None:
+    def xml(*addresses: str) -> str:
+        return workspace_filter_xml(
+            EgressPolicy(
+                host_addresses=tuple(map(ipaddress.IPv4Address, addresses)),
+                allowed_networks=POLICY.allowed_networks,
+            )
+        )
+
+    assert xml("10.20.0.7", "10.100.0.1", "10.100.7.9") == xml("10.20.0.7")
+    assert xml("10.20.0.7") != xml("10.20.0.8")
+
+
 def test_filter_builds_on_clean_traffic_with_a_stable_identity() -> None:
     root = ET.fromstring(workspace_filter_xml(POLICY))
     assert root.get("name") == WORKSPACE_FILTER
@@ -170,18 +210,41 @@ def _runtime(addresses: list[str]) -> QemuRuntime:
 
 
 def test_filter_is_defined_once_and_again_when_host_addresses_change() -> None:
-    runtime = _runtime(["10.0.0.6/24", "127.0.0.1/8"])
+    runtime = _runtime(["10.0.0.6/24", "127.0.0.1/8", "10.100.0.1/30"])
     runtime._sync_workspace_filter()
-    runtime._sync_workspace_filter()
+    runtime._host_ipv4_interfaces = lambda: [
+        ipaddress.IPv4Interface(address)
+        for address in ("10.0.0.6/24", "127.0.0.1/8", "10.100.0.1/30", "10.100.0.5/30")
+    ]
+    runtime._sync_workspace_filter()  # a new workspace bridge changes nothing
     define = runtime._libvirt_conn.return_value.nwfilterDefineXML
     assert define.call_count == 1
     xml = define.call_args.args[0]
     assert "dstipaddr='10.0.0.6'" in xml and "dstipaddr='10.9.0.0'" in xml
+    assert f"dstipaddr='{WORKSPACE_POOL.network_address}'" in xml
+    assert "dstipaddr='10.100.0.1'" not in xml
 
     runtime._host_ipv4_interfaces = lambda: [ipaddress.IPv4Interface("10.0.0.8/24")]
     runtime._sync_workspace_filter()
     assert define.call_count == 2
     assert "dstipaddr='10.0.0.8'" in define.call_args.args[0]
+
+
+def test_guest_subnets_come_from_the_filtered_pool() -> None:
+    runtime = _runtime(["10.100.0.5/30", "192.0.2.10/24"])
+    existing = MagicMock()
+    existing.name.return_value = "opencuria-ws-old"
+    existing.XMLDesc.return_value = (
+        "<network><ip address='10.100.0.1' netmask='255.255.255.252'/></network>"
+    )
+    runtime._libvirt_conn.return_value.listAllNetworks.return_value = [existing]
+
+    gateway, vm_ip, netmask = runtime._pick_workspace_subnet()
+
+    assert (gateway, vm_ip, netmask) == ("10.100.0.9", "10.100.0.10", "255.255.255.252")
+    assert ipaddress.IPv4Network(f"{gateway}/{netmask}", strict=False).subnet_of(
+        WORKSPACE_POOL
+    )
 
 
 async def test_new_guest_networks_sync_the_filter_before_defining(monkeypatch) -> None:
@@ -192,8 +255,8 @@ async def test_new_guest_networks_sync_the_filter_before_defining(monkeypatch) -
     runtime._pick_workspace_subnet = lambda: SUBNET
     order: list[str] = []
     conn.nwfilterDefineXML.side_effect = lambda xml: order.append("filter")
-    conn.networkDefineXML.side_effect = (
-        lambda xml: order.append("network") or MagicMock()
+    conn.networkDefineXML.side_effect = lambda xml: (
+        order.append("network") or MagicMock()
     )
 
     network = await runtime._create_workspace_network("ws-1")

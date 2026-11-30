@@ -13,6 +13,7 @@ import structlog
 from .host import QemuHost
 from .network_filter import (
     WORKSPACE_FILTER,
+    WORKSPACE_POOL,
     EgressPolicy,
     GuestNetwork,
     ephemeral_port_range,
@@ -25,6 +26,9 @@ logger = structlog.get_logger(__name__)
 
 class QemuNetwork(QemuHost):
     """Allocate, inspect and remove the dedicated network of each guest."""
+
+    #: Egress filter XML this process defined last; ``None`` before the first.
+    _workspace_filter_xml: str | None = None
 
     def _workspace_network_name(self, instance_id: str) -> str:
         """Libvirt network name for this workspace's isolated network."""
@@ -66,7 +70,9 @@ class QemuNetwork(QemuHost):
                 prefix = ip_elem.get("prefix") or ip_elem.get("netmask")
                 if not prefix:
                     raise RuntimeError("Libvirt IPv4 network prefix is unknown")
-                reserved.append(ipaddress.IPv4Network(f"{address}/{prefix}", strict=False))
+                reserved.append(
+                    ipaddress.IPv4Network(f"{address}/{prefix}", strict=False)
+                )
 
         return reserved
 
@@ -91,9 +97,10 @@ class QemuNetwork(QemuHost):
     def _sync_workspace_filter(self) -> None:
         """Define the guest egress filter when its rules changed (blocking).
 
-        The rules name this host's current addresses, so every new guest
-        network refreshes them; libvirt re-applies a redefined filter to
-        running guests.
+        Runs at runner start and before every new guest network, which
+        refreshes the host addresses outside the workspace pool and the
+        ephemeral port range. The rules change, and libvirt re-applies them
+        to every running guest, only when one of those did.
         """
         xml = workspace_filter_xml(
             EgressPolicy(
@@ -102,10 +109,10 @@ class QemuNetwork(QemuHost):
                 ephemeral_ports=ephemeral_port_range(),
             )
         )
-        if self.__dict__.get("_workspace_filter_xml") == xml:
+        if xml == self._workspace_filter_xml:
             return
         self._libvirt_conn().nwfilterDefineXML(xml)
-        self.__dict__["_workspace_filter_xml"] = xml
+        self._workspace_filter_xml = xml
         logger.info("workspace_filter_defined", filter=WORKSPACE_FILTER)
 
     async def prepare_host(self) -> None:
@@ -113,33 +120,24 @@ class QemuNetwork(QemuHost):
         await asyncio.to_thread(self._sync_workspace_filter)
 
     def _pick_workspace_subnet(self) -> tuple[str, str, str]:
-        """Find an unused /30 subnet in 10.100.0.0/16.
+        """Find the first unused /30 subnet in the workspace pool.
 
-        Scans existing opencuria workspace networks and picks the first
-        unused /30 block.  Within each /30::
-
-            base      = 10.100.X.(4k)
-            gateway   = 10.100.X.(4k+1)   ← host / NAT router
-            vm_ip     = 10.100.X.(4k+2)   ← the guest VM
-            broadcast = 10.100.X.(4k+3)
+        Within each /30 the first host address is the gateway (host and NAT
+        router) and the second the guest. Blocks used by workspace networks
+        or overlapping any host or libvirt network are skipped.
 
         Returns ``(gateway_ip, vm_ip, netmask)`` for the chosen block.
         """
         existing_gateways = self._get_existing_workspace_gateways()
         reserved_networks = self._get_reserved_ipv4_networks()
-        for third in range(0, 256):
-            for block_k in range(0, 64):  # 64 /30 blocks per /24
-                gateway = f"10.100.{third}.{block_k * 4 + 1}"
-                vm_ip = f"10.100.{third}.{block_k * 4 + 2}"
-                candidate = ipaddress.IPv4Network(f"{gateway}/30", strict=False)
-                if gateway in existing_gateways:
-                    continue
-                if any(candidate.overlaps(network) for network in reserved_networks):
-                    continue
-                return gateway, vm_ip, "255.255.255.252"
-        raise RuntimeError(
-            "No available /30 subnet in 10.100.0.0/16 — all 16 384 blocks in use"
-        )
+        for block in WORKSPACE_POOL.subnets(new_prefix=30):
+            gateway = str(block.network_address + 1)
+            if gateway in existing_gateways:
+                continue
+            if any(block.overlaps(network) for network in reserved_networks):
+                continue
+            return gateway, str(block.network_address + 2), str(block.netmask)
+        raise RuntimeError(f"No available /30 subnet in {WORKSPACE_POOL}")
 
     async def _create_workspace_network(
         self, instance_id: str, *, dhcp: bool = False
@@ -147,7 +145,7 @@ class QemuNetwork(QemuHost):
         """Create a dedicated isolated /30 NAT network for this workspace.
 
         Each workspace gets its own libvirt network with a unique /30 subnet
-        in the ``10.100.0.0/16`` range.  The network uses NAT so the VM
+        in ``WORKSPACE_POOL``.  The network uses NAT so the VM
         can reach the internet, but VMs on different networks cannot reach
         each other because they are on separate bridge interfaces. With
         ``dhcp`` the network leases exactly the deterministic guest address,
@@ -250,8 +248,6 @@ class QemuNetwork(QemuHost):
         )
 
     def get_guest_ip(self, instance_id: str, workspace_id: str) -> str:
-        """Return the VM IP used by the runner desktop proxy.
-
-        """
+        """Return the VM IP used by the runner desktop proxy."""
         del workspace_id
         return self._get_workspace_vm_ip(instance_id)
