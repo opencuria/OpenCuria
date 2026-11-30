@@ -37,7 +37,7 @@ function makeSocket(): MockSocket {
       mock.trigger('disconnect')
     }),
     trigger: (event: string, data?: unknown) => {
-      for (const handler of [...(handlers.get(event) ?? [])]) handler(data)
+      for (const handler of Array.from(handlers.get(event) ?? [])) handler(data)
     },
   }
   return mock

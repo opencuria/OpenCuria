@@ -58,12 +58,12 @@ const blockedByCredentials = computed(() =>
   ),
 )
 
-const workspaceOptions = computed(() => [
-  ...snappableWorkspaces.value.map((w) => ({
+const workspaceOptions = computed(() =>
+  snappableWorkspaces.value.map((w) => ({
     value: w.id,
     label: w.name || w.id.slice(0, 8),
   })),
-])
+)
 
 const captureBlocked = computed(
   () =>
