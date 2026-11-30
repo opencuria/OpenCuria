@@ -139,3 +139,25 @@ def test_unconfigured_process_fails_closed() -> None:
 
     assert result.returncode != 0
     assert "ImproperlyConfigured" in result.stderr
+
+
+def test_empty_compose_values_keep_the_auth_defaults() -> None:
+    """compose.yml passes the optional SSO variables, empty when unset."""
+    result = _load_settings(
+        "from django.conf import settings; print(settings.AUTH_BACKEND_CLASS, "
+        "settings.SSO_ENABLED, settings.SSO_PROVIDER, settings.SSO_KEYCLOAK_SCOPE, "
+        "sep='|')",
+        DJANGO_SETTINGS_MODULE="config.settings.development",
+        AUTH_BACKEND_CLASS="",
+        SSO_ENABLED="",
+        SSO_PROVIDER="",
+        SSO_KEYCLOAK_SCOPE="",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().split("|") == [
+        "apps.accounts.auth_backends.DjangoJWTBackend",
+        "False",
+        "keycloak",
+        "openid email profile",
+    ]

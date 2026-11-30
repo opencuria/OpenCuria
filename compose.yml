@@ -78,6 +78,15 @@ services:
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?CREDENTIAL_ENCRYPTION_KEY
         is required}
       PROVIDER_PRIVATE_HOSTS: ${PROVIDER_PRIVATE_HOSTS:-}
+      # Optional Keycloak SSO and auth backend; empty values keep the defaults.
+      AUTH_BACKEND_CLASS: ${AUTH_BACKEND_CLASS:-}
+      SSO_ENABLED: ${SSO_ENABLED:-}
+      SSO_PROVIDER: ${SSO_PROVIDER:-}
+      SSO_KEYCLOAK_BASE_URL: ${SSO_KEYCLOAK_BASE_URL:-}
+      SSO_KEYCLOAK_REALM: ${SSO_KEYCLOAK_REALM:-}
+      SSO_KEYCLOAK_CLIENT_ID: ${SSO_KEYCLOAK_CLIENT_ID:-}
+      SSO_KEYCLOAK_CLIENT_SECRET: ${SSO_KEYCLOAK_CLIENT_SECRET:-}
+      SSO_KEYCLOAK_SCOPE: ${SSO_KEYCLOAK_SCOPE:-}
     volumes: &backend_volumes
     - backend-runtime:/var/lib/opencuria/backend
     - ./secrets/push:/run/secrets:ro

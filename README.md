@@ -51,7 +51,8 @@ to start on a database a newer build has migrated.
 Deployments from before 1.0 cannot be updated: uninstall them and install fresh.
 
 The control plane lives in `/opt/opencuria` (`compose.yml`, `.env`; back up the
-`.env`, it holds the database password and encryption key), the runner in
+`.env`, it holds the database password and encryption key; apply changes with
+`docker compose up -d` there), the runner in
 `/opt/opencuria/runner` (settings in its `.env`, see [runner/README.md](runner/README.md);
 Windows 11 images need a Windows 11 ISO in `RUNNER_WINDOWS_ISO`).
 
@@ -112,6 +113,11 @@ For a local runner, point `RUNNER_BACKEND_URL` at this backend and run
   `APNS_KEY_ID`, `APNS_PRIVATE_KEY_FILE=/run/secrets/apns.p8` and/or
   `FCM_SERVICE_ACCOUNT_FILE=/run/secrets/firebase.json` in `.env`.
 - **MCP OAuth** needs an `https://` `PUBLIC_URL`.
+- **SSO (Keycloak OIDC):** set `SSO_ENABLED=true`, `SSO_KEYCLOAK_BASE_URL`,
+  `SSO_KEYCLOAK_REALM`, `SSO_KEYCLOAK_CLIENT_ID` and, for a confidential client,
+  `SSO_KEYCLOAK_CLIENT_SECRET` in `.env` (`SSO_KEYCLOAK_SCOPE` defaults to
+  `openid email profile`); the client must allow the redirect URI
+  `PUBLIC_URL/sso/callback`. `AUTH_BACKEND_CLASS` selects another `AuthBackend`.
 - **Self-hosted models:** provider base URLs must resolve to public addresses; allow
   private model hosts with `PROVIDER_PRIVATE_HOSTS=ollama.internal,10.0.0.5` in `.env`.
 

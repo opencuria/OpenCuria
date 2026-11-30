@@ -124,20 +124,23 @@ JWT_REFRESH_TOKEN_LIFETIME_DAYS = int(
     os.getenv("JWT_REFRESH_TOKEN_LIFETIME_DAYS", "30")
 )
 
-# Pluggable auth backend — swap to KeycloakBackend class path to use Keycloak
-AUTH_BACKEND_CLASS = os.getenv(
-    "AUTH_BACKEND_CLASS",
-    "apps.accounts.auth_backends.DjangoJWTBackend",
+# Pluggable auth backend (an AuthBackend subclass path). Compose passes every
+# variable below, so an empty value means the default.
+AUTH_BACKEND_CLASS = (
+    os.getenv("AUTH_BACKEND_CLASS", "").strip()
+    or "apps.accounts.auth_backends.DjangoJWTBackend"
 )
 
-# Optional external SSO (paid feature)
+# Optional external SSO (Keycloak-compatible OIDC)
 SSO_ENABLED = os.getenv("SSO_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 SSO_PROVIDER = os.getenv("SSO_PROVIDER", "keycloak").strip().lower() or "keycloak"
 SSO_KEYCLOAK_BASE_URL = os.getenv("SSO_KEYCLOAK_BASE_URL", "").strip().rstrip("/")
 SSO_KEYCLOAK_REALM = os.getenv("SSO_KEYCLOAK_REALM", "").strip()
 SSO_KEYCLOAK_CLIENT_ID = os.getenv("SSO_KEYCLOAK_CLIENT_ID", "").strip()
 SSO_KEYCLOAK_CLIENT_SECRET = os.getenv("SSO_KEYCLOAK_CLIENT_SECRET", "").strip()
-SSO_KEYCLOAK_SCOPE = os.getenv("SSO_KEYCLOAK_SCOPE", "openid email profile").strip()
+SSO_KEYCLOAK_SCOPE = (
+    os.getenv("SSO_KEYCLOAK_SCOPE", "").strip() or "openid email profile"
+)
 
 AUTH_PASSWORD_VALIDATORS = [
     {
