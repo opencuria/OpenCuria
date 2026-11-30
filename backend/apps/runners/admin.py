@@ -107,7 +107,7 @@ class ImageBuildJobAdmin(admin.ModelAdmin):
     search_fields = [
         "image_definition__name",
         "runner__name",
-        "image_instance__runner_ref",
+        "current_generation__runner_ref",
     ]
 
 
