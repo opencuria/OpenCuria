@@ -8,7 +8,7 @@ from asgiref.sync import sync_to_async
 
 from apps.licensing.services import WindowsLicenseService
 
-from ..repositories.deletion import DeletionRepository
+from ..repositories.deletion_progress import DeletionProgressRepository
 from ..repositories.lifecycle import OperationRepository
 from .capture import CaptureService
 from .image_retention import ImageRetentionService
@@ -43,7 +43,7 @@ class RecoveryService:
                 logger.exception("lifecycle_recovery_stage_failed", stage=name)
                 return []
 
-        await stage("deletion", DeletionRepository.tick)
+        await stage("deletion", DeletionProgressRepository.tick)
         finished = await stage("capture", CaptureService.tick)
         finished += await stage("recreate", RecreateService.tick)
         if finished:
@@ -101,11 +101,11 @@ class RecoveryService:
         commands = await stage(
             "commands",
             OperationRepository.candidates,
-            delivery_allowed=DeletionRepository.delivery_allowed,
+            delivery_allowed=DeletionProgressRepository.delivery_allowed,
         )
         for command in commands:
             try:
-                if not await sync_to_async(DeletionRepository.delivery_allowed)(
+                if not await sync_to_async(DeletionProgressRepository.delivery_allowed)(
                     command.task_id
                 ):
                     continue

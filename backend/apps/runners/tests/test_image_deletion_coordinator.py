@@ -22,6 +22,9 @@ from apps.runners.models.workspaces import (
     Workspace,
 )
 from apps.runners.repositories.deletion import DeletionRepository as Repo
+from apps.runners.repositories.deletion_progress import (
+    DeletionProgressRepository as Progress,
+)
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.deletion import DeletionService
@@ -162,7 +165,7 @@ def test_only_complete_physical_cycle_requires_admin_repair(runner, user, comple
         complete=complete,
     )
     plan = request(runner, user, base, force=complete)
-    Repo.tick()
+    Progress.tick()
     row = ImageDeletionRequest.objects.get(pk=plan["id"])
     assert not dispatched().exists()
     if not complete:
@@ -188,17 +191,17 @@ def test_cycle_repair_is_rechecked_and_changed_approval_is_required(runner, user
         ],
     )
     plan = request(runner, user, base, force=True)
-    Repo.tick()
+    Progress.tick()
     assert ImageDeletionRequest.objects.get(pk=plan["id"]).phase == "attention_required"
     observe(runner, [resource(base), resource(dependent, [base.runner_ref])])
-    Repo.tick()
+    Progress.tick()
     assert (
         ImageDeletionRequest.objects.get(pk=plan["id"]).phase
         == "reconfirmation_required"
     )
     assert not dispatched().exists()
     request(runner, user, base, force=True)
-    Repo.tick()
+    Progress.tick()
     row = ImageDeletionRequest.objects.get(pk=plan["id"])
     assert row.phase == "executing"
     assert list(row.children) == ["image:" + str(dependent.id)]
@@ -210,14 +213,14 @@ def test_confirmed_success_without_tombstone_requires_repair_not_guessed_deletio
     base = image(runner, user)
     observe(runner, [resource(base)])
     plan = request(runner, user, base, force=True)
-    Repo.tick()
+    Progress.tick()
     row = ImageDeletionRequest.objects.get(pk=plan["id"])
     child_id = next(iter(row.children.values()))
     Task.objects.filter(pk=child_id).update(
         status="completed", completed_at=timezone.now()
     )
     LifecycleCommand.objects.filter(task_id=child_id).update(phase="result")
-    Repo.tick()
+    Progress.tick()
     row.refresh_from_db()
     base.refresh_from_db()
     assert row.phase == "attention_required"
@@ -228,7 +231,7 @@ def test_confirmed_success_without_tombstone_requires_repair_not_guessed_deletio
     # ordinary tick. Neither an acknowledgement nor an elapsed timer does so.
     ImageInstance.objects.filter(pk=base.id).update(status="deleted")
     observe(runner, [])
-    Repo.tick()
+    Progress.tick()
     row.refresh_from_db()
     assert row.phase == "completed"
     assert dispatched().count() == 1
@@ -268,7 +271,7 @@ def test_force_physical_chain_excludes_independent_capture(runner, user):
     plan = request(runner, user, base, True)
     service = RunnerService(sio_server=AsyncMock())
     for obj in [w2, capture, w1, base]:
-        Repo.tick()
+        Progress.tick()
         row = ImageDeletionRequest.objects.get(pk=plan["id"])
         key = ("workspace:" if isinstance(obj, Workspace) else "image:") + str(obj.id)
         assert key in row.children
@@ -281,14 +284,14 @@ def test_force_physical_chain_excludes_independent_capture(runner, user):
         )
         with pytest.raises(ConflictError, match="no undo"):
             Repo.cancel(runner.organization_id, row.id)
-        Repo.tick()
+        Progress.tick()
         assert dispatched().count() == len(row.children)
         finish(service, runner, task_id)
-        Repo.tick()
+        Progress.tick()
         assert ImageDeletionRequest.objects.get(pk=row.id).phase == "waiting_inventory"
         actual = [r for r in actual if r["resource_id"] != resource(obj)["resource_id"]]
         observe(runner, actual)
-    Repo.tick()
+    Progress.tick()
     assert ImageDeletionRequest.objects.get(pk=plan["id"]).phase == "completed"
     independent.refresh_from_db()
     assert independent.status == "ready"
@@ -316,7 +319,7 @@ def test_cancel_retirement_and_changed_preview(runner, user):
         runner=runner, created_by=user, name="external", base_image_instance=base
     )
     observe(runner, [resource(base), resource(ws, [base.runner_ref])])
-    Repo.tick()
+    Progress.tick()
     assert (
         ImageDeletionRequest.objects.get(pk=plan["id"]).phase
         == "reconfirmation_required"
@@ -335,7 +338,7 @@ def test_cancel_retirement_and_changed_preview(runner, user):
     Repo.request(
         runner.organization_id, user, "image", base.id, "force", fresh["fingerprint"]
     )
-    Repo.tick()
+    Progress.tick()
     assert dispatched().get().workspace_id == ws.id
 
 
@@ -353,12 +356,12 @@ def test_deferred_waits_for_every_pin_and_auto_advances(runner, user, status):
     )
     observe(runner, [resource(base), resource(ws, [base.runner_ref])])
     plan = request(runner, user, base)
-    Repo.tick()
+    Progress.tick()
     assert ImageDeletionRequest.objects.get(pk=plan["id"]).phase == "waiting_dependency"
     assert not dispatched().exists()
     Workspace.objects.filter(pk=ws.id).update(status="deleted")
     observe(runner, [resource(base)])
-    Repo.tick()
+    Progress.tick()
     assert LifecycleCommand.objects.get().target == str(base.id)
 
 
@@ -395,7 +398,7 @@ def test_bad_evidence_blocks_even_force(runner, user, bad):
             graph["fingerprint"],
         )
     request(runner, user, base)
-    Repo.tick()
+    Progress.tick()
     assert not dispatched().exists()
 
 
@@ -453,7 +456,7 @@ def test_assignment_all_generations_retired(runner, user):
         ImageInstance.objects.filter(build_job=job, status="pending_deletion").count()
         == 2
     )
-    Repo.tick()
+    Progress.tick()
     assert len(ImageDeletionRequest.objects.get(pk=plan["id"]).children) == 1
 
 
@@ -478,7 +481,7 @@ def test_failed_build_without_artifact_is_removed_through_the_runner(runner, use
     assert Repo.preview(runner.organization_id, "assignment", job.id)["blockers"] == []
     plan = Repo.request(runner.organization_id, user, "assignment", job.id)
 
-    Repo.tick()
+    Progress.tick()
 
     row = ImageDeletionRequest.objects.get(pk=plan["id"])
     task_id = row.children["image:" + str(failed.id)]
@@ -486,7 +489,7 @@ def test_failed_build_without_artifact_is_removed_through_the_runner(runner, use
     assert command.payload["image_artifact_id"] == failed.runner_ref
     finish(RunnerService(sio_server=AsyncMock()), runner, task_id)
     observe(runner, [])
-    Repo.tick()
+    Progress.tick()
     failed.refresh_from_db()
     assert failed.status == "deleted"
     assert ImageDeletionRequest.objects.get(pk=row.id).phase == "completed"
@@ -528,7 +531,7 @@ def test_false_and_stale_task_success_fenced(runner, user):
     base = image(runner, user)
     observe(runner, [resource(base)])
     plan = request(runner, user, base)
-    Repo.tick()
+    Progress.tick()
     row = ImageDeletionRequest.objects.get(pk=plan["id"])
     task_id = row.children["image:" + str(base.id)]
     cmd = LifecycleCommand.objects.get(task_id=task_id)
@@ -545,9 +548,9 @@ def test_false_and_stale_task_success_fenced(runner, user):
         service, str(runner.id), "image_artifact:deleted", {**data, "target": "wrong"}
     )
     assert apply_result(service, str(runner.id), "image_artifact:deleted", data)
-    Repo.tick()
+    Progress.tick()
     assert ImageDeletionRequest.objects.get(pk=row.id).phase == "waiting_inventory"
-    Repo.tick()
+    Progress.tick()
     assert dispatched().count() == 1
     base.refresh_from_db()
     assert base.status != "deleted"
@@ -558,7 +561,7 @@ def test_no_ref_ready_is_not_proof_of_no_bytes(runner, user):
     ImageInstance.objects.filter(pk=base.id).update(runner_ref="")
     observe(runner, [])
     request(runner, user, base)
-    Repo.tick()
+    Progress.tick()
     base.refresh_from_db()
     assert base.status == "pending_deletion"
     assert not dispatched().exists()
@@ -575,7 +578,7 @@ def test_definition_own_assignments_and_global_readonly(runner, user):
     plan = Repo.request(runner.organization_id, user, "definition", definition.id)
     service = RunnerService(sio_server=AsyncMock())
     for _ in range(2):
-        Repo.tick()
+        Progress.tick()
         row = ImageDeletionRequest.objects.get(pk=plan["id"])
         task_id = list(row.children.values())[-1]
         # Dict ordering isn't execution order; find the live task.
@@ -583,7 +586,7 @@ def test_definition_own_assignments_and_global_readonly(runner, user):
         finish(service, runner, task_id)
         remaining = list(ImageInstance.objects.exclude(status="deleted"))
         observe(runner, [resource(i) for i in remaining])
-    Repo.tick()
+    Progress.tick()
     job.refresh_from_db()
     definition.refresh_from_db()
     assert job.status == definition.status == "deleted"
@@ -598,7 +601,7 @@ def test_runner_finished_failures_bounded_but_unknown_never_retry(runner, user):
     plan = request(runner, user, base)
     service = RunnerService(sio_server=AsyncMock())
     for attempt in range(3):
-        Repo.tick()
+        Progress.tick()
         task = dispatched().exclude(status="failed").get()
         command = LifecycleCommand.objects.get(task=task)
         data = {
@@ -612,9 +615,9 @@ def test_runner_finished_failures_bounded_but_unknown_never_retry(runner, user):
         assert apply_result(
             service, str(runner.id), "image_artifact:delete_failed", data
         )
-        Repo.tick()
+        Progress.tick()
         observe(runner, [resource(base)])
-    Repo.tick()
+    Progress.tick()
     assert ImageDeletionRequest.objects.get(pk=plan["id"]).phase == "failed"
     assert dispatched().count() == 3
 
@@ -642,11 +645,11 @@ def test_real_qemu_domain_and_disk_join(runner, user):
     assert not preview["blockers"]
     assert preview["counts"] == {"images": 1, "workspaces": 1}
     request(runner, user, base, True)
-    Repo.tick()
+    Progress.tick()
     assert dispatched().get().workspace_id == ws.id
     finish(RunnerService(sio_server=AsyncMock()), runner, dispatched().get().id)
     observe(runner, [resource(base)])
-    Repo.tick()
+    Progress.tick()
     assert dispatched().filter(type="delete_image").count() == 1
 
 
@@ -654,13 +657,13 @@ def test_changed_graph_withheld_before_outbox_emission(runner, user):
     base = image(runner, user)
     observe(runner, [resource(base)])
     plan = request(runner, user, base, True)
-    Repo.tick()
+    Progress.tick()
     task = dispatched().get()
     ws = create_workspace(
         runner=runner, created_by=user, name="new dep", base_image_instance=base
     )
     observe(runner, [resource(base), resource(ws, [base.runner_ref])])
-    assert not Repo.delivery_allowed(task.id)
+    assert not Progress.delivery_allowed(task.id)
     assert (
         ImageDeletionRequest.objects.get(pk=plan["id"]).phase
         == "reconfirmation_required"
@@ -727,7 +730,7 @@ def test_reconfirmation_new_leaves_preserves_prepared_task(runner, user):
     base = image(runner, user)
     observe(runner, [resource(base)])
     request(runner, user, base, True)
-    Repo.tick()
+    Progress.tick()
     original = dispatched().get()
     ws = create_workspace(
         runner=runner,
@@ -737,20 +740,20 @@ def test_reconfirmation_new_leaves_preserves_prepared_task(runner, user):
         base_image_instance=base,
     )
     observe(runner, [resource(base), resource(ws, [base.runner_ref])])
-    assert not Repo.delivery_allowed(original.id)
+    assert not Progress.delivery_allowed(original.id)
     fresh = Repo.preview(runner.organization_id, "image", base.id)
     Repo.request(
         runner.organization_id, user, "image", base.id, "force", fresh["fingerprint"]
     )
-    Repo.tick()
+    Progress.tick()
     assert dispatched().count() == 2
     child = dispatched().get(workspace=ws)
-    assert not Repo.delivery_allowed(original.id)
-    assert Repo.delivery_allowed(child.id)
+    assert not Progress.delivery_allowed(original.id)
+    assert Progress.delivery_allowed(child.id)
     finish(RunnerService(sio_server=AsyncMock()), runner, child.id)
     observe(runner, [resource(base)])
-    Repo.tick()
-    assert Repo.delivery_allowed(original.id)
+    Progress.tick()
+    assert Progress.delivery_allowed(original.id)
     assert dispatched().count() == 2
 
 
@@ -975,10 +978,10 @@ asyncio.run(run())
     assert graph["counts"] == {"images": 1, "workspaces": 1}
     assert len(graph["resources"]) == 4  # image -> overlay -> domain + seed
     plan = request(runner, user, base, True)
-    Repo.tick()
+    Progress.tick()
     row = ImageDeletionRequest.objects.get(pk=plan["id"])
     assert list(row.children) == ["workspace:" + str(ws.id)]
-    assert Repo.delivery_allowed(next(iter(row.children.values())))
+    assert Progress.delivery_allowed(next(iter(row.children.values())))
 
 
 def test_deletion_views_name_workspaces_for_their_owner_only(runner, user):

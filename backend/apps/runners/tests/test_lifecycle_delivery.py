@@ -14,7 +14,7 @@ from apps.runners.models.workspaces import (
     Task,
     Workspace,
 )
-from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services.recovery import RecoveryService
 
@@ -120,7 +120,7 @@ async def test_recovery_checks_approval_at_each_release_boundary(
 ) -> None:
     """Approval is checked before expiry, before claiming, and before sending."""
     approval = Mock(side_effect=decisions)
-    monkeypatch.setattr(DeletionRepository, "delivery_allowed", approval)
+    monkeypatch.setattr(DeletionProgressRepository, "delivery_allowed", approval)
     transport = AsyncMock()
 
     await RecoveryService().tick(transport)

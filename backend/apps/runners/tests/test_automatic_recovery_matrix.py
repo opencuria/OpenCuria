@@ -450,7 +450,9 @@ def test_direct_delivery_uses_current_session(runner, workspace):
 
 def test_sealed_deletion_retry(runner, user):
     from apps.runners.models.images import ImageDeletionRequest
-    from apps.runners.repositories.deletion import DeletionRepository as Repo
+    from apps.runners.repositories.deletion_progress import (
+        DeletionProgressRepository as Progress,
+    )
     from apps.runners.tests.test_image_deletion_coordinator import (
         image,
         observe,
@@ -463,7 +465,7 @@ def test_sealed_deletion_retry(runner, user):
     base = image(runner, user)
     observe(runner, [resource(base)])
     plan = delete_request(runner, user, base)
-    Repo.tick()
+    Progress.tick()
     parent = ImageDeletionRequest.objects.get(pk=plan["id"])
     first = next(iter(parent.children.values()))
     command = LifecycleCommand.objects.get(task_id=first)
@@ -474,11 +476,11 @@ def test_sealed_deletion_retry(runner, user):
         runner.sid,
         evidence(command),
     )
-    Repo.tick()
+    Progress.tick()
     parent.refresh_from_db()
     assert parent.phase == "waiting_inventory"
     observe(runner, [resource(base)])
-    Repo.tick()
+    Progress.tick()
     parent.refresh_from_db()
     assert next(iter(parent.children.values())) != first
     assert parent.approval["retry_counts"]["image:" + str(base.id)] == 1
@@ -486,7 +488,9 @@ def test_sealed_deletion_retry(runner, user):
 
 def test_exhausted_deletion_retry(runner, user):
     from apps.runners.models.images import ImageDeletionRequest
-    from apps.runners.repositories.deletion import DeletionRepository as Repo
+    from apps.runners.repositories.deletion_progress import (
+        DeletionProgressRepository as Progress,
+    )
     from apps.runners.tests.test_image_deletion_coordinator import (
         dispatched,
         image,
@@ -502,7 +506,7 @@ def test_exhausted_deletion_retry(runner, user):
     plan = delete_request(runner, user, base)
     service = RunnerService()
     for attempt in range(3):
-        Repo.tick()
+        Progress.tick()
         parent = ImageDeletionRequest.objects.get(pk=plan["id"])
         command = LifecycleCommand.objects.get(
             task_id=next(iter(parent.children.values()))
@@ -510,7 +514,7 @@ def test_exhausted_deletion_retry(runner, user):
         assert DispositionService.recover_inspection(
             service, str(runner.id), runner.sid, evidence(command)
         )
-        Repo.tick()
+        Progress.tick()
         observe(runner, [resource(base)])
     parent.refresh_from_db()
     assert parent.phase == "failed" and "Retry deletion" in parent.diagnostic
@@ -519,6 +523,6 @@ def test_exhausted_deletion_retry(runner, user):
     assert result["id"] == str(parent.id) and result["phase"] == "waiting_inventory"
     parent.refresh_from_db()
     assert parent.approval["images"] == prior_approval and not parent.children
-    Repo.tick()
+    Progress.tick()
     parent.refresh_from_db()
     assert parent.children and dispatched().count() == 4

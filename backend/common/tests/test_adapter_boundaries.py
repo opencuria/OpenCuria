@@ -329,6 +329,8 @@ def _sources(
                 "apps.runners.repositories.workspaces",
                 "apps.runners.repositories.image_generations",
                 "apps.runners.repositories.deletion",
+                "apps.runners.repositories.deletion_graph",
+                "apps.runners.repositories.deletion_progress",
                 "apps.runners.repositories.capture",
                 "apps.runners.repositories.recreate",
                 "apps.runners.services",
@@ -406,6 +408,8 @@ def _sources(
                 "apps.runners.repositories.disposition",
                 "apps.runners.repositories.image_lines",
                 "apps.runners.repositories.deletion",
+                "apps.runners.repositories.deletion_graph",
+                "apps.runners.repositories.deletion_progress",
             ),
         ),
         (
@@ -413,6 +417,8 @@ def _sources(
             (
                 "apps.runners.services",
                 "apps.runners.repositories.deletion",
+                "apps.runners.repositories.deletion_graph",
+                "apps.runners.repositories.deletion_progress",
             ),
         ),
         (

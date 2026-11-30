@@ -12,7 +12,8 @@ from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
 )
-from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.deletion_graph import DeletionGraphRepository
+from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
@@ -251,7 +252,7 @@ def test_deletion_parent_keeps_explicit_child_repair_phase(
         children={"image:fixture": str(task.id)},
         approval={},
     )
-    with patch.object(DeletionRepository, "graph", return_value={}):
-        DeletionRepository.advance(request.id)
+    with patch.object(DeletionGraphRepository, "graph", return_value={}):
+        DeletionProgressRepository.advance(request.id)
     request.refresh_from_db()
     assert request.phase == "attention_required" and request.diagnostic == task.error

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from apps.licensing.services import WindowsLicenseService
-from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
@@ -20,7 +20,7 @@ from apps.runners.services.recreate import RecreateService
 def stages(monkeypatch):
     """Replace persistence boundaries; these tests never access a database."""
     boundaries = {
-        "deletion": (DeletionRepository, "tick"),
+        "deletion": (DeletionProgressRepository, "tick"),
         "capture": (CaptureService, "tick"),
         "recreate": (RecreateService, "tick"),
         "retention": (ImageRetentionService, "tick"),
@@ -39,7 +39,7 @@ def stages(monkeypatch):
         task=SimpleNamespace(workspace_id=None, runner=SimpleNamespace(sid="runner")),
     )
     mocks["commands"].return_value = [command]
-    monkeypatch.setattr(DeletionRepository, "delivery_allowed", Mock(return_value=True))
+    monkeypatch.setattr(DeletionProgressRepository, "delivery_allowed", Mock(return_value=True))
     monkeypatch.setattr(OperationRepository, "delivery_payload", Mock(return_value={}))
     monkeypatch.setattr(
         OperationRepository, "envelope", Mock(return_value={"operation_id": "task"})

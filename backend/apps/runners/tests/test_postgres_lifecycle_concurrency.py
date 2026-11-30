@@ -26,6 +26,7 @@ from apps.runners.models.workspaces import (
     Workspace,
 )
 from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.image_generations import (
     ImageGenerationRepository as Generations,
 )
@@ -141,7 +142,7 @@ def test_duplicate_operation_claim(runner, workspace):
     )
     claim = partial(
         OperationRepository.candidates,
-        delivery_allowed=DeletionRepository.delivery_allowed,
+        delivery_allowed=DeletionProgressRepository.delivery_allowed,
     )
     results = race(runner, claim, claim)
     assert sorted(len(r) for r in results) == [0, 1]
@@ -212,7 +213,6 @@ def test_current_generation_promotion(runner, user):
 
 
 def test_cancel_and_build_completion_reconcile_under_runner_lock(runner, user):
-    from apps.runners.repositories.deletion import DeletionRepository
 
     definition = ImageDefinition.objects.create(
         name="Cancel concurrent build", organization=runner.organization

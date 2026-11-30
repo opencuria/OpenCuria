@@ -13,7 +13,7 @@ from apps.runners.models.workspaces import (
     LifecycleCommand,
     Task,
 )
-from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recovery import RecoveryService
@@ -77,7 +77,7 @@ def test_unprepared_intent_and_lost_lease_bounded(runner, workspace):
     LifecycleCommand.objects.filter(task=task).update(
         created_at=timezone.now() - timedelta(minutes=2)
     )
-    OperationRepository.candidates(delivery_allowed=DeletionRepository.delivery_allowed)
+    OperationRepository.candidates(delivery_allowed=DeletionProgressRepository.delivery_allowed)
     task.refresh_from_db()
     workspace.refresh_from_db()
     assert task.status == "failed"
@@ -104,7 +104,7 @@ def test_sanitized_outbox_and_offline_expiry(runner, workspace):
     runner.save()
     assert (
         OperationRepository.candidates(
-            delivery_allowed=DeletionRepository.delivery_allowed
+            delivery_allowed=DeletionProgressRepository.delivery_allowed
         )
         == []
     )
@@ -116,7 +116,7 @@ def test_sanitized_outbox_and_offline_expiry(runner, workspace):
     LifecycleCommand.objects.filter(task=task).update(
         deadline_at=timezone.now() - timedelta(seconds=1)
     )
-    OperationRepository.candidates(delivery_allowed=DeletionRepository.delivery_allowed)
+    OperationRepository.candidates(delivery_allowed=DeletionProgressRepository.delivery_allowed)
     task.refresh_from_db()
     assert task.status == "pending"  # unissued offline work remains queued
 
@@ -149,7 +149,7 @@ def test_fresh_execution_heartbeat_suppresses_duplicate_delivery(runner, workspa
     )
     assert (
         OperationRepository.candidates(
-            delivery_allowed=DeletionRepository.delivery_allowed
+            delivery_allowed=DeletionProgressRepository.delivery_allowed
         )
         == []
     )
@@ -158,14 +158,14 @@ def test_fresh_execution_heartbeat_suppresses_duplicate_delivery(runner, workspa
     LifecycleCommand.objects.filter(task=task).update(
         deadline_at=timezone.now() - timedelta(seconds=1)
     )
-    OperationRepository.candidates(delivery_allowed=DeletionRepository.delivery_allowed)
+    OperationRepository.candidates(delivery_allowed=DeletionProgressRepository.delivery_allowed)
     task.refresh_from_db()
     assert task.status == "pending"  # a live operation may legitimately take hours
     LifecycleCommand.objects.filter(task=task).update(
         deadline_at=timezone.now() - timedelta(seconds=1),
         heartbeat_at=timezone.now() - timedelta(minutes=5),
     )
-    OperationRepository.candidates(delivery_allowed=DeletionRepository.delivery_allowed)
+    OperationRepository.candidates(delivery_allowed=DeletionProgressRepository.delivery_allowed)
     task.refresh_from_db()
     assert task.status == "failed"
 
