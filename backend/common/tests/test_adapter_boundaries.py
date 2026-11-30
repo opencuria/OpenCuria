@@ -262,6 +262,7 @@ def source_groups(
         "routers": routers,
         "adapters": {_module_name(p) for p in _adapter_modules(trees)},
         "rest_and_mcp": routers | {m for m in modules if _within(m, {"apps.mcp_app"})},
+        "runner_dependents": {m for m in modules if not _within(m, {"apps.runners"})},
         "repositories": repositories,
         "persistence": persistence,
         "harness_persistence": {m for m in persistence if _within(m, {"apps.harness"})},
@@ -401,6 +402,15 @@ def _sources(
                 "apps.harness.engines.codex",
             ),
             ("apps.harness.runner",),
+        ),
+        (
+            ("apps.runners.repositories",),
+            (
+                "apps.runners.services",
+                "apps.credentials.services",
+                "apps.organizations.services",
+                "apps.plugins.services",
+            ),
         ),
         (
             ("apps.runners.repositories.inventory",),
@@ -562,7 +572,32 @@ def test_transitive_import_boundaries(
             ("django", "apps.runners.services", "apps.runners.repositories"),
             False,
         ),
-        (("apps.runners.services",), ("apps.harness",), False),
+        (
+            ("apps.runners",),
+            ("apps.harness", "apps.scheduled_tasks", "apps.mcp_app"),
+            False,
+        ),
+        (
+            "runner_dependents",
+            ("apps.runners.models", "apps.runners.locking", "apps.runners.repositories"),
+            False,
+        ),
+        (
+            (
+                "apps.runners.services.operation_results",
+                "apps.runners.services.disposition",
+            ),
+            ("django", "apps.runners.models", "apps.runners.locking"),
+            False,
+        ),
+        (
+            (
+                "apps.runners.services.image_retention",
+                "apps.runners.services.workspace_configuration",
+            ),
+            ("django", "apps.runners.locking"),
+            False,
+        ),
         (("apps.harness",), ("apps.scheduled_tasks", "apps.mcp_app"), False),
         (("apps.harness.engines",), ("apps.harness.tools.files",), True),
         (
@@ -630,12 +665,14 @@ def test_direct_import_boundaries(
                 "raw",
             },
         ),
+        (("apps.runners.services",), ADAPTER_QUERY_ATTRIBUTES | {"arefresh_from_db"}),
         (
             (
-                "apps.runners.services.process_lookup",
-                "apps.runners.services.process_controls",
+                "apps.runners.services.disposition",
+                "apps.runners.services.image_retention",
+                "apps.runners.services.workspace_configuration",
             ),
-            ADAPTER_QUERY_ATTRIBUTES,
+            {"save", "asave", "delete", "adelete", "workspace_activations"},
         ),
         (
             (

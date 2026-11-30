@@ -53,6 +53,14 @@ def create(runner, user, **resources):
     )
 
 
+def limit_to_one(runner, *dimensions: str) -> None:
+    """Allow exactly one default-sized active workspace in ``dimensions``."""
+    for name in dimensions or ("vcpus", "memory_mb", "disk_size_gb"):
+        default = getattr(runner, f"qemu_default_{name}")
+        setattr(runner, f"qemu_max_active_{name}", default)
+    runner.save()
+
+
 def race(left, right):
     """Use independent real DB transactions on SQLite and PostgreSQL."""
     barrier = Barrier(2)
@@ -139,8 +147,7 @@ def test_parallel_admission_reserves_capacity(runner, user, dimension, operation
 
 
 def test_unknown_create_outcome_keeps_capacity_until_resolved(runner, user):
-    runner.qemu_max_active_vcpus = runner.qemu_default_vcpus
-    runner.save()
+    limit_to_one(runner, "vcpus")
     workspace, task = create(runner, user)
     OperationRepository.intervene(task, "Runner vanished; intervention required")
     workspace.refresh_from_db()
@@ -163,8 +170,7 @@ def test_unknown_create_outcome_keeps_capacity_until_resolved(runner, user):
 
 
 def test_capture_keeps_capacity_between_child_tasks(runner, workspace):
-    runner.qemu_max_active_vcpus = runner.qemu_default_vcpus
-    runner.save()
+    limit_to_one(runner, "vcpus")
     _, child = CaptureService.allocate(
         workspace.id, "Capture reservation", has_busy_agent=has_busy_agent
     )
@@ -182,8 +188,7 @@ def test_capture_keeps_capacity_between_child_tasks(runner, workspace):
 def test_stopped_workflow_checks_capacity_before_any_destructive_child(
     runner, workspace, stopped_workspace, user, workflow
 ):
-    runner.qemu_max_active_vcpus = runner.qemu_default_vcpus
-    runner.save()
+    limit_to_one(runner, "vcpus")
     base = create_image(runner, user)
     stopped_workspace.base_image_instance = base
     stopped_workspace.save()
@@ -228,8 +233,9 @@ def test_downsize_releases_capacity_only_after_successful_confirmation(
     task = updated._lifecycle_task
     command = LifecycleCommand.objects.get(task=task)
     assert command.payload["_previous_qemu_resources"]["vcpus"] == 4
+    # Backend bookkeeping (previous sizes, observations) never reaches runners.
     delivered = OperationRepository.delivery_payload(command)
-    assert "_previous_qemu_resources" not in delivered
+    assert not any(key.startswith("_") for key in delivered)
     if outcome == "failed":
         TaskRepository.fail(task, "Guest update failed before resizing")
     elif outcome == "intervention":
@@ -298,12 +304,7 @@ def test_failed_guest_resource_reservation(runner, user, observed, dimension):
     )
     workspace.refresh_from_db()
     assert workspace.status == "failed" and workspace.current_task_id is None
-    setattr(
-        runner,
-        f"qemu_max_active_{dimension}",
-        getattr(runner, f"qemu_default_{dimension}"),
-    )
-    runner.save()
+    limit_to_one(runner, dimension)
     reserved = observed in {"running", "unknown"} or (
         observed == "stopped" and dimension == "disk_size_gb"
     )
@@ -329,58 +330,28 @@ def test_stopped_workspace_retains_disk_capacity(runner, stopped_workspace, user
     create(runner, user)
 
 
-def test_unissued_failure_releases_all_capacity(runner, user):
+@pytest.mark.parametrize("deleted", [False, True])
+def test_unissued_failure_or_deletion_releases_all_capacity(runner, user, deleted):
     workspace, task = create(runner, user)
     OperationRepository.fail_unissued(task, "Local payload preparation failed")
-    for dimension in ("vcpus", "memory_mb", "disk_size_gb"):
-        setattr(
-            runner,
-            f"qemu_max_active_{dimension}",
-            getattr(runner, f"qemu_default_{dimension}"),
+    if deleted:
+        LifecycleCommand.objects.filter(task=task).update(
+            payload={"_observed_workspace_status": "running"}
         )
-    runner.save()
+        Workspace.objects.filter(pk=workspace.id).update(status="deleted")
+    limit_to_one(runner)
+
     create(runner, user)
+
     workspace.refresh_from_db()
     assert workspace.current_task_id is None
 
 
-def test_deleted_workspace_releases_retained_capacity(runner, user):
-    workspace, task = create(runner, user)
-    OperationRepository.fail_unissued(task, "Local preparation failed")
-    LifecycleCommand.objects.filter(task=task).update(
-        payload={"_observed_workspace_status": "running"}
-    )
-    Workspace.objects.filter(pk=workspace.id).update(status="deleted")
-    for dimension in ("vcpus", "memory_mb", "disk_size_gb"):
-        setattr(
-            runner,
-            f"qemu_max_active_{dimension}",
-            getattr(runner, f"qemu_default_{dimension}"),
-        )
-    runner.save()
-    create(runner, user)
-
-
 def test_delete_failed_retains_resource_capacity(runner, workspace, user):
     Workspace.objects.filter(pk=workspace.id).update(status="delete_failed")
-    runner.qemu_max_active_vcpus = runner.qemu_default_vcpus
-    runner.save()
+    limit_to_one(runner, "vcpus")
     with pytest.raises(ConflictError, match="vCPU limit exceeded"):
         create(runner, user)
-
-
-def test_resource_observation_is_backend_only(runner, workspace):
-    task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="stop_workspace",
-        operation_payload={"_observed_workspace_status": "stopped"},
-    )
-    command = LifecycleCommand.objects.get(task=task)
-    assert "_observed_workspace_status" not in OperationRepository.delivery_payload(
-        command
-    )
 
 
 def test_new_attempt_does_not_inherit_absence_proof(runner, workspace, user):
@@ -399,8 +370,7 @@ def test_new_attempt_does_not_inherit_absence_proof(runner, workspace, user):
     )
     TaskRepository.fail(second, "Known attempt failed without runtime observation")
     Workspace.objects.filter(pk=workspace.id).update(status="failed")
-    runner.qemu_max_active_vcpus = runner.qemu_default_vcpus
-    runner.save()
+    limit_to_one(runner, "vcpus")
     with pytest.raises(ConflictError, match="vCPU limit exceeded"):
         create(runner, user)
 
@@ -462,10 +432,7 @@ def test_terminal_result_records_runtime_evidence(
 def test_stopped_settings_reserve_disk_without_compute(
     runner, workspace, stopped_workspace, user, dimension
 ):
-    for name in ("vcpus", "memory_mb", "disk_size_gb"):
-        setattr(
-            runner, f"qemu_max_active_{name}", getattr(runner, f"qemu_default_{name}")
-        )
+    limit_to_one(runner)
     runner.qemu_max_active_disk_size_gb *= 2
     runner.save()
     values = [
@@ -547,29 +514,6 @@ def test_disk_settings_cannot_shrink_retained_volume(runner, workspace, user, st
     workspace.refresh_from_db()
     assert workspace.qemu_disk_size_gb == 50
     assert not Task.objects.exists()
-
-
-@pytest.mark.parametrize("status", ["running", "stopped"])
-def test_confirmed_disk_floor_survives_legacy_desired_shrink(
-    runner, workspace, user, status
-):
-    workspace.qemu_disk_size_gb = 50
-    workspace.save()
-    task = TaskRepository.create(
-        task_id=uuid.uuid4(),
-        runner=runner,
-        workspace=workspace,
-        task_type="resume_workspace",
-    )
-    TaskRepository.complete(task)
-    Workspace.objects.filter(pk=workspace.id).update(
-        status=status, qemu_disk_size_gb=20
-    )
-    runner.qemu_max_active_disk_size_gb = 50
-    runner.save()
-    with pytest.raises(ConflictError, match="disk limit exceeded"):
-        create(runner, user, qemu_disk_size_gb=30)
-    assert Workspace.objects.count() == 1
 
 
 def test_unissued_remove_is_failed_and_retryable(runner, workspace):

@@ -104,6 +104,38 @@ async def test_deleting_recipes_cannot_be_built_but_failed_deletions_restore(
     assert failed.delete_last_error == ""
 
 
+def test_build_progress_appends_a_capped_log_tail_from_the_bound_runner(
+    service, runner, user
+):
+    from apps.runners.repositories.image_generations import ImageGenerationRepository
+
+    build, _, task = ImageGenerationRepository.request(
+        definition=_recipe(runner, user), runner=runner, rendered_input={}
+    )
+    lifecycle = service.image_lifecycle
+    ImageBuildJob.objects.filter(id=build.id).update(build_log="old\n")
+
+    lifecycle.handle_image_build_progress(
+        str(build.id), "new line", runner_id=str(runner.id), task_id=str(task.id)
+    )
+    build.refresh_from_db()
+    assert (build.status, build.build_log) == ("pending", "old\nnew line\n")
+
+    big = "y" * (lifecycle.BUILD_LOG_MAX_CHARS + 100)
+    ImageBuildJob.objects.filter(id=build.id).update(build_log=big)
+    lifecycle.handle_image_build_progress(
+        str(build.id), "tail", runner_id=None, task_id=str(task.id)
+    )
+    build.refresh_from_db()
+    assert len(build.build_log) == lifecycle.BUILD_LOG_MAX_CHARS
+    assert build.build_log.endswith("tail\n")
+
+    lifecycle.handle_image_build_progress(
+        str(build.id), "evil", runner_id=str(create_runner().id)
+    )
+    assert ImageBuildJob.objects.get(id=build.id).build_log == build.build_log
+
+
 def test_retired_recipes_cannot_be_reactivated(runner, user):
     definition = _recipe(runner, user, status="pending_deletion")
 
