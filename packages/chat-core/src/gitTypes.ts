@@ -2,7 +2,7 @@
  * Git wire contracts and domain models shared by the web and mobile clients.
  *
  * Raw (snake_case) shapes mirror the backend git integration
- * (`backend/apps/runners/api.py`, `runner/src/services/git/`). Domain models are
+ * (`backend/apps/runners/api/git.py`, `runner/src/services/git/`). Domain models are
  * the camelCase projections both clients render. `headHash` is null for an
  * unborn repository; `currentBranch` is null while HEAD is detached.
  */
