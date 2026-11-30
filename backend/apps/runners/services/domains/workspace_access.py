@@ -17,7 +17,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
 
 
 if TYPE_CHECKING:
-    from ...repositories import WorkspaceRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..domains.runner_lifecycle import RunnerLifecycleService
 
 

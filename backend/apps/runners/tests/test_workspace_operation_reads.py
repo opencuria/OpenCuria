@@ -15,8 +15,8 @@ from apps.runners.models import (
     Workspace,
     WorkspaceRecreateRequest,
 )
+from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from apps.runners.tests.factories import create_workspace
-from apps.runners.workspace_operation_repository import WorkspaceOperationRepository
 
 pytestmark = pytest.mark.django_db
 

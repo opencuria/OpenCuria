@@ -27,7 +27,11 @@ from pathlib import Path
 RUNNERS_DIR = Path(__file__).resolve().parents[1]
 APPS_DIR = RUNNERS_DIR.parent
 FORBIDDEN_APPS = {"harness", "scheduled_tasks", "mcp_app"}
-RUNNER_PERSISTENCE = {"apps.runners.models", "apps.runners.locking"}
+RUNNER_PERSISTENCE = {
+    "apps.runners.models",
+    "apps.runners.locking",
+    "apps.runners.repositories",
+}
 ORM_QUERY_ATTRIBUTES = {
     "objects",
     "_default_manager",
@@ -166,8 +170,8 @@ def test_persistence_guard_detects_function_local_and_package_imports() -> None:
     persistence = _runner_persistence_modules()
     assert {
         "apps.runners.repositories",
-        "apps.runners.workspace_admission_repository",
-        "apps.runners.operations",
+        "apps.runners.repositories.workspace_operations",
+        "apps.runners.repositories.lifecycle",
     } <= persistence
     assert not any(module.startswith("apps.runners.services") for module in persistence)
     source = (
@@ -175,8 +179,8 @@ def test_persistence_guard_detects_function_local_and_package_imports() -> None:
         "    from apps.runners.models import Workspace\n"
         "    from apps.runners import locking\n"
         "    import apps.runners.models\n"
-        "    from apps.runners.repositories import WorkspaceRepository\n"
-        "    from apps.runners import workspace_admission_repository\n"
+        "    from apps.runners.repositories.workspaces import WorkspaceRepository\n"
+        "    from apps.runners import repositories\n"
         "    from apps.runners.services import get_runner_service\n"
         "    from apps.runners.enums import WorkspaceStatus\n"
     )
@@ -191,8 +195,8 @@ def test_persistence_guard_detects_function_local_and_package_imports() -> None:
         "apps.runners.models.Workspace",
         "apps.runners.locking",
         "apps.runners.repositories",
-        "apps.runners.repositories.WorkspaceRepository",
-        "apps.runners.workspace_admission_repository",
+        "apps.runners.repositories.workspaces",
+        "apps.runners.repositories.workspaces.WorkspaceRepository",
     }
 
 
@@ -241,8 +245,8 @@ def test_query_guard_detects_managers_and_repository_queryset_chaining() -> None
 def test_lifecycle_result_persistence_never_imports_services() -> None:
     """The result service owns dispatch; repositories only lock and persist."""
     persistence = [
-        RUNNERS_DIR / "operations.py",
-        RUNNERS_DIR / "operation_result_repository.py",
+        RUNNERS_DIR / "repositories" / "lifecycle.py",
+        RUNNERS_DIR / "repositories" / "operation_results.py",
     ]
     violations = []
     for path in persistence:
@@ -290,7 +294,7 @@ def test_lifecycle_result_service_never_imports_orm_modules() -> None:
 
 def test_disposition_repository_never_imports_services() -> None:
     """Authorization and action policy must not flow back into persistence."""
-    path = RUNNERS_DIR / "disposition_repository.py"
+    path = RUNNERS_DIR / "repositories" / "disposition.py"
     violations = []
     for node in ast.walk(ast.parse(path.read_text())):
         modules = []
@@ -401,7 +405,7 @@ def test_workspace_configuration_service_delegates_transactions_and_writes() -> 
 
 def test_workspace_configuration_repository_never_imports_services() -> None:
     """Transaction scopes must not own credential, plugin or workspace policy."""
-    path = RUNNERS_DIR / "workspace_configuration_repository.py"
+    path = RUNNERS_DIR / "repositories" / "workspace_configuration.py"
     violations = []
     for node in ast.walk(ast.parse(path.read_text())):
         modules = []

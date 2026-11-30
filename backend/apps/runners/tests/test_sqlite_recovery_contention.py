@@ -10,7 +10,7 @@ from django.db import connection
 from django.db.backends.sqlite3.base import DatabaseWrapper
 from django.test.utils import CaptureQueriesContext
 
-from apps.runners.operations import OperationRepository
+from apps.runners.repositories.lifecycle import OperationRepository
 
 
 @pytest.mark.django_db

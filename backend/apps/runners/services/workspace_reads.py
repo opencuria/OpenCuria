@@ -20,7 +20,10 @@ from ..disk_usage import WorkspaceDiskUsage
 from ..enums import RunnerStatus, WorkspaceStatus
 from ..guest_os import WINDOWS, normalize_guest_os
 from ..models import Workspace
-from ..workspace_read_repository import WorkspaceReadRelations, WorkspaceReadRepository
+from ..repositories.workspace_configuration import (
+    WorkspaceReadRelations,
+    WorkspaceReadRepository,
+)
 from .image_versions import ImageVersionService
 
 

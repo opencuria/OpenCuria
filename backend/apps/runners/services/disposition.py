@@ -12,8 +12,11 @@ from apps.licensing.services import WindowsLicenseService
 from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 
-from ..disposition_repository import DispositionRepository, DispositionState
-from ..operations import OperationRepository
+from ..repositories.disposition import (
+    DispositionRepository,
+    DispositionState,
+)
+from ..repositories.lifecycle import OperationRepository
 from .operation_results import apply_result
 from .runner_diagnostics import recovered_message
 

@@ -5,9 +5,9 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.runners.inventory_repository import InventoryRepository
 from apps.runners.models import ImageInstance, InventoryResource, Task
-from apps.runners.repositories import ImageGenerationRepository
+from apps.runners.repositories.image_generations import ImageGenerationRepository
+from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.tests.factories import capture_version_fields
 from apps.runners.tests.test_inventory_persistence import scan
 from common.exceptions import ConflictError
@@ -88,8 +88,8 @@ def test_untrusted_publication_observation_cannot_mutate_image(runner, user, uns
 
 
 def test_corrupt_publication_preserves_workspace_dependencies(runner, workspace, user):
-    from apps.runners.deletion_repository import DeletionRepository
     from apps.runners.models import InventoryEdge
+    from apps.runners.repositories.deletion import DeletionRepository
 
     image = image_at(runner, user)
     workspace.base_image_instance = image
@@ -133,7 +133,7 @@ def published_build(runner, user):
 
 
 def test_corrupt_current_publication_fails_assignment_and_summary(runner, user):
-    from apps.runners.repositories import ImageDefinitionRepository
+    from apps.runners.repositories.images import ImageDefinitionRepository
 
     definition, job, image, task = published_build(runner, user)
     job.build_log = "Successful original build remains history"

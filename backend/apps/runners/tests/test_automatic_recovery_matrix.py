@@ -16,8 +16,11 @@ from apps.runners.models import (
     Task,
     Workspace,
 )
-from apps.runners.operations import LIFECYCLE_TYPES, OperationRepository
-from apps.runners.repositories import TaskRepository
+from apps.runners.repositories.lifecycle import (
+    LIFECYCLE_TYPES,
+    OperationRepository,
+    TaskRepository,
+)
 from apps.runners.services import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.tests.conftest import has_busy_agent
@@ -446,8 +449,8 @@ def test_direct_delivery_uses_current_session(runner, workspace):
 
 
 def test_sealed_deletion_retry(runner, user):
-    from apps.runners.deletion_repository import DeletionRepository as Repo
     from apps.runners.models import ImageDeletionRequest
+    from apps.runners.repositories.deletion import DeletionRepository as Repo
     from apps.runners.tests.test_image_deletion_coordinator import (
         image,
         observe,
@@ -482,8 +485,8 @@ def test_sealed_deletion_retry(runner, user):
 
 
 def test_exhausted_deletion_retry(runner, user):
-    from apps.runners.deletion_repository import DeletionRepository as Repo
     from apps.runners.models import ImageDeletionRequest
+    from apps.runners.repositories.deletion import DeletionRepository as Repo
     from apps.runners.tests.test_image_deletion_coordinator import (
         dispatched,
         image,

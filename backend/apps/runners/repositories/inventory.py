@@ -1,4 +1,4 @@
-"""Normalized, session-bound runtime observations and conservative identity joins."""
+"""Runner storage inventory snapshots, resources and refreshes."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .models import (
+from ..models import (
     ImageBuildJob,
     ImageInstance,
     InventoryAlias,
@@ -30,6 +30,7 @@ SIZES = (
     "shared_bytes",
     "reclaimable_bytes",
 )
+
 
 #: Snapshots kept per runner besides its newest complete one.
 KEEP_SNAPSHOTS = 3

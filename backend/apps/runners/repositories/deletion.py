@@ -1,8 +1,6 @@
-"""Deletion approval, graph reservations and evidence-gated child allocation.
+"""Deletion approval, graph reservations and evidence-gated child allocation."""
 
-Edges point from a consumer to its dependency. Only reverse reachability from
-image resources cascades: neither provenance nor shared dependency layers do.
-"""
+from __future__ import annotations
 
 import hashlib
 import json
@@ -16,14 +14,15 @@ from django.utils import timezone
 from common.exceptions import ConflictError, NotFoundError
 from common.user_labels import owner_label
 
-from .image_lines import ImageLineRepository
-from .models import (
+from ..locking import lock_runner
+from ..models import (
     CapturedImage,
     ImageBuildJob,
     ImageDefinition,
     ImageDeletionRequest,
     ImageInstance,
     InventoryEdge,
+    InventoryResource,
     InventoryRuntime,
     InventorySnapshot,
     LifecycleCommand,
@@ -31,10 +30,13 @@ from .models import (
     Task,
     Workspace,
 )
-from .operations import OperationRepository
-from .repositories import ImageGenerationRepository, TaskRepository
+from .image_generations import ImageGenerationRepository
+from .image_lines import ImageLineRepository
+from .lifecycle import OperationRepository, TaskRepository
 
 TERMINAL = ["deleted", "removed"]
+
+
 DONE = ["completed", "cancelled"]
 
 
@@ -356,7 +358,6 @@ class DeletionRepository:
         ids = {i.runner_id for i in images} | {j.runner_id for j in jobs}
         if kind in ["image", "assignment", "captured_image"]:
             ids.add(target.runner_id)
-        from .locking import lock_runner
 
         for runner_id in sorted(ids):
             lock_runner(runner_id)
@@ -715,7 +716,6 @@ class DeletionRepository:
                 if Task.objects.get(pk=child_id).status != "completed":
                     continue
                 kind, pk = key.split(":", 1)
-                from .models import InventoryResource
 
                 for snapshot in graph["snapshots"]:
                     lookup = {"workspace_id" if kind == "workspace" else "image_id": pk}
@@ -935,8 +935,6 @@ class DeletionRepository:
         """Recheck graph/freshness at every outbox release."""
         task = Task.objects.get(pk=task_id)
         with transaction.atomic():
-            from .locking import lock_runner
-
             lock_runner(task.runner_id)
             plan = next(
                 (

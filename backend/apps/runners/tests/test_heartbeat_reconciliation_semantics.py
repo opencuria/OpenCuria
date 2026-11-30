@@ -231,7 +231,7 @@ async def test_auto_stop_rechecks_busy_session_when_claiming_stop(runner, worksp
 @pytest.mark.django_db(transaction=True)
 def test_current_session_heartbeat_revives_offline_but_old_session_cannot(runner):
     from apps.runners.models import Runner
-    from apps.runners.repositories import RunnerRepository
+    from apps.runners.repositories.runners import RunnerRepository
 
     runner.sid = "current-session"
     runner.status = "offline"
@@ -276,7 +276,7 @@ async def test_offline_current_sid_allowed_only_for_health(runner):
 def test_heartbeat_cannot_change_lifecycle_owned_workspace(
     runner, workspace, task_type
 ):
-    from apps.runners.repositories import TaskRepository
+    from apps.runners.repositories.lifecycle import TaskRepository
 
     task = TaskRepository.create(
         task_id=uuid.uuid4(), runner=runner, workspace=workspace, task_type=task_type
@@ -320,7 +320,7 @@ def test_stale_heartbeat_snapshot_cannot_overwrite_newer_lifecycle_state(
 def test_heartbeat_snapshot_cannot_overwrite_newly_admitted_operation(
     runner, workspace, monkeypatch
 ):
-    from apps.runners.repositories import TaskRepository
+    from apps.runners.repositories.lifecycle import TaskRepository
 
     service = RunnerService()
     service.heartbeat_reconciler.auto_stop_inactive_workspaces = AsyncMock(
@@ -496,7 +496,7 @@ def test_failed_workspace_recovery_requires_current_runner_session(runner, works
 def test_unusable_runtime_observation_is_failed_and_keeps_resources(
     runner, workspace, observed
 ):
-    from apps.runners.repositories import WorkspaceRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.workspace_admission import WorkspaceAdmissionService
     from common.exceptions import ConflictError
 
@@ -546,7 +546,7 @@ def test_blocked_runtime_observation_remains_running(runner, workspace):
 def test_missing_or_owned_runtime_observation_does_not_override_state(
     runner, workspace, mode
 ):
-    from apps.runners.repositories import TaskRepository
+    from apps.runners.repositories.lifecycle import TaskRepository
 
     if mode == "owned":
         TaskRepository.create(

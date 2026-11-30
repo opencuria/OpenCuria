@@ -11,8 +11,9 @@ from apps.licensing.models import WindowsLicensePolicy, WindowsWorkspaceLicense
 from apps.licensing.tests.factories import create, product_key, settle
 from apps.runners.enums import TaskType, WorkspaceStatus
 from apps.runners.models import LifecycleCommand, Task, Workspace
-from apps.runners.operations import OperationRepository
-from apps.runners.repositories import TaskRepository, WorkspaceRepository
+from apps.runners.repositories.lifecycle import OperationRepository
+from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recreate import RecreateService

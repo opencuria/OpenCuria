@@ -15,7 +15,6 @@ from apps.credentials.services import CredentialSvc
 from apps.licensing.services import WindowsLicenseService
 from common.exceptions import ConflictError, NotFoundError
 
-from ..capture_repository import CaptureRepository
 from ..models import (
     CapturedImage,
     CaptureRequest,
@@ -24,7 +23,8 @@ from ..models import (
     WorkspaceRecreateRequest,
 )
 from ..provisioning import disk_size_for
-from ..workspace_operation_repository import WorkspaceOperationRepository
+from ..repositories.workspace_operations import WorkspaceOperationRepository
+from ..repositories.workspace_requests import CaptureRepository
 from .recreate import RecreateService
 from .workspace_capacity import WorkspaceCapacityService
 

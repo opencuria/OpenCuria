@@ -12,16 +12,18 @@ from typing import Any
 
 from common.realtime import get_sio_server
 
-from ..process_repository import WorkspaceProcessRepository
-from ..repositories import (
+from ..repositories.images import (
     ImageBuildJobRepository,
     ImageDefinitionRepository,
     ImageInstanceRepository,
+)
+from ..repositories.lifecycle import TaskRepository
+from ..repositories.processes import WorkspaceProcessRepository
+from ..repositories.runners import (
     RunnerRepository,
     RunnerSystemMetricsRepository,
-    TaskRepository,
-    WorkspaceRepository,
 )
+from ..repositories.workspaces import WorkspaceRepository
 from .domains.credential_sync import CredentialSyncService
 from .domains.file_transfer import FileTransferService
 from .domains.git_operations import GitOperationsService

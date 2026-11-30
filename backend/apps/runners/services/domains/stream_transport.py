@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ...models import Runner
-    from ...repositories import WorkspaceRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..infra.ownership import OwnershipService
     from ..ports import HarnessGateway, RunnerTransport
 

@@ -15,9 +15,9 @@ from django.utils import timezone
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
-from apps.runners.models import ImageDefinition, ImageInstance, Runner, ImageBuildJob
-from common.utils import generate_api_token, hash_token
+from apps.runners.models import ImageBuildJob, ImageDefinition, ImageInstance, Runner
 from apps.runners.tests.factories import build_version_fields
+from common.utils import generate_api_token, hash_token
 
 
 @pytest.fixture
@@ -808,7 +808,7 @@ def test_handle_image_build_progress_appends_atomically_and_caps_log():
         build_log="old\n",
     )
 
-    from apps.runners.repositories import ImageGenerationRepository
+    from apps.runners.repositories.image_generations import ImageGenerationRepository
     build, image, task = ImageGenerationRepository.request(
         definition=definition, runner=runner, rendered_input={}, created_by=admin
     )

@@ -9,7 +9,6 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from apps.runners.inventory_repository import InventoryRepository
 from apps.runners.models import (
     ImageBuildJob,
     ImageDefinition,
@@ -18,6 +17,7 @@ from apps.runners.models import (
     InventorySnapshot,
     Workspace,
 )
+from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.services.inventory_inspection import InventoryInspectionService
 from apps.runners.tests.factories import build_version_fields, capture_version_fields
 from apps.runners.tests.test_inventory_persistence import scan
@@ -103,8 +103,8 @@ def test_repository_inputs_project_without_lazy_orm_queries(
     runner, workspace, user, monkeypatch, django_assert_num_queries
 ) -> None:
     """Once repository ports return, even related display fields are in memory."""
-    from apps.runners.activity_repository import ActivityRepository
-    from apps.runners.image_lines import ImageLineRepository
+    from apps.runners.repositories.disposition import ActivityRepository
+    from apps.runners.repositories.image_lines import ImageLineRepository
     from apps.runners.services.image_retention import ImageRetentionService
 
     definition = ImageDefinition.objects.create(

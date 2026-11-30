@@ -38,7 +38,7 @@ from ...provisioning import (
     uses_artifact_clone,
     validate_repository_urls,
 )
-from ...workspace_operation_repository import WorkspaceOperationRepository
+from ...repositories.workspace_operations import WorkspaceOperationRepository
 from ..qemu_resources import resolve_qemu_resources, validate_runner_qemu_limits
 from ..recreate import RecreateService
 from ..windows_activation import windows_activation_payload
@@ -46,14 +46,12 @@ from ..workspace_capacity import WorkspaceCapacityService
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
     from ...models import ImageInstance, Runner, Task, Workspace
-    from ...repositories import WorkspaceLaunchState
+    from ...repositories.workspaces import WorkspaceLaunchState
 
 if TYPE_CHECKING:
-    from ...repositories import (
-        ImageInstanceRepository,
-        TaskRepository,
-        WorkspaceRepository,
-    )
+    from ...repositories.images import ImageInstanceRepository
+    from ...repositories.lifecycle import TaskRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..domains.credential_sync import CredentialSyncService
     from ..domains.process_manager import ProcessManagerService
     from ..infra.frontend_bus import FrontendBusService
@@ -1040,7 +1038,7 @@ class WorkspaceLifecycleService:
         runner_id: str | None = None,
     ) -> None:
         """Fail an RPC task; lifecycle errors require a bound operation result."""
-        from ...operations import LIFECYCLE_TYPES
+        from ...repositories.lifecycle import LIFECYCLE_TYPES
 
         task = self.tasks.get_by_id(uuid.UUID(task_id))
         if task is None or task.type in LIFECYCLE_TYPES:

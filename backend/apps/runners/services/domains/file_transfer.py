@@ -15,7 +15,7 @@ from asgiref.sync import sync_to_async
 from common import realtime
 
 if TYPE_CHECKING:
-    from ...repositories import WorkspaceRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..domains.workspace_lifecycle import WorkspaceLifecycleService
     from ..infra.ownership import OwnershipService
     from ..ports import RunnerTransport

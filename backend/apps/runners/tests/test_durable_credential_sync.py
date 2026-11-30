@@ -9,7 +9,7 @@ from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.credentials.services import ResolvedCredentials
 from apps.runners.models import LifecycleCommand, Runner, Task
-from apps.runners.operations import OperationRepository
+from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.disposition import DispositionService
@@ -83,7 +83,7 @@ async def test_lost_credential_ack_keeps_durable_fence_then_recovers(
 
 @pytest.mark.parametrize("proof", [None, False, True])
 def test_interrupted_injection_requires_fresh_scrub_proof(runner, workspace, proof):
-    from apps.runners.repositories import TaskRepository
+    from apps.runners.repositories.lifecycle import TaskRepository
 
     task = TaskRepository.create(
         task_id=uuid.uuid4(),
@@ -117,7 +117,7 @@ def test_interrupted_injection_requires_fresh_scrub_proof(runner, workspace, pro
 def test_credential_callback_cannot_mutate_unowned_or_terminal_work(
     runner, workspace, wrong
 ):
-    from apps.runners.repositories import TaskRepository
+    from apps.runners.repositories.lifecycle import TaskRepository
 
     task = TaskRepository.create(
         task_id=uuid.uuid4(),
@@ -171,7 +171,7 @@ def test_duplicate_interruption_does_not_repeat_notifications(
 ):
     from unittest.mock import Mock
 
-    from apps.runners.repositories import TaskRepository
+    from apps.runners.repositories.lifecycle import TaskRepository
 
     task = TaskRepository.create(
         task_id=uuid.uuid4(),

@@ -5,9 +5,9 @@ from unittest.mock import patch
 import pytest
 
 from apps.credentials.services import CredentialSvc
-from apps.runners.disposition_repository import DispositionRepository
 from apps.runners.models import CaptureRequest, LifecycleCommand, Task
-from apps.runners.operations import OperationRepository
+from apps.runners.repositories.disposition import DispositionRepository
+from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.tests.conftest import has_busy_agent

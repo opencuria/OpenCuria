@@ -3,9 +3,9 @@
 import pytest
 
 from apps.organizations.models import Membership
-from apps.runners.disposition_repository import DispositionRepository
 from apps.runners.models import LifecycleCommand
-from apps.runners.operations import OperationRepository
+from apps.runners.repositories.disposition import DispositionRepository
+from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.operation_results import apply_result

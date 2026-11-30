@@ -50,6 +50,8 @@ def create(
             "name": "Licensed workspace",
             "created_by": owner,
             "base_image_instance": image(runner, owner, guest_os),
+            "qemu_vcpus": runner.qemu_default_vcpus,
+            "qemu_memory_mb": runner.qemu_default_memory_mb,
             "qemu_disk_size_gb": 64,
         },
         runner=runner,

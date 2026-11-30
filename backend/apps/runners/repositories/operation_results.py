@@ -1,4 +1,4 @@
-"""Transaction-scoped persistence for lifecycle result reconciliation."""
+"""Locked persistence of runner lifecycle results."""
 
 from __future__ import annotations
 
@@ -11,10 +11,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from .locking import lock_runner
-from .models import ImageBuildJob, ImageInstance, LifecycleCommand, Task, Workspace
-from .operations import OperationRepository
-from .repositories import TaskRepository
+from ..locking import lock_runner
+from ..models import ImageBuildJob, ImageInstance, LifecycleCommand, Task, Workspace
+from .lifecycle import OperationRepository, TaskRepository
 
 
 @dataclass(frozen=True)

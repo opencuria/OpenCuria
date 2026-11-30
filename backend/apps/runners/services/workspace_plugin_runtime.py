@@ -16,7 +16,7 @@ from apps.plugins.runtime import (
 )
 from apps.plugins.runtime_snapshot import PreparedPluginRuntime
 
-from ..repositories import WorkspaceRepository
+from ..repositories.workspaces import WorkspaceRepository
 
 
 class WorkspacePluginRuntimeService:

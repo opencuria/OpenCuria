@@ -105,9 +105,9 @@ async def test_accessor_factory_and_live_emit_recheck_fence(harness_workspace):
 @pytest.mark.django_db
 def test_reservation_uses_runner_then_workspace_lock(harness_workspace, monkeypatch):
     """A fence claimed at the shared runner boundary cannot be bypassed."""
-    from apps.runners import workspace_admission_repository
+    from apps.runners.repositories import workspace_operations
 
-    original_lock = workspace_admission_repository.lock_runner
+    original_lock = workspace_operations.lock_runner
     session = session_for(harness_workspace)
 
     def capture_at_lock(runner_id):
@@ -117,7 +117,7 @@ def test_reservation_uses_runner_then_workspace_lock(harness_workspace, monkeypa
         )
         return runner
 
-    monkeypatch.setattr(workspace_admission_repository, "lock_runner", capture_at_lock)
+    monkeypatch.setattr(workspace_operations, "lock_runner", capture_at_lock)
     with pytest.raises(ConflictError):
         HarnessService().reserve_run(session)
     assert HarnessSession.objects.get(id=session.id).status == "idle"

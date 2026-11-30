@@ -31,7 +31,8 @@ if TYPE_CHECKING:
     from ...models import Runner, Task, Workspace
 
 if TYPE_CHECKING:
-    from ...repositories import TaskRepository, WorkspaceRepository
+    from ...repositories.lifecycle import TaskRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..domains.workspace_access import WorkspaceAccessService
     from ..infra.ownership import OwnershipService
     from ..infra.session_store import SessionStoreService

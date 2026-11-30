@@ -20,8 +20,11 @@ from apps.organizations.models import Membership, MembershipRole
 from apps.runners.enums import TaskType, WorkspaceStatus
 from apps.runners.guest_os import LINUX, WINDOWS
 from apps.runners.models import ImageInstance, LifecycleCommand, Workspace
-from apps.runners.operations import SECRET_PAYLOAD_KEYS, WINDOWS_ACTIVATION_KEY
-from apps.runners.repositories import TaskRepository
+from apps.runners.repositories.lifecycle import (
+    SECRET_PAYLOAD_KEYS,
+    WINDOWS_ACTIVATION_KEY,
+    TaskRepository,
+)
 from apps.runners.services import RunnerService, get_runner_service
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.tests.factories import capture_version_fields, create_workspace

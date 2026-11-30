@@ -4,8 +4,8 @@ from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.user_labels import private_workspace_name
 
-from ..deletion_repository import DeletionRepository
-from ..image_lines import ImageLineRepository
+from ..repositories.deletion import DeletionRepository
+from ..repositories.image_lines import ImageLineRepository
 
 
 class DeletionService:

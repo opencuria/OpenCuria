@@ -19,7 +19,7 @@ from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus, WorkspaceOperation, WorkspaceStatus
 from apps.runners.models import Runner, Workspace
-from apps.runners.repositories import WorkspaceRepository
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask
 from apps.scheduled_tasks.repositories import ScheduledTaskRepository

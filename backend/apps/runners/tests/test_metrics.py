@@ -1,11 +1,16 @@
-import pytest
 import uuid
 from datetime import timedelta
+
+import pytest
 from django.utils import timezone
-from apps.runners.models import Runner, RunnerSystemMetrics
-from apps.runners.repositories import RunnerSystemMetricsRepository, RunnerRepository
+
 from apps.organizations.models import Organization
+from apps.runners.models import Runner, RunnerSystemMetrics
+from apps.runners.repositories.runners import (
+    RunnerSystemMetricsRepository,
+)
 from common.utils import hash_token
+
 
 @pytest.mark.django_db
 class TestRunnerSystemMetricsRepository:

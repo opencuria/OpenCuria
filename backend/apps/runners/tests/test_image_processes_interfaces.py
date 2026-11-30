@@ -20,7 +20,7 @@ from apps.runners.models import (
     Workspace,
     WorkspaceProcess,
 )
-from apps.runners.repositories import TaskRepository
+from apps.runners.repositories.lifecycle import TaskRepository
 from apps.runners.services import get_runner_service
 from apps.runners.services.capture import CaptureService
 from apps.runners.tests.conftest import has_busy_agent

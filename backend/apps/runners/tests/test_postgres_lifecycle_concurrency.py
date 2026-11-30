@@ -14,7 +14,6 @@ import pytest
 from django.db import connection, connections, transaction
 from django.utils import timezone
 
-from apps.runners.deletion_repository import DeletionRepository
 from apps.runners.locking import lock_runner
 from apps.runners.models import (
     ImageBuildJob,
@@ -24,16 +23,18 @@ from apps.runners.models import (
     Task,
     Workspace,
 )
-from apps.runners.operations import OperationRepository
-from apps.runners.repositories import ImageGenerationRepository as Generations
-from apps.runners.repositories import TaskRepository
+from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.image_generations import (
+    ImageGenerationRepository as Generations,
+)
+from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from apps.runners.tests.conftest import has_busy_agent
 from apps.runners.tests.test_image_deletion_coordinator import image
 from apps.runners.tests.test_image_deletion_coordinator import request as delete_request
-from apps.runners.workspace_operation_repository import WorkspaceOperationRepository
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -96,6 +97,9 @@ def test_selection_vs_retirement(runner, user):
                         "runner": runner,
                         "created_by": user,
                         "base_image_instance": base,
+                        "qemu_vcpus": runner.qemu_default_vcpus,
+                        "qemu_memory_mb": runner.qemu_default_memory_mb,
+                        "qemu_disk_size_gb": runner.qemu_default_disk_size_gb,
                     },
                     runner=runner,
                     user=user,
@@ -206,7 +210,7 @@ def test_current_generation_promotion(runner, user):
 
 
 def test_cancel_and_build_completion_reconcile_under_runner_lock(runner, user):
-    from apps.runners.deletion_repository import DeletionRepository
+    from apps.runners.repositories.deletion import DeletionRepository
 
     definition = ImageDefinition.objects.create(
         name="Cancel concurrent build", organization=runner.organization
@@ -513,7 +517,7 @@ def test_heartbeat_cas_rechecks_after_waiting_for_newer_workspace_commit(
     """A blocked observation must recheck state after the lifecycle writer wins."""
     from threading import Event
 
-    from apps.runners.repositories import WorkspaceRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
 
     if connection.vendor != "postgresql":
         pytest.skip("requires PostgreSQL UPDATE predicate recheck")

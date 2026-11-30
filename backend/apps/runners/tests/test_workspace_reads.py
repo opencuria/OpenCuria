@@ -9,8 +9,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from apps.runners.repositories.workspace_configuration import WorkspaceReadRelations
 from apps.runners.services.workspace_reads import WorkspaceReadService
-from apps.runners.workspace_read_repository import WorkspaceReadRelations
 
 
 @pytest.mark.parametrize(

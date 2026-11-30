@@ -6,8 +6,8 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.runners.inventory_repository import InventoryRepository
 from apps.runners.models import InventoryEdge, InventorySnapshot
+from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.services.inventory_inspection import InventoryInspectionService
 from apps.runners.tests.factories import build_version_fields, capture_version_fields
 
@@ -506,7 +506,7 @@ def test_exact_base_pin_serialized_without_physical_base(runner, workspace):
 
 def test_only_the_newest_snapshots_and_last_complete_scan_are_kept(runner):
     """A runner's periodic scans never accumulate in the shared database."""
-    from apps.runners.inventory_repository import KEEP_SNAPSHOTS
+    from apps.runners.repositories.inventory import KEEP_SNAPSHOTS
 
     epoch = str(uuid.uuid4())
     assert InventoryRepository.record(str(runner.id), runner.sid, scan(1, True, epoch))

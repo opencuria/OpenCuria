@@ -9,16 +9,14 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
-
 from django.contrib.auth import get_user_model
 
 from apps.organizations.models import Organization
-from common.utils import generate_api_token, hash_token
-
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
 from apps.runners.models import Runner, Workspace
 from apps.runners.services.infra.harness_gateway import get_harness_gateway
 from apps.runners.tests.factories import create_workspace
+from common.utils import generate_api_token, hash_token
 
 # Allow sync ORM calls from async test functions (Django safety check).
 # In production code, we use sync_to_async / async-safe patterns.

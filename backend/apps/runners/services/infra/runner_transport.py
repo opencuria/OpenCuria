@@ -10,13 +10,17 @@ from typing import TYPE_CHECKING, Any
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from ...exceptions import RunnerOfflineError
-from ...operations import LIFECYCLE_TYPES, SECRET_PAYLOAD_KEYS, OperationRepository
+from ...repositories.lifecycle import (
+    LIFECYCLE_TYPES,
+    SECRET_PAYLOAD_KEYS,
+    OperationRepository,
+)
 
 if TYPE_CHECKING:
     from ...models import Runner
 
 if TYPE_CHECKING:
-    from ...repositories import RunnerRepository
+    from ...repositories.runners import RunnerRepository
     from ..infra.ownership import OwnershipService
     from ..ports import HarnessGateway
 

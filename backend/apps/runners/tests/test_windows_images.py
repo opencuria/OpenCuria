@@ -16,9 +16,11 @@ from apps.runners.models import (
     LifecycleCommand,
     Workspace,
 )
-from apps.runners.operations import OperationRepository
 from apps.runners.provisioning import disk_size_for
-from apps.runners.repositories import ImageGenerationRepository as Generations
+from apps.runners.repositories.image_generations import (
+    ImageGenerationRepository as Generations,
+)
+from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.qemu_resources import resolve_qemu_resources

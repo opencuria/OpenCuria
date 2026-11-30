@@ -17,8 +17,7 @@ from apps.runners.models import (
     Runner,
     RunnerSystemMetrics,
 )
-from apps.runners.operations import OperationRepository
-from apps.runners.repositories import TaskRepository
+from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import RESULT_METHODS
 from apps.runners.sio_server import _frontend_user_can_access_workspace

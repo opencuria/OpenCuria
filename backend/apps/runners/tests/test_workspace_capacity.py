@@ -10,8 +10,8 @@ import pytest
 from django.db import connections
 
 from apps.runners.models import CaptureRequest, LifecycleCommand, Task, Workspace
-from apps.runners.operations import OperationRepository
-from apps.runners.repositories import TaskRepository, WorkspaceRepository
+from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService

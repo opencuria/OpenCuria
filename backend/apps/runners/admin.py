@@ -3,10 +3,10 @@ from __future__ import annotations
 from django.contrib import admin
 
 from .models import (
+    ImageBuildJob,
     ImageDefinition,
     ImageInstance,
     Runner,
-    ImageBuildJob,
     RunnerSystemMetrics,
     Task,
     Workspace,

@@ -240,9 +240,11 @@ def _adapter_modules(trees: dict[Path, ast.Module]) -> set[Path]:
 
 
 def _is_persistence_module(path: Path) -> bool:
-    """Return True for ``models``/``repositories``-style modules."""
-    return path.stem in {"models", "repositories"} or path.stem.endswith(
-        ("_models", "_repository")
+    """Return True for ``models``/``repositories``-style modules and packages."""
+    return (
+        path.stem in {"models", "repositories"}
+        or path.parent.name in {"models", "repositories"}
+        or path.stem.endswith(("_models", "_repository"))
     )
 
 
@@ -309,20 +311,25 @@ def _sources(
             ),
         ),
         (
-            ("apps.runners.process_repository", "apps.runners.services.process_lookup"),
+            (
+                "apps.runners.repositories.processes",
+                "apps.runners.services.process_lookup",
+            ),
             (
                 "apps.harness",
-                "apps.runners.repositories",
+                "apps.runners.repositories.images",
+                "apps.runners.repositories.lifecycle",
+                "apps.runners.repositories.workspaces",
                 "apps.runners.services",
             ),
         ),
         (
-            ("apps.runners.operations",),
+            ("apps.runners.repositories.lifecycle",),
             (
-                "apps.runners.repositories",
-                "apps.runners.deletion_repository",
-                "apps.runners.capture_repository",
-                "apps.runners.recreate_repository",
+                "apps.runners.repositories.workspaces",
+                "apps.runners.repositories.image_generations",
+                "apps.runners.repositories.deletion",
+                "apps.runners.repositories.workspace_requests",
                 "apps.runners.services",
             ),
         ),
@@ -392,32 +399,30 @@ def _sources(
             ("apps.harness.runner",),
         ),
         (
-            ("apps.runners.inventory_repository",),
+            ("apps.runners.repositories.inventory",),
             (
                 "apps.runners.services",
-                "apps.runners.activity_repository",
-                "apps.runners.retention_repository",
-                "apps.runners.deletion_repository",
+                "apps.runners.repositories.disposition",
+                "apps.runners.repositories.image_lines",
+                "apps.runners.repositories.deletion",
             ),
         ),
         (
-            ("apps.runners.retention_repository", "apps.runners.image_lines"),
+            ("apps.runners.repositories.image_lines",),
             (
                 "apps.runners.services",
-                "apps.runners.deletion_repository",
+                "apps.runners.repositories.deletion",
             ),
         ),
         (
             (
-                "apps.runners.workspace_operation_repository",
-                "apps.runners.repositories",
-                "apps.runners.operations",
+                "apps.runners.repositories.workspace_operations",
+                "apps.runners.repositories.workspaces",
+                "apps.runners.repositories.images",
+                "apps.runners.repositories.image_generations",
+                "apps.runners.repositories.lifecycle",
             ),
-            (
-                "apps.runners.capture_repository",
-                "apps.runners.recreate_repository",
-                "apps.runners.phase_children",
-            ),
+            ("apps.runners.repositories.workspace_requests",),
         ),
         (
             ("apps.credentials.repositories",),
@@ -518,8 +523,8 @@ def test_transitive_import_boundaries(
             (
                 "apps.runners.models.ImageBuildJob",
                 "apps.runners.models.ImageDefinition",
-                "apps.runners.repositories.ImageBuildJobRepository",
-                "apps.runners.repositories.ImageDefinitionRepository",
+                "apps.runners.repositories.images.ImageBuildJobRepository",
+                "apps.runners.repositories.images.ImageDefinitionRepository",
             ),
             True,
         ),
@@ -834,7 +839,7 @@ def test_process_routes_delegate_user_policy_to_process_controls(trees) -> None:
     """REST maps process schemas; services own visibility and allowed controls."""
     routes = [
         node
-        for node in trees[APPS_ROOT / "runners" / "api.py"].body
+        for node in trees[APPS_ROOT / "runners" / "api" / "processes.py"].body
         if isinstance(node, ast.AsyncFunctionDef)
         and any(
             isinstance(decorator, ast.Call)
@@ -989,7 +994,7 @@ def test_scheduled_tasks_persist_only_their_ledger(trees, dependencies) -> None:
         for module in _persistence_modules(trees) | {"apps.runners.locking"}
         if not module.startswith("apps.scheduled_tasks.")
     }
-    assert {"apps.harness.models", "apps.runners.repositories"} <= foreign
+    assert {"apps.harness.models", "apps.runners.repositories.workspaces"} <= foreign
     adapters = _adapter_modules(trees)
     violations = sorted(
         f"{_module_name(path)} -> {module}"

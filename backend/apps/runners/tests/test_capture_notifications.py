@@ -13,7 +13,7 @@ from apps.runners.models import (
     LifecycleCommand,
     WorkspaceRecreateRequest,
 )
-from apps.runners.operations import OperationRepository
+from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.tests.conftest import has_busy_agent

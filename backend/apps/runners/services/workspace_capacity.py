@@ -10,8 +10,10 @@ from common.exceptions import ConflictError
 
 from ..enums import TaskType, WorkspaceStatus
 from ..exceptions import RunnerOfflineError, WorkspaceStateError
-from ..repositories import RunnerRepository, TaskRepository, WorkspaceRepository
-from ..workspace_configuration_repository import WorkspaceConfigurationRepository
+from ..repositories.lifecycle import TaskRepository
+from ..repositories.runners import RunnerRepository
+from ..repositories.workspace_configuration import WorkspaceConfigurationRepository
+from ..repositories.workspaces import WorkspaceRepository
 from .qemu_resources import resolve_qemu_resources
 
 if TYPE_CHECKING:

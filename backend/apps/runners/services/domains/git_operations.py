@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from ...models import Runner
 
 if TYPE_CHECKING:
-    from ...repositories import WorkspaceRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..domains.workspace_lifecycle import WorkspaceLifecycleService
     from ..infra.ownership import OwnershipService
     from ..infra.rpc_registry import RpcRegistryService

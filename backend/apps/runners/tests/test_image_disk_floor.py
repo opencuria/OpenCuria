@@ -7,7 +7,6 @@ import uuid
 import pytest
 from django.db import transaction
 
-from apps.runners.inventory_repository import InventoryRepository
 from apps.runners.models import (
     CaptureRequest,
     ImageDefinition,
@@ -16,9 +15,11 @@ from apps.runners.models import (
     Task,
     WorkspaceRecreateRequest,
 )
-from apps.runners.operations import OperationRepository
-from apps.runners.repositories import ImageGenerationRepository as Generations
-from apps.runners.repositories import TaskRepository
+from apps.runners.repositories.image_generations import (
+    ImageGenerationRepository as Generations,
+)
+from apps.runners.repositories.inventory import InventoryRepository
+from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService

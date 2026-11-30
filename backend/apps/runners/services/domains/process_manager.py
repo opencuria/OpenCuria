@@ -21,8 +21,8 @@ from ..process_lookup import ProcessLookupService
 
 if TYPE_CHECKING:
     from ...models import Runner, Workspace, WorkspaceProcess
-    from ...process_repository import WorkspaceProcessRepository
-    from ...repositories import WorkspaceRepository
+    from ...repositories.processes import WorkspaceProcessRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..infra.frontend_bus import FrontendBusService
     from ..infra.ownership import OwnershipService
     from ..infra.rpc_registry import RpcRegistryService

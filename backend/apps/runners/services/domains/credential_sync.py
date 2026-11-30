@@ -21,7 +21,8 @@ if TYPE_CHECKING:
     from ...models import Workspace
 
 if TYPE_CHECKING:
-    from ...repositories import TaskRepository, WorkspaceRepository
+    from ...repositories.lifecycle import TaskRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..infra.frontend_bus import FrontendBusService
     from ..infra.ownership import OwnershipService
     from ..ports import CredentialResolver, RunnerTransport

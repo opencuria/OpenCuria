@@ -10,11 +10,9 @@ import pytest
 
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus, TaskStatus, TaskType, WorkspaceStatus
-from apps.runners.repositories import (
-    RunnerRepository,
-    TaskRepository,
-    WorkspaceRepository,
-)
+from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.runners import RunnerRepository
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.tests.factories import create_image
 from common.utils import hash_token
 

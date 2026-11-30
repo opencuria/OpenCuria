@@ -6,7 +6,6 @@ import pytest
 from django.db import connection
 
 from apps.credentials.services import CredentialSvc
-from apps.runners import capture_repository
 from apps.runners.models import (
     CapturedImage,
     CaptureRequest,
@@ -17,7 +16,8 @@ from apps.runners.models import (
     Workspace,
     WorkspaceRecreateRequest,
 )
-from apps.runners.operations import OperationRepository
+from apps.runners.repositories import workspace_requests
+from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.recreate import RecreateService
@@ -91,8 +91,8 @@ def test_replacement_policy_order_and_lock_scope(
             min_disk_size_gb=runner.qemu_max_disk_size_gb + 1
         )
 
-    lock = Mock(wraps=capture_repository.lock_runner)
-    monkeypatch.setattr(capture_repository, "lock_runner", lock)
+    lock = Mock(wraps=workspace_requests.lock_runner)
+    monkeypatch.setattr(workspace_requests, "lock_runner", lock)
 
     def resolve(_self: CredentialSvc, locked_workspace: Workspace) -> None:
         assert connection.in_atomic_block

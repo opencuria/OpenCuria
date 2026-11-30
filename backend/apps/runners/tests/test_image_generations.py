@@ -6,7 +6,9 @@ import pytest
 from django.db import IntegrityError, transaction
 
 from apps.runners.models import ImageDefinition, ImageInstance, Task, Workspace
-from apps.runners.repositories import ImageGenerationRepository as Generations
+from apps.runners.repositories.image_generations import (
+    ImageGenerationRepository as Generations,
+)
 from apps.runners.tests.factories import capture_version_fields, create_workspace
 
 

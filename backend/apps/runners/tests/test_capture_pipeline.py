@@ -1,8 +1,5 @@
 """Durable explicit stop/capture/replace (or resume) child progression."""
 
-from apps.runners.services.infra.frontend_bus import FrontendBusService
-
-
 import pytest
 
 from apps.runners.models import (
@@ -10,8 +7,9 @@ from apps.runners.models import (
     LifecycleCommand,
     WorkspaceRecreateRequest,
 )
-from apps.runners.operations import OperationRepository
+from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
+from apps.runners.services.infra.frontend_bus import FrontendBusService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.runner_diagnostics import FAILED
 from apps.runners.tests.conftest import has_busy_agent
@@ -236,7 +234,8 @@ def test_full_success_holds_parent_until_recovery(
     from asgiref.sync import async_to_sync
 
     from apps.runners.models import ImageInstance, Task
-    from apps.runners.repositories import TaskRepository, WorkspaceRepository
+    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.recovery import RecoveryService
 
     workspace.credentials_present = True

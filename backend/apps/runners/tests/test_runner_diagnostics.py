@@ -10,8 +10,7 @@ from django.contrib.auth import get_user_model
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership
 from apps.runners.models import LifecycleCommand, Task
-from apps.runners.operations import OperationRepository
-from apps.runners.repositories import TaskRepository
+from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.operation_results import apply_result

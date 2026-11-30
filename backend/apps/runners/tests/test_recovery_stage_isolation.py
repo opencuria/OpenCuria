@@ -1,19 +1,17 @@
 """Independent recovery work progresses while failing stages remain unhealthy."""
 
-from apps.runners.services.infra.frontend_bus import FrontendBusService
-
-
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from apps.licensing.services import WindowsLicenseService
-from apps.runners.deletion_repository import DeletionRepository
-from apps.runners.inventory_repository import InventoryRepository
-from apps.runners.operations import OperationRepository
+from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.inventory import InventoryRepository
+from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.image_retention import ImageRetentionService
+from apps.runners.services.infra.frontend_bus import FrontendBusService
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.services.recreate import RecreateService
 

@@ -8,9 +8,7 @@ import pytest
 from django.utils import timezone
 
 from apps.organizations.models import Membership, Organization
-from apps.runners.deletion_repository import DeletionRepository as Repo
 from apps.runners.enums import TaskType
-from apps.runners.inventory_repository import InventoryRepository
 from apps.runners.models import (
     ImageBuildJob,
     ImageDefinition,
@@ -21,6 +19,8 @@ from apps.runners.models import (
     Task,
     Workspace,
 )
+from apps.runners.repositories.deletion import DeletionRepository as Repo
+from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.deletion import DeletionService
 from apps.runners.services.operation_results import apply_result
@@ -501,7 +501,7 @@ def test_missing_artifact_of_a_running_build_still_blocks(runner, user):
 
 
 def test_retirement_blocks_clone_and_capture(runner, user):
-    from apps.runners.repositories import ImageGenerationRepository
+    from apps.runners.repositories.image_generations import ImageGenerationRepository
     from apps.runners.services.capture import CaptureService
 
     base = image(runner, user)
@@ -756,7 +756,9 @@ def test_reconfirmation_new_leaves_preserves_prepared_task(runner, user):
 @pytest.mark.parametrize("rebuild", [False, True])
 @pytest.mark.parametrize("failed", [False, True])
 def test_cancel_reconciles_latest_build(runner, user, target, rebuild, failed):
-    from apps.runners.repositories import ImageGenerationRepository as Generations
+    from apps.runners.repositories.image_generations import (
+        ImageGenerationRepository as Generations,
+    )
 
     definition = ImageDefinition.objects.create(
         organization=runner.organization,
@@ -813,7 +815,9 @@ def test_cancel_reconciles_latest_build(runner, user, target, rebuild, failed):
 def test_cancel_preserves_deactivation_and_superseded_build(
     runner, user, target, failed
 ):
-    from apps.runners.repositories import ImageGenerationRepository as Generations
+    from apps.runners.repositories.image_generations import (
+        ImageGenerationRepository as Generations,
+    )
 
     definition = ImageDefinition.objects.create(
         organization=runner.organization,
@@ -856,7 +860,9 @@ def test_cancel_preserves_deactivation_and_superseded_build(
 
 @pytest.mark.parametrize("target", ["assignment", "definition"])
 def test_cancel_then_independent_generation_retirement(runner, user, target):
-    from apps.runners.repositories import ImageGenerationRepository as Generations
+    from apps.runners.repositories.image_generations import (
+        ImageGenerationRepository as Generations,
+    )
 
     definition = ImageDefinition.objects.create(
         organization=runner.organization,

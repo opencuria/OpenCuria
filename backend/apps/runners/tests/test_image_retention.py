@@ -6,10 +6,12 @@ from unittest.mock import Mock
 import pytest
 from django.db import connection
 
-from apps.runners.deletion_repository import DeletionRepository
-from apps.runners.image_lines import ImageLineRepository
 from apps.runners.models import CapturedImage, ImageDeletionRequest, ImageInstance
-from apps.runners.retention_repository import RetentionRepository
+from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.image_lines import (
+    ImageLineRepository,
+    RetentionRepository,
+)
 from apps.runners.services.image_retention import ImageRetentionService
 from apps.runners.tests.test_image_versions import make_line, qemu_workspace
 from common.exceptions import ConflictError, NotFoundError
@@ -105,11 +107,11 @@ def test_selection_and_retirement_follow_the_runner_lock(
     runner, user, monkeypatch, operation: str
 ) -> None:
     """Moving orchestration must not move candidate reads outside serialization."""
-    from apps.runners import retention_repository
+    from apps.runners.repositories import image_lines
 
     captured, images = make_line(runner, user, ("ready",) * 4)
     events = []
-    original_lock = retention_repository.lock_runner
+    original_lock = image_lines.lock_runner
     repository, method = (
         (ImageLineRepository, "ready_ids")
         if operation == "apply"
@@ -132,7 +134,7 @@ def test_selection_and_retirement_follow_the_runner_lock(
         events.append("request")
         return {}
 
-    monkeypatch.setattr(retention_repository, "lock_runner", lock)
+    monkeypatch.setattr(image_lines, "lock_runner", lock)
     monkeypatch.setattr(repository, method, read)
     monkeypatch.setattr(DeletionRepository, "request", request)
     if operation == "apply":

@@ -15,7 +15,7 @@ from django.apps import AppConfig
 from django.apps import apps as installed_apps
 from django.apps.registry import Apps
 
-from .catalog_repository import ImageCatalogRepository
+from .repositories.images import ImageCatalogRepository
 
 
 @dataclass(frozen=True)

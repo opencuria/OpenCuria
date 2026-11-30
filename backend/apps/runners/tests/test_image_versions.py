@@ -7,9 +7,7 @@ from django.contrib.auth import get_user_model
 
 from apps.harness.models import HarnessSession
 from apps.organizations.models import Membership, MembershipRole
-from apps.runners.deletion_repository import DeletionRepository
 from apps.runners.enums import WorkspaceStatus
-from apps.runners.image_lines import ImageLineRepository
 from apps.runners.models import (
     CapturedImage,
     ImageInstance,
@@ -17,7 +15,9 @@ from apps.runners.models import (
     Runner,
     WorkspaceRecreateRequest,
 )
-from apps.runners.repositories import ImageGenerationRepository
+from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.image_generations import ImageGenerationRepository
+from apps.runners.repositories.image_lines import ImageLineRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.deletion import DeletionService
 from apps.runners.services.image_retention import ImageRetentionService
@@ -360,7 +360,7 @@ def test_retention_keeps_latest_and_newest_and_waits_for_pins(runner, user):
 
 def test_retention_labels_describe_every_ready_version(runner, user):
     _, (v1, v2, v3) = make_line(runner, user, ("ready", "ready", "ready"))
-    from apps.runners.image_lines import ImageLine
+    from apps.runners.repositories.image_lines import ImageLine
 
     line = ImageLineRepository.line_of(v1)
     assert isinstance(line, ImageLine)

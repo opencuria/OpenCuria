@@ -11,8 +11,8 @@ from apps.organizations.services import OrganizationService
 from common.exceptions import NotFoundError
 from common.user_labels import private_workspace_name
 
-from ..inventory_repository import InventoryRepository
-from ..repositories import RunnerRepository
+from ..repositories.inventory import InventoryRepository
+from ..repositories.runners import RunnerRepository
 from .activity import ActivityService
 from .inventory_inspection import InventoryInspectionService
 

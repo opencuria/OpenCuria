@@ -1,8 +1,4 @@
-"""Workspace process persistence, including capture fences and restart writes.
-
-Process identity precedence and session visibility belong to ProcessLookupService.
-This repository owns queries and atomic writes under the runner-first lock.
-"""
+"""Workspace background process rows."""
 
 from __future__ import annotations
 
@@ -16,10 +12,10 @@ from django.utils import timezone
 
 from common.exceptions import ConflictError
 
-from .enums import ProcessStatus, WorkspaceStatus
-from .exceptions import WorkspaceStateError
-from .locking import lock_runner
-from .models import Workspace, WorkspaceProcess
+from ..enums import ProcessStatus, WorkspaceStatus
+from ..exceptions import WorkspaceStateError
+from ..locking import lock_runner
+from ..models import Workspace, WorkspaceProcess
 
 
 class WorkspaceProcessRepository:

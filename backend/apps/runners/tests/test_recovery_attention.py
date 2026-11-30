@@ -7,17 +7,17 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from apps.runners.deletion_repository import DeletionRepository
-from apps.runners.disposition_repository import DispositionRepository
 from apps.runners.models import CaptureRequest, ImageDeletionRequest, LifecycleCommand
-from apps.runners.operations import OperationRepository
+from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.disposition import DispositionRepository
+from apps.runners.repositories.lifecycle import OperationRepository
+from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.tests.test_runner_activity import detail
 from apps.runners.tests.test_services import service as service
 from apps.runners.tests.test_services import sio_mock as sio_mock
-from apps.runners.workspace_operation_repository import WorkspaceOperationRepository
 
 pytestmark = pytest.mark.django_db
 

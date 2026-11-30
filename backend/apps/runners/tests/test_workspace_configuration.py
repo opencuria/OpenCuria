@@ -27,7 +27,8 @@ from apps.runners.models import (
     Workspace,
     WorkspaceProcess,
 )
-from apps.runners.repositories import TaskRepository, WorkspaceRepository
+from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from common.exceptions import ConflictError, NotFoundError
 

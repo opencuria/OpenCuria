@@ -20,13 +20,13 @@ if TYPE_CHECKING:
     from ...models import Task, Workspace
 
 if TYPE_CHECKING:
-    from ...repositories import (
+    from ...repositories.images import (
         ImageBuildJobRepository,
         ImageDefinitionRepository,
         ImageInstanceRepository,
-        TaskRepository,
-        WorkspaceRepository,
     )
+    from ...repositories.lifecycle import TaskRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..infra.frontend_bus import FrontendBusService
     from ..ports import HarnessGateway, RunnerTransport
 
@@ -139,7 +139,7 @@ class ImageLifecycleService:
 
         self._ensure_definition_mutable(image_definition)
 
-        from ...repositories import ImageGenerationRepository
+        from ...repositories.image_generations import ImageGenerationRepository
 
         if not activate:
             return await sync_to_async(self.build_jobs.ensure_inactive)(
@@ -192,7 +192,7 @@ class ImageLifecycleService:
         therefore stays proportional to the line, not to the total log.
         Unknown build jobs are ignored; runner_id mismatches are rejected.
         """
-        from ...repositories import ImageGenerationRepository
+        from ...repositories.image_generations import ImageGenerationRepository
 
         ImageGenerationRepository.progress(
             build_job_id=build_job_id,
@@ -213,7 +213,7 @@ class ImageLifecycleService:
     ) -> None:
         """Mark a runner image build as active and complete its task."""
 
-        from ...repositories import ImageGenerationRepository
+        from ...repositories.image_generations import ImageGenerationRepository
 
         ImageGenerationRepository.finish(
             task_id=task_id,
@@ -232,7 +232,7 @@ class ImageLifecycleService:
         runner_id: str | None = None,
     ) -> None:
         """Fail only the correlated generation; retain the current image."""
-        from ...repositories import ImageGenerationRepository
+        from ...repositories.image_generations import ImageGenerationRepository
 
         ImageGenerationRepository.finish(
             task_id=task_id,
@@ -282,7 +282,7 @@ class ImageLifecycleService:
         min_disk_size_gb: int | None = None,
     ) -> None:
         """Handle image_artifact:created from runner and mark the image ready."""
-        from ...repositories import ImageGenerationRepository
+        from ...repositories.image_generations import ImageGenerationRepository
 
         if not ImageGenerationRepository.capture_result(
             task_id=task_id,
@@ -320,7 +320,7 @@ class ImageLifecycleService:
         runner_id: str | None = None,
     ) -> None:
         """Handle image_artifact:failed by marking the pending image as failed."""
-        from ...repositories import ImageGenerationRepository
+        from ...repositories.image_generations import ImageGenerationRepository
 
         if not ImageGenerationRepository.capture_result(
             task_id=task_id,
@@ -353,7 +353,7 @@ class ImageLifecycleService:
         runner_id: str | None = None,
     ) -> None:
         """Mark an image instance deleted after runner cleanup confirms it."""
-        from ...repositories import ImageGenerationRepository
+        from ...repositories.image_generations import ImageGenerationRepository
 
         if result not in {"deleted", "already_absent"}:
             self.handle_image_artifact_delete_failed(
@@ -377,7 +377,7 @@ class ImageLifecycleService:
         runner_id: str | None = None,
     ) -> None:
         """Fail only the exact live deletion attempt."""
-        from ...repositories import ImageGenerationRepository
+        from ...repositories.image_generations import ImageGenerationRepository
 
         image = ImageGenerationRepository.delete_result(
             task_id=task_id,

@@ -7,11 +7,10 @@ from unittest.mock import AsyncMock
 import pytest
 from django.utils import timezone
 
-from apps.runners.deletion_repository import DeletionRepository
 from apps.runners.enums import TaskType
 from apps.runners.models import ImageDefinition, LifecycleCommand, Task
-from apps.runners.operations import OperationRepository
-from apps.runners.repositories import TaskRepository
+from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.tests.test_services import service as service

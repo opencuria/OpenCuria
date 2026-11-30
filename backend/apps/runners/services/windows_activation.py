@@ -10,7 +10,7 @@ from typing import Any
 
 from apps.licensing.services import WindowsLicenseService
 
-from ..operations import WINDOWS_ACTIVATION_KEY
+from ..repositories.lifecycle import WINDOWS_ACTIVATION_KEY
 
 
 def windows_activation_payload(workspace: Any) -> dict[str, dict[str, str]]:

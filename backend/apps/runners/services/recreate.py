@@ -15,14 +15,14 @@ from apps.licensing.services import WindowsLicenseService
 from common.exceptions import ConflictError, NotFoundError
 
 from ..enums import TaskType, WorkspaceStatus
-from ..image_lines import ImageLineRepository
 from ..models import ImageInstance, Task, Workspace, WorkspaceRecreateRequest
 from ..provisioning import disk_size_for, provisioning_command
-from ..recreate_repository import RecreateRepository
-from ..workspace_operation_repository import (
+from ..repositories.image_lines import ImageLineRepository
+from ..repositories.workspace_operations import (
     REQUEST_TERMINAL_PHASES,
     WorkspaceOperationRepository,
 )
+from ..repositories.workspace_requests import RecreateRepository
 from .workspace_capacity import WorkspaceCapacityService
 
 logger = structlog.get_logger("apps.runners.recreate_repository")

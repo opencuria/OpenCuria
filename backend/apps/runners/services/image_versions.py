@@ -7,8 +7,11 @@ from dataclasses import dataclass
 
 from common.exceptions import ConflictError, NotFoundError
 
-from ..image_lines import ImageLine, ImageLineRepository
 from ..models import CapturedImage, ImageInstance
+from ..repositories.image_lines import (
+    ImageLine,
+    ImageLineRepository,
+)
 from .image_retention import ImageRetentionService
 
 

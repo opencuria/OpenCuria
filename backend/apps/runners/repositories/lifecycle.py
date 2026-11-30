@@ -1,4 +1,6 @@
-"""Durable lifecycle repository. Task.status remains the execution truth."""
+"""Durable lifecycle commands and their tasks. ``Task.status`` remains the execution truth."""
+
+from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
@@ -10,10 +12,22 @@ from django.utils import timezone
 
 from common.exceptions import ConflictError
 
-from .image_assignment_repository import ImageAssignmentRepository
-from .locking import lock_runner
-from .models import LifecycleCommand, Runner, Task, Workspace
-from .workspace_operation_repository import (
+from ..enums import (
+    TaskStatus,
+    TaskType,
+)
+from ..locking import lock_runner
+from ..models import (
+    ImageBuildJob,
+    ImageInstance,
+    ImageRevision,
+    LifecycleCommand,
+    Runner,
+    Task,
+    Workspace,
+)
+from .images import ImageAssignmentRepository
+from .workspace_operations import (
     OPERATION_BY_REASON,
     WorkspaceOperationRepository,
 )
@@ -30,6 +44,8 @@ LIFECYCLE_TYPES = {
     "delete_image",
     "inject_credentials",
 }
+
+
 OPERATIONS = {
     "create_workspace": "creating",
     "create_workspace_from_image_artifact": "creating",
@@ -40,11 +56,19 @@ OPERATIONS = {
     "create_image_artifact": "capturing_image",
     "inject_credentials": "synchronizing_credentials",
 }
+
+
 INSPECTION_PHASES = {"intervention", "attention_required"}
+
+
 #: Resolved credential material of a delivery.
 CREDENTIAL_PAYLOAD_KEYS = ("env_vars", "files", "ssh_keys")
+
+
 #: Windows activation input (product key or KMS host) of a delivery.
 WINDOWS_ACTIVATION_KEY = "windows_activation"
+
+
 #: Secret delivery inputs: never persisted, resolved again for every delivery.
 SECRET_PAYLOAD_KEYS = (*CREDENTIAL_PAYLOAD_KEYS, WINDOWS_ACTIVATION_KEY)
 
@@ -121,8 +145,6 @@ class OperationRepository:
                 if not attached:
                     clean["_unreproducible_credentials"] = True
             if task.type == "build_image":
-                from .models import ImageInstance
-
                 image = ImageInstance.objects.get(creating_task=task)
                 clean["_revision_id"] = str(image.revision_id)
             command.phase = "delivery"
@@ -145,8 +167,6 @@ class OperationRepository:
         payload.pop("_observed_workspace_status", None)
         revision_id = payload.pop("_revision_id", None)
         if revision_id:
-            from .models import ImageRevision
-
             payload.update(
                 ImageRevision.objects.get(pk=revision_id).rendered_input or {}
             )
@@ -399,7 +419,6 @@ class OperationRepository:
             lock_runner(task.runner_id)
             if task.workspace_id:
                 Workspace.objects.select_for_update().get(pk=task.workspace_id)
-            from .models import ImageBuildJob, ImageInstance
 
             jobs = list(
                 ImageBuildJob.objects.select_for_update().filter(build_task=task)
@@ -460,3 +479,124 @@ class OperationRepository:
                 deadline_at=timezone.now() + timedelta(hours=2),
                 phase="executing",
             )
+
+
+class TaskRepository:
+    """Data access for Task records."""
+
+    @staticmethod
+    def get_by_id(task_id: uuid.UUID) -> Task | None:
+        """Fetch a task by its ID."""
+        return (
+            Task.objects.filter(id=task_id)
+            .select_related("runner", "workspace")
+            .first()
+        )
+
+    @staticmethod
+    def create(
+        *,
+        task_id: uuid.UUID,
+        runner: Runner,
+        task_type: TaskType,
+        workspace: Workspace | None = None,
+        operation_payload: dict | None = None,
+        capture_request_id: uuid.UUID | None = None,
+        recreate_request_id: uuid.UUID | None = None,
+    ) -> Task:
+        """Create a new task record."""
+
+        with transaction.atomic():
+            lock_runner(runner.id)
+            if workspace is not None:
+                workspace = Workspace.objects.select_for_update().get(pk=workspace.id)
+                from common.exceptions import ConflictError
+
+                if (
+                    capture_request_id is None
+                    and WorkspaceOperationRepository.capture_active(workspace.id)
+                ):
+                    raise ConflictError("Workspace is capturing image")
+                if (
+                    recreate_request_id is None
+                    and WorkspaceOperationRepository.recreate_active(workspace.id)
+                ):
+                    raise ConflictError("Workspace is being reset")
+            task = Task.objects.create(
+                id=task_id,
+                runner=runner,
+                workspace=workspace,
+                type=task_type,
+                status=TaskStatus.PENDING,
+            )
+            OperationRepository.allocate(
+                task,
+                capture_request_id=capture_request_id,
+                recreate_request_id=recreate_request_id,
+            )
+            if operation_payload is not None or task_type in {
+                TaskType.STOP_WORKSPACE,
+                TaskType.RESUME_WORKSPACE,
+                TaskType.UPDATE_WORKSPACE,
+                TaskType.REMOVE_WORKSPACE,
+            }:
+                payload = {"task_id": str(task.id)}
+                if workspace is not None:
+                    payload.update(
+                        workspace_id=str(workspace.id),
+                        qemu_vcpus=workspace.qemu_vcpus,
+                        qemu_memory_mb=workspace.qemu_memory_mb,
+                        qemu_disk_size_gb=workspace.qemu_disk_size_gb,
+                    )
+                    if task_type == TaskType.RESUME_WORKSPACE:
+                        payload["guest_os"] = workspace.guest_os
+                payload.update(operation_payload or {})
+                payload["task_id"] = str(task.id)
+                OperationRepository.prepare(
+                    str(task.id), "task:" + str(task_type), payload
+                )
+                task.refresh_from_db()
+            return task
+
+    @staticmethod
+    def mark_in_progress(task: Task) -> Task:
+        """Mark a task as in progress."""
+        Task.objects.filter(id=task.id, status=TaskStatus.PENDING).update(
+            status=TaskStatus.IN_PROGRESS
+        )
+        task.refresh_from_db()
+        return task
+
+    @staticmethod
+    def release_workspace(task: Task) -> None:
+        """Release a child identity, never its enclosing capture/recreate request."""
+        WorkspaceOperationRepository.release_workspace(task)
+
+    @staticmethod
+    def complete(task: Task) -> Task:
+        """Mark a task as completed."""
+        with transaction.atomic():
+            lock_runner(task.runner_id)
+            if task.workspace_id:
+                Workspace.objects.select_for_update().get(pk=task.workspace_id)
+            Task.objects.select_for_update().get(pk=task.id)
+            task.status = TaskStatus.COMPLETED
+            task.completed_at = timezone.now()
+            task.save(update_fields=["status", "completed_at"])
+            TaskRepository.release_workspace(task)
+            return task
+
+    @staticmethod
+    def fail(task: Task, error: str) -> Task:
+        """Mark a task as failed with an error message."""
+        with transaction.atomic():
+            lock_runner(task.runner_id)
+            if task.workspace_id:
+                Workspace.objects.select_for_update().get(pk=task.workspace_id)
+            Task.objects.select_for_update().get(pk=task.id)
+            task.status = TaskStatus.FAILED
+            task.error = error
+            task.completed_at = timezone.now()
+            task.save(update_fields=["status", "error", "completed_at"])
+            TaskRepository.release_workspace(task)
+            return task

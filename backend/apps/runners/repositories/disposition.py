@@ -1,4 +1,4 @@
-"""Loaded operation state and transaction-scoped disposition persistence."""
+"""Operator views of lifecycle commands: disposition state and sanitized activity."""
 
 from __future__ import annotations
 
@@ -12,9 +12,8 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from .image_assignment_repository import ImageAssignmentRepository
-from .locking import lock_runner
-from .models import (
+from ..locking import lock_runner
+from ..models import (
     CaptureRequest,
     ImageBuildJob,
     ImageInstance,
@@ -24,8 +23,9 @@ from .models import (
     Workspace,
     WorkspaceRecreateRequest,
 )
-from .operations import OperationRepository
-from .repositories import TaskRepository
+from .deletion import DeletionRepository
+from .images import ImageAssignmentRepository
+from .lifecycle import OperationRepository, TaskRepository
 
 
 @dataclass(frozen=True)
@@ -231,3 +231,76 @@ class DispositionRepository:
             operation_payload={**self._command.payload, "_retry_count": retry_count},
         )
         return new.id
+
+
+class ActivityRepository:
+    """Read workflow relationships without exposing command inputs or secrets."""
+
+    @staticmethod
+    def records(runner: Runner) -> dict:
+        """Return execution facts and their enclosing workflows for one runner."""
+        return {
+            "operations": list(
+                LifecycleCommand.objects.filter(task__runner=runner)
+                .exclude(task__status="completed")
+                .order_by("-created_at")
+                .values(
+                    "task_id",
+                    "task__type",
+                    "task__status",
+                    "task__error",
+                    "task__workspace_id",
+                    "task__workspace__name",
+                    "task__workspace__current_task_id",
+                    "phase",
+                    "target",
+                    "heartbeat_at",
+                    "deadline_at",
+                    "deliveries",
+                    "created_at",
+                )
+            ),
+            "capture_requests": list(
+                CaptureRequest.objects.filter(workspace__runner=runner)
+                .order_by("-created_at")
+                .values(
+                    "id",
+                    "workspace_id",
+                    "workspace__name",
+                    "image_id",
+                    "image__name",
+                    "phase",
+                    "child_id",
+                    "image__creating_task_id",
+                    "prior_running",
+                    "resume_suppressed",
+                    "diagnostic",
+                    "created_at",
+                )
+            ),
+            "recreate_requests": list(
+                WorkspaceRecreateRequest.objects.filter(
+                    workspace__runner=runner
+                ).values(
+                    "id",
+                    "workspace_id",
+                    "workspace__name",
+                    "phase",
+                    "reason",
+                    "child_id",
+                    "diagnostic",
+                    "created_at",
+                )
+            ),
+            "deletions": [
+                request
+                for request in DeletionRepository.list(runner.organization_id)
+                if any(
+                    item["runner_id"] == str(runner.id)
+                    for item in (
+                        request["approval"].get("images", [])
+                        + request["approval"].get("workspaces", [])
+                    )
+                )
+            ],
+        }

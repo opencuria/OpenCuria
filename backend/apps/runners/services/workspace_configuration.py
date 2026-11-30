@@ -13,8 +13,9 @@ from common.exceptions import ConflictError, NotFoundError
 from common.utils import generate_uuid
 
 from ..provisioning import disk_size_for
-from ..repositories import TaskRepository, WorkspaceRepository
-from ..workspace_configuration_repository import WorkspaceConfigurationRepository
+from ..repositories.lifecycle import TaskRepository
+from ..repositories.workspace_configuration import WorkspaceConfigurationRepository
+from ..repositories.workspaces import WorkspaceRepository
 from .workspace_capacity import WorkspaceCapacityService
 
 if TYPE_CHECKING:

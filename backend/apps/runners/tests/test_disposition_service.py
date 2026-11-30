@@ -7,10 +7,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from apps.organizations.models import Membership
-from apps.runners.disposition_repository import DispositionRepository
 from apps.runners.models import LifecycleCommand, Runner, Workspace
-from apps.runners.operations import OperationRepository
-from apps.runners.repositories import TaskRepository
+from apps.runners.repositories.disposition import DispositionRepository
+from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services.disposition import DispositionService
 from common.exceptions import AuthenticationError, ConflictError
 

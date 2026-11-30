@@ -23,11 +23,11 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
     from ...models import Runner, RunnerSystemMetrics, Workspace
 
 if TYPE_CHECKING:
-    from ...repositories import (
+    from ...repositories.runners import (
         RunnerRepository,
         RunnerSystemMetricsRepository,
-        WorkspaceRepository,
     )
+    from ...repositories.workspaces import WorkspaceRepository
     from ..domains.stream_transport import StreamTransportService
     from ..infra.frontend_bus import FrontendBusService
     from ..infra.session_store import SessionStoreService

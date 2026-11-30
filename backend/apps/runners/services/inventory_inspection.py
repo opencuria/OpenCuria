@@ -13,10 +13,13 @@ from django.utils import timezone
 
 from common.user_labels import owner_label
 
-from ..activity_repository import ActivityRepository
-from ..image_lines import ImageLineRepository
-from ..inventory_repository import SIZES, InventoryRepository
 from ..models import Runner
+from ..repositories.disposition import ActivityRepository
+from ..repositories.image_lines import ImageLineRepository
+from ..repositories.inventory import (
+    SIZES,
+    InventoryRepository,
+)
 from .image_retention import ImageRetentionService
 
 

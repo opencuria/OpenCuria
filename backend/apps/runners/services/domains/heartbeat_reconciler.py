@@ -22,7 +22,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
     from ...models import Runner, Task, WorkspaceProcess
 
 if TYPE_CHECKING:
-    from ...repositories import RunnerRepository, WorkspaceRepository
+    from ...repositories.runners import RunnerRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..domains.process_manager import ProcessManagerService
     from ..domains.runner_lifecycle import RunnerLifecycleService
     from ..domains.workspace_lifecycle import WorkspaceLifecycleService

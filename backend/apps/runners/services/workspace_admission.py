@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from ..workspace_admission_repository import WorkspaceAdmissionRepository
+from ..repositories.workspace_operations import WorkspaceAdmissionRepository
 
 if TYPE_CHECKING:
     from ..models import Workspace

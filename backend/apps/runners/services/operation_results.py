@@ -6,8 +6,11 @@ import inspect
 import uuid
 from typing import Any
 
-from ..operation_result_repository import OperationResultRepository
-from ..operations import INSPECTION_PHASES, LIFECYCLE_TYPES
+from ..repositories.lifecycle import (
+    INSPECTION_PHASES,
+    LIFECYCLE_TYPES,
+)
+from ..repositories.operation_results import OperationResultRepository
 from .runner_diagnostics import failure_message
 
 RESULT_METHODS = {

@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from django.contrib.auth import get_user_model
-from pydantic import ValidationError
 from django.utils import timezone
+from pydantic import ValidationError
 
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.credentials.services import CredentialSvc

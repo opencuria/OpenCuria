@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from ...models import Runner, Workspace
 
 if TYPE_CHECKING:
-    from ...repositories import WorkspaceRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..session_state import InteractiveSessionState
 
 logger = logging.getLogger(__name__)
