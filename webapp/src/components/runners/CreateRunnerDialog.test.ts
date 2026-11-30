@@ -18,7 +18,12 @@ describe('CreateRunnerDialog token copy', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     config.wsBaseUrl = 'https://opencuria.example.com'
-    runnerStore.createRunner.mockResolvedValue({ id: 'runner-1', name: 'Runner', api_token: 'secret-runner-token' })
+    runnerStore.createRunner.mockResolvedValue({
+      id: 'runner-1',
+      name: 'Runner',
+      api_token: 'secret-runner-token',
+      control_plane_version: 'latest',
+    })
   })
 
   it('copies a newly created runner token with silent feedback', async () => {
@@ -40,20 +45,38 @@ describe('CreateRunnerDialog token copy', () => {
     expect(notificationInfo).not.toHaveBeenCalled()
   })
 
-  it('passes the plain HTTP consent on to runners of an HTTP control plane', async () => {
-    config.wsBaseUrl = 'http://203.0.113.7'
+  async function installCommand(): Promise<unknown> {
     const wrapper = mount(CreateRunnerDialog, { global: { stubs: dialogStubs } })
-
     await wrapper.find('#create-runner-form').trigger('submit')
     await flushPromises()
-    const copy = wrapper
+    return wrapper
       .findAllComponents({ name: 'CopyButton' })
       .find((button) => button.props('label') === 'install command')
+      ?.props('text')
+  }
 
-    expect(copy?.props('text')).toBe(
+  it('passes the plain HTTP consent on to runners of an HTTP control plane', async () => {
+    config.wsBaseUrl = 'http://203.0.113.7'
+
+    expect(await installCommand()).toBe(
       'curl -fsSL https://opencuria.dev/install.sh' +
         ' | sudo bash -s -- runner --url http://203.0.113.7' +
         ' --token secret-runner-token --insecure-http',
+    )
+  })
+
+  it('pins runners to the version of a pinned control plane', async () => {
+    runnerStore.createRunner.mockResolvedValue({
+      id: 'runner-1',
+      name: 'Runner',
+      api_token: 'secret-runner-token',
+      control_plane_version: 'v1.0.0',
+    })
+
+    expect(await installCommand()).toBe(
+      'curl -fsSL https://opencuria.dev/install.sh' +
+        ' | sudo bash -s -- runner --url https://opencuria.example.com' +
+        ' --token secret-runner-token --version v1.0.0',
     )
   })
 

@@ -116,9 +116,13 @@ PostgreSQL in production.
   reconcile, retry and acknowledge are under `/api/v1/runners/operations/{id}/`.
 - **Shared storage:** API and execution worker must share `MEDIA_ROOT`. Multi-host
   PostgreSQL deployments must set `EXECUTION_PROCESS_LOCK_PATH` on shared storage.
-- **Upgrades:** deploy matching backend and runner versions (the installer does);
-  the backend migrates on start. Keep the runner's `RUNNER_STATE_DIR` with its disks
-  and snapshots; never share or delete it.
+- **Upgrades:** backend and runners must run the same version; the backend migrates
+  on start. **Register Runner** pins new runners to the control plane's version.
+  After a control plane update, run `… -s -- update` on every other runner host
+  (with `--version <tag>` after moving to another release). `latest` and `dev` take
+  the branch tip's source but the newest published images, which lag behind while
+  CI runs or after it failed. Keep the runner's `RUNNER_STATE_DIR` with its disks and
+  snapshots; never share or delete it.
 - **Push notifications:** put `apns.p8` and/or `firebase.json` into
   `/opt/opencuria/secrets/push/` (mounted at `/run/secrets/`) and set `APNS_TEAM_ID`,
   `APNS_KEY_ID`, `APNS_PRIVATE_KEY_FILE=/run/secrets/apns.p8` and/or

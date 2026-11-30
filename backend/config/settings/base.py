@@ -14,6 +14,10 @@ from corsheaders.defaults import default_headers
 # Build paths: BASE_DIR = backend/
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
+# install.sh tag of this deployment (compose.yml); new runners install the same.
+# Only authenticated admins see it. Empty for source checkouts.
+OPENCURIA_VERSION = os.getenv("OPENCURIA_VERSION", "").strip()
+
 # SECRET_KEY and CREDENTIAL_ENCRYPTION_KEY are set per environment.
 MCP_OAUTH_CALLBACK_URL = os.getenv("MCP_OAUTH_CALLBACK_URL", "").strip()
 MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv("MCP_OAUTH_FRONTEND_RETURN_URL", "").strip()

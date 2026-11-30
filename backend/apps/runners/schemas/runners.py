@@ -59,6 +59,8 @@ class RunnerCreateOut(Schema):
     id: uuid.UUID
     name: str
     api_token: str
+    #: ``install.sh --version`` that matches this control plane; empty if unknown.
+    control_plane_version: str
 
 
 class RunnerUpdateIn(Schema):

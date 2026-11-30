@@ -35,6 +35,8 @@ export interface RunnerCreateResult {
   id: string;
   name: string;
   api_token: string;
+  /** `install.sh --version` matching the control plane; empty when unknown. */
+  control_plane_version: string;
 }
 
 export interface RunnerUpdateInput {

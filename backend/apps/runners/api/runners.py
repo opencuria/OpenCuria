@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 
 from asgiref.sync import sync_to_async
+from django.conf import settings
 from django.http import HttpRequest
 from ninja import Router, Status
 
@@ -61,7 +62,8 @@ def create_runner(request: HttpRequest, payload: RunnerCreateIn):
     """
     Register a new runner. Requires admin role in the active organization.
 
-    The token is shown only once — store it securely.
+    The token is shown only once — store it securely. The response also names
+    the OpenCuria version the runner must install to match this control plane.
     """
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_WRITE.value)
@@ -83,6 +85,7 @@ def create_runner(request: HttpRequest, payload: RunnerCreateIn):
             id=runner.id,
             name=runner.name,
             api_token=token,
+            control_plane_version=settings.OPENCURIA_VERSION,
         ),
     )
 

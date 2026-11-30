@@ -60,6 +60,26 @@ def test_create_returns_the_token_once_and_stores_its_hash(admin, organization):
     assert runner.api_token_hash != data["api_token"]
 
 
+def test_create_names_the_control_plane_version(admin, organization, settings):
+    settings.OPENCURIA_VERSION = "v1.0.0"
+
+    response = api_client(admin, organization, RUNNERS).post(
+        "/api/v1/runners/", data={}, content_type="application/json"
+    )
+
+    assert response.status_code == 201
+    assert response.json()["control_plane_version"] == "v1.0.0"
+
+
+def test_health_check_does_not_disclose_the_version(client, settings):
+    settings.OPENCURIA_VERSION = "v1.0.0"
+
+    response = client.get("/api/v1/health/")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
 @pytest.mark.parametrize(
     ("method", "path", "granted", "required"),
     [

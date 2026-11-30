@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import type { RunnerCreateResult } from '@opencuria/client/types/runners'
 import { getConfig } from '@/services/config'
 import { useRunnerStore } from '@/stores/runners'
 import { Button } from '@/components/ui/button'
@@ -20,21 +21,25 @@ const runnerStore = useRunnerStore()
 
 const open = ref(false)
 const name = ref('')
-const createdToken = ref<string | null>(null)
+const created = ref<RunnerCreateResult | null>(null)
+const createdToken = computed(() => created.value?.api_token ?? null)
 const submitting = ref(false)
 
 const INSTALL_SCRIPT_URL = 'https://opencuria.dev/install.sh'
 
 /**
- * One-line runner setup for a KVM host, pointing at this control plane. A plain
- * HTTP control plane was accepted at installation; its runners need the same flag.
+ * One-line runner setup for a KVM host, pointing at this control plane and
+ * pinned to its version (latest is the installer's default). A plain HTTP
+ * control plane was accepted at installation; its runners need the same flag.
  */
 const installCommand = computed(() => {
   const backendUrl = getConfig().wsBaseUrl || window.location.origin
+  const version = created.value?.control_plane_version ?? ''
+  const pinned = version && version !== 'latest' ? ` --version ${version}` : ''
   const insecure = /^(http|ws):\/\//.test(backendUrl) ? ' --insecure-http' : ''
   return (
     `curl -fsSL ${INSTALL_SCRIPT_URL} | sudo bash -s -- runner ` +
-    `--url ${backendUrl} --token ${createdToken.value}${insecure}`
+    `--url ${backendUrl} --token ${createdToken.value}${pinned}${insecure}`
   )
 })
 
@@ -44,7 +49,7 @@ async function handleSubmit(): Promise<void> {
   submitting.value = false
 
   if (result) {
-    createdToken.value = result.api_token
+    created.value = result
   }
 }
 
@@ -52,7 +57,7 @@ function handleClose(): void {
   open.value = false
   setTimeout(() => {
     name.value = ''
-    createdToken.value = null
+    created.value = null
   }, 200)
 }
 </script>
