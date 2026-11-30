@@ -181,9 +181,7 @@ class ProviderTurnLifecycle:
                 turn_id, holder
             )
 
-    async def finish_hold(
-        self, turn_id: uuid.UUID | str, holder: str
-    ) -> None:
+    async def finish_hold(self, turn_id: uuid.UUID | str, holder: str) -> None:
         """Idempotently release a named title/summary holder."""
         await sync_to_async(self.ports.provider_turn_service.finish_once)(
             turn_id, holder

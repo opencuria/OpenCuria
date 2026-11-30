@@ -6,9 +6,10 @@ import uuid
 from typing import Any
 
 from django.http import HttpRequest
-from ninja import Router
+from ninja import Router, Status
 
 from apps.accounts.api_auth import JWTAuth
+from common.api_errors import error_status
 from common.exceptions import AuthenticationError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
@@ -25,12 +26,14 @@ from .services import NotificationService
 notification_router = Router(tags=["mobile notifications"], auth=JWTAuth())
 
 
-def _error(exc: Exception) -> tuple[int, ErrorOut]:
+def _error(exc: Exception) -> Status[ErrorOut]:
     if isinstance(exc, NotFoundError):
-        return 404, ErrorOut(detail=exc.message, code=exc.code)
+        return error_status(404, exc)
     if isinstance(exc, AuthenticationError):
-        return 403, ErrorOut(detail=exc.message, code=exc.code)
-    return 400, ErrorOut(detail=str(exc), code="invalid_notification_configuration")
+        return error_status(403, exc)
+    return Status(
+        400, ErrorOut(detail=str(exc), code="invalid_notification_configuration")
+    )
 
 
 ERRORS = {400: ErrorOut, 403: ErrorOut, 404: ErrorOut}
@@ -69,7 +72,7 @@ def unregister_device(request: HttpRequest, device_id: uuid.UUID) -> Any:
         NotificationService().unregister(
             request.user, get_organization_id(request), device_id
         )
-        return 204, None
+        return Status(204, None)
     except (NotFoundError, AuthenticationError, ValueError) as exc:
         return _error(exc)
 
@@ -85,7 +88,7 @@ def register_activity(
         NotificationService().register_activity(
             request.user, get_organization_id(request), device_id, payload
         )
-        return 204, None
+        return Status(204, None)
     except (NotFoundError, AuthenticationError, ValueError) as exc:
         return _error(exc)
 

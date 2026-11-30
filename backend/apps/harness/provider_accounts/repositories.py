@@ -49,6 +49,11 @@ class ProviderAccountRepository:
         return query.first()
 
     @staticmethod
+    def list_by_ids(account_ids: list[uuid.UUID]) -> list[ProviderConnection]:
+        """Load accounts by ID, including revoked and out-of-scope records."""
+        return list(ProviderConnection.objects.filter(id__in=account_ids))
+
+    @staticmethod
     def list_visible(
         organization_id: uuid.UUID,
         user_id: int,

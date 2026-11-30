@@ -116,6 +116,16 @@ class ProviderAccountService:
                 raise NotFoundError("ProviderAccount", str(account_id))
         return account
 
+    def account_records(
+        self, account_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, ProviderConnection]:
+        """Return accounts by ID, including revoked and out-of-scope records.
+
+        Turn admission needs the full state to tell its error cases apart; the
+        caller holds the provider-turn admission fence while validating them.
+        """
+        return {row.id: row for row in self.repository.list_by_ids(account_ids)}
+
     def get_account(
         self,
         organization_id: uuid.UUID,

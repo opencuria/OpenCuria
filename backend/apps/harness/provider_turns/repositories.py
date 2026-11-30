@@ -10,7 +10,6 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from ..provider_accounts.models import ProviderConnection
 from .models import ProviderTurn, ProviderTurnMutex
 
 
@@ -35,15 +34,6 @@ class ProviderTurnRepository:
             yield
 
     @staticmethod
-    def snapshot_accounts(account_ids: list[uuid.UUID]) -> list[ProviderConnection]:
-        """Load requested accounts, including revoked and out-of-scope records.
-
-        Admission policy needs the full state to distinguish its error cases.
-        The caller holds ``admission_transaction`` while validating these rows.
-        """
-        return list(ProviderConnection.objects.filter(id__in=account_ids))
-
-    @staticmethod
     def create(
         *,
         assistant_message_id: uuid.UUID,
@@ -61,69 +51,33 @@ class ProviderTurnRepository:
             holder_tokens=[str(uuid.uuid4())],
         )
 
-    @classmethod
-    def register_use(
-        cls,
-        turn_id: uuid.UUID | str,
-        account_id: uuid.UUID | str | None,
-        provider: str | None = None,
-    ) -> None:
-        """Record an account dependency before use and reject revocation races."""
-        if account_id is None:
-            return
-        parsed_id = uuid.UUID(str(account_id))
-        rejected = False
-        with transaction.atomic():
-            cls.lock_mutex()
-            turn = ProviderTurn.objects.select_for_update().get(id=turn_id)
-            account = ProviderConnection.objects.filter(id=parsed_id).first()
-            actual_provider = provider or (account.provider if account else "")
-            snapshot = turn.account_ids or {}
-            if provider is None:
-                actual_provider = next(
-                    (key for key, value in snapshot.items() if value == str(parsed_id)),
-                    actual_provider,
-                )
-            expected = snapshot.get(actual_provider)
-            if expected != str(parsed_id):
-                raise ValueError("The provider account is outside this answer snapshot")
-            rejected = (
-                not turn.active
-                or turn.cancel_requested
-                or account is None
-                or account.deleted_at is not None
-                or account.organization_id != turn.organization_id
-                or account.provider != actual_provider
-                or (
-                    account.user_id is not None
-                    and account.user_id != turn.initiated_by_id
-                )
-            )
-            if rejected:
-                turn.cancel_requested = True
-                turn.revoked_account_id = parsed_id
-                turn.save(update_fields=["cancel_requested", "revoked_account_id"])
-            else:
-                used = list(turn.used_account_ids or [])
-                dependencies = list(turn.dependency_account_ids or [])
-                token = str(parsed_id)
-                changed = False
-                if token not in used:
-                    used.append(token)
-                    turn.used_account_ids = used
-                    changed = True
-                if token not in dependencies:
-                    dependencies.append(token)
-                    turn.dependency_account_ids = dependencies
-                    changed = True
-                if changed:
-                    turn.save(
-                        update_fields=["used_account_ids", "dependency_account_ids"]
-                    )
-        if rejected:
-            raise ValueError(
-                "The selected provider account was removed or access revoked"
-            )
+    @staticmethod
+    def lock_turn(turn_id: uuid.UUID | str) -> ProviderTurn:
+        """Lock one turn row inside the caller's ``admission_transaction``."""
+        return ProviderTurn.objects.select_for_update().get(id=turn_id)
+
+    @staticmethod
+    def mark_revoked(turn: ProviderTurn, account_id: uuid.UUID) -> None:
+        """Request cancellation because *account_id* may no longer be used."""
+        turn.cancel_requested = True
+        turn.revoked_account_id = account_id
+        turn.save(update_fields=["cancel_requested", "revoked_account_id"])
+
+    @staticmethod
+    def add_dependency(turn: ProviderTurn, account_id: uuid.UUID) -> None:
+        """Record *account_id* as used by and a revocation dependency of *turn*."""
+        token = str(account_id)
+        used = list(turn.used_account_ids or [])
+        dependencies = list(turn.dependency_account_ids or [])
+        changed = []
+        if token not in used:
+            turn.used_account_ids = [*used, token]
+            changed.append("used_account_ids")
+        if token not in dependencies:
+            turn.dependency_account_ids = [*dependencies, token]
+            changed.append("dependency_account_ids")
+        if changed:
+            turn.save(update_fields=["used_account_ids", "dependency_account_ids"])
 
     @classmethod
     def cancellation_reason(cls, turn_id: uuid.UUID | str) -> str:

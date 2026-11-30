@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 
 from django.http import HttpRequest
-from ninja import Router
+from ninja import Router, Status
 from ninja.throttling import AnonRateThrottle
 
 from apps.accounts.api_auth import JWTAuth
@@ -70,14 +70,17 @@ def login(request: HttpRequest, payload: LoginIn):
             password=payload.password,
         )
     except TooManyAttemptsError as e:
-        return 429, {"detail": e.message, "code": e.code}
+        return Status(429, {"detail": e.message, "code": e.code})
     except AuthenticationError as e:
-        return 401, {"detail": e.message, "code": e.code}
+        return Status(401, {"detail": e.message, "code": e.code})
 
     tokens = backend.generate_tokens(user)
-    return 200, TokenOut(
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
+    return Status(
+        200,
+        TokenOut(
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+        ),
     )
 
 
@@ -95,11 +98,14 @@ def refresh(request: HttpRequest, payload: RefreshIn):
     try:
         tokens = backend.refresh_tokens(payload.refresh_token)
     except AuthenticationError as e:
-        return 401, {"detail": e.message, "code": e.code}
+        return Status(401, {"detail": e.message, "code": e.code})
 
-    return 200, TokenOut(
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
+    return Status(
+        200,
+        TokenOut(
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+        ),
     )
 
 
@@ -134,7 +140,7 @@ def providers(request: HttpRequest):
 def sso_callback(request: HttpRequest, payload: SsoCallbackIn):
     """Validate external SSO login and issue local JWT tokens."""
     if get_sso_provider_config() is None:
-        return 403, {"detail": "SSO is not enabled.", "code": "sso_disabled"}
+        return Status(403, {"detail": "SSO is not enabled.", "code": "sso_disabled"})
 
     try:
         user = KeycloakSsoService().exchange_code_for_user(
@@ -142,12 +148,15 @@ def sso_callback(request: HttpRequest, payload: SsoCallbackIn):
             redirect_uri=payload.redirect_uri,
         )
     except AuthenticationError as e:
-        return 401, {"detail": e.message, "code": e.code}
+        return Status(401, {"detail": e.message, "code": e.code})
 
     tokens = DjangoJWTBackend().generate_tokens(user)
-    return 200, TokenOut(
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
+    return Status(
+        200,
+        TokenOut(
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+        ),
     )
 
 
@@ -201,18 +210,21 @@ def create_api_key(request: HttpRequest, payload: APIKeyCreateIn):
             permissions=payload.permissions,
         )
     except ServiceError as e:
-        return 400, {"detail": e.message, "code": e.code}
+        return Status(400, {"detail": e.message, "code": e.code})
 
-    return 201, APIKeyCreatedOut(
-        id=api_key.id,
-        name=api_key.name,
-        key_prefix=api_key.key_prefix,
-        is_active=api_key.is_active,
-        created_at=api_key.created_at,
-        last_used_at=api_key.last_used_at,
-        expires_at=api_key.expires_at,
-        permissions=api_key.permissions or [],
-        key=raw_token,
+    return Status(
+        201,
+        APIKeyCreatedOut(
+            id=api_key.id,
+            name=api_key.name,
+            key_prefix=api_key.key_prefix,
+            is_active=api_key.is_active,
+            created_at=api_key.created_at,
+            last_used_at=api_key.last_used_at,
+            expires_at=api_key.expires_at,
+            permissions=api_key.permissions or [],
+            key=raw_token,
+        ),
     )
 
 
@@ -231,19 +243,22 @@ def update_api_key(request: HttpRequest, key_id: uuid.UUID, payload: APIKeyUpdat
             user=request.user, key_id=key_id, permissions=payload.permissions
         )
     except NotFoundError:
-        return 404, {"detail": "API key not found.", "code": "not_found"}
+        return Status(404, {"detail": "API key not found.", "code": "not_found"})
     except ServiceError as e:
-        return 400, {"detail": e.message, "code": e.code}
+        return Status(400, {"detail": e.message, "code": e.code})
 
-    return 200, APIKeyOut(
-        id=api_key.id,
-        name=api_key.name,
-        key_prefix=api_key.key_prefix,
-        is_active=api_key.is_active,
-        created_at=api_key.created_at,
-        last_used_at=api_key.last_used_at,
-        expires_at=api_key.expires_at,
-        permissions=api_key.permissions or [],
+    return Status(
+        200,
+        APIKeyOut(
+            id=api_key.id,
+            name=api_key.name,
+            key_prefix=api_key.key_prefix,
+            is_active=api_key.is_active,
+            created_at=api_key.created_at,
+            last_used_at=api_key.last_used_at,
+            expires_at=api_key.expires_at,
+            permissions=api_key.permissions or [],
+        ),
     )
 
 
@@ -263,8 +278,8 @@ def delete_api_key(request: HttpRequest, key_id: uuid.UUID):
     try:
         APIKeyService().revoke(user=request.user, key_id=key_id)
     except NotFoundError:
-        return 404, {"detail": "API key not found.", "code": "not_found"}
-    return 204, None
+        return Status(404, {"detail": "API key not found.", "code": "not_found"})
+    return Status(204, None)
 
 
 @auth_router.get(

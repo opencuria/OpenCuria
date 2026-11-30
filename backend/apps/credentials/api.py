@@ -11,11 +11,12 @@ from __future__ import annotations
 import uuid
 
 from django.http import HttpRequest
-from ninja import Router
+from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
+from common.api_errors import error_status
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
@@ -35,9 +36,12 @@ from .services import CredentialServiceSvc, CredentialSvc
 
 def _perm_denied(permission: APIKeyPermission):
     """Return a 403 error tuple for a denied API key permission."""
-    return 403, ErrorOut(
-        detail=f"API key lacks permission: {permission.value}",
-        code="permission_denied",
+    return Status(
+        403,
+        ErrorOut(
+            detail=f"API key lacks permission: {permission.value}",
+            code="permission_denied",
+        ),
     )
 
 
@@ -128,9 +132,12 @@ credential_service_router = Router(tags=["credential-services"])
 def list_credential_services(request: HttpRequest):
     """Return global and organization-owned services with activation state."""
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_READ):
-        return 403, ErrorOut(
-            detail="API key lacks permission: credentials:read",
-            code="permission_denied",
+        return Status(
+            403,
+            ErrorOut(
+                detail="API key lacks permission: credentials:read",
+                code="permission_denied",
+            ),
         )
     org_id = get_organization_id(request)
     org_service = _get_org_service()
@@ -167,9 +174,12 @@ def list_credentials(request: HttpRequest):
     Includes personal credentials (owned by the user) and org credentials.
     """
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_READ):
-        return 403, ErrorOut(
-            detail="API key lacks permission: credentials:read",
-            code="permission_denied",
+        return Status(
+            403,
+            ErrorOut(
+                detail="API key lacks permission: credentials:read",
+                code="permission_denied",
+            ),
         )
     org_id = get_organization_id(request)
     org_service = _get_org_service()
@@ -177,7 +187,7 @@ def list_credentials(request: HttpRequest):
 
     svc = CredentialSvc()
     creds = svc.list_credentials(request.user, org_id)
-    return 200, [_credential_to_out(c) for c in creds]
+    return Status(200, [_credential_to_out(c) for c in creds])
 
 
 @credential_router.post(
@@ -191,9 +201,12 @@ def create_credential(request: HttpRequest, payload: CredentialCreateIn):
     Organization credentials require admin role. New credentials require an active service.
     """
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE):
-        return 403, ErrorOut(
-            detail="API key lacks permission: credentials:write",
-            code="permission_denied",
+        return Status(
+            403,
+            ErrorOut(
+                detail="API key lacks permission: credentials:write",
+                code="permission_denied",
+            ),
         )
     org_id = get_organization_id(request)
     org_service = _get_org_service()
@@ -203,19 +216,22 @@ def create_credential(request: HttpRequest, payload: CredentialCreateIn):
     try:
         service = _visible_service_or_none(payload.service_id, org_id, request.user)
         if service is None or service.credential_type == "mcp_oauth":
-            return 404, ErrorOut(
-                detail="Credential service not found", code="not_found"
+            return Status(
+                404, ErrorOut(detail="Credential service not found", code="not_found")
             )
         if service.organization_id not in {None, org_id}:
-            return 404, ErrorOut(
-                detail="Credential service not found", code="not_found"
+            return Status(
+                404, ErrorOut(detail="Credential service not found", code="not_found")
             )
         if payload.organization_credential:
             is_admin = org_service.get_user_role(request.user, org_id) == "admin"
             if not is_admin:
-                return 403, ErrorOut(
-                    detail="Only org admins can create organization credentials",
-                    code="forbidden",
+                return Status(
+                    403,
+                    ErrorOut(
+                        detail="Only org admins can create organization credentials",
+                        code="forbidden",
+                    ),
                 )
             cred = svc.create_org_credential(
                 organization_id=org_id,
@@ -232,13 +248,13 @@ def create_credential(request: HttpRequest, payload: CredentialCreateIn):
                 user=request.user,
                 org_id=org_id,
             )
-        return 201, _credential_to_out(cred)
+        return Status(201, _credential_to_out(cred))
     except NotFoundError as e:
-        return 404, ErrorOut(detail=e.message, code=e.code)
+        return error_status(404, e)
     except ValueError as e:
-        return 400, ErrorOut(detail=str(e), code="validation_error")
+        return Status(400, ErrorOut(detail=str(e), code="validation_error"))
     except ConflictError as e:
-        return 409, ErrorOut(detail=e.message, code=e.code)
+        return error_status(409, e)
 
 
 @credential_router.get(
@@ -249,9 +265,12 @@ def create_credential(request: HttpRequest, payload: CredentialCreateIn):
 def get_public_key(request: HttpRequest, credential_id: uuid.UUID):
     """Return the SSH public key for a credential."""
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_READ):
-        return 403, ErrorOut(
-            detail="API key lacks permission: credentials:read",
-            code="permission_denied",
+        return Status(
+            403,
+            ErrorOut(
+                detail="API key lacks permission: credentials:read",
+                code="permission_denied",
+            ),
         )
     org_id = get_organization_id(request)
     org_service = _get_org_service()
@@ -264,9 +283,9 @@ def get_public_key(request: HttpRequest, credential_id: uuid.UUID):
             org_id=org_id,
             user=request.user,
         )
-        return 200, PublicKeyOut(public_key=public_key)
+        return Status(200, PublicKeyOut(public_key=public_key))
     except NotFoundError as e:
-        return 404, ErrorOut(detail=e.message, code=e.code)
+        return error_status(404, e)
 
 
 @credential_router.patch(
@@ -285,9 +304,12 @@ def update_credential(
     Org credentials: only org admins may edit.
     """
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE):
-        return 403, ErrorOut(
-            detail="API key lacks permission: credentials:write",
-            code="permission_denied",
+        return Status(
+            403,
+            ErrorOut(
+                detail="API key lacks permission: credentials:write",
+                code="permission_denied",
+            ),
         )
     org_id = get_organization_id(request)
     org_service = _get_org_service()
@@ -304,13 +326,13 @@ def update_credential(
             name=payload.name,
             value=payload.value,
         )
-        return 200, _credential_to_out(cred)
+        return Status(200, _credential_to_out(cred))
     except NotFoundError as e:
-        return 404, ErrorOut(detail=e.message, code=e.code)
+        return error_status(404, e)
     except AuthenticationError as e:
-        return 403, ErrorOut(detail=e.message, code=e.code)
+        return error_status(403, e)
     except ValueError as e:
-        return 400, ErrorOut(detail=str(e), code="oauth_flow_required")
+        return Status(400, ErrorOut(detail=str(e), code="oauth_flow_required"))
 
 
 @credential_router.delete(
@@ -326,9 +348,12 @@ def delete_credential(request: HttpRequest, credential_id: uuid.UUID):
     Deletion is blocked only when an attached workspace would lose a required credential.
     """
     if not check_api_key_permission(request, APIKeyPermission.CREDENTIALS_WRITE):
-        return 403, ErrorOut(
-            detail="API key lacks permission: credentials:write",
-            code="permission_denied",
+        return Status(
+            403,
+            ErrorOut(
+                detail="API key lacks permission: credentials:write",
+                code="permission_denied",
+            ),
         )
     org_id = get_organization_id(request)
     org_service = _get_org_service()
@@ -343,13 +368,13 @@ def delete_credential(request: HttpRequest, credential_id: uuid.UUID):
             user=request.user,
             is_admin=is_admin,
         )
-        return 204, None
+        return Status(204, None)
     except NotFoundError as e:
-        return 404, ErrorOut(detail=e.message, code=e.code)
+        return error_status(404, e)
     except AuthenticationError as e:
-        return 403, ErrorOut(detail=e.message, code=e.code)
+        return error_status(403, e)
     except ConflictError as e:
-        return 409, ErrorOut(detail=e.message, code=e.code)
+        return error_status(409, e)
 
 
 # ===========================================================================
@@ -376,14 +401,18 @@ def list_org_credential_services(request: HttpRequest):
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
     if org_service.get_user_role(request.user, org_id) != "admin":
-        return 403, ErrorOut(detail="Admin role required", code="forbidden")
+        return Status(403, ErrorOut(detail="Admin role required", code="forbidden"))
 
     activated_ids = OrgCredentialServiceActivationSvc().activated_service_ids(org_id)
 
     services = CredentialServiceSvc().list_services(org_id=org_id)
-    return 200, [
-        _credential_service_to_out(s, is_active=s.id in activated_ids) for s in services
-    ]
+    return Status(
+        200,
+        [
+            _credential_service_to_out(s, is_active=s.id in activated_ids)
+            for s in services
+        ],
+    )
 
 
 @org_credential_service_router.post(
@@ -405,7 +434,7 @@ def create_org_credential_service(
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
     if org_service.get_user_role(request.user, org_id) != "admin":
-        return 403, ErrorOut(detail="Admin role required", code="forbidden")
+        return Status(403, ErrorOut(detail="Admin role required", code="forbidden"))
     svc = CredentialServiceSvc()
     try:
         service = svc.create_service(
@@ -420,12 +449,12 @@ def create_org_credential_service(
             oauth_server_url=payload.oauth_server_url,
         )
     except ValueError as e:
-        return 400, ErrorOut(detail=str(e), code="validation_error")
+        return Status(400, ErrorOut(detail=str(e), code="validation_error"))
 
     OrgCredentialServiceActivationSvc().set_activation(
         org_id=org_id, service=service, active=True
     )
-    return 201, _credential_service_to_out(service, is_active=True)
+    return Status(201, _credential_service_to_out(service, is_active=True))
 
 
 @org_credential_service_router.post(
@@ -457,16 +486,18 @@ def toggle_org_credential_service_activation(
     org_service = _get_org_service()
     org_service.require_membership(request.user, org_id)
     if org_service.get_user_role(request.user, org_id) != "admin":
-        return 403, ErrorOut(detail="Admin role required", code="forbidden")
+        return Status(403, ErrorOut(detail="Admin role required", code="forbidden"))
     svc = _visible_service_or_none(service_id, org_id)
     if svc is None:
-        return 404, ErrorOut(detail="Credential service not found", code="not_found")
+        return Status(
+            404, ErrorOut(detail="Credential service not found", code="not_found")
+        )
 
     try:
         is_active = OrgCredentialServiceActivationSvc().set_activation(
             org_id=org_id, service=svc, active=payload.active
         )
     except ConflictError as e:
-        return 409, ErrorOut(detail=e.message, code=e.code)
+        return error_status(409, e)
 
-    return 200, _credential_service_to_out(svc, is_active=is_active)
+    return Status(200, _credential_service_to_out(svc, is_active=is_active))

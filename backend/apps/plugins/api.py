@@ -14,11 +14,12 @@ from __future__ import annotations
 import uuid
 
 from django.http import HttpRequest
-from ninja import Router
+from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
+from common.api_errors import error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
@@ -39,9 +40,12 @@ from .skills import PluginSkillService
 
 def _perm_denied(permission: APIKeyPermission):
     """Return a 403 error tuple for a denied API key permission."""
-    return 403, ErrorOut(
-        detail=f"API key lacks permission: {permission.value}",
-        code="permission_denied",
+    return Status(
+        403,
+        ErrorOut(
+            detail=f"API key lacks permission: {permission.value}",
+            code="permission_denied",
+        ),
     )
 
 
@@ -153,15 +157,15 @@ def create_plugin(request: HttpRequest, payload: PluginCreateIn):
                 r.model_dump() for r in payload.credential_requirements
             ],
         )
-        return 201, _plugin_to_out(created)
+        return Status(201, _plugin_to_out(created))
     except PluginPermissionError as e:
-        return 403, ErrorOut(detail=e.message, code=e.code)
+        return error_status(403, e)
     except ConflictError as e:
-        return 409, ErrorOut(detail=e.message, code=e.code)
+        return error_status(409, e)
     except NotFoundError as e:
-        return 400, ErrorOut(detail=e.message, code=e.code)
+        return error_status(400, e)
     except ValueError as e:
-        return 400, ErrorOut(detail=str(e), code="validation_error")
+        return Status(400, ErrorOut(detail=str(e), code="validation_error"))
 
 
 @plugin_router.patch(
@@ -215,15 +219,15 @@ def update_plugin(request: HttpRequest, plugin_id: uuid.UUID, payload: PluginUpd
                 else None
             ),
         )
-        return 200, _plugin_to_out(updated)
+        return Status(200, _plugin_to_out(updated))
     except PluginPermissionError as e:
-        return 403, ErrorOut(detail=e.message, code=e.code)
+        return error_status(403, e)
     except NotFoundError as e:
-        return 404, ErrorOut(detail=e.message, code=e.code)
+        return error_status(404, e)
     except ConflictError as e:
-        return 409, ErrorOut(detail=e.message, code=e.code)
+        return error_status(409, e)
     except ValueError as e:
-        return 400, ErrorOut(detail=str(e), code="validation_error")
+        return Status(400, ErrorOut(detail=str(e), code="validation_error"))
 
 
 @plugin_router.delete(
@@ -240,13 +244,13 @@ def delete_plugin(request: HttpRequest, plugin_id: uuid.UUID):
         _get_plugin_service().delete_plugin(
             plugin_id, org_id=org_id, user=request.user, admin=admin
         )
-        return 204, None
+        return Status(204, None)
     except PluginPermissionError as e:
-        return 403, ErrorOut(detail=e.message, code=e.code)
+        return error_status(403, e)
     except NotFoundError as e:
-        return 404, ErrorOut(detail=e.message, code=e.code)
+        return error_status(404, e)
     except ConflictError as e:
-        return 409, ErrorOut(detail=e.message, code=e.code)
+        return error_status(409, e)
 
 
 @plugin_router.post(
@@ -271,7 +275,7 @@ def toggle_plugin_activation(
         return _perm_denied(APIKeyPermission.PLUGINS_WRITE)
     org_id, admin = _caller(request)
     if not admin:
-        return 403, ErrorOut(detail="Admin role required", code="forbidden")
+        return Status(403, ErrorOut(detail="Admin role required", code="forbidden"))
     try:
         updated = _get_plugin_service().set_org_activation(
             plugin_id,
@@ -279,11 +283,11 @@ def toggle_plugin_activation(
             user=request.user,
             active=payload.active,
         )
-        return 200, _plugin_to_out(updated)
+        return Status(200, _plugin_to_out(updated))
     except NotFoundError as e:
-        return 404, ErrorOut(detail=e.message, code=e.code)
+        return error_status(404, e)
     except ConflictError as e:
-        return 409, ErrorOut(detail=e.message, code=e.code)
+        return error_status(409, e)
 
 
 # ===========================================================================

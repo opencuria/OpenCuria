@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
 import mcp.types as types
 from mcp.client.session import ClientSession
@@ -12,9 +12,6 @@ from pydantic import BaseModel, ConfigDict
 
 from ..tools.base import Tool, ToolContext, ToolError, ToolResult
 from .naming import TOOL_NAME_RE, mcp_tool_name
-
-if TYPE_CHECKING:
-    from .connection import McpServerConnection
 
 #: Discovery caps (fail-closed, bounded memory).
 MAX_DISCOVERY_PAGES = 1000
@@ -28,6 +25,18 @@ MAX_SCHEMA_SERIALIZED_BYTES = 256 * 1024
 
 class McpServerHealthError(RuntimeError):
     """Raised when a server cannot be discovered/used (skipped, not fatal)."""
+
+
+class McpToolConnection(Protocol):
+    """The server connection an :class:`McpTool` proxies its calls to."""
+
+    async def approval_reason(
+        self, tool: str, arguments: dict[str, Any]
+    ) -> str | None: ...
+
+    async def call_tool(
+        self, original_name: str, args: dict[str, Any]
+    ) -> ToolResult: ...
 
 
 class _AllowExtraArgs(BaseModel):
@@ -81,7 +90,7 @@ class McpTool(Tool):
         original_name: str,
         description: str,
         input_schema: dict[str, Any],
-        connection: McpServerConnection,
+        connection: McpToolConnection,
         title_text: str,
         annotations: dict[str, Any] | None = None,
     ) -> None:

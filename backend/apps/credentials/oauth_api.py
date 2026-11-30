@@ -8,7 +8,7 @@ from urllib.parse import urlencode, urlparse
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
-from ninja import Router, Schema
+from ninja import Router, Schema, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
@@ -43,8 +43,9 @@ credential_oauth_router = Router(tags=["credential-oauth"])
 
 def _deny_anonymous(request: HttpRequest):
     if not getattr(request.user, "is_authenticated", False):
-        return 401, OAuthErrorOut(
-            detail="Authentication required", code="not_authenticated"
+        return Status(
+            401,
+            OAuthErrorOut(detail="Authentication required", code="not_authenticated"),
         )
     return None
 
@@ -54,8 +55,12 @@ def _deny_interactive_api_key(request: HttpRequest):
     if denied:
         return denied
     if getattr(request, "api_key", None) is not None:
-        return 403, OAuthErrorOut(
-            detail="OAuth connect requires an interactive JWT session", code="forbidden"
+        return Status(
+            403,
+            OAuthErrorOut(
+                detail="OAuth connect requires an interactive JWT session",
+                code="forbidden",
+            ),
         )
     return None
 
@@ -98,6 +103,19 @@ def _begin_response(request: HttpRequest, *, service_id, credential_id, payload)
     return _start_response(authorization_url, binding, cookie_name)
 
 
+def _start_error(exc: Exception, fallback: str) -> Status[OAuthErrorOut]:
+    """Map a failed authorization start to its HTTP error."""
+    for error_type, status in (
+        (AuthenticationError, 403),
+        (NotFoundError, 404),
+        (ConflictError, 409),
+    ):
+        if isinstance(exc, error_type):
+            return Status(status, OAuthErrorOut(detail=exc.message, code=exc.code))
+    detail = str(exc) if isinstance(exc, OAuthError) else fallback
+    return Status(400, OAuthErrorOut(detail=detail, code="oauth_error"))
+
+
 @service_oauth_router.post(
     "/{service_id}/oauth/connect/",
     response={
@@ -118,18 +136,8 @@ def connect(request: HttpRequest, service_id: uuid.UUID, payload: OAuthConnectIn
         return _begin_response(
             request, service_id=service_id, credential_id=None, payload=payload
         )
-    except AuthenticationError as exc:
-        return 403, OAuthErrorOut(detail=exc.message, code=exc.code)
-    except NotFoundError as exc:
-        return 404, OAuthErrorOut(detail=exc.message, code=exc.code)
-    except ConflictError as exc:
-        return 409, OAuthErrorOut(detail=exc.message, code=exc.code)
-    except OAuthError as exc:
-        return 400, OAuthErrorOut(detail=str(exc), code="oauth_error")
-    except Exception:
-        return 400, OAuthErrorOut(
-            detail="OAuth connection could not be started", code="oauth_error"
-        )
+    except Exception as exc:
+        return _start_error(exc, "OAuth connection could not be started")
 
 
 @credential_oauth_router.post(
@@ -152,18 +160,8 @@ def reconnect(request: HttpRequest, credential_id: uuid.UUID, payload: OAuthConn
         return _begin_response(
             request, service_id=None, credential_id=credential_id, payload=payload
         )
-    except AuthenticationError as exc:
-        return 403, OAuthErrorOut(detail=exc.message, code=exc.code)
-    except NotFoundError as exc:
-        return 404, OAuthErrorOut(detail=exc.message, code=exc.code)
-    except ConflictError as exc:
-        return 409, OAuthErrorOut(detail=exc.message, code=exc.code)
-    except OAuthError as exc:
-        return 400, OAuthErrorOut(detail=str(exc), code="oauth_error")
-    except Exception:
-        return 400, OAuthErrorOut(
-            detail="OAuth reconnection could not be started", code="oauth_error"
-        )
+    except Exception as exc:
+        return _start_error(exc, "OAuth reconnection could not be started")
 
 
 @credential_oauth_router.delete(
@@ -184,17 +182,21 @@ def disconnect(request: HttpRequest, credential_id: uuid.UUID):
     if getattr(request, "api_key", None) is not None and not check_api_key_permission(
         request, APIKeyPermission.CREDENTIALS_WRITE
     ):
-        return 403, OAuthErrorOut(detail="Permission denied", code="permission_denied")
+        return Status(
+            403, OAuthErrorOut(detail="Permission denied", code="permission_denied")
+        )
     try:
         org_id = get_organization_id(request)
         CredentialOAuthSvc().disconnect(
             credential_id=credential_id, user=request.user, organization_id=org_id
         )
-        return 204, None
+        return Status(204, None)
     except AuthenticationError as exc:
-        return 403, OAuthErrorOut(detail=exc.message, code=exc.code)
+        return Status(403, OAuthErrorOut(detail=exc.message, code=exc.code))
     except NotFoundError:
-        return 404, OAuthErrorOut(detail="OAuth credential not found", code="not_found")
+        return Status(
+            404, OAuthErrorOut(detail="OAuth credential not found", code="not_found")
+        )
 
 
 def callback(request: HttpRequest):

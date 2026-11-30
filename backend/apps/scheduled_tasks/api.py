@@ -7,12 +7,13 @@ from datetime import date, datetime
 
 from asgiref.sync import sync_to_async
 from django.http import HttpRequest
-from ninja import Router, Schema
+from ninja import Router, Schema, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
 from apps.runners.services import get_runner_service
+from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, NotFoundError
 from common.request_context import get_organization_id
 
@@ -24,13 +25,6 @@ scheduled_task_router = Router(tags=["scheduled-tasks"])
 
 def _service() -> ScheduledTaskService:
     return ScheduledTaskService()
-
-
-def _permission_denied(permission: APIKeyPermission) -> tuple[int, dict[str, str]]:
-    return 403, {
-        "detail": f"API key lacks permission: {permission.value}",
-        "code": "permission_denied",
-    }
 
 
 def _require_membership(request: HttpRequest, org_id: uuid.UUID) -> None:
@@ -177,20 +171,23 @@ async def _owned_workspace(
 )
 def list_scheduled_tasks(request: HttpRequest):
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return _permission_denied(APIKeyPermission.HARNESS_READ)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     try:
         org_id = get_organization_id(request)
         _require_membership(request, org_id)
-        return 200, [
-            _task_out(task)
-            for task in _service().list(
-                organization_id=org_id, owner_id=request.user.id
-            )
-        ]
+        return Status(
+            200,
+            [
+                _task_out(task)
+                for task in _service().list(
+                    organization_id=org_id, owner_id=request.user.id
+                )
+            ],
+        )
     except _OrganizationNotFound as exc:
-        return 404, {"detail": str(exc), "code": "not_found"}
+        return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @scheduled_task_router.post(
@@ -199,7 +196,7 @@ def list_scheduled_tasks(request: HttpRequest):
 )
 async def create_scheduled_task(request: HttpRequest, payload: ScheduledTaskIn):
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return _permission_denied(APIKeyPermission.HARNESS_RUN)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
     try:
         org_id = get_organization_id(request)
         workspace = await _owned_workspace(request, org_id, payload.workspace_id)
@@ -209,13 +206,13 @@ async def create_scheduled_task(request: HttpRequest, payload: ScheduledTaskIn):
             workspace=workspace,
             values=payload.model_dump(exclude={"workspace_id"}),
         )
-        return 201, _task_out(task)
+        return Status(201, _task_out(task))
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except _OrganizationNotFound as exc:
-        return 404, {"detail": str(exc), "code": "not_found"}
+        return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @scheduled_task_router.get(
@@ -224,22 +221,27 @@ async def create_scheduled_task(request: HttpRequest, payload: ScheduledTaskIn):
 )
 def get_scheduled_task(request: HttpRequest, task_id: uuid.UUID):
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return _permission_denied(APIKeyPermission.HARNESS_READ)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     try:
         org_id = get_organization_id(request)
         _require_membership(request, org_id)
     except _OrganizationNotFound as exc:
-        return 404, {"detail": str(exc), "code": "not_found"}
+        return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
     try:
-        return 200, _task_out(
-            _service().get(task_id, organization_id=org_id, owner_id=request.user.id)
+        return Status(
+            200,
+            _task_out(
+                _service().get(
+                    task_id, organization_id=org_id, owner_id=request.user.id
+                )
+            ),
         )
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ValueError as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @scheduled_task_router.patch(
@@ -250,14 +252,14 @@ async def patch_scheduled_task(
     request: HttpRequest, task_id: uuid.UUID, payload: ScheduledTaskPatchIn
 ):
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return _permission_denied(APIKeyPermission.HARNESS_RUN)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
     try:
         org_id = get_organization_id(request)
         await sync_to_async(_require_membership)(request, org_id)
     except _OrganizationNotFound as exc:
-        return 404, {"detail": str(exc), "code": "not_found"}
+        return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
     try:
         task = await sync_to_async(_service().get)(
             task_id, organization_id=org_id, owner_id=request.user.id
@@ -274,11 +276,11 @@ async def patch_scheduled_task(
             ),
             workspace=workspace,
         )
-        return 200, _task_out(updated)
+        return Status(200, _task_out(updated))
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ValueError as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @scheduled_task_router.delete(
@@ -287,24 +289,24 @@ async def patch_scheduled_task(
 )
 def delete_scheduled_task(request: HttpRequest, task_id: uuid.UUID):
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return _permission_denied(APIKeyPermission.HARNESS_RUN)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
     try:
         org_id = get_organization_id(request)
         _require_membership(request, org_id)
     except _OrganizationNotFound as exc:
-        return 404, {"detail": str(exc), "code": "not_found"}
+        return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
     try:
         service = _service()
         service.delete(
             service.get(task_id, organization_id=org_id, owner_id=request.user.id)
         )
-        return 204, None
+        return Status(204, None)
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ValueError as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @scheduled_task_router.post(
@@ -313,25 +315,25 @@ def delete_scheduled_task(request: HttpRequest, task_id: uuid.UUID):
 )
 async def run_scheduled_task(request: HttpRequest, task_id: uuid.UUID):
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return _permission_denied(APIKeyPermission.HARNESS_RUN)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
     try:
         org_id = get_organization_id(request)
         await sync_to_async(_require_membership)(request, org_id)
     except _OrganizationNotFound as exc:
-        return 404, {"detail": str(exc), "code": "not_found"}
+        return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
     try:
         service = _service()
         task = await sync_to_async(service.get)(
             task_id, organization_id=org_id, owner_id=request.user.id
         )
         run = await service.run_now(task)
-        return 202, _run_out(run)
+        return Status(202, _run_out(run))
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ValueError as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
 
 
 @scheduled_task_router.get(
@@ -340,14 +342,14 @@ async def run_scheduled_task(request: HttpRequest, task_id: uuid.UUID):
 )
 def list_scheduled_task_runs(request: HttpRequest, task_id: uuid.UUID):
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return _permission_denied(APIKeyPermission.HARNESS_READ)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     try:
         org_id = get_organization_id(request)
         _require_membership(request, org_id)
     except _OrganizationNotFound as exc:
-        return 404, {"detail": str(exc), "code": "not_found"}
+        return Status(404, {"detail": str(exc), "code": "not_found"})
     except (AuthenticationError, ValueError) as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})
     try:
         service = _service()
         task = service.get(
@@ -356,8 +358,8 @@ def list_scheduled_task_runs(request: HttpRequest, task_id: uuid.UUID):
             owner_id=request.user.id,
             include_deleted=True,
         )
-        return 200, [_run_out(run) for run in service.list_runs(task)]
+        return Status(200, [_run_out(run) for run in service.list_runs(task)])
     except NotFoundError as exc:
-        return 404, {"detail": exc.message, "code": exc.code}
+        return Status(404, {"detail": exc.message, "code": exc.code})
     except ValueError as exc:
-        return 400, {"detail": str(exc), "code": "validation_error"}
+        return Status(400, {"detail": str(exc), "code": "validation_error"})

@@ -12,7 +12,7 @@ from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
 from apps.plugins.services import PluginService
-from common.api_errors import api_key_permission_denied
+from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
@@ -31,7 +31,6 @@ from ..schemas.images import (
 )
 from ..services import get_runner_service
 from .common import (
-    error_status,
     get_owned_workspace_async,
     require_org_membership_async,
 )

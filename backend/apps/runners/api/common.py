@@ -9,20 +9,12 @@ from django.http import HttpRequest
 from ninja import Status
 
 from apps.organizations.services import OrganizationService
-from common.exceptions import ConflictError, NotFoundError, ServiceError
+from common.exceptions import ConflictError, NotFoundError
 from common.schemas import ErrorOut
 
 from ..exceptions import RunnerOfflineError, RunnerTimeoutError, WorkspaceStateError
 from ..models.workspaces import Workspace
 from ..services import get_runner_service
-
-
-def error_status(status: int, exc: ServiceError) -> Status[ErrorOut]:
-    """Return a service error as ``ErrorOut`` with the given HTTP status."""
-    return Status(
-        status,
-        ErrorOut(detail=exc.message, code=exc.code, gaps=getattr(exc, "gaps", None)),
-    )
 
 
 async def require_org_membership_async(request: HttpRequest, org_id: uuid.UUID) -> None:

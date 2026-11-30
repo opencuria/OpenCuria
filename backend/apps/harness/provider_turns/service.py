@@ -74,12 +74,11 @@ class ProviderTurnService:
             if len(ids) != len(set(ids)):
                 raise ValueError("A provider snapshot contains duplicate accounts")
             if ids:
-                accounts = self.repository.snapshot_accounts(ids)
-                rows = {str(row.id): row for row in accounts}
+                rows = self.accounts.account_records(ids)
                 if len(rows) != len(set(ids)):
                     raise ValueError("A selected provider account no longer exists")
                 for provider, account_id in parsed.items():
-                    account = rows[str(account_id)]
+                    account = rows[account_id]
                     if account.deleted_at is not None:
                         raise ValueError("A selected provider account was revoked")
                     if account.organization_id != organization_id:
@@ -107,11 +106,49 @@ class ProviderTurnService:
         account_id: uuid.UUID | str | None,
         provider: str | None = None,
     ) -> None:
-        """Record the exact account before a provider request begins."""
+        """Record the exact account before a provider request begins.
+
+        Raises :class:`ProviderAccountRevokedError` when the account is outside
+        the answer snapshot or was removed, moved or unshared meanwhile; the
+        turn is then flagged for cancellation.
+        """
+        if account_id is None:
+            return
         try:
-            self.repository.register_use(turn_id, account_id, provider)
+            parsed_id = uuid.UUID(str(account_id))
+            with self.repository.admission_transaction():
+                turn = self.repository.lock_turn(turn_id)
+                account = self.accounts.account_records([parsed_id]).get(parsed_id)
+                snapshot = turn.account_ids or {}
+                actual_provider = provider or (account.provider if account else "")
+                if provider is None:
+                    actual_provider = next(
+                        (
+                            key
+                            for key, value in snapshot.items()
+                            if value == str(parsed_id)
+                        ),
+                        actual_provider,
+                    )
+                if snapshot.get(actual_provider) != str(parsed_id):
+                    raise ValueError("The provider account is outside this snapshot")
+                rejected = (
+                    not turn.active
+                    or turn.cancel_requested
+                    or account is None
+                    or account.deleted_at is not None
+                    or account.organization_id != turn.organization_id
+                    or account.provider != actual_provider
+                    or account.user_id not in (None, turn.initiated_by_id)
+                )
+                if rejected:
+                    self.repository.mark_revoked(turn, parsed_id)
+                else:
+                    self.repository.add_dependency(turn, parsed_id)
         except ValueError as exc:
             raise ProviderAccountRevokedError() from exc
+        if rejected:
+            raise ProviderAccountRevokedError()
 
     def cancellation_reason(self, turn_id: uuid.UUID | str) -> str:
         """Check durable cancellation state for one live answer."""

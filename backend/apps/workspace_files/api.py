@@ -8,10 +8,11 @@ from __future__ import annotations
 import uuid
 
 from django.http import HttpRequest
-from ninja import Router
+from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from common.api_errors import api_key_permission_denied, error_status
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
@@ -22,16 +23,8 @@ workspace_file_router = Router(tags=["workspace-files"])
 _ERRORS = {code: ErrorOut for code in (400, 403, 404, 409, 413, 503)}
 
 
-def _denied(permission: APIKeyPermission) -> tuple[int, ErrorOut]:
-    return 403, ErrorOut(
-        detail=f"API key lacks permission: {permission.value}",
-        code="permission_denied",
-    )
-
-
-def _refused(error: FileAccessError) -> tuple[int, ErrorOut]:
-    status = error.status if error.status in _ERRORS else 503
-    return status, ErrorOut(detail=error.message, code=error.code)
+def _refused(error: FileAccessError) -> Status[ErrorOut]:
+    return error_status(error.status if error.status in _ERRORS else 503, error)
 
 
 @workspace_file_router.post(
@@ -44,7 +37,7 @@ async def create_file_links(
 ):
     """Describe paths and return signed URLs to stream, download or preview them."""
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_READ):
-        return _denied(APIKeyPermission.WORKSPACES_READ)
+        return api_key_permission_denied(APIKeyPermission.WORKSPACES_READ.value)
     try:
         links = await get_workspace_file_service().links(
             workspace_id,
@@ -54,9 +47,12 @@ async def create_file_links(
         )
     except FileAccessError as exc:
         return _refused(exc)
-    return 200, FileLinksOut(
-        files=[FileLinkOut(**link.__dict__) for link in links.files],
-        expires_at=links.expires_at,
+    return Status(
+        200,
+        FileLinksOut(
+            files=[FileLinkOut(**link.__dict__) for link in links.files],
+            expires_at=links.expires_at,
+        ),
     )
 
 
@@ -78,7 +74,7 @@ async def create_git_file_link(
     side without the file is a link with ``error="file_not_found"``.
     """
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_GIT_READ):
-        return _denied(APIKeyPermission.WORKSPACES_GIT_READ)
+        return api_key_permission_denied(APIKeyPermission.WORKSPACES_GIT_READ.value)
     try:
         links = await get_workspace_file_service().git_link(
             workspace_id,
@@ -90,9 +86,12 @@ async def create_git_file_link(
         )
     except FileAccessError as exc:
         return _refused(exc)
-    return 200, FileLinksOut(
-        files=[FileLinkOut(**link.__dict__) for link in links.files],
-        expires_at=links.expires_at,
+    return Status(
+        200,
+        FileLinksOut(
+            files=[FileLinkOut(**link.__dict__) for link in links.files],
+            expires_at=links.expires_at,
+        ),
     )
 
 
@@ -106,7 +105,7 @@ async def create_file_upload(
 ):
     """Return a URL that accepts exactly ``size`` bytes for the target file."""
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_UPDATE):
-        return _denied(APIKeyPermission.WORKSPACES_UPDATE)
+        return api_key_permission_denied(APIKeyPermission.WORKSPACES_UPDATE.value)
     try:
         link = await get_workspace_file_service().create_upload(
             workspace_id,
@@ -119,6 +118,11 @@ async def create_file_upload(
         )
     except FileAccessError as exc:
         return _refused(exc)
-    return 200, FileUploadOut(
-        upload_url=link.upload_url, expires_at=link.expires_at, max_bytes=link.max_bytes
+    return Status(
+        200,
+        FileUploadOut(
+            upload_url=link.upload_url,
+            expires_at=link.expires_at,
+            max_bytes=link.max_bytes,
+        ),
     )
