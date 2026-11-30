@@ -1,0 +1,142 @@
+"""Correlated ``harness:process_*`` RPCs between the backend and runners."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from typing import TYPE_CHECKING
+
+import structlog
+
+from common.exceptions import ConflictError
+
+from ..infra.rpc_registry import PendingProcessRequest
+
+if TYPE_CHECKING:
+    from ...models.runners import Runner
+    from ..infra.ownership import OwnershipService
+    from ..infra.rpc_registry import RpcRegistryService
+    from ..ports import RunnerTransport
+
+logger = structlog.get_logger(__name__)
+
+
+def process_log_paths(
+    process_id: uuid.UUID,
+    run_count: int,
+) -> tuple[str, str]:
+    """Return the absolute (log_path, exit_path) for a process run.
+
+    Every run gets ``<id>_r<run>.log`` so earlier logs are never
+    overwritten or deleted.
+    """
+    base = f"/workspace/.opencuria/processes/{process_id}_r{run_count}"
+    return (f"{base}.log", f"{base}.exit")
+
+
+class ProcessRpc:
+    """Emit process RPCs and resolve their results by request id.
+
+    Runner ``harness:process_*`` handlers only emit ``*_result`` events (no
+    Socket.IO ACK payload), so requests correlate via futures stored in
+    ``rpc_registry.process_pending``.
+    """
+
+    #: Timeout of commands (start, stop) and of live reads (list, get, verify).
+    RPC_TIMEOUT_SECONDS = 30
+    LIVE_TIMEOUT_SECONDS = 10
+    RESULT_EVENTS = frozenset(
+        {
+            "harness:process_start_result",
+            "harness:process_list_result",
+            "harness:process_get_result",
+            "harness:process_stop_result",
+            "harness:process_verify_result",
+        }
+    )
+
+    def __init__(
+        self,
+        *,
+        ownership: OwnershipService,
+        rpc_registry: RpcRegistryService,
+        runner_transport: RunnerTransport,
+    ) -> None:
+        self.ownership = ownership
+        self.rpc_registry = rpc_registry
+        self.runner_transport = runner_transport
+
+    def handle_reply(
+        self,
+        event: str,
+        data: dict,
+        runner_id: str | None = None,
+    ) -> bool:
+        """Route a harness:process_*_result reply to its waiter (sync).
+
+        Called from Socket.IO handlers via ``sync_to_async``. Validates
+        that the workspace belongs to the sending runner, then resolves
+        the correlated request future.
+        """
+        if event not in self.RESULT_EVENTS or not isinstance(data, dict):
+            return False
+        workspace_id = str(data.get("workspace_id", ""))
+        request_id = str(data.get("request_id", ""))
+        if not request_id:
+            logger.warning("%s rejected: missing request_id", event)
+            return False
+        pending = self.rpc_registry.process_pending.get(request_id)
+        if pending is None or pending.future.done():
+            return False
+        if (
+            workspace_id != pending.workspace_id
+            or event != pending.result_event
+            or (runner_id is not None and runner_id != pending.runner_id)
+        ):
+            logger.warning("%s rejected: process request context mismatch", event)
+            return False
+        if runner_id:
+            try:
+                workspace_uuid = uuid.UUID(workspace_id)
+            except (ValueError, TypeError):
+                logger.warning(
+                    "%s rejected: invalid workspace_id %s",
+                    event,
+                    workspace_id,
+                )
+                return False
+            if not self.ownership.validate_harness_workspace_runner(
+                workspace_uuid, runner_id
+            ):
+                return False
+        return self.rpc_registry.resolve_process_future(request_id, data)
+
+    async def call(
+        self,
+        *,
+        request_id: str,
+        event: str,
+        payload: dict,
+        runner: Runner,
+        timeout: float,
+    ) -> dict:
+        """Emit a process RPC and wait for its correlated result."""
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future = loop.create_future()
+        self.rpc_registry.process_pending[request_id] = PendingProcessRequest(
+            future=future,
+            workspace_id=str(payload["workspace_id"]),
+            result_event=f"{event}_result",
+            runner_id=str(runner.id),
+        )
+        try:
+            await self.runner_transport.emit_to_runner(runner, event, payload)
+            return await asyncio.wait_for(future, timeout)
+        except asyncio.TimeoutError as exc:
+            raise ConflictError(
+                f"Runner did not respond to '{event}' within {timeout:.0f}s"
+            ) from exc
+        finally:
+            self.rpc_registry.process_pending.pop(request_id, None)
+            if not future.done():
+                future.cancel()

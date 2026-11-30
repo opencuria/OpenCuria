@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from ..infra.ownership import OwnershipService
     from ..infra.session_store import SessionStoreService
     from .credential_sync import CredentialSyncService
-    from .process_manager import ProcessManagerService
+    from .process_state import ProcessStateService
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ class WorkspaceResultService:
         credential_sync: CredentialSyncService,
         frontend_bus: FrontendBusService,
         ownership: OwnershipService,
-        process_manager: ProcessManagerService,
+        process_state: ProcessStateService,
         session_store: SessionStoreService,
     ) -> None:
         """Compose this service from explicit collaborators."""
@@ -50,7 +50,7 @@ class WorkspaceResultService:
         self.credential_sync = credential_sync
         self.frontend_bus = frontend_bus
         self.ownership = ownership
-        self.process_manager = process_manager
+        self.process_state = process_state
         self.session_store = session_store
 
     def _pending_result_task(
@@ -145,7 +145,7 @@ class WorkspaceResultService:
             self.credential_sync.pending_inject.discard(
                 (str(workspace.runner_id), str(workspace.id))
             )
-            self.process_manager.mark_processes_killed(
+            self.process_state.mark_processes_killed(
                 str(workspace.id), reason="workspace_stopped"
             )
         self.session_store.cleanup_desktop_state(workspace_id)
@@ -336,7 +336,7 @@ class WorkspaceResultService:
                 RecreateService.removed(workspace)
             else:
                 self.workspaces.mark_deleted(workspace.id)
-            self.process_manager.mark_processes_killed(
+            self.process_state.mark_processes_killed(
                 str(workspace.id), reason="workspace_removed"
             )
         self.session_store.cleanup_desktop_state(workspace_id)

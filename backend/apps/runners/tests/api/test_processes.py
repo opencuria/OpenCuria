@@ -39,7 +39,7 @@ def rpc(monkeypatch) -> AsyncMock:
     """Process RPCs of the real service; every runner call returns a pid."""
     service = RunnerService()
     rpc = AsyncMock(return_value={"pid": 4242})
-    service.process_manager._await_process_result = rpc
+    service.process_rpc.call = rpc
     monkeypatch.setattr("apps.runners.services._runner_service", service)
     return rpc
 
@@ -104,7 +104,9 @@ def test_list_restart_stop_and_delete_a_definition(client, rpc, workspace, proce
 
     stopped = client.post(_url(workspace, "{process_id}/stop/", process.id))
     assert stopped.json()["status"] == ProcessStatus.KILLED
-    assert client.delete(_url(workspace, "{process_id}/", process.id)).status_code == 204
+    assert (
+        client.delete(_url(workspace, "{process_id}/", process.id)).status_code == 204
+    )
     assert not WorkspaceProcess.objects.filter(id=process.id).exists()
 
 

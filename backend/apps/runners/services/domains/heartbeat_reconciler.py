@@ -28,7 +28,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
 if TYPE_CHECKING:
     from ...repositories.runners import RunnerRepository
     from ...repositories.workspaces import WorkspaceRepository
-    from ..domains.process_manager import ProcessManagerService
+    from ..domains.process_state import ProcessStateService
     from ..domains.runner_lifecycle import RunnerLifecycleService
     from ..domains.workspace_lifecycle import WorkspaceLifecycleService
     from ..infra.frontend_bus import FrontendBusService
@@ -46,7 +46,7 @@ class HeartbeatReconcilerService:
         runners: type[RunnerRepository],
         workspaces: type[WorkspaceRepository],
         frontend_bus: FrontendBusService,
-        process_manager: ProcessManagerService,
+        process_state: ProcessStateService,
         runner_lifecycle: RunnerLifecycleService,
         session_store: SessionStoreService,
         workspace_lifecycle: WorkspaceLifecycleService,
@@ -55,7 +55,7 @@ class HeartbeatReconcilerService:
         self.runners = runners
         self.workspaces = workspaces
         self.frontend_bus = frontend_bus
-        self.process_manager = process_manager
+        self.process_state = process_state
         self.runner_lifecycle = runner_lifecycle
         self.session_store = session_store
         self.workspace_lifecycle = workspace_lifecycle
@@ -286,7 +286,7 @@ class HeartbeatReconcilerService:
                     effective = new_status
                     if effective == WorkspaceStatus.STOPPED:
                         try:
-                            self.process_manager.mark_processes_killed(
+                            self.process_state.mark_processes_killed(
                                 ws_id_str, reason="workspace_stopped"
                             )
                         except Exception:
@@ -331,12 +331,10 @@ class HeartbeatReconcilerService:
                     and new_status == WorkspaceStatus.RUNNING
                 ):
                     try:
-                        _, vanished = (
-                            self.process_manager.reconcile_workspace_processes(
-                                ws_id_str, reported_processes
-                            )
+                        _, vanished = self.process_state.reconcile_workspace_processes(
+                            ws_id_str, reported_processes
                         )
-                        self.process_manager.sweep_unconfirmed_processes(ws_id_str)
+                        self.process_state.sweep_unconfirmed_processes(ws_id_str)
                         if vanished:
                             pending_vanished.setdefault(ws_id_str, []).extend(vanished)
                     except Exception:
@@ -418,7 +416,7 @@ class HeartbeatReconcilerService:
                 continue
             try:
                 changed.extend(
-                    await self.process_manager.reverify_vanished_processes(
+                    await self.process_state.reverify_vanished_processes(
                         workspace_uuid, rows
                     )
                 )

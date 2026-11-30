@@ -125,7 +125,7 @@ async def test_capture_blocks_live_processes(interaction_service, method):
         pid=123,
     )
     service.process_manager._resolve_process = AsyncMock(return_value=process)
-    service.process_manager._await_process_result = AsyncMock()
+    service.process_rpc.call = AsyncMock()
     args = (
         (workspace.id,)
         if method == "list_processes"
@@ -134,7 +134,7 @@ async def test_capture_blocks_live_processes(interaction_service, method):
     kwargs = {"name": "test"} if method == "start_process" else {}
     with pytest.raises(ConflictError):
         await getattr(service.process_manager, method)(*args, **kwargs)
-    service.process_manager._await_process_result.assert_not_awaited()
+    service.process_rpc.call.assert_not_awaited()
     service.runner_transport.emit_to_runner.assert_not_awaited()
 
 
@@ -209,9 +209,7 @@ async def test_new_proxy_requests_blocked_after_auth(monkeypatch, scope_type):
 @pytest.mark.parametrize("idle", [False, True])
 async def test_existing_tunnel_retires_during_capture(monkeypatch, idle):
     sio = AsyncMock()
-    monkeypatch.setattr(
-        "common.realtime.get_sio_server", lambda: sio
-    )
+    monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     monkeypatch.setattr(
         desktop_proxy, "_desktop_workspace_available", AsyncMock(return_value=False)
     )
@@ -263,21 +261,17 @@ async def test_internal_session_cleanup_can_settle_during_capture(interaction_se
     service.processes = Mock()
     service.process_manager.processes = service.processes
     service.processes.list_running_session_processes.return_value = [row]
-    service.process_manager._stop_running_process = AsyncMock(return_value=row)
+    service.process_state.stop_running = AsyncMock(return_value=row)
     assert await service.process_manager.stop_session_processes(
         workspace.id, uuid.uuid4()
     ) == [row]
-    service.process_manager._stop_running_process.assert_awaited_once_with(
-        workspace, row
-    )
+    service.process_state.stop_running.assert_awaited_once_with(workspace, row)
 
 
 @pytest.mark.asyncio
 async def test_idle_tunnel_detects_capture_acquired_after_connection(monkeypatch):
     sio = AsyncMock()
-    monkeypatch.setattr(
-        "common.realtime.get_sio_server", lambda: sio
-    )
+    monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     availability = AsyncMock(side_effect=[True, False])
     monkeypatch.setattr(desktop_proxy, "_desktop_workspace_available", availability)
 

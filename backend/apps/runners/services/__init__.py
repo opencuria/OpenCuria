@@ -31,6 +31,8 @@ from .domains.git_operations import GitOperationsService
 from .domains.heartbeat_reconciler import HeartbeatReconcilerService
 from .domains.image_lifecycle import ImageLifecycleService
 from .domains.process_manager import ProcessManagerService
+from .domains.process_rpc import ProcessRpc
+from .domains.process_state import ProcessStateService
 from .domains.runner_lifecycle import RunnerLifecycleService
 from .domains.stream_transport import StreamTransportService
 from .domains.terminal_sessions import TerminalSessionsService
@@ -135,14 +137,26 @@ class RunnerService:
             harness=self._harness,
             runner_transport=self.runner_transport,
         )
-        self.process_manager = ProcessManagerService(
+        self.process_rpc = ProcessRpc(
+            ownership=self.ownership,
+            rpc_registry=self.rpc_registry,
+            runner_transport=self.runner_transport,
+        )
+        self.process_state = ProcessStateService(
             processes=repositories.processes,
             workspaces=repositories.workspaces,
             frontend_bus=self.frontend_bus,
             harness=self._harness,
             ownership=self.ownership,
-            rpc_registry=self.rpc_registry,
-            runner_transport=self.runner_transport,
+            rpc=self.process_rpc,
+        )
+        self.process_manager = ProcessManagerService(
+            processes=repositories.processes,
+            workspaces=repositories.workspaces,
+            frontend_bus=self.frontend_bus,
+            ownership=self.ownership,
+            rpc=self.process_rpc,
+            state=self.process_state,
         )
         self.stream_transport = StreamTransportService(
             workspaces=repositories.workspaces,
@@ -158,7 +172,7 @@ class RunnerService:
             frontend_bus=self.frontend_bus,
             harness=self._harness,
             ownership=self.ownership,
-            process_manager=self.process_manager,
+            process_state=self.process_state,
             runner_transport=self.runner_transport,
             task_dispatch=self.task_dispatch,
         )
@@ -174,7 +188,7 @@ class RunnerService:
             credential_sync=self.credential_sync,
             frontend_bus=self.frontend_bus,
             ownership=self.ownership,
-            process_manager=self.process_manager,
+            process_state=self.process_state,
             session_store=self.session_store,
         )
         self.file_transfer = FileTransferService(
@@ -207,7 +221,7 @@ class RunnerService:
             runners=repositories.runners,
             workspaces=repositories.workspaces,
             frontend_bus=self.frontend_bus,
-            process_manager=self.process_manager,
+            process_state=self.process_state,
             runner_lifecycle=self.runner_lifecycle,
             session_store=self.session_store,
             workspace_lifecycle=self.workspace_lifecycle,

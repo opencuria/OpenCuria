@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from ..infra.task_dispatch import TaskDispatchService
     from ..ports import HarnessGateway, RunnerTransport
     from .credential_sync import CredentialSyncService
-    from .process_manager import ProcessManagerService
+    from .process_state import ProcessStateService
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ class WorkspaceLifecycleService:
         frontend_bus: FrontendBusService,
         harness: Callable[[], HarnessGateway],
         ownership: OwnershipService,
-        process_manager: ProcessManagerService,
+        process_state: ProcessStateService,
         runner_transport: RunnerTransport,
         task_dispatch: TaskDispatchService,
     ) -> None:
@@ -100,7 +100,7 @@ class WorkspaceLifecycleService:
         self.frontend_bus = frontend_bus
         self.harness = harness
         self.ownership = ownership
-        self.process_manager = process_manager
+        self.process_state = process_state
         self.runner_transport = runner_transport
         self.task_dispatch = task_dispatch
 
@@ -241,7 +241,7 @@ class WorkspaceLifecycleService:
 
         # Side effects occur only after the final DB configuration is committed.
         if qemu_changed and workspace.status == WorkspaceStatus.RUNNING:
-            await sync_to_async(self.process_manager.mark_processes_killed)(
+            await sync_to_async(self.process_state.mark_processes_killed)(
                 str(workspace_id), reason="workspace_reconfigured"
             )
             task = workspace._lifecycle_task

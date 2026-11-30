@@ -19,11 +19,11 @@ REPLIES = [
     ("harness:desktop_action_result", "handle_harness_reply"),
     ("workspace:artifact_ensure_result", "handle_harness_reply"),
     ("git:operation_result", "handle_git_reply"),
-    ("harness:process_start_result", "handle_process_reply"),
-    ("harness:process_list_result", "handle_process_reply"),
-    ("harness:process_get_result", "handle_process_reply"),
-    ("harness:process_stop_result", "handle_process_reply"),
-    ("harness:process_verify_result", "handle_process_reply"),
+    ("harness:process_start_result", "handle_reply"),
+    ("harness:process_list_result", "handle_reply"),
+    ("harness:process_get_result", "handle_reply"),
+    ("harness:process_stop_result", "handle_reply"),
+    ("harness:process_verify_result", "handle_reply"),
     ("workspace:stream_output", "handle_stream_reply"),
     ("workspace:stream_closed", "handle_stream_reply"),
 ]
@@ -43,9 +43,7 @@ def rpc_socket(monkeypatch, runner):
             handle_harness_reply=consumers["handle_harness_reply"]
         ),
         git_operations=SimpleNamespace(handle_git_reply=consumers["handle_git_reply"]),
-        process_manager=SimpleNamespace(
-            handle_process_reply=consumers["handle_process_reply"]
-        ),
+        process_rpc=SimpleNamespace(handle_reply=consumers["handle_reply"]),
         stream_transport=SimpleNamespace(
             handle_stream_reply=consumers["handle_stream_reply"],
             pace_stream_reply=AsyncMock(),
