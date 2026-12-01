@@ -419,6 +419,15 @@ export function ComposerDismissArea({
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  dock: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  // Fills the layout so the keyboard lifts the composer inside the dock's
+  // bounds: Android hands taps to native controls only within every ancestor.
+  dock: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    justifyContent: "flex-end",
+  },
   scrim: { position: "absolute", left: 0, right: 0, top: -18, bottom: 0 },
 });

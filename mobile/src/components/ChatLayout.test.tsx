@@ -103,6 +103,21 @@ describe("ChatLayout", () => {
     });
   });
 
+  it("keeps the lifted composer inside the dock's bounds so native controls get taps", () => {
+    renderLayout();
+    // A dock only as tall as the composer would leave the lifted composer
+    // outside its bounds, where Android drops taps on native controls.
+    expect(screen.getByTestId("chat-dock")).toHaveStyle({
+      position: "absolute",
+      top: 0,
+      bottom: 0,
+      justifyContent: "flex-end",
+    });
+    expect(screen.getByTestId("chat-dock").props.pointerEvents).toBe(
+      "box-none",
+    );
+  });
+
   it("closes the keyboard before revealing the newest message after a send", async () => {
     const order: string[] = [];
     (KeyboardController.dismiss as jest.Mock).mockImplementationOnce(() => {
