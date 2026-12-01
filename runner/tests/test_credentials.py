@@ -24,7 +24,7 @@ async def test_hung_credential_io_times_out_and_later_sync_can_succeed(stage: st
     async def execute(*args, **kwargs):
         nonlocal calls
         calls += 1
-        if hanging and (stage == "scrub" or stage == "install" and calls == 2):
+        if hanging and (stage == "scrub" or (stage == "install" and calls == 2)):
             await block()
         return 0, ""
 

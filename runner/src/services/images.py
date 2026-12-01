@@ -68,7 +68,6 @@ class ImageManager:
 
         Returns a dict containing ``image_path``.
         """
-
         if not image_path.strip():
             raise RuntimeError("image_path is required for qemu image builds")
         if self._runtime is None:
@@ -147,7 +146,6 @@ class ImageManager:
 
         Returns 'deleted' or 'already_absent' to indicate the result.
         """
-
         if not image_ref.strip():
             raise RuntimeError("image_ref is required for qemu image deletion")
         if self._runtime is None:

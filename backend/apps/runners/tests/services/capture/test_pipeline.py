@@ -47,7 +47,8 @@ def test_automatic_stop_capture_resume(service, runner, workspace):
     assert req.image.status == "ready"
     recreate = WorkspaceRecreateRequest.objects.get(workspace=workspace)
     workspace.refresh_from_db()
-    assert recreate.reason == "capture" and recreate.phase == "remove"
+    assert recreate.reason == "capture"
+    assert recreate.phase == "remove"
     assert recreate.final_running is True
     assert recreate.child.type == "remove_workspace"
     assert workspace.pending_base_image_instance_id == req.image_id
@@ -64,7 +65,8 @@ def test_unknown_capture_fences_and_suppressed_resume(
     CaptureService.tick()
     req = CaptureRequest.objects.get(workspace=ws)
     ws.refresh_from_db()
-    assert req.phase == "capture" and ws.current_task_id == task.id
+    assert req.phase == "capture"
+    assert ws.current_task_id == task.id
     assert "Unknown" in req.diagnostic
 
 
@@ -205,7 +207,8 @@ def test_capture_resume_child_retains_exact_qemu_resources(
     workspace.refresh_from_db()
     assert req.phase == "completed"
     assert "stays on its previous version" in req.diagnostic
-    assert workspace.current_task_id is None and workspace.status == "running"
+    assert workspace.current_task_id is None
+    assert workspace.status == "running"
     assert not WorkspaceRecreateRequest.objects.filter(workspace=workspace).exists()
 
 
@@ -237,7 +240,8 @@ def test_full_success_holds_parent_until_recovery(
             workspace.id, "capture"
         )
     request = CaptureRequest.objects.get(workspace=workspace)
-    assert request.prior_running and request.phase == "stop"
+    assert request.prior_running
+    assert request.phase == "stop"
     assert request.child_id == stop.id
     for phase, event, extra, status in [
         ("stop", "workspace:stopped", {"credentials_present": False}, "stopped"),
@@ -330,15 +334,19 @@ def test_full_success_holds_parent_until_recovery(
             for c in frontend.call_args_list
             if c.args[0] == "workspace:operation_changed"
         ]
-        assert operations and set(operations) == {"capturing_image"}
+        assert operations
+        assert set(operations) == {"capturing_image"}
         with django_capture_on_commit_callbacks(execute=True):
             async_to_sync(RecoveryService().tick)(sio_mock)
     request.refresh_from_db()
     workspace.refresh_from_db()
     capture = CaptureRequest.objects.get(workspace=workspace)
-    assert request.phase == "completed" and not request.diagnostic
-    assert capture.phase == "completed" and capture.image.status == "ready"
-    assert workspace.status == "running" and workspace.current_task_id is None
+    assert request.phase == "completed"
+    assert not request.diagnostic
+    assert capture.phase == "completed"
+    assert capture.image.status == "ready"
+    assert workspace.status == "running"
+    assert workspace.current_task_id is None
     assert workspace.active_operation is None
     assert workspace.base_image_instance_id == capture.image_id
     assert workspace.pending_base_image_instance_id is None
@@ -347,7 +355,8 @@ def test_full_success_holds_parent_until_recovery(
         for c in frontend.call_args_list
         if c.args[0] == "workspace:operation_changed"
     ]
-    assert operations[-1] is None and operations.count(None) == 1
+    assert operations[-1] is None
+    assert operations.count(None) == 1
     assert Task.objects.filter(workspace=workspace).count() == 4
 
 
@@ -358,7 +367,8 @@ def test_stopped_capture_final_clear_without_resume(service, runner, stopped_wor
     ws.save()
     _, child = CaptureService.allocate(ws.id, "capture", has_busy_agent=has_busy_agent)
     request = CaptureRequest.objects.get(workspace=ws)
-    assert not request.prior_running and request.phase == "capture"
+    assert not request.prior_running
+    assert request.phase == "capture"
     assert result(
         service,
         runner,
@@ -369,12 +379,14 @@ def test_stopped_capture_final_clear_without_resume(service, runner, stopped_wor
         size_bytes=123,
     )
     ws.refresh_from_db()
-    assert ws.current_task_id is None and ws.active_operation == "capturing_image"
+    assert ws.current_task_id is None
+    assert ws.active_operation == "capturing_image"
     assert CaptureService.tick() == []
     request.refresh_from_db()
     assert request.phase == "completed"
     recreate = WorkspaceRecreateRequest.objects.get(workspace=ws)
-    assert recreate.final_running is False and recreate.phase == "remove"
+    assert recreate.final_running is False
+    assert recreate.phase == "remove"
     ws.refresh_from_db()
     assert ws.active_operation == "capturing_image"
     assert Task.objects.filter(workspace=ws).count() == 2
@@ -461,7 +473,8 @@ def test_safe_failure_final_diagnostics_and_recovery_event(
     ) in request.diagnostic
     if not capture_failed:
         assert request.image.runner_ref == "/capture.qcow2"
-    assert workspace.current_task_id is None and workspace.active_operation is None
+    assert workspace.current_task_id is None
+    assert workspace.active_operation is None
     assert workspace.status == ("stopped" if restart_failed else "running")
     frontend.assert_any_call(
         "workspace:operation_changed",

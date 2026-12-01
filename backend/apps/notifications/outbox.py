@@ -229,8 +229,10 @@ class NotificationOutbox:
             # Do not replay old completions to newly registered installations.
             if occurred_at and (
                 device.created_at > occurred_at
-                or device.notifications_enabled_at is not None
-                and device.notifications_enabled_at > occurred_at
+                or (
+                    device.notifications_enabled_at is not None
+                    and device.notifications_enabled_at > occurred_at
+                )
             ):
                 continue
             if device.notifications_enabled and phase in ALERT_LABELS:

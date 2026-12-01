@@ -125,7 +125,8 @@ async def test_read_paginates_large_file_instead_of_rejecting() -> None:
     assert result.truncated is True
     assert result.output.startswith("0: line-0\n")
     next_offset = result.metadata["next_offset"]
-    assert isinstance(next_offset, int) and next_offset > 0
+    assert isinstance(next_offset, int)
+    assert next_offset > 0
     page2 = await tool.execute(
         {"path": "/workspace/big.py", "offset": next_offset},
         _ctx(accessor),

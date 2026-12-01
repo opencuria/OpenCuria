@@ -33,8 +33,10 @@ async def test_worker_readiness_watchdog_and_recovery_after_failed_tick(
     notifications = [call.args[0] for call in notify.call_args_list]
     assert notifications[0].startswith("STATUS=")
     assert "WATCHDOG=1" not in notifications[0]
-    assert "READY=1" in notifications[1] and "WATCHDOG=1" in notifications[1]
-    assert "WATCHDOG=1" in notifications[2] and "READY=1" not in notifications[2]
+    assert "READY=1" in notifications[1]
+    assert "WATCHDOG=1" in notifications[1]
+    assert "WATCHDOG=1" in notifications[2]
+    assert "READY=1" not in notifications[2]
     assert [call.args[0] for call in sleep.call_args_list] == [4, 2, 2]
     assert service.tick.await_count == 3
     assert broker.ping.await_count == 3

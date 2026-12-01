@@ -95,15 +95,18 @@ class ClaudeToolHooks:
         permission_action = bridge.action_scope(
             policy_source, arguments, display_action=safe_action
         )
-        if agent.name == "explore":
-            if is_mcp or source in {"Write", "Edit", "NotebookEdit"}:
-                decision = DENY
-            elif source == "Bash" and not shell_command_is_explore_safe(
-                str(arguments.get("command") or "")
-            ):
-                decision = DENY
-            elif source in {"Task", "Agent"}:
-                decision = DENY
+        if agent.name == "explore" and (
+            is_mcp
+            or source in {"Write", "Edit", "NotebookEdit"}
+            or (
+                source == "Bash"
+                and not shell_command_is_explore_safe(
+                    str(arguments.get("command") or "")
+                )
+            )
+            or source in {"Task", "Agent"}
+        ):
+            decision = DENY
         if not is_mcp and source == "Skill":
             skill = str(arguments.get("skill", "") or "")
             if agent.name == "explore" or skill not in engine._managed_skill_names:

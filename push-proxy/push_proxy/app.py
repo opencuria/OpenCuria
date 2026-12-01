@@ -430,5 +430,5 @@ def create_app(
 
 
 def create_app_from_env() -> Starlette:
-    """uvicorn factory: fail fast on invalid settings."""
+    """Uvicorn factory: fail fast on invalid settings."""
     return create_app(load_settings(os.environ))

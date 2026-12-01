@@ -527,7 +527,8 @@ async def test_claude_run_hands_the_steering_channel_to_the_engine(
     )
     kinds = [part.type for part in parts]
     steer_index = kinds.index("steer")
-    assert "text" in kinds[:steer_index] and "text" in kinds[steer_index + 1 :]
+    assert "text" in kinds[:steer_index]
+    assert "text" in kinds[steer_index + 1 :]
     assert parts[steer_index].output == "also add tests"
     assert parts[steer_index].call_id == entry.id
     assert service.list_pending_steers(session.id) == []
@@ -694,7 +695,8 @@ async def test_late_claude_steer_uses_a_new_provider_turn_after_settlement(
     assert first_turn.id != second_turn.id
     assert first_turn.account_ids["claude-agent"] != str(second.id)
     assert second_turn.account_ids["claude-agent"] == str(second.id)
-    assert not first_turn.active and not second_turn.active
+    assert not first_turn.active
+    assert not second_turn.active
     assert first_turn.holder_tokens == second_turn.holder_tokens == []
     assert registry.created[0][1]["auth_env"] == {
         "ANTHROPIC_API_KEY": "test-claude-token"

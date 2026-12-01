@@ -111,7 +111,7 @@ async def test_many_images_use_only_paths_without_reads(harness: str) -> None:
         f"/workspace/image-{index}.png"
         for index in range(media.MAX_USER_IMAGE_BLOCKS + 1)
     ]
-    accessor = MediaAccessor({path: TINY_PNG for path in paths})
+    accessor = MediaAccessor(dict.fromkeys(paths, TINY_PNG))
     blocks = await _input(
         harness,
         " ".join(f"@file:{path}" for path in paths[8:]),
@@ -185,7 +185,7 @@ async def test_aggregate_image_budget_falls_back_without_losing_paths(
     blocks = await _input(
         harness,
         " ".join(f"@file:{path}" for path in paths),
-        MediaAccessor({path: TINY_PNG for path in paths}),
+        MediaAccessor(dict.fromkeys(paths, TINY_PNG)),
     )
     assert 0 < len(_images(blocks)) < len(paths)
     assert all(path in _text(blocks) for path in paths)

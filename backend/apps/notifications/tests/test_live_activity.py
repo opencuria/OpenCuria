@@ -266,7 +266,8 @@ def test_a_checked_off_run_leaves_when_its_time_is_up(setup, device, device_keys
     (expiry,) = expiries(device)
     due = policy.activity_expiry(message.completed_at)
     assert expiry.event_key == f"expire:{int(due.timestamp())}"
-    assert expiry.kind == "activity" and expiry.attempts == 0
+    assert expiry.kind == "activity"
+    assert expiry.attempts == 0
     assert expiry.payload == {"organization_id": str(device.organization_id)}
     assert expiry.available_at == expiry.due_at == due
     drain(delivery)

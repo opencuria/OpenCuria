@@ -15,7 +15,21 @@ _CRON_SEARCH_DAYS = 366 * 9
 _MONTH_NAMES = {
     name: index
     for index, name in enumerate(
-        "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(), start=1
+        [
+            "JAN",
+            "FEB",
+            "MAR",
+            "APR",
+            "MAY",
+            "JUN",
+            "JUL",
+            "AUG",
+            "SEP",
+            "OCT",
+            "NOV",
+            "DEC",
+        ],
+        start=1,
     )
 }
 _DAY_NAMES = {
@@ -251,7 +265,7 @@ def next_occurrence(
 
     current = after.astimezone(zone).date()
     # Seven days finds at least one weekly weekday; extra space handles DST gaps.
-    for offset in range(0, 15):
+    for offset in range(15):
         day = current + timedelta(days=offset)
         if recurrence == "weekly" and day.weekday() not in days:
             continue

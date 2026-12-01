@@ -190,7 +190,8 @@ async def test_repo_history_pages_filters_and_clamps(ws: GitWorkspace) -> None:
         commit_file(repo, f"f{index}.txt", "x\n", f"c{index}")
 
     page = await ws.op("repo_history", history_limit=2, history_skip=1)
-    assert len(page["commits"]) == 2 and page["has_more"]
+    assert len(page["commits"]) == 2
+    assert page["has_more"]
     assert (page["history_limit"], page["history_skip"], page["repo_path"]) == (
         2,
         1,
@@ -287,7 +288,8 @@ def test_snapshot_batch_matches_separate_commands(tmp_path: Path) -> None:
     reads = parse_git_reads(
         _run(argv, tmp_path)[1], MARKER, count=4, stop_on_first_error=True
     )
-    assert len(reads) == 1 and reads[0][0] == 128
+    assert len(reads) == 1
+    assert reads[0][0] == 128
     assert "not a git repository" in reads[0][1]
 
 

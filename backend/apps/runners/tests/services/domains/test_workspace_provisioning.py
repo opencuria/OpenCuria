@@ -81,7 +81,8 @@ async def test_create_pins_the_image_and_dispatches_a_durable_command(
         TaskStatus.IN_PROGRESS,
     )
     _, payload = sio_mock.emit.await_args.args[:2]
-    assert payload["env_vars"] == {} and payload["files"] == payload["ssh_keys"] == []
+    assert payload["env_vars"] == {}
+    assert payload["files"] == payload["ssh_keys"] == []
     command = task.lifecyclecommand
     assert command.event == "task:create_workspace"
     assert command.payload["repos"] == ["https://github.com/test/repo"]
@@ -254,7 +255,8 @@ async def test_clone_never_restores_credentials_from_the_source(
 
     assert workspace.credentials.count() == 0
     _, payload = sio_mock.emit.await_args.args[:2]
-    assert payload["env_vars"] == {} and payload["files"] == payload["ssh_keys"] == []
+    assert payload["env_vars"] == {}
+    assert payload["files"] == payload["ssh_keys"] == []
 
 
 async def test_clone_with_missing_plugin_credentials_rolls_back_everything(

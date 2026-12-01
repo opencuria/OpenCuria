@@ -92,13 +92,15 @@ def test_transient_delivery_retries_then_acknowledges(setup, device):
     delivery = NotificationDelivery(transport)
     assert asyncio.run(delivery.process_one())
     job = PushDelivery.objects.get(kind="alert")
-    assert job.status == "pending" and job.attempts == 1
+    assert job.status == "pending"
+    assert job.attempts == 1
     assert job.available_at > timezone.now()
     PushDelivery.objects.filter(id=job.id).update(available_at=timezone.now())
     transport.send.return_value = DeliveryResult("sent")
     assert asyncio.run(delivery.process_one())
     job.refresh_from_db()
-    assert job.status == "sent" and job.attempts == 2
+    assert job.status == "sent"
+    assert job.attempts == 2
 
 
 def test_retry_waits_as_long_as_the_proxy_asks(setup, device):

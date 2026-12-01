@@ -533,7 +533,8 @@ def test_missing_call_id_gets_best_effort_id() -> None:
     _, items = adapter._convert_messages(
         [LLMMessage(role="tool", content="ok", tool_call_id=None)]
     )
-    assert items and all(item.get("call_id") for item in items)
+    assert items
+    assert all(item.get("call_id") for item in items)
 
 
 def test_user_image_parts_become_input_image() -> None:

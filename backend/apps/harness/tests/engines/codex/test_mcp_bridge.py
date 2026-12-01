@@ -129,7 +129,8 @@ async def test_native_mcp_stays_direct_and_preserves_media_and_permissions(
     elif fails:
         output = str(requests[-1]["input"][-1])
         assert "example" in output
-        assert "args:" not in output and "failed:" not in output
+        assert "args:" not in output
+        assert "failed:" not in output
         assert len([e for e in events if e["type"] == "tool_error"]) == 1
     if mode == "plan" and not deny:
         assert len(permissions) == 1

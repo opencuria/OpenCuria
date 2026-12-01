@@ -23,7 +23,8 @@ def test_configuration_rechecks_capture_hold_after_stale_preflight(
 ):
     service = WorkspaceConfigurationService()
     stale = service.workspaces.get_by_id(workspace.id)
-    assert not stale.active_operation and not stale.current_task_id
+    assert not stale.active_operation
+    assert not stale.current_task_id
     original_lock = workspace_configuration.lock_runner
 
     def acquire_capture_before_lock(runner_id):

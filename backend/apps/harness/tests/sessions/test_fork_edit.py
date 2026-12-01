@@ -161,7 +161,8 @@ async def test_fork_does_not_copy_todos_and_gates(harness_workspace) -> None:
     )
     assert pending_q == []
     # Source gates are untouched (fork rejects nothing, deletes nothing).
-    assert permission.id is not None and question.id is not None
+    assert permission.id is not None
+    assert question.id is not None
     assert (
         await sync_to_async(PermissionRequest.objects.get)(id=permission.id)
     ).status == "pending"

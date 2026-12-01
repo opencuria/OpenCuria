@@ -125,16 +125,18 @@ async def test_stdio_protocol_initialize_list_call():
     accessor = FakeAccessor(stream)
     async with anyio.create_task_group() as task_group:
         task_group.start_soon(_fake_mcp_server, stream)
-        async with workspace_stdio_client(
-            accessor, ["fake-mcp", "--flag"], cwd="/workspace", env={"A": "b"}
-        ) as (read, write):
-            async with ClientSession(read, write) as session:
-                init = await session.initialize()
-                assert init.serverInfo.name == "fake"
-                listed = await session.list_tools()
-                assert [t.name for t in listed.tools] == ["echo"]
-                result = await session.call_tool("echo", {"text": "hi"})
-                assert result.content[0].text == "echo:hi"
+        async with (
+            workspace_stdio_client(
+                accessor, ["fake-mcp", "--flag"], cwd="/workspace", env={"A": "b"}
+            ) as (read, write),
+            ClientSession(read, write) as session,
+        ):
+            init = await session.initialize()
+            assert init.serverInfo.name == "fake"
+            listed = await session.list_tools()
+            assert [t.name for t in listed.tools] == ["echo"]
+            result = await session.call_tool("echo", {"text": "hi"})
+            assert result.content[0].text == "echo:hi"
         task_group.cancel_scope.cancel()
     assert accessor.opened == [(["fake-mcp", "--flag"], "/workspace", {"A": "b"}, None)]
     assert stream.eof_sent is True

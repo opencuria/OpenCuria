@@ -618,7 +618,8 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
             b'{"id":72,"method":"account/chatgptAuthTokens/refresh","params":{"previousAccountId":"foreign"}}\n'
         )
         denied = await asyncio.wait_for(stream.output.get(), 3)
-        assert denied["id"] == 72 and "error" in denied
+        assert denied["id"] == 72
+        assert "error" in denied
         assert len(calls) == 2
         assert "secret" not in json.dumps(denied)
         for secret in ("preflight-secret", "refreshed-secret", "refresh-secret"):

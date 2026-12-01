@@ -169,7 +169,8 @@ async def test_run_subagent_inherit_uses_parent_model(
     child = (
         HarnessSession.objects.filter(parent_id=parent.id).order_by("created_at").last()
     )
-    assert child is not None and child.model == "big-model"
+    assert child is not None
+    assert child.model == "big-model"
     assert child.reasoning_effort == "high"
     # lowest strategy on explore: effort = first catalog effort
     args2 = TaskArgs(description="r", prompt="look", subagent_type="explore")
@@ -179,7 +180,8 @@ async def test_run_subagent_inherit_uses_parent_model(
     child2 = (
         HarnessSession.objects.filter(parent_id=parent.id).order_by("created_at").last()
     )
-    assert child2 is not None and child2.model == "big-model"
+    assert child2 is not None
+    assert child2.model == "big-model"
     assert child2.reasoning_effort == "low"
     # model_override wins
     args3 = TaskArgs(
@@ -194,4 +196,5 @@ async def test_run_subagent_inherit_uses_parent_model(
     child3 = (
         HarnessSession.objects.filter(parent_id=parent.id).order_by("created_at").last()
     )
-    assert child3 is not None and child3.model == "override-model"
+    assert child3 is not None
+    assert child3.model == "override-model"

@@ -247,7 +247,7 @@ def _require_reconnect(credential_id: uuid.UUID, expected: str) -> None:
 
 def _prepare_access(
     credential_id: uuid.UUID, service_id: uuid.UUID, server_url: str
-) -> str | None | _Busy | _RefreshClaim:
+) -> str | _Busy | _RefreshClaim | None:
     """Return a valid access token, or claim its refresh; no lock, no HTTP.
 
     The claim is a compare-and-swap that stores a lease in the grant, so one

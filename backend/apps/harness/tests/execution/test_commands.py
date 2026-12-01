@@ -469,7 +469,8 @@ async def test_blocked_admissions_are_bounded_and_cannot_starve_control(
         release_controls.set()
         await wait_for(lambda: len(control_completions) == 3)
         assert await pending_admissions() == 8
-        assert max_admissions == 2 and max_controls == 1
+        assert max_admissions == 2
+        assert max_controls == 1
         release_admissions.set()
         await wait_for(lambda: worker.dispatcher.execute.await_count == 13)
     finally:

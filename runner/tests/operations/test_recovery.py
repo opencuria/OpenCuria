@@ -36,7 +36,8 @@ async def test_inspect_request_seals_quiescent_missing_identity(tmp_path):
     event, evidence = executor.emit.call_args.args
     assert event == "operation:inspection"
     assert evidence["status"] == "terminal"
-    assert evidence["execution_finished"] and evidence["quiescent"]
+    assert evidence["execution_finished"]
+    assert evidence["quiescent"]
     assert evidence["outcome_known"] is False
     assert executor.journal.lookup(OPERATION)[2]
     with pytest.raises(ValueError, match="collision"):
@@ -377,7 +378,8 @@ async def test_unknown_terminal_inspection_quiesces_remote_effects(tmp_path):
     observer.recover_interrupted_operation = AsyncMock(side_effect=stop)
     result = await executor.inspect(command())
     observer.recover_interrupted_operation.assert_awaited_once()
-    assert result["quiescent"] and result["execution_finished"]
+    assert result["quiescent"]
+    assert result["execution_finished"]
     assert result["outcome_known"] is False
     assert result["inventory"]["runtimes"][0]["resources"][0]["state"] == "exited"
     assert "credentials_present" not in result

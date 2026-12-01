@@ -100,7 +100,7 @@ class OrganizationService:
         *,
         org_id,
         user,
-        workspace_auto_stop_timeout_minutes: int | None | object = UNSET,
+        workspace_auto_stop_timeout_minutes: int | object | None = UNSET,
         image_versions_to_keep: int | object = UNSET,
     ) -> Organization:
         """Update org-wide workspace settings; omitted fields stay unchanged."""

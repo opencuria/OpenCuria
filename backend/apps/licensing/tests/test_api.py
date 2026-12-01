@@ -119,8 +119,10 @@ def test_other_organizations_are_not_found(admin):
 def test_default_view_lists_members_without_secrets(api, admin, member):
     body = api("get").json()
     assert body["mode"] == "per_device"
-    assert body["kms_host"] == "" and body["user_license_seats"] == 0
-    assert body["max_running"] is None and body["product_keys"] == []
+    assert body["kms_host"] == ""
+    assert body["user_license_seats"] == 0
+    assert body["max_running"] is None
+    assert body["product_keys"] == []
     assert body["usage"] == {
         "windows_workspaces": 0,
         "running": 0,
@@ -188,7 +190,8 @@ def test_mode_change_keeps_existing_workspace_licenses(api, runner, member):
     workspace = create(runner, member)
     assert api("patch", "", {"mode": "unlicensed"}).status_code == 200
     row = WindowsWorkspaceLicense.objects.get(workspace=workspace)
-    assert row.kind == "device_key" and row.product_key_id is not None
+    assert row.kind == "device_key"
+    assert row.product_key_id is not None
 
 
 # -- Product keys --------------------------------------------------------------

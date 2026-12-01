@@ -247,113 +247,109 @@ class HeartbeatReconcilerService:
             if ws_id_str not in runner_ws_states:
                 # Absence from a partial/failed scan proves nothing.
                 continue
-            else:
-                # Map the observed VM status to workspace status
-                new_status = self._map_instance_status(runner_status)
-                if new_status is None:
-                    # A transitional power state settles in a later observation.
-                    continue
-                if ws.status == WorkspaceStatus.FAILED and new_status not in {
-                    WorkspaceStatus.RUNNING,
-                    WorkspaceStatus.STOPPED,
-                }:
-                    continue
-                if new_status != ws.status:
-                    # Never promote CREATING → RUNNING via heartbeat.
-                    # Only the explicit workspace:created event (sent after
-                    # repos are cloned and SSH is established) may do that.
-                    if (
-                        ws.status == WorkspaceStatus.CREATING
-                        and new_status == WorkspaceStatus.RUNNING
-                    ):
-                        continue
-                    logger.info(
-                        "Heartbeat: workspace %s status %s -> %s",
-                        ws_id_str,
-                        ws.status,
-                        new_status,
-                    )
-                    if not self.workspaces.reconcile_heartbeat_status(
-                        ws, new_status, runner_sid=runner.sid
-                    ):
-                        # A newer result/admission/tombstone won since the list
-                        # query; do not apply any cleanup from this old snapshot.
-                        continue
-                    self.frontend_bus.forward_workspace_status(ws, status=new_status)
-
-                if new_status != WorkspaceStatus.RUNNING:
-                    self.session_store.cleanup_desktop_state(ws_id_str)
-                    effective = new_status
-                    if effective == WorkspaceStatus.STOPPED:
-                        try:
-                            self.process_state.mark_processes_killed(
-                                ws_id_str, reason="workspace_stopped"
-                            )
-                        except Exception:
-                            logger.exception(
-                                "Failed killing processes for workspace %s",
-                                ws_id_str,
-                            )
-                    continue
-
-                credentials_resolved = False
-                has_credentials = False
-                try:
-                    resolved = CredentialSvc().resolve_workspace_credentials(ws)
-                    has_credentials = resolved.has_material
-                    credentials_resolved = True
-                except Exception:
-                    logger.exception(
-                        "Failed to resolve attached credential material for "
-                        "workspace %s",
-                        ws_id_str,
-                    )
+            # Map the observed VM status to workspace status
+            new_status = self._map_instance_status(runner_status)
+            if new_status is None:
+                # A transitional power state settles in a later observation.
+                continue
+            if ws.status == WorkspaceStatus.FAILED and new_status not in {
+                WorkspaceStatus.RUNNING,
+                WorkspaceStatus.STOPPED,
+            }:
+                continue
+            if new_status != ws.status:
+                # Never promote CREATING → RUNNING via heartbeat.
+                # Only the explicit workspace:created event (sent after
+                # repos are cloned and SSH is established) may do that.
                 if (
-                    credentials_resolved
-                    and not ws.current_task_id
-                    and not ws.active_operation
-                    and ws.status != WorkspaceStatus.FAILED
-                    and ws.credentials_present != has_credentials
-                ):
-                    # Reconcile ordinary material against the runner-acknowledged
-                    # state; OAuth remains server-side and is never injected.
-                    credential_sync_ids.append(ws.id)
-
-                # Reconcile background processes with the reported list.
-                # Only while the workspace is running. Vanished rows are
-                # NOT marked exited here: the heartbeat is sync (no RPC),
-                # so they are collected for the async
-                # ``reconcile_vanished_processes`` pass after verify.
-                # Live-exited rows are marked EXITED immediately.
-                reported_processes = runner_payload.get("processes")
-                if (
-                    isinstance(reported_processes, list)
+                    ws.status == WorkspaceStatus.CREATING
                     and new_status == WorkspaceStatus.RUNNING
                 ):
+                    continue
+                logger.info(
+                    "Heartbeat: workspace %s status %s -> %s",
+                    ws_id_str,
+                    ws.status,
+                    new_status,
+                )
+                if not self.workspaces.reconcile_heartbeat_status(
+                    ws, new_status, runner_sid=runner.sid
+                ):
+                    # A newer result/admission/tombstone won since the list
+                    # query; do not apply any cleanup from this old snapshot.
+                    continue
+                self.frontend_bus.forward_workspace_status(ws, status=new_status)
+
+            if new_status != WorkspaceStatus.RUNNING:
+                self.session_store.cleanup_desktop_state(ws_id_str)
+                effective = new_status
+                if effective == WorkspaceStatus.STOPPED:
                     try:
-                        _, vanished = self.process_state.reconcile_workspace_processes(
-                            ws_id_str, reported_processes
+                        self.process_state.mark_processes_killed(
+                            ws_id_str, reason="workspace_stopped"
                         )
-                        self.process_state.sweep_unconfirmed_processes(ws_id_str)
-                        if vanished:
-                            pending_vanished.setdefault(ws_id_str, []).extend(vanished)
                     except Exception:
                         logger.exception(
-                            "Failed reconciling processes for workspace %s",
+                            "Failed killing processes for workspace %s",
                             ws_id_str,
                         )
+                continue
 
-                if "desktop" in runner_payload:
-                    self.session_store.sync_desktop_state_from_heartbeat(
-                        ws_id_str,
-                        runner_payload["desktop"],
-                        runner_id=runner_id_str,
-                        desktop_epoch=runner_payload["desktop_epoch"],
-                        desktop_generation=runner_payload["desktop_generation"],
-                        desktop_session_tracked=runner_payload[
-                            "desktop_session_tracked"
-                        ],
+            credentials_resolved = False
+            has_credentials = False
+            try:
+                resolved = CredentialSvc().resolve_workspace_credentials(ws)
+                has_credentials = resolved.has_material
+                credentials_resolved = True
+            except Exception:
+                logger.exception(
+                    "Failed to resolve attached credential material for workspace %s",
+                    ws_id_str,
+                )
+            if (
+                credentials_resolved
+                and not ws.current_task_id
+                and not ws.active_operation
+                and ws.status != WorkspaceStatus.FAILED
+                and ws.credentials_present != has_credentials
+            ):
+                # Reconcile ordinary material against the runner-acknowledged
+                # state; OAuth remains server-side and is never injected.
+                credential_sync_ids.append(ws.id)
+
+            # Reconcile background processes with the reported list.
+            # Only while the workspace is running. Vanished rows are
+            # NOT marked exited here: the heartbeat is sync (no RPC),
+            # so they are collected for the async
+            # ``reconcile_vanished_processes`` pass after verify.
+            # Live-exited rows are marked EXITED immediately.
+            reported_processes = runner_payload.get("processes")
+            if (
+                isinstance(reported_processes, list)
+                and new_status == WorkspaceStatus.RUNNING
+            ):
+                try:
+                    _, vanished = self.process_state.reconcile_workspace_processes(
+                        ws_id_str, reported_processes
                     )
+                    self.process_state.sweep_unconfirmed_processes(ws_id_str)
+                    if vanished:
+                        pending_vanished.setdefault(ws_id_str, []).extend(vanished)
+                except Exception:
+                    logger.exception(
+                        "Failed reconciling processes for workspace %s",
+                        ws_id_str,
+                    )
+
+            if "desktop" in runner_payload:
+                self.session_store.sync_desktop_state_from_heartbeat(
+                    ws_id_str,
+                    runner_payload["desktop"],
+                    runner_id=runner_id_str,
+                    desktop_epoch=runner_payload["desktop_epoch"],
+                    desktop_generation=runner_payload["desktop_generation"],
+                    desktop_session_tracked=runner_payload["desktop_session_tracked"],
+                )
 
         async_to_sync(self.auto_stop_inactive_workspaces)(
             runner_id=runner.id,

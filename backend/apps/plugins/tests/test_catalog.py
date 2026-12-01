@@ -124,7 +124,8 @@ def test_builtins_follow_the_code_while_catalog_edits_survive():
     }
     assert cua.tool_policy == computer_use.TOOL_POLICY
     opencuria = Plugin.objects.get(id=OPENCURIA_PLUGIN_ID)
-    assert opencuria.enabled and opencuria.description.startswith("Lets the agent")
+    assert opencuria.enabled
+    assert opencuria.description.startswith("Lets the agent")
     assert list(opencuria.mcp_servers.values_list("slug", flat=True)) == ["mcp"]
     playwright.refresh_from_db()
     assert playwright.args == ["-y", "@playwright/mcp@1.0.0"] != PLAYWRIGHT_MCP_ARGS

@@ -263,9 +263,9 @@ def test_guest_selection() -> None:
     with pytest.raises(ValueError):
         validate_guest_os("macos")
     windows = guest_for(WINDOWS)
-    assert (
-        windows.dhcp and windows.compress_publication and windows.generalize_on_publish
-    )
+    assert windows.dhcp
+    assert windows.compress_publication
+    assert windows.generalize_on_publish
     assert "powershell.exe" in windows.build_script().command
     assert guest_for(LINUX).build_script().command == (
         "sudo -E bash /tmp/opencuria-image-build.sh"
@@ -419,7 +419,8 @@ async def test_windows_capture_generalizes_a_copy_and_keeps_the_source(
     runtime._await_generalized.assert_awaited_once_with(copy_id)
     source, disk, _, manifest = runtime._publish_capture.await_args.args
     assert (source, disk) == ("ws", tmp_path / "copy.qcow2")
-    assert manifest["guest_os"] == WINDOWS and manifest["kind"] == "capture"
+    assert manifest["guest_os"] == WINDOWS
+    assert manifest["kind"] == "capture"
     runtime._cleanup_build_instance.assert_awaited_once_with(copy_id)
 
 
@@ -565,7 +566,8 @@ def _decoded(wrapped: str) -> str:
     import base64
 
     prefix, rest = wrapped.split("printf %s ", 1)
-    assert prefix == "bash <(" and rest.endswith("|base64 -d)")
+    assert prefix == "bash <("
+    assert rest.endswith("|base64 -d)")
     return base64.b64decode(rest[: -len("|base64 -d)")]).decode()
 
 
@@ -593,7 +595,8 @@ async def test_oversized_windows_commands_are_uploaded_first(tmp_path) -> None:
 
     path = await runtime._guest_command("ws", command)
 
-    assert path.startswith("/tmp/opencuria-cmd-") and " " not in path
+    assert path.startswith("/tmp/opencuria-cmd-")
+    assert " " not in path
     ((upload, stdin),) = calls
     assert path in _decoded(upload)
     script = bytes(stdin).decode()
@@ -612,7 +615,8 @@ async def test_windows_terminals_start_through_a_single_token_launcher(
     await runtime.exec_pty("ws", 100, 30, command=["/bin/bash", "-lc", "echo 'a b'"])
 
     (_, script), (launcher, _) = calls
-    assert launcher.startswith("/tmp/opencuria-cmd-") and " " not in launcher
+    assert launcher.startswith("/tmp/opencuria-cmd-")
+    assert " " not in launcher
     text = bytes(script).decode()
     assert text.startswith('#!/bin/bash\nrm -f "$0"\n')
     assert shlex.join(["/bin/bash", "-lc", "echo 'a b'"]) in text
@@ -662,7 +666,8 @@ async def test_clipboard_text_travels_on_stdin_to_the_session_task(tmp_path) -> 
     text = await runtime.guest_clipboard("ws", "write", "geheim 🧪")
 
     command, stdin = runtime.exec_with_input.await_args.args[1:]
-    assert "geheim" not in command[-1] and "OpenCuria Clipboard" in command[-1]
+    assert "geheim" not in command[-1]
+    assert "OpenCuria Clipboard" in command[-1]
     request = json.loads(stdin)
     assert request["action"] == "write"
     assert b64.b64decode(request["text"]).decode() == "geheim 🧪"

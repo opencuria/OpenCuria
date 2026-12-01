@@ -205,10 +205,12 @@ async def test_reloader_checks_fingerprint_and_reports_skills(fake_open) -> None
         states["fingerprint"] = "b"
         states["prepared"] = _prepared(_plugin("ops", _server("cli"), skills=(skill,)))
         change = await reloader.check()
-        assert change is not None and change.tools_changed
+        assert change is not None
+        assert change.tools_changed
         assert change.added_skills == ["release"]
         message = change.message()
-        assert "mcp_ops_cli_search" in message and "release" in message
+        assert "mcp_ops_cli_search" in message
+        assert "release" in message
         assert catalog.get("release").description == "Ship a release."
         assert await reloader.check() is None
     finally:
@@ -227,7 +229,8 @@ async def test_reloader_reports_credential_errors_without_failing() -> None:
         accessor=None,
     )
     change = await reloader.check()
-    assert change is not None and not change.tools_changed
+    assert change is not None
+    assert not change.tools_changed
     assert "missing credential 'token'" in change.message()
 
 
@@ -382,7 +385,8 @@ async def test_native_runner_offers_new_tools_in_the_same_turn() -> None:
     assert "mcp_ops_cli_echo" not in provider.tools[0]
     assert "mcp_ops_cli_echo" in provider.tools[1]
     note = provider.messages[1][-1]
-    assert note.role == "user" and "mcp_ops_cli_echo" in note.content
+    assert note.role == "user"
+    assert "mcp_ops_cli_echo" in note.content
     assert provider.messages[2][-1].role == "tool"
 
 

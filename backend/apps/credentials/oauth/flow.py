@@ -122,7 +122,6 @@ def start_flow(
     credential_name: str = "",
 ) -> tuple[str, str, str]:
     """Discover provider metadata and persist a pending service-bound state."""
-
     if service.credential_type != "mcp_oauth":
         raise OAuthError("Credential service does not support OAuth")
     try:

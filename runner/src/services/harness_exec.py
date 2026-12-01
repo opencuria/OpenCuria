@@ -82,7 +82,8 @@ class HarnessExecService:
         ``(exit_code, stdout, stderr)``.
         """
         safe_workdir = self._sanitize_exec_workdir(workdir)
-        assert self._get_cached is not None and self._get_runtime is not None
+        assert self._get_cached is not None
+        assert self._get_runtime is not None
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         if not info.instance_id:

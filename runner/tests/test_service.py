@@ -138,7 +138,8 @@ async def test_terminal_manager_pty_lifecycle_and_unknown_id_error() -> None:
         await terminals.write_terminal("missing", b"x")
     await terminals.close_terminal(terminal_id)
     assert terminal_id not in terminals._terminals
-    assert len(runtime.closed) == 1 and runtime.closed[0].closed
+    assert len(runtime.closed) == 1
+    assert runtime.closed[0].closed
 
 
 class _ComposedRuntime:

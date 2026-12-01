@@ -485,7 +485,8 @@ async def test_unconfirmed_cleanup_discards_the_queue_and_tells_clients(
     service._drop_run_tracking(key)
     await asyncio.sleep(0.05)
 
-    assert channel.closed and channel.pending() == []
+    assert channel.closed
+    assert channel.pending() == []
     assert service.run_registry.get(key) is None
     assert _queue_snapshots(events) == [[]]
     # No follow-up run: the cleanup of the previous run is unconfirmed.

@@ -72,10 +72,10 @@ def expected_metadata(target):
 
 def package_bytes(*, target=TARGET, extra=None, omit=None, layout=None):
     metadata = expected_metadata(target)
-    files = {
-        name: b"#!/bin/sh\nprintf 'codex-app-server 0.166.0\\n'\n"
-        for name in codex.TARGETS[layout or target].files
-    }
+    files = dict.fromkeys(
+        codex.TARGETS[layout or target].files,
+        b"#!/bin/sh\nprintf 'codex-app-server 0.166.0\\n'\n",
+    )
     files["codex-package.json"] = json.dumps(metadata).encode()
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode="w:gz") as archive:
@@ -126,7 +126,8 @@ class LocalPackageRuntime:
             await self.upload_gate.wait()
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             members = archive.getmembers()
-            assert len(members) == 1 and members[0].isfile()
+            assert len(members) == 1
+            assert members[0].isfile()
             assert "/" not in members[0].name
             source = Path(path) / members[0].name
             self.uploads.append(source)
@@ -466,7 +467,8 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
             assert line, "official app-server exited before initialization"
             message = json.loads(line)
             if message.get("id") == 1:
-                assert "result" in message and "error" not in message
+                assert "result" in message
+                assert "error" not in message
                 break
         process.stdin.close()
         assert await asyncio.wait_for(process.wait(), 10) == 0
@@ -711,7 +713,7 @@ def test_codex_target_table_layouts_entrypoints_and_limits():
     windows = codex.TARGETS[WINDOWS_TARGET]
     assert windows.size > codex.TARGETS[TARGET].max_archive_size
     assert codex.TARGETS[TARGET].max_package_size < WINDOWS_PACKAGE_BYTES
-    assert WINDOWS_PACKAGE_BYTES <= windows.max_package_size
+    assert windows.max_package_size >= WINDOWS_PACKAGE_BYTES
     assert windows.max_archive_size + 1 <= artifacts.ARTIFACT_MAX_DOWNLOAD_SIZE
     with pytest.raises(ValueError, match="Unsupported Codex"):
         codex.target_for_platform("win32-arm64")
@@ -836,7 +838,8 @@ async def test_codex_windows_package_installs_with_exe_entrypoint(
     }
     assert files == WINDOWS_FILES
     install = next(c for c in runtime.commands if c[0] == "python3")
-    assert install[3] == "install" and install[7] == WINDOWS_TARGET
+    assert install[3] == "install"
+    assert install[7] == WINDOWS_TARGET
     assert set(json.loads(install[8])) == WINDOWS_FILES
     assert all(not source.exists() for source in runtime.uploads)
 
@@ -879,7 +882,8 @@ def test_cygwin_publication_uses_the_runtime_dll_renameat2(tmp_path, cygwin_runt
     (stage / "new").write_text("new")
     codex.publish_directory(stage, final)
     assert cygwin_runtime == ["msys-2.0.dll"]
-    assert (final / "new").read_text() == "new" and not stage.exists()
+    assert (final / "new").read_text() == "new"
+    assert not stage.exists()
 
 
 @pytest.mark.parametrize("existing", ["empty", "poisoned"])
@@ -909,7 +913,8 @@ def test_cygwin_publication_fails_closed_without_renameat2(tmp_path, monkeypatch
     stage.mkdir()
     with pytest.raises(OSError):
         codex.publish_directory(stage, final)
-    assert stage.exists() and not final.exists()
+    assert stage.exists()
+    assert not final.exists()
 
 
 def _ntfs_like_install(tmp_path):

@@ -180,7 +180,8 @@ async def test_invalidation_cleanup_is_bounded_and_does_not_remove_state(runtime
     await runtime._invalidate_ssh("vm")
     conn.abort.assert_called_once()
     assert runtime._ssh_state("vm") is state
-    assert state.connection is None and state.blocked
+    assert state.connection is None
+    assert state.blocked
 
 
 async def test_authentication_failure_is_not_cached_or_retried(runtime) -> None:

@@ -314,9 +314,8 @@ class QemuObservation(QemuLifecycle):
         def enumerate_resources() -> None:
             for root in roots:
                 # Build storage is created on first publication, not at runner boot.
-                if root == self._build_image_dir:
-                    if not root.exists():
-                        continue
+                if root == self._build_image_dir and not root.exists():
+                    continue
                 inspect_filesystem(root, str(root.stat().st_dev))
                 for directory, _, files in os.walk(
                     root, onerror=lambda e: scan.errors.append("Directory unreadable")

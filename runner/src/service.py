@@ -275,8 +275,10 @@ class WorkspaceService:
                     op != identity.get("operation_id")
                     or image != identity.get("image_instance_id")
                     or target != identity.get("target")
-                    or capture
-                    and meta.get("instance_id") != identity.get("workspace_id")
+                    or (
+                        capture
+                        and meta.get("instance_id") != identity.get("workspace_id")
+                    )
                 ):
                     continue
                 if (identity.get("image_path")) and (
@@ -429,8 +431,10 @@ class WorkspaceService:
                 and proof
                 and (
                     proof.get("state") == state
-                    or proof.get("event") == "scrubbed"
-                    and state in {"exited", "stopped"}
+                    or (
+                        proof.get("event") == "scrubbed"
+                        and state in {"exited", "stopped"}
+                    )
                 )
             ):
                 info.credentials_present = proof.get("credentials_present")

@@ -114,7 +114,8 @@ def test_known_refusal_resolves_without_intervention(
 
     task.refresh_from_db()
     stopped_workspace.refresh_from_db()
-    assert task.status == "failed" and task.error == SHRINK
+    assert task.status == "failed"
+    assert task.error == SHRINK
     assert LifecycleCommand.objects.get(task=task).phase == "result"
     assert stopped_workspace.status == "stopped"
     assert stopped_workspace.current_task_id is None

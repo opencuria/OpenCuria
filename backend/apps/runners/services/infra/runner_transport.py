@@ -201,8 +201,7 @@ class RunnerTransportService:
         harness = self.harness()
         if event == "harness:read_file_chunk":
             return bool(harness.route_harness_file_chunk(data))
-        else:
-            return bool(harness.route_harness_result(data))
+        return bool(harness.route_harness_result(data))
 
     async def emit_harness_event(
         self,

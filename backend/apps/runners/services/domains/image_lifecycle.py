@@ -139,7 +139,6 @@ class ImageLifecycleService:
 
         Every build is a new standalone version; ``message`` describes it.
         """
-
         self._ensure_definition_mutable(image_definition)
 
         from ...repositories.image_generations import ImageGenerationRepository
@@ -215,7 +214,6 @@ class ImageLifecycleService:
         min_disk_size_gb: int | None = None,
     ) -> None:
         """Mark a runner image build as active and complete its task."""
-
         from ...repositories.image_generations import ImageGenerationRepository
 
         ImageGenerationRepository.finish(

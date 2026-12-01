@@ -82,7 +82,8 @@ async def test_many_services_share_one_exchange(refresh_account, monkeypatch):
         assert accounts.get_credentials(live)["refresh"] == "refresh-new"
         assert "access-new" not in live.credential.encrypted_value
         lease = ProviderRefreshLease.objects.get(account_id=account.id)
-        assert lease.owner is None and lease.generation == 1
+        assert lease.owner is None
+        assert lease.generation == 1
         assert "access" not in repr(lease.__dict__)
 
     await sync_to_async(check_saved)()
@@ -235,7 +236,8 @@ async def test_oauth_error_sanitized_and_lease_released(refresh_account, monkeyp
     with pytest.raises(ProviderAuthError) as caught:
         await _service(refresh_account).get_fresh_credentials()
     assert "secret-access" not in str(caught.value)
-    assert caught.value.__suppress_context__ and caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+    assert caught.value.__cause__ is None
     lease = await sync_to_async(ProviderRefreshLease.objects.get)(
         account_id=refresh_account[2].id
     )

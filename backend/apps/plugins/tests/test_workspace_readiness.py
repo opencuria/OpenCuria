@@ -276,7 +276,9 @@ def test_visibility_optional_requirements_and_unavailable_selection(
     hidden.save()
     service = WorkspacePluginService()
     rows = service.list_workspace_plugins(workspace=workspace, org_id=org.id)
-    assert len(rows) == 1 and rows[0]["id"] == available.id and rows[0]["ready"]
+    assert len(rows) == 1
+    assert rows[0]["id"] == available.id
+    assert rows[0]["ready"]
     selection = {"credentials": [], "owner": workspace.created_by, "org_id": org.id}
     with pytest.raises(NotFoundError):
         service.validate_workspace_plugin_selection(plugin_ids=[hidden.id], **selection)

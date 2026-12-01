@@ -35,7 +35,7 @@ class FakeAccessor:
         return stream
 
 
-def _http_response(  # noqa: E501
+def _http_response(
     body: bytes, *, content_type="application/json", chunked=False, extra=""
 ) -> list[bytes]:
     if chunked:
@@ -244,15 +244,20 @@ async def test_streamable_http_client_round_trip_over_workspace():
     client, _transport = build_workspace_http_client(
         accessor, "http://localhost:8123/mcp"
     )
-    async with client:
-        async with streamable_http_client(
-            "http://localhost:8123/mcp", http_client=client
-        ) as (read, write, get_session_id):
-            async with ClientSession(read, write) as session:
-                result = await session.initialize()
-                assert result.serverInfo.name == "ws-http"
-                assert get_session_id() == "sess-1"
-    assert accessor.calls and all(c[0] == "localhost" for c in accessor.calls)
+    async with (
+        client,
+        streamable_http_client("http://localhost:8123/mcp", http_client=client) as (
+            read,
+            write,
+            get_session_id,
+        ),
+        ClientSession(read, write) as session,
+    ):
+        result = await session.initialize()
+        assert result.serverInfo.name == "ws-http"
+        assert get_session_id() == "sess-1"
+    assert accessor.calls
+    assert all(c[0] == "localhost" for c in accessor.calls)
 
 
 async def test_workspace_network_stream_start_tls_contract():

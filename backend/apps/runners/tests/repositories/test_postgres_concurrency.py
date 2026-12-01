@@ -137,7 +137,8 @@ def test_duplicate_callbacks(runner, workspace):
     assert race(runner, callback, callback) == [True, True]  # terminal replay ACK
     workspace.refresh_from_db()
     task.refresh_from_db()
-    assert task.status == "completed" and workspace.current_task_id is None
+    assert task.status == "completed"
+    assert workspace.current_task_id is None
     assert workspace.status == "stopped"
     assert Task.objects.filter(workspace=workspace).count() == 1
 
@@ -169,7 +170,8 @@ def test_current_generation_promotion(runner, user):
     assert race(runner, *callbacks) == [True, True]
     latest = max(builds, key=lambda b: b[1].generation)[1]
     job = ImageBuildJob.objects.get(pk=builds[0][0].id)
-    assert job.current_generation_id == latest.id and job.pending_generation_id is None
+    assert job.current_generation_id == latest.id
+    assert job.pending_generation_id is None
     assert ImageInstance.objects.filter(build_job=job, status="ready").count() == 2
 
 
@@ -194,11 +196,14 @@ def test_cancel_and_build_completion_reconcile_under_runner_lock(runner, user):
             runner_ref=image.runner_ref,
         ),
     )
-    assert results[0]["phase"] == "cancelled" and results[1] is True
+    assert results[0]["phase"] == "cancelled"
+    assert results[1] is True
     job.refresh_from_db()
     image.refresh_from_db()
-    assert job.status == "active" and image.status == "ready"
-    assert job.current_generation_id == image.id and job.pending_generation_id is None
+    assert job.status == "active"
+    assert image.status == "ready"
+    assert job.current_generation_id == image.id
+    assert job.pending_generation_id is None
 
 
 @pytest.mark.parametrize("launch", ["manual", "scheduled", "child"])
@@ -323,7 +328,8 @@ def test_stale_configuration_vs_inter_child_capture(
     request.refresh_from_db()
     assert workspace.name == stale.name
     assert list(workspace.credentials.all()) == []
-    assert request.phase == "capture" and request.child_id != stop.id
+    assert request.phase == "capture"
+    assert request.child_id != stop.id
     assert workspace.current_task_id == request.child_id
     assert workspace.active_operation == "capturing_image"
     assert Task.objects.filter(workspace=workspace).count() == 2
@@ -379,7 +385,8 @@ def test_duplicate_capture_completion_finishes_parent_once(
     workspace.refresh_from_db()
     child.refresh_from_db()
     expected = "failed" if failed else "completed"
-    assert request.phase == expected and child.status == expected
+    assert request.phase == expected
+    assert child.status == expected
     assert workspace.status == "stopped"
     if failed:
         assert notifications == [
@@ -389,12 +396,14 @@ def test_duplicate_capture_completion_finishes_parent_once(
                 "diagnostic": request.diagnostic,
             }
         ]
-        assert workspace.active_operation is None and workspace.current_task_id is None
+        assert workspace.active_operation is None
+        assert workspace.current_task_id is None
         assert not WorkspaceRecreateRequest.objects.filter(workspace=workspace).exists()
     else:
         assert notifications == []
         replacement = WorkspaceRecreateRequest.objects.get(workspace=workspace)
-        assert replacement.phase == "remove" and not replacement.final_running
+        assert replacement.phase == "remove"
+        assert not replacement.final_running
         assert workspace.active_operation == "capturing_image"
         assert workspace.current_task_id == replacement.child_id
         assert workspace.pending_base_image_instance_id == request.image_id

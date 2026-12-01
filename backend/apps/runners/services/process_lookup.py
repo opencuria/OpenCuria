@@ -50,9 +50,9 @@ class ProcessLookupService:
             if candidate is not None:
                 candidate_kind = str(getattr(candidate, "kind", "") or "")
                 if candidate_kind == "temp":
-                    if session_id is not None and candidate.session_id != session_id:
-                        candidate = None
-                    elif kind == "persistent":
+                    if (
+                        session_id is not None and candidate.session_id != session_id
+                    ) or kind == "persistent":
                         candidate = None
                 elif kind == "temp":
                     candidate = None

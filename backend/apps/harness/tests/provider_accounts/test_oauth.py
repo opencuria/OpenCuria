@@ -171,13 +171,15 @@ async def test_poll_recovery_fences_old_generation(oauth_users):
         updated_at=timezone.now() - timedelta(seconds=121)
     )
     current, state = ProviderOAuthRepository.claim(old.id, org.id, member.id)
-    assert state == "claimed" and current.poll_token != old.poll_token
+    assert state == "claimed"
+    assert current.poll_token != old.poll_token
     assert not service._complete(
         old.id, org.id, member, {"access": "late"}, old.poll_token
     )
     ProviderOAuthRepository.release_to_pending(old.id, old.poll_token)
     current.refresh_from_db()
-    assert current.status == "polling" and current.poll_token is not None
+    assert current.status == "polling"
+    assert current.poll_token is not None
 
 
 async def test_parallel_default_named_oauth_flows_create_distinct_accounts(oauth_users):

@@ -100,7 +100,8 @@ def test_truncate_tail_single_oversized_line_suffix() -> None:
     text = "x" * (MAX_BYTES + 4096)
     result = truncate_tool_output(text, direction="tail")
     assert result.truncated is True
-    assert result.content.startswith("...") and "bytes truncated" in result.content
+    assert result.content.startswith("...")
+    assert "bytes truncated" in result.content
     preview = result.content.split("...\n\n", 1)[1]
     assert len(preview.encode("utf-8")) <= MAX_BYTES
     assert preview.endswith("x" * 100)

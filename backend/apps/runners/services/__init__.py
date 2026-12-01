@@ -279,7 +279,7 @@ def get_runner_service() -> RunnerService:
 
 
 __all__ = [
-    "RunnerService",
     "RunnerRepositories",
+    "RunnerService",
     "get_runner_service",
 ]

@@ -553,12 +553,12 @@ class OperationExecutor:
 
         async with self._admission_lock:
             if self._closing:
-                return
+                return None
             if any(
                 identity.get("target") == data["target"] and running_id != op_id
                 for running_id, identity in (self._bindings | self._unresolved).items()
             ):
-                return
+                return None
             fresh = await self.journal.call("begin", event, data)
             if fresh:
                 task = asyncio.create_task(run())
@@ -568,11 +568,10 @@ class OperationExecutor:
                 self._execution_epoch += 1
         if fresh:
             return await asyncio.shield(task)
-        else:
-            await self.replay(op_id)
-            row = await self.journal.call("lookup", op_id)
-            if event == "task:inject_credentials" and row and row[2]:
-                return {
-                    **row[2],
-                    "ok": row[1] == "workspace:credentials_injected",
-                }
+        await self.replay(op_id)
+        row = await self.journal.call("lookup", op_id)
+        if event == "task:inject_credentials" and row and row[2]:
+            return {
+                **row[2],
+                "ok": row[1] == "workspace:credentials_injected",
+            }

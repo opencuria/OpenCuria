@@ -226,7 +226,8 @@ def test_completed_duplicate_ticks_notify_exactly_once(
         async_to_sync(RecoveryService().tick)(sio_mock)
     recreate.refresh_from_db()
     workspace.refresh_from_db()
-    assert recreate.phase == "completed" and workspace.status == "stopped"
+    assert recreate.phase == "completed"
+    assert workspace.status == "stopped"
     operations = [
         c
         for c in frontend.await_args_list

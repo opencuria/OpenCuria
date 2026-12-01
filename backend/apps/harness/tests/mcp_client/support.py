@@ -7,6 +7,7 @@ import json
 import uuid
 
 import anyio
+import anyio.lowlevel
 
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.plugins.runtime_snapshot import (
@@ -60,11 +61,11 @@ class ScriptedProcess:
         )
 
     async def send_eof(self) -> None:
-        await anyio.sleep(0)
+        await anyio.lowlevel.checkpoint()
         self.eof_count += 1
 
     async def aclose(self) -> None:
-        await anyio.sleep(0)
+        await anyio.lowlevel.checkpoint()
         self.close_count += 1
         self.closed.append(self.name)
 

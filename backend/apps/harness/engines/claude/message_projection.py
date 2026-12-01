@@ -121,8 +121,8 @@ class NativeFileChangeTracker:
 
 
 __all__ = [
-    "FileSnapshot",
     "MAX_NATIVE_FILE_SNAPSHOT_BYTES",
     "MAX_NATIVE_UNIFIED_DIFF_BYTES",
+    "FileSnapshot",
     "NativeFileChangeTracker",
 ]

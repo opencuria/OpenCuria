@@ -129,9 +129,11 @@ def test_create_commits_selections_processes_and_lifecycle_task(
         "python -m app",
         "/app",
     )
-    assert process.kind == "persistent" and process.run_count == 0
+    assert process.kind == "persistent"
+    assert process.run_count == 0
     assert process.created_by_id == user.id
-    assert task.workspace_id == workspace.id and task.type == TaskType.CREATE_WORKSPACE
+    assert task.workspace_id == workspace.id
+    assert task.type == TaskType.CREATE_WORKSPACE
     assert LifecycleCommand.objects.get(task=task).event == "task:create_workspace"
 
 

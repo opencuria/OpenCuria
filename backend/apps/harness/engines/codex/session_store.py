@@ -92,7 +92,6 @@ class CodexSessionStore:
         repository: type[HarnessEngineRepository] | None = None,
     ) -> None:
         """Bind a store to its session and current durable run ownership."""
-
         self.session_id = uuid.UUID(str(session_id))
         self.external_session_id = str(external_session_id or "")
         if self.external_session_id:

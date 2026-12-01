@@ -224,7 +224,8 @@ async def test_websocket_refuses_redirected_handshake(
         await client.open_tunnel(uuid.uuid4(), "tunnel", ["binary"])
     assert [request[0] for request in upstream.requests] == ["/websockify"]
     assert upstream.foreign_hits == []
-    assert not client._tunnels and not client._opening
+    assert not client._tunnels
+    assert not client._opening
 
 
 async def test_pinned_session_refuses_other_hosts_and_ports() -> None:
@@ -291,7 +292,8 @@ async def test_websocket_forwards_both_directions_and_releases_resources(
         {"tunnel_id": "tunnel", "code": 1000},
     )
     assert client._tunnels == {}
-    assert tunnel.websocket.closed and tunnel.session.closed
+    assert tunnel.websocket.closed
+    assert tunnel.session.closed
     await asyncio.wait_for(tunnel.reader_task, 2)
     await client.close_tunnel("tunnel")
     with pytest.raises(RuntimeError, match="Unknown desktop proxy tunnel: tunnel"):
@@ -363,7 +365,8 @@ async def test_pending_handshake_cannot_outlive_teardown_or_desktop_generation(
     finish.set()
     with pytest.raises(RuntimeError, match="Desktop changed"):
         await asyncio.wait_for(task, 2)
-    assert not client._tunnels and not client._opening
+    assert not client._tunnels
+    assert not client._opening
     websocket.close.assert_awaited_once()
     assert session.close.await_count >= 1
 
@@ -386,7 +389,8 @@ async def test_cancelled_handshake_closes_session(
     with pytest.raises(asyncio.CancelledError):
         await task
     session.close.assert_awaited_once()
-    assert not client._tunnels and not client._opening
+    assert not client._tunnels
+    assert not client._opening
 
 
 @pytest.mark.parametrize(
@@ -427,7 +431,8 @@ async def test_queued_admission_is_owned_before_first_await(
     with pytest.raises(expected):
         await asyncio.wait_for(task, 2)
     create_session.assert_not_called()
-    assert not client._tunnels and not client._opening
+    assert not client._tunnels
+    assert not client._opening
 
 
 @pytest.mark.parametrize("connected", [True, False])
@@ -458,7 +463,8 @@ async def test_explicit_close_cleans_up_once_even_when_disconnected(
         asyncio.gather(tunnel.reader_task, return_exceptions=True), 2
     )
     await client._finalize("tunnel")
-    assert tunnel.websocket.closed and tunnel.session.closed
+    assert tunnel.websocket.closed
+    assert tunnel.session.closed
     assert client._tunnels == {}
     if connected:
         client._events.emit.assert_awaited_once_with(

@@ -273,7 +273,8 @@ def test_unexpected_errors_answer_and_log_without_details(
     assert response.status_code == 500
     assert response.json() == {"error": "internal_error"}
     logged = capsys.readouterr().out
-    assert "request_failed" in logged and "RuntimeError" in logged
+    assert "request_failed" in logged
+    assert "RuntimeError" in logged
     assert APNS_TOKEN not in response.text + logged
 
 

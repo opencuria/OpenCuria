@@ -154,7 +154,8 @@ def test_snapshot_only_effective_plugins(org_ctx):
     assert (
         snapshot.plugins[0].mcp_servers[0].resources.desktop.activation == "first_tool"
     )
-    assert snapshot.plugin_skills and "guide" in snapshot.plugin_skills[0].lower()
+    assert snapshot.plugin_skills
+    assert "guide" in snapshot.plugin_skills[0].lower()
 
 
 @pytest.mark.django_db
@@ -716,11 +717,13 @@ def test_seeded_servers_carry_their_windows_deviations(org_ctx):
     assert list(seeded.for_guest("linux").args) == PLAYWRIGHT_MCP_ARGS
     windows = seeded.for_guest("windows")
     assert list(windows.args) == PLAYWRIGHT_MCP_WINDOWS_ARGS
-    assert windows.command == seeded.command and windows.env == seeded.env
+    assert windows.command == seeded.command
+    assert windows.env == seeded.env
     assert "--no-sandbox" not in windows.args
     assert "--executable-path" not in windows.args
     cua = servers[(True, "computer-use")]
-    assert cua.runs_on("linux") and not cua.runs_on("windows")
+    assert cua.runs_on("linux")
+    assert not cua.runs_on("windows")
     assert cua.for_guest("linux") is cua
     with pytest.raises(
         McpServerUnavailableError, match="not available for Windows workspaces"

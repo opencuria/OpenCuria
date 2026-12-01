@@ -45,7 +45,8 @@ def test_interruption_and_explicit_close_reconcile_build_assignment(
         },
         "acknowledge_interrupted",
     )
-    assert result["released"] and result["resources_preserved"]
+    assert result["released"]
+    assert result["resources_preserved"]
     job.refresh_from_db()
     image.refresh_from_db()
     assert image.status == "failed"
@@ -54,10 +55,12 @@ def test_interruption_and_explicit_close_reconcile_build_assignment(
     assert job.current_generation_id == (current.id if current else None)
     # A retry receives a new generation and independent lifecycle identity.
     job, retried, retry_task = request_build(definition, runner, user)
-    assert retried.id != image.id and retry_task.id != task.id
+    assert retried.id != image.id
+    assert retry_task.id != task.id
     assert finish_build(job, retried, retry_task)
     job.refresh_from_db()
-    assert job.status == "active" and job.current_generation_id == retried.id
+    assert job.status == "active"
+    assert job.current_generation_id == retried.id
 
 
 @pytest.mark.parametrize("newer_build", [False, True])
@@ -115,7 +118,8 @@ def test_wrong_runner_cannot_fail_build_or_close_interruption(
     )
     job.refresh_from_db()
     image.refresh_from_db()
-    assert job.status == "pending" and image.status == "building"
+    assert job.status == "pending"
+    assert image.status == "building"
     Membership.objects.create(user=user, organization=runner.organization, role="admin")
     with pytest.raises(NotFoundError):
         DispositionService.authorized(user, uuid.uuid4(), task.id, admin=True)

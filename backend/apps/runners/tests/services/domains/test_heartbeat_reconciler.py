@@ -194,7 +194,8 @@ def test_unusable_runtime_fails_the_workspace_but_keeps_its_resources(
 
     assert beat(workspace, observed) == []
 
-    assert _status(workspace) == "failed" and workspace.credentials_present
+    assert _status(workspace) == "failed"
+    assert workspace.credentials_present
     with pytest.raises(ConflictError, match="runtime is unavailable"):
         WorkspaceAdmissionService().ensure_interactions_available(workspace.id)
     service.session_store.cleanup_desktop_state.assert_called_once()

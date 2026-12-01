@@ -141,7 +141,8 @@ async def test_fresh_runtime_initializes_cache_before_first_inventory(
     runtime._libvirt_conn.return_value.listAllDomains.return_value = []
     runtime._resolve_build_base_image = MagicMock()
     scan = await runtime.inventory()
-    assert cache.is_dir() and cache.stat().st_mode & 0o777 == 0o711
+    assert cache.is_dir()
+    assert cache.stat().st_mode & 0o777 == 0o711
     assert scan.complete, scan.errors
     assert scan.resources == []
     runtime._resolve_build_base_image.assert_not_called()
@@ -186,4 +187,5 @@ def test_libvirt_errors_raise_without_a_stderr_report(monkeypatch):
     connection = QemuHost._libvirt_conn(SimpleNamespace(_conn=None))
 
     assert connection.uri == "qemu:///system"
-    assert len(handlers) == 1 and handlers[0](None, ("error",)) is None
+    assert len(handlers) == 1
+    assert handlers[0](None, ("error",)) is None

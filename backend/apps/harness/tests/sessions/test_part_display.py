@@ -180,7 +180,8 @@ async def test_patch_event_persists_full_diff_before_emitting_preview(
 
     async def emit(event: str, data: dict[str, Any], workspace_id: str) -> None:
         part = await sync_to_async(HarnessPartRepository.get_by_id)(data["part_id"])
-        assert part is not None and part.output == output
+        assert part is not None
+        assert part.output == output
         assert part.state == "completed"
         assert data["delta"]["display"] == part.display
         assert timeline.timeline_part_payload(part)["display"] == part.display
@@ -263,10 +264,12 @@ def test_patch_updates_and_forks_rebuild_the_same_projection(
     HarnessPartRepository.copy_for_messages({messages[0].id: messages[1].id})
     (copied,) = parts_for_message(messages[1].id)
     assert copied.id != part.id
-    assert copied.output == updated and copied.display == expected
+    assert copied.output == updated
+    assert copied.display == expected
     payload = timeline.timeline_part_payload(copied)
     assert payload["display"] == expected
-    assert payload["output"] == "" and payload["detail_loaded"] is False
+    assert payload["output"] == ""
+    assert payload["detail_loaded"] is False
 
 
 def test_published_app_projection_offers_the_install():

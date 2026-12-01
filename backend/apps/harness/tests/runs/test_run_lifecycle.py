@@ -850,8 +850,10 @@ async def test_status_busy_and_idle_carry_current_assistant_message_id(
         for e in events
         if e.get("event") == FRONTEND_EVENT_STATUS and e.get("status") == "idle"
     ]
-    assert busy_first and busy_first[-1]["message_id"] == str(first.id)
-    assert idle_first and idle_first[-1]["message_id"] == str(first.id)
+    assert busy_first
+    assert busy_first[-1]["message_id"] == str(first.id)
+    assert idle_first
+    assert idle_first[-1]["message_id"] == str(first.id)
     events.clear()
     session.refresh_from_db()
     second = await service.start_run(
@@ -872,7 +874,9 @@ async def test_status_busy_and_idle_carry_current_assistant_message_id(
         for e in events
         if e.get("event") == FRONTEND_EVENT_STATUS and e.get("status") == "idle"
     ]
-    assert busy_second and busy_second[-1]["message_id"] == str(second.id)
-    assert idle_second and idle_second[-1]["message_id"] == str(second.id)
+    assert busy_second
+    assert busy_second[-1]["message_id"] == str(second.id)
+    assert idle_second
+    assert idle_second[-1]["message_id"] == str(second.id)
     stored = HarnessMessageRepository.list_for_session(session.id)
     assert [m.position for m in stored] == [0, 1, 2, 3]

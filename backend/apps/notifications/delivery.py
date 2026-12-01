@@ -236,7 +236,7 @@ class NotificationDelivery:
                 and any(payload.get("urgent") for payload in payloads),
             )
         )
-        if result.status == "invalid" or ending and result.status == "sent":
+        if result.status == "invalid" or (ending and result.status == "sent"):
             await sync_to_async(self.repo.clear_activity)(device.id, handle)
         if result.status == "sent":
             await sync_to_async(self.repo.supersede)([key for key, _ in covered])

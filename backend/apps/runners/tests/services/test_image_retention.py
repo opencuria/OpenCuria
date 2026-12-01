@@ -124,7 +124,8 @@ def test_selection_and_retirement_follow_the_runner_lock(
     original_read = getattr(repository, method)
 
     def lock(runner_id: uuid.UUID) -> object:
-        assert runner_id == runner.id and connection.in_atomic_block
+        assert runner_id == runner.id
+        assert connection.in_atomic_block
         events.append("lock")
         return original_lock(runner_id)
 

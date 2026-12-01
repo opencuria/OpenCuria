@@ -209,7 +209,7 @@ class ClaudeMessageProjector:
             output = ClaudeEventNormalizer.tool_output(
                 result.output if result is not None else value
             )
-            if is_error or result is not None and result.metadata.get("is_error"):
+            if is_error or (result is not None and result.metadata.get("is_error")):
                 await engine._finish_tool_error(
                     call_id,
                     output or "OpenCuria tool execution failed",

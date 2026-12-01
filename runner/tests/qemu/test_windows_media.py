@@ -277,8 +277,10 @@ async def test_product_key_travels_on_stdin_only() -> None:
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         (member,) = tar.getmembers()
         script = tar.extractfile(member).read().decode()
-    assert member.name.endswith(".ps1") and member.mode == 0o600
-    assert KEY not in script and "[Console]::In.ReadToEnd()" in script
+    assert member.name.endswith(".ps1")
+    assert member.mode == 0o600
+    assert KEY not in script
+    assert "[Console]::In.ReadToEnd()" in script
     assert "rm -f" in command[-1]
 
 

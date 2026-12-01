@@ -169,7 +169,8 @@ async def test_harness_read_large_emits_ordered_chunks() -> None:
     results = _emits_of(interface, "harness:read_file_result")
     assert len(results) == 1
     final = results[0]
-    assert final["content"] == "" and final["chunked"] is True
+    assert final["content"] == ""
+    assert final["chunked"] is True
     assert final["total_chunks"] == total
     assert "".join(p["content"] for p in chunks) == normalize_base64(big)
     for _, payload in _emits(interface):
@@ -216,7 +217,8 @@ async def test_harness_write_out_of_order_happy(content: str) -> None:
     assert len(service.write_calls) == 1
     assert service.write_calls[0]["content_b64"] == content
     results = _emits_of(interface, "harness:write_file_result")
-    assert results and results[-1].get("ok") is True
+    assert results
+    assert results[-1].get("ok") is True
     await handlers["harness:write_file_finish"](
         _payload(workspace_id, request_id, path=path)
     )
@@ -241,7 +243,8 @@ async def test_harness_write_unknown_chunk_errors_small() -> None:
         )
     )
     results = _emits_of(interface, "harness:write_file_result")
-    assert len(results) == 1 and results[0].get("error")
+    assert len(results) == 1
+    assert results[0].get("error")
     assert len(json.dumps(results[0])) < _SMALL_JSON
     assert service.write_calls == []
 
@@ -280,7 +283,8 @@ async def test_harness_read_malformed_workspace_answers_small_error() -> None:
     )
     results = _emits_of(interface, "harness:read_file_result")
     assert len(results) == 1
-    assert results[0]["workspace_id"] == "bad" and results[0].get("error")
+    assert results[0]["workspace_id"] == "bad"
+    assert results[0].get("error")
     assert len(json.dumps(results[0])) < _SMALL_JSON
     assert service.read_calls == []
 
@@ -327,7 +331,8 @@ async def test_harness_write_malformed_workspace_answers_small_error(
     )
     results = _emits_of(interface, "harness:write_file_result")
     assert len(results) == 1
-    assert results[0]["workspace_id"] == "bad" and results[0].get("error")
+    assert results[0]["workspace_id"] == "bad"
+    assert results[0].get("error")
     assert len(json.dumps(results[0])) < _SMALL_JSON
     assert service.write_calls == []
 

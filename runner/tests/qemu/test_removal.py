@@ -110,7 +110,8 @@ async def test_restarted_partial_create_can_be_recovered_and_removed(
     try:
         await executor.replay()
         evidence = await executor.inspect(data)
-        assert evidence["quiescent"] and evidence["execution_finished"]
+        assert evidence["quiescent"]
+        assert evidence["execution_finished"]
         assert evidence["workspace_status"] == "unknown"
         assert evidence["outcome_known"] is False
         assert "credentials_present" not in evidence
@@ -266,7 +267,8 @@ async def test_invalid_publication_still_fences_its_backing_dependencies(
     assert damaged.dependencies == [str(disk)]
     with pytest.raises(RuntimeError, match="physical dependents"):
         await r.remove_workspace(workspace_id)
-    assert disk.exists() and target.exists()
+    assert disk.exists()
+    assert target.exists()
 
 
 async def test_unreadable_published_disk_keeps_dependency_fence(builder):
@@ -281,7 +283,8 @@ async def test_unreadable_published_disk_keeps_dependency_fence(builder):
     assert not (await r.inventory()).complete
     with pytest.raises(RuntimeError, match="Incomplete inventory"):
         await r.remove_workspace(workspace_id)
-    assert target.exists() and r._disk_path(workspace_id).exists()
+    assert target.exists()
+    assert r._disk_path(workspace_id).exists()
 
 
 async def test_stale_removed_lineage_cannot_delete_reallocated_partial_disk(
@@ -377,19 +380,25 @@ async def test_workspace_remove_confirms_domain_gone_before_cleanup(
     r._host_key_file = lambda _: key
 
     def destroy() -> None:
-        assert disk.exists() and iso.exists() and key.exists()
+        assert disk.exists()
+        assert iso.exists()
+        assert key.exists()
         domain.isActive.return_value = False
         if not persistent:
             domains.remove(domain)
 
     def undefine(_flags: int) -> None:
         assert not domain.isActive()
-        assert disk.exists() and iso.exists() and key.exists()
+        assert disk.exists()
+        assert iso.exists()
+        assert key.exists()
         domains.remove(domain)
 
     async def remove_network(_instance_id: str) -> None:
         assert not domains
-        assert disk.exists() and iso.exists() and key.exists()
+        assert disk.exists()
+        assert iso.exists()
+        assert key.exists()
 
     domain.destroy.side_effect = destroy
     domain.undefineFlags.side_effect = undefine
@@ -401,7 +410,9 @@ async def test_workspace_remove_confirms_domain_gone_before_cleanup(
     assert domain.undefineFlags.call_count == int(persistent)
     r._destroy_workspace_network.assert_awaited_once_with(ws)
     assert not domains
-    assert not disk.exists() and not iso.exists() and not key.exists()
+    assert not disk.exists()
+    assert not iso.exists()
+    assert not key.exists()
     assert ws not in r._host_key_cache
     assert (await r.inventory()).complete
 
@@ -441,7 +452,9 @@ async def test_unverified_domain_removal_retains_network_disk_seed_and_key(
     with pytest.raises(RuntimeError, match="retained"):
         await r.remove_workspace(ws)
 
-    assert disk.exists() and iso.exists() and key.exists()
+    assert disk.exists()
+    assert iso.exists()
+    assert key.exists()
     assert r._host_key_cache[ws] == "host-key"
     r._destroy_workspace_network.assert_not_awaited()
     if failure == "destroy":
@@ -495,7 +508,8 @@ async def test_paused_workspace_removal_with_libvirt_test_driver(
         await r.remove_workspace(ws)
 
         assert not connection.listAllDomains(0)
-        assert not disk.exists() and not iso.exists()
+        assert not disk.exists()
+        assert not iso.exists()
         assert (await r.inventory()).complete
     finally:
         connection.close()

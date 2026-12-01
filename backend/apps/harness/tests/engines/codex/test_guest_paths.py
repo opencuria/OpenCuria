@@ -140,7 +140,8 @@ async def test_windows_launch_requires_the_exe_entrypoint(monkeypatch, binary) -
     accessor = _LaunchAccessor(WINDOWS_GUEST, binary)
     with pytest.raises(ValueError, match="invalid binary path"):
         await _launch(accessor)
-    assert requests == [] and accessor.opened == []
+    assert requests == []
+    assert accessor.opened == []
 
 
 def test_openrouter_auth_command_uses_the_guest_shell() -> None:

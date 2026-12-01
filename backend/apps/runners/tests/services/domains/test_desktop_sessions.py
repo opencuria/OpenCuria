@@ -387,7 +387,8 @@ def test_the_proxy_reads_the_viewer_back_from_the_nested_socket_path():
     outer = parse_qs(urlparse(build_vnc_redirect_url(workspace, client, 7)).query)
     nested = urlparse(outer["path"][0]).query
 
-    assert "token" not in outer and "token" not in nested
+    assert "token" not in outer
+    assert "token" not in nested
     assert viewer_query(nested) == {"viewer_client_id": client, "intent_revision": 7}
     assert viewer_query("token=jwt") == {}
     assert viewer_query("viewer_client_id=bad&intent_revision=1") == {}
@@ -431,7 +432,8 @@ async def test_renew_extends_a_matching_lease_and_status_stays_private():
     renew = service.desktop_sessions._viewer_rpc.await_args_list[1]
     assert (renew.args[1], renew.args[2]["epoch"]) == ("renew", "e")
     assert status["viewer_lease_state"] == "held"
-    assert "owner_id" not in status and "lease_id" not in status
+    assert "owner_id" not in status
+    assert "lease_id" not in status
 
 
 async def test_start_sends_the_workspace_framebuffer_size(service, workspace, user):

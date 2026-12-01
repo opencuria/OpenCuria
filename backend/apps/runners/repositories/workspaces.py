@@ -189,7 +189,6 @@ class WorkspaceRepository:
         created_by=None,
     ) -> Workspace:
         """Create a new workspace record."""
-
         workspace = Workspace.objects.create(
             id=workspace_id,
             runner=runner,

@@ -70,7 +70,7 @@ class _FakeService:
 def _service(**overrides) -> _FakeService:
     defaults = {
         "start_process": lambda: _record(),
-        "list_processes": lambda: [],
+        "list_processes": list,
         "get_process": lambda: _record(),
         "stop_process": lambda: _record(status="killed", exit_code=0),
         "restart_process": lambda: _record(run_count=2),
@@ -133,7 +133,8 @@ async def test_process_list_get_stop_roundtrip() -> None:
     service = _service(list_processes=lambda: [_record()])
     accessor = _accessor(service)
     listed = await accessor.process_list()
-    assert len(listed) == 1 and listed[0]["process_id"] == str(PROCESS_ID)
+    assert len(listed) == 1
+    assert listed[0]["process_id"] == str(PROCESS_ID)
     gotten = await accessor.process_get(str(PROCESS_ID))
     assert gotten["command"] == "python server.py"
     stopped = await accessor.process_stop(str(PROCESS_ID))

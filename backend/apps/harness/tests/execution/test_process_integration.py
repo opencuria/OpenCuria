@@ -75,7 +75,7 @@ async def test_native_execution_survives_request_process_exit(
             finally:
                 await worker.stop()
         asyncio.run(main())
-    """)  # noqa: E501
+    """)
     api_code = textwrap.dedent("""
         import asyncio, os, uuid
         from pathlib import Path
@@ -90,7 +90,7 @@ async def test_native_execution_survives_request_process_exit(
             message = await service.start_run(session, "continue after my API exits", organization_id=session.organization_id)
             (Path(os.environ["TEST_STATE_DIR"]) / "assistant-id").write_text(str(message.id))
         asyncio.run(main())
-    """)  # noqa: E501
+    """)
 
     async def wait_for(predicate):
         async def wait():
@@ -129,7 +129,8 @@ async def test_native_execution_survives_request_process_exit(
                 "SELECT finish,completed_at FROM harness_message WHERE id=?",
                 (assistant_id,),
             ).fetchone()
-        assert row[0] == "stop" and row[1] is not None
+        assert row[0] == "stop"
+        assert row[1] is not None
     finally:
         (tmp_path / "release").touch()
         (tmp_path / "stop").touch()

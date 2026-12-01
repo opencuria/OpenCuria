@@ -175,7 +175,7 @@ def test_unreachable_or_disabled_proxy(settings):
 
 def test_slow_proxy_ends_within_the_request_budget(monkeypatch):
     """A slow answer cannot outlive the lease and cause a second attempt."""
-    assert REQUEST_SECONDS < CLAIM_LEASE.total_seconds()
+    assert CLAIM_LEASE.total_seconds() > REQUEST_SECONDS
     monkeypatch.setattr("apps.notifications.proxy.REQUEST_SECONDS", 0.05)
 
     async def stall(request):

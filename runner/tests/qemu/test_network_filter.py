@@ -222,7 +222,8 @@ def test_filter_is_defined_once_and_again_when_host_addresses_change() -> None:
     define = runtime._libvirt_conn.return_value.nwfilterDefineXML
     assert define.call_count == 1
     xml = define.call_args.args[0]
-    assert "dstipaddr='10.0.0.6'" in xml and "dstipaddr='10.9.0.0'" in xml
+    assert "dstipaddr='10.0.0.6'" in xml
+    assert "dstipaddr='10.9.0.0'" in xml
     assert f"dstipaddr='{WORKSPACE_POOL.network_address}'" in xml
     assert "dstipaddr='10.100.0.1'" not in xml
 
@@ -289,6 +290,7 @@ def test_bridges_are_named_by_their_block_within_the_interface_limit() -> None:
     assert workspace_bridge_name("10.100.0.1") == "ocws-0"
     assert workspace_bridge_name(GATEWAY) == "ocws-193"
     last = workspace_bridge_name(str(WORKSPACE_POOL.broadcast_address - 2))
-    assert last == "ocws-16383" and len(last) <= 15
+    assert last == "ocws-16383"
+    assert len(last) <= 15
     with pytest.raises(ValueError):
         workspace_bridge_name("192.168.122.1")

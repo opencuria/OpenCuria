@@ -108,7 +108,8 @@ def test_replacement_policy_order_and_lock_scope(
     )
     notifications = CaptureService.tick()
     request.refresh_from_db()
-    assert request.phase == "completed" and request.diagnostic == diagnostic
+    assert request.phase == "completed"
+    assert request.diagnostic == diagnostic
     assert credentials.call_count == credential_checks
     assert WorkspaceRecreateRequest.objects.filter(workspace=workspace).exists() == (
         blocker == "none"
@@ -183,7 +184,8 @@ def test_failed_replacement_rolls_back_handoff_and_can_retry(
         assert CaptureService.tick() == []
     request.refresh_from_db()
     workspace.refresh_from_db()
-    assert request.phase == "capture" and request.image.status == "ready"
+    assert request.phase == "capture"
+    assert request.image.status == "ready"
     assert workspace.repos == [{"url": "https://example.com/repo.git"}]
     assert workspace.active_operation == "capturing_image"
     assert not WorkspaceRecreateRequest.objects.exists()
@@ -192,5 +194,6 @@ def test_failed_replacement_rolls_back_handoff_and_can_retry(
     assert CaptureService.tick() == []
     request.refresh_from_db()
     workspace.refresh_from_db()
-    assert request.phase == "completed" and workspace.repos == []
+    assert request.phase == "completed"
+    assert workspace.repos == []
     assert WorkspaceRecreateRequest.objects.get(workspace=workspace).phase == "remove"

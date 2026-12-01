@@ -67,8 +67,6 @@ class WorkspaceNotFoundError(NotFoundError):
 class WorkspaceStateError(ConflictError):
     """Raised when a workspace operation conflicts with its current state."""
 
-    pass
-
 
 class HarnessActionError(RuntimeError):
     """Raised by the harness gateway when a runner-side action fails."""

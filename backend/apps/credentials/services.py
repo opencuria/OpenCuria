@@ -512,10 +512,9 @@ class CredentialSvc:
         if service.credential_type == CredentialType.SSH_KEY:
             private_pem, public_openssh = generate_ssh_keypair()
             return encrypt_value(private_pem), public_openssh
-        else:
-            if not value:
-                raise ValueError("A value is required for non-SSH credentials.")
-            return encrypt_value(value), ""
+        if not value:
+            raise ValueError("A value is required for non-SSH credentials.")
+        return encrypt_value(value), ""
 
     def _is_visible(self, credential, *, user, org_id: uuid.UUID) -> bool:
         """Return True if the credential is visible to the user in this org."""

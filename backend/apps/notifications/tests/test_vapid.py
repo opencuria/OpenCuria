@@ -24,7 +24,8 @@ def test_identity_follows_the_secret_key(settings):
     first = get_push_settings().identity.public_key
     assert get_push_settings().identity.public_key == first
     raw = unb64url(first)
-    assert len(raw) == 65 and raw[0] == 0x04
+    assert len(raw) == 65
+    assert raw[0] == 0x04
     settings.SECRET_KEY = "another-secret-key"
     assert get_push_settings().identity.public_key != first
 

@@ -88,7 +88,7 @@ class HarnessClaudeSessionStore:
             normalized_id != self.external_session_id.lower()
         ):
             raise ValueError("Claude session store session_id does not match harness")
-        if not isinstance(subpath, str) or subpath and not is_safe_subpath(subpath):
+        if not isinstance(subpath, str) or (subpath and not is_safe_subpath(subpath)):
             raise ValueError("Claude session store subpath is invalid")
         self.bind_project_key(project_key)
         return project_key, normalized_id, subpath

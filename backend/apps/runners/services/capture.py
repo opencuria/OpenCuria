@@ -174,7 +174,7 @@ class CaptureService:
             # and result handling must use the same workspace-first order.
             ws, child, command = CaptureRepository.lock_child(request)
             if child.status not in ["completed", "failed"]:
-                return
+                return None
             fenced, notification = CaptureRepository.fence_child(
                 request, ws, child, command
             )
@@ -202,10 +202,10 @@ class CaptureService:
                             request.diagnostic += f"; workspace remains stopped: {exc}"
                         else:
                             CaptureService._child(request, ws, "resume")
-                            return
+                            return None
                 else:
                     CaptureService._child(request, ws, "capture")
-                    return
+                    return None
             elif request.phase == "capture":
                 # Known safe capture failures finish their runner execution and
                 # release the fence. Unknown/interrupted outcomes do not resume.
@@ -237,7 +237,7 @@ class CaptureService:
                         request.diagnostic += f"; workspace remains stopped: {exc}"
                     else:
                         CaptureService._child(request, ws, "resume")
-                        return
+                        return None
                 request.phase = "completed" if child.status == "completed" else "failed"
             elif request.phase == "resume":
                 request.phase = (

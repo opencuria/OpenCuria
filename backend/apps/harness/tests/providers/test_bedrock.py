@@ -597,7 +597,8 @@ def test_user_image_part_becomes_bedrock_image_block() -> None:
     blocks = messages[0]["content"]
     assert {"text": "see"} in blocks
     images = [b["image"] for b in blocks if "image" in b]
-    assert images and images[0]["format"] == "png"
+    assert images
+    assert images[0]["format"] == "png"
     assert images[0]["source"]["bytes"] == b"\x89PNGdata"
     assert not [b for b in blocks if b == {"text": ""}]
 
@@ -654,11 +655,13 @@ def test_tool_image_part_becomes_bedrock_image_block() -> None:
         for block in msg["content"]
         if "toolResult" in block
     ]
-    assert results and results[0]["toolUseId"] == "t1"
+    assert results
+    assert results[0]["toolUseId"] == "t1"
     assert results[0]["status"] == "success"
     assert {"text": "Image read successfully"} in results[0]["content"]
     images = [b["image"] for b in results[0]["content"] if "image" in b]
-    assert images and images[0]["format"] == "png"
+    assert images
+    assert images[0]["format"] == "png"
     assert images[0]["source"]["bytes"] == b"\x89PNGdata"
 
 
@@ -697,7 +700,8 @@ def test_tool_pdf_file_part_is_skipped_without_crash() -> None:
         for block in msg["content"]
         if "toolResult" in block
     ]
-    assert results and results[0]["toolUseId"] == "t1"
+    assert results
+    assert results[0]["toolUseId"] == "t1"
     assert results[0]["status"] == "success"
     assert {"text": "PDF read successfully"} in results[0]["content"]
     assert not [b for b in results[0]["content"] if "document" in b]

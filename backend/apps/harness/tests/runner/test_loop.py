@@ -166,7 +166,8 @@ async def test_tool_errors_include_raw_arguments() -> None:
     assert isinstance(outcome.message.content, str)
     assert "SNIFF-ARGS-123" in outcome.message.content
     errors = [e for e in events if e["type"] == "tool_error"]
-    assert errors and "SNIFF-ARGS-123" in errors[0]["error"]
+    assert errors
+    assert "SNIFF-ARGS-123" in errors[0]["error"]
 
 
 async def test_tool_image_attachment_reaches_tool_message() -> None:
@@ -239,7 +240,8 @@ async def test_tool_image_attachment_reaches_tool_message() -> None:
         "image_url": {"url": "data:image/png;base64,AAAA"},
     } in outcome.message.content
     completed = [e for e in events if e["type"] == "tool_completed"]
-    assert completed and completed[0]["attachments"] == [
+    assert completed
+    assert completed[0]["attachments"] == [
         {
             "type": "file",
             "mime": "image/png",
@@ -336,7 +338,8 @@ async def test_history_is_included_in_provider_messages() -> None:
     opts.history = history
     await runner.run("now", "build", "m", "build", opts)
     # Provider saw only schemas; verify history threaded via message count.
-    assert provider.calls and provider.calls[0]["model"] == "m"
+    assert provider.calls
+    assert provider.calls[0]["model"] == "m"
 
 
 async def test_prompt_workspace_image_hydrated_for_provider() -> None:
@@ -654,9 +657,11 @@ async def test_retry_events_emitted_with_attempt_and_delay(monkeypatch) -> None:
     assert result.output == "recovered"
     scheduled = [e for e in events if e["type"] == "retry_scheduled"]
     attempts = [e for e in events if e["type"] == "retry_attempt"]
-    assert len(scheduled) == 1 and len(attempts) == 1
+    assert len(scheduled) == 1
+    assert len(attempts) == 1
     assert scheduled[0]["attempt"] == 1
-    assert "delay_seconds" in scheduled[0] and "error" in scheduled[0]
+    assert "delay_seconds" in scheduled[0]
+    assert "error" in scheduled[0]
     assert attempts[0]["attempt"] == 1
 
 

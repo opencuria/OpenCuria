@@ -286,7 +286,8 @@ async def test_shutdown_persists_native_interruption_and_releases_real_provider_
     assert stored_message.finish == "error"
     assert "aborted by user" not in stored_message.error.lower()
     assert "interrupted" in stored_message.error.lower()
-    assert not turn.active and turn.holder_tokens == []
+    assert not turn.active
+    assert turn.holder_tokens == []
     assert service._provider_turn_roots == {}
     assert service.run_registry.get(str(session.id)) is None
 
@@ -342,7 +343,8 @@ async def test_unconfirmed_external_cleanup_retains_durable_answer_snapshot():
     await service.shutdown_runs()
     assert task.cancelled()
     assert holds == {"external-answer"}
-    assert state.active and state.holder_tokens == ["external-answer"]
+    assert state.active
+    assert state.holder_tokens == ["external-answer"]
     assert not context.get("provider_turn_finished")
     notify_account_revoked(account)
     await asyncio.sleep(0)

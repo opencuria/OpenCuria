@@ -264,7 +264,8 @@ def test_repeated_activity_registration_keeps_one_reconcile(setup, device):
             ActivityRegistrationIn(push_handle=f"handle-{index}"),
         )
     (job,) = PushDelivery.objects.all()
-    assert job.kind == "activity" and job.event_key.startswith("reconcile:")
+    assert job.kind == "activity"
+    assert job.event_key.startswith("reconcile:")
     device.refresh_from_db()
     assert decrypt_value(device.encrypted_activity_handle) == "handle-4"
     service.register(user, org.id, device.id, DeviceRegistrationIn(platform="ios"))

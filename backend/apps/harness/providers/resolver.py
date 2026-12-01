@@ -185,19 +185,19 @@ class ProviderResolver:
                 base_url=base_url,
                 private_hosts=provider_private_hosts(),
             )
-        elif provider_id == "chatgpt":
+        if provider_id == "chatgpt":
             return ChatGPTAdapter(
                 credentials=credentials,
                 fresh_credentials=self._chatgpt_credentials_callback(connection),
             )
-        elif provider_id == "amazon-bedrock":
+        if provider_id == "amazon-bedrock":
             if config.get("auth_method") == "access_keys":
                 credentials.pop("bearer_token", None)
             elif config.get("auth_method") == "bearer":
                 credentials = {"bearer_token": credentials.get("bearer_token", "")}
             region = str(config.get("region") or DEFAULT_REGION)
             return BedrockAdapter(credentials=credentials, region=region)
-        elif provider_id == "openai-compatible":
+        if provider_id == "openai-compatible":
             base_url = str(config.get("base_url", "") or "").strip()
             if not base_url:
                 raise ValueError(

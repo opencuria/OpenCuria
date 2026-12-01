@@ -326,7 +326,8 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
     headers = dict(events[0]["headers"])
     location = headers[b"location"].decode()
     assert "vnc.html" in location
-    assert "ticket" not in location and "token" not in location
+    assert "ticket" not in location
+    assert "token" not in location
     assert "resize=scale" in location
     assert "resize=remote" not in location
     assert "autoconnect=true" in location
@@ -343,7 +344,8 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
     value = cookie.split(";", 1)[0].removeprefix("desktop_auth=")
     assert read_desktop_cookie(value, workspace_id) == 1
     assert f"Path=/ws/desktop/{workspace_id}/" in cookie
-    assert "HttpOnly" in cookie and "Secure" in cookie
+    assert "HttpOnly" in cookie
+    assert "Secure" in cookie
 
     replay = await _call_http(scope)
     assert replay[0]["status"] == 401
@@ -565,7 +567,8 @@ async def test_largest_browser_frame_fits_one_socketio_frame(monkeypatch):
     )
 
     event, payload = sio.emit.await_args_list[0].args
-    assert event == "desktop:proxy_ws_send" and sent == []
+    assert event == "desktop:proxy_ws_send"
+    assert sent == []
     packet = realtime.BoundedPacket(
         realtime.socketio.packet.EVENT, data=[event, payload]
     )

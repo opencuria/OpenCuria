@@ -56,7 +56,9 @@ def test_read_tokens_are_deterministic_scoped_and_expire():
     )
     assert token == again
     claims = tokens.verify_token(token, "read", now=1000)
-    assert claims is not None and claims.path == "/workspace/a" and claims.user_id == 7
+    assert claims is not None
+    assert claims.path == "/workspace/a"
+    assert claims.user_id == 7
     assert tokens.verify_token(token, "upload", now=1000) is None
     assert tokens.verify_token(token, "read", now=expiry) is None
     assert tokens.verify_token(token[:-2] + "xx", "read", now=1000) is None
@@ -92,7 +94,8 @@ def test_blob_tokens_name_one_git_object_and_only_stream_it():
         expires_at=5000,
     )
     claims = tokens.verify_token(token, "blob", now=1000)
-    assert claims is not None and claims.operation == "blob"
+    assert claims is not None
+    assert claims.operation == "blob"
     assert (claims.repo, claims.object_id) == ("/workspace/repo", object_id)
     assert tokens.verify_token(token, "read", now=1000) is None
     assert tokens.verify_token(token, "upload", now=1000) is None
@@ -143,7 +146,8 @@ def test_links_describe_files_folders_and_errors(file_world):
         "/etc/passwd",
     )
     photo = links["/workspace/photo.png"]
-    assert photo["type"] == "file" and photo["kind"] == "image"
+    assert photo["type"] == "file"
+    assert photo["kind"] == "image"
     assert photo["size"] == len(_png())
     assert photo["content_url"].startswith("/workspace-files/content/")
     assert photo["content_url"].endswith(
@@ -185,7 +189,8 @@ def test_content_streams_whole_files_ranges_and_revalidation(file_world):
     url = _api(link["content_url"])
 
     status, headers, body = call("GET", url)
-    assert status == 200 and body == data
+    assert status == 200
+    assert body == data
     assert headers["content-length"] == str(len(data))
     assert headers["content-type"] == "application/octet-stream"
     assert headers["content-disposition"].startswith("attachment;")
@@ -196,21 +201,27 @@ def test_content_streams_whole_files_ranges_and_revalidation(file_world):
     assert headers["access-control-allow-origin"] == "*"
 
     status, headers, body = call("GET", url, headers={"Range": "bytes=1000-1999"})
-    assert status == 206 and body == data[1000:2000]
+    assert status == 206
+    assert body == data[1000:2000]
     assert headers["content-range"] == f"bytes 1000-1999/{len(data)}"
 
     status, _, body = call("GET", url, headers={"Range": "bytes=-10"})
-    assert status == 206 and body == data[-10:]
+    assert status == 206
+    assert body == data[-10:]
 
     status, headers, _ = call("GET", url, headers={"Range": f"bytes={len(data)}-"})
-    assert status == 416 and headers["content-range"] == f"bytes */{len(data)}"
+    assert status == 416
+    assert headers["content-range"] == f"bytes */{len(data)}"
 
     etag = headers.get("etag") or call("HEAD", url)[1]["etag"]
     status, _, body = call("GET", url, headers={"If-None-Match": etag})
-    assert status == 304 and body == b""
+    assert status == 304
+    assert body == b""
 
     status, headers, body = call("HEAD", url)
-    assert status == 200 and body == b"" and headers["content-length"] == str(len(data))
+    assert status == 200
+    assert body == b""
+    assert headers["content-length"] == str(len(data))
 
     stale = url.split("?")[0] + "?v=1-1"
     assert call("GET", stale)[1]["cache-control"] == "private, no-cache"
@@ -252,7 +263,8 @@ def test_links_stop_working_when_access_ends(file_world):
     assert call("GET", url)[0] == 200
     Membership.objects.filter(user=file_world.owner).delete()
     status, _, body = call("GET", url)
-    assert status == 404 and b"secret" not in body
+    assert status == 404
+    assert b"secret" not in body
     assert call("GET", "/api/v1/workspace-files/content/forged/a.txt")[0] == 404
 
 
@@ -317,7 +329,8 @@ def test_client_disconnect_stops_the_guest_stream(file_world):
         file_world.links("/workspace/big.bin")["/workspace/big.bin"]["content_url"]
     )
     status, _, body = call("GET", url, disconnect_after=64 * 1024)
-    assert status == 200 and len(body) < 4 * 1024 * 1024
+    assert status == 200
+    assert len(body) < 4 * 1024 * 1024
     assert file_world.accessor.streams[-1].closed
 
 
@@ -327,7 +340,8 @@ def test_busy_workspaces_answer_retry_later(file_world, monkeypatch):
     (file_world.root / "a.txt").write_text("x")
     url = _api(file_world.links("/workspace/a.txt")["/workspace/a.txt"]["content_url"])
     status, headers, _ = call("GET", url)
-    assert status == 503 and headers["retry-after"] == "2"
+    assert status == 503
+    assert headers["retry-after"] == "2"
 
 
 # -- Git file sides -----------------------------------------------------------
@@ -391,7 +405,8 @@ def test_git_links_stream_index_head_and_commit_blobs(git_world):
         assert link["thumbnail_url"] == ""
         assert link["content_url"].endswith(f"/logo.png?v={link['object_id']}")
         status, headers, body = call("GET", _api(link["content_url"]))
-        assert status == 200 and body == data
+        assert status == 200
+        assert body == data
         assert headers["content-type"] == "image/png"
         assert headers["etag"] == f'"{link["object_id"]}"'
         assert headers["cache-control"] == "private, max-age=3600"
@@ -400,11 +415,13 @@ def test_git_links_stream_index_head_and_commit_blobs(git_world):
     link = _git_link(git_world, "index").json()["files"][0]
     url = _api(link["content_url"])
     status, headers, body = call("GET", url, headers={"Range": "bytes=10-19"})
-    assert status == 206 and body == staged[10:20]
+    assert status == 206
+    assert body == staged[10:20]
     assert headers["content-range"] == f"bytes 10-19/{link['size']}"
     etag = f'"{link["object_id"]}"'
     status, _, body = call("GET", url, headers={"If-None-Match": etag})
-    assert status == 304 and body == b""
+    assert status == 304
+    assert body == b""
     # A blob link is no file link: it never previews or reads the worktree.
     thumbnail = url.replace("/content/", "/thumbnail/").split("/logo.png")[0]
     assert call("GET", thumbnail)[0] == 404
@@ -417,7 +434,8 @@ def test_git_links_keep_streaming_the_signed_blob(git_world):
     (repo / "assets" / "logo.png").write_bytes(b"newer")
     _git(repo, "add", ".")
     status, _, body = call("GET", _api(link["content_url"]))
-    assert status == 200 and body == git_world.blobs["index"][0]
+    assert status == 200
+    assert body == git_world.blobs["index"][0]
     assert _git_link(git_world, "index").json()["files"][0]["size"] == 5
 
 
@@ -434,7 +452,8 @@ def test_git_links_report_missing_sides_and_worktree_files(git_world):
     )
     (git_world.root / "repo" / "assets" / "logo.png").write_bytes(b"disk")
     on_disk = _git_link(git_world, "worktree").json()["files"][0]
-    assert on_disk["object_id"] == "" and on_disk["size"] == 4
+    assert on_disk["object_id"] == ""
+    assert on_disk["size"] == 4
     assert call("GET", _api(on_disk["content_url"]))[2] == b"disk"
 
 
@@ -462,7 +481,8 @@ def test_oversized_git_blobs_are_refused(git_world, monkeypatch):
     link = _git_link(git_world, "index").json()["files"][0]
     monkeypatch.setattr(transfers, "FILE_TRANSFER_MAX_BYTES", 10)
     status, _, body = call("GET", _api(link["content_url"]))
-    assert status == 413 and json.loads(body)["code"] == "file_too_large"
+    assert status == 413
+    assert json.loads(body)["code"] == "file_too_large"
 
 
 # -- Uploads ------------------------------------------------------------------
@@ -507,9 +527,11 @@ def test_uploads_create_files_and_rename_on_conflict(file_world):
 def test_uploads_are_all_or_nothing(file_world):
     link = _upload_url(file_world, size=10).json()
     status, _, answer = call("PUT", _api(link["upload_url"]), body=b"short")
-    assert status == 400 and json.loads(answer)["code"] == "upload_incomplete"
+    assert status == 400
+    assert json.loads(answer)["code"] == "upload_incomplete"
     status, _, answer = call("PUT", _api(link["upload_url"]), body=b"x" * 11)
-    assert status == 400 and json.loads(answer)["code"] == "size_mismatch"
+    assert status == 400
+    assert json.loads(answer)["code"] == "size_mismatch"
     leftovers = (
         list((file_world.root / "in").iterdir())
         if (file_world.root / "in").exists()
@@ -558,7 +580,8 @@ def test_thumbnails_are_tiny_blurred_jpegs_and_cached(file_world):
     (file_world.root / "photo.png").write_bytes(_png())
     link = file_world.links("/workspace/photo.png")["/workspace/photo.png"]
     status, headers, body = call("GET", _api(link["thumbnail_url"]))
-    assert status == 200 and headers["content-type"] == "image/jpeg"
+    assert status == 200
+    assert headers["content-type"] == "image/jpeg"
     with Image.open(io.BytesIO(body)) as image:
         assert max(image.size) <= thumbnails.THUMBNAIL_EDGE
         assert image.size[0] > image.size[1]
@@ -611,11 +634,11 @@ def test_image_thumbnails_without_ffmpeg_are_rendered_by_the_backend(file_world)
     status, _, body = call("GET", _api(links["/workspace/photo.png"]["thumbnail_url"]))
     assert status == 200
     with Image.open(io.BytesIO(body)) as image:
-        assert (
-            image.size[1] == thumbnails.THUMBNAIL_EDGE and image.size[0] < image.size[1]
-        )
+        assert image.size[1] == thumbnails.THUMBNAIL_EDGE
+        assert image.size[0] < image.size[1]
     status, _, body = call("GET", _api(links["/workspace/clip.mp4"]["thumbnail_url"]))
-    assert status == 404 and json.loads(body)["code"] == "no_thumbnail"
+    assert status == 404
+    assert json.loads(body)["code"] == "no_thumbnail"
 
 
 def test_lifecycle_fences_refuse_transfers_with_conflict(file_world):

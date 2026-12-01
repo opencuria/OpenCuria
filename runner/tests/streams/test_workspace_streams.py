@@ -369,7 +369,8 @@ class RelayFullDuplexTests(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
-            assert proc.stdin is not None and proc.stdout is not None
+            assert proc.stdin is not None
+            assert proc.stdout is not None
             proc.stdin.write(b"GET / HTTP/1.0\r\n\r\n")
             proc.stdin.flush()
             os.close(proc.stdin.fileno())  # half-close: relay sees EOF

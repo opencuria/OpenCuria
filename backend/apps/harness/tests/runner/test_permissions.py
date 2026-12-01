@@ -41,7 +41,8 @@ async def test_permission_ask_approve_runs_tool() -> None:
     )
     result = await runner.run("clean", "build", "m", "build", opts)
     assert result.output == "removed"
-    assert seen and seen[0]["tool"] == "bash"
+    assert seen
+    assert seen[0]["tool"] == "bash"
     assert any(event["type"] == "tool_completed" for event in events)
 
 
@@ -136,7 +137,8 @@ async def test_permission_ask_deny_skips_tool() -> None:
     result = await runner.run("p", "build", "m", "build", opts)
     assert result.output == "ok, skipped"
     errors = [event for event in events if event["type"] == "tool_error"]
-    assert errors and "denied" in errors[0]["error"]
+    assert errors
+    assert "denied" in errors[0]["error"]
 
 
 async def test_permission_timeout_auto_denies() -> None:

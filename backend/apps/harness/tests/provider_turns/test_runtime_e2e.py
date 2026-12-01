@@ -49,7 +49,7 @@ class LocalOpenRouter:
                 self.wfile.write(body)
                 self.wfile.flush()
 
-            def do_GET(self) -> None:  # noqa: N802
+            def do_GET(self) -> None:
                 if self.path.endswith("/models"):
                     self._respond(
                         200,
@@ -71,7 +71,7 @@ class LocalOpenRouter:
                     return
                 self._respond(404, "application/json", b"{}")
 
-            def do_POST(self) -> None:  # noqa: N802
+            def do_POST(self) -> None:
                 with owner.lock:
                     owner.requests.append(
                         {
@@ -287,7 +287,8 @@ async def test_http_sse_revocation_aborts_blocked_turn_without_account_fallback(
     local_openrouter.release(0)
 
     fresh = await sync_to_async(HarnessMessageRepository.get_by_id)(answer.id)
-    assert fresh is not None and fresh.finish == "aborted"
+    assert fresh is not None
+    assert fresh.finish == "aborted"
     assert "removed or is no longer shared" in fresh.error
     assert len(local_openrouter.requests) == 1
     assert local_openrouter.requests[0]["authorization"] == "Bearer selected-key"
@@ -452,14 +453,16 @@ async def test_follower_inherits_snapshot_and_remains_revocable_after_root_finis
     accounts.select_account(org.id, provider_member.id, "openrouter", other.id)
     assert observed["account_ids"]["openrouter"] == str(account.id)
     turn = ProviderTurn.objects.get(assistant_message_id=answer.id)
-    assert turn.active and len(turn.holder_tokens) == 1
+    assert turn.active
+    assert len(turn.holder_tokens) == 1
     await sync_to_async(accounts.delete_account)(org.id, provider_member.id, account.id)
     for _ in range(100):
         turn.refresh_from_db()
         if not turn.active and not service._provider_turn_roots:
             break
         await asyncio.sleep(0.03)
-    assert not turn.active and turn.cancel_requested
+    assert not turn.active
+    assert turn.cancel_requested
     assert not service._provider_turn_roots
 
 
@@ -542,4 +545,5 @@ async def test_persistent_subagent_inherits_root_accounts_after_settings_change(
         if not root_turn.active:
             break
         await asyncio.sleep(0.03)
-    assert root_turn.holder_tokens == [] and not root_turn.active
+    assert root_turn.holder_tokens == []
+    assert not root_turn.active

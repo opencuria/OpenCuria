@@ -274,9 +274,8 @@ class ScheduledTaskService:
                 skill_ids=skills,
             )
             combined.update(changes)
-        if "enabled" in changes:
-            if not isinstance(changes["enabled"], bool):
-                raise ValueError("enabled must be a boolean")
+        if "enabled" in changes and not isinstance(changes["enabled"], bool):
+            raise ValueError("enabled must be a boolean")
         cadence_changed = any(
             schedule[field] != getattr(task, field, defaults.get(field))
             for field in schedule

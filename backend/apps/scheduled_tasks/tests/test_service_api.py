@@ -267,7 +267,8 @@ def test_delete_task_keeps_workspace_session_and_run_history(scheduled_run_setup
     run.refresh_from_db()
     workspace.refresh_from_db()
     session.refresh_from_db()
-    assert task.is_deleted and not task.enabled
+    assert task.is_deleted
+    assert not task.enabled
     assert run.scheduled_task_id == task.id
     assert run.session_id == session.id
     assert workspace.pk == task.workspace_id

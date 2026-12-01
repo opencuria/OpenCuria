@@ -119,7 +119,8 @@ async def test_managed_write_is_atomic_private_and_does_not_follow_file_symlink(
         str(MAX_MANAGED_FILE_BYTES),
     ]
     assert all("new prompt" not in argument for argument in write_command)
-    assert accessor.environments and all(env is None for env in accessor.environments)
+    assert accessor.environments
+    assert all(env is None for env in accessor.environments)
 
 
 # Emulates Cygwin (MSYS2 Python of Windows guests): fchmod on a directory
@@ -353,7 +354,8 @@ def test_cli_environment_limits_credentials_and_disables_unscoped_forks(
     environment = state.cli_environment(str(tmp_path / "managed/session/config"))
     assert environment["CLAUDE_CODE_FORK_SUBAGENT"] == "0"
     assert environment["ANTHROPIC_API_KEY"] == "not-a-real-secret"
-    assert "HOME" not in environment and "PATH" not in environment
+    assert "HOME" not in environment
+    assert "PATH" not in environment
     state.auth_env = {"HOME": "/tmp"}
     with pytest.raises(ValueError, match="blocked"):
         state.cli_environment(str(tmp_path / "managed/session/config"))

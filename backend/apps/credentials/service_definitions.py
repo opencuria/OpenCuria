@@ -183,7 +183,6 @@ class CredentialServiceSvc:
 
     def _validate_target_path(self, target_path: str) -> None:
         """Validate a workspace file target path."""
-
         if "\x00" in target_path:
             raise ValueError("target_path must not contain null bytes")
 

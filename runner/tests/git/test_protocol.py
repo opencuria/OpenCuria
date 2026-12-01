@@ -139,7 +139,8 @@ def test_git_env_is_non_interactive_and_never_offers_the_token_to_ssh() -> None:
     assert env["GIT_PAGER"] == "cat"
     assert "BatchMode=yes" in env["GIT_SSH_COMMAND"]
     assert env["GIT_ASKPASS"] == "/tmp/x.sh"
-    assert "SSH_ASKPASS" not in env and "SSH_ASKPASS_REQUIRE" not in env
+    assert "SSH_ASKPASS" not in env
+    assert "SSH_ASKPASS_REQUIRE" not in env
     with pytest.raises(TypeError):
         build_git_env({"GITHUB_TOKEN": "ghp_secret"})  # type: ignore[call-arg]
 
@@ -162,7 +163,8 @@ def test_exec_wrapper_keeps_argv_literal_and_tolerates_missing_credentials(
     )
     assert (probe.returncode, probe.stdout) == (0, "ok:yes")
     evil = git_exec_wrapper_argv(["git", "commit", "-m", "x'; rm -rf /; echo '"])
-    assert evil[-1] == "x'; rm -rf /; echo '" and "rm -rf" not in evil[2]
+    assert evil[-1] == "x'; rm -rf /; echo '"
+    assert "rm -rf" not in evil[2]
 
 
 @pytest.mark.parametrize(

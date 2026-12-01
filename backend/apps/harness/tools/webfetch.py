@@ -317,21 +317,23 @@ class WebfetchTool(Tool):
         for _ in range(WEBFETCH_MAX_REDIRECTS + 1):
             host, addresses = await _public_addresses(target)
             transport = self._transport or async_pinned_transport(host, addresses)
-            async with httpx.AsyncClient(
-                transport=transport,
-                timeout=timeout,
-                follow_redirects=False,
-                trust_env=False,
-            ) as client:
-                async with client.stream("GET", target, headers=headers) as response:
-                    redirect = response.next_request
-                    if redirect is None:
-                        if (
-                            _is_cloudflare_challenge(response)
-                            and headers.get("User-Agent") != HONEST_USER_AGENT
-                        ):
-                            return None
-                        return await self._consume_response(response)
+            async with (
+                httpx.AsyncClient(
+                    transport=transport,
+                    timeout=timeout,
+                    follow_redirects=False,
+                    trust_env=False,
+                ) as client,
+                client.stream("GET", target, headers=headers) as response,
+            ):
+                redirect = response.next_request
+                if redirect is None:
+                    if (
+                        _is_cloudflare_challenge(response)
+                        and headers.get("User-Agent") != HONEST_USER_AGENT
+                    ):
+                        return None
+                    return await self._consume_response(response)
             target = _http_url(str(redirect.url))
         raise ToolError(f"Too many redirects fetching {url}", tool=self.name)
 

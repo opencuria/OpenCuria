@@ -33,15 +33,13 @@ def _org(name: str) -> Organization:
 @pytest.mark.django_db
 def test_global_slug_unique_and_org_slug_scoped():
     Plugin.objects.create(name="G", slug="dup")
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            Plugin.objects.create(name="G2", slug="dup")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Plugin.objects.create(name="G2", slug="dup")
 
     org_a, org_b = _org("A"), _org("B")
     Plugin.objects.create(name="P", slug="same", organization=org_a)
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            Plugin.objects.create(name="P2", slug="same", organization=org_a)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Plugin.objects.create(name="P2", slug="same", organization=org_a)
     # Same slug in another org is fine; global slug independent of org slugs.
     Plugin.objects.create(name="P3", slug="same", organization=org_b)
     Plugin.objects.create(name="G3", slug="same")
@@ -58,9 +56,8 @@ def test_personal_slug_scoped_to_owner_and_scopes_exclusive():
     )
     mine = Plugin.objects.create(name="Mine", slug="mine", owner=alice)
     assert mine.scope == "personal"
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            Plugin.objects.create(name="Mine 2", slug="mine", owner=alice)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Plugin.objects.create(name="Mine 2", slug="mine", owner=alice)
     # Other owners, organizations and built-ins may reuse the slug.
     Plugin.objects.create(name="Mine", slug="mine", owner=bob)
     org = _org("Scope")
@@ -68,30 +65,25 @@ def test_personal_slug_scoped_to_owner_and_scopes_exclusive():
         "organization"
     )
     assert Plugin.objects.create(name="G", slug="mine").scope == "builtin"
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            Plugin.objects.create(
-                name="Both", slug="both", owner=alice, organization=org
-            )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Plugin.objects.create(name="Both", slug="both", owner=alice, organization=org)
 
 
 @pytest.mark.django_db
 def test_component_unique_constraints():
     plugin = Plugin.objects.create(name="P", slug=f"p-{uuid.uuid4().hex[:8]}")
     PluginSkill.objects.create(plugin=plugin, name="S", slug="s", body="b", position=0)
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            PluginSkill.objects.create(
-                plugin=plugin, name="S2", slug="s", body="b", position=1
-            )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        PluginSkill.objects.create(
+            plugin=plugin, name="S2", slug="s", body="b", position=1
+        )
     PluginMcpServer.objects.create(
         plugin=plugin, name="M", slug="m", transport="stdio", command="npx"
     )
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            PluginMcpServer.objects.create(
-                plugin=plugin, name="M2", slug="m", transport="stdio", command="npx"
-            )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        PluginMcpServer.objects.create(
+            plugin=plugin, name="M2", slug="m", transport="stdio", command="npx"
+        )
 
 
 @pytest.mark.django_db
@@ -103,9 +95,8 @@ def test_activation_unique_constraints():
     org = _org("Act")
     plugin = Plugin.objects.create(name="P", slug=f"p-{uuid.uuid4().hex[:8]}")
     OrgPluginActivation.objects.create(organization=org, plugin=plugin, enabled_by=user)
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            OrgPluginActivation.objects.create(organization=org, plugin=plugin)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        OrgPluginActivation.objects.create(organization=org, plugin=plugin)
 
     runner = Runner.objects.create(
         name="r", api_token_hash=uuid.uuid4().hex, organization=org
@@ -114,9 +105,8 @@ def test_activation_unique_constraints():
     WorkspacePluginActivation.objects.create(
         workspace=workspace, plugin=plugin, enabled_by=user
     )
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            WorkspacePluginActivation.objects.create(workspace=workspace, plugin=plugin)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        WorkspacePluginActivation.objects.create(workspace=workspace, plugin=plugin)
 
 
 @pytest.mark.django_db
@@ -137,16 +127,14 @@ def test_requirement_unique_constraints():
     PluginCredentialRequirement.objects.create(
         plugin=plugin, key="api_key", credential_service=svc_a
     )
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            PluginCredentialRequirement.objects.create(
-                plugin=plugin, key="api_key", credential_service=svc_b
-            )
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            PluginCredentialRequirement.objects.create(
-                plugin=plugin, key="other", credential_service=svc_a
-            )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        PluginCredentialRequirement.objects.create(
+            plugin=plugin, key="api_key", credential_service=svc_b
+        )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        PluginCredentialRequirement.objects.create(
+            plugin=plugin, key="other", credential_service=svc_a
+        )
 
 
 @pytest.mark.django_db
@@ -155,11 +143,10 @@ def test_credential_service_org_slug_constraints():
     CredentialService.objects.create(
         name="G", slug="shared-svc", credential_type="env", env_var_name="X"
     )
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            CredentialService.objects.create(
-                name="G2", slug="shared-svc", credential_type="env", env_var_name="Y"
-            )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        CredentialService.objects.create(
+            name="G2", slug="shared-svc", credential_type="env", env_var_name="Y"
+        )
     CredentialService.objects.create(
         name="O",
         slug="shared-svc",
@@ -167,15 +154,14 @@ def test_credential_service_org_slug_constraints():
         env_var_name="Z",
         organization=org_a,
     )
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            CredentialService.objects.create(
-                name="O2",
-                slug="shared-svc",
-                credential_type="env",
-                env_var_name="W",
-                organization=org_a,
-            )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        CredentialService.objects.create(
+            name="O2",
+            slug="shared-svc",
+            credential_type="env",
+            env_var_name="W",
+            organization=org_a,
+        )
     CredentialService.objects.create(
         name="O3",
         slug="shared-svc",

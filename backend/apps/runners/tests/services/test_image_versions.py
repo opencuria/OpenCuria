@@ -42,8 +42,10 @@ def test_new_image_capture_creates_line_with_v1(runner, user):
     )
     image = ImageInstance.objects.get(origin_workspace=ws)
     assert image.captured_image.name == "My image"
-    assert image.generation == 1 and image.message == "first"
-    assert image.min_disk_size_gb == 20 and image.status == "capturing"
+    assert image.generation == 1
+    assert image.message == "first"
+    assert image.min_disk_size_gb == 20
+    assert image.status == "capturing"
 
 
 def test_new_version_numbers_are_monotonic_and_never_reused(runner, user):
@@ -53,7 +55,8 @@ def test_new_version_numbers_are_monotonic_and_never_reused(runner, user):
         ws.id, captured_image_id=line.id, message="next", has_busy_agent=has_busy_agent
     )
     image = ImageInstance.objects.get(origin_workspace=ws)
-    assert image.captured_image_id == line.id and image.generation == 3
+    assert image.captured_image_id == line.id
+    assert image.generation == 3
 
 
 def test_new_version_preconditions(runner, user, organization):
@@ -119,7 +122,8 @@ def test_reset_keeps_identity_and_reprovisions_same_version(service, runner, use
     _, remove, request = RecreateService.allocate(
         ws.id, v1.id, has_busy_agent=has_busy_agent
     )
-    assert request.reason == "reset" and remove.type == "remove_workspace"
+    assert request.reason == "reset"
+    assert remove.type == "remove_workspace"
     ws.refresh_from_db()
     assert ws.active_operation == "resetting"
     with pytest.raises(ConflictError):
@@ -127,7 +131,8 @@ def test_reset_keeps_identity_and_reprovisions_same_version(service, runner, use
     assert drive(service, runner, request, "workspace:removed", result="deleted") == []
     ws.refresh_from_db()
     request.refresh_from_db()
-    assert ws.status == "creating" and ws.active_operation == "resetting"
+    assert ws.status == "creating"
+    assert ws.active_operation == "resetting"
     command = LifecycleCommand.objects.get(task=request.child)
     assert command.event == "task:create_workspace_from_image_instance"
     assert command.payload["workspace_id"] == str(ws.id)
@@ -149,7 +154,8 @@ def test_reset_keeps_identity_and_reprovisions_same_version(service, runner, use
         }
     ]
     ws.refresh_from_db()
-    assert ws.status == "running" and ws.active_operation is None
+    assert ws.status == "running"
+    assert ws.active_operation is None
     assert ws.base_image_instance_id == v1.id
     assert ws.pending_base_image_instance_id is None
     assert HarnessSession.objects.filter(pk=session.pk, workspace=ws).exists()
@@ -219,13 +225,16 @@ def test_remove_failure_fails_workspace_keeps_target_and_allows_retry(
         ws.id, v2.id, has_busy_agent=has_busy_agent
     )
     done = drive(service, runner, request, "workspace:error", error="disk busy")
-    assert done[0]["phase"] == "failed" and "Retry" in done[0]["diagnostic"]
+    assert done[0]["phase"] == "failed"
+    assert "Retry" in done[0]["diagnostic"]
     ws.refresh_from_db()
-    assert ws.status == "failed" and ws.active_operation is None
+    assert ws.status == "failed"
+    assert ws.active_operation is None
     assert ws.pending_base_image_instance_id == v2.id
     assert ws.base_image_instance_id == v1.id
     _, _, retry = RecreateService.allocate(ws.id, v2.id, has_busy_agent=has_busy_agent)
-    assert retry.phase == "remove" and retry.final_running is True
+    assert retry.phase == "remove"
+    assert retry.final_running is True
 
 
 def test_create_failure_fails_workspace_on_target_and_reset_retries(
@@ -238,7 +247,8 @@ def test_create_failure_fails_workspace_on_target_and_reset_retries(
     )
     drive(service, runner, request, "workspace:removed", result="deleted")
     done = drive(service, runner, request, "workspace:error", error="no space")
-    assert done[0]["phase"] == "failed" and done[0]["status"] == "failed"
+    assert done[0]["phase"] == "failed"
+    assert done[0]["status"] == "failed"
     ws.refresh_from_db()
     assert ws.base_image_instance_id == v2.id
     assert ws.pending_base_image_instance_id is None
@@ -282,7 +292,8 @@ def test_heartbeat_does_not_override_status_during_recreate(service, runner, use
         runner, [{"workspace_id": str(ws.id), "status": "removed"}]
     )
     ws.refresh_from_db()
-    assert ws.status == "running" and ws.active_operation == "resetting"
+    assert ws.status == "running"
+    assert ws.active_operation == "resetting"
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +360,8 @@ def test_image_deletion_retires_line_and_cancel_restores(runner, user):
     DeletionRepository.cancel(runner.organization_id, plan["id"])
     line.refresh_from_db()
     v2.refresh_from_db()
-    assert line.status == "active" and v2.status == "ready"
+    assert line.status == "active"
+    assert v2.status == "ready"
 
 
 def test_line_is_finalized_once_every_version_is_gone(runner, user):

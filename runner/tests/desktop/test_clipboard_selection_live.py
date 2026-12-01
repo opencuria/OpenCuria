@@ -179,7 +179,8 @@ class LiveClipboardSelectionTests(unittest.TestCase):
             process.wait(timeout=3)
 
     def _set_tk_text(self, value: str, *, selected: bool) -> None:
-        assert self._tk.stdin is not None and self._tk.stdout is not None
+        assert self._tk.stdin is not None
+        assert self._tk.stdout is not None
         self._tk.stdin.write(
             json.dumps({"text": value, "selected": selected}, ensure_ascii=False) + "\n"
         )

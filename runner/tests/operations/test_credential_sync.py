@@ -27,7 +27,8 @@ async def test_credential_replay_returns_ack_without_repeating_secret_write(tmp_
     handler = interface._sio.handlers["/"]["task:inject_credentials"]
     assert await handler(payload) == {"ok": True, "credentials_present": True}
     repeated = await handler(payload)
-    assert repeated["ok"] and repeated["credentials_present"]
+    assert repeated["ok"]
+    assert repeated["credentials_present"]
     service.lifecycle.inject_credentials.assert_awaited_once()
     for file in tmp_path.glob("operations.sqlite3*"):
         assert b"NEVER_PERSIST_SECRET" not in file.read_bytes()
@@ -87,7 +88,8 @@ async def test_inspection_reports_only_typed_publication_ownership_conflicts(
     evidence = await executor.inspect(payload)
     assert evidence["identity"]["operation_id"] == payload["operation_id"]
     assert evidence["instance_id"] == executor.journal.instance_id
-    assert evidence["status"] == "unknown" and not evidence["execution_finished"]
+    assert evidence["status"] == "unknown"
+    assert not evidence["execution_finished"]
     assert not evidence["quiescent"]
     assert evidence["recovery_blocked_code"] == "publication_ownership_conflict"
     assert evidence["diagnostic"] == "Publication staging file ownership changed"

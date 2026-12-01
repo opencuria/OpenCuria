@@ -350,10 +350,12 @@ async def test_claude_admission_failure_finalizes_the_owned_attempt(
     assistant = attempt.assistant_message
     assert attempt.status == ("interrupted" if aborted else "error")
     assert attempt.error == "Engine run failed."
-    assert attempt.completed_at is not None and attempt.lease_id is None
+    assert attempt.completed_at is not None
+    assert attempt.lease_id is None
     assert assistant.finish == ("aborted" if aborted else "error")
     assert assistant.error == ("aborted by user" if aborted else "Run admission failed")
-    assert assistant.completed_at is not None and session.status == "idle"
+    assert assistant.completed_at is not None
+    assert session.status == "idle"
     assert HarnessRunRepository.get_open_for_session(session.id) is None
     assert data["registry"].created == []
 

@@ -72,11 +72,12 @@ async def test_unknown_tool_and_bad_arguments_are_tool_errors():
     )
     missing = await call_tool(_ctx(), "skill_probe", {}, tools=tools)
 
-    assert unknown.isError and "Unknown tool" in unknown.content[0].text
-    assert invalid.isError and "'nmae'" in invalid.content[0].text
-    assert (
-        missing.isError and "'name' is a required property" in missing.content[0].text
-    )
+    assert unknown.isError
+    assert "Unknown tool" in unknown.content[0].text
+    assert invalid.isError
+    assert "'nmae'" in invalid.content[0].text
+    assert missing.isError
+    assert "'name' is a required property" in missing.content[0].text
 
 
 async def test_service_errors_become_actionable_messages():

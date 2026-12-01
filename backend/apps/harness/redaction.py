@@ -90,9 +90,9 @@ def redact_value(value: Any, secrets: Iterable[str] = ()) -> Any:
                 "cachecreationinputtokens",
             }
             numeric_counts = (
-                isinstance(nested, (int, float))
-                and not isinstance(nested, bool)
-                or isinstance(nested, dict)
+                isinstance(nested, (int, float)) and not isinstance(nested, bool)
+            ) or (
+                isinstance(nested, dict)
                 and all(
                     isinstance(count, (int, float)) and not isinstance(count, bool)
                     for count in nested.values()

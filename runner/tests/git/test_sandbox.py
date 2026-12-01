@@ -91,7 +91,8 @@ async def test_escaping_metadata_is_rejected_and_omitted(
     for operation, args in (("working_diff", {}), ("stage", {"paths": ["f.txt"]})):
         start = len(ws.runtime.calls)
         result = await ws.op(operation, "evil", **args)
-        assert not result["ok"] and result["code"] in codes
+        assert not result["ok"]
+        assert result["code"] in codes
         assert all(marker not in str(result) for marker in markers)
         assert not _ran_data_command(ws.argv_since(start))
 
@@ -254,7 +255,8 @@ async def test_discovery_rechecks_metadata_on_every_poll(
     (ws.root / "repo" / ".git").symlink_to(external, target_is_directory=True)
     result = await ws.op("list_repos", None)
 
-    assert result["ok"] and result["repos"] == []
+    assert result["ok"]
+    assert result["repos"] == []
 
 
 async def test_discovery_cap_counts_only_verified_roots(

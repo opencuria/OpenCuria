@@ -98,7 +98,8 @@ def test_sanitized_outbox_and_offline_expiry(runner, workspace):
             "files": [{"content": "secret"}],
         },
     )
-    assert "env_vars" not in row.payload and "files" not in row.payload
+    assert "env_vars" not in row.payload
+    assert "files" not in row.payload
     runner.sid = "still-connected"
     runner.last_heartbeat_at = timezone.now() - timedelta(minutes=5)
     runner.save()

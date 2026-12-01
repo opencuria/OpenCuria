@@ -34,7 +34,8 @@ async def test_publish_then_update_and_list(world, monkeypatch):
 
     first = await ok(ctx, "app_publish", project_path="/workspace/todo", notes="v1")
     assert first["name"] == "Todo"
-    assert first["version"] == 1 and first["version_name"] == "1.0.0"
+    assert first["version"] == 1
+    assert first["version_name"] == "1.0.0"
     assert first["platforms"] == ["android", "ios"]
     assert "install it from Apps" in first["next"]
     assert any("expo-camera" in warning for warning in first["warnings"])
@@ -51,7 +52,8 @@ async def test_publish_then_update_and_list(world, monkeypatch):
     listed = await ok(ctx, "app_list")
     assert listed["total"] == 1
     app = listed["apps"][0]
-    assert app["slug"] == "todo" and app["version"] == 2
+    assert app["slug"] == "todo"
+    assert app["version"] == 2
     assert app["project_path"] == "/workspace/todo"
     assert app["workspace"] == "billing-api"
     assert listed["runtime"]["expo_sdk"].startswith("57")
@@ -96,7 +98,8 @@ async def test_apps_are_private_to_their_owner(world, monkeypatch):
 
     other = await sync_to_async(stranger)()
     listed = await ok(world.ctx(user=other), "app_list")
-    assert listed["apps"] == [] and listed["total"] == 0
+    assert listed["apps"] == []
+    assert listed["total"] == 0
 
 
 @pytest.mark.django_db
@@ -109,7 +112,8 @@ def test_publish_description_names_only_modules_the_runtime_lacks():
     excluded = description.split("except ", 1)[1].split(";", 1)[0]
     names = [name.strip() for name in excluded.replace(" and ", ", ").split(",")]
 
-    assert "expo-sqlite" in names and "expo-image" in names
+    assert "expo-sqlite" in names
+    assert "expo-image" in names
     packages = app_runtime().packages
     assert [
         name for name in names if name.startswith("expo-") and name in packages

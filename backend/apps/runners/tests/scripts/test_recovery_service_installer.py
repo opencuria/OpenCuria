@@ -36,7 +36,8 @@ def test_installer_preview_renders_watchdog_and_backend_dependency(tmp_path):
     )
     assert not marker.exists()
     unit = (output / "opencuria-recover-lifecycle.service").read_text()
-    assert "Type=notify" in unit and "WatchdogSec=90" in unit
+    assert "Type=notify" in unit
+    assert "WatchdogSec=90" in unit
     assert "PartOf=opencuria-backend.service" in unit
     assert f"WorkingDirectory={backend}" in unit
     assert f"EnvironmentFile={str(env_file).replace('%', '%%')}" in unit

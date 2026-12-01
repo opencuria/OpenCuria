@@ -93,10 +93,13 @@ def test_interrupted_operation_matrix(
     task.refresh_from_db()
     command.refresh_from_db()
     workspace.refresh_from_db()
-    assert task.status == "failed" and command.phase == "disposed"
-    assert "interrupted" in task.error and "admin" not in task.error.lower()
+    assert task.status == "failed"
+    assert command.phase == "disposed"
+    assert "interrupted" in task.error
+    assert "admin" not in task.error.lower()
     assert Task.objects.count() == count  # never execute scripts under a new identity
-    assert workspace.current_task_id is None and workspace.active_operation is None
+    assert workspace.current_task_id is None
+    assert workspace.active_operation is None
     assert (
         workspace.base_image_instance_id,
         workspace.pending_base_image_instance_id,
@@ -119,7 +122,8 @@ def test_interrupted_operation_matrix(
         assert image.status == ("delete_failed" if kind == "delete_image" else "failed")
     if job:
         job.refresh_from_db()
-        assert job.status == "failed" and job.pending_generation_id is None
+        assert job.status == "failed"
+        assert job.pending_generation_id is None
     # Duplicate inspection is harmless, and the failed execution remains history.
     assert not DispositionService.recover_inspection(
         service, str(runner.id), runner.sid, proof
@@ -170,7 +174,8 @@ def test_unsafe_inspection_matrix(runner, workspace, user, definition, bad):
     assert not DispositionService.recover_inspection(Mock(), runner_id, sid, proof)
     task.refresh_from_db()
     workspace.refresh_from_db()
-    assert task.status == "pending" and workspace.current_task_id == task.id
+    assert task.status == "pending"
+    assert workspace.current_task_id == task.id
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -210,7 +215,8 @@ def test_unprepared_intent_matrix(runner, workspace, kind):
     task.refresh_from_db()
     command = LifecycleCommand.objects.get(task=task)
     workspace.refresh_from_db()
-    assert task.status == "failed" and command.phase == "disposed"
+    assert task.status == "failed"
+    assert command.phase == "disposed"
     assert workspace.current_task_id is None
     assert not workspace.intervention_required
     with pytest.raises(ConflictError, match="already ended"):
@@ -229,8 +235,10 @@ def test_live_heartbeat_matrix(runner, workspace, user, definition, kind):
     assert OperationRepository.candidates(delivery_allowed=lambda _: True) == []
     command.refresh_from_db()
     task.refresh_from_db()
-    assert command.deadline_at > now and command.phase == "executing"
-    assert task.status == "pending" and command.deliveries == 12
+    assert command.deadline_at > now
+    assert command.phase == "executing"
+    assert task.status == "pending"
+    assert command.deliveries == 12
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -245,7 +253,8 @@ def test_stale_heartbeat_matrix(runner, workspace, user, definition, kind):
     task.refresh_from_db()
     command.refresh_from_db()
     workspace.refresh_from_db()
-    assert task.status == "failed" and command.phase == "intervention"
+    assert task.status == "failed"
+    assert command.phase == "intervention"
     if kind in WORKSPACE_KINDS:
         assert workspace.current_task_id == task.id
     assert command.deliveries == 1
@@ -273,7 +282,8 @@ def test_newer_owner_matrix(runner, workspace, user, definition, kind):
     )
     workspace.refresh_from_db()
     task.refresh_from_db()
-    assert workspace.current_task_id == newer.id and task.status == "pending"
+    assert workspace.current_task_id == newer.id
+    assert task.status == "pending"
 
 
 @pytest.mark.parametrize(
@@ -326,8 +336,10 @@ def test_parent_interruption_matrix(service, runner, workspace, user, mode):
     )
     parent.refresh_from_db()
     workspace.refresh_from_db()
-    assert parent.phase == "failed" and parent.diagnostic
-    assert workspace.current_task_id is None and workspace.active_operation is None
+    assert parent.phase == "failed"
+    assert parent.diagnostic
+    assert workspace.current_task_id is None
+    assert workspace.active_operation is None
     assert Task.objects.count() == count
     if isinstance(parent, CaptureRequest):
         parent.image.refresh_from_db()
@@ -363,8 +375,10 @@ def test_user_diagnostic(runner, workspace, user, definition):
     )
     task.refresh_from_db()
     workspace.refresh_from_db()
-    assert task.status == "failed" and not workspace.intervention_required
-    assert "Retry" in task.error and "admin" not in task.error
+    assert task.status == "failed"
+    assert not workspace.intervention_required
+    assert "Retry" in task.error
+    assert "admin" not in task.error
 
 
 def test_never_delivered_offline_stays_queued(runner, workspace, user, definition):
@@ -379,11 +393,13 @@ def test_never_delivered_offline_stays_queued(runner, workspace, user, definitio
     assert OperationRepository.candidates(delivery_allowed=lambda _: True) == []
     task.refresh_from_db()
     command.refresh_from_db()
-    assert task.status == "pending" and command.deliveries == 0
+    assert task.status == "pending"
+    assert command.deliveries == 0
     runner.status, runner.sid = "online", "new-session"
     runner.save(update_fields=["status", "sid"])
     deliveries = OperationRepository.candidates(delivery_allowed=lambda _: True)
-    assert len(deliveries) == 1 and deliveries[0].task_id == task.id
+    assert len(deliveries) == 1
+    assert deliveries[0].task_id == task.id
 
 
 def test_unreproducible_input_fails_without_fence(runner, workspace):
@@ -403,8 +419,10 @@ def test_unreproducible_input_fails_without_fence(runner, workspace):
     task.refresh_from_db()
     workspace.refresh_from_db()
     command.refresh_from_db()
-    assert task.status == "failed" and command.phase == "disposed"
-    assert workspace.current_task_id is None and "never logged" not in task.error
+    assert task.status == "failed"
+    assert command.phase == "disposed"
+    assert workspace.current_task_id is None
+    assert "never logged" not in task.error
 
 
 def test_direct_delivery_boundary(runner, workspace):
@@ -416,13 +434,15 @@ def test_direct_delivery_boundary(runner, workspace):
     )
     assert OperationRepository.claim_direct_delivery(task.id) == runner.sid
     command = LifecycleCommand.objects.get(task=task)
-    assert command.deliveries == 1 and command.lease_until > timezone.now()
+    assert command.deliveries == 1
+    assert command.lease_until > timezone.now()
     assert OperationRepository.claim_direct_delivery(task.id) is None
     assert OperationRepository.candidates(delivery_allowed=lambda _: True) == []
     OperationRepository.fail_unissued(task, "Payload unavailable after issue")
     workspace.refresh_from_db()
     command.refresh_from_db()
-    assert command.phase == "intervention" and workspace.current_task_id == task.id
+    assert command.phase == "intervention"
+    assert workspace.current_task_id == task.id
 
 
 def test_direct_delivery_uses_current_session(runner, workspace):
@@ -503,12 +523,16 @@ def test_exhausted_deletion_retry(runner, user):
         Progress.tick()
         observe(runner, [resource(base)])
     parent.refresh_from_db()
-    assert parent.phase == "failed" and "Retry deletion" in parent.diagnostic
+    assert parent.phase == "failed"
+    assert "Retry deletion" in parent.diagnostic
     prior_approval = parent.approval["images"]
     result = request_deletion(runner, user, base)
-    assert result["id"] == str(parent.id) and result["phase"] == "waiting_inventory"
+    assert result["id"] == str(parent.id)
+    assert result["phase"] == "waiting_inventory"
     parent.refresh_from_db()
-    assert parent.approval["images"] == prior_approval and not parent.children
+    assert parent.approval["images"] == prior_approval
+    assert not parent.children
     Progress.tick()
     parent.refresh_from_db()
-    assert parent.children and dispatched().count() == 4
+    assert parent.children
+    assert dispatched().count() == 4

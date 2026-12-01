@@ -328,8 +328,8 @@ def timeline_part_payload(
         )
     omitted_detail = part_type in {"tool", "patch", "reasoning", "compaction"}
     payload: dict[str, Any] = {
-        "id": getattr(part, "id"),
-        "message_id": getattr(part, "message_id"),
+        "id": part.id,
+        "message_id": part.message_id,
         "type": part_type,
         "state": getattr(part, "state", ""),
         "call_id": getattr(part, "call_id", "") or "",

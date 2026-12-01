@@ -351,11 +351,11 @@ async def test_queue_overflow_marks_error_and_requests_remote_close() -> None:
                 raise StreamClosedError("expected overflow error, got EOF")
     # Best-effort remote close was requested so no process lingers.
     await asyncio.sleep(0.2)
-    assert ("workspace:stream_close",) == (
+    assert (
         ("workspace:stream_close",)
         if any(e == "workspace:stream_close" for e, _ in emitted)
         else ("missing",)
-    )
+    ) == ("workspace:stream_close",)
     await stream.aclose()
 
 

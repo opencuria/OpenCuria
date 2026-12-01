@@ -169,7 +169,8 @@ def test_invalid_build_disk_bound_is_not_published(runner, user, minimum):
         min_disk_size_gb=minimum,
     )
     image.refresh_from_db()
-    assert image.status == "building" and image.min_disk_size_gb is None
+    assert image.status == "building"
+    assert image.min_disk_size_gb is None
 
 
 @pytest.mark.parametrize("capacity", [40, 100])

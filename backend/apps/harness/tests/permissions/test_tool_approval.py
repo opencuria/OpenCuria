@@ -99,7 +99,8 @@ async def test_approval_turns_an_allowed_call_into_an_ask(engine: str) -> None:
     opts = RunOptions(session_id="s", workspace_id="w", on_permission=permission)
 
     await _dispatch(dispatcher, {"credentials": []}, opts)
-    assert asked == [] and tool.calls == [[]]
+    assert asked == []
+    assert tool.calls == [[]]
 
     await _dispatch(dispatcher, {"credentials": ["Org deploy key"]}, opts)
     assert tool.calls == [[]]
@@ -129,7 +130,8 @@ async def test_deny_rules_still_win_over_approval() -> None:
         {"credentials": ["Org deploy key"]},
         RunOptions(on_permission=permission),
     )
-    assert asked == [] and tool.calls == []
+    assert asked == []
+    assert tool.calls == []
 
 
 async def test_claude_bridge_asks_for_approval_and_dispatches_once_approved(

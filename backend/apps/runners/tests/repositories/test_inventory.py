@@ -450,7 +450,8 @@ def test_sanitized_storage_identity_serialization(runner, workspace, identity):
         assert observed["workspace"]["base_image_instance_id"] == str(
             workspace.base_image_instance_id
         )
-        assert "metadata" not in observed and "private_recipe" not in observed
+        assert "metadata" not in observed
+        assert "private_recipe" not in observed
         assert "secret" not in str(observed)
         assert observed["allocated_bytes"] is None
 

@@ -53,7 +53,7 @@ def novnc_file(rest_path: str) -> bytes | None:
 class _Message:
     """The subset of ``aiohttp.WSMessage`` the desktop proxy reads."""
 
-    __slots__ = ("type", "data")
+    __slots__ = ("data", "type")
 
     def __init__(self, type_: aiohttp.WSMsgType, data: Any) -> None:
         self.type = type_

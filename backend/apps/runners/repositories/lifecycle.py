@@ -507,7 +507,6 @@ class TaskRepository:
         recreate_request_id: uuid.UUID | None = None,
     ) -> Task:
         """Create a new task record."""
-
         with transaction.atomic():
             lock_runner(runner.id)
             if workspace is not None:

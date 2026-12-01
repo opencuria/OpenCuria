@@ -173,7 +173,8 @@ def test_apply_replaces_the_table_and_a_second_apply_adds_nothing() -> None:
     assert nft.tables == first
     assert list(nft.tables) == [TABLE]
     rules = nft.tables[TABLE]
-    assert rules.count("drop") == 1 and "accept" not in rules
+    assert rules.count("drop") == 1
+    assert "accept" not in rules
     assert nft.calls == [[NFT, "-f", "-"]] * 2
     fresh = FakeNft()
     HostInputGuard(run=fresh, locate=lambda: NFT).apply()

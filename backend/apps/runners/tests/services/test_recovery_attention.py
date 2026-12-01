@@ -58,7 +58,8 @@ def test_blocked_evidence_requires_exact_identity(service, runner, workspace, fi
     )
     command.refresh_from_db()
     task.refresh_from_db()
-    assert command.phase == "delivery" and task.status == "pending"
+    assert command.phase == "delivery"
+    assert task.status == "pending"
 
 
 @pytest.mark.parametrize("changed", ["wrong_session", "offline", "released_workspace"])
@@ -121,13 +122,15 @@ def test_permanent_blocker_retains_fence_and_survives_coordinator_ticks(
         task.refresh_from_db()
         workspace.refresh_from_db()
         assert command.phase == "attention_required"
-        assert task.status == "failed" and task.error == expected_error
+        assert task.status == "failed"
+        assert task.error == expected_error
         assert workspace.current_task_id == task.id
         assert WorkspaceOperationRepository.project(workspace.id, None) is None
     assert task.id in {row.task_id for row in OperationRepository.list_for_inspection()}
     activity = detail(user, runner)["activities"][0]
     assert activity["kind"] == "capture"
-    assert activity["state"] == "attention" and activity["outcome"] == "blocked"
+    assert activity["state"] == "attention"
+    assert activity["outcome"] == "blocked"
     assert proof["diagnostic"] in activity["diagnostic"]
     assert "administrator repair" in activity["summary"]
     assert DispositionService._summary(
@@ -163,7 +166,8 @@ def test_repeated_unknown_result_cannot_downgrade_or_spam_repair_blocker(
         frontend.assert_not_called()
     command.refresh_from_db()
     task.refresh_from_db()
-    assert command.phase == "attention_required" and task.error == error
+    assert command.phase == "attention_required"
+    assert task.error == error
 
 
 def test_late_terminal_inspection_automatically_closes_repair_blocker(
@@ -191,7 +195,8 @@ def test_late_terminal_inspection_automatically_closes_repair_blocker(
     command.refresh_from_db()
     workspace.refresh_from_db()
     assert command.phase == "disposed"
-    assert workspace.current_task_id is None and workspace.active_operation is None
+    assert workspace.current_task_id is None
+    assert workspace.active_operation is None
     assert CaptureRequest.objects.get(child=task).phase == "failed"
     assert task.id not in {
         row.task_id for row in OperationRepository.list_for_inspection()
@@ -229,7 +234,8 @@ def test_late_known_result_reconciles_after_explicit_repair_blocker(
     task.refresh_from_db()
     command.refresh_from_db()
     workspace.refresh_from_db()
-    assert task.status == "completed" and command.phase == "result"
+    assert task.status == "completed"
+    assert command.phase == "result"
     assert workspace.current_task_id is None
 
 
@@ -253,4 +259,5 @@ def test_deletion_parent_keeps_explicit_child_repair_phase(
     with patch.object(DeletionGraphRepository, "graph", return_value={}):
         DeletionProgressRepository.advance(request.id)
     request.refresh_from_db()
-    assert request.phase == "attention_required" and request.diagnostic == task.error
+    assert request.phase == "attention_required"
+    assert request.diagnostic == task.error

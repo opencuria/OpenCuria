@@ -147,7 +147,8 @@ def test_completion_is_conditional_idempotent_and_survives_deletion(completed_ru
     run.refresh_from_db()
     assert (run.status, run.finished_at, run.error) == original
     assert not run.completion_check_pending
-    assert run.assistant_message_id is None and run.session_id is None
+    assert run.assistant_message_id is None
+    assert run.session_id is None
     assert service.list_runs(run.scheduled_task)[0].status == "succeeded"
 
 
@@ -163,7 +164,8 @@ def test_finish_rejects_stale_assistant_link(completed_run):
     )
     run.refresh_from_db()
     assert run.status == "running"
-    assert run.finished_at is None and not run.completion_check_pending
+    assert run.finished_at is None
+    assert not run.completion_check_pending
 
 
 @pytest.mark.django_db(transaction=True)
@@ -222,7 +224,8 @@ def test_eager_completion_defers_one_shot_auto_stop_and_retries_errors(
     service = ScheduledRunLauncher(runner=runner)
     service.tasks.complete_assistant_run(run.assistant_message_id)
     run.refresh_from_db()
-    assert run.status == "succeeded" and run.completion_check_pending
+    assert run.status == "succeeded"
+    assert run.completion_check_pending
     stop.assert_not_called()
     if retry:
         with pytest.raises(RuntimeError, match="runner unavailable"):

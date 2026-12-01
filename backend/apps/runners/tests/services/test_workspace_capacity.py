@@ -151,7 +151,8 @@ def test_unknown_create_outcome_keeps_capacity_until_resolved(runner, user):
     workspace, task = create(runner, user)
     OperationRepository.intervene(task, "Runner vanished; intervention required")
     workspace.refresh_from_db()
-    assert workspace.status == "failed" and workspace.current_task_id == task.id
+    assert workspace.status == "failed"
+    assert workspace.current_task_id == task.id
     with pytest.raises(ConflictError, match="vCPU limit exceeded"):
         create(runner, user)
     assert Workspace.objects.count() == 1
@@ -305,7 +306,8 @@ def test_failed_guest_resource_reservation(runner, user, observed, dimension):
         evidence(command, observed),
     )
     workspace.refresh_from_db()
-    assert workspace.status == "failed" and workspace.current_task_id is None
+    assert workspace.status == "failed"
+    assert workspace.current_task_id is None
     limit_to_one(runner, dimension)
     reserved = observed in {"running", "unknown"} or (
         observed == "stopped" and dimension == "disk_size_gb"
@@ -528,7 +530,8 @@ def test_unissued_remove_is_failed_and_retryable(runner, workspace):
     )
     OperationRepository.fail_unissued(task, "Preparation failed before delivery")
     workspace.refresh_from_db()
-    assert workspace.status == "delete_failed" and workspace.current_task_id is None
+    assert workspace.status == "delete_failed"
+    assert workspace.current_task_id is None
     retry = TaskRepository.create(
         task_id=uuid.uuid4(),
         runner=runner,

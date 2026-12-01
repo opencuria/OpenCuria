@@ -193,7 +193,6 @@ async def ws_proxy_loop(
     user_id=None,
 ):
     """Bidirectional proxy between client ASGI WebSocket and the runner tunnel."""
-
     runner_close_task: asyncio.Task | None = None
     client_close_sent = False
 
@@ -233,7 +232,7 @@ async def ws_proxy_loop(
                         )
                         await close_client(1009)
                         return
-                    if "bytes" in message and message["bytes"]:
+                    if message.get("bytes"):
                         await realtime.get_sio_server().emit(
                             "desktop:proxy_ws_send",
                             {
@@ -245,7 +244,7 @@ async def ws_proxy_loop(
                             },
                             to=runner_sid,
                         )
-                    elif "text" in message and message["text"]:
+                    elif message.get("text"):
                         await realtime.get_sio_server().emit(
                             "desktop:proxy_ws_send",
                             {

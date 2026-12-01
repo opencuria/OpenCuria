@@ -32,7 +32,8 @@ async def test_resource_factory_runs_once_and_tears_down_in_its_opening_task() -
             scopes.tools("child"), scopes.tools("child")
         )
         assert first is second
-        assert len(opened) == 1 and not closed
+        assert len(opened) == 1
+        assert not closed
         await scopes.close("child")
         assert closed == opened
         assert scopes.recordings == ["/workspace/child.mp4"]

@@ -311,7 +311,8 @@ def test_failed_removal_is_stripped_after_the_next_heartbeat(
     asyncio.run(service.credential_sync.dispatch_credential_reconcile(sync_ids))
 
     _, payload = sio_mock.emit.await_args.args[:2]
-    assert payload["env_vars"] == {} and payload["files"] == []
+    assert payload["env_vars"] == {}
+    assert payload["files"] == []
     workspace.refresh_from_db()
     assert workspace.credentials_present is True
     task = Task.objects.filter(type=TaskType.INJECT_CREDENTIALS).latest("created_at")
@@ -386,7 +387,8 @@ async def test_lost_ack_keeps_a_durable_fence_until_recovery_redelivers(
     )
     workspace.refresh_from_db()
     task.refresh_from_db()
-    assert task.status == "completed" and workspace.current_task_id is None
+    assert task.status == "completed"
+    assert workspace.current_task_id is None
     assert workspace.credentials_present
 
 

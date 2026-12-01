@@ -95,7 +95,8 @@ def test_failed_initial_command_rolls_back_disk_target_and_request(
     assert ws.qemu_disk_size_gb == 20
     assert ws.base_image_instance_id == base.id
     assert ws.pending_base_image_instance_id is None
-    assert ws.current_task_id is None and ws.active_operation is None
+    assert ws.current_task_id is None
+    assert ws.active_operation is None
     assert not WorkspaceRecreateRequest.objects.exists()
     assert not Task.objects.exists()
     assert not LifecycleCommand.objects.exists()
@@ -121,20 +122,22 @@ def test_failed_next_child_rolls_back_version_switch_and_retries(
             RecreateService.advance(request.id)
     request.refresh_from_db()
     ws.refresh_from_db()
-    assert request.phase == "remove" and request.child_id == remove.id
+    assert request.phase == "remove"
+    assert request.child_id == remove.id
     assert ws.base_image_instance_id == base.id
     assert ws.pending_base_image_instance_id == target.id
-    assert ws.status == "running" and ws.active_operation == "updating"
+    assert ws.status == "running"
+    assert ws.active_operation == "updating"
     assert Task.objects.count() == LifecycleCommand.objects.count() == 1
 
     assert RecreateService.advance(request.id) is None
     request.refresh_from_db()
     ws.refresh_from_db()
-    assert request.phase == "create" and request.child.type == (
-        "create_workspace_from_image_instance"
-    )
+    assert request.phase == "create"
+    assert request.child.type == ("create_workspace_from_image_instance")
     assert ws.base_image_instance_id == target.id
-    assert ws.pending_base_image_instance_id is None and ws.status == "creating"
+    assert ws.pending_base_image_instance_id is None
+    assert ws.status == "creating"
     assert Task.objects.count() == LifecycleCommand.objects.count() == 2
 
 
@@ -154,8 +157,10 @@ def test_unknown_child_is_fenced_and_not_replaced(runner: Runner, user) -> None:
     assert RecreateService.advance(request.id) is None
     ws.refresh_from_db()
     request.refresh_from_db()
-    assert request.phase == "remove" and request.child_id == remove.id
-    assert ws.current_task_id == remove.id and ws.active_operation is None
+    assert request.phase == "remove"
+    assert request.child_id == remove.id
+    assert ws.current_task_id == remove.id
+    assert ws.active_operation is None
     assert LifecycleCommand.objects.get(task=remove).phase == "intervention"
     assert Task.objects.count() == 1
 

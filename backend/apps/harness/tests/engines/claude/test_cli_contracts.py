@@ -184,7 +184,8 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
     ]
     assert len(plan_bash) == 1
     assert "resumed plan command output" in plan_bash[0]["output"]
-    assert build_store is store and plan_store is store
+    assert build_store is store
+    assert plan_store is store
     assert f"--resume={external_id}" in plan_accessor.opened[0]["argv"]
     assert store.load_calls == [("-workspace", external_id, "")]
     assert any(
@@ -402,7 +403,8 @@ async def test_real_cli_hydrates_png_and_pdf_file_references_once(
     media_request = user_requests[0]
     media_schemas = _tool_schemas(media_request)
     media_names = [str(item.get("name") or "") for item in media_schemas]
-    assert "Read" in media_names and len(media_names) == len(set(media_names))
+    assert "Read" in media_names
+    assert len(media_names) == len(set(media_names))
     media_blocks = [
         block
         for message in media_request.get("messages", [])
@@ -588,7 +590,8 @@ async def test_real_cli_ultracode_projects_each_workflow_agent_as_scoped_child(
         if event.get("type") == "tool_started"
         and event.get("call_id") == "workflow-call"
     ]
-    assert workflow and workflow[0]["title"] == "Workflow: count-notes"
+    assert workflow
+    assert workflow[0]["title"] == "Workflow: count-notes"
     assert any(
         event.get("type") == "tool_completed"
         and event.get("call_id") == "workflow-call"

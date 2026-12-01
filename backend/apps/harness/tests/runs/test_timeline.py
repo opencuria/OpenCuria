@@ -78,9 +78,11 @@ async def test_tool_part_lookup_prefers_run_context_then_call_id(
     found = await tool_calls._lookup_tool_part(
         {"tool_parts": {"call-1": str(indexed.id)}}, assistant, "call-1"
     )
-    assert found is not None and found.id == indexed.id
+    assert found is not None
+    assert found.id == indexed.id
     found = await tool_calls._lookup_tool_part({}, assistant, "call-1")
-    assert found is not None and found.id == by_call.id
+    assert found is not None
+    assert found.id == by_call.id
     assert await tool_calls._lookup_tool_part({}, assistant, "missing") is None
 
 

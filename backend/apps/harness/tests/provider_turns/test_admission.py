@@ -62,7 +62,8 @@ def test_admission_persists_exact_snapshot_and_one_holder(
     assert turn.organization_id == admission["organization_id"]
     assert turn.initiated_by_id == admission["user_id"]
     assert turn.assistant_message_id == admission["assistant_message_id"]
-    assert turn.active and not turn.cancel_requested
+    assert turn.active
+    assert not turn.cancel_requested
     assert len(turn.holder_tokens) == 1
     assert str(uuid.UUID(turn.holder_tokens[0])) == turn.holder_tokens[0]
     assert turn.used_account_ids == turn.dependency_account_ids == []

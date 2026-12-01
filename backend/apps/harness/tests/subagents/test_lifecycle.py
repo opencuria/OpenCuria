@@ -611,7 +611,7 @@ async def test_real_client_session_scope_cancel_persists_before_async_teardown(
 
     async def close_stream():
         # A checkpoint proves teardown works asynchronously in the owning task.
-        await anyio.sleep(0)
+        await anyio.lowlevel.checkpoint()
         await original_close()
         teardown.set()
 
@@ -624,7 +624,7 @@ async def test_real_client_session_scope_cancel_persists_before_async_teardown(
             assert isinstance(conn._session, ClientSession)
             provider_entered.set()
             conn._session._task_group.cancel_scope.cancel()
-            await anyio.sleep(0)
+            await anyio.lowlevel.checkpoint()
             pytest.fail("cancelled MCP scope did not cancel provider checkpoint")
             yield Delta(text="unreachable")
 
@@ -636,7 +636,7 @@ async def test_real_client_session_scope_cancel_persists_before_async_teardown(
 
     async def clean(workspace_id, session_id, *, reason):
         observed.append(assistant_for(session).finish)
-        await anyio.sleep(0)
+        await anyio.lowlevel.checkpoint()
         cleanup.set()
 
     async def no_title(**kwargs):
@@ -719,7 +719,8 @@ async def test_repeated_abort_during_cleanup_joins_without_cancelling_owner(
     third_abort = asyncio.create_task(service.abort_run(session.id))
     await asyncio.wait_for(joined.get(), TIMEOUT)
     await asyncio.wait_for(joined.get(), TIMEOUT)
-    assert not second_abort.done() and not third_abort.done()
+    assert not second_abort.done()
+    assert not third_abort.done()
     assert task.cancelling() == cancelling_before
     assert not cleanup_tasks[0].done()
     assert cleanup_tasks[0].cancelling() == 0
@@ -728,7 +729,8 @@ async def test_repeated_abort_during_cleanup_joins_without_cancelling_owner(
         asyncio.gather(first_abort, second_abort, third_abort), TIMEOUT
     )
     assert task.done()
-    assert cleanup_tasks[0].done() and not cleanup_tasks[0].cancelled()
+    assert cleanup_tasks[0].done()
+    assert not cleanup_tasks[0].cancelled()
     assistant.refresh_from_db()
     assert (assistant.finish, assistant.error) == ("aborted", "aborted by user")
     assert_settled(service, [session])

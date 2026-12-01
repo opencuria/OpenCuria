@@ -77,7 +77,8 @@ def test_windows_recipe_renders_powershell_without_a_desktop_block():
         "'Machine')\n\n"
         "# Custom image definition steps\nWrite-Host 'done'\n"
     )
-    assert "#!/bin/bash" not in script and "startxfce4" not in script
+    assert "#!/bin/bash" not in script
+    assert "startxfce4" not in script
 
 
 def test_empty_windows_recipe_only_sets_the_error_policy():

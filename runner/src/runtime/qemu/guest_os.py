@@ -359,7 +359,7 @@ runcmd:
   - echo 'PermitRootLogin prohibit-password' > /etc/ssh/sshd_config.d/99-opencuria-root.conf
   - systemctl restart ssh
   - tune2fs -e continue /dev/vda1
-"""  # noqa: E501 - cloud-init document, kept byte-identical
+"""
 
 # Cloud-init v2 (netplan) network config for static IP assignment inside the VM.
 # Applied at first boot so the VM always comes up with a predictable

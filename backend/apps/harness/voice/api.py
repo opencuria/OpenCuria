@@ -31,7 +31,7 @@ from .service import VoiceService
 
 voice_router = Router(tags=["voice"])
 voice_settings_router = Router(tags=["voice"])
-_ERRORS = {code: ErrorOut for code in (400, 403, 404, 409, 429, 502, 504)}
+_ERRORS = dict.fromkeys((400, 403, 404, 409, 429, 502, 504), ErrorOut)
 
 
 async def _authorized(

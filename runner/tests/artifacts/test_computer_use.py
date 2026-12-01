@@ -117,7 +117,8 @@ async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
             self.uploads += 1
             with tarfile.open(fileobj=io.BytesIO(payload)) as archive:
                 for member in archive:
-                    assert "/" not in member.name and member.isfile()
+                    assert "/" not in member.name
+                    assert member.isfile()
                     Path(directory, member.name).write_bytes(
                         archive.extractfile(member).read()
                     )
@@ -133,7 +134,8 @@ async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
 
     async def download(url, size, digest, destination):
         source = Path(os.environ["CUA_TEST_NODE_ARCHIVE"])
-        assert source.stat().st_size == size and package.sha_file(source) == digest
+        assert source.stat().st_size == size
+        assert package.sha_file(source) == digest
         shutil.copyfile(source, destination)
 
     manager._download = download

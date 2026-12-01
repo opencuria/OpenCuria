@@ -284,7 +284,8 @@ def test_patches_respect_per_file_count_and_total_budgets(
     assert rows[0]["patch"].endswith("…[truncated]")
     assert len(rows[0]["patch"].encode()) < GIT_MAX_DIFF_BYTES + 32
     assert sum("patch" in row for row in rows) == GIT_MAX_DIFF_FILES_WITH_PATCH
-    assert "patch" not in rows[-1] and rows[-1]["additions"] == 1
+    assert "patch" not in rows[-1]
+    assert rows[-1]["additions"] == 1
 
     git(repo, "reset", "-q")
     for index in range(4):

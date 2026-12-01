@@ -130,31 +130,33 @@ def request(
         deadline=deadline,
     )
     try:
-        with httpx.Client(
-            transport=transport,
-            timeout=HTTP_TIMEOUT,
-            follow_redirects=False,
-            trust_env=False,
-        ) as client:
-            with client.stream(
+        with (
+            httpx.Client(
+                transport=transport,
+                timeout=HTTP_TIMEOUT,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client,
+            client.stream(
                 method,
                 url,
                 data=data,
                 json=json_body,
                 headers={"Accept": "application/json", **(headers or {})},
-            ) as response:
-                raw = bytearray()
-                for chunk in response.iter_bytes():
-                    raw.extend(chunk)
-                    if len(raw) > MAX_RESPONSE:
-                        raise OAuthError("OAuth endpoint response is too large")
-                body = None
-                if raw:
-                    try:
-                        body = json.loads(raw)
-                    except (UnicodeDecodeError, json.JSONDecodeError):
-                        body = None
-                return response.status_code, dict(response.headers), body
+            ) as response,
+        ):
+            raw = bytearray()
+            for chunk in response.iter_bytes():
+                raw.extend(chunk)
+                if len(raw) > MAX_RESPONSE:
+                    raise OAuthError("OAuth endpoint response is too large")
+            body = None
+            if raw:
+                try:
+                    body = json.loads(raw)
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    body = None
+            return response.status_code, dict(response.headers), body
     except OAuthError:
         raise
     except Exception:

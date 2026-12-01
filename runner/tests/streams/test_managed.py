@@ -186,11 +186,13 @@ async def test_close_joins_spawn_and_multiple_callers(tmp_path):
     a = asyncio.create_task(m.stream_close(conn))
     b = asyncio.create_task(m.stream_close(conn))
     await asyncio.sleep(0.4)
-    assert not a.done() and not b.done()
+    assert not a.done()
+    assert not b.done()
     runtime.gate.set()
     with pytest.raises(ValueError):
         await start
-    assert (await a)["closed"] and (await b)["closed"]
+    assert (await a)["closed"]
+    assert (await b)["closed"]
 
 
 @pytest.mark.asyncio

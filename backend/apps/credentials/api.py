@@ -349,7 +349,6 @@ org_credential_service_router = Router(tags=["org-credential-services"])
 )
 def list_org_credential_services(request: HttpRequest):
     """Return visible credential services with activation status for the org."""
-
     if not check_api_key_permission(
         request, APIKeyPermission.ORG_CREDENTIAL_SERVICES_READ
     ):
@@ -383,7 +382,6 @@ def create_org_credential_service(
     request: HttpRequest, payload: CredentialServiceCreateIn
 ):
     """Create a new credential service and activate it for the current organization."""
-
     if not check_api_key_permission(
         request, APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE
     ):
@@ -436,7 +434,6 @@ def toggle_org_credential_service_activation(
 
     Credential service activation is independent of plugin activation.
     """
-
     if not check_api_key_permission(
         request, APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE
     ):

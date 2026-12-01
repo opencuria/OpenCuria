@@ -171,7 +171,8 @@ async def test_stable_ceiling_dispatch_uses_live_role_depth_and_policy() -> None
         model="model",
         allowed=allowed,
     )
-    assert result["success"] is False and requests == []
+    assert result["success"] is False
+    assert requests == []
     # Default general policy must stay YOLO even beneath a plan parent.
     assert (
         invoker._decide(get_agent("general"), "write", "/workspace/a", "plan")

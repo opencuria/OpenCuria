@@ -170,10 +170,12 @@ async def test_chat_stream_happy_path_text_toolcall_reasoning() -> None:
     assert "".join(d.text for d in deltas) == "Hello"
     assert "".join(d.reasoning for d in deltas) == "thinking..."
     tool_calls = [c for d in deltas for c in d.tool_calls]
-    assert tool_calls and tool_calls[0]["name"] == "read"
+    assert tool_calls
+    assert tool_calls[0]["name"] == "read"
     assert tool_calls[0]["id"] == "call_1"
     usages = [d.usage for d in deltas if d.usage is not None]
-    assert usages and usages[-1].total_tokens == 15
+    assert usages
+    assert usages[-1].total_tokens == 15
     assert usages[-1].prompt_tokens == 10
     assert usages[-1].cost == pytest.approx(0.0123)
     assert deltas[-1].finish_reason == "tool_calls"

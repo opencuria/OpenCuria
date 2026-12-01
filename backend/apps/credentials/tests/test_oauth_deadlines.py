@@ -152,7 +152,8 @@ def test_callback_exchanges_the_code_outside_any_transaction(
     assert seen == [False]
     stored = Credential.objects.get(pk=credential_id)
     assert json.loads(decrypt_value(stored.encrypted_value))["access_token"] == "a1"
-    assert stored.user_id == user.id and stored.service_id == service.id
+    assert stored.user_id == user.id
+    assert stored.service_id == service.id
 
 
 @pytest.mark.django_db(transaction=True)
@@ -206,8 +207,10 @@ def test_starting_a_flow_purges_expired_and_consumed_states(
     _start(context, monkeypatch)
 
     remaining = set(McpOAuthAuthorizationState.objects.values_list("id", flat=True))
-    assert pending.id in remaining and len(remaining) == 2
-    assert expired.id not in remaining and consumed.id not in remaining
+    assert pending.id in remaining
+    assert len(remaining) == 2
+    assert expired.id not in remaining
+    assert consumed.id not in remaining
 
 
 def _connected(context, *, expires_at: str, **grant) -> Credential:  # noqa: F811

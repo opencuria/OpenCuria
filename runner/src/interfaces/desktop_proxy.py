@@ -403,8 +403,7 @@ class DesktopProxy:
                 generation is None
                 or tunnel.desktop_generation is None
                 or tunnel.desktop_generation < generation
-                or include_generation
-                and tunnel.desktop_generation == generation
+                or (include_generation and tunnel.desktop_generation == generation)
             )
             and (
                 keep_generation is None or tunnel.desktop_generation != keep_generation

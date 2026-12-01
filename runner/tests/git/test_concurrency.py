@@ -133,14 +133,17 @@ async def test_parallel_reads_are_bounded_and_keep_wire_order(held) -> None:
         runtime.release.set()
         await _settle(task)
     assert result["ok"], result
-    assert runtime.active == 0 and runtime.peak == 4
+    assert runtime.active == 0
+    assert runtime.peak == 4
     first, second = sorted(runtime.started)[:2]
     assert runtime.finished.index(second) < runtime.finished.index(first)
     if runtime.phase == "untracked":
         rows = result["diff"]["unstaged"]
         assert [row["new_path"] for row in rows] == sorted(runtime.started)
-        assert "+file 0" in rows[0]["patch"] and rows[7]["binary"]
-        assert "patch" not in rows[8] and rows[8]["additions"] == 0
+        assert "+file 0" in rows[0]["patch"]
+        assert rows[7]["binary"]
+        assert "patch" not in rows[8]
+        assert rows[8]["additions"] == 0
     else:
         assert [row["path"] for row in result["repos"]] == sorted(runtime.started)
 
@@ -207,7 +210,8 @@ async def test_read_budget_is_shared_across_requests(held) -> None:
         await asyncio.wait_for(runtime.four_active.wait(), 5)
         second = asyncio.create_task(operation("other"))
         await asyncio.wait_for(queued.wait(), 5)
-        assert runtime.active == 4 and len(runtime.started) == 4
+        assert runtime.active == 4
+        assert len(runtime.started) == 4
         second.cancel()
         with pytest.raises(asyncio.CancelledError):
             await second
@@ -215,7 +219,8 @@ async def test_read_budget_is_shared_across_requests(held) -> None:
         runtime.release.set()
         assert (await asyncio.wait_for(first, 5))["ok"]
         assert (await operation("other"))["ok"]
-        assert runtime.active == 0 and runtime.peak == 4
+        assert runtime.active == 0
+        assert runtime.peak == 4
     finally:
         runtime.release.set()
         await _settle(first, second)
@@ -295,7 +300,8 @@ async def test_cancelled_read_releases_the_repo_lock_for_queued_reads(
         with pytest.raises(asyncio.CancelledError):
             await first
         assert (await asyncio.wait_for(second, 5))["ok"]
-        assert batches == 2 and not lock.locked()
+        assert batches == 2
+        assert not lock.locked()
     finally:
         await _settle(first, second)
 

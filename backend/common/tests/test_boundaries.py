@@ -344,12 +344,12 @@ def test_runners_leave_credential_classification_to_credentials(trees) -> None:
         for module, tree in trees.items()
         if _within(module, {"apps.runners"})
         for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute)
-        and node.attr == "credential_type"
-        or isinstance(node, ast.keyword)
-        and "credential_type" in (node.arg or "")
-        or isinstance(node, ast.Constant)
-        and node.value in {"mcp_oauth", "provider_secret"}
+        if (isinstance(node, ast.Attribute) and node.attr == "credential_type")
+        or (isinstance(node, ast.keyword) and "credential_type" in (node.arg or ""))
+        or (
+            isinstance(node, ast.Constant)
+            and node.value in {"mcp_oauth", "provider_secret"}
+        )
     )
     assert not violations, (
         "Use ResolvedCredentials.material_ids/has_material or "
@@ -445,12 +445,13 @@ def test_adapters_leave_authorization_to_services() -> None:
             for node in ast.walk(ast.parse(path.read_text()))
             if isinstance(node, ast.Compare)
             and any(
-                isinstance(child, ast.Attribute)
-                and child.attr in access_fields
-                or isinstance(child, ast.Call)
-                and getattr(child.func, "id", "") == "getattr"
-                and len(child.args) >= 2
-                and getattr(child.args[1], "value", None) in access_fields
+                (isinstance(child, ast.Attribute) and child.attr in access_fields)
+                or (
+                    isinstance(child, ast.Call)
+                    and getattr(child.func, "id", "") == "getattr"
+                    and len(child.args) >= 2
+                    and getattr(child.args[1], "value", None) in access_fields
+                )
                 for child in ast.walk(node)
             )
         )

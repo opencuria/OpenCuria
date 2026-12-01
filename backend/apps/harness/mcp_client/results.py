@@ -78,9 +78,7 @@ def normalize_call_result(result: types.CallToolResult) -> ToolResult:
             rendered = json.dumps(structured, ensure_ascii=False, sort_keys=True)
         except Exception:  # pragma: no cover - defensive
             rendered = str(structured)
-        if not texts:
-            texts.append(rendered)
-        elif (
+        if not texts or (
             rendered
             and rendered not in "\n".join(texts)
             and not _serializes(texts, structured)

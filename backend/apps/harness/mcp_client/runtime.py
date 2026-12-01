@@ -573,7 +573,8 @@ class McpRuntime:
 
     async def close_children(self) -> None:
         """Close servers added mid-run, newest first (in the task that opened
-        them; see :class:`apps.harness.mcp_client.reload.PluginReloader`)."""
+        them; see :class:`apps.harness.mcp_client.reload.PluginReloader`).
+        """
         children, self._child_order = self._child_order, []
         self._children = {}
         for child in reversed(children):

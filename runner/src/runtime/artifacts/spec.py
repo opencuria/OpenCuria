@@ -77,7 +77,7 @@ else
     libc=
 fi
 printf 'linux-%s%s\\n' "$arch" "$libc"
-"""  # noqa: E501 - guest script, kept byte-identical
+"""
 
 # Fixed shell installer; paths and expected values are manager-generated.
 # It hashes a staged file, validates the real version and publishes through a

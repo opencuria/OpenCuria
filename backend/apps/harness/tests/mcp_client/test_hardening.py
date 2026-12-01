@@ -419,7 +419,8 @@ async def test_tls_upgrade_writes_no_plaintext_before_relay():
     await stream.start_tls(None, server_hostname="example.internal")
     # The plain probe never saw HTTP bytes; only the TLS relay was opened.
     assert bytes(plain.sent) == b""
-    assert plain.eof is True and plain.closed is True
+    assert plain.eof is True
+    assert plain.closed is True
     assert events[-1] == ("example.internal", 443, True, "example.internal")
     # SNI mismatch fails closed.
     raw2 = await accessor.open_tcp("example.internal", 443, tls=False)

@@ -1,5 +1,6 @@
 """Transcript text: sentence reconstruction from measured word intervals and
-conservative final normalization of model-edited dictation."""
+conservative final normalization of model-edited dictation.
+"""
 
 from __future__ import annotations
 

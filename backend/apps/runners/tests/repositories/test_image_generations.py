@@ -26,7 +26,8 @@ def test_new_generation_snapshot_failed_rebuild_and_pins(definition, runner, use
     assert first.revision.rendered_input == {
         "init_script": "#!/bin/bash\napt-get install -y git\n"
     }
-    assert str(first.id) in first.runner_ref and str(job.id) not in first.runner_ref
+    assert str(first.id) in first.runner_ref
+    assert str(job.id) not in first.runner_ref
     assert finish_build(job, first, task)
     ws = create_workspace(runner=runner, created_by=user, base_image_instance=first)
     definition.packages = ["curl"]
@@ -35,13 +36,15 @@ def test_new_generation_snapshot_failed_rebuild_and_pins(definition, runner, use
     job, second, task2 = request_build(
         definition, runner, user, "#!/bin/bash\napt-get install -y curl\n"
     )
-    assert first.id != second.id and first.revision_id != second.revision_id
+    assert first.id != second.id
+    assert first.revision_id != second.revision_id
     assert finish_build(job, second, task2, error="build failed")
     job.refresh_from_db()
     first.refresh_from_db()
     ws.refresh_from_db()
     assert job.current_generation_id == first.id
-    assert job.status == "active" and first.status == "ready"
+    assert job.status == "active"
+    assert first.status == "ready"
     assert ws.base_image_instance_id == first.id
     assert first.revision.recipe["packages"] == ["git"]
     with pytest.raises(ValueError, match="immutable"):
@@ -59,9 +62,8 @@ def test_latest_requested_wins_out_of_order(definition, runner, user):
     assert job.current_generation_id == newer.id
     assert older.status == "ready"  # Old generations stay visible.
     assert not finish_build(job, older, old_task, error="late failure")
-    with transaction.atomic():
-        with pytest.raises(Exception, match="current"):
-            Generations.validate_selection(older.id)
+    with transaction.atomic(), pytest.raises(Exception, match="current"):
+        Generations.validate_selection(older.id)
 
 
 @pytest.mark.django_db
@@ -242,4 +244,5 @@ def test_identity_immutable_and_progress_task_bound(definition, runner, user):
         max_chars=100,
     )
     job.refresh_from_db()
-    assert job.status == "active" and job.build_log == ""
+    assert job.status == "active"
+    assert job.build_log == ""

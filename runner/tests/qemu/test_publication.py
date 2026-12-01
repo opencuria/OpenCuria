@@ -523,7 +523,8 @@ async def test_crash_cleanup_refuses_changed_ownership_or_physical_dependents(
                 "failure_event": "image_instance:failed",
             }
         )
-    assert disk.exists() and stage.exists()
+    assert disk.exists()
+    assert stage.exists()
 
 
 @pytest.mark.parametrize(

@@ -77,7 +77,8 @@ async def test_builds_for_offline_runners_stay_pending(
     )
 
     assert build.status == ImageBuildJob.Status.PENDING
-    assert build.build_task_id and build.pending_generation_id
+    assert build.build_task_id
+    assert build.pending_generation_id
     sio_mock.emit.assert_not_called()
 
 

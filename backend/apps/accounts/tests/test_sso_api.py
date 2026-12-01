@@ -76,7 +76,7 @@ def test_sso_callback_issues_local_tokens(client: Client, monkeypatch):
         last_name="User",
     )
 
-    def _fake_exchange(self, *, code: str, redirect_uri: str):  # noqa: ARG001
+    def _fake_exchange(self, *, code: str, redirect_uri: str):
         return user
 
     monkeypatch.setattr(

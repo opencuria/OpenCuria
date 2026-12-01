@@ -20,7 +20,7 @@ from .schemas import FileLinkOut, FileLinksIn, FileLinksOut, FileUploadIn, FileU
 from .services import FileAccessError, get_workspace_file_service
 
 workspace_file_router = Router(tags=["workspace-files"])
-_ERRORS = {code: ErrorOut for code in (400, 403, 404, 409, 413, 503)}
+_ERRORS = dict.fromkeys((400, 403, 404, 409, 413, 503), ErrorOut)
 
 
 def _refused(error: FileAccessError) -> Status[ErrorOut]:

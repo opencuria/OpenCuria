@@ -127,7 +127,8 @@ async def test_partial_stage_unstage_and_revert_keep_other_hunks(
     _, unstaged = await editor.patch(
         "unstage_patch", "source.txt", first, old_path="source.txt"
     )
-    assert unstaged["ok"] and editor.index("source.txt") == original
+    assert unstaged["ok"]
+    assert editor.index("source.txt") == original
     _, reverted = await editor.patch(
         "discard_patch", "source.txt", "@@ -5,1 +5,1 @@\n-five\n+FIVE\n"
     )
@@ -144,12 +145,14 @@ async def test_new_files_and_missing_sides(editor: Editor) -> None:
     assert (await editor.content(path))["revision"] == "missing"
 
     _, staged = await editor.patch("stage_patch", path, "@@ -0,0 +2,1 @@\n+second\n")
-    assert staged["ok"] and editor.index(path) == "second\n"
+    assert staged["ok"]
+    assert editor.index(path) == "second\n"
     assert not (editor.repo / "INJECTED").exists()
     _, unstaged = await editor.patch(
         "unstage_patch", path, "@@ -0,0 +1,1 @@\n+second\n", old_path=path
     )
-    assert unstaged["ok"] and git(editor.repo, "ls-files", "--", path) == ""
+    assert unstaged["ok"]
+    assert git(editor.repo, "ls-files", "--", path) == ""
     assert (editor.repo / path).read_text() == "first\nsecond\n"
 
     (editor.repo / path).unlink()
@@ -221,7 +224,8 @@ async def test_patches_and_paths_fail_closed(
     outside.write_text("outside secret\n")
     (editor.repo / "escape").symlink_to(outside)
     failed = await editor.op("file_content", path="escape", revision="worktree")
-    assert failed["code"] == "unsafe_path" and "outside secret" not in str(failed)
+    assert failed["code"] == "unsafe_path"
+    assert "outside secret" not in str(failed)
 
 
 async def test_paths_stay_exact_and_literal(editor: Editor) -> None:
@@ -254,7 +258,8 @@ async def test_paths_stay_exact_and_literal(editor: Editor) -> None:
     saved = await editor.files.save_editor_file(
         editor.workspace_id, "/workspace/ padded ", "changed\n", opened["revision"]
     )
-    assert saved["ok"] and (editor.root / " padded ").read_text() == "changed\n"
+    assert saved["ok"]
+    assert (editor.root / " padded ").read_text() == "changed\n"
     assert (editor.root / " padded").read_text() == "must stay unchanged\n"
 
 
@@ -285,7 +290,8 @@ async def test_save_preserves_encoding_and_mode_and_rejects_stale_writes(
     created = await files.save_editor_file(
         workspace_id, "/workspace/new.txt", "", "missing"
     )
-    assert created["ok"] and (editor.root / "new.txt").read_bytes() == b""
+    assert created["ok"]
+    assert (editor.root / "new.txt").read_bytes() == b""
 
     (editor.root / "file").write_text("original\n")
     revision = (await files.read_editor_file(workspace_id, "/workspace/file"))[
@@ -318,4 +324,5 @@ async def test_read_never_returns_partial_or_binary_text(
 ) -> None:
     (editor.root / "file").write_bytes(data)
     result = await editor.files.read_editor_file(editor.workspace_id, "/workspace/file")
-    assert result["code"] == code and "content" not in result
+    assert result["code"] == code
+    assert "content" not in result

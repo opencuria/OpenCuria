@@ -508,7 +508,7 @@ class WorkspaceLifecycleService:
             await sync_to_async(
                 self.credential_sync.credential_resolve_call(workspace)
             )(workspace)
-        except Exception as exc:  # noqa: BLE001 - surfaced as a clear conflict
+        except Exception as exc:
             raise ConflictError(
                 "Workspace credentials cannot be resolved. Fix or detach them "
                 "before resetting."

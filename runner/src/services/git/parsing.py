@@ -173,9 +173,7 @@ def _change_from_v2_entry(entry: dict[str, Any]) -> dict[str, Any]:
             staged = "D"
         elif x in {"R", "C"}:
             staged = "R" if x == "R" else "C"
-        elif x == "M":
-            staged = "M"
-        elif x == "T":
+        elif x == "M" or x == "T":
             staged = "M"
         else:
             staged = "M"
@@ -185,9 +183,7 @@ def _change_from_v2_entry(entry: dict[str, Any]) -> dict[str, Any]:
             unstaged = "D"
         elif y in {"R", "C"}:
             unstaged = "R" if y == "R" else "C"
-        elif y == "M":
-            unstaged = "M"
-        elif y == "T":
+        elif y == "M" or y == "T":
             unstaged = "M"
         else:
             unstaged = "M"

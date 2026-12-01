@@ -478,8 +478,8 @@ __all__ = [
     "NATIVE_TOOL_KEYS",
     "decide_tool",
     "native_tools_for_claude",
-    "workflow_label",
     "registry_tool_identity",
     "tool_identity",
     "tool_schemas_for_claude",
+    "workflow_label",
 ]

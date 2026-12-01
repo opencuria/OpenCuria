@@ -237,7 +237,9 @@ async def test_guest_supervisor_independently_rejects_poisoned_preamble(tmp_path
     code, marker, home = await guest_process(
         tmp_path, {}, actual={key: "poison", "CODEX_HOME": "/tmp/escape"}
     )
-    assert code == 125 and not marker.exists() and not home.exists()
+    assert code == 125
+    assert not marker.exists()
+    assert not home.exists()
 
 
 @pytest.mark.asyncio
@@ -249,7 +251,8 @@ async def test_guest_rejects_codex_env_under_claude_profile(tmp_path):
         argv[index] = json.dumps(data)
 
     code, marker, _ = await guest_process(tmp_path, {}, modify=modify)
-    assert code == 125 and not marker.exists()
+    assert code == 125
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize("component", ["root", "session", "config"])
@@ -268,7 +271,9 @@ async def test_guest_rejects_each_symlinked_config_component(tmp_path, component
         target.symlink_to(moved, target_is_directory=True)
 
     code, marker, home = await guest_process(tmp_path, {}, modify=modify)
-    assert code == 125 and not marker.exists() and not home.exists()
+    assert code == 125
+    assert not marker.exists()
+    assert not home.exists()
 
 
 @pytest.mark.asyncio
@@ -277,7 +282,9 @@ async def test_missing_executable_cleans_isolated_home(tmp_path):
         argv[argv.index("start") + 2 :] = ["/no/such/executable"]
 
     code, marker, home = await guest_process(tmp_path, {}, modify=modify)
-    assert code == 125 and not marker.exists() and not home.exists()
+    assert code == 125
+    assert not marker.exists()
+    assert not home.exists()
 
 
 @pytest.mark.asyncio
@@ -335,7 +342,9 @@ async def test_guest_rejects_caller_path_before_creating_home(tmp_path):
         argv[index] = json.dumps(data)
 
     code, marker, home = await guest_process(tmp_path, {}, modify=modify)
-    assert code == 125 and not marker.exists() and not home.exists()
+    assert code == 125
+    assert not marker.exists()
+    assert not home.exists()
 
 
 @pytest.mark.parametrize("provider", ["chatgpt", "openrouter"])

@@ -184,7 +184,8 @@ def test_unrecorded_interrupted_allocation_release_requires_current_scan(
         "acknowledge_interrupted",
     )["released"]
     workspace.refresh_from_db()
-    assert workspace.status == "failed" and workspace.current_task_id is None
+    assert workspace.status == "failed"
+    assert workspace.current_task_id is None
 
 
 def test_other_owner_requires_admin_and_other_org_hidden(runner, workspace, user):

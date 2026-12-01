@@ -158,7 +158,8 @@ async def test_merge_into_current(ws: GitWorkspace, repo: str, conflict: bool) -
         assert "snapshot" in merged
         assert (await ws.op("merge_abort"))["ok"]
     else:
-        assert merged["ok"] and not merged.get("conflict")
+        assert merged["ok"]
+        assert not merged.get("conflict")
         assert (ws.root / "repo" / "side.txt").exists()
 
 

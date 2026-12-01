@@ -44,19 +44,19 @@ class StreamState:
     """Bookkeeping for one open :class:`RunnerByteStream`."""
 
     __slots__ = (
-        "connection_id",
-        "queue",
-        "closed",
         "close_error",
         "close_event",
+        "closed",
+        "connection_id",
+        "drained",
         "exit_code",
+        "managed",
+        "opened_at",
+        "queue",
+        "queued_bytes",
         "stderr_buf",
         "stderr_total",
-        "opened_at",
         "stdout_bytes",
-        "managed",
-        "drained",
-        "queued_bytes",
     )
 
     def __init__(self, connection_id: str, queue: asyncio.Queue) -> None:

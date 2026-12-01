@@ -459,7 +459,8 @@ def test_workspace_fingerprint_changes_when_a_personal_plugin_changes():
     )
 
     after = plugin_runtime.workspace_plugin_fingerprint(workspace_id=workspace.id)
-    assert before and after != before
+    assert before
+    assert after != before
 
 
 @pytest.mark.django_db

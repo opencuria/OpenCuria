@@ -59,7 +59,8 @@ async def test_postgres_renew_checks_database_lock_and_server_connection():
         assert await lease.renew()
         assert calls
         sql, params = calls[0]
-        assert "pg_locks" in sql and "pg_backend_pid()" in sql
+        assert "pg_locks" in sql
+        assert "pg_backend_pid()" in sql
         assert params == [(LEASE_KEY >> 32) & 0xFFFFFFFF, LEASE_KEY & 0xFFFFFFFF]
 
         class LostCursor(FakeCursor):

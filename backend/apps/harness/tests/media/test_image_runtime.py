@@ -69,7 +69,7 @@ def _case(name: str) -> ImageCase:
         paths = [f"image-{index}.png" for index in range(count)]
         return ImageCase(
             prompt="Inspect " + " ".join(f"@file:/workspace/{path}" for path in paths),
-            files={path: TINY_PNG for path in paths},
+            files=dict.fromkeys(paths, TINY_PNG),
             images=count if count <= 16 else 0,
         )
     if name == "history_limit":
@@ -84,7 +84,7 @@ def _case(name: str) -> ImageCase:
                     + " ".join(f"@file:/workspace/{path}" for path in paths[:8]),
                 )
             ],
-            files={path: TINY_PNG for path in paths},
+            files=dict.fromkeys(paths, TINY_PNG),
         )
     if name == "denied":
         return ImageCase(files={"image.png": TINY_PNG}, denied=True)
@@ -109,7 +109,8 @@ def _wire_images(request: dict[str, Any]) -> list[bytes]:
         elif block.get("type") in {"image_url", "input_image"}:
             value = block.get("image_url")
             url = value.get("url") if isinstance(value, dict) else value
-            assert isinstance(url, str) and url.startswith("data:image/")
+            assert isinstance(url, str)
+            assert url.startswith("data:image/")
             encoded = url.split(",", 1)[1]
         else:
             continue

@@ -244,4 +244,5 @@ async def test_runner_denies_direct_nested_task_call(fake_accessor) -> None:
     )
     assert result.output == "stopped"
     errors = [e for e in events if e["type"] == "tool_error"]
-    assert errors and "depth limit" in errors[0]["error"]
+    assert errors
+    assert "depth limit" in errors[0]["error"]

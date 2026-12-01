@@ -74,7 +74,8 @@ async def test_operation_result_echoes_the_request(transport) -> None:
         workspace_id,
         True,
     )
-    assert "diff" in payload and interface._running_tasks == {}
+    assert "diff" in payload
+    assert interface._running_tasks == {}
 
 
 @pytest.mark.parametrize(
@@ -105,7 +106,8 @@ async def test_invalid_envelopes_get_structured_errors(transport, fields, code) 
         code,
     )
     assert payload["request_id"] == "git-1"
-    assert runtime.calls == [] and interface._running_tasks == {}
+    assert runtime.calls == []
+    assert interface._running_tasks == {}
 
 
 async def test_requests_without_request_id_are_only_logged(transport) -> None:
@@ -254,7 +256,8 @@ async def test_token_reaches_git_only_through_a_temporary_askpass(tmp_path) -> N
     assert GIT_ASKPASS_SCRIPT_BODY.split(";;")[0][:40] in runtime.created[0]
     assert runtime.removed == ["/tmp/opencuria-git-askpass-TEST.sh"]
     git_envs = [env for argv, _, env in runtime.calls if unwrap_git_exec_argv(argv)]
-    assert git_envs and all(
+    assert git_envs
+    assert all(
         env["GIT_ASKPASS"] == "/tmp/opencuria-git-askpass-TEST.sh" for env in git_envs
     )
     assert not any("SSH_ASKPASS" in env for _, _, env in runtime.calls)

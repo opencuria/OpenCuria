@@ -29,6 +29,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import anyio
+import anyio.lowlevel
 import mcp.types as types
 import structlog
 from anyio.streams.memory import (
@@ -362,7 +363,7 @@ async def workspace_stdio_client(
         )
         # Let the supervisor enter its task group before yielding, so a
         # fast failure still tears down pumps that are actually running.
-        await anyio.sleep(0)
+        await anyio.lowlevel.checkpoint()
         yield read_rx, write_tx
     finally:
         # Shield only this generator's teardown, after the SDK session has

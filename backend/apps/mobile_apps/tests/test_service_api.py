@@ -81,7 +81,8 @@ def test_list_detail_manifest_and_download(app_world):
     assert len(listed) == 1
     latest = listed[0]["latest_version"]
     assert listed[0]["workspace_name"] == "app-dev"
-    assert latest["number"] == 1 and latest["notes"] == "Adds dark mode"
+    assert latest["number"] == 1
+    assert latest["notes"] == "Adds dark mode"
     assert latest["icon_sha256"] == sha(PNG)
     assert latest["platforms"] == {
         "android": len(b"bundle-android") + len(b"logo-png"),

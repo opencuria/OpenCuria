@@ -21,7 +21,6 @@ from .config import RunnerSettings
 
 def _configure_logging(settings: RunnerSettings) -> None:
     """Set up structlog with the configured format and level."""
-
     shared_processors: list[structlog.types.Processor] = [
         structlog.contextvars.merge_contextvars,
         structlog.processors.add_log_level,

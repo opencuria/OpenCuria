@@ -87,7 +87,7 @@ class Responses:
         self.chat_requests = []
         self.script = []
         self.respond = None
-        self.observe = lambda: {}
+        self.observe = dict
         self.blocked = asyncio.Event()
         self.release = asyncio.Event()
         self.title_blocked = asyncio.Event()

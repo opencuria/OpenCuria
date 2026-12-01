@@ -35,7 +35,8 @@ async def test_reads_config_and_build_in_one_archive():
     config_cmd, tar_cmd, stat_cmd, cleanup_cmd = accessor.commands
     assert config_cmd[:3] == ["npx", "--no-install", "expo"]
     archive_path = tar_cmd[2]
-    assert tar_cmd[:2] == ["tar", "-czhf"] and archive_path.startswith("/tmp/")
+    assert tar_cmd[:2] == ["tar", "-czhf"]
+    assert archive_path.startswith("/tmp/")
     assert tar_cmd[-3:] == ["dist", "package.json", "assets/icon.png"]
     assert "/workspace/todo-app" in tar_cmd
     assert stat_cmd == ["stat", "-c", "%s", "--", archive_path]

@@ -335,7 +335,8 @@ async def test_delivery_switches_path_when_the_run_state_changes(setup):
         steer_error=ConflictError("ended", code="no_active_run"),
     )
     await service.deliver(_row(setup), harness=ended)
-    assert ended.steers == [] and len(ended.starts) == 1
+    assert ended.steers == []
+    assert len(ended.starts) == 1
 
     class StartsMeanwhile(FakeDelivery):
         async def start_run(self, session, prompt, **kwargs):  # type: ignore[no-untyped-def]
@@ -372,7 +373,8 @@ async def test_stale_deliveries_fail_and_due_messages_are_claimed_once(setup):
     stale.refresh_from_db()
     assert stale.status == HarnessScheduledMessage.Status.FAILED
     assert stale.error == INTERRUPTED_ERROR
-    assert published and published[-1]["session_id"] == str(setup.session.id)
+    assert published
+    assert published[-1]["session_id"] == str(setup.session.id)
 
     assert [row.id for row in service.claim_due(now)] == [due.id]
     assert service.claim_due(now) == []

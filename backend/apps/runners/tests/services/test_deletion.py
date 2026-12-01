@@ -161,7 +161,8 @@ def test_force_physical_chain_excludes_independent_capture(runner, user):
     assert preview["counts"] == {"images": 2, "workspaces": 2}
     assert str(independent.id) not in [i["id"] for i in preview["images"]]
     base.refresh_from_db()
-    assert base.status == "ready" and not dispatched().exists()
+    assert base.status == "ready"
+    assert not dispatched().exists()
     plan = request_deletion(runner, user, base, True)
     service = RunnerService(sio_server=AsyncMock())
     for obj in [w2, capture, w1, base]:
@@ -591,7 +592,8 @@ def test_rest_contract_and_owner_force_denial(runner, user):
     response = post("")
     assert response.status_code == 200
     row = response.json()
-    assert row["can_cancel"] and row["phase"] == "waiting_inventory"
+    assert row["can_cancel"]
+    assert row["phase"] == "waiting_inventory"
     assert client.get(url).json()[0]["id"] == row["id"]
     assert post(f"{row['id']}/cancel/", "").json()["phase"] == "cancelled"
 
@@ -905,4 +907,5 @@ def test_deletion_views_name_workspaces_for_their_owner_only(runner, user):
     )
     service.request(admin, runner.organization_id, "image", base.id)
     listed = json.dumps(service.list(admin, runner.organization_id), default=str)
-    assert "secret-project" not in listed and "admin-box" in listed
+    assert "secret-project" not in listed
+    assert "admin-box" in listed

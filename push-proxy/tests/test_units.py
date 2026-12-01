@@ -336,7 +336,8 @@ def test_network_keys_group_ipv4_24_and_ipv6_48():
 
 def test_concurrency_limiter_caps_requests_in_flight_per_key():
     limiter = ConcurrencyLimiter(limit=2)
-    assert limiter.acquire("a") and limiter.acquire("a")
+    assert limiter.acquire("a")
+    assert limiter.acquire("a")
     assert not limiter.acquire("a")
     assert limiter.acquire("b")
     limiter.release("a")

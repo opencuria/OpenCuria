@@ -28,7 +28,6 @@ class WorkspaceCapacityRepository:
         observations distinguish an absent failed guest from preserved resources.
         Stopped guests release compute but retain their physical disk reservation.
         """
-
         captures = CaptureRequest.objects.exclude(
             phase__in=["completed", "failed"]
         ).values("workspace_id")
@@ -103,7 +102,6 @@ class WorkspaceCapacityRepository:
     @staticmethod
     def _resource_commands() -> QuerySet:
         """Read sizing changes that reserve or confirm actual guest resources."""
-
         return LifecycleCommand.objects.filter(
             Q(task__type=TaskType.UPDATE_WORKSPACE)
             | Q(

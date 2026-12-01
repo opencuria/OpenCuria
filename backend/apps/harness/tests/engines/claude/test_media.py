@@ -269,7 +269,8 @@ async def test_native_write_diff_is_bounded_and_emitted_only_for_successful_chan
     accessor.files[path] = b"new = 2\n"
     await engine._finish_tool_completed("native-write", "Wrote file", parent_id=None)
     patch = next(event for event in events if event.get("type") == "patch")
-    assert patch["call_id"] == "native-write" and patch["step"] == 3
+    assert patch["call_id"] == "native-write"
+    assert patch["step"] == 3
     assert patch["path"] == path
     assert "-old = 1" in patch["unified_diff"]
     assert "+new = 2" in patch["unified_diff"]
@@ -338,16 +339,14 @@ async def test_mcp_image_result_uses_sdk_image_block_and_pdf_stages_privately(
         attachments, accessor=accessor, managed_root=root, ensure_directory=ensure
     )
     image = next(block for block in content if block.get("type") == "image")
-    assert (
-        image["mimeType"] == "image/png"
-        and base64.b64decode(image["data"]) == image_bytes
-    )
+    assert image["mimeType"] == "image/png"
+    assert base64.b64decode(image["data"]) == image_bytes
     notice = next(block["text"] for block in content if block.get("type") == "text")
     staged_path = notice.split(" at ", 1)[1].split(". Use", 1)[0]
-    assert staged_path.startswith(
-        root + "/config/attachments/"
-    ) and staged_path.endswith(".pdf")
-    assert "private.pdf" not in staged_path and accessor.files[staged_path] == pdf_bytes
+    assert staged_path.startswith(root + "/config/attachments/")
+    assert staged_path.endswith(".pdf")
+    assert "private.pdf" not in staged_path
+    assert accessor.files[staged_path] == pdf_bytes
     assert next(row for row in accessor.writes if row[0] == staged_path)[2] == 0o600
 
     valid_image = base64.b64decode(

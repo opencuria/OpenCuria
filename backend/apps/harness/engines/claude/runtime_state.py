@@ -250,8 +250,7 @@ class ClaudeRuntimeState:
         if (
             not contained
             or normalized != path
-            or normalized == self.root
-            and not allow_root
+            or (normalized == self.root and not allow_root)
         ):
             raise ValueError("Claude engine path escaped its managed state root")
         return normalized
@@ -481,9 +480,9 @@ class ClaudeRuntimeState:
 __all__ = [
     "AUTH_ENV_KEYS",
     "CLI_TOTAL_COST_KEY",
+    "MANAGED_STATE_PREFIX",
     "MAX_SKILL_BODY_BYTES",
     "MAX_SKILL_COUNT",
-    "MANAGED_STATE_PREFIX",
     "ClaudeRuntimeState",
     "validate_claude_skills",
 ]

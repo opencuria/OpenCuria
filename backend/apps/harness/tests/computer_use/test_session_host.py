@@ -145,7 +145,7 @@ def prepared(world, *, version: str = "v1", plugins: bool = True):
 
 
 @pytest.fixture
-async def world(desktop_workspace):  # noqa: F811
+async def world(desktop_workspace):
     processes: list[ReplProcess] = []
 
     async def open_process(
@@ -208,7 +208,9 @@ def run(world, *, chat="chat", turn="turn-1", plan=None, options=None, version="
 async def test_runs_of_one_chat_share_state_process_and_reserved_lease(world):
     first = await run(world, plan=lambda r: r.js("x = 41"))
     host = session_hosts.get("chat")
-    assert host is not None and not host.attached and not host.closing
+    assert host is not None
+    assert not host.attached
+    assert not host.closing
     lease_id = host.desktop.lease.lease_id
     # Run end: turn stopped, display claim released, reservation kept.
     assert [
@@ -229,8 +231,10 @@ async def test_runs_of_one_chat_share_state_process_and_reserved_lease(world):
 
     await session_hosts.close_sessions(["chat"], reason="chat_deleted")
     # SDK scopes close in the actor task that opened them; no lease remains.
-    assert process.close_count == 1 and process.closed_in is host._task
-    assert host.closed and session_hosts.get("chat") is None
+    assert process.close_count == 1
+    assert process.closed_in is host._task
+    assert host.closed
+    assert session_hosts.get("chat") is None
     assert not await rows(world)
 
 
@@ -249,8 +253,10 @@ async def test_server_change_and_removal_replace_the_host(world):
     old_lease = old.desktop.lease.lease_id
     changed = await run(world, turn="turn-2", version="v2", plan=lambda r: r.js("x"))
     assert changed.value == "undefined"
-    assert old.closed and old.close_reason == "configuration_changed"
-    assert world.processes[0].close_count == 1 and len(world.processes) == 2
+    assert old.closed
+    assert old.close_reason == "configuration_changed"
+    assert world.processes[0].close_count == 1
+    assert len(world.processes) == 2
     assert (await world.store.get(old_lease))["state"] == "released"
 
     current = session_hosts.get("chat")
@@ -264,7 +270,8 @@ async def test_server_change_and_removal_replace_the_host(world):
         )
     finally:
         await runtime.aclose()
-    assert current.closed and current.close_reason == "server_removed"
+    assert current.closed
+    assert current.close_reason == "server_removed"
     assert not await rows(world)
 
 
@@ -279,13 +286,16 @@ async def test_unhealthy_lease_or_new_runner_epoch_starts_a_fresh_host(world):
             (old.desktop.lease.lease_id,),
         )
     await run(world, turn="turn-2", plan=lambda r: r.js("x"))
-    assert old.closed and old.close_reason == "unhealthy"
+    assert old.closed
+    assert old.close_reason == "unhealthy"
     renewed = session_hosts.get("chat")
-    assert renewed is not old and len(world.processes) == 2
+    assert renewed is not old
+    assert len(world.processes) == 2
 
     world.manager.epoch = "restarted"
     await run(world, turn="turn-3", plan=lambda r: r.js("x"))
-    assert renewed.closed and session_hosts.get("chat") is not renewed
+    assert renewed.closed
+    assert session_hosts.get("chat") is not renewed
     assert len(world.processes) == 3
 
 
@@ -303,7 +313,8 @@ async def test_startup_failure_is_skipped_and_leaves_no_host_or_lease(world):
             turn_id="turn-1",
         )
         assert [skip["server"] for skip in runtime.skipped] == ["cua_repl"]
-        assert runtime.connections == [] and runtime.desktop is None
+        assert runtime.connections == []
+        assert runtime.desktop is None
     finally:
         await runtime.aclose()
     assert session_hosts.get("chat") is None
@@ -370,11 +381,14 @@ async def test_concurrent_second_run_of_a_chat_gets_its_own_connection(world):
     host = session_hosts.get("chat")
     second = await run(world, turn="turn-2", plan=lambda r: r.js("x"))
     assert second.value == "undefined"
-    assert len(world.processes) == 2 and world.processes[1].close_count == 1
-    assert host.attached and session_hosts.get("chat") is host
+    assert len(world.processes) == 2
+    assert world.processes[1].close_count == 1
+    assert host.attached
+    assert session_hosts.get("chat") is host
     proceed.set()
     await first
-    assert not host.attached and world.processes[0].close_count == 0
+    assert not host.attached
+    assert world.processes[0].close_count == 0
     assert [r["lease_id"] for r in await rows(world)] == [host.desktop.lease.lease_id]
 
 

@@ -75,7 +75,8 @@ def test_attempt_persists_owner_association_and_deletion_cascades(harness_worksp
     assert row.harness_id == "claude"
     assert row.status == HarnessRunStatus.STARTING
     assert row.owner_token == owner.owner_token
-    assert row.lease_id is None and row.lease_epoch == ""
+    assert row.lease_id is None
+    assert row.lease_epoch == ""
     assert row.error == ""
 
     user.delete()
@@ -228,7 +229,8 @@ async def test_recent_attempt_is_busy_and_stale_attempt_requires_confirmed_relea
     with pytest.raises(ConflictError, match="cleanup is pending"):
         await service.prepare_session(session.id, inaccessible)
     row = HarnessRunRepository.get_by_id(owner.run_id)
-    assert row is not None and row.status == HarnessRunStatus.CLOSING
+    assert row is not None
+    assert row.status == HarnessRunStatus.CLOSING
     assert HarnessMessage.objects.get(id=assistant.id).completed_at is None
 
     unconfirmed = _FakeAccessor(result={"ok": False, "lease_state": "closing"})
@@ -263,7 +265,8 @@ async def test_stale_attempt_without_identity_is_safe_to_interrupt(harness_works
     assert await HarnessRunService().prepare_session(session.id)
     row = HarnessRunRepository.get_by_id(owner.run_id)
     assistant.refresh_from_db()
-    assert row is not None and row.status == HarnessRunStatus.INTERRUPTED
+    assert row is not None
+    assert row.status == HarnessRunStatus.INTERRUPTED
     assert assistant.error == "Run interrupted after worker ownership expired."
 
 
@@ -303,10 +306,13 @@ async def test_sweep_isolates_offline_runner_and_does_not_need_runner_without_le
     assert HarnessRunRepository.get_open_for_session(unbound.id) is None
     for request in (permission, question):
         request.refresh_from_db()
-        assert request.status == "rejected" and request.resolved_at is not None
+        assert request.status == "rejected"
+        assert request.resolved_at is not None
     snapshot.refresh_from_db()
-    assert not snapshot.active and snapshot.holder_tokens == []
-    assert snapshot.holder_tokens == [] and not snapshot.monitor_required
+    assert not snapshot.active
+    assert snapshot.holder_tokens == []
+    assert snapshot.holder_tokens == []
+    assert not snapshot.monitor_required
 
 
 async def test_sweep_leaves_fresh_closing_owner_time_to_finish(harness_workspace):

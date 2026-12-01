@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 
-import anyio
+import anyio.lowlevel
 import pytest
 from mcp.client.session import ClientSession
 
@@ -36,7 +36,7 @@ async def setup(runtime: McpRuntime, accessor: ScriptedAccessor) -> None:
 async def assert_no_residual_cancellation(*, live_pumps: int = 0) -> None:
     # AnyIO cancellation is level-triggered: a leaked cancelled scope would
     # cancel this checkpoint even if the original exception was caught.
-    await anyio.sleep(0)
+    await anyio.lowlevel.checkpoint()
     task = asyncio.current_task()
     assert task is not None
     assert task.cancelling() == 0
@@ -140,11 +140,11 @@ async def test_http_startup_stall_closes_checkpointing_stream(
 
     class CheckpointStream(FakeByteStream):
         async def send_eof(self) -> None:
-            await anyio.sleep(0)
+            await anyio.lowlevel.checkpoint()
             await super().send_eof()
 
         async def aclose(self) -> None:
-            await anyio.sleep(0)
+            await anyio.lowlevel.checkpoint()
             await super().aclose()
 
     class Accessor:

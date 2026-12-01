@@ -91,19 +91,25 @@ def test_restart_closes_unowned_work_and_preserves_external_attempts(
         for row in group:
             row.refresh_from_db()
     assert sessions[0].status == "idle"
-    assert messages[0].finish == "aborted" and messages[0].completed_at is not None
+    assert messages[0].finish == "aborted"
+    assert messages[0].completed_at is not None
     assert parts[0].state == "error"
     assert all(row.status == "rejected" for row in requests[0])
-    assert not turns[0].active and turns[0].holder_tokens == []
-    assert turns[0].holder_tokens == [] and not turns[0].monitor_required
+    assert not turns[0].active
+    assert turns[0].holder_tokens == []
+    assert turns[0].holder_tokens == []
+    assert not turns[0].monitor_required
     assert sessions[1].status == "busy"
-    assert messages[1].completed_at is None and parts[1].state == "running"
+    assert messages[1].completed_at is None
+    assert parts[1].state == "running"
     assert all(row.status == "pending" for row in requests[1])
     assert turns[1].active
     assert sessions[2].status == "idle"
-    assert messages[2].finish == "aborted" and parts[2].state == "error"
+    assert messages[2].finish == "aborted"
+    assert parts[2].state == "error"
     assert not turns[2].active
-    assert completed.finish == "stop" and completed.error == ""
+    assert completed.finish == "stop"
+    assert completed.error == ""
 
 
 async def test_worker_is_singleton_and_survives_failed_sweeps(monkeypatch):
@@ -127,7 +133,8 @@ async def test_worker_is_singleton_and_survives_failed_sweeps(monkeypatch):
         restart.assert_called_once()
     finally:
         await worker.stop()
-    assert worker._task is None and first.done()
+    assert worker._task is None
+    assert first.done()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -174,8 +181,10 @@ async def test_external_projections_wait_for_ancestor_lease_but_keep_independent
     independent_message.refresh_from_db()
     independent.refresh_from_db()
     nested_message.refresh_from_db()
-    assert projection_message.finish == "aborted" and projection.status == "idle"
-    assert independent_message.completed_at is None and independent.status == "busy"
+    assert projection_message.finish == "aborted"
+    assert projection.status == "idle"
+    assert independent_message.completed_at is None
+    assert independent.status == "busy"
     assert nested_message.completed_at is None
 
 
@@ -282,7 +291,8 @@ async def test_recovery_preserves_new_admission_and_only_drops_old_projections()
     try:
         service.reconcile_recovered_run("root", "old-root")
         assert registry.get("root") is root
-        assert root.task is task and not task.cancelling()
+        assert root.task is task
+        assert not task.cancelling()
         assert root.abort_requested
         assert root.context == {"message_id": "fresh-root"}
         assert registry.get("old-projection") is None

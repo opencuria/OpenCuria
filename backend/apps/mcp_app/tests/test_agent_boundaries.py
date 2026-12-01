@@ -312,7 +312,8 @@ async def test_unknown_run_modes_fail_closed(world):
     ctx = await sync_to_async(agent_context)(
         world.workspace.id, world.org.id, session_id="not-a-uuid", mode="weird"
     )
-    assert ctx.mode == "plan" and ctx.session_id is None
+    assert ctx.mode == "plan"
+    assert ctx.session_id is None
     built = await sync_to_async(agent_context)(
         world.workspace.id, world.org.id, mode="build"
     )

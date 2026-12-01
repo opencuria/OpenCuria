@@ -97,7 +97,8 @@ async def test_poll_device_flow_happy_path() -> None:
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     pending = await poll_device_flow_once("auth-1", "ABCD-1234", client=client)
-    assert pending.status == "pending" and pending.tokens is None
+    assert pending.status == "pending"
+    assert pending.tokens is None
     assert poll_count == 1
     result = await poll_device_flow_once("auth-1", "ABCD-1234", client=client)
     assert poll_count == 2

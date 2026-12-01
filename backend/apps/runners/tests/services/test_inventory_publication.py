@@ -147,8 +147,10 @@ def test_corrupt_current_publication_fails_assignment_and_summary(runner, user):
     image.refresh_from_db()
     task.refresh_from_db()
     assert image.status == job.status == "failed"
-    assert job.current_generation_id == image.id and job.pending_generation_id is None
-    assert job.build_task_id == task.id and task.status == "completed"
+    assert job.current_generation_id == image.id
+    assert job.pending_generation_id is None
+    assert job.build_task_id == task.id
+    assert task.status == "completed"
     assert job.build_log == "Successful original build remains history"
     for projected in [
         definition,
@@ -157,7 +159,8 @@ def test_corrupt_current_publication_fails_assignment_and_summary(runner, user):
         ),
     ]:
         summary = ImageDefinitionRepository.build_summary(projected)
-        assert summary["failed"] == 1 and summary["active"] == 0
+        assert summary["failed"] == 1
+        assert summary["active"] == 0
 
 
 @pytest.mark.parametrize(
@@ -219,8 +222,10 @@ def test_corrupt_current_can_rebuild_without_stale_result_promotion(
     job.refresh_from_db()
     assert job.status == "failed"
     job, second, retry = request_build(definition, runner, user)
-    assert job.status == "pending" and job.pending_generation_id == second.id
-    assert job.current_generation_id == first.id and second.generation == 2
+    assert job.status == "pending"
+    assert job.pending_generation_id == second.id
+    assert job.current_generation_id == first.id
+    assert second.generation == 2
     assert not finish_build(job, first, original)
     assert InventoryRepository.record(
         str(runner.id),
@@ -228,16 +233,20 @@ def test_corrupt_current_can_rebuild_without_stale_result_promotion(
         scan(2, epoch=packet["inventory_epoch"], resources=[corrupt_resource(first)]),
     )
     job.refresh_from_db()
-    assert job.status == "pending" and job.pending_generation_id == second.id
+    assert job.status == "pending"
+    assert job.pending_generation_id == second.id
     assert finish_build(job, second, retry)
     assert not finish_build(job, first, original, error="late old failure")
     job.refresh_from_db()
     first.refresh_from_db()
     second.refresh_from_db()
     workspace.refresh_from_db()
-    assert job.status == "active" and job.current_generation_id == second.id
-    assert job.pending_generation_id is None and second.status == "ready"
-    assert first.status == "failed" and workspace.base_image_instance_id == first.id
+    assert job.status == "active"
+    assert job.current_generation_id == second.id
+    assert job.pending_generation_id is None
+    assert second.status == "ready"
+    assert first.status == "failed"
+    assert workspace.base_image_instance_id == first.id
     assert ImageGenerationRepository.validate_selection(second.id).id == second.id
 
 
@@ -259,12 +268,15 @@ def test_failed_rebuild_with_corrupt_current_remains_retryable(
         )
     assert finish_build(job, second, retry, error="replacement build failed")
     job.refresh_from_db()
-    assert job.status == "failed" and job.pending_generation_id is None
+    assert job.status == "failed"
+    assert job.pending_generation_id is None
     assert job.current_generation_id == first.id
     job, third, retry_again = request_build(definition, runner, user)
-    assert job.status == "pending" and job.pending_generation_id == third.id
+    assert job.status == "pending"
+    assert job.pending_generation_id == third.id
     assert not finish_build(job, first, original)
     assert not finish_build(job, second, retry)
     assert finish_build(job, third, retry_again)
     job.refresh_from_db()
-    assert job.status == "active" and job.current_generation_id == third.id
+    assert job.status == "active"
+    assert job.current_generation_id == third.id

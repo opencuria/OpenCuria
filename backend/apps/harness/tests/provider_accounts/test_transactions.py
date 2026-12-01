@@ -51,7 +51,8 @@ def test_account_operations_fence_before_reads_and_hold_transaction(
     def observed_read(name: str, read: Callable[..., Any]) -> Callable[..., Any]:
         def observe(*args: Any, **kwargs: Any) -> Any:
             assert connection.in_atomic_block
-            assert calls and calls[0] == "fence"
+            assert calls
+            assert calls[0] == "fence"
             calls.append(name)
             return read(*args, **kwargs)
 
@@ -152,7 +153,8 @@ def test_failed_oauth_completion_rolls_back_flow_account_secret_and_selection(
     claimed, state = ProviderOAuthRepository.claim(
         flow.id, organization.id, provider_account_user.id
     )
-    assert claimed is not None and state == "claimed"
+    assert claimed is not None
+    assert state == "claimed"
     before = ProviderOAuthFlow.objects.values().get(pk=flow.id)
     complete = ProviderOAuthRepository.mark_completed
 

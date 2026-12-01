@@ -101,7 +101,8 @@ def test_any_busy_session_refuses_capture_without_mutations(
         assert busy.status == "busy"
         if waiter:
             waiter.refresh_from_db()
-            assert waiter.status == "pending" and waiter.resolved_at is None
+            assert waiter.status == "pending"
+            assert waiter.resolved_at is None
 
 
 @pytest.mark.parametrize(
@@ -148,7 +149,8 @@ def test_foreign_callback_does_not_release_capture_or_emit_events(
     child.refresh_from_db()
     assert workspace.current_task_id == child.id
     assert workspace.active_operation == "capturing_image"
-    assert workspace.status == "running" and child.status == "pending"
+    assert workspace.status == "running"
+    assert child.status == "pending"
     assert CaptureService.tick() == []
     assert CaptureRequest.objects.get(workspace=workspace).phase == "stop"
 

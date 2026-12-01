@@ -101,7 +101,8 @@ def test_retry_allocation_failure_rolls_back_disposition(
     row.refresh_from_db()
     row.task.refresh_from_db()
     workspace.refresh_from_db()
-    assert row.phase == prior_phase and row.task.status == prior_status
+    assert row.phase == prior_phase
+    assert row.task.status == prior_status
     assert workspace.current_task_id == row.task_id
 
 

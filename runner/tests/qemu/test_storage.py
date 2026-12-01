@@ -147,7 +147,8 @@ async def test_mutation_cancellation_drains_thread_and_holds_lock():
         await asyncio.sleep(0.02)
         first.cancel()
         await asyncio.sleep(0.02)
-        assert not first.done() and not second.done()
+        assert not first.done()
+        assert not second.done()
     finally:
         release.set()
     with pytest.raises(asyncio.CancelledError):
@@ -201,7 +202,8 @@ async def test_journal_recovers_exact_publication_without_rerun(tmp_path):
     executor = make_executor(socket, reopened, service.publication_evidence)
     await executor.replay()
     event, result = reopened.pending()[0]
-    assert event == "image:built" and result["image_path"] == str(target)
+    assert event == "image:built"
+    assert result["image_path"] == str(target)
     await socket.handlers["/"]["task:build_image"](identity)
     assert reopened.pending()[0][0] == "image:built"
     reopened.close()
@@ -221,7 +223,8 @@ async def test_source_scrub_survives_corrupt_output_but_not_external_disk_write(
     source_domain(r, ws, disk)
     service = WorkspaceService(r, RunnerSettings())
     observed = await service.workspace_incarnation(ws)
-    assert observed and observed[1] == "exited"
+    assert observed
+    assert observed[1] == "exited"
     journal = Journal(str(tmp_path / "journal"))
     journal.checkpoint(
         ws,
@@ -271,7 +274,7 @@ async def test_truncated_conversion_failure_retains_safe_source_evidence(tmp_pat
 
     class Socket:
         def __init__(self):
-            self.handlers = {"/": {event: handler for event in COMMANDS}}
+            self.handlers = {"/": dict.fromkeys(COMMANDS, handler)}
             self.emit = AsyncMock()
 
         def on(self, event, handler):
@@ -302,7 +305,8 @@ async def test_truncated_conversion_failure_retains_safe_source_evidence(tmp_pat
         }
     )
     _, result = executor.journal.pending()[0]
-    assert result["execution_finished"] and result["outcome_known"]
+    assert result["execution_finished"]
+    assert result["outcome_known"]
     assert not (await r.inventory()).complete
     executor.journal.close()
 
@@ -480,7 +484,8 @@ async def test_cloud_init_shared_consumer_blocks_workspace_unlink(tmp_path, late
         domains.append(foreign)
     with pytest.raises(RuntimeError, match="dependents"):
         await r.remove_workspace(ws)
-    assert disk.exists() and iso.exists()
+    assert disk.exists()
+    assert iso.exists()
     if not late:
         domain.undefineFlags.assert_not_called()
         domain.destroy.assert_not_called()
@@ -508,7 +513,8 @@ async def test_standalone_capture_survives_origin_disk_and_seed_removal(tmp_path
         r._libvirt_conn.return_value.listAllDomains, "return_value", []
     )
     await r.remove_workspace(ws)
-    assert not disk.exists() and not iso.exists()
+    assert not disk.exists()
+    assert not iso.exists()
     target = r._snapshot_dir / (image_id + ".qcow2")
     assert target.exists()
     assert not (await r._image_info(target)).get("backing-filename")
@@ -516,7 +522,8 @@ async def test_standalone_capture_survives_origin_disk_and_seed_removal(tmp_path
     scan = await r.inventory()
     assert scan.complete
     published = next(x for x in scan.resources if x.resource_id == str(target))
-    assert published.state == "ready" and not published.dependencies
+    assert published.state == "ready"
+    assert not published.dependencies
     assert published.metadata["image_instance_id"] == image_id
     assert published.metadata["filesystem_id"] == str(target.stat().st_dev)
     assert published.metadata["file_identity"] == (
@@ -539,7 +546,8 @@ async def test_qemu_empty_roots_and_hardlinks_deduplicate_filesystems(
 
     monkeypatch.setattr(os, "statvfs", counted)
     empty = await r.inventory()
-    assert empty.complete and len(empty.filesystems) == 1
+    assert empty.complete
+    assert len(empty.filesystems) == 1
     assert empty.filesystems[0]["filesystem_id"] == str(r._disk_dir.stat().st_dev)
     assert calls == [r._disk_dir]
     calls.clear()
@@ -548,7 +556,8 @@ async def test_qemu_empty_roots_and_hardlinks_deduplicate_filesystems(
     alias = r._snapshot_dir / "hardlink.qcow2"
     os.link(disk, alias)
     scan = await r.inventory()
-    assert scan.complete and len(scan.filesystems) == 1
+    assert scan.complete
+    assert len(scan.filesystems) == 1
     assert calls == [r._disk_dir]
     resources = {item.resource_id: item for item in scan.resources}
     assert set(resources) == {str(disk), str(alias)}

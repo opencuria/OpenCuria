@@ -172,7 +172,8 @@ class FileManager:
     async def read_editor_file(self, workspace_id: uuid.UUID, path: str) -> dict:
         """Read complete UTF-8 text and its revision for an editor document."""
         safe_path = self._file_path(path, allow_external=False)
-        assert self._get_cached is not None and self._get_runtime is not None
+        assert self._get_cached is not None
+        assert self._get_runtime is not None
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         if not info.instance_id:
@@ -216,7 +217,8 @@ class FileManager:
             r"[0-9a-f]{64}|missing", expected_revision
         ):
             raise ValueError("Invalid expected_revision")
-        assert self._get_cached is not None and self._get_runtime is not None
+        assert self._get_cached is not None
+        assert self._get_runtime is not None
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         if not info.instance_id:
@@ -328,7 +330,8 @@ class FileManager:
         Returns a list of dicts with ``name``, ``path``, ``type``, ``size``.
         """
         safe_path = self._file_path(path, allow_external=allow_external)
-        assert self._get_cached is not None and self._get_runtime is not None
+        assert self._get_cached is not None
+        assert self._get_runtime is not None
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         if not info.instance_id:
@@ -389,7 +392,8 @@ class FileManager:
         """
         safe_query = sanitize_find_query(query)
         capped = max(1, min(int(limit), FIND_FILES_DEFAULT_LIMIT))
-        assert self._get_cached is not None and self._get_runtime is not None
+        assert self._get_cached is not None
+        assert self._get_runtime is not None
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         if not info.instance_id:
@@ -443,7 +447,8 @@ class FileManager:
         are fetched simultaneously.
         """
         safe_path = self._file_path(path, allow_external=allow_external)
-        assert self._get_cached is not None and self._get_runtime is not None
+        assert self._get_cached is not None
+        assert self._get_runtime is not None
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         if not info.instance_id:
@@ -550,7 +555,8 @@ class FileManager:
             mode: File permission bits applied after the write.
         """
         safe_path = self._file_path(path, allow_external=allow_external)
-        assert self._get_cached is not None and self._get_runtime is not None
+        assert self._get_cached is not None
+        assert self._get_runtime is not None
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         if not info.instance_id:

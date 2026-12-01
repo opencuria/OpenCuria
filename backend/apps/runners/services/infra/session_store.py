@@ -132,9 +132,13 @@ class SessionStoreService:
         """Remember the latest desktop incarnation, including stopped tombstones."""
         versions = self.state.desktop_versions
         current = versions.get(workspace_id)
-        if current is None or current[0] != runner_id or current[1] != epoch:
-            versions[workspace_id] = (runner_id, epoch, generation, active)
-        elif generation > current[2] or generation == current[2] and not active:
+        if (
+            current is None
+            or current[0] != runner_id
+            or current[1] != epoch
+            or generation > current[2]
+            or (generation == current[2] and not active)
+        ):
             versions[workspace_id] = (runner_id, epoch, generation, active)
         elif generation == current[2] and active:
             versions[workspace_id] = (runner_id, epoch, generation, True)

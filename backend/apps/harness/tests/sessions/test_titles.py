@@ -209,7 +209,8 @@ async def test_fast_answer_cannot_release_title_snapshot_before_reservation(
         await task
     await asyncio.wait_for(title_entered.wait(), 5)
     turn = await sync_to_async(service._provider_turn_service.get)(turn_ids[0])
-    assert turn.active and len(turn.holder_tokens) == 1
+    assert turn.active
+    assert len(turn.holder_tokens) == 1
     allow_title.set()
     async with asyncio.timeout(5):
         while service._provider_turn_roots:
@@ -217,7 +218,8 @@ async def test_fast_answer_cannot_release_title_snapshot_before_reservation(
     stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
     assert stored.title == TITLE
     turn = await sync_to_async(service._provider_turn_service.get)(turn.id)
-    assert not turn.active and turn.holder_tokens == []
+    assert not turn.active
+    assert turn.holder_tokens == []
 
 
 async def test_admission_cancelled_after_title_hold_commit_releases_both_holders(

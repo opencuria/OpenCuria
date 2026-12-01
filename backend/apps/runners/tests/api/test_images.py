@@ -44,7 +44,8 @@ def test_captured_images_list_versions_without_naming_workspaces(
     assert (image["id"], image["latest_version"]) == (str(line.id), 2)
     assert (image["total_size_bytes"], image["workspace_count"]) == (300, 1)
     versions = {version["version"]: version for version in image["versions"]}
-    assert versions[2]["is_latest"] and versions[2]["retention"] == "latest"
+    assert versions[2]["is_latest"]
+    assert versions[2]["retention"] == "latest"
     assert versions[1]["retention"] == "kept"
     assert (versions[1]["workspace_count"], versions[2]["workspace_count"]) == (1, 0)
     assert versions[2]["source_runner_id"] == str(runner.id)
@@ -134,7 +135,8 @@ def test_clone_uses_the_latest_version_and_restores_only_process_definitions(
             ProcessStatus.EXITED,
             0,
         )
-        assert process.pid is None and process.session_id is None
+        assert process.pid is None
+        assert process.session_id is None
         assert process.created_by_id == owner.id
     # Definitions are database state; the runner only receives the create task.
     assert [call.args[1] for call in emit.await_args_list] == [

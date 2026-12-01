@@ -120,7 +120,8 @@ def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
         fresh_session_id=str(uuid.uuid4()),
         has_session_store=True,
     )
-    assert "--output-format" in argv and "stream-json" in argv
+    assert "--output-format" in argv
+    assert "stream-json" in argv
     assert "--input-format" in argv
     assert "--setting-sources=" in argv
     assert "--strict-mcp-config" in argv
@@ -211,9 +212,11 @@ async def test_real_sdk_cli_mcp_hook_question_and_followup_sse(tmp_path: Path) -
     assert len(requests) == 3
     assert not requests[0].get("tools")
     assert any(tool["name"].endswith("question") for tool in requests[1]["tools"])
-    assert len(questions) == 1 and questions[0]
+    assert len(questions) == 1
+    assert questions[0]
     finishes = [event for event in events if event["type"] == "step_finish"]
-    assert finishes and isinstance(finishes[-1]["tokens"], dict)
+    assert finishes
+    assert isinstance(finishes[-1]["tokens"], dict)
     assert len(finishes) == len(
         [event for event in events if event["type"] == "step_start"]
     )
@@ -253,7 +256,8 @@ async def test_real_cli_fresh_session_mirror_is_resumable_without_network(
     assert any(key[1] == external_id and rows for key, rows in store.entries.items())
     command = accessor.opened[0]["argv"]
     assert f"--session-id={external_id}" in command
-    assert "--session-mirror" in command and "--no-session-persistence" not in command
+    assert "--session-mirror" in command
+    assert "--no-session-persistence" not in command
     project_key = next(key[0] for key in store.entries if key[1] == external_id)
     from claude_agent_sdk import project_key_for_directory
 
@@ -476,7 +480,8 @@ async def test_real_sdk_cli_plan_native_write_uses_open_curia_approval(
     )
     assert result.output == "fixture answer"
     assert target.read_text() == "approved"
-    assert len(permissions) == 1 and permissions[0]["tool"] == "write"
+    assert len(permissions) == 1
+    assert permissions[0]["tool"] == "write"
     assert any(event["type"] == "tool_completed" for event in events)
 
 
@@ -508,14 +513,16 @@ async def test_real_sdk_cli_mcp_ask_is_approved_once_before_dispatch(
             "then answer fixture."
         ),
     )
-    assert result.output == "fixture answer" and note.writes == ["approved fixture"]
+    assert result.output == "fixture answer"
+    assert note.writes == ["approved fixture"]
     assert len(requests) == 3
     queued = next(event for event in events if event["type"] == "tool_queued")
     assert queued["tool"] == note.name
     assert queued["arguments"] == '{"text": "approved fixture"}'
     assert [event["type"] for event in events].count("tool_started") == 1
     assert [event["type"] for event in events].count("tool_completed") == 1
-    assert len(permissions) == 1 and permissions[0]["call_id"] == queued["call_id"]
+    assert len(permissions) == 1
+    assert permissions[0]["call_id"] == queued["call_id"]
     assert permissions[0]["action"] == ""
 
 
@@ -645,7 +652,8 @@ async def test_native_edit_snapshots_map_windows_paths() -> None:
     before = await tracker.capture_before(
         "Edit", {"file_path": "C:\\workspace\\src\\a.py"}
     )
-    assert before is not None and before.path == "/workspace/src/a.py"
+    assert before is not None
+    assert before.path == "/workspace/src/a.py"
     assert before.text == "old"
     assert await tracker.capture_before("Write", {"file_path": "C:\\a.py"}) is None
     assert NativeFileChangeTracker.safe_workspace_path("C:\\workspace\\a") == (

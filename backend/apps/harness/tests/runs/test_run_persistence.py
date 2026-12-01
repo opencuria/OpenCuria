@@ -406,7 +406,8 @@ async def test_text_part_is_per_step_so_final_answer_stays_after_tools(
         {"type": "part_updated", "delta": {"text": "Done"}, "step": 2},
     )
     second_id = service.run_registry.get_context(str(session.id)).get("text_part_id")
-    assert second_id and second_id != first_id
+    assert second_id
+    assert second_id != first_id
     parts = parts_for_session(session.id)
     by_id = {str(part.id): part for part in parts if part.type == "text"}
     assert by_id[first_id].state == "completed"

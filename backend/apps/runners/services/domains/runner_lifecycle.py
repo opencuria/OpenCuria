@@ -186,7 +186,7 @@ class RunnerLifecycleService:
         runner = self.runners.get_online_by_sid(sid)
         if runner is None:
             logger.warning("Disconnect from unknown SID: %s", sid)
-            return
+            return None
 
         self.runners.set_offline(runner)
         logger.info("Runner unregistered: %s", runner.id)

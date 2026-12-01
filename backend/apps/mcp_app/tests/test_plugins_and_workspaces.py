@@ -326,7 +326,8 @@ async def test_enable_plugin_in_a_workspace(world):
     listed = await ok(ctx, "plugin_list", workspace="billing-api", query="docs")
     detail = await ok(ctx, "workspace_get", workspace="billing-api")
 
-    assert enabled["enabled"] is True and enabled["ready"] is True
+    assert enabled["enabled"] is True
+    assert enabled["ready"] is True
     assert listed["plugins"][0]["enabled"] is True
     assert listed["plugins"][0]["scope"] == "organization"
     assert [p["name"] for p in detail["plugins"] if p["enabled"]] == ["Docs helper"]
@@ -347,7 +348,8 @@ async def test_workspace_list_get_and_rename(world):
     assert listed["workspaces"][0]["name"] == "billing-api"
     assert listed["workspaces"][0]["runner_online"] is True
     assert detail["runner"]["name"] == "local-qemu"
-    assert detail["recent_chats"] == [] and detail["total_chats"] == 0
+    assert detail["recent_chats"] == []
+    assert detail["total_chats"] == 0
     assert renamed["name"] == "billing"
     assert renamed["updated_fields"] == ["name"]
     assert "Pass at least one field" in await fails(

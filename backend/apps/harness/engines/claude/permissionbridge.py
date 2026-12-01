@@ -437,13 +437,17 @@ class PermissionBridge:
         permission_action = self.action_scope(
             policy_source, arguments, display_action=safe_action
         )
-        if agent.name == "explore":
-            if is_mcp or source_name in {"Write", "Edit", "NotebookEdit"}:
-                decision = DENY
-            elif source_name == "Bash" and not shell_command_is_explore_safe(
-                str(arguments.get("command") or "")
-            ):
-                decision = DENY
+        if agent.name == "explore" and (
+            is_mcp
+            or source_name in {"Write", "Edit", "NotebookEdit"}
+            or (
+                source_name == "Bash"
+                and not shell_command_is_explore_safe(
+                    str(arguments.get("command") or "")
+                )
+            )
+        ):
+            decision = DENY
         if is_mcp:
             gated = await self.approval_gate(
                 registry_name, arguments, decision, action, title
@@ -484,9 +488,7 @@ class PermissionBridge:
             not is_mcp
             and agent.name != "explore"
             and (action_key in self.options.once_approved or self.options.auto_approve)
-        ):
-            approved = True
-        elif is_mcp and agent.name != "explore" and self.options.auto_approve:
+        ) or (is_mcp and agent.name != "explore" and self.options.auto_approve):
             approved = True
         elif self.options.on_permission is None:
             approved = False

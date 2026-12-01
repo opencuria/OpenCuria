@@ -187,7 +187,8 @@ def test_guest_platform_probe_reports_windows_msys_guests(
 ):
     code, output = _run_platform_probe(tmp_path, system, machine)
     if expected is None:
-        assert code != 0 and output == ""
+        assert code != 0
+        assert output == ""
     else:
         assert (code, output) == (0, expected)
         assert RuntimeArtifactManager._platform_key(output) == "win32-x64"
@@ -260,8 +261,10 @@ async def test_all_pinned_sizes_fit_and_are_accepted_by_provisioning(
     install, verify = (
         call.args[1] for call in runtime.exec_command_wait.await_args_list[1:]
     )
-    assert install[3] == "opencuria-artifact-installer" and install[-1] == binary
-    assert verify[3] == "opencuria-artifact-verify" and verify[-1] == binary
+    assert install[3] == "opencuria-artifact-installer"
+    assert install[-1] == binary
+    assert verify[3] == "opencuria-artifact-verify"
+    assert verify[-1] == binary
     manager._download.assert_not_awaited()
     assert runtime.put_archive.await_count == 1
 
@@ -426,7 +429,8 @@ def test_guest_scripts_reject_unexpected_binary_names(tmp_path, binary):
     )
 
     assert (code, output) == (2, "")
-    assert not root.exists() and not log.exists()
+    assert not root.exists()
+    assert not log.exists()
     root.mkdir(parents=True)
     assert _guest_script(
         artifacts.GUEST_VERIFY, str(root), digest, "2.1.321", binary
@@ -654,14 +658,16 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
     cached_binary = next(manager._cache_root.rglob("claude"))
     assert cached_binary.stat().st_size == size
     assert manager._hash_file(cached_binary) == expected
-    assert installed.is_file() and not installed.is_symlink()
+    assert installed.is_file()
+    assert not installed.is_symlink()
     assert installed.stat().st_mode & 0o777 == 0o555
     assert manager._hash_file(installed) == expected
     version = await asyncio.create_subprocess_exec(
         str(installed), "--version", stdout=asyncio.subprocess.PIPE
     )
     output, _ = await version.communicate()
-    assert version.returncode == 0 and output.decode().startswith("2.1.321 ")
+    assert version.returncode == 0
+    assert output.decode().startswith("2.1.321 ")
     inode = installed.stat().st_ino
 
     # Idempotent ensure keeps the same pinned executable inode.

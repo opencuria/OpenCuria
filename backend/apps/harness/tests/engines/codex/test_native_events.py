@@ -81,7 +81,9 @@ async def test_real_runtime_retains_native_base_prompt_search_and_delegation(tmp
     names = {x.get("name") for x in request["tools"]}
     assert "multi_agent_v1" in names
     assert "exec_command" in names
-    assert "write" not in names and "task" not in names and "bash" not in names
+    assert "write" not in names
+    assert "task" not in names
+    assert "bash" not in names
     assert any(x["type"] == "web_search" for x in request["tools"])
 
 
@@ -170,7 +172,8 @@ async def test_native_items_keep_payloads_errors_and_unknown_tools(tmp_path):
     assert len(terminals) == len(items)
     assert terminals[0]["tool"] == "websearch"
     assert "example.com" in terminals[0]["output"]
-    assert terminals[1]["tool"] == "tool_call" and "found" in terminals[1]["output"]
+    assert terminals[1]["tool"] == "tool_call"
+    assert "found" in terminals[1]["output"]
     assert "new_capability" in terminals[2]["output"]
     assert terminals[3]["type"] == terminals[4]["type"] == "tool_error"
     assert terminals[4]["tool"] == "websearch"
@@ -322,7 +325,8 @@ async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
         },
     )
     assert not result["success"]
-    assert child and all(parent == "spawn" for parent, _ in child)
+    assert child
+    assert all(parent == "spawn" for parent, _ in child)
     assert root == []
     engine.projector.children["child"]["finished"] = True
     with pytest.raises(RuntimeError, match="Stale"):

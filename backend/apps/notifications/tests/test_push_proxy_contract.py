@@ -67,7 +67,8 @@ def push_proxy(module: str) -> ModuleType:
             package / "__init__.py",
             submodule_search_locations=[str(package)],
         )
-        assert spec and spec.loader
+        assert spec
+        assert spec.loader
         sys.modules["push_proxy"] = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(sys.modules["push_proxy"])
     return importlib.import_module(f"push_proxy.{module}")

@@ -58,7 +58,9 @@ async def test_status_distinguishes_other_claim_and_start_always_acquires_own(
     assert (await second.action("status"))["own_claim"]
     world.manager._stop_desktop_process.assert_not_awaited()
     status = await first.action("status")
-    assert status["active"] and not status["own_claim"] and status["needs_start"]
+    assert status["active"]
+    assert not status["own_claim"]
+    assert status["needs_start"]
     await second.action("stop")
     world.manager._stop_desktop_process.assert_awaited_once()
 
@@ -97,12 +99,14 @@ async def test_cua_playwright_and_explicit_action_share_one_claim(desktop_worksp
     await cua.call_tool("js", {"code": "await cua.getState()"})
     await playwright.call_tool("browser_navigate", {"url": "about:blank"})
     status = await desktop.action("start")
-    assert status["own_claim"] and status["other_claim_count"] == 0
+    assert status["own_claim"]
+    assert status["other_claim_count"] == 0
     assert len(await world.store.list_unfinished(str(world.workspace))) == 1
     assert cua._request_meta()["opencuria/context"]["display"] == ":1"
     # Stopping does not close connections, and a later operational call reclaims.
     await desktop.action("stop")
-    assert not cua._closed and not playwright._closed
+    assert not cua._closed
+    assert not playwright._closed
     # Desktop stop only cancels the worker's execution; the turn goes on.
     cua._session.call_tool.assert_any_await(
         "turn_ended",
@@ -154,7 +158,8 @@ async def test_unconfirmed_stop_retains_protection_and_can_be_retried(
     with pytest.raises(RuntimeError, match="unconfirmed"):
         await desktop.action("stop")
     row = await world.store.get(desktop.lease.lease_id)
-    assert row["activated"] and row["state"] == "held"
+    assert row["activated"]
+    assert row["state"] == "held"
     world.manager._stop_desktop_process.side_effect = original
     assert not (await desktop.action("stop"))["own_claim"]
 
@@ -454,7 +459,9 @@ async def test_native_child_agents_have_independent_claims_and_lifetimes(
     ]
     await asyncio.gather(*(tool.execute({"action": "start"}, ctx) for ctx in contexts))
     root = await runtime.desktop.action("status")
-    assert root["active"] and not root["own_claim"] and root["other_claim_count"] == 2
+    assert root["active"]
+    assert not root["own_claim"]
+    assert root["other_claim_count"] == 2
     for ctx in contexts:
         child_tools = await runtime.agent_scopes.tools(ctx.agent_scope)
         # Headed Playwright and the action use this child's one claim.
@@ -463,7 +470,8 @@ async def test_native_child_agents_have_independent_claims_and_lifetimes(
     assert root["other_claim_count"] == 2
     await close_desktop_agent_scope(registry, contexts[0].agent_scope)
     status = json.loads((await tool.execute({"action": "status"}, contexts[1])).output)
-    assert status["own_claim"] and status["other_claim_count"] == 0
+    assert status["own_claim"]
+    assert status["other_claim_count"] == 0
     with pytest.raises(Exception, match="ended"):
         await tool.execute({"action": "start"}, contexts[0])
     await close_desktop_agent_scope(registry, contexts[1].agent_scope)
@@ -588,7 +596,8 @@ async def test_cancelled_scope_actor_finalizes_then_unwinds_its_sdk_scopes(
                 await anyio.sleep_forever()
     assert cancelled.cancelled_caught
     assert len(resources.recordings) == 1
-    assert len(opened) == len(closed) == 1 and opened[0].close_count == 1
+    assert len(opened) == len(closed) == 1
+    assert opened[0].close_count == 1
     assert not await world.store.list_unfinished(str(world.workspace))
     assert not _close_failures(logs)
 
@@ -789,7 +798,8 @@ async def test_windows_runtime_skips_computer_use_and_runs_edge_playwright(
         assert runtime.desktop.kind == "mcp"
         assert runtime.desktop.environment == {}
         status = await runtime.desktop.action("start")
-        assert status["own_claim"] and "DISPLAY" not in status
+        assert status["own_claim"]
+        assert "DISPLAY" not in status
         assert DesktopTool.name not in runtime.register_tools(ToolRegistry())
         execution = await runtime.execution_accessor(accessor)
         assert execution._environment == {}

@@ -103,7 +103,8 @@ async def test_one_time_task_and_validation_messages(world):
         recurrence="weekly",
         weekdays=["monday"],
     )
-    assert "Invalid arguments" in bad_day and "weekdays" in bad_day
+    assert "Invalid arguments" in bad_day
+    assert "weekdays" in bad_day
 
     no_days = await fails(
         ctx,
