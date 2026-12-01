@@ -65,6 +65,8 @@ class ProxyMessage:
     timestamp: int | None = None
     stale_date: int | None = None
     dismissal_date: int | None = None
+    #: A Live Activity update the user waits for: the proxy sends it at once.
+    urgent: bool = False
 
 
 def _error_code(status: int, details: dict[str, Any]) -> str:
@@ -136,7 +138,12 @@ class PushProxyClient:
         """Deliver once; the outbox decides about retries."""
         if not self.settings.enabled:
             return DeliveryResult("failed", "proxy_disabled")
-        body = {k: v for k, v in asdict(message).items() if v is not None}
+        # Unset fields stay off the wire, so that only what is used must match.
+        body = {
+            key: value
+            for key, value in asdict(message).items()
+            if value is not None and value is not False
+        }
         try:
             async with asyncio.timeout(REQUEST_SECONDS):
                 return await self._post(body)

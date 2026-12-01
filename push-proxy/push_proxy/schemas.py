@@ -70,6 +70,9 @@ class PushIn(BaseModel):
     timestamp: int | None = Field(default=None, ge=0, le=_MAX_EPOCH)
     stale_date: int | None = Field(default=None, ge=0, le=_MAX_EPOCH)
     dismissal_date: int | None = Field(default=None, ge=0, le=_MAX_EPOCH)
+    #: A Live Activity update the user waits for (a run finished or needs
+    #: them), delivered at once instead of when it suits the device.
+    urgent: bool = False
 
     @field_validator("payload")
     @classmethod
@@ -90,6 +93,8 @@ class PushIn(BaseModel):
         if self.type == "alert":
             if any(date is not None for date in dates):
                 raise ValueError("Alerts do not take Live Activity dates")
+            if self.urgent:
+                raise ValueError("Alerts are always delivered at once")
         elif self.collapse_id is not None:
             raise ValueError("Live Activity updates always replace each other")
         elif self.timestamp is None:

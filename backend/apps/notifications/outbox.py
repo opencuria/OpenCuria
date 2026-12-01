@@ -35,9 +35,16 @@ from .policy import (
 from .repositories import NotificationRepository
 
 
-def activity_refresh(device: MobileDevice) -> dict[str, Any]:
-    """An activity job's payload: delivery reads the device's rows itself."""
-    return {"organization_id": str(device.organization_id)}
+def activity_refresh(device: MobileDevice, *, urgent: bool = False) -> dict[str, Any]:
+    """An activity job's payload: delivery reads the device's rows itself.
+
+    An urgent refresh shows something the user waits for and is not
+    throttled by iOS.
+    """
+    payload: dict[str, Any] = {"organization_id": str(device.organization_id)}
+    if urgent:
+        payload["urgent"] = True
+    return payload
 
 
 class NotificationOutbox:
@@ -211,6 +218,6 @@ class NotificationOutbox:
             if device.notifications_enabled and phase in ALERT_LABELS:
                 self.repo.enqueue(device, event_key, "alert", payload)
             if device.live_activities_enabled and device.encrypted_activity_handle:
-                self.repo.enqueue(
-                    device, event_key, "activity", activity_refresh(device)
-                )
+                # The run finished or needs the user: show it with the alert.
+                refresh = activity_refresh(device, urgent=phase in ALERT_LABELS)
+                self.repo.enqueue(device, event_key, "activity", refresh)

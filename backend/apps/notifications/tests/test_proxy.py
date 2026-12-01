@@ -67,6 +67,21 @@ def test_client_signs_with_vapid_and_reuses_the_token():
     assert observed[1].headers["authorization"] == request.headers["authorization"]
 
 
+def test_unset_fields_stay_off_the_wire():
+    observed = []
+
+    def handle(request):
+        observed.append(json.loads(request.content))
+        return httpx.Response(200, json={"status": "sent"})
+
+    update = {"handle": "h", "type": "activity_update", "payload": "p", "ttl": 0}
+    for urgent in (False, True):
+        send(handle, ProxyMessage(**update, timestamp=1, urgent=urgent), count=1)
+    routine, urgent = observed
+    assert routine == {**update, "timestamp": 1}
+    assert urgent == {**update, "timestamp": 1, "urgent": True}
+
+
 def test_token_is_renewed_before_it_expires(monkeypatch):
     client = PushProxyClient(httpx.AsyncClient())
     monkeypatch.setattr("apps.notifications.proxy.time.time", lambda: 1_000_000)

@@ -238,6 +238,9 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
     device = asyncio.run(scenario())
     (running, alert, checked_off, end) = network.deliveries()
     assert running[2]["apns-push-type"] == "liveactivity"
+    # A finished run reaches the activity as fast as its alert.
+    priorities = [push[2]["apns-priority"] for push in (running, checked_off, end)]
+    assert priorities == ["5", "10", "10"]
     state = running[1]["aps"]["content-state"]
     assert device_keys.open(state["props"])["activeCount"] == 1
     assert alert[2]["apns-push-type"] == "alert"

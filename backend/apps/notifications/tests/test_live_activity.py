@@ -422,6 +422,61 @@ def test_one_push_covers_every_due_refresh_of_the_device(setup, device, device_k
     ]
 
 
+def test_finished_runs_and_gates_reach_the_activity_at_once(setup, device, device_keys):
+    """They come with an alert; a routine refresh may wait for the device."""
+    org, user, _, session, message = setup
+    transport = fake_proxy()
+    delivery = NotificationDelivery(transport)
+    NotificationService().register_activity(
+        user, org.id, device.id, ActivityRegistrationIn(push_handle="activity-handle")
+    )
+    drain(delivery)
+    request = uuid.uuid4()
+    NotificationOutbox().record_activity(
+        "harness.question_required",
+        {"session_id": str(session.id), "request_id": str(request)},
+    )
+    drain(delivery)
+    complete(session, message)
+    drain(delivery)
+    mark_read(session)
+    drain(delivery)
+    reconcile, gate, finished, read = sent(transport, "activity")
+    assert [message.urgent for message in (reconcile, gate, finished, read)] == [
+        False,
+        True,
+        True,
+        False,  # An end is always delivered at once.
+    ]
+    assert read.type == "activity_end"
+    assert PushDelivery.objects.get(
+        device=device, kind="activity", event_key=f"finished:{message.id}"
+    ).payload == {"organization_id": str(org.id), "urgent": True}
+
+
+def test_a_routine_refresh_keeps_the_urgency_of_what_it_covers(setup, device):
+    _, _, _, session, message = setup
+    with_activity(device)
+    NotificationRepository.enqueue(
+        device,
+        "heartbeat:1",
+        "activity",
+        {"organization_id": str(device.organization_id)},
+        due_at=timezone.now() - timedelta(seconds=1),
+    )
+    complete(session, message)
+    transport = fake_proxy()
+    drain(NotificationDelivery(transport))
+    (update,) = sent(transport, "activity")
+    assert update.urgent
+    statuses = dict(
+        PushDelivery.objects.filter(device=device, kind="activity")
+        .exclude(event_key__startswith="expire:")
+        .values_list("event_key", "status")
+    )
+    assert statuses == {"heartbeat:1": "sent", f"finished:{message.id}": "superseded"}
+
+
 def test_a_failed_push_leaves_the_other_refreshes_due(setup, device):
     _, _, _, session, message = setup
     with_activity(device)

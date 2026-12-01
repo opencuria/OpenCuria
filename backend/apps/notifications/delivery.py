@@ -215,6 +215,7 @@ class NotificationDelivery:
             # state of this second goes out in the next.
             return DeliveryResult("deferred", "activity_ordering", retry_after=1)
         covered = await sync_to_async(self.repo.due_activity)(job)
+        payloads = [job.payload, *(payload for _, payload in covered)]
         active, finished = await sync_to_async(messages.current_rows)(
             self.activity, device
         )
@@ -231,6 +232,8 @@ class NotificationDelivery:
                 timestamp=now,
                 stale_date=now + ACTIVITY_STALE_SECONDS,
                 dismissal_date=now if ending else None,
+                urgent=not ending
+                and any(payload.get("urgent") for payload in payloads),
             )
         )
         if result.status == "invalid" or ending and result.status == "sent":

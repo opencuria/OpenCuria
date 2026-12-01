@@ -299,15 +299,21 @@ def test_ios_alert_carries_only_ciphertext_and_a_fixed_fallback(
 
 
 @pytest.mark.parametrize(
-    "kind,event,priority",
-    [("activity_update", "update", "5"), ("activity_end", "end", "10")],
+    "kind,urgent,event,priority",
+    [
+        ("activity_update", False, "update", "5"),
+        ("activity_update", True, "update", "10"),
+        ("activity_end", False, "end", "10"),
+    ],
 )
 def test_live_activity_updates_use_the_activity_topic(
-    client, backend, network, kind, event, priority
+    client, backend, network, kind, urgent, event, priority
 ):
     handle = handle_for(client, backend, kind="activity", environment="sandbox")
     payload = ciphertext(2000)
     extra = {"dismissal_date": 1_700_000_000} if kind == "activity_end" else {}
+    if urgent:
+        extra["urgent"] = True
     response = push(
         client,
         backend,
@@ -420,6 +426,8 @@ def test_handle_kind_must_match_the_message_type(client, backend, network):
         {"collapse_id": "a b"},
         {"ttl": 100_000},
         {"title": "plaintext"},
+        {"urgent": True},
+        {"type": "activity_update", "timestamp": 1, "urgent": "yes"},
     ],
 )
 def test_malformed_messages_are_rejected(client, backend, network, overrides):

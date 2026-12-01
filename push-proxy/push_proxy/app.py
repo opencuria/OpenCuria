@@ -326,8 +326,9 @@ class PushProxy:
             body = {"aps": aps}
             topic = f"{destination.app_id}.push-type.liveactivity"
             push_type = "liveactivity"
-            # Updates use the low-priority budget; ending must not be throttled.
-            priority = 10 if message.type == "activity_end" else 5
+            # Routine updates use the low-priority budget; ending and urgent
+            # updates must not be throttled.
+            priority = 10 if message.type == "activity_end" or message.urgent else 5
             collapse_id = LIVE_ACTIVITY_COLLAPSE_ID
         payload = json.dumps(body, separators=(",", ":")).encode()
         if len(payload) > APNS_PAYLOAD_LIMIT:
