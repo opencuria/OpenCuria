@@ -1,6 +1,8 @@
 # TLS for the push proxy (compose.yml, profile "tls"): Let's Encrypt for
 # PUSH_PROXY_DOMAIN, which must point at this host with ports 80 and 443 open.
-# Caddy replaces any client X-Forwarded-For with the address it sees.
+# Caddy replaces any client X-Forwarded-For with the address it sees and passes
+# a request on only once its whole body arrived, so slow clients never hold the
+# proxy's connections.
 {$PUSH_PROXY_DOMAIN} {
 	request_body {
 		max_size 32KB
@@ -10,5 +12,7 @@
 		X-Content-Type-Options nosniff
 		-Server
 	}
-	reverse_proxy push-proxy:8080
+	reverse_proxy push-proxy:8080 {
+		request_buffers 32KB
+	}
 }

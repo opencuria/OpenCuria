@@ -11,8 +11,10 @@ and relays ciphertext only.
 - Servers encrypt every message for the device (RFC 8291, aes128gcm, padded to a
   fixed size); only the app decrypts. The proxy builds every APNs and FCM payload
   from a fixed template, so neither it nor a server can push plaintext through it.
-- The proxy sees which server key sends to which device and when, and the
-  message type; at registration also the device's IP and native token.
+- The proxy never sees content. It learns which servers (IP address and key)
+  send to which device, when and which message type; at registration the
+  device's IP, app, environment and native token, so also which servers one
+  device uses.
 - Apps trade their native token for a handle (`POST /v1/registrations`): the
   token sealed with AES-SIV and bound to one server key. Servers sign
   `POST /v1/push` with VAPID (RFC 8292, ES256, `aud` = the proxy's origin), and
@@ -66,10 +68,13 @@ apps whose credentials it holds.
   seals new handles, all open existing ones. To rotate, add a new first line,
   restart, and drop the old key once apps have registered again (they do on
   start). A lost key only means every device registers again.
-- **Limits:** per process, in memory, so run one process. Registrations: 60 per
-  client IP (IPv6: per /64), then 2 per second. Pushes: 1000 per client IP, then
-  100 per second; 500 per server key, then 50 per second; 30 per handle, then 1
-  per second.
+- **Limits:** per process, in memory, so run one process. Per client IP (IPv6:
+  per /64): registrations 60, then 2 per second; pushes 1000, then 100 per
+  second; 32 requests at a time. Each IPv4 /24 and IPv6 /48 gets ten times that
+  (256 at a time). A request body must arrive within 5 seconds. After
+  authentication: 500 pushes per server key, then 50 per second; 30 per handle,
+  then 1 per second. A handle the provider reported unregistered gets 410 without
+  a provider request for 24 hours, until the app registers again.
 - **Logs:** JSON on stdout without tokens, handles or payloads. Failed deliveries
   name the platform, the provider error code and the start of the server key's
   thumbprint; successful ones appear only with `LOG_LEVEL=DEBUG`.

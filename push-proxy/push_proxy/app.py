@@ -13,8 +13,8 @@ import hashlib
 import json
 import os
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from typing import Any, Literal
 
 import httpx
 import structlog
@@ -28,7 +28,14 @@ from .config import Settings, load_settings
 from .encoding import decode_server_key, server_key_thumbprint
 from .handles import Destination, HandleSealer
 from .providers import APNsClient, FCMClient, ProviderResult
-from .ratelimit import RateLimiter, client_address, client_key
+from .ratelimit import (
+    ConcurrencyLimiter,
+    RateLimiter,
+    RecentKeys,
+    client_address,
+    client_key,
+    network_key,
+)
 from .schemas import PushIn, RegistrationIn, RegistrationOut
 from .vapid import VapidError, authenticate
 
@@ -38,9 +45,19 @@ REGISTRATION_BODY_LIMIT = 8 * 1024
 PUSH_BODY_LIMIT = 16 * 1024
 APNS_PAYLOAD_LIMIT = 4096
 FCM_DATA_LIMIT = 4000
-# One delivery, including a provider token refresh, ends before the backend's
-# own 20 second timeout, so it never retries a message still in flight.
+# A client sends its whole body within this time or gets 408: slow bodies must
+# not hold connections (uvicorn and a streaming reverse proxy wait forever).
+BODY_SECONDS = 5
+# Requests one client address (IPv6: /64) or network (/24, /48) may have open.
+IN_FLIGHT_PER_CLIENT = 32
+IN_FLIGHT_PER_NETWORK = 256
+# One delivery, including a provider token refresh, ends within this time (the
+# provider HTTP client's own timeouts usually end it sooner), before the
+# backend's 20 second timeout, so it never retries a message still in flight.
 DELIVERY_TIMEOUT = 15
+# A handle the provider called unregistered gets 410 without asking it again
+# until the app registers its token anew.
+UNREGISTERED_SECONDS = 24 * 3600
 # Shown only if the app cannot decrypt in time (for example before first unlock).
 ALERT_FALLBACK = {"title": "OpenCuria", "body": "New agent activity"}
 # The app's Live Activity (expo-widgets) decodes {"name", "props"} content state.
@@ -86,15 +103,22 @@ def _validation_detail(error: ValidationError) -> str:
 
 
 async def _read_body(request: Request, limit: int) -> bytes:
+    """The body, at most *limit* bytes, received within BODY_SECONDS."""
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit:
         raise ApiError(413, "payload_too_large")
     body = bytearray()
-    try:
+
+    async def receive() -> None:
         async for chunk in request.stream():
             body.extend(chunk)
             if len(body) > limit:
                 raise ApiError(413, "payload_too_large")
+
+    try:
+        await asyncio.wait_for(receive(), BODY_SECONDS)
+    except asyncio.TimeoutError:
+        raise ApiError(408, "request_timeout") from None
     except ClientDisconnect:
         raise ApiError(400, "invalid_request", "Incomplete body") from None
     return bytes(body)
@@ -120,18 +144,54 @@ class PushProxy:
         self.apns = apns
         self.fcm = fcm
         self.clock = clock
-        # Generous per-IP limit: mobile carriers put many phones behind one IP.
+        # Admission, before the body is read and the signature checked: keys are
+        # free, addresses are not. Generous per IP: mobile carriers put many
+        # phones behind one; each network gets ten times its addresses' limit.
         self.registrations = RateLimiter(rate=2, burst=60)
-        # Checked before the signature: keys are free, addresses are not.
+        self.registration_networks = RateLimiter(rate=20, burst=600)
         self.push_clients = RateLimiter(rate=100, burst=1000)
+        self.push_networks = RateLimiter(rate=1000, burst=10_000)
+        self.client_requests = ConcurrencyLimiter(IN_FLIGHT_PER_CLIENT)
+        self.network_requests = ConcurrencyLimiter(IN_FLIGHT_PER_NETWORK)
+        # After authentication.
         self.senders = RateLimiter(rate=50, burst=500)
         self.handles = RateLimiter(rate=1, burst=30)
+        self.unregistered = RecentKeys(UNREGISTERED_SECONDS)
 
-    def register(self, body: bytes, client: str) -> RegistrationOut:
+    @contextlib.contextmanager
+    def admit(
+        self, endpoint: Literal["registration", "push"], client: str
+    ) -> Iterator[None]:
+        """Admit one request of *client* before its body is read, or raise 429.
+
+        It needs a free in-flight slot and a rate-limit token of the client's
+        address and network, so one party can neither hold the proxy's
+        connections nor queue unbounded work.
+        """
+        keys = (client_key(client), network_key(client))
+        slots = (self.client_requests, self.network_requests)
+        taken = []
+        try:
+            for slot, key in zip(slots, keys):
+                if not slot.acquire(key):
+                    raise ApiError(429, "rate_limited", retry_after=1)
+                taken.append((slot, key))
+            buckets = (
+                (self.registrations, self.registration_networks)
+                if endpoint == "registration"
+                else (self.push_clients, self.push_networks)
+            )
+            for bucket, key in zip(buckets, keys):
+                retry_after = bucket.acquire(key)
+                if retry_after:
+                    raise ApiError(429, "rate_limited", retry_after=retry_after)
+            yield
+        finally:
+            for slot, key in taken:
+                slot.release(key)
+
+    def register(self, body: bytes) -> RegistrationOut:
         """Seal a native token for the backend whose key the app supplies."""
-        retry_after = self.registrations.acquire(client_key(client))
-        if retry_after:
-            raise ApiError(429, "rate_limited", retry_after=retry_after)
         try:
             registration = RegistrationIn.model_validate_json(body)
         except ValidationError as error:
@@ -155,6 +215,8 @@ class PushProxy:
                 ),
             )
         )
+        # A reinstalled app may get its old token back.
+        self.unregistered.discard(_hash(handle))
         log.debug(
             "push_registration",
             platform=registration.platform,
@@ -162,11 +224,8 @@ class PushProxy:
         )
         return RegistrationOut(handle=handle)
 
-    async def push(self, body: bytes, authorization: str | None, client: str) -> None:
+    async def push(self, body: bytes, authorization: str | None) -> None:
         """Deliver one ciphertext; raise ApiError for anything but success."""
-        retry_after = self.push_clients.acquire(client_key(client))
-        if retry_after:
-            raise ApiError(429, "rate_limited", retry_after=retry_after)
         try:
             sender = authenticate(authorization, self.settings.public_url, self.clock())
         except VapidError as error:
@@ -186,7 +245,11 @@ class PushProxy:
             raise ApiError(422, "wrong_handle_kind")
         if destination.app_id not in self.settings.app_ids(destination.platform):
             raise ApiError(422, "unsupported_app")
-        retry_after = self.handles.acquire(_hash(message.handle))
+        handle_key = _hash(message.handle)
+        # Fake tokens cost one provider request per registration, not per push.
+        if self.unregistered.contains(handle_key):
+            raise ApiError(410, "unregistered", provider_code="recently_unregistered")
+        retry_after = self.handles.acquire(handle_key)
         if retry_after:
             raise ApiError(429, "rate_limited", retry_after=retry_after)
         try:
@@ -210,6 +273,7 @@ class PushProxy:
         if result.status == "sent":
             return
         if result.status == "unregistered":
+            self.unregistered.add(handle_key)
             raise ApiError(410, "unregistered", provider_code=result.code)
         if result.status == "retry":
             raise ApiError(
@@ -315,15 +379,17 @@ async def _health(request: Request) -> JSONResponse:
 
 async def _register(request: Request) -> JSONResponse:
     proxy: PushProxy = request.app.state.proxy
-    body = await _read_body(request, REGISTRATION_BODY_LIMIT)
-    result = proxy.register(body, _client(request))
+    with proxy.admit("registration", _client(request)):
+        body = await _read_body(request, REGISTRATION_BODY_LIMIT)
+        result = proxy.register(body)
     return JSONResponse(result.model_dump(), status_code=201)
 
 
 async def _push(request: Request) -> JSONResponse:
     proxy: PushProxy = request.app.state.proxy
-    body = await _read_body(request, PUSH_BODY_LIMIT)
-    await proxy.push(body, request.headers.get("authorization"), _client(request))
+    with proxy.admit("push", _client(request)):
+        body = await _read_body(request, PUSH_BODY_LIMIT)
+        await proxy.push(body, request.headers.get("authorization"))
     return JSONResponse({"status": "sent"})
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 
@@ -9,7 +10,8 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from push_proxy.app import ALERT_FALLBACK, LIVE_ACTIVITY_NAME, create_app
+from push_proxy import app as app_module
+from push_proxy.app import ALERT_FALLBACK, LIVE_ACTIVITY_NAME, PushProxy, create_app
 from push_proxy.config import load_settings
 
 from .conftest import (
@@ -153,6 +155,86 @@ def test_registration_is_rate_limited_per_client(env, network, backend):
         assert int(response.headers["retry-after"]) >= 1
         other = {"x-forwarded-for": "203.0.113.10"}
         assert register(client, backend, other).status_code == 201
+
+
+def test_registrations_are_also_limited_per_network(env, network, backend):
+    # Each /64 of one /48 is its own client, but the /48 shares one budget.
+    settings = load_settings({**env, "FORWARDED_ALLOW_IPS": "*"})
+    http = httpx.AsyncClient(transport=httpx.MockTransport(network.handle))
+    app = create_app(settings, client=http)
+    with TestClient(app, client=("172.18.0.2", 40000)) as client:
+        proxy = client.app.state.proxy
+        proxy.registration_networks.burst = 2
+        proxy.registration_networks.rate = 0.001
+        for subnet in ("1", "2", "3"):
+            headers = {"x-forwarded-for": f"2001:db8:1:{subnet}::1"}
+            response = register(client, backend, headers)
+        assert response.status_code == 429
+        other = {"x-forwarded-for": "2001:db8:2:1::1"}
+        assert register(client, backend, other).status_code == 201
+
+
+def _raw_post(app, path: str, *, stall: bool):
+    """A POST straight to the ASGI app; a stalled client never sends its body.
+
+    Returns the coroutine function that runs it and the list of sent messages.
+    """
+    sent: list[dict] = []
+
+    async def receive() -> dict:
+        if stall:
+            await asyncio.Event().wait()
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"content-length", b"4000")],
+        "client": ("203.0.113.9", 4711),
+        "server": ("push.example.test", 80),
+    }
+
+    async def run() -> None:
+        await app(scope, receive, send)
+
+    return run, sent
+
+
+def test_stalled_bodies_time_out_and_cannot_hold_connections(settings, monkeypatch):
+    monkeypatch.setattr(app_module, "BODY_SECONDS", 0.2)
+    app = create_app(settings)
+    proxy = app.state.proxy = PushProxy(settings, apns=None, fcm=None)
+    proxy.client_requests.limit = 1
+
+    def status(sent: list[dict]) -> int:
+        return next(m["status"] for m in sent if m["type"] == "http.response.start")
+
+    async def scenario() -> tuple[int, int, int]:
+        stalled, stalled_sent = _raw_post(app, "/v1/registrations", stall=True)
+        task = asyncio.create_task(stalled())
+        await asyncio.sleep(0.05)
+        # The stalled request holds the client's only in-flight slot.
+        second, second_sent = _raw_post(app, "/v1/push", stall=False)
+        await second()
+        await task
+        # Its slot is free again once it timed out.
+        third, third_sent = _raw_post(app, "/v1/registrations", stall=False)
+        await third()
+        return status(stalled_sent), status(second_sent), status(third_sent)
+
+    assert asyncio.run(scenario()) == (408, 429, 400)
+    assert proxy.client_requests._active == {}
+    assert proxy.network_requests._active == {}
 
 
 def test_untrusted_peers_cannot_choose_their_address(client, backend):
@@ -385,6 +467,27 @@ def test_provider_outcomes_map_to_stable_errors(
     assert response.json()["error"] == error
     if expected == 503:
         assert int(response.headers["retry-after"]) >= 1
+
+
+def test_unregistered_handles_skip_the_provider_until_registered_again(
+    client, backend, network
+):
+    network.apns = lambda request: httpx.Response(410, json={"reason": "Unregistered"})
+    handle = handle_for(client, backend)
+    assert push(client, backend, handle).status_code == 410
+    response = push(client, backend, handle)
+    assert response.status_code == 410
+    assert response.json() == {
+        "error": "unregistered",
+        "provider_code": "recently_unregistered",
+    }
+    assert len(network.deliveries) == 1
+    # Only its own backend learns that: others still get invalid_handle.
+    assert push(client, Backend(), handle).json() == {"error": "invalid_handle"}
+    network.apns = lambda request: httpx.Response(200)
+    assert handle_for(client, backend) == handle
+    assert push(client, backend, handle).status_code == 200
+    assert len(network.deliveries) == 2
 
 
 def test_unreachable_provider_is_retryable(client, backend, network):
