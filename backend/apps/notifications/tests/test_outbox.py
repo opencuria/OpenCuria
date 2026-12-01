@@ -45,7 +45,7 @@ def test_finished_signal_is_idempotent_and_no_transcript_leaks(setup, device, en
 
 
 @pytest.mark.parametrize(
-    "reason,error,phase,count",
+    ("reason", "error", "phase", "count"),
     [
         ("error", "provider failed", "error", 1),
         ("aborted", "aborted by user", "interrupted", 0),
@@ -141,7 +141,7 @@ def test_permission_phase_is_current_and_payload_fits_its_padding(setup, device)
 
 
 @pytest.mark.parametrize(
-    "model,phase",
+    ("model", "phase"),
     [
         (PermissionRequest, "waiting_for_approval"),
         (QuestionRequest, "waiting_for_input"),

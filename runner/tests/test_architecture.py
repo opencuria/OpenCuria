@@ -47,7 +47,7 @@ def test_runner_modules_are_acyclic() -> None:
 
 
 @pytest.mark.parametrize(
-    "relative,forbidden,allowed_src",
+    ("relative", "forbidden", "allowed_src"),
     [
         # Transfer framing owns protocol state only; events arrive injected.
         ("interfaces/file_transfers.py", {"aiohttp", "socketio"}, set()),

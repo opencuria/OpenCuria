@@ -82,7 +82,7 @@ def test_started_launch_marks_workspace_active(scheduled_run_setup):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    "state,stops",
+    ("state", "stops"),
     [
         ("idle", True),
         ("recently_active", False),

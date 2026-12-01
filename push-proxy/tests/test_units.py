@@ -51,7 +51,7 @@ def test_settings_load_both_providers(settings):
 
 
 @pytest.mark.parametrize(
-    "change,message",
+    ("change", "message"),
     [
         ({"PUSH_PROXY_PUBLIC_URL": ""}, "PUSH_PROXY_PUBLIC_URL"),
         ({"PUSH_PROXY_PUBLIC_URL": "http://push.example.com"}, "PUSH_PROXY_PUBLIC_URL"),
@@ -81,7 +81,7 @@ def test_invalid_settings_fail_startup(env, change, message):
 
 
 @pytest.mark.parametrize(
-    "value,expected",
+    ("value", "expected"),
     [
         ("HTTPS://Push.Example.test/", PUBLIC_URL),
         ("https://push.example.test:443", PUBLIC_URL),
@@ -297,7 +297,7 @@ LOCAL = (ipaddress.ip_network("127.0.0.1/32"),)
 
 
 @pytest.mark.parametrize(
-    "peer,forwarded,trusted,expected",
+    ("peer", "forwarded", "trusted", "expected"),
     [
         # The reverse proxy appended the address it saw; the rest is spoofable.
         ("172.18.0.2", ["198.51.100.1, 203.0.113.9"], ANY, "203.0.113.9"),

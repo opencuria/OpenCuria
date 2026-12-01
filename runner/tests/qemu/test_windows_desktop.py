@@ -215,54 +215,49 @@ class WindowsDesktopSessionTests(unittest.IsolatedAsyncioTestCase):
         session = await self.desktop._ensure_desktop_process_locked(
             self.workspace_id, width=1600, height=900
         )
-        self.assertEqual(session.workspace_id, self.workspace_id)
-        self.assertEqual(self.runtime.display_sizes, [(1600, 900)])
+        assert session.workspace_id == self.workspace_id
+        assert self.runtime.display_sizes == [(1600, 900)]
         await self.desktop._verify_binding(self.workspace_id)
         await self.desktop._stop_desktop_process(
             self.workspace_id, expected_session=session
         )
-        self.assertIsNone(self.desktop.get_desktop_session(self.workspace_id))
+        assert self.desktop.get_desktop_session(self.workspace_id) is None
         self.runtime.exec_command_wait.assert_not_awaited()
-        self.assertEqual(await self.desktop.desktop_kind(self.workspace_id), "qemu")
+        assert await self.desktop.desktop_kind(self.workspace_id) == "qemu"
 
     async def test_unreachable_display_is_not_live(self):
         self.runtime.server = None
-        self.assertFalse(await self.desktop._is_desktop_session_live(self.workspace_id))
-        with self.assertRaises(RuntimeError):
+        assert not await self.desktop._is_desktop_session_live(self.workspace_id)
+        with pytest.raises(RuntimeError):
             await self.desktop._verify_binding(self.workspace_id)
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             await self.desktop._ensure_desktop_process_locked(self.workspace_id)
 
     async def test_clipboard_runs_in_the_guest_session(self):
         await self.desktop.write_desktop_clipboard(self.workspace_id, "to windows 🧪")
-        self.assertEqual(
-            await self.desktop.read_desktop_clipboard(self.workspace_id),
-            "to windows 🧪",
+        assert (
+            await self.desktop.read_desktop_clipboard(self.workspace_id)
+            == "to windows 🧪"
         )
         await self.desktop.read_desktop_clipboard(
             self.workspace_id, copy_selection=True, shift=True
         )
-        self.assertEqual(
-            self.runtime.clipboard_calls,
-            [
-                ("write", "to windows 🧪", False),
-                ("read", "", False),
-                ("copy", "", True),
-            ],
-        )
+        assert self.runtime.clipboard_calls == [
+            ("write", "to windows 🧪", False),
+            ("read", "", False),
+            ("copy", "", True),
+        ]
         self.runtime.exec_command_wait.assert_not_awaited()
 
     async def test_clipboard_failures_are_reported_without_details(self):
         self.runtime.clipboard_fails = True
-        with self.assertRaisesRegex(
-            RuntimeError, "^Failed to write desktop clipboard$"
-        ):
+        with pytest.raises(RuntimeError, match="^Failed to write desktop clipboard$"):
             await self.desktop.write_desktop_clipboard(self.workspace_id, "x")
-        with self.assertRaisesRegex(RuntimeError, "^Failed to read desktop clipboard$"):
+        with pytest.raises(RuntimeError, match="^Failed to read desktop clipboard$"):
             await self.desktop.read_desktop_clipboard(self.workspace_id)
 
     async def test_recording_is_refused(self):
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await self.desktop._managed_record_start(self.workspace_id, {})
 
 

@@ -47,7 +47,7 @@ def schedule(db):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "operation,reason",
+    ("operation", "reason"),
     [
         ("capturing_image", "workspace_operation_active"),
         (None, "workspace_lifecycle_unresolved"),

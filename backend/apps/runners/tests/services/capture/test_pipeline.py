@@ -393,7 +393,7 @@ def test_stopped_capture_final_clear_without_resume(service, runner, stopped_wor
 
 
 @pytest.mark.parametrize(
-    "capture_failed,restart_failed",
+    ("capture_failed", "restart_failed"),
     [
         (True, False),
         (True, True),

@@ -160,7 +160,7 @@ async def test_diff_failures_are_redacted_and_commit_details_best_effort(
 
 
 @pytest.mark.parametrize(
-    "cached,quote_paths,include_patch",
+    ("cached", "quote_paths", "include_patch"),
     [
         (False, "true", False),
         (False, "false", True),
@@ -250,7 +250,7 @@ def test_combined_diff_renames_and_copies(
 
 
 @pytest.mark.parametrize(
-    "tail,stats",
+    ("tail", "stats"),
     [
         ("bogus\x00", (0, 0)),
         ("x\ty\tbad.txt\x00", (0, 0)),

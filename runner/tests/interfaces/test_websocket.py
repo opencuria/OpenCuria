@@ -44,7 +44,7 @@ class WebSocketReconnectTests(unittest.IsolatedAsyncioTestCase):
         sio.eio.connect = failing_connect
         await asyncio.wait_for(sio._handle_reconnect(), 5)
 
-        self.assertEqual(attempts, 3)
+        assert attempts == 3
 
 
 @pytest.mark.asyncio
@@ -119,7 +119,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             service.registry._cache[workspace_id] = WorkspaceInfo(
                 workspace_id, "instance-1", "running"
             )
-            self.assertFalse(hasattr(service, "_cache"))
+            assert not hasattr(service, "_cache")
             interface = make_interface(
                 service,
                 RunnerSettings(state_dir=state_dir, inventory_interval=10**12),
@@ -130,7 +130,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
 
             async def emit(event, payload):
                 if event == "desktop:stopped":
-                    self.assertEqual(payload["workspace_id"], str(workspace_id))
+                    assert payload["workspace_id"] == str(workspace_id)
                     emitted.set()
 
             interface._sio.emit = AsyncMock(side_effect=emit)
@@ -184,9 +184,9 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
                     "epoch": interface._desktop_epoch,
                 },
             )
-            self.assertNotIn(workspace_id, service.desktop._desktop_sessions)
+            assert workspace_id not in service.desktop._desktop_sessions
             lease = await service.desktop.lease_store.get("expired-viewer-lease")
-            self.assertEqual(lease["state"], "expired")
+            assert lease["state"] == "expired"
 
     async def test_connect_snapshot_is_reused_for_first_heartbeat(self) -> None:
         """Connect snapshot is not immediately re-probed for the first heartbeat."""
@@ -343,22 +343,19 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             {**lease, "desktop_width": 1280, "desktop_height": 720},
         )
         events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        self.assertEqual(events, ["desktop:process", "desktop:started"])
+        assert events == ["desktop:process", "desktop:started"]
         started = interface._sio.emit.await_args_list[-1].args[1]
-        self.assertEqual(
-            started,
-            {
-                "workspace_id": str(workspace_id),
-                "port": 6901,
-                "guest_ip": "10.100.0.2",
-                "viewer": True,
-                "computer_use": False,
-                "generation": 1,
-                "epoch": interface._desktop_epoch,
-                "ok": True,
-                "task_id": task_id,
-            },
-        )
+        assert started == {
+            "workspace_id": str(workspace_id),
+            "port": 6901,
+            "guest_ip": "10.100.0.2",
+            "viewer": True,
+            "computer_use": False,
+            "generation": 1,
+            "epoch": interface._desktop_epoch,
+            "ok": True,
+            "task_id": task_id,
+        }
 
     async def test_start_uses_current_ownership_after_concurrent_viewer_release(self):
         service = FakeWorkspaceService()
@@ -379,8 +376,8 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             {"task_id": "hold", "workspace_id": str(workspace_id), **lease}
         )
         started = interface._sio.emit.await_args_list[-1].args[1]
-        self.assertFalse(started["viewer"])
-        self.assertTrue(started["computer_use"])
+        assert not started["viewer"]
+        assert started["computer_use"]
 
     async def test_stop_desktop_emits_stopped_when_process_ends(self) -> None:
         service = FakeWorkspaceService()
@@ -399,16 +396,16 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             workspace_id, "release", lease
         )
         events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        self.assertIn("desktop:stopped", events)
-        self.assertIn("desktop:viewer_released", events)
+        assert "desktop:stopped" in events
+        assert "desktop:viewer_released" in events
         stopped = next(
             call.args[1]
             for call in interface._sio.emit.await_args_list
             if call.args[0] == "desktop:stopped"
         )
-        self.assertEqual(stopped["workspace_id"], str(workspace_id))
-        self.assertEqual(stopped["generation"], 0)
-        self.assertEqual(stopped["epoch"], "runner-desktop-epoch")
+        assert stopped["workspace_id"] == str(workspace_id)
+        assert stopped["generation"] == 0
+        assert stopped["epoch"] == "runner-desktop-epoch"
 
     async def test_stop_during_replacement_close_announces_current_generation(
         self,
@@ -470,9 +467,9 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             {"stopped": False, "generation": 5, "epoch": interface._desktop_epoch},
         )
         emitted = [call.args for call in interface._sio.emit.await_args_list]
-        self.assertEqual([event for event, _ in emitted], ["desktop:process"])
-        self.assertEqual([payload["generation"] for _, payload in emitted], [5])
-        self.assertEqual(emitted[0][1]["epoch"], interface._desktop_epoch)
+        assert [event for event, _ in emitted] == ["desktop:process"]
+        assert [payload["generation"] for _, payload in emitted] == [5]
+        assert emitted[0][1]["epoch"] == interface._desktop_epoch
 
     async def test_concurrent_release_prevents_started_event_after_tunnel_close(
         self,
@@ -552,12 +549,11 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         await start
 
         emitted = [call.args[0] for call in interface._sio.emit.await_args_list]
-        self.assertIn("desktop:stopped", emitted)
-        self.assertNotIn("desktop:started", emitted)
-        self.assertEqual(
-            [call.args[0:2] for call in service.desktop.desktop_action.await_args_list],
-            [(workspace_id, "hold"), (workspace_id, "release")],
-        )
+        assert "desktop:stopped" in emitted
+        assert "desktop:started" not in emitted
+        assert [
+            call.args[0:2] for call in service.desktop.desktop_action.await_args_list
+        ] == [(workspace_id, "hold"), (workspace_id, "release")]
 
     async def test_stop_desktop_emits_viewer_released_when_computer_use_holds(
         self,
@@ -629,7 +625,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         interface._desktop_proxy.fetch_http.assert_awaited_once_with(
             workspace_id, "/vnc.html"
         )
-        self.assertEqual(result["status"], 200)
+        assert result["status"] == 200
 
     async def test_desktop_proxy_ws_open_failure_returns_sanitized_ack(self) -> None:
         service = FakeWorkspaceService()
@@ -643,9 +639,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
         result = await handler(
             {"workspace_id": str(uuid.uuid4()), "tunnel_id": "failed-open"}
         )
-        self.assertEqual(
-            result, {"ok": False, "error": "Desktop connection unavailable"}
-        )
+        assert result == {"ok": False, "error": "Desktop connection unavailable"}
 
     async def test_disconnect_closes_proxy_and_drops_partial_uploads(self) -> None:
         interface = make_interface(
@@ -738,11 +732,11 @@ class WebSocketCloneWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         await handler(payload)
 
         packet = interface._operations.emit.await_args.args
-        self.assertEqual(packet[0], "operation:result")
-        self.assertEqual(packet[1]["event"], "workspace:error")
-        self.assertEqual(packet[1]["data"]["workspace_id"], str(workspace_id))
-        self.assertIn("preserved", packet[1]["data"]["error"])
-        self.assertFalse(packet[1]["data"]["outcome_known"])
+        assert packet[0] == "operation:result"
+        assert packet[1]["event"] == "workspace:error"
+        assert packet[1]["data"]["workspace_id"] == str(workspace_id)
+        assert "preserved" in packet[1]["data"]["error"]
+        assert not packet[1]["data"]["outcome_known"]
 
 
 class WebSocketCredentialInjectTests(unittest.IsolatedAsyncioTestCase):
@@ -770,11 +764,11 @@ class WebSocketCredentialInjectTests(unittest.IsolatedAsyncioTestCase):
             }
         )
 
-        self.assertEqual(result, {"ok": True, "credentials_present": True})
+        assert result == {"ok": True, "credentials_present": True}
         emitted = interface._operations.emit.await_args
-        self.assertEqual(emitted.args[0], "operation:result")
-        self.assertEqual(emitted.args[1]["event"], "workspace:credentials_injected")
-        self.assertTrue(emitted.args[1]["data"]["credentials_present"])
+        assert emitted.args[0] == "operation:result"
+        assert emitted.args[1]["event"] == "workspace:credentials_injected"
+        assert emitted.args[1]["data"]["credentials_present"]
 
 
 @pytest.mark.asyncio

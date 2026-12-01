@@ -380,7 +380,7 @@ def test_new_attempt_does_not_inherit_absence_proof(runner, workspace, user):
 
 
 @pytest.mark.parametrize(
-    "kind,event,details,expected",
+    ("kind", "event", "details", "expected"),
     [
         ("create_workspace", "workspace:created", {"status": "created"}, "running"),
         ("resume_workspace", "workspace:resumed", {}, "running"),

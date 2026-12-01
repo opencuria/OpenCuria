@@ -320,7 +320,7 @@ def test_codex_manifest_poison_rejected(tmp_path, key):
 
 
 @pytest.mark.parametrize(
-    "platform,target",
+    ("platform", "target"),
     [
         ("linux-x64", TARGET),
         ("linux-x64-musl", TARGET),
@@ -342,7 +342,7 @@ def test_codex_official_platform_pins(platform, target):
 
 
 @pytest.mark.parametrize(
-    "name,kind",
+    ("name", "kind"),
     [
         ("../escape", tarfile.REGTYPE),
         ("/absolute", tarfile.REGTYPE),
@@ -642,7 +642,7 @@ def test_codex_atomic_publication_never_replaces_existing_directory(tmp_path, ex
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [
         ("version", "2.1.293"),
         ("signature_sha256", "0" * 64),
@@ -734,7 +734,7 @@ def test_isolated_codex_path_is_the_package_path_dir_of_every_target():
 
 
 @pytest.mark.parametrize(
-    "target,layout",
+    ("target", "layout"),
     [(WINDOWS_TARGET, TARGET), (TARGET, WINDOWS_TARGET), (WINDOWS_TARGET, None)],
 )
 def test_codex_package_layout_must_match_its_target(tmp_path, target, layout):
@@ -784,7 +784,7 @@ def test_real_windows_codex_package_matches_pin_and_layout():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "url_target,size_target,allowed",
+    ("url_target", "size_target", "allowed"),
     [
         (WINDOWS_TARGET, WINDOWS_TARGET, True),
         (WINDOWS_TARGET, "limit", False),

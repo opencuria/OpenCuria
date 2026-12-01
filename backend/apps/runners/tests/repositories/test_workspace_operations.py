@@ -98,7 +98,7 @@ def test_absent_reservations_keep_the_fallback(fallback: str | None) -> None:
 
 
 @pytest.mark.parametrize(
-    "reason, operation",
+    ("reason", "operation"),
     [
         ("capture", "capturing_image"),
         ("reset", "resetting"),

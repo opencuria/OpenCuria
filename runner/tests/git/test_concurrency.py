@@ -254,7 +254,7 @@ async def test_capture_waits_until_every_child_read_settles(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
-    "operation,batch",
+    ("operation", "batch"),
     [
         ("list_repos", "opencuria-git-head"),
         ("repo_snapshot", "opencuria-git-snapshot"),

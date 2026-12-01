@@ -172,7 +172,7 @@ def _run_platform_probe(tmp_path, system, machine):
 
 
 @pytest.mark.parametrize(
-    "system,machine,expected",
+    ("system", "machine", "expected"),
     [
         ("MSYS_NT-10.0-26100", "x86_64", "win32-x64\n"),
         ("CYGWIN_NT-10.0-26100", "x86_64", "win32-x64\n"),
@@ -195,7 +195,7 @@ def test_guest_platform_probe_reports_windows_msys_guests(
 
 
 @pytest.mark.parametrize(
-    "machine,arch", [("x86_64", "x64"), ("amd64", "x64"), ("aarch64", "arm64")]
+    ("machine", "arch"), [("x86_64", "x64"), ("amd64", "x64"), ("aarch64", "arm64")]
 )
 def test_guest_platform_probe_linux_output_is_unchanged(tmp_path, machine, arch):
     code, output = _run_platform_probe(tmp_path, "Linux", machine)
@@ -721,9 +721,9 @@ class ArtifactEnsureHandlerTests(unittest.IsolatedAsyncioTestCase):
         result = await self.handler(request)
 
         self.service.runtime_artifacts.ensure_runtime_artifact.assert_awaited_once()
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["workspace_id"], self.workspace_id)
-        self.assertEqual(result["request_id"], "agent-1")
+        assert result["ok"]
+        assert result["workspace_id"] == self.workspace_id
+        assert result["request_id"] == "agent-1"
         self.interface._sio.emit.assert_awaited_once_with(
             "workspace:artifact_ensure_result", result
         )
@@ -742,9 +742,9 @@ class ArtifactEnsureHandlerTests(unittest.IsolatedAsyncioTestCase):
             }
         )
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], "Runtime artifact provisioning failed")
-        self.assertNotIn("PRIVATE", str(result))
+        assert not result["ok"]
+        assert result["error"] == "Runtime artifact provisioning failed"
+        assert "PRIVATE" not in str(result)
         self.interface._sio.emit.assert_awaited_once_with(
             "workspace:artifact_ensure_result", result
         )

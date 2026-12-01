@@ -293,7 +293,7 @@ async def test_desktop_started_requires_the_runners_task_for_the_workspace(
 
 
 @pytest.mark.parametrize(
-    "desktop,tracked,generation,epoch,active",
+    ("desktop", "tracked", "generation", "epoch", "active"),
     [
         (True, True, 5, "desktop-epoch", True),
         (False, True, 5, "desktop-epoch", True),

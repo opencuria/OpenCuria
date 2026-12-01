@@ -72,7 +72,7 @@ async def test_usage_streams_current_context_without_counting_history_twice(
 
 
 @pytest.mark.parametrize(
-    "params,terminal",
+    ("params", "terminal"),
     [({"threadId": "unrelated"}, False), ({"turnId": "old"}, False), ({}, True)],
 )
 async def test_usage_ignores_other_threads_stale_turns_and_terminal_updates(

@@ -75,7 +75,7 @@ def test_invalid_proxy_urls_fail_startup(settings, value):
 
 
 @pytest.mark.parametrize(
-    "value,expected",
+    ("value", "expected"),
     [
         ("https://push.opencuria.dev/", "https://push.opencuria.dev"),
         ("HTTPS://Push.OpenCuria.dev", "https://push.opencuria.dev"),

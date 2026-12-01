@@ -127,7 +127,7 @@ def test_finished_rows_are_unread_latest_turns_most_recent_first(setup):
 
 
 @pytest.mark.parametrize(
-    "model,phase",
+    ("model", "phase"),
     [
         (PermissionRequest, "waiting_for_approval"),
         (QuestionRequest, "waiting_for_input"),
@@ -190,7 +190,7 @@ def test_repair_limits_completion_and_attention_history(setup):
 
 
 @pytest.mark.parametrize(
-    "finish,error,phase",
+    ("finish", "error", "phase"),
     [
         ("abort", "error", "interrupted"),
         ("aborted", "error", "interrupted"),

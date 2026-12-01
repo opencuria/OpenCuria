@@ -136,7 +136,7 @@ async def test_without_client_id_the_requesters_watching_clients_own_it(terminal
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "client_id,client_user",
+    ("client_id", "client_user"),
     [("gone", None), ("foreign", OTHER_USER)],
     ids=["disconnected-client", "foreign-client"],
 )

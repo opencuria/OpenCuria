@@ -8,7 +8,7 @@ from common.user_labels import owner_label
 
 
 @pytest.mark.parametrize(
-    "name,expected",
+    ("name", "expected"),
     [(" Ada Lovelace ", "Ada Lovelace"), ("", "User 42"), ("a@b.test", "User 42")],
 )
 def test_owner_labels_preserve_privacy(name: str, expected: str) -> None:

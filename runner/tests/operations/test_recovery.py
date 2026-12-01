@@ -86,7 +86,7 @@ async def test_inspect_request_seal_rechecks_admission_epoch(tmp_path, monkeypat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "state,removed,expected",
+    ("state", "removed", "expected"),
     [
         ("running", False, "running"),
         ("stopped", False, "stopped"),
@@ -424,7 +424,7 @@ async def test_confirmed_workspace_checkpoint_prevents_recovery_shutdown(tmp_pat
 
 
 @pytest.mark.parametrize(
-    "event,valid",
+    ("event", "valid"),
     [
         ("task:create_workspace", True),
         ("task:create_workspace_from_image_instance", True),

@@ -6,6 +6,8 @@ import unittest
 import uuid
 from unittest.mock import AsyncMock
 
+import pytest
+
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.runtime.base import ProcessHandle
@@ -79,18 +81,18 @@ def _service(runtime=None):
 class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_process_requires_argv_list(self) -> None:
         service, _rt, ws_id = _service()
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.streams.stream_start_process(ws_id, "c1", "echo hi")  # type: ignore[arg-type]
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.streams.stream_start_process(ws_id, "c1", [])
 
     async def test_process_rejects_blocked_env(self) -> None:
         service, _rt, ws_id = _service()
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.streams.stream_start_process(
                 ws_id, "c1", ["env"], env={"LD_PRELOAD": "x"}
             )
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.streams.stream_start_process(
                 ws_id, "c1", ["env"], env={"PATH": "/x"}
             )
@@ -101,13 +103,13 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
             ws_id, "c1", ["my-mcp"], workdir="/workspace", env={"A": "b"}
         )
         spawned = runtime.spawned[0]
-        self.assertEqual(spawned["env"], {"A": "b"})
-        self.assertNotIn(".opencuria-env.sh", " ".join(spawned["command"][:4]))
+        assert spawned["env"] == {"A": "b"}
+        assert ".opencuria-env.sh" not in " ".join(spawned["command"][:4])
 
     async def test_duplicate_connection_id_rejected(self) -> None:
         service, _rt, ws_id = _service()
         await service.streams.stream_start_process(ws_id, "dup", ["echo", "hi"])
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.streams.stream_start_process(ws_id, "dup", ["echo", "hi"])
 
     async def test_concurrent_duplicate_start_single_winner(self) -> None:
@@ -131,37 +133,37 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
         await started.wait()
         # Second start races while the first spawn is in flight: the slot
         # is already reserved, so it fails fast without spawning.
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.streams.stream_start_process(ws_id, "race", ["echo", "b"])
         release.set()
         won = await first
-        self.assertEqual(won.connection_id, "race")
-        self.assertEqual(len(runtime.spawned), 1)
-        self.assertEqual(len(runtime.closed), 0)
+        assert won.connection_id == "race"
+        assert len(runtime.spawned) == 1
+        assert len(runtime.closed) == 0
         live = service.streams.get_stream("race")
-        self.assertIsNotNone(live.handle)
+        assert live.handle is not None
 
     async def test_failed_spawn_rolls_back_reservation(self) -> None:
         service, runtime, ws_id = _service()
         runtime.fail_spawn = True
-        with self.assertRaises(FileNotFoundError):
+        with pytest.raises(FileNotFoundError):
             await service.streams.stream_start_process(ws_id, "gone", ["x"])
-        self.assertNotIn("gone", service.streams._streams)
+        assert "gone" not in service.streams._streams
         # A retry after the failure can reuse the id.
         runtime.fail_spawn = False
         await service.streams.stream_start_process(ws_id, "gone", ["x"])
-        self.assertIsNotNone(service.streams.get_stream("gone"))
+        assert service.streams.get_stream("gone") is not None
 
     async def test_reserved_session_not_usable_before_commit(self) -> None:
         service, _rt, _ws_id = _service()
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             service.streams.get_stream("never-started")
 
     async def test_per_workspace_limit(self) -> None:
         service, _rt, ws_id = _service()
         for i in range(STREAM_MAX_PER_WORKSPACE):
             await service.streams.stream_start_process(ws_id, f"c{i}", ["sleep", "1"])
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.streams.stream_start_process(
                 ws_id, "overflow", ["sleep", "1"]
             )
@@ -173,11 +175,11 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
                 await service.streams.stream_start_process(ws_id, bad, ["echo"])
 
     async def test_tcp_host_port_validation(self) -> None:
-        self.assertEqual(validate_stream_host("localhost"), "localhost")
-        self.assertEqual(validate_stream_host("127.0.0.1"), "127.0.0.1")
-        self.assertEqual(validate_stream_host("::1"), "::1")
-        self.assertEqual(validate_stream_host("example.com"), "example.com")
-        self.assertEqual(validate_stream_port(8080), 8080)
+        assert validate_stream_host("localhost") == "localhost"
+        assert validate_stream_host("127.0.0.1") == "127.0.0.1"
+        assert validate_stream_host("::1") == "::1"
+        assert validate_stream_host("example.com") == "example.com"
+        assert validate_stream_port(8080) == 8080
         for bad_host in ["", "a b", "x" * 256, "a\nb", "http://x"]:
             with self.assertRaises(ValueError, msg=bad_host):
                 validate_stream_host(bad_host)
@@ -191,7 +193,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
             ws_id, "t2", "example.com", 443, tls=True, server_hostname="sni.test"
         )
         cmd = runtime.spawned[0]["command"]
-        self.assertEqual(cmd[5:], ["--", "example.com", "443", "1", "sni.test"])
+        assert cmd[5:] == ["--", "example.com", "443", "1", "sni.test"]
 
     def test_tcp_relay_ignores_modules_in_its_working_directory(self) -> None:
         """A repository's socket.py or ssl.py cannot replace the relay's modules."""
@@ -214,47 +216,47 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
             isolated = subprocess.run(
                 argv, cwd=workspace, capture_output=True, timeout=20, check=False
             )
-            self.assertFalse(marker.exists(), isolated.stderr)
-            self.assertIn(b"relay-error: connect failed", isolated.stderr)
+            assert not marker.exists(), isolated.stderr
+            assert b"relay-error: connect failed" in isolated.stderr
             # Control: without -I the same layout would be imported.
             argv.remove("-I")
             subprocess.run(
                 argv, cwd=workspace, capture_output=True, timeout=20, check=False
             )
-            self.assertTrue(marker.exists())
+            assert marker.exists()
 
     async def test_tcp_python3_missing_clear_error(self) -> None:
         service, runtime, ws_id = _service()
         runtime.fail_spawn = True
-        with self.assertRaises(RuntimeError) as ctx:
+        with pytest.raises(RuntimeError) as ctx:
             await service.streams.stream_start_tcp(ws_id, "t9", "localhost", 80)
-        self.assertIn("python3", str(ctx.exception))
+        assert "python3" in str(ctx.value)
 
     async def test_write_chunk_bound(self) -> None:
         service, _rt, ws_id = _service()
         await service.streams.stream_start_process(ws_id, "w1", ["cat"])
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.streams.stream_write("w1", b"x" * (1024 * 1024 + 1))
         await service.streams.stream_write("w1", b"hello")
 
     async def test_close_unknown_returns_closed_false(self) -> None:
         service, _rt, _ws = _service()
         result = await service.streams.stream_close("nope")
-        self.assertEqual(result, {"connection_id": "nope", "closed": False})
+        assert result == {"connection_id": "nope", "closed": False}
 
     async def test_close_workspace_streams_on_lifecycle(self) -> None:
         service, _runtime, ws_id = _service()
         await service.streams.stream_start_process(ws_id, "k1", ["sleep", "5"])
         await service.streams.stream_start_process(ws_id, "k2", ["sleep", "5"])
         closed = await service.streams.close_workspace_streams(ws_id, reason="stop")
-        self.assertEqual(closed, 2)
-        self.assertEqual(service.streams._stream_count_for_workspace(ws_id), 0)
+        assert closed == 2
+        assert service.streams._stream_count_for_workspace(ws_id) == 0
 
     async def test_close_all_streams(self) -> None:
         service, _runtime, ws_id = _service()
         await service.streams.stream_start_process(ws_id, "a1", ["sleep", "5"])
         closed = await service.streams.close_all_streams(reason="shutdown")
-        self.assertEqual(closed, 1)
+        assert closed == 1
 
     async def test_workspace_mismatch_via_second_workspace(self) -> None:
         service, _rt, ws_id = _service()
@@ -266,7 +268,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
         )
         await service.streams.stream_start_process(ws_id, "m1", ["sleep", "5"])
         session = service.streams._streams["m1"]
-        self.assertNotEqual(session.workspace_id, other)
+        assert session.workspace_id != other
         # stream_close pops by id regardless; workspace scoping is
         # enforced at the websocket layer (mismatch test lives there).
 
@@ -277,9 +279,9 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
 
         runtime = object.__new__(QemuRuntime)
         cmd = runtime._build_stream_kill_command("/tmp/opencuria-stream-abc.pid")
-        self.assertIn("/tmp/opencuria-stream-abc.pid", cmd)
-        self.assertIn("kill -TERM", cmd)
-        self.assertIn("kill -KILL", cmd)
+        assert "/tmp/opencuria-stream-abc.pid" in cmd
+        assert "kill -TERM" in cmd
+        assert "kill -KILL" in cmd
 
     async def test_qemu_close_does_eof_then_kill_then_close(self) -> None:
         from unittest.mock import MagicMock
@@ -298,7 +300,7 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
         fake_process.stdin.write_eof.assert_called()
         runtime._kill_stream_tree.assert_awaited_once_with("inst-1", "/tmp/pid-x")
         fake_process.close.assert_called()
-        self.assertTrue(real.closed)
+        assert real.closed
 
 
 class RelayFullDuplexTests(unittest.TestCase):
@@ -306,15 +308,15 @@ class RelayFullDuplexTests(unittest.TestCase):
         from src.services.sessions.streams.tcp_relay import TCP_RELAY_CODE
 
         # No BufferedReader.read after select (would block past select).
-        self.assertIn("os.read(stdin_fd", TCP_RELAY_CODE.replace("_os.read", "os.read"))
-        self.assertNotIn("fdin.read(", TCP_RELAY_CODE)
+        assert "os.read(stdin_fd" in TCP_RELAY_CODE.replace("_os.read", "os.read")
+        assert "fdin.read(" not in TCP_RELAY_CODE
         # stdin EOF half-closes but the loop keeps reading the server.
-        self.assertIn("SHUT_WR", TCP_RELAY_CODE)
+        assert "SHUT_WR" in TCP_RELAY_CODE
         # Find the stdin-EOF branch and assert no `break` right after
         # shutdown: the relay must keep draining the server reply.
         idx = TCP_RELAY_CODE.index("conn.shutdown(socket.SHUT_WR)")
         after = TCP_RELAY_CODE[idx : idx + 600]
-        self.assertNotIn("break", after.split("conn_write_closed = True")[1][:200])
+        assert "break" not in after.split("conn_write_closed = True")[1][:200]
 
     def test_relay_request_halfclose_response(self) -> None:
         """Run the real relay against a local TCP server in a local process."""
@@ -380,9 +382,9 @@ class RelayFullDuplexTests(unittest.TestCase):
         finally:
             os.unlink(relay_path)
             server.close()
-        self.assertEqual(proc.returncode, 0, msg=f"relay stderr: {err!r}")
-        self.assertEqual(out, response)
-        self.assertEqual(received[0], b"GET / HTTP/1.0\r\n\r\n")
+        assert proc.returncode == 0, f"relay stderr: {err!r}"
+        assert out == response
+        assert received[0] == b"GET / HTTP/1.0\r\n\r\n"
 
 
 class StreamReservationRaceTests(unittest.IsolatedAsyncioTestCase):
@@ -416,13 +418,13 @@ class StreamReservationRaceTests(unittest.IsolatedAsyncioTestCase):
         # Close while the spawn is still reserved (handle is None): the
         # reservation is dropped without touching the runtime.
         closed = await service.streams.stream_close("racing")
-        self.assertTrue(closed["closed"])
+        assert closed["closed"]
         release.set()
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await first
         # The late spawn committed to a handle that nobody owns anymore:
         # it must have been closed exactly once (no leak), and never None.
-        self.assertEqual(len(runtime.spawned), 1)
-        self.assertEqual(len(runtime.closed), 1)
-        self.assertTrue(all(h is not None for h in seen_handles))
-        self.assertNotIn("racing", service.streams._streams)
+        assert len(runtime.spawned) == 1
+        assert len(runtime.closed) == 1
+        assert all(h is not None for h in seen_handles)
+        assert "racing" not in service.streams._streams

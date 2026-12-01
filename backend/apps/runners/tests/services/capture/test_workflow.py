@@ -29,7 +29,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize(
-    "blocker,diagnostic,credential_checks",
+    ("blocker", "diagnostic", "credential_checks"),
     [
         ("none", "", 1),
         (

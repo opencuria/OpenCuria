@@ -7,6 +7,8 @@ import tempfile
 import unittest
 import uuid
 
+import pytest
+
 from src.config import RunnerSettings
 
 
@@ -17,7 +19,7 @@ class HarnessServiceSandboxTests(unittest.IsolatedAsyncioTestCase):
         service = WorkspaceService(
             runtime={}, settings=RunnerSettings(state_dir=tempfile.mkdtemp())
         )
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.files.write_file_content(
                 uuid.uuid4(), "/etc/passwd", base64.b64encode(b"x").decode()
             )
@@ -57,7 +59,7 @@ class HarnessServiceSandboxTests(unittest.IsolatedAsyncioTestCase):
             service.files.write_file_content(workspace_id, "/etc/passwd", content),
             service.files.list_files(workspace_id, "/etc"),
         ):
-            with self.subTest(operation=operation), self.assertRaises(ValueError):
+            with self.subTest(operation=operation), pytest.raises(ValueError):
                 await operation
 
     def test_parse_exec_output_splits_streams(self) -> None:
@@ -69,7 +71,7 @@ class HarnessServiceSandboxTests(unittest.IsolatedAsyncioTestCase):
             f"OPENCURIA_STDOUT\n{stdout_b64}\nOPENCURIA_STDERR\n{stderr_b64}\nEXIT:0"
         )
         stdout, stderr = HarnessExecService._parse_harness_exec_output(output)
-        self.assertEqual((stdout, stderr), ("out", "err"))
+        assert (stdout, stderr) == ("out", "err")
 
 
 class HarnessServiceQuoteInjectionTests(unittest.IsolatedAsyncioTestCase):
@@ -117,11 +119,11 @@ class HarnessServiceQuoteInjectionTests(unittest.IsolatedAsyncioTestCase):
 
         service, captured, workspace_id = self._service()
         evil = "/workspace/x'; touch /tmp/pwned; echo '"
-        with self.assertRaises((RuntimeError, FileNotFoundError)):
+        with pytest.raises((RuntimeError, FileNotFoundError)):
             await service.files.read_file(workspace_id, evil)
         shell_cmd = next(c[2] for c in captured if c[:2] == ["sh", "-c"])
-        self.assertIn(shlex.quote(evil), shell_cmd)
-        self.assertNotIn("'x'; touch", shell_cmd.replace(shlex.quote(evil), ""))
+        assert shlex.quote(evil) in shell_cmd
+        assert "'x'; touch" not in shell_cmd.replace(shlex.quote(evil), "")
 
 
 class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
@@ -173,17 +175,17 @@ class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_file_rejects_symlink_escape(self) -> None:
         service, _runtime, workspace_id = self._service("/etc/shadow")
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.files.read_file(workspace_id, "/workspace/link")
 
     async def test_list_files_rejects_symlink_escape(self) -> None:
         service, _runtime, workspace_id = self._service("/etc")
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.files.list_files(workspace_id, "/workspace/link")
 
     async def test_write_file_content_rejects_symlink_escape(self) -> None:
         service, _runtime, workspace_id = self._service("/etc/cron.d/evil")
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.files.write_file_content(
                 workspace_id,
                 "/workspace/link",
@@ -212,38 +214,30 @@ class HarnessServiceSymlinkEscapeTests(unittest.IsolatedAsyncioTestCase):
                     allow_external=True,
                 )
 
-                self.assertEqual(base64.b64decode(read_result["content"]), b"abc")
-                self.assertEqual(read_result["size"], 3)
-                self.assertEqual(listed[0]["path"], "/etc/target.txt")
-                self.assertIn(
-                    [
-                        "find",
-                        "/etc/target.txt",
-                        "-maxdepth",
-                        "1",
-                        "-mindepth",
-                        "1",
-                        "-printf",
-                        r"%y\t%s\t%p\n",
-                    ],
-                    runtime.commands,
+                assert base64.b64decode(read_result["content"]) == b"abc"
+                assert read_result["size"] == 3
+                assert listed[0]["path"] == "/etc/target.txt"
+                assert [
+                    "find",
+                    "/etc/target.txt",
+                    "-maxdepth",
+                    "1",
+                    "-mindepth",
+                    "1",
+                    "-printf",
+                    r"%y\t%s\t%p\n",
+                ] in runtime.commands
+                assert any(
+                    command[0] == "sh" and "test -f /etc/target.txt" in command[2]
+                    for command in runtime.commands
                 )
-                self.assertTrue(
-                    any(
-                        command[0] == "sh" and "test -f /etc/target.txt" in command[2]
-                        for command in runtime.commands
-                    )
-                )
-                self.assertIn(["chmod", "600", "/etc/target.txt"], runtime.commands)
-                self.assertIn(["mkdir", "-p", "/etc"], runtime.commands)
-                self.assertEqual(len(runtime.archives), 1)
+                assert ["chmod", "600", "/etc/target.txt"] in runtime.commands
+                assert ["mkdir", "-p", "/etc"] in runtime.commands
+                assert len(runtime.archives) == 1
                 archive_path, archive_data = runtime.archives[0]
-                self.assertEqual(archive_path, "/etc")
+                assert archive_path == "/etc"
                 with tarfile.open(
                     fileobj=io.BytesIO(archive_data), mode="r:"
                 ) as archive:
                     member = archive.getmember("target.txt")
-                    self.assertEqual(
-                        archive.extractfile(member).read(),
-                        b"written externally",
-                    )
+                    assert archive.extractfile(member).read() == b"written externally"

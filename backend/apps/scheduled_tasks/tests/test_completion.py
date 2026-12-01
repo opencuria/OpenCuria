@@ -43,7 +43,7 @@ def completed_run(scheduled_run_setup):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "finish,error,expected",
+    ("finish", "error", "expected"),
     [
         ("stop", "", "succeeded"),
         ("error", "", "error"),

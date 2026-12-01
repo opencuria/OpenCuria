@@ -123,7 +123,7 @@ def test_list_hides_finished_temporary_processes(client, rpc, workspace, live):
     assert WorkspaceProcess.objects.filter(workspace=workspace).count() == 2
 
 
-@pytest.mark.parametrize("method,suffix", CONTROLS)
+@pytest.mark.parametrize(("method", "suffix"), CONTROLS)
 def test_controls_require_permission(owner, organization, workspace, method, suffix):
     client = api_client(owner, organization, [])
 
@@ -132,7 +132,7 @@ def test_controls_require_permission(owner, organization, workspace, method, suf
     assert response.status_code == 403
 
 
-@pytest.mark.parametrize("method,suffix", CONTROLS)
+@pytest.mark.parametrize(("method", "suffix"), CONTROLS)
 def test_controls_hide_other_users_workspaces(
     colleague, organization, rpc, workspace, process, method, suffix
 ):
@@ -146,7 +146,7 @@ def test_controls_hide_other_users_workspaces(
     assert process.run_count == 0
 
 
-@pytest.mark.parametrize("method,suffix", CONTROLS[2:])
+@pytest.mark.parametrize(("method", "suffix"), CONTROLS[2:])
 def test_mutations_of_unknown_processes_are_not_found(
     client, rpc, workspace, method, suffix
 ):

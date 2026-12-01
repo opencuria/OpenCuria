@@ -70,7 +70,7 @@ def request(workspace):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("event,method,result_event", RELAYS)
+@pytest.mark.parametrize(("event", "method", "result_event"), RELAYS)
 async def test_capture_conflict_completes_request_once(
     capture_socket, event, method, result_event
 ):
@@ -104,7 +104,7 @@ async def test_capture_conflict_completes_request_once(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("event,method,result_event", RELAYS)
+@pytest.mark.parametrize(("event", "method", "result_event"), RELAYS)
 @pytest.mark.parametrize("authenticated", [False, True])
 async def test_unauthorized_capture_requests_are_silently_dropped(
     capture_socket, event, method, result_event, authenticated
@@ -130,7 +130,7 @@ async def test_unauthorized_capture_requests_are_silently_dropped(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("event,method,result_event", RELAYS)
+@pytest.mark.parametrize(("event", "method", "result_event"), RELAYS)
 async def test_normal_requests_dispatch_once(
     capture_socket, event, method, result_event
 ):

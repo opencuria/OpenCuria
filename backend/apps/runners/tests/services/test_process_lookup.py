@@ -46,7 +46,7 @@ def records(workspace, runner) -> dict:
 
 
 @pytest.mark.parametrize(
-    "identifier,kind,session,expected",
+    ("identifier", "kind", "session", "expected"),
     [
         ("persistent_id", None, "own", "persistent"),
         ("persistent_id", "temp", "own", None),

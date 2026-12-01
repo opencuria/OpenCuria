@@ -34,7 +34,7 @@ def _frame(stdout: bytes, stderr: bytes, code: int = 0) -> str:
 
 
 @pytest.mark.parametrize(
-    "stdout,stderr",
+    ("stdout", "stderr"),
     [
         (b"", b""),
         (b"output\n", b""),
@@ -80,7 +80,7 @@ def test_whitespace_only_streams(whitespace: str) -> None:
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
 @pytest.mark.parametrize(
-    "payload,exception", [("a", binascii.Error), ("ñ", ValueError)]
+    ("payload", "exception"), [("a", binascii.Error), ("ñ", ValueError)]
 )
 def test_invalid_payload_still_raises(
     stream: str, payload: str, exception: type[Exception]
@@ -140,7 +140,7 @@ def test_large_frame_allocation_budget() -> None:
 
 
 @pytest.mark.parametrize(
-    "frame,expected",
+    ("frame", "expected"),
     [
         ("login noise\nOPENCURIA_STDOUT\nb3V0\nOPENCURIA_STDERR\nZXJy", ("out", "err")),
         ("OPENCURIA_STDERR\nZXJy\nEXIT:7\nOPENCURIA_STDOUT\nb3V0", ("out", "err")),

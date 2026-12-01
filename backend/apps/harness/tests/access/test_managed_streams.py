@@ -65,7 +65,7 @@ async def test_helper_profile_reaches_runner_with_same_owner() -> None:
 
 
 @pytest.mark.parametrize(
-    "kwargs,match",
+    ("kwargs", "match"),
     [
         ({"process_profile": "unknown"}, "Invalid process profile"),
         ({"process_profile": ""}, "Invalid process profile"),

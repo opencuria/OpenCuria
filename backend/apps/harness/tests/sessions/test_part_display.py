@@ -29,7 +29,7 @@ def test_patch_preview_is_bounded_and_handles_hunks_and_added_file():
 
 
 @pytest.mark.parametrize(
-    "kinds,indices",
+    ("kinds", "indices"),
     [
         ("", []),
         ("c", [0]),

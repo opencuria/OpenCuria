@@ -114,7 +114,7 @@ async def test_client_clean_flag_does_not_replace_scrub_proof(service):
 
 
 @pytest.mark.parametrize(
-    "manager,method,args",
+    ("manager", "method", "args"),
     [
         ("files", "read_file", ("/workspace/test",)),
         ("files", "list_files", ("/workspace",)),
@@ -368,7 +368,7 @@ async def test_started_guest_with_failed_injection_is_unknown(interface):
 
 
 @pytest.mark.parametrize(
-    "state,present", [("running", True), ("exited", False), ("stopped", False)]
+    ("state", "present"), [("running", True), ("exited", False), ("stopped", False)]
 )
 async def test_known_no_effect_failure_uses_exact_checkpoint(interface, state, present):
     iface, service, runtime, ws, incarnation = interface
@@ -481,7 +481,7 @@ async def test_partial_stop_without_proof_emits_unknown_wrapped_result(
 
 
 @pytest.mark.parametrize(
-    "state,present", [("running", True), ("running", False), ("exited", False)]
+    ("state", "present"), [("running", True), ("running", False), ("exited", False)]
 )
 async def test_known_stop_failure_uses_live_checkpoint(interface, state, present):
     iface, service, runtime, ws, incarnation = interface

@@ -73,7 +73,7 @@ def _symlinked_repo(ws: GitWorkspace, ext: Path) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    "setup,codes",
+    ("setup", "codes"),
     [
         (_external_gitdir, {"unsafe_repository"}),
         (_external_main_worktree, {"unsafe_repository"}),
@@ -125,7 +125,7 @@ async def test_internal_worktrees_and_submodules_are_accepted(ws: GitWorkspace) 
 
 
 @pytest.mark.parametrize(
-    "repo,code",
+    ("repo", "code"),
     [
         ("/etc/passwd", "not_a_repo"),
         ("/workspace/plain", "not_a_repo"),
@@ -188,7 +188,7 @@ async def test_distinct_external_common_dir_is_unsafe() -> None:
 
 
 @pytest.mark.parametrize(
-    "failing,code",
+    ("failing", "code"),
     [("/workspace/repo", "not_a_repo"), ("/workspace/repo/.git", "unsafe_repository")],
 )
 async def test_realpath_failures_fail_closed(

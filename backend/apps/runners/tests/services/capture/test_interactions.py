@@ -39,7 +39,7 @@ def interaction_service():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "method,args",
+    ("method", "args"),
     [
         ("start_terminal", ()),
         ("start_desktop", ()),

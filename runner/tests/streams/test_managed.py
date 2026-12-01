@@ -253,7 +253,7 @@ async def test_persisted_starting_intent_without_transport(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("same_instance", [True, False])
 @pytest.mark.parametrize(
-    "status,closed",
+    ("status", "closed"),
     [
         ("stopped", True),
         ("exited", True),
@@ -480,7 +480,7 @@ async def test_qemu_paused_and_shutting_down_not_dead():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "status,expected",
+    ("status", "expected"),
     [("stopped", True), ("removed", True), ("unknown", False), ("running", False)],
 )
 async def test_confirm_workspace_ended_durable_without_cache(

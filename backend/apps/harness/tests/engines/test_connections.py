@@ -37,7 +37,7 @@ def _claude_connected(organization_id: uuid.UUID, user_id: int) -> bool:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "auth_type,env_name",
+    ("auth_type", "env_name"),
     [
         ("api_token", "ANTHROPIC_API_KEY"),
         ("subscription_token", "CLAUDE_CODE_OAUTH_TOKEN"),

@@ -116,7 +116,7 @@ async def test_real_codex_build_native_shell_write_no_approvals(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "agent,mode,deny,allowed,asks",
+    ("agent", "mode", "deny", "allowed", "asks"),
     [
         ("build", "build", False, True, 0),
         ("build", "plan", False, False, 1),

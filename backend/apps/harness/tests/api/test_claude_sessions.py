@@ -361,7 +361,7 @@ async def test_claude_admission_failure_finalizes_the_owned_attempt(
 
 
 @pytest.mark.parametrize(
-    "gate, route_suffix, payload, resolver_name",
+    ("gate", "route_suffix", "payload", "resolver_name"),
     [
         ("permission", "permissions", {"response": "once"}, "resolve_permission"),
         (

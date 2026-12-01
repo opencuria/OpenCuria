@@ -65,7 +65,7 @@ def test_desktop_action_translates_accessor_errors(monkeypatch):
         asyncio.run(RunnerHarnessGateway().desktop_action(service, "ws", "status", {}))
 
 
-@pytest.mark.parametrize("sessions, expected", [([], False), ([object()], True)])
+@pytest.mark.parametrize(("sessions", "expected"), [([], False), ([object()], True)])
 def test_has_busy_computeruse_session(monkeypatch, sessions, expected):
     lookup = Mock(return_value=sessions)
     monkeypatch.setattr(

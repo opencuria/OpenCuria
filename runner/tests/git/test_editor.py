@@ -311,7 +311,7 @@ async def test_save_preserves_encoding_and_mode_and_rejects_stale_writes(
 
 
 @pytest.mark.parametrize(
-    "data,code",
+    ("data", "code"),
     [
         (b"\x00binary", "binary_file"),
         (b"\xff", "binary_file"),

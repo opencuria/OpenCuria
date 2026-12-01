@@ -52,12 +52,12 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         }
 
     async def test_production_composition_and_reserve_no_start(self):
-        self.assertIs(self.service.registry.desktop_manager, self.desktop)
-        self.assertIs(self.service.streams.lease_store, self.desktop.lease_store)
-        self.assertEqual(self.desktop.epoch, self.interface._inventory_epoch)
-        self.assertEqual(
-            self.service.streams.intent_store.path.parent,
-            self.desktop.lease_store.path.parent,
+        assert self.service.registry.desktop_manager is self.desktop
+        assert self.service.streams.lease_store is self.desktop.lease_store
+        assert self.desktop.epoch == self.interface._inventory_epoch
+        assert (
+            self.service.streams.intent_store.path.parent
+            == self.desktop.lease_store.path.parent
         )
         await self.desktop.desktop_action(self.ws, "reserve", self.intent())
         await self.desktop.desktop_action(self.ws, "renew", self.intent())
@@ -80,11 +80,10 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         self.desktop._stop_desktop_process.assert_not_awaited()
-        self.assertEqual((await self.desktop.lease_store.get("two"))["state"], "held")
-        self.assertNotIn(
-            "desktop:stopped",
-            [call.args[0] for call in self.interface._sio.emit.await_args_list],
-        )
+        assert (await self.desktop.lease_store.get("two"))["state"] == "held"
+        assert "desktop:stopped" not in [
+            call.args[0] for call in self.interface._sio.emit.await_args_list
+        ]
 
     async def test_stream_rpc_owner_is_forwarded_without_rewriting(self):
         self.service.streams.stream_start_process = AsyncMock()
@@ -99,10 +98,10 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
                 "owner": owner,
             }
         )
-        self.assertTrue(response["ok"])
-        self.assertEqual(
-            self.service.streams.stream_start_process.await_args.kwargs["owner"],
-            owner,
+        assert response["ok"]
+        assert (
+            self.service.streams.stream_start_process.await_args.kwargs["owner"]
+            == owner
         )
         for task in self.interface._running_tasks.values():
             task.cancel()
@@ -129,7 +128,7 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
                 "connection_id": "persisted",
             }
         )
-        self.assertFalse(response["ok"])
+        assert not response["ok"]
         self.service.streams.stream_close.assert_not_awaited()
         response = await self.handlers["workspace:stream_close"](
             {
@@ -137,17 +136,15 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
                 "connection_id": "persisted",
             }
         )
-        self.assertFalse(response["closed"])
-        self.assertIsNotNone(await self.service.streams.stream_record("persisted"))
+        assert not response["closed"]
+        assert await self.service.streams.stream_record("persisted") is not None
 
     async def test_offline_expiry_and_connected_lifecycle_notification(self):
         await self.desktop.desktop_action(self.ws, "hold", self.intent())
         await self.desktop.lease_store.mark_closing("one")
         self.interface._sio.connected = False
         await self.interface._desktop_lease_tick()
-        self.assertEqual(
-            (await self.desktop.lease_store.get("one"))["state"], "expired"
-        )
+        assert (await self.desktop.lease_store.get("one"))["state"] == "expired"
         await self.desktop.desktop_action(self.ws, "hold", self.intent("two"))
         await self.desktop.lease_store.mark_closing("two")
         self.interface._sio.connected = True
@@ -172,10 +169,9 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         await asyncio.gather(*self.interface._running_tasks.values())
-        self.assertNotIn(
-            "desktop:process",
-            [call.args[0] for call in self.interface._sio.emit.await_args_list],
-        )
+        assert "desktop:process" not in [
+            call.args[0] for call in self.interface._sio.emit.await_args_list
+        ]
         self.desktop._ensure_desktop_process_locked.assert_not_awaited()
 
     async def test_hung_recovery_is_cancelled_without_accumulating_tasks(self):
@@ -191,10 +187,8 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
 
         self.desktop.maintain_workspace = hang
         await asyncio.wait_for(self.interface._desktop_lease_tick(), 2)
-        self.assertTrue(cancelled.is_set())
-        self.assertEqual(
-            (await self.desktop.lease_store.get("one"))["state"], "reserved"
-        )
+        assert cancelled.is_set()
+        assert (await self.desktop.lease_store.get("one"))["state"] == "reserved"
 
     async def test_stop_cancels_and_joins_lease_loop(self):
         self.interface._desktop_lease_task = asyncio.create_task(
@@ -202,8 +196,8 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         )
         task = self.interface._desktop_lease_task
         await self.interface.stop()
-        self.assertTrue(task.done())
-        self.assertIsNone(self.interface._desktop_lease_task)
+        assert task.done()
+        assert self.interface._desktop_lease_task is None
 
     async def test_hung_first_workspace_does_not_delay_next(self):
         next_ws = uuid.uuid4()
@@ -228,11 +222,11 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         try:
             await asyncio.wait_for(entered.wait(), 1)
             await asyncio.wait_for(completed.wait(), 1)
-            self.assertFalse(workers.done())
+            assert not workers.done()
         finally:
             workers.cancel()
             await asyncio.gather(workers, return_exceptions=True)
-        self.assertTrue(cancelled.is_set())
+        assert cancelled.is_set()
 
     async def test_stop_joins_active_workspace_cleanup(self):
         await self.desktop.desktop_action(self.ws, "reserve", self.intent())
@@ -252,8 +246,8 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         )
         await asyncio.wait_for(entered.wait(), 1)
         await self.interface.stop()
-        self.assertTrue(joined.is_set())
-        self.assertIsNone(self.interface._desktop_lease_task)
+        assert joined.is_set()
+        assert self.interface._desktop_lease_task is None
 
     async def test_shutdown_close_timeout_keeps_protective_intent(self):
         await self.desktop.desktop_action(self.ws, "reserve", self.intent())
@@ -269,10 +263,8 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
 
         self.service.streams.close_all_streams = close
         await asyncio.wait_for(self.interface.stop(), 2)
-        self.assertTrue(cancelled.is_set())
-        self.assertEqual(
-            (await self.desktop.lease_store.get("one"))["state"], "closing"
-        )
+        assert cancelled.is_set()
+        assert (await self.desktop.lease_store.get("one"))["state"] == "closing"
         self.interface._sio.emit.assert_not_awaited()
 
     async def test_tick_schedules_next_guest_while_first_is_unresponsive(self):
@@ -299,11 +291,11 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         try:
             await asyncio.wait_for(entered.wait(), 1)
             await asyncio.wait_for(completed.wait(), 1)
-            self.assertFalse(tick.done())
+            assert not tick.done()
         finally:
             tick.cancel()
             await asyncio.gather(tick, return_exceptions=True)
-        self.assertTrue(joined.is_set())
+        assert joined.is_set()
 
     async def test_worker_count_is_bounded(self):
         self.settings.desktop_lease_workers = 2
@@ -322,5 +314,5 @@ class ManagedDesktopWiringTests(unittest.IsolatedAsyncioTestCase):
         await self.service.run_desktop_workers(
             [uuid.uuid4() for _ in range(12)], maintain
         )
-        self.assertEqual(peak, 2)
-        self.assertEqual(active, 0)
+        assert peak == 2
+        assert active == 0

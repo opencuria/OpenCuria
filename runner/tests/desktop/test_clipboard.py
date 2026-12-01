@@ -4,6 +4,8 @@ import unittest
 import uuid
 from unittest.mock import AsyncMock
 
+import pytest
+
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
@@ -38,9 +40,9 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_default_read_preserves_existing_snapshot_operation(self):
         result = await self.service.desktop.read_desktop_clipboard(self.workspace_id)
-        self.assertEqual(result, "snapshot")
+        assert result == "snapshot"
         args = self.runtime.exec_command_wait.await_args.args
-        self.assertIn("xclip -selection clipboard -o", args[1][2])
+        assert "xclip -selection clipboard -o" in args[1][2]
         self.service.desktop._exec_desktop_shell.assert_not_awaited()
 
     async def test_selection_copy_uses_bounded_local_python_and_returns_fresh_text(
@@ -49,12 +51,12 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
         result = await self.service.desktop.read_desktop_clipboard(
             self.workspace_id, copy_selection=True, shift=True
         )
-        self.assertEqual(result, "fresh unicode 🧪")
+        assert result == "fresh unicode 🧪"
         self.service.desktop._exec_desktop_shell.assert_awaited_once()
         command = self.service.desktop._exec_desktop_shell.await_args.args[1]
-        self.assertIn("timeout --signal=TERM 2.5s python3 -c", command)
-        self.assertTrue(command.endswith(" shift"))
-        self.assertNotIn("apt-get", command)
+        assert "timeout --signal=TERM 2.5s python3 -c" in command
+        assert command.endswith(" shift")
+        assert "apt-get" not in command
 
     async def test_invalid_argument_types_and_shift_without_copy_fail_closed(self):
         for kwargs in (
@@ -62,7 +64,7 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
             {"copy_selection": True, "shift": 1},
             {"shift": True},
         ):
-            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+            with self.subTest(kwargs=kwargs), pytest.raises(ValueError):
                 await self.service.desktop.read_desktop_clipboard(
                     self.workspace_id, **kwargs
                 )
@@ -81,7 +83,7 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
                     1,
                     180,
                 )
-                with self.assertRaisesRegex(RuntimeError, "during computer use"):
+                with pytest.raises(RuntimeError, match="during computer use"):
                     await self.service.desktop.read_desktop_clipboard(
                         self.workspace_id, copy_selection=True
                     )
@@ -92,19 +94,19 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
             1,
             "previous clipboard secret",
         )
-        with self.assertRaisesRegex(
-            RuntimeError, "Failed to copy desktop selection"
+        with pytest.raises(
+            RuntimeError, match="Failed to copy desktop selection"
         ) as exc:
             await self.service.desktop.read_desktop_clipboard(
                 self.workspace_id, copy_selection=True
             )
-        self.assertNotIn("secret", str(exc.exception))
+        assert "secret" not in str(exc.value)
 
         async def hang(*args):
             await asyncio.sleep(4)
 
         self.service.desktop._exec_desktop_shell.side_effect = hang
-        with self.assertRaisesRegex(RuntimeError, "Failed to copy desktop selection"):
+        with pytest.raises(RuntimeError, match="Failed to copy desktop selection"):
             await self.service.desktop.read_desktop_clipboard(
                 self.workspace_id, copy_selection=True
             )
@@ -112,7 +114,7 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_capture_admission_rejects_copy_without_keyboard_input(self):
         self.service.capture_fence._capturing.add(self.workspace_id)
         try:
-            with self.assertRaisesRegex(RuntimeError, "capturing"):
+            with pytest.raises(RuntimeError, match="capturing"):
                 await self.service.desktop.read_desktop_clipboard(
                     self.workspace_id, copy_selection=True
                 )
@@ -142,7 +144,7 @@ class ClipboardReadRpcTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_plain_read_passes_no_options(self):
         result = await self.handler({"workspace_id": str(self.workspace_id)})
-        self.assertEqual(result, {"ok": True, "text": "fresh"})
+        assert result == {"ok": True, "text": "fresh"}
         self.service.desktop.read_desktop_clipboard.assert_awaited_once_with(
             self.workspace_id
         )
@@ -155,7 +157,7 @@ class ClipboardReadRpcTests(unittest.IsolatedAsyncioTestCase):
                 "shift": True,
             }
         )
-        self.assertEqual(result, {"ok": True, "text": "fresh"})
+        assert result == {"ok": True, "text": "fresh"}
         self.service.desktop.read_desktop_clipboard.assert_awaited_once_with(
             self.workspace_id, copy_selection=True, shift=True
         )
@@ -169,5 +171,5 @@ class ClipboardReadRpcTests(unittest.IsolatedAsyncioTestCase):
             result = await self.handler(
                 {"workspace_id": str(self.workspace_id), **extra}
             )
-            self.assertFalse(result["ok"])
+            assert not result["ok"]
             self.service.desktop.read_desktop_clipboard.assert_not_awaited()

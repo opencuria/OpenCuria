@@ -328,7 +328,7 @@ _HYPERVISOR_STATES = [
 
 
 @pytest.mark.parametrize(
-    "name,state", _HYPERVISOR_STATES, ids=[s[0] for s in _HYPERVISOR_STATES]
+    ("name", "state"), _HYPERVISOR_STATES, ids=[s[0] for s in _HYPERVISOR_STATES]
 )
 async def test_hypervisor_state_start(tmp_path, name, state):
     r, domain, current = state_runtime(tmp_path, state)
@@ -351,7 +351,7 @@ async def test_hypervisor_state_start(tmp_path, name, state):
 
 
 @pytest.mark.parametrize(
-    "name,state", _HYPERVISOR_STATES, ids=[s[0] for s in _HYPERVISOR_STATES]
+    ("name", "state"), _HYPERVISOR_STATES, ids=[s[0] for s in _HYPERVISOR_STATES]
 )
 async def test_hypervisor_state_stop(tmp_path, monkeypatch, name, state):
     from src.runtime.qemu import lifecycle

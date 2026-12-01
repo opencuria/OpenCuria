@@ -65,18 +65,15 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         svc.streams.stream_close = AsyncMock(return_value={"closed": False})
         payload = {"workspace_id": str(ws_id), "connection_id": "close-test"}
         result = await handlers["workspace:stream_close"](payload)
-        self.assertEqual(result, {**payload, "ok": True, "closed": False})
+        assert result == {**payload, "ok": True, "closed": False}
         svc.streams.stream_close.side_effect = RuntimeError("unverified")
         result = await handlers["workspace:stream_close"](payload)
-        self.assertEqual(
-            result,
-            {
-                **payload,
-                "ok": False,
-                "closed": False,
-                "error": "unverified",
-            },
-        )
+        assert result == {
+            **payload,
+            "ok": False,
+            "closed": False,
+            "error": "unverified",
+        }
         interface._sio.emit.assert_not_awaited()
 
     async def test_natural_eof_does_not_confirm_unverified_termination(self) -> None:
@@ -98,9 +95,9 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
             for call in interface._sio.emit.await_args_list
             if call.args[0] == "workspace:stream_closed"
         ]
-        self.assertTrue(notices)
-        self.assertFalse(notices[-1]["closed"])
-        self.assertIn("unverified", notices[-1]["error"])
+        assert notices
+        assert not notices[-1]["closed"]
+        assert "unverified" in notices[-1]["error"]
 
     async def test_start_process_returns_ack(self) -> None:
         _svc, _rt, ws_id, interface, handlers = _setup()
@@ -114,8 +111,8 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "env": {"A": "b"},
             }
         )
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["connection_id"], "c1")
+        assert result["ok"]
+        assert result["connection_id"] == "c1"
         interface._sio.emit.assert_not_awaited()
 
     async def test_start_duplicate_id_rejected(self) -> None:
@@ -127,10 +124,10 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
             "command": ["sleep", "1"],
         }
         first = await handlers["workspace:stream_start"](payload)
-        self.assertTrue(first["ok"])
+        assert first["ok"]
         second = await handlers["workspace:stream_start"](payload)
-        self.assertFalse(second["ok"])
-        self.assertIn("Duplicate", second["error"])
+        assert not second["ok"]
+        assert "Duplicate" in second["error"]
 
     async def test_start_unknown_kind_rejected(self) -> None:
         _svc, _rt, ws_id, _if, handlers = _setup()
@@ -141,7 +138,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "kind": "mcp",
             }
         )
-        self.assertFalse(result["ok"])
+        assert not result["ok"]
 
     async def test_input_validates_base64_and_workspace(self) -> None:
         _svc, _rt, ws_id, _if, handlers = _setup()
@@ -161,7 +158,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "data": good,
             }
         )
-        self.assertTrue(result["ok"])
+        assert result["ok"]
         bad = await handlers["workspace:stream_input"](
             {
                 "connection_id": "i1",
@@ -169,7 +166,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "data": "!!!not-base64!!!",
             }
         )
-        self.assertFalse(bad["ok"])
+        assert not bad["ok"]
         mismatch = await handlers["workspace:stream_input"](
             {
                 "connection_id": "i1",
@@ -177,7 +174,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "data": good,
             }
         )
-        self.assertFalse(mismatch["ok"])
+        assert not mismatch["ok"]
         oversize = base64.b64encode(b"x" * (1024 * 1024 + 1)).decode()
         too_big = await handlers["workspace:stream_input"](
             {
@@ -186,7 +183,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "data": oversize,
             }
         )
-        self.assertFalse(too_big["ok"])
+        assert not too_big["ok"]
 
     async def test_close_eof_half_close(self) -> None:
         _svc, _rt, ws_id, _if, handlers = _setup()
@@ -205,8 +202,8 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "eof": True,
             }
         )
-        self.assertTrue(result["ok"])
-        self.assertTrue(result.get("eof"))
+        assert result["ok"]
+        assert result.get("eof")
 
     async def test_output_uses_ack_call_and_closed_event(self) -> None:
         _svc, _rt, ws_id, interface, handlers = _setup()
@@ -221,16 +218,16 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         # Pump task runs in background; give it a chance to hit EOF and
         # emit workspace:stream_closed.
         pump = interface._running_tasks.get("stream:o1")
-        self.assertIsNotNone(pump)
+        assert pump is not None
         await asyncio.wait_for(pump, timeout=5)
         calls = [
             c.args[0]
             for c in interface._sio.emit.await_args_list
             if c.args[0] == "workspace:stream_closed"
         ]
-        self.assertTrue(calls)
+        assert calls
         closed_payload = interface._sio.emit.await_args_list[-1].args[1]
-        self.assertEqual(closed_payload["connection_id"], "o1")
+        assert closed_payload["connection_id"] == "o1"
 
     async def test_disconnect_preserves_streams(self) -> None:
         _svc, _rt, ws_id, _interface, handlers = _setup()
@@ -242,9 +239,9 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "command": ["sleep", "5"],
             }
         )
-        self.assertIn("d1", _svc.streams._streams)
+        assert "d1" in _svc.streams._streams
         await handlers["disconnect"]()
-        self.assertIn("d1", _svc.streams._streams)
+        assert "d1" in _svc.streams._streams
         await _svc.streams.close_all_streams(reason="test_shutdown")
 
     async def test_cancelled_pump_emits_plain_close_no_error(self) -> None:
@@ -259,7 +256,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         pump = interface._running_tasks.get("stream:c1")
-        self.assertIsNotNone(pump)
+        assert pump is not None
         assert pump is not None
         # Full close path via the real handler: it pops + cancels the
         # pump, then closes the session. The close handler itself
@@ -269,7 +266,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
         result = await handlers["workspace:stream_close"](
             {"connection_id": "c1", "workspace_id": str(ws_id)}
         )
-        self.assertTrue(result.get("ok"))
+        assert result.get("ok")
         errors = [
             c.args[1]
             for c in interface._sio.emit.await_args_list
@@ -277,7 +274,7 @@ class StreamHandlerTests(unittest.IsolatedAsyncioTestCase):
             and isinstance(c.args[1], dict)
             and "error" in c.args[1]
         ]
-        self.assertEqual(errors, [])
+        assert errors == []
 
 
 class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
@@ -306,7 +303,7 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         pump = interface._running_tasks.get("stream:so1")
-        self.assertIsNotNone(pump)
+        assert pump is not None
         await asyncio.wait_for(pump, timeout=10)
         # Output chunks go through sio.call (ACK/backpressure); the final
         # close notice goes through sio.emit.
@@ -316,9 +313,9 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             if c.args[0] == "workspace:stream_output"
             and c.args[1].get("stream") == "stderr"
         ]
-        self.assertTrue(stderr_calls, "stderr-only output was never emitted")
+        assert stderr_calls, "stderr-only output was never emitted"
         payload = stderr_calls[0].args[1]
-        self.assertEqual(_b64.b64decode(payload["data"]), b"err-line")
+        assert _b64.b64decode(payload["data"]) == b"err-line"
 
     async def test_eof_half_close_keeps_pump_alive(self) -> None:
         """workspace:stream_close eof=True must NOT cancel the output pump."""
@@ -332,7 +329,7 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         pump_before = interface._running_tasks.get("stream:eo1")
-        self.assertIsNotNone(pump_before)
+        assert pump_before is not None
         result = await handlers["workspace:stream_close"](
             {
                 "connection_id": "eo1",
@@ -340,14 +337,14 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 "eof": True,
             }
         )
-        self.assertTrue(result["ok"])
-        self.assertTrue(result.get("eof"))
+        assert result["ok"]
+        assert result.get("eof")
         # Pump still registered and not done: full close cancels, EOF doesn't.
         pump_after = interface._running_tasks.get("stream:eo1")
-        self.assertIs(pump_before, pump_after)
-        self.assertFalse(pump_after.done())
+        assert pump_before is pump_after
+        assert not pump_after.done()
         # Session still live (only stdin was half-closed).
-        self.assertIn("eo1", _svc.streams._streams)
+        assert "eo1" in _svc.streams._streams
         pump_after.cancel()
         with __import__("contextlib").suppress(asyncio.CancelledError):
             await pump_after
@@ -364,18 +361,18 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         pump = interface._running_tasks.get("stream:ne1")
-        self.assertIsNotNone(pump)
+        assert pump is not None
         await asyncio.wait_for(pump, timeout=10)
         # Session removed and closed exactly once; task key popped.
-        self.assertNotIn("ne1", _svc.streams._streams)
-        self.assertNotIn("stream:ne1", interface._running_tasks)
+        assert "ne1" not in _svc.streams._streams
+        assert "stream:ne1" not in interface._running_tasks
         closed_payloads = [
             c.args[1]
             for c in interface._sio.emit.await_args_list
             if c.args[0] == "workspace:stream_closed"
         ]
-        self.assertTrue(closed_payloads)
-        self.assertEqual(closed_payloads[-1]["connection_id"], "ne1")
+        assert closed_payloads
+        assert closed_payloads[-1]["connection_id"] == "ne1"
 
     async def test_output_nack_closes_runner_side(self) -> None:
         """Backend {ok:false} ACK must fail the pump and close the session."""
@@ -398,15 +395,15 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         pump = interface._running_tasks.get("stream:na1")
-        self.assertIsNotNone(pump)
+        assert pump is not None
         await asyncio.wait_for(pump, timeout=10)
-        self.assertNotIn("na1", _svc.streams._streams)
+        assert "na1" not in _svc.streams._streams
         errors = [
             c.args[1]
             for c in interface._sio.emit.await_args_list
             if c.args[0] == "workspace:stream_closed" and c.args[1].get("error")
         ]
-        self.assertTrue(errors)
+        assert errors
 
 
 class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
@@ -424,7 +421,7 @@ class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         pump = interface._running_tasks.get(f"stream:{connection_id}")
-        self.assertIsNotNone(pump)
+        assert pump is not None
         await asyncio.wait_for(pump, timeout=10)
         return [
             (c.args[1]["stream"], base64.b64decode(c.args[1]["data"]))
@@ -462,9 +459,9 @@ class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
 
         # One ACK may already be in flight; everything queued behind it
         # leaves together instead of costing 99 more round trips.
-        self.assertLessEqual(len(emitted), 2)
-        self.assertEqual({stream for stream, _ in emitted}, {"stdout"})
-        self.assertEqual(b"".join(data for _, data in emitted), b"".join(lines))
+        assert len(emitted) <= 2
+        assert {stream for stream, _ in emitted} == {"stdout"}
+        assert b"".join(data for _, data in emitted) == b"".join(lines)
 
     async def test_coalescing_keeps_chunk_limit_and_stream_order(self) -> None:
         _svc, rt, ws_id, interface, handlers = _setup()
@@ -500,19 +497,18 @@ class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
         emitted = await self._run_pump(interface, handlers, ws_id, "co2")
 
         for _stream, data in emitted:
-            self.assertLessEqual(len(data), 1024 * 1024)
-        self.assertEqual(
-            b"".join(data for stream, data in emitted if stream == "stdout"),
-            b"".join(stdout_chunks),
-        )
+            assert len(data) <= 1024 * 1024
+        assert b"".join(
+            data for stream, data in emitted if stream == "stdout"
+        ) == b"".join(stdout_chunks)
         streams = [stream for stream, _ in emitted]
-        self.assertEqual(streams.count("stderr"), 1)
+        assert streams.count("stderr") == 1
         err_at = streams.index("stderr")
         before = b"".join(data for _, data in emitted[:err_at])
-        self.assertEqual(before, b"a1a2")
+        assert before == b"a1a2"
         # The two 640 KiB chunks cannot share one 1 MiB emit; the small
         # tail queued behind the second one rides along with it.
-        self.assertEqual(
-            [data for _, data in emitted[err_at + 1 :]],
-            [b"b" * big, b"c" * big + b"d1"],
-        )
+        assert [data for _, data in emitted[err_at + 1 :]] == [
+            b"b" * big,
+            b"c" * big + b"d1",
+        ]

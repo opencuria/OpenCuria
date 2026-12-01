@@ -10,7 +10,7 @@ class RunnerConfigDefaultsTests(unittest.TestCase):
         runner_root = repo_root / "runner"
 
         default_user = RunnerSettings().qemu_ssh_user
-        self.assertEqual(default_user, "root")
+        assert default_user == "root"
 
         env_example = (runner_root / ".env.example").read_text(encoding="utf-8")
-        self.assertIn(f"RUNNER_QEMU_SSH_USER={default_user}", env_example)
+        assert f"RUNNER_QEMU_SSH_USER={default_user}" in env_example

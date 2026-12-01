@@ -50,7 +50,7 @@ def change_recipient(
         MobileDevice.objects.filter(id=device.id).update(last_seen_at=last_seen)
 
 
-@pytest.mark.parametrize("state,eligible", RECIPIENT_STATES)
+@pytest.mark.parametrize(("state", "eligible"), RECIPIENT_STATES)
 def test_enqueue_requires_active_owner_membership_and_recent_registration(
     setup: Any,
     device: MobileDevice,
@@ -73,7 +73,7 @@ def test_enqueue_requires_active_owner_membership_and_recent_registration(
     assert kinds == ({"alert", "activity"} if eligible else set())
 
 
-@pytest.mark.parametrize("state,eligible", RECIPIENT_STATES)
+@pytest.mark.parametrize(("state", "eligible"), RECIPIENT_STATES)
 def test_delivery_rechecks_recipient_after_enqueue(
     setup: Any,
     device: MobileDevice,

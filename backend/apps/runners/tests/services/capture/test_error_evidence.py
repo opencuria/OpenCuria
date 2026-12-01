@@ -62,7 +62,7 @@ def send(service, runner, task, event, **extra):
 
 
 @pytest.mark.parametrize(
-    "state,present,status",
+    ("state", "present", "status"),
     [
         ("running", True, WorkspaceStatus.RUNNING),
         ("exited", False, WorkspaceStatus.STOPPED),
@@ -141,7 +141,7 @@ def test_unauthenticated_result_cannot_change_evidence(service, runner, workspac
 
 
 @pytest.mark.parametrize(
-    "state,present,status",
+    ("state", "present", "status"),
     [
         ("running", True, WorkspaceStatus.RUNNING),
         ("running", False, WorkspaceStatus.RUNNING),

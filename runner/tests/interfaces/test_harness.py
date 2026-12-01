@@ -303,8 +303,8 @@ class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "harness:exec_wait_result")
-        self.assertIn("timed out", payload["error"])
+        assert event == "harness:exec_wait_result"
+        assert "timed out" in payload["error"]
 
 
 class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
@@ -323,8 +323,8 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         emitted = {
             call.args[0]: call.args[1] for call in interface._sio.emit.await_args_list
         }
-        self.assertEqual(emitted["harness:read_file_result"]["mime_type"], "text/plain")
-        self.assertEqual(emitted["harness:list_result"]["entries"][0]["name"], "a.txt")
+        assert emitted["harness:read_file_result"]["mime_type"] == "text/plain"
+        assert emitted["harness:list_result"]["entries"][0]["name"] == "a.txt"
 
     async def test_harness_file_rpcs_allow_external_paths(self) -> None:
         service = _FakeService()
@@ -343,18 +343,15 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         emitted = {
             call.args[0]: call.args[1] for call in interface._sio.emit.await_args_list
         }
-        self.assertEqual(
-            emitted["harness:read_file_result"]["content"],
-            base64.b64encode(b"hi").decode(),
+        assert (
+            emitted["harness:read_file_result"]["content"]
+            == base64.b64encode(b"hi").decode()
         )
-        self.assertEqual(emitted["harness:list_result"]["entries"][0]["name"], "a.txt")
-        self.assertEqual(
-            service.file_access_calls,
-            [
-                ("read", path, True),
-                ("list", "/etc", True),
-            ],
-        )
+        assert emitted["harness:list_result"]["entries"][0]["name"] == "a.txt"
+        assert service.file_access_calls == [
+            ("read", path, True),
+            ("list", "/etc", True),
+        ]
 
     async def test_harness_chunked_write_allows_external_path(self) -> None:
         service = _FakeService()
@@ -396,25 +393,17 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         )
 
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "harness:write_file_result")
-        self.assertTrue(payload["ok"])
-        self.assertEqual(
-            service.write_calls,
-            [
-                (
-                    workspace_id,
-                    path,
-                    base64.b64encode(b"first second").decode(),
-                    0o640,
-                )
-            ],
-        )
-        self.assertEqual(service.file_access_calls, [("write", path, True)])
+        assert event == "harness:write_file_result"
+        assert payload["ok"]
+        assert service.write_calls == [
+            (workspace_id, path, base64.b64encode(b"first second").decode(), 416)
+        ]
+        assert service.file_access_calls == [("write", path, True)]
         await handlers["harness:write_file_finish"](
             _payload(workspace_id, "w-chunked-external", path=path)
         )
-        self.assertEqual(
-            interface._sio.emit.await_args.args[1]["error"], "unknown write transfer"
+        assert (
+            interface._sio.emit.await_args.args[1]["error"] == "unknown write transfer"
         )
 
     async def test_file_explorer_rejects_external_paths_by_default(self) -> None:
@@ -428,12 +417,9 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
         emitted = {
             call.args[0]: call.args[1] for call in interface._sio.emit.await_args_list
         }
-        self.assertEqual(emitted["files:list_result"]["entries"], [])
-        self.assertIn(
-            "Path must be under /workspace",
-            emitted["files:list_result"]["error"],
-        )
-        self.assertEqual(service.file_access_calls, [("list", "/etc", False)])
+        assert emitted["files:list_result"]["entries"] == []
+        assert "Path must be under /workspace" in emitted["files:list_result"]["error"]
+        assert service.file_access_calls == [("list", "/etc", False)]
 
     async def test_files_find_emits_capped_paths(self) -> None:
         service = _FakeService()
@@ -443,10 +429,10 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
             _payload(workspace_id, "f1", query="a.txt", limit=50)
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "files:find_result")
-        self.assertEqual(payload["paths"][0]["path"], "/workspace/a.txt")
-        self.assertFalse(payload["truncated"])
-        self.assertEqual(service.find_calls[0][1], "a.txt")
+        assert event == "files:find_result"
+        assert payload["paths"][0]["path"] == "/workspace/a.txt"
+        assert not payload["truncated"]
+        assert service.find_calls[0][1] == "a.txt"
 
     async def test_files_find_invalid_query_reports_error(self) -> None:
         service = _FakeService()
@@ -456,9 +442,9 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
             _payload(workspace_id, "f-evil", query="..")
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "files:find_result")
-        self.assertEqual(payload["paths"], [])
-        self.assertIn("Invalid find query", payload["error"])
+        assert event == "files:find_result"
+        assert payload["paths"] == []
+        assert "Invalid find query" in payload["error"]
 
 
 class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
@@ -495,10 +481,7 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 "port": 6901,
             },
         )
-        self.assertEqual(
-            service.desktop_action_calls,
-            [(workspace_id, "binding", {})],
-        )
+        assert service.desktop_action_calls == [(workspace_id, "binding", {})]
 
     async def test_hold_emits_process_before_action_result(self) -> None:
         """Backend must cache proxy state before the child shows a viewer."""
@@ -515,18 +498,17 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        self.assertIn("desktop:process", events)
-        self.assertIn("harness:desktop_action_result", events)
-        self.assertLess(
-            events.index("desktop:process"),
-            events.index("harness:desktop_action_result"),
+        assert "desktop:process" in events
+        assert "harness:desktop_action_result" in events
+        assert events.index("desktop:process") < events.index(
+            "harness:desktop_action_result"
         )
         process_payload = next(
             call.args[1]
             for call in interface._sio.emit.await_args_list
             if call.args[0] == "desktop:process"
         )
-        self.assertEqual(process_payload["guest_ip"], "172.22.0.2")
+        assert process_payload["guest_ip"] == "172.22.0.2"
 
     async def test_release_kept_emits_process_release_stopped_closes_tunnels(
         self,
@@ -550,8 +532,8 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        self.assertIn("desktop:process", events)
-        self.assertNotIn("desktop:stopped", events)
+        assert "desktop:process" in events
+        assert "desktop:stopped" not in events
 
         class StoppingService(_FakeService):
             async def _desktop_action_impl(self, workspace_id, action, args=None):
@@ -584,15 +566,14 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         events2 = [call.args[0] for call in interface2._sio.emit.await_args_list]
-        self.assertIn("desktop:stopped", events2)
+        assert "desktop:stopped" in events2
         # Lifecycle stop is announced before the action result so the
         # backend clears proxy routing before the child tears down its
         # mini viewer.
-        self.assertLess(
-            events2.index("desktop:stopped"),
-            events2.index("harness:desktop_action_result"),
+        assert events2.index("desktop:stopped") < events2.index(
+            "harness:desktop_action_result"
         )
-        self.assertEqual(closed, [workspace_id])
+        assert closed == [workspace_id]
 
     async def test_viewer_hold_does_not_close_healthy_tunnels(self) -> None:
         """An idempotent viewer hold keeps concurrent viewers attached."""
@@ -637,23 +618,20 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 "desktop_height": 720,
             }
         )
-        self.assertEqual(closed, [])
+        assert closed == []
         events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        self.assertIn("desktop:started", events)
-        self.assertEqual(
-            service.desktop_action_calls,
-            [
-                (
-                    workspace_id,
-                    "hold",
-                    {
-                        **self._viewer_lease(workspace_id),
-                        "desktop_width": 1280,
-                        "desktop_height": 720,
-                    },
-                )
-            ],
-        )
+        assert "desktop:started" in events
+        assert service.desktop_action_calls == [
+            (
+                workspace_id,
+                "hold",
+                {
+                    **self._viewer_lease(workspace_id),
+                    "desktop_width": 1280,
+                    "desktop_height": 720,
+                },
+            )
+        ]
 
     async def test_viewer_hold_restart_closes_only_target_workspace(
         self,
@@ -690,12 +668,9 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                 **self._viewer_lease(workspace_id),
             }
         )
-        self.assertEqual(closed, [workspace_id])
-        self.assertLess(
-            close_order.index("close"),
-            close_order.index("started"),
-        )
-        self.assertIsNot(service.desktop._desktop_sessions[workspace_id], sentinel)
+        assert closed == [workspace_id]
+        assert close_order.index("close") < close_order.index("started")
+        assert service.desktop._desktop_sessions[workspace_id] is not sentinel
 
     async def test_stop_desktop_releases_viewer_lease_and_keeps_computer_use(
         self,
@@ -716,12 +691,9 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
             {"task_id": "task-2", "workspace_id": str(workspace_id), **lease}
         )
         events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        self.assertIn("desktop:viewer_released", events)
-        self.assertNotIn("desktop:stopped", events)
-        self.assertEqual(
-            service.desktop_action_calls,
-            [(workspace_id, "release", lease)],
-        )
+        assert "desktop:viewer_released" in events
+        assert "desktop:stopped" not in events
+        assert service.desktop_action_calls == [(workspace_id, "release", lease)]
 
     async def test_task_desktop_rejects_invalid_lease_identity(self) -> None:
         service = _FakeService()
@@ -740,10 +712,10 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
                             **lease,
                         }
                     )
-                    self.assertEqual(service.desktop_action_calls, [])
+                    assert service.desktop_action_calls == []
                     event, error = interface._sio.emit.await_args.args
-                    self.assertEqual(event, "workspace:error")
-                    self.assertTrue(error["error"])
+                    assert event == "workspace:error"
+                    assert error["error"]
 
     async def test_desktop_record_start_cancelled_by_harness_cancel(self) -> None:
         started = asyncio.Event()
@@ -769,13 +741,13 @@ class HarnessDesktopActionTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         await asyncio.wait_for(started.wait(), timeout=5)
-        self.assertIn("harness:d-record", interface._running_tasks)
+        assert "harness:d-record" in interface._running_tasks
         cancel = interface._sio.handlers["/"]["harness:cancel"]
         await cancel({"request_id": "d-record"})
-        self.assertNotIn("harness:d-record", interface._running_tasks)
+        assert "harness:d-record" not in interface._running_tasks
         await handler_task
         emitted_events = [call.args[0] for call in interface._sio.emit.await_args_list]
-        self.assertNotIn("harness:desktop_action_result", emitted_events)
+        assert "harness:desktop_action_result" not in emitted_events
 
 
 class HarnessExecWaitTrackedTests(unittest.IsolatedAsyncioTestCase):
@@ -803,9 +775,9 @@ class HarnessExecWaitTrackedTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         await asyncio.sleep(0.05)
-        self.assertIn("harness:req-w", interface._running_tasks)
+        assert "harness:req-w" in interface._running_tasks
         cancel = interface._sio.handlers["/"]["harness:cancel"]
         await cancel({"request_id": "req-w"})
         await task
         await asyncio.sleep(0)
-        self.assertNotIn("harness:req-w", interface._running_tasks)
+        assert "harness:req-w" not in interface._running_tasks

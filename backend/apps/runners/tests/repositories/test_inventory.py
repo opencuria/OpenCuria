@@ -256,7 +256,7 @@ def test_workspace_state_authority_not_disk_order(runner, workspace, reverse, st
 
 
 @pytest.mark.parametrize(
-    "assignment_status,image_status,expected",
+    ("assignment_status", "image_status", "expected"),
     [
         ("active", "ready", True),
         ("active", "deleted", False),

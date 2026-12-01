@@ -107,7 +107,7 @@ async def test_mixed_list_matches_single_status_and_preserves_metadata(
 
 
 @pytest.mark.parametrize(
-    "count, expected_calls", [(0, 0), (1, 1), (100, 1), (101, 2), (205, 3)]
+    ("count", "expected_calls"), [(0, 0), (1, 1), (100, 1), (101, 2), (205, 3)]
 )
 async def test_list_and_heartbeat_bound_runtime_calls(
     tmp_path: Path, processes: tuple[int, int], count: int, expected_calls: int

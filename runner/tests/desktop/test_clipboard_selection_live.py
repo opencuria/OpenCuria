@@ -186,8 +186,8 @@ class LiveClipboardSelectionTests(unittest.TestCase):
         )
         self._tk.stdin.flush()
         ready, _, _ = select.select([self._tk.stdout], [], [], 3)
-        self.assertTrue(ready, "Tk did not acknowledge the text/selection update")
-        self.assertEqual(self._tk.stdout.readline().strip(), "ACK")
+        assert ready, "Tk did not acknowledge the text/selection update"
+        assert self._tk.stdout.readline().strip() == "ACK"
 
     def _run_helper(self, key: str = "ctrl") -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(
@@ -246,7 +246,7 @@ class LiveClipboardSelectionTests(unittest.TestCase):
             check=False,
             timeout=2,
         )
-        self.assertEqual(result.returncode, 0, "could not read the X11 clipboard")
+        assert result.returncode == 0, "could not read the X11 clipboard"
         return result.stdout
 
     def test_repeated_and_changed_selection_returns_fresh_tk_copy(self) -> None:
@@ -254,19 +254,19 @@ class LiveClipboardSelectionTests(unittest.TestCase):
         self._set_tk_text(same_text, selected=True)
 
         first = self._run_helper()
-        self.assertEqual(first.returncode, 0, first.stderr.decode("utf-8", "replace"))
-        self.assertEqual(first.stdout, same_text.encode("utf-8"))
+        assert first.returncode == 0, first.stderr.decode("utf-8", "replace")
+        assert first.stdout == same_text.encode("utf-8")
 
         # A second copy must be observed even though bytes have not changed.
         second = self._run_helper()
-        self.assertEqual(second.returncode, 0, second.stderr.decode("utf-8", "replace"))
-        self.assertEqual(second.stdout, same_text.encode("utf-8"))
+        assert second.returncode == 0, second.stderr.decode("utf-8", "replace")
+        assert second.stdout == same_text.encode("utf-8")
 
         new_text = "fresh selection changed between copies — 🛰"
         self._set_tk_text(new_text, selected=True)
         third = self._run_helper()
-        self.assertEqual(third.returncode, 0, third.stderr.decode("utf-8", "replace"))
-        self.assertEqual(third.stdout, new_text.encode("utf-8"))
+        assert third.returncode == 0, third.stderr.decode("utf-8", "replace")
+        assert third.stdout == new_text.encode("utf-8")
 
     def test_no_selection_fails_without_returning_or_replacing_existing_text(
         self,
@@ -276,10 +276,10 @@ class LiveClipboardSelectionTests(unittest.TestCase):
         self._set_tk_text("there is no selected range", selected=False)
 
         result = self._run_helper()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, b"")
-        self.assertEqual(result.stderr, b"clipboard selection failed\n")
-        self.assertEqual(self._read_clipboard(), old_text.encode("utf-8"))
+        assert result.returncode != 0
+        assert result.stdout == b""
+        assert result.stderr == b"clipboard selection failed\n"
+        assert self._read_clipboard() == old_text.encode("utf-8")
 
     def _set_image_clipboard(self) -> subprocess.Popen[bytes]:
         process = subprocess.Popen(
@@ -326,11 +326,9 @@ class LiveClipboardSelectionTests(unittest.TestCase):
             fresh_text = "selected after an image clipboard — 🌈"
             self._set_tk_text(fresh_text, selected=True)
             result = self._run_helper()
-            self.assertEqual(
-                result.returncode, 0, result.stderr.decode("utf-8", "replace")
-            )
-            self.assertEqual(result.stdout, fresh_text.encode("utf-8"))
-            self.assertEqual(self._read_clipboard(), fresh_text.encode("utf-8"))
+            assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+            assert result.stdout == fresh_text.encode("utf-8")
+            assert self._read_clipboard() == fresh_text.encode("utf-8")
         finally:
             self._stop_process(image_owner)
 
@@ -341,20 +339,20 @@ class LiveClipboardSelectionTests(unittest.TestCase):
             self._set_tk_text("there is no selected range", selected=False)
 
             result = self._run_helper()
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(result.stdout, b"")
-            self.assertEqual(result.stderr, b"clipboard selection failed\n")
-            self.assertEqual(self._clipboard_owner(), original_owner)
-            self.assertEqual(self._read_clipboard("image/png"), _PNG)
+            assert result.returncode != 0
+            assert result.stdout == b""
+            assert result.stderr == b"clipboard selection failed\n"
+            assert self._clipboard_owner() == original_owner
+            assert self._read_clipboard("image/png") == _PNG
         finally:
             self._stop_process(image_owner)
 
     def test_large_multiline_unicode_selection_is_copied_without_loss(self) -> None:
         line = "Selection — 日本語 Ελληνικά café\n"
         selected = line * 1_000
-        self.assertGreater(len(selected.encode("utf-8")), 20_000)
+        assert len(selected.encode("utf-8")) > 20000
         self._set_tk_text(selected, selected=True)
 
         result = self._run_helper()
-        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
-        self.assertEqual(result.stdout, selected.encode("utf-8"))
+        assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+        assert result.stdout == selected.encode("utf-8")

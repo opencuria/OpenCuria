@@ -154,7 +154,7 @@ def test_rejected_handle_disables_only_that_destination(setup, device):
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [("encryption_key", "BAAA"), ("encrypted_auth_secret", "not-a-fernet-token")],
 )
 def test_undecryptable_stored_keys_fail_without_retrying(setup, device, field, value):

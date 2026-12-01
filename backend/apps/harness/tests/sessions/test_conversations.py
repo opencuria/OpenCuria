@@ -210,7 +210,7 @@ def test_notification_transport_failure_keeps_read_mutation(
 
 
 @pytest.mark.parametrize(
-    "state,releases,deleted",
+    ("state", "releases", "deleted"),
     [
         ("empty", True, True),
         ("empty", False, False),

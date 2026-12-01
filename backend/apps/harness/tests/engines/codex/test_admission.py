@@ -81,7 +81,7 @@ async def test_each_answer_snapshots_current_provider_account(codex_setup):
 
 
 @pytest.mark.parametrize(
-    "agent,override,message",
+    ("agent", "override", "message"),
     [
         ("general", "openrouter/vendor/model", "provider cannot be changed"),
     ],

@@ -273,7 +273,7 @@ def test_account_validation_and_bedrock_auth_credentials(accounts_setup):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "method,path", [("get", ACCOUNTS), ("post", f"{ACCOUNTS}openrouter/")]
+    ("method", "path"), [("get", ACCOUNTS), ("post", f"{ACCOUNTS}openrouter/")]
 )
 def test_account_api_requires_provider_permission(accounts_setup, method, path):
     org, _admin, member, outsider = accounts_setup

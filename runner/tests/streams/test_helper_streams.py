@@ -152,7 +152,7 @@ async def test_empty_agent_environment_still_requires_authentication(
 
 
 @pytest.mark.parametrize(
-    "kwargs,match",
+    ("kwargs", "match"),
     [
         ({"process_profile": "unknown"}, "Invalid process profile"),
         ({"process_profile": ""}, "Invalid process profile"),

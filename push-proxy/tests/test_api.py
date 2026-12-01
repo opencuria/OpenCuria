@@ -67,7 +67,7 @@ def test_handles_hide_tokens_and_are_stable_per_backend(client, backend):
 
 
 @pytest.mark.parametrize(
-    "overrides,code",
+    ("overrides", "code"),
     [
         ({"app_id": "com.attacker.app"}, "unsupported_app"),
         (
@@ -300,7 +300,7 @@ def test_ios_alert_carries_only_ciphertext_and_a_fixed_fallback(
 
 
 @pytest.mark.parametrize(
-    "kind,urgent,event,priority",
+    ("kind", "urgent", "event", "priority"),
     [
         ("activity_update", False, "update", "5"),
         ("activity_update", True, "update", "10"),
@@ -457,7 +457,7 @@ def test_oversized_bodies_and_payloads_are_refused(client, backend, network):
 
 
 @pytest.mark.parametrize(
-    "status,reason,expected,error",
+    ("status", "reason", "expected", "error"),
     [
         (410, "Unregistered", 410, "unregistered"),
         (400, "BadDeviceToken", 410, "unregistered"),

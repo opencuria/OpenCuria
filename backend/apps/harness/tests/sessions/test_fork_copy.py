@@ -106,7 +106,7 @@ def test_copy_preserves_message_fields_and_appends_after_existing_positions(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "cutoff, expected", [(None, 3), (0, 1), (1, 2), ("unknown", 0)]
+    ("cutoff", "expected"), [(None, 3), (0, 1), (1, 2), ("unknown", 0)]
 )
 def test_copy_through_cutoff(
     harness_workspace: Any,

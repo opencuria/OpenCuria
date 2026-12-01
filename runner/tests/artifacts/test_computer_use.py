@@ -21,7 +21,7 @@ from src.runtime.artifacts.spec import ArtifactProvisionError, ArtifactRequestEr
 
 
 @pytest.mark.parametrize(
-    "code,status,expected",
+    ("code", "status", "expected"),
     [
         (0, "install ok installed\ninstall ok installed\n", True),
         (1, "install ok installed\n", False),
@@ -81,7 +81,8 @@ async def test_windows_guests_are_refused_before_any_download(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "name,kind", [("../server.js", tarfile.REGTYPE), ("server.js", tarfile.SYMTYPE)]
+    ("name", "kind"),
+    [("../server.js", tarfile.REGTYPE), ("server.js", tarfile.SYMTYPE)],
 )
 def test_rejects_archive_traversal_or_links(tmp_path, name, kind):
     path = tmp_path / "bad.tar.gz"

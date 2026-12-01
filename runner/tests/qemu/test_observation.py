@@ -47,7 +47,7 @@ def _observed_domain_runtime(tmp_path, state):
 
 
 @pytest.mark.parametrize(
-    "name,state,expected",
+    ("name", "state", "expected"),
     _OBSERVATION_STATES,
     ids=[row[0] for row in _OBSERVATION_STATES],
 )
@@ -66,7 +66,7 @@ async def test_listed_hypervisor_state_matches_direct_status(
 
 
 @pytest.mark.parametrize(
-    "name,state,expected",
+    ("name", "state", "expected"),
     _OBSERVATION_STATES,
     ids=[row[0] for row in _OBSERVATION_STATES],
 )

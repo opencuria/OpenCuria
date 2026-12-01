@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import unittest
 
+import pytest
+
 from src.runtime.stream_wrapper import (
     shell_quote_argv,
     stream_wrapper_argv,
@@ -15,19 +17,19 @@ from src.runtime.stream_wrapper import (
 class StreamWrapperTests(unittest.TestCase):
     def test_prefix_is_static(self) -> None:
         prefix = stream_wrapper_prefix()
-        self.assertEqual(prefix[0], "sh")
-        self.assertEqual(prefix[1], "-c")
-        self.assertEqual(prefix[3], "opencuria-stream")
-        self.assertIn("exec setsid --wait", prefix[2])
+        assert prefix[0] == "sh"
+        assert prefix[1] == "-c"
+        assert prefix[3] == "opencuria-stream"
+        assert "exec setsid --wait" in prefix[2]
 
     def test_wrapper_writes_pidfile_from_inner_setsid_process(self) -> None:
         """pidfile must reference the setsid session leader (GNU setsid
         may fork): ``echo $$`` runs in the inner shell *after* setsid."""
         body = stream_wrapper_prefix()[2]
-        self.assertIn("exec setsid --wait sh -c", body)
-        self.assertIn('echo $$ > "$1"', body)
+        assert "exec setsid --wait sh -c" in body
+        assert 'echo $$ > "$1"' in body
         # No user interpolation: the body is fully static.
-        self.assertNotIn("--stdio", body)
+        assert "--stdio" not in body
 
     def test_setsid_wait_keeps_stdio_attached(self) -> None:
         """``setsid --wait`` (not bare ``setsid``) keeps the direct child
@@ -36,8 +38,8 @@ class StreamWrapperTests(unittest.TestCase):
         transport sees EOF before the server ever speaks (MCP
         ``Connection closed``)."""
         body = stream_wrapper_prefix()[2]
-        self.assertIn("setsid --wait", body)
-        self.assertNotIn("exec setsid sh -c", body)
+        assert "setsid --wait" in body
+        assert "exec setsid sh -c" not in body
 
     def test_command_appended_verbatim_as_positional_argv(self) -> None:
         evil = "x'; touch /tmp/pwned; echo '"
@@ -45,21 +47,21 @@ class StreamWrapperTests(unittest.TestCase):
             "/tmp/pid", "/workspace", {"A": "b"}, ["echo", evil, "a|b && c"]
         )
         # User values are never joined: they stay separate argv entries.
-        self.assertIn("echo", argv)
-        self.assertIn(evil, argv)
-        self.assertIn("a|b && c", argv)
+        assert "echo" in argv
+        assert evil in argv
+        assert "a|b && c" in argv
         # The wrapper body itself contains no user data.
         body = stream_wrapper_prefix()[2]
-        self.assertNotIn(evil, body)
+        assert evil not in body
 
     def test_empty_command_rejected(self) -> None:
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             stream_wrapper_argv("/tmp/pid", None, None, [])
 
     def test_shell_quote_argv_keeps_values_opaque(self) -> None:
         evil = "a'b\"c; rm -rf /"
         quoted = shell_quote_argv(["echo", evil])
-        self.assertIn("'a'\"'\"'b\"c; rm -rf /'", quoted)
+        assert "'a'\"'\"'b\"c; rm -rf /'" in quoted
 
 
 class StreamWrapperLocalProcessTests(unittest.TestCase):
@@ -98,12 +100,12 @@ class StreamWrapperLocalProcessTests(unittest.TestCase):
                     except FileNotFoundError:
                         pass
                     time.sleep(0.05)
-                self.assertIsNotNone(pid, "pidfile was never written")
+                assert pid is not None, "pidfile was never written"
                 assert pid is not None
                 # PID must be alive and lead its own session/process group
                 # (setsid session leader), even though GNU setsid forked.
-                self.assertEqual(os.getpgid(pid), pid)
-                self.assertEqual(os.getsid(pid), pid)
+                assert os.getpgid(pid) == pid
+                assert os.getsid(pid) == pid
 
                 def _dead(target: int) -> bool:
                     # A reaped-but-unwaited child is a zombie: kill(pid,

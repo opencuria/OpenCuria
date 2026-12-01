@@ -109,7 +109,7 @@ async def test_commit_identity_comes_from_the_account(service, workspace, user):
 
 
 @pytest.mark.parametrize(
-    "operation,args", [("rm_rf_everything", {}), ("commit", {"author_name": "M"})]
+    ("operation", "args"), [("rm_rf_everything", {}), ("commit", {"author_name": "M"})]
 )
 async def test_invalid_arguments_never_dispatch(service, workspace, operation, args):
     service.runner_transport.emit_to_runner = AsyncMock()

@@ -45,7 +45,7 @@ async def test_provider_verbose_fallback() -> None:
     assert requests[-1]["input_audio"]["format"] == "webm"
 
 
-@pytest.mark.parametrize("status,expected", [(401, 409), (429, 429), (500, 502)])
+@pytest.mark.parametrize(("status", "expected"), [(401, 409), (429, 429), (500, 502)])
 async def test_provider_errors_redact_body(status: int, expected: int) -> None:
     """Upstream bodies may contain secrets and must never escape through REST."""
     async with httpx.AsyncClient(

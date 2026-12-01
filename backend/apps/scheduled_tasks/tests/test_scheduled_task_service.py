@@ -520,7 +520,7 @@ async def test_intervention_fence_skips_before_chat_creation_or_resume(status):
 @pytest.mark.parametrize("manual", [True, False])
 @pytest.mark.parametrize("admission", ["create", "start"])
 @pytest.mark.parametrize(
-    "operation,current_task,reason",
+    ("operation", "current_task", "reason"),
     [
         (
             WorkspaceOperation.CAPTURING_IMAGE,

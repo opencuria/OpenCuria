@@ -123,9 +123,7 @@ class SystemMetricsPathTests(unittest.TestCase):
             qemu_snapshot_dir="/var/lib/opencuria/snapshots",
         )
         collector = SystemMetricsCollector(settings)
-        self.assertEqual(
-            collector._storage_root_path().as_posix(), "/var/lib/opencuria"
-        )
+        assert collector._storage_root_path().as_posix() == "/var/lib/opencuria"
 
     def test_storage_root_respects_custom_common_base(self) -> None:
         settings = RunnerSettings(
@@ -134,7 +132,7 @@ class SystemMetricsPathTests(unittest.TestCase):
             qemu_snapshot_dir="/mnt/kern-store/snapshots",
         )
         collector = SystemMetricsCollector(settings)
-        self.assertEqual(collector._storage_root_path().as_posix(), "/mnt/kern-store")
+        assert collector._storage_root_path().as_posix() == "/mnt/kern-store"
 
     def test_resolve_disk_usage_path_falls_back_to_existing_parent(self) -> None:
         settings = RunnerSettings(
@@ -143,7 +141,7 @@ class SystemMetricsPathTests(unittest.TestCase):
             qemu_snapshot_dir="/tmp/runner-metrics-test/snapshots",
         )
         collector = SystemMetricsCollector(settings)
-        self.assertEqual(collector._resolve_disk_usage_path(), "/tmp")
+        assert collector._resolve_disk_usage_path() == "/tmp"
 
 
 def _registry(usage_by_instance) -> tuple[WorkspaceRegistry, dict[str, uuid.UUID]]:

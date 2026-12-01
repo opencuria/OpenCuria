@@ -153,7 +153,7 @@ async def test_unproven_stop_of_stopped_guest_is_a_known_refusal(stopped):
 
 
 @pytest.mark.parametrize(
-    "payload,code",
+    ("payload", "code"),
     [({"qemu_vcpus": None}, "invalid_resources"), ({}, "disk_shrink_unsupported")],
 )
 async def test_rejected_update_keeps_streams_open(stopped, payload, code):

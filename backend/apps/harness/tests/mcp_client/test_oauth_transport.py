@@ -171,7 +171,7 @@ async def test_sse_oauth_clients_are_backend_clients(
 
 
 @pytest.mark.parametrize(
-    "url, answers",
+    ("url", "answers"),
     [
         ("https://mcp.internal.example/mcp", ["10.0.0.5"]),
         ("https://rebind.example/mcp", [PUBLIC, "169.254.169.254"]),

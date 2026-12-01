@@ -72,7 +72,7 @@ def test_full_length_requests_pass_http_body_limits(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    "permission,endpoint,status",
+    ("permission", "endpoint", "status"),
     [
         ([], "transcribe", 403),
         ([APIKeyPermission.HARNESS_RUN.value], "transcribe", 200),
@@ -210,7 +210,7 @@ async def test_saved_speech_model_is_authoritative(monkeypatch) -> None:
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    "permissions,status", [([], 403), ([APIKeyPermission.HARNESS_RUN.value], 200)]
+    ("permissions", "status"), [([], 403), ([APIKeyPermission.HARNESS_RUN.value], 200)]
 )
 def test_voice_settings_config_permission_boundary(
     harness_workspace, monkeypatch, permissions, status

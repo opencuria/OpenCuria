@@ -79,7 +79,7 @@ async def test_operation_result_echoes_the_request(transport) -> None:
 
 
 @pytest.mark.parametrize(
-    "fields,code",
+    ("fields", "code"),
     [
         (
             {"workspace_id": "not-a-uuid", "operation": "list_repos"},
@@ -265,7 +265,7 @@ async def test_token_reaches_git_only_through_a_temporary_askpass(tmp_path) -> N
 
 
 @pytest.mark.parametrize(
-    "exit_code,output,missing",
+    ("exit_code", "output", "missing"),
     [
         (127, "git: command not found\n", True),
         (0, "warning: path 'not found notes.txt' has no upstream\n", False),

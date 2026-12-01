@@ -19,7 +19,7 @@ from apps.plugins.bundled.computer_use import TOOL_POLICY
 
 
 @pytest.mark.parametrize(
-    "mode,deny,expected,fails",
+    ("mode", "deny", "expected", "fails"),
     [
         ("build", False, 1, False),
         ("plan", False, 0, False),

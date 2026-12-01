@@ -650,7 +650,7 @@ def test_session_access_rejects_user_prompts_to_child(harness_workspace) -> None
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("hidden_agent", ("title", "compaction"))
+@pytest.mark.parametrize("hidden_agent", ["title", "compaction"])
 def test_create_session_child_rejects_hidden_agent(
     harness_workspace, hidden_agent: str
 ) -> None:

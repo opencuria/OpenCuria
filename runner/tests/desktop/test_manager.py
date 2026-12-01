@@ -138,48 +138,46 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             for command in commands
             if len(command) > 2 and "-geometry 1280x720" in command[2]
         )
-        self.assertIn("-geometry 1280x720", start_command[2])
-        self.assertIn("-AcceptSetDesktopSize=0", start_command[2])
-        self.assertNotIn("opencuria-desktop-start", start_command[2])
-        self.assertIn(["bash", "-lc", DESKTOP_STOP_COMMAND], commands)
+        assert "-geometry 1280x720" in start_command[2]
+        assert "-AcceptSetDesktopSize=0" in start_command[2]
+        assert "opencuria-desktop-start" not in start_command[2]
+        assert ["bash", "-lc", DESKTOP_STOP_COMMAND] in commands
 
     async def test_start_command_waits_for_x11_socket_and_kasm_port(self) -> None:
         command = self.service.desktop._desktop_start_command(1920, 1080)
-        self.assertIn("/tmp/.X11-unix/X1", command)
-        self.assertIn("/dev/tcp/127.0.0.1/6901", command)
-        self.assertIn(".xstartup-started", command)
-        self.assertIn("-PublicIP 127.0.0.1", command)
-        self.assertEqual(command.count("/root/.vnc/opencuria-session >>"), 1)
+        assert "/tmp/.X11-unix/X1" in command
+        assert "/dev/tcp/127.0.0.1/6901" in command
+        assert ".xstartup-started" in command
+        assert "-PublicIP 127.0.0.1" in command
+        assert command.count("/root/.vnc/opencuria-session >>") == 1
         marker_clear = command.index("rm -f /root/.vnc/.xstartup-started")
         xvnc_launch = command.index("/usr/bin/Xvnc :1")
         xstartup_launch = command.index("/root/.vnc/opencuria-session >>")
-        self.assertLess(marker_clear, xvnc_launch)
-        self.assertLess(xvnc_launch, xstartup_launch)
+        assert marker_clear < xvnc_launch
+        assert xvnc_launch < xstartup_launch
 
     async def test_start_refreshes_session_before_launch_and_waits_for_accessibility(
         self,
     ) -> None:
         """Existing images receive current startup without modifying custom xstartup."""
         command = self.service.desktop._desktop_start_command(1920, 1080)
-        self.assertIn(DESKTOP_SESSION_COMMAND, command)
-        self.assertLess(
-            command.index("cat >/root/.vnc/opencuria-session"),
-            command.index("/usr/bin/Xvnc :1"),
+        assert DESKTOP_SESSION_COMMAND in command
+        assert command.index("cat >/root/.vnc/opencuria-session") < command.index(
+            "/usr/bin/Xvnc :1"
         )
-        self.assertNotIn("cat >/root/.vnc/xstartup", command)
-        self.assertIn(
-            "rm -f /root/.vnc/.xstartup-started /root/.vnc/.accessibility-ready",
-            command,
+        assert "cat >/root/.vnc/xstartup" not in command
+        assert (
+            "rm -f /root/.vnc/.xstartup-started /root/.vnc/.accessibility-ready"
+            in command
         )
         ready = command.index("&& [ -f /root/.vnc/.accessibility-ready ]")
-        self.assertLess(ready, command.index('echo "Desktop session started'))
+        assert ready < command.index('echo "Desktop session started')
 
     async def test_start_command_creates_xauthority_for_xlib_clients(self) -> None:
         command = self.service.desktop._desktop_start_command(1920, 1080)
-        self.assertIn("touch /root/.Xauthority", command)
-        self.assertLess(
-            command.index("touch /root/.Xauthority"),
-            command.index("/usr/bin/Xvnc :1"),
+        assert "touch /root/.Xauthority" in command
+        assert command.index("touch /root/.Xauthority") < command.index(
+            "/usr/bin/Xvnc :1"
         )
 
     async def test_concurrent_managed_holds_start_xvnc_once(self) -> None:
@@ -214,28 +212,26 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
         computeruse_task = asyncio.create_task(self.hold(computeruse))
         await asyncio.sleep(0.05)
-        self.assertFalse(computeruse_task.done())
+        assert not computeruse_task.done()
         release_start.set()
         viewer_result, computeruse_result = await asyncio.gather(
             viewer_task, computeruse_task
         )
 
         session = self.service.desktop._desktop_sessions[self.workspace_id]
-        self.assertTrue(viewer_result["ok"])
-        self.assertTrue(computeruse_result["ok"])
-        self.assertTrue(session.viewer_held)
-        self.assertIn("run-1", session.computeruse_run_ids)
-        self.assertEqual((await self.lease_store.get("viewer-lease"))["state"], "held")
-        self.assertEqual(
-            (await self.lease_store.get("computeruse-lease"))["state"], "held"
-        )
-        self.assertEqual(
+        assert viewer_result["ok"]
+        assert computeruse_result["ok"]
+        assert session.viewer_held
+        assert "run-1" in session.computeruse_run_ids
+        assert (await self.lease_store.get("viewer-lease"))["state"] == "held"
+        assert (await self.lease_store.get("computeruse-lease"))["state"] == "held"
+        assert (
             sum(
                 1
                 for call in self.runtime.exec_command_wait.await_args_list
                 if "/usr/bin/Xvnc :1 -geometry" in call.args[1][2]
-            ),
-            1,
+            )
+            == 1
         )
 
     async def test_release_only_ends_the_matching_managed_owner(self) -> None:
@@ -254,23 +250,16 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             self.workspace_id, "release", viewer
         )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["lease_state"], "released")
-        self.assertEqual(
-            (await self.lease_store.get("computeruse-lease"))["state"], "held"
-        )
-        self.assertTrue(
-            self.service.desktop._desktop_sessions[
-                self.workspace_id
-            ].computeruse_run_ids
-        )
+        assert result["ok"]
+        assert result["lease_state"] == "released"
+        assert (await self.lease_store.get("computeruse-lease"))["state"] == "held"
+        assert self.service.desktop._desktop_sessions[
+            self.workspace_id
+        ].computeruse_run_ids
         self.close_owner_streams.assert_awaited_once_with("viewer-lease")
-        self.assertEqual(
-            stop_calls,
-            sum(
-                command == ["bash", "-lc", DESKTOP_STOP_COMMAND]
-                for _, command, _ in self.runtime.exec_calls
-            ),
+        assert stop_calls == sum(
+            command == ["bash", "-lc", DESKTOP_STOP_COMMAND]
+            for _, command, _ in self.runtime.exec_calls
         )
 
     async def test_heartbeat_stale_negative_does_not_prune_replacement(self) -> None:
@@ -282,7 +271,7 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
         async def heartbeat_probe(workspace_id: uuid.UUID) -> bool:
             nonlocal probe_count
-            self.assertEqual(workspace_id, self.workspace_id)
+            assert workspace_id == self.workspace_id
             probe_count += 1
             if probe_count == 1:
                 initial_probe_started.set()
@@ -301,17 +290,15 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
         await self.hold(self.intent("viewer-new", owner_id="new-owner"))
         replacement = self.service.desktop._desktop_sessions[self.workspace_id]
-        self.assertIsNot(replacement, old_session)
+        assert replacement is not old_session
         finish_initial_probe.set()
         payload = await heartbeat
 
-        self.assertIs(
-            self.service.desktop._desktop_sessions[self.workspace_id], replacement
-        )
-        self.assertIsNotNone(payload[0]["desktop"])
-        self.assertTrue(payload[0]["desktop_session_tracked"])
-        self.assertTrue(payload[0]["desktop"]["viewer"])
-        self.assertEqual(probe_count, 2)
+        assert self.service.desktop._desktop_sessions[self.workspace_id] is replacement
+        assert payload[0]["desktop"] is not None
+        assert payload[0]["desktop_session_tracked"]
+        assert payload[0]["desktop"]["viewer"]
+        assert probe_count == 2
 
     async def test_heartbeat_probe_exception_preserves_cached_session(self) -> None:
         await self.hold(self.intent("viewer-lease"))
@@ -321,11 +308,9 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
         payload = await self.service.registry.get_workspace_heartbeat_statuses()
 
-        self.assertIs(
-            self.service.desktop._desktop_sessions[self.workspace_id], session
-        )
-        self.assertTrue(payload[0]["desktop_session_tracked"])
-        self.assertIsNone(payload[0]["desktop"])
+        assert self.service.desktop._desktop_sessions[self.workspace_id] is session
+        assert payload[0]["desktop_session_tracked"]
+        assert payload[0]["desktop"] is None
         probes.assert_awaited_once_with(self.workspace_id)
 
     async def test_heartbeat_confirmed_stop_prunes_stale_session(self) -> None:
@@ -335,11 +320,11 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
         payload = await self.service.registry.get_workspace_heartbeat_statuses()
 
-        self.assertIsNone(payload[0]["desktop"])
-        self.assertFalse(payload[0]["desktop_session_tracked"])
-        self.assertEqual(payload[0]["desktop_generation"], generation)
-        self.assertNotIn(self.workspace_id, self.service.desktop._desktop_sessions)
-        self.assertEqual(self.service.registry.desktop_live.await_count, 2)
+        assert payload[0]["desktop"] is None
+        assert not payload[0]["desktop_session_tracked"]
+        assert payload[0]["desktop_generation"] == generation
+        assert self.workspace_id not in self.service.desktop._desktop_sessions
+        assert self.service.registry.desktop_live.await_count == 2
 
     async def test_recovery_repairs_leases_without_pruning_cached_session(self) -> None:
         session = DesktopSession(self.workspace_id, "instance-1", generation=5)
@@ -349,12 +334,8 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
 
         await self.service.recover_desktop_sessions_from_runtime()
 
-        self.assertIs(
-            self.service.desktop._desktop_sessions[self.workspace_id], session
-        )
-        self.assertEqual(
-            self.service.desktop.get_desktop_generation(self.workspace_id), 5
-        )
+        assert self.service.desktop._desktop_sessions[self.workspace_id] is session
+        assert self.service.desktop.get_desktop_generation(self.workspace_id) == 5
         self.runtime.exec_command_wait.assert_not_awaited()
 
     async def test_stale_session_restart_increments_generation(self) -> None:
@@ -368,11 +349,9 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         await self.hold(self.intent("viewer-lease"))
         session = self.service.desktop.get_desktop_session(self.workspace_id)
 
-        self.assertIsNot(session, stale)
-        self.assertEqual(session.generation, 4)
-        self.assertIs(
-            self.service.desktop._desktop_sessions[self.workspace_id], session
-        )
+        assert session is not stale
+        assert session.generation == 4
+        assert self.service.desktop._desktop_sessions[self.workspace_id] is session
 
     async def test_remove_waits_for_physical_disposal_before_forgetting_workspace(
         self,
@@ -394,25 +373,21 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
             self.service.lifecycle.remove_workspace(self.workspace_id)
         )
         await asyncio.wait_for(self.runtime.removal_started.wait(), timeout=1)
-        self.assertIn(self.workspace_id, self.service.registry._cache)
-        self.assertEqual(
-            (await self.lease_store.get("remove-owner"))["state"], "closing"
-        )
+        assert self.workspace_id in self.service.registry._cache
+        assert (await self.lease_store.get("remove-owner"))["state"] == "closing"
 
         self.runtime.finish_removal.set()
         await asyncio.wait_for(removal, timeout=5)
 
         confirmed.assert_awaited_once_with(self.workspace_id, "instance-1")
-        self.assertNotIn(self.workspace_id, self.service.registry._cache)
-        self.assertEqual(self.runtime.workspace_status, "removed")
-        self.assertEqual(
-            (await self.lease_store.get("remove-owner"))["state"], "expired"
-        )
+        assert self.workspace_id not in self.service.registry._cache
+        assert self.runtime.workspace_status == "removed"
+        assert (await self.lease_store.get("remove-owner"))["state"] == "expired"
 
     async def test_remove_requires_physical_registry_identity(self) -> None:
-        with self.assertRaisesRegex(
+        with pytest.raises(
             RuntimeError,
-            "Managed workspace removal requires physical registry identity",
+            match="Managed workspace removal requires physical registry identity",
         ):
             await self.service.lifecycle.remove_workspace(uuid.uuid4())
         self.runtime.remove_workspace.assert_not_awaited()
@@ -422,12 +397,10 @@ class WorkspaceServiceDesktopTests(unittest.IsolatedAsyncioTestCase):
         self.service.background._kill_all_background_processes = AsyncMock()
         self.service.streams.confirm_workspace_ended = AsyncMock(return_value=False)
 
-        with self.assertRaisesRegex(
-            RuntimeError, "physical disposal confirmation failed"
-        ):
+        with pytest.raises(RuntimeError, match="physical disposal confirmation failed"):
             await self.service.lifecycle.remove_workspace(self.workspace_id)
 
-        self.assertIn(self.workspace_id, self.service.registry._cache)
+        assert self.workspace_id in self.service.registry._cache
         self.runtime.remove_workspace.assert_awaited_once_with("instance-1")
 
 

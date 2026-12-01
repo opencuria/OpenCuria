@@ -55,7 +55,7 @@ def test_repo_and_relative_paths_stay_inside_workspace() -> None:
 
 
 @pytest.mark.parametrize(
-    "path,inside",
+    ("path", "inside"),
     [
         ("/workspace", True),
         ("/workspace/a", True),
@@ -168,7 +168,7 @@ def test_exec_wrapper_keeps_argv_literal_and_tolerates_missing_credentials(
 
 
 @pytest.mark.parametrize(
-    "prompt,code,output",
+    ("prompt", "code", "output"),
     [
         ("Username for 'https://github.com':", 0, "x-access-token\n"),
         ("Password for 'https://x-access-token@github.com':", 0, "SECRET-123"),
@@ -194,7 +194,7 @@ def test_askpass_answers_only_github_prompts(
 
 
 @pytest.mark.parametrize(
-    "stderr,secret,expected",
+    ("stderr", "secret", "expected"),
     [
         ("https://x-access-token:ghp_abc123@github.com/o/r.git", "ghp_abc123", "***"),
         (

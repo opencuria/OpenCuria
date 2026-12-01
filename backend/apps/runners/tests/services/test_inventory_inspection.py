@@ -57,7 +57,7 @@ def test_inspection_without_observations_preserves_empty_contract(runner) -> Non
 
 
 @pytest.mark.parametrize(
-    "age_seconds,expected", [(299, True), (300, False), (-1, False)]
+    ("age_seconds", "expected"), [(299, True), (300, False), (-1, False)]
 )
 def test_inspection_freshness_uses_both_clocks(
     runner, monkeypatch, age_seconds: int, expected: bool

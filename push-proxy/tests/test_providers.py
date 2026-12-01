@@ -70,7 +70,7 @@ def test_apns_refreshes_an_expired_provider_token(settings):
 
 
 @pytest.mark.parametrize(
-    "status,reason,expected",
+    ("status", "reason", "expected"),
     [
         (410, "ExpiredToken", "unregistered"),
         (400, "DeviceTokenNotForTopic", "unregistered"),
@@ -118,7 +118,7 @@ def test_fcm_caches_the_oauth_token(settings):
 
 
 @pytest.mark.parametrize(
-    "status,error,expected",
+    ("status", "error", "expected"),
     [
         (404, {"details": [{"errorCode": "UNREGISTERED"}]}, "unregistered"),
         (

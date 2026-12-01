@@ -55,7 +55,7 @@ def rpc_socket(monkeypatch, runner):
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("event,method", REPLIES)
+@pytest.mark.parametrize(("event", "method"), REPLIES)
 @pytest.mark.parametrize("accepted", [False, True])
 async def test_rpc_reply_routing(
     rpc_socket, runner, workspace, event, method, accepted
@@ -83,7 +83,7 @@ async def test_rpc_reply_routing(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("event,method", REPLIES)
+@pytest.mark.parametrize(("event", "method"), REPLIES)
 @pytest.mark.parametrize("rejected", ["unauthenticated", "stale_sid", "offline"])
 async def test_rpc_reply_rejects_invalid_session(
     rpc_socket, runner, event, method, rejected

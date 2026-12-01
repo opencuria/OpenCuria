@@ -95,7 +95,7 @@ def test_token_is_renewed_before_it_expires(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "status,body,expected,code",
+    ("status", "body", "expected", "code"),
     [
         (
             410,
@@ -152,7 +152,8 @@ def test_oversized_answers_are_not_read_or_parsed():
 
 
 @pytest.mark.parametrize(
-    "header,expected", [("90", 90), ("86400", 900), ("soon", 0), ("-5", 0), (None, 0)]
+    ("header", "expected"),
+    [("90", 90), ("86400", 900), ("soon", 0), ("-5", 0), (None, 0)],
 )
 def test_retry_after_is_kept_and_bounded(header, expected):
     headers = {"retry-after": header} if header else {}

@@ -313,7 +313,7 @@ def test_head_batch_matches_both_commands(tmp_path: Path, state: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "build,count,codes",
+    ("build", "count", "codes"),
     [(snapshot_read_argv, 4, (0, 7, 0, 0)), (head_read_argv, 2, (1, 0))],
 )
 def test_batches_source_credentials_and_keep_marker_literal(
@@ -346,7 +346,7 @@ def test_batches_source_credentials_and_keep_marker_literal(
 
 
 @pytest.mark.parametrize(
-    "output,count",
+    ("output", "count"),
     [
         ("", 4),
         ("unframed", 4),
@@ -401,7 +401,7 @@ async def test_snapshot_optional_read_failure_keeps_other_fields(
 
 
 @pytest.mark.parametrize(
-    "reads,branch,head",
+    ("reads", "branch", "head"),
     [
         ([(0, "feature\n"), (0, "b" * 40 + "\n")], "feature", "b" * 40),
         ([(0, "HEAD\n"), (0, "b" * 40 + "\n")], None, "b" * 40),
@@ -420,7 +420,7 @@ async def test_list_entry_keeps_optional_read_results(
 
 
 @pytest.mark.parametrize(
-    "reader,reads,exit_code,code",
+    ("reader", "reads", "exit_code", "code"),
     [
         ("snapshot", [(129, "status failed")], 129, "git_failed"),
         ("snapshot", [(127, "git: not found")], 127, "missing_git"),

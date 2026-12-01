@@ -136,24 +136,22 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
         started = await _start_process(
             service, ws_id, "proc-1", "sleep 60", name="sleeper"
         )
-        self.assertEqual(started["pid"], 100)
-        self.assertIn("proc-1.log", started["log_path"])
+        assert started["pid"] == 100
+        assert "proc-1.log" in started["log_path"]
         # setsid + env sourcing present in wrapper
-        self.assertIn("setsid bash -c", runtime.last_start_shell)
-        self.assertIn("/root/.opencuria-env.sh", runtime.last_start_shell)
+        assert "setsid bash -c" in runtime.last_start_shell
+        assert "/root/.opencuria-env.sh" in runtime.last_start_shell
 
         listed = await service.background.list_background_processes(ws_id)
-        self.assertEqual(len(listed), 1)
-        self.assertEqual(listed[0]["status"], "running")
+        assert len(listed) == 1
+        assert listed[0]["status"] == "running"
 
         status = await service.background.get_background_status(ws_id, "proc-1")
-        self.assertEqual(status["status"], "running")
+        assert status["status"] == "running"
 
         result = await service.background.stop_background_process(ws_id, "proc-1")
-        self.assertTrue(result["stopped"])
-        self.assertNotIn(
-            "proc-1", service.background._background_processes.get(ws_id, {})
-        )
+        assert result["stopped"]
+        assert "proc-1" not in service.background._background_processes.get(ws_id, {})
 
     async def test_exit_detection_short_lived_process(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
@@ -162,8 +160,8 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
         runtime.alive[pid] = False
         runtime.exit_codes["proc-exit"] = 3
         status = await service.background.get_background_status(ws_id, "proc-exit")
-        self.assertEqual(status["status"], "exited")
-        self.assertEqual(status["exit_code"], 3)
+        assert status["status"] == "exited"
+        assert status["exit_code"] == 3
 
     async def test_stop_escalates_to_kill_after_grace(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
@@ -175,9 +173,9 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
             new_callable=AsyncMock,
         ):
             result = await service.background.stop_background_process(ws_id, "proc-k")
-        self.assertTrue(result["stopped"])
-        self.assertTrue(any("TERM" in cmd for cmd in runtime.killed))
-        self.assertTrue(any("KILL" in cmd for cmd in runtime.killed))
+        assert result["stopped"]
+        assert any("TERM" in cmd for cmd in runtime.killed)
+        assert any("KILL" in cmd for cmd in runtime.killed)
 
     @unittest.skipIf(
         shutil.which("setsid") is None or shutil.which("bash") is None,
@@ -199,7 +197,7 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
                 text=True,
                 timeout=10,
             )
-            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            assert result.returncode == 0, result.stderr
             deadline = time.time() + 5.0
             content = ""
             while time.time() < deadline:
@@ -211,7 +209,7 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
                 if content:
                     break
                 time.sleep(0.05)
-            self.assertEqual(content, "3")
+            assert content == "3"
 
     async def test_workspace_stop_kills_all(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
@@ -219,21 +217,21 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
         runtime.stop_workspace = AsyncMock()
         await _start_process(service, ws_id, "p1", "sleep 10")
         await _start_process(service, ws_id, "p2", "sleep 10")
-        self.assertEqual(len(service.background._background_processes[ws_id]), 2)
+        assert len(service.background._background_processes[ws_id]) == 2
         await service.lifecycle.stop_workspace(ws_id)
-        self.assertNotIn(ws_id, service.background._background_processes)
-        self.assertTrue(runtime.killed)
+        assert ws_id not in service.background._background_processes
+        assert runtime.killed
 
     async def test_unknown_process_id_raises(self) -> None:
         service, _runtime, ws_id = _service_with_workspace()
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.background.get_background_status(ws_id, "nope")
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await service.background.stop_background_process(ws_id, "nope")
 
     async def test_empty_command_raises(self) -> None:
         service, _runtime, ws_id = _service_with_workspace()
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             await _start_process(service, ws_id, "p-empty", "   ")
 
     async def test_heartbeat_skips_process_probes_for_stopped_workspace(self) -> None:
@@ -246,7 +244,7 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
         payload = await service.registry.get_workspace_heartbeat_statuses()
 
         entry = next(item for item in payload if item["workspace_id"] == str(ws_id))
-        self.assertEqual(entry["processes"], [])
+        assert entry["processes"] == []
         runtime.exec_command_wait.assert_not_awaited()
 
     async def test_heartbeat_includes_processes(self) -> None:
@@ -254,21 +252,21 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
         await _start_process(service, ws_id, "p-hb", "sleep 5")
         payload = await service.registry.get_workspace_heartbeat_statuses()
         entry = next(item for item in payload if item["workspace_id"] == str(ws_id))
-        self.assertIn("processes", entry)
-        self.assertEqual(entry["processes"][0]["process_id"], "p-hb")
-        self.assertEqual(entry["processes"][0]["status"], "running")
+        assert "processes" in entry
+        assert entry["processes"][0]["process_id"] == "p-hb"
+        assert entry["processes"][0]["status"] == "running"
 
     async def test_remove_workspace_cleans_processes(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
         await _start_process(service, ws_id, "p-rm", "sleep 5")
         await service.lifecycle.remove_workspace(ws_id)
-        self.assertNotIn(ws_id, service.background._background_processes)
+        assert ws_id not in service.background._background_processes
 
     async def test_restart_replaces_entry_and_stops_old_pid(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
         await _start_process(service, ws_id, "proc-re", "sleep 60")
         old_pid = service.background._background_processes[ws_id]["proc-re"].pid
-        self.assertTrue(runtime.alive.get(old_pid))
+        assert runtime.alive.get(old_pid)
         await _start_process(
             service,
             ws_id,
@@ -277,11 +275,11 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
             log_path=f"{BACKGROUND_PROCESS_DIR}/proc-re_r2.log",
             exit_path=f"{BACKGROUND_PROCESS_DIR}/proc-re_r2.exit",
         )
-        self.assertEqual(len(service.background._background_processes[ws_id]), 1)
+        assert len(service.background._background_processes[ws_id]) == 1
         entry = service.background._background_processes[ws_id]["proc-re"]
-        self.assertEqual(entry.log_path, f"{BACKGROUND_PROCESS_DIR}/proc-re_r2.log")
-        self.assertNotEqual(entry.pid, old_pid)
-        self.assertFalse(runtime.alive.get(old_pid))
+        assert entry.log_path == f"{BACKGROUND_PROCESS_DIR}/proc-re_r2.log"
+        assert entry.pid != old_pid
+        assert not runtime.alive.get(old_pid)
 
 
 class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
@@ -312,25 +310,21 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "harness:process_start_result")
-        self.assertEqual(payload["process_id"], "proc-ws")
-        self.assertEqual(payload["status"], "running")
-        self.assertEqual(
-            payload["log_path"], f"{BACKGROUND_PROCESS_DIR}/proc-ws_r2.log"
-        )
-        self.assertEqual(
-            payload["exit_path"], f"{BACKGROUND_PROCESS_DIR}/proc-ws_r2.exit"
-        )
-        self.assertEqual(payload["run_count"], 2)
+        assert event == "harness:process_start_result"
+        assert payload["process_id"] == "proc-ws"
+        assert payload["status"] == "running"
+        assert payload["log_path"] == f"{BACKGROUND_PROCESS_DIR}/proc-ws_r2.log"
+        assert payload["exit_path"] == f"{BACKGROUND_PROCESS_DIR}/proc-ws_r2.exit"
+        assert payload["run_count"] == 2
         entry = service.background._background_processes[ws_id]["proc-ws"]
-        self.assertEqual(entry.log_path, payload["log_path"])
+        assert entry.log_path == payload["log_path"]
 
         await handlers["harness:process_list"](
             {"workspace_id": str(ws_id), "request_id": "r2"}
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "harness:process_list_result")
-        self.assertEqual(len(payload["processes"]), 1)
+        assert event == "harness:process_list_result"
+        assert len(payload["processes"]) == 1
 
         await handlers["harness:process_get"](
             {
@@ -340,8 +334,8 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "harness:process_get_result")
-        self.assertEqual(payload["process"]["status"], "running")
+        assert event == "harness:process_get_result"
+        assert payload["process"]["status"] == "running"
 
         await handlers["harness:process_stop"](
             {
@@ -351,8 +345,8 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "harness:process_stop_result")
-        self.assertTrue(payload["stopped"])
+        assert event == "harness:process_stop_result"
+        assert payload["stopped"]
 
     async def test_process_start_error_has_error_field(self) -> None:
         service, _runtime, ws_id = _service_with_workspace()
@@ -370,8 +364,8 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "harness:process_start_result")
-        self.assertIn("error", payload)
+        assert event == "harness:process_start_result"
+        assert "error" in payload
 
     async def test_process_get_unknown_reports_error(self) -> None:
         service, _runtime, ws_id = _service_with_workspace()
@@ -385,8 +379,8 @@ class BackgroundWebsocketTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "harness:process_get_result")
-        self.assertIn("error", payload)
+        assert event == "harness:process_get_result"
+        assert "error" in payload
 
 
 class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
@@ -406,7 +400,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         # Simulate a runner restart: tracking is gone (in-memory only)
         # but the setsid process lives on inside the workspace.
         service.background._background_processes.pop(ws_id, None)
-        self.assertTrue(runtime.alive.get(pid))
+        assert runtime.alive.get(pid)
 
         results = await service.background.verify_and_reattach_background_processes(
             ws_id,
@@ -419,12 +413,12 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
                 }
             ],
         )
-        self.assertEqual(len(results), 1)
-        self.assertEqual(results[0]["status"], "running")
-        self.assertEqual(results[0]["pid"], pid)
+        assert len(results) == 1
+        assert results[0]["status"] == "running"
+        assert results[0]["pid"] == pid
         # Reattached: status lookups work again without an error.
         status = await service.background.get_background_status(ws_id, "proc-re")
-        self.assertEqual(status["status"], "running")
+        assert status["status"] == "running"
 
     async def test_verify_is_idempotent(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
@@ -442,9 +436,9 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         second = await service.background.verify_and_reattach_background_processes(
             ws_id, [candidate]
         )
-        self.assertEqual(first[0]["status"], "running")
-        self.assertEqual(second[0]["status"], "running")
-        self.assertEqual(len(service.background._background_processes[ws_id]), 1)
+        assert first[0]["status"] == "running"
+        assert second[0]["status"] == "running"
+        assert len(service.background._background_processes[ws_id]) == 1
 
     async def test_verify_exited_reports_exit_code_without_tracking(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
@@ -465,10 +459,10 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
                 }
             ],
         )
-        self.assertEqual(results[0]["status"], "exited")
-        self.assertEqual(results[0]["exit_code"], 3)
+        assert results[0]["status"] == "exited"
+        assert results[0]["exit_code"] == 3
         # Dead processes are never reattached.
-        self.assertNotIn(ws_id, service.background._background_processes)
+        assert ws_id not in service.background._background_processes
 
     async def test_verify_unknown_without_exit_code(self) -> None:
         service, _runtime, ws_id = _service_with_workspace()
@@ -483,9 +477,9 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
                 }
             ],
         )
-        self.assertEqual(results[0]["status"], "unknown")
-        self.assertIsNone(results[0]["exit_code"])
-        self.assertNotIn(ws_id, service.background._background_processes)
+        assert results[0]["status"] == "unknown"
+        assert results[0]["exit_code"] is None
+        assert ws_id not in service.background._background_processes
 
     async def test_verify_rejects_invalid_process_id_and_pid(self) -> None:
         service, _runtime, ws_id = _service_with_workspace()
@@ -496,11 +490,11 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
                 {"process_id": "proc-badpid", "pid": "not-a-pid"},
             ],
         )
-        self.assertEqual(results[0]["status"], "unknown")
-        self.assertIn("error", results[0])
-        self.assertEqual(results[1]["status"], "unknown")
-        self.assertIn("error", results[1])
-        self.assertNotIn(ws_id, service.background._background_processes)
+        assert results[0]["status"] == "unknown"
+        assert "error" in results[0]
+        assert results[1]["status"] == "unknown"
+        assert "error" in results[1]
+        assert ws_id not in service.background._background_processes
 
     async def test_verify_handler_roundtrip(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
@@ -523,9 +517,9 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "harness:process_verify_result")
-        self.assertEqual(payload["request_id"], "rv1")
-        self.assertEqual(payload["processes"][0]["status"], "running")
+        assert event == "harness:process_verify_result"
+        assert payload["request_id"] == "rv1"
+        assert payload["processes"][0]["status"] == "running"
 
     async def test_verify_handler_rejects_bad_payload(self) -> None:
         service, _runtime, ws_id = _service_with_workspace()
@@ -535,9 +529,9 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
             {"workspace_id": "not-a-uuid", "request_id": "rv-bad", "expected": []}
         )
         event, payload = interface._sio.emit.await_args.args
-        self.assertEqual(event, "harness:process_verify_result")
-        self.assertEqual(payload["processes"], [])
-        self.assertIn("error", payload)
+        assert event == "harness:process_verify_result"
+        assert payload["processes"] == []
+        assert "error" in payload
 
     async def test_kill_all_has_term_grace_before_kill(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
@@ -553,11 +547,11 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
                 ws_id, reason="test"
             )
         # Grace polling happened (sleeps) before KILL was sent.
-        self.assertTrue(sleep_mock.await_count >= 1)
-        self.assertTrue(any("TERM" in cmd for cmd in runtime.killed))
-        self.assertTrue(any("KILL" in cmd for cmd in runtime.killed))
-        self.assertGreater(len(runtime.calls), calls_before)
-        self.assertNotIn(ws_id, service.background._background_processes)
+        assert sleep_mock.await_count >= 1
+        assert any("TERM" in cmd for cmd in runtime.killed)
+        assert any("KILL" in cmd for cmd in runtime.killed)
+        assert len(runtime.calls) > calls_before
+        assert ws_id not in service.background._background_processes
 
     async def test_kill_all_unknown_workspace_drops_tracking_without_raising(
         self,
@@ -574,7 +568,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         """
         service, runtime, ws_id = _service_with_workspace()
         await _start_process(service, ws_id, "p1", "sleep 10")
-        self.assertIn(ws_id, service.background._background_processes)
+        assert ws_id in service.background._background_processes
         # Evict the cache entry (e.g. sync_from_runtime dropped it while
         # in-memory background tracking survived the restart window).
         service.registry._cache.pop(ws_id, None)
@@ -582,9 +576,9 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
 
         await service.background._kill_all_background_processes(ws_id, reason="test")
 
-        self.assertNotIn(ws_id, service.background._background_processes)
+        assert ws_id not in service.background._background_processes
         # Nothing left to signal: no runtime probes/kills after eviction.
-        self.assertEqual(len(runtime.calls), calls_before)
+        assert len(runtime.calls) == calls_before
 
     async def test_kill_all_propagates_unexpected_lookup_errors(self) -> None:
         """_kill_all does not swallow unexpected errors from the lookups."""
@@ -597,7 +591,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         service.background._get_cached = _boom  # type: ignore[method-assign]
         service.background._get_runtime = _boom  # type: ignore[method-assign]
 
-        with self.assertRaises(OSError):
+        with pytest.raises(OSError):
             await service.background._kill_all_background_processes(
                 ws_id, reason="test"
             )
@@ -609,12 +603,12 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         service.registry._cache.pop(ws_id, None)
         calls_before = len(runtime.calls)
 
-        with self.assertRaisesRegex(RuntimeError, "physical registry identity"):
+        with pytest.raises(RuntimeError, match="physical registry identity"):
             await service.lifecycle.remove_workspace(ws_id)
 
-        self.assertIn(ws_id, service.background._background_processes)
-        self.assertTrue(runtime.alive[100])
-        self.assertEqual(len(runtime.calls), calls_before)
+        assert ws_id in service.background._background_processes
+        assert runtime.alive[100]
+        assert len(runtime.calls) == calls_before
 
     async def test_concurrent_same_id_starts_do_not_orphan(self) -> None:
         service, runtime, ws_id = _service_with_workspace()
@@ -623,11 +617,11 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
             _start_process(service, ws_id, "proc-race", "sleep 60"),
         )
         entries = service.background._background_processes[ws_id]
-        self.assertEqual(len(entries), 1)
+        assert len(entries) == 1
         winner_pid = entries["proc-race"].pid
         # The loser's PID was stopped; only the winner is alive.
         alive_pids = [pid for pid, flag in runtime.alive.items() if flag]
-        self.assertEqual(alive_pids, [winner_pid])
+        assert alive_pids == [winner_pid]
 
 
 @pytest.mark.parametrize("field", ["log_path", "exit_path"])

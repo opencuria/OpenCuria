@@ -115,7 +115,7 @@ async def test_invalid_limit_does_not_contact_guest(limit: int) -> None:
 
 
 @pytest.mark.parametrize(
-    "response,expected",
+    ("response", "expected"),
     [
         ("0\napplication/x-empty\n", (0, "application/x-empty", "")),
         ("0\n\n", (0, "application/octet-stream", "")),
@@ -241,24 +241,24 @@ async def test_read_without_guest_answer_hits_the_runner_deadline(
 
 class PathValidationTests(unittest.TestCase):
     def test_sanitize_path_allows_workspace_root_and_children(self) -> None:
-        self.assertEqual(sanitize_path("/workspace"), "/workspace")
-        self.assertEqual(
-            sanitize_path("/workspace/project/file.txt"),
-            "/workspace/project/file.txt",
+        assert sanitize_path("/workspace") == "/workspace"
+        assert (
+            sanitize_path("/workspace/project/file.txt")
+            == "/workspace/project/file.txt"
         )
 
     def test_sanitize_path_rejects_prefix_collisions_outside_workspace(self) -> None:
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             sanitize_path("/workspace-entrypoint.sh")
 
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             sanitize_path("/workspace_backup/secrets.txt")
 
     def test_sanitize_exec_workdir_allows_tmp(self) -> None:
-        self.assertEqual(sanitize_exec_workdir("/tmp"), "/tmp")
-        self.assertEqual(sanitize_exec_workdir(""), "/workspace")
-        self.assertEqual(sanitize_exec_workdir("src"), "/workspace/src")
+        assert sanitize_exec_workdir("/tmp") == "/tmp"
+        assert sanitize_exec_workdir("") == "/workspace"
+        assert sanitize_exec_workdir("src") == "/workspace/src"
 
     def test_sanitize_exec_workdir_rejects_newlines(self) -> None:
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             sanitize_exec_workdir("/tmp\n")

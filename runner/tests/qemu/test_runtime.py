@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import libvirt
+import pytest
 
 from src.runtime.base import WorkspaceConfig
 from src.runtime.qemu.network_filter import GuestNetwork
@@ -59,24 +60,23 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
                 iso = await self.runtime._create_cloud_init_iso(
                     self.workspace_id, vm_ip=ip, gateway=gateway
                 )
-                self.assertEqual(
-                    iso, self.runtime._cloud_init_iso_path(self.workspace_id)
+                assert iso == self.runtime._cloud_init_iso_path(self.workspace_id)
+                assert iso.stat().st_mode & 511 == 384
+                assert f"{ip}/30" in seeds[-1][1]
+                assert f"via: {gateway}" in seeds[-1][1]
+                assert (
+                    f"nameservers:\n      addresses:\n        - {gateway}"
+                    in seeds[-1][1]
                 )
-                self.assertEqual(iso.stat().st_mode & 0o777, 0o600)
-                self.assertIn(f"{ip}/30", seeds[-1][1])
-                self.assertIn(f"via: {gateway}", seeds[-1][1])
-                self.assertIn(
-                    f"nameservers:\n      addresses:\n        - {gateway}", seeds[-1][1]
-                )
-                self.assertNotIn("8.8.8.8", seeds[-1][1])
-                self.assertNotIn("1.1.1.1", seeds[-1][1])
+                assert "8.8.8.8" not in seeds[-1][1]
+                assert "1.1.1.1" not in seeds[-1][1]
 
         identities = [
             metadata.splitlines()[0].split(": ", 1)[1] for metadata, _ in seeds
         ]
-        self.assertEqual(len(set(identities + [self.workspace_id])), 4)
+        assert len(set(identities + [self.workspace_id])) == 4
         for identity in identities:
-            self.assertEqual(uuid.UUID(identity).version, 4)
+            assert uuid.UUID(identity).version == 4
 
     async def test_seed_raises_the_ssh_session_cap_before_sshd_starts(
         self,
@@ -116,9 +116,9 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
             for line in entry.splitlines()
             if line.strip().startswith("MaxSessions ")
         ]
-        self.assertEqual(len(caps), 1)
-        self.assertGreaterEqual(caps[0], 64)
-        self.assertNotIn("MaxSessions", runcmd)
+        assert len(caps) == 1
+        assert caps[0] >= 64
+        assert "MaxSessions" not in runcmd
 
     async def test_start_reuses_the_existing_seed(self) -> None:
         """A normal start must not rerun first-boot provisioning."""
@@ -136,7 +136,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
 
         domain.create.assert_called_once_with()
         self.runtime._wait_for_ssh.assert_awaited_once_with(self.workspace_id)
-        self.assertEqual(iso.read_bytes(), b"existing cloud-init seed")
+        assert iso.read_bytes() == b"existing cloud-init seed"
 
     async def test_seed_failure_prevents_booting_an_unconfigured_vm(self) -> None:
         """An ISO failure must stop creation before defining or starting a VM."""
@@ -162,7 +162,7 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
                 "src.runtime.qemu.disks.asyncio.create_subprocess_exec",
                 return_value=process,
             ),
-            self.assertRaisesRegex(RuntimeError, "ISO creation failed"),
+            pytest.raises(RuntimeError, match="ISO creation failed"),
         ):
             await self.runtime.create_workspace(
                 WorkspaceConfig(workspace_id=self.workspace_id, image="base.qcow2")
@@ -194,22 +194,22 @@ class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
                     stderr=asyncio.subprocess.PIPE,
                 )
                 stdout, stderr = await process.communicate()
-                self.assertEqual(process.returncode, 0, stderr.decode())
+                assert process.returncode == 0, stderr.decode()
                 text = stdout.decode()
                 if name == "meta-data":
                     identity = text.splitlines()[0].split(": ", 1)[1]
-                    self.assertNotEqual(identity, self.workspace_id)
-                    self.assertIn("local-hostname: opencuria-workspace", text)
+                    assert identity != self.workspace_id
+                    assert "local-hostname: opencuria-workspace" in text
                     identities.append(identity)
                 elif name == "network-config":
-                    self.assertIn("10.100.0.2/30", text)
-                    self.assertIn("via: 10.100.0.1", text)
+                    assert "10.100.0.2/30" in text
+                    assert "via: 10.100.0.1" in text
                 else:
-                    self.assertIn("ssh-ed25519 test-runner-key", text)
-            self.assertEqual(iso.stat().st_mode & 0o777, 0o600)
+                    assert "ssh-ed25519 test-runner-key" in text
+            assert iso.stat().st_mode & 511 == 384
             work_dir = self.runtime._disk_dir / f"{self.workspace_id}-cloud-init"
-            self.assertFalse(work_dir.exists())
-        self.assertNotEqual(identities[0], identities[1])
+            assert not work_dir.exists()
+        assert identities[0] != identities[1]
 
 
 class QemuRuntimeHostDirectoryTests(unittest.TestCase):
@@ -226,9 +226,9 @@ class QemuRuntimeHostDirectoryTests(unittest.TestCase):
             finally:
                 os.umask(previous)
 
-            self.assertTrue(target.is_dir())
-            self.assertEqual(target.stat().st_mode & 0o777, 0o711)
-            self.assertEqual(target.parent.stat().st_mode & 0o777, 0o711)
+            assert target.is_dir()
+            assert target.stat().st_mode & 511 == 457
+            assert target.parent.stat().st_mode & 511 == 457
 
     def test_ensure_host_directory_wraps_permission_error_with_fix_hint(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -240,7 +240,7 @@ class QemuRuntimeHostDirectoryTests(unittest.TestCase):
                     "mkdir",
                     side_effect=PermissionError("permission denied"),
                 ),
-                self.assertRaises(RuntimeError) as ctx,
+                pytest.raises(RuntimeError) as ctx,
             ):
                 self.runtime._ensure_host_directory(
                     target,
@@ -249,8 +249,8 @@ class QemuRuntimeHostDirectoryTests(unittest.TestCase):
                     ),
                 )
 
-        self.assertIn(str(target), str(ctx.exception))
-        self.assertIn("sudo install -d -o $USER -g $USER -m 711", str(ctx.exception))
+        assert str(target) in str(ctx.value)
+        assert "sudo install -d -o $USER -g $USER -m 711" in str(ctx.value)
 
 
 class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
@@ -271,16 +271,16 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
             ) as ensure_mock:
                 resolved = self.runtime._resolve_build_base_image("ubuntu:24.04")
 
-            self.assertEqual(resolved, expected)
+            assert resolved == expected
             ensure_mock.assert_called_once_with("24.04")
 
     def test_resolve_build_base_image_rejects_non_ubuntu_distros(self) -> None:
         self.runtime._settings = SimpleNamespace(qemu_image_cache_dir="/tmp")
 
-        with self.assertRaises(RuntimeError) as ctx:
+        with pytest.raises(RuntimeError) as ctx:
             self.runtime._resolve_build_base_image("debian:12")
 
-        self.assertIn("Unsupported QEMU base distro", str(ctx.exception))
+        assert "Unsupported QEMU base distro" in str(ctx.value)
 
     def test_ensure_ubuntu_cloud_image_downloads_into_runner_image_cache(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -308,13 +308,11 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
             ):
                 target = self.runtime._ensure_ubuntu_cloud_image("24.04")
 
-            self.assertEqual(
-                target, images_dir / "ubuntu-24.04-server-cloudimg-amd64.img"
-            )
-            self.assertTrue(target.exists())
-            self.assertEqual(target.read_bytes(), b"chunk-1chunk-2")
+            assert target == images_dir / "ubuntu-24.04-server-cloudimg-amd64.img"
+            assert target.exists()
+            assert target.read_bytes() == b"chunk-1chunk-2"
             # A backing image: libvirt's QEMU user may read, never write it.
-            self.assertEqual(target.stat().st_mode & 0o777, 0o400)
+            assert target.stat().st_mode & 511 == 256
             ensure_dir_mock.assert_called_once()
             urlopen_mock.assert_called_once_with(
                 "https://cloud-images.ubuntu.com/releases/server/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img",
@@ -337,9 +335,9 @@ class QemuRuntimeArchiveTests(unittest.IsolatedAsyncioTestCase):
         await runtime.put_archive("instance-1", path, b"archive")
 
         ssh.run.assert_awaited_once_with("mkdir -p '/tmp/with'\"'\"'quote'", check=True)
-        self.assertEqual(
-            ssh.create_process.await_args.args[0],
-            "tar xf - -C '/tmp/with'\"'\"'quote'",
+        assert (
+            ssh.create_process.await_args.args[0]
+            == "tar xf - -C '/tmp/with'\"'\"'quote'"
         )
         process.stdin.write.assert_called_once_with(b"archive")
         process.wait.assert_awaited_once()
@@ -405,8 +403,8 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
                 disk.write(b"allocated")
             disk_stat = disk_path.stat()
             expected_used = disk_stat.st_blocks * 512
-            self.assertNotEqual(disk_stat.st_size, expected_used)
-            self.assertNotEqual(expected_used, 987654321)
+            assert disk_stat.st_size != expected_used
+            assert expected_used != 987654321
 
             self.runtime._disk_path = MagicMock(return_value=disk_path)
             domain = MagicMock()
@@ -431,20 +429,17 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
 
             usage = await self.runtime.get_workspace_usage("workspace")
 
-        self.assertEqual(
-            usage,
-            {
-                "cpu_time_ns": 123456,
-                "vcpu_count": 4,
-                "ram_used_bytes": 3 * 1024 * 1024,
-                "ram_total_bytes": 4 * 1024 * 1024,
-                "disk_used_bytes": expected_used,
-                "disk_total_bytes": 128 * 1024**3,
-                "guest_disk_total_bytes": 20000 * 1024,
-                "guest_disk_used_bytes": 15000 * 1024,
-                "guest_disk_free_bytes": 4000 * 1024,
-            },
-        )
+        assert usage == {
+            "cpu_time_ns": 123456,
+            "vcpu_count": 4,
+            "ram_used_bytes": 3 * 1024 * 1024,
+            "ram_total_bytes": 4 * 1024 * 1024,
+            "disk_used_bytes": expected_used,
+            "disk_total_bytes": 128 * 1024**3,
+            "guest_disk_total_bytes": 20000 * 1024,
+            "guest_disk_used_bytes": 15000 * 1024,
+            "guest_disk_free_bytes": 4000 * 1024,
+        }
         domain.blockInfo.assert_called_once_with("vda", 0)
         self.runtime.exec_command_wait.assert_awaited_once_with(
             "workspace", ["df", "-Pk", "/workspace"], max_output=64 * 1024
@@ -479,8 +474,8 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     usage = await self.runtime.get_workspace_usage("workspace")
 
-                self.assertEqual(usage["disk_total_bytes"], 16 * 1024**3)
-                self.assertNotIn("guest_disk_used_bytes", usage)
+                assert usage["disk_total_bytes"] == 16 * 1024**3
+                assert "guest_disk_used_bytes" not in usage
 
     async def test_usage_returns_host_disk_usage_for_stopped_domain(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -495,17 +490,14 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
 
             usage = await self.runtime.get_workspace_usage("workspace")
 
-        self.assertEqual(
-            usage,
-            {
-                "cpu_time_ns": 0,
-                "vcpu_count": 0,
-                "ram_used_bytes": 0,
-                "ram_total_bytes": 0,
-                "disk_used_bytes": expected_used,
-                "disk_total_bytes": 0,
-            },
-        )
+        assert usage == {
+            "cpu_time_ns": 0,
+            "vcpu_count": 0,
+            "ram_used_bytes": 0,
+            "ram_total_bytes": 0,
+            "disk_used_bytes": expected_used,
+            "disk_total_bytes": 0,
+        }
         domain.info.assert_not_called()
         domain.memoryStats.assert_not_called()
         domain.blockInfo.assert_not_called()
@@ -536,10 +528,10 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
 
             usage = await self.runtime.get_workspace_usage("workspace")
 
-        self.assertEqual(usage["disk_used_bytes"], expected_used)
-        self.assertEqual(usage["disk_total_bytes"], 16 * 1024**3)
-        self.assertEqual(domain.blockInfo.call_args_list[0].args, ("vda", 0))
-        self.assertEqual(domain.blockInfo.call_args_list[1].args, ("sda", 0))
+        assert usage["disk_used_bytes"] == expected_used
+        assert usage["disk_total_bytes"] == 16 * 1024**3
+        assert domain.blockInfo.call_args_list[0].args == ("vda", 0)
+        assert domain.blockInfo.call_args_list[1].args == ("sda", 0)
 
     async def test_usage_returns_none_when_overlay_stat_fails(self) -> None:
         for error in (
@@ -553,5 +545,5 @@ class QemuRuntimeUsageTests(unittest.IsolatedAsyncioTestCase):
 
                 usage = await self.runtime.get_workspace_usage("workspace")
 
-                self.assertIsNone(usage)
+                assert usage is None
                 self.runtime._get_domain.assert_not_called()

@@ -53,7 +53,7 @@ async def test_stage_unstage_discard_and_commit(ws: GitWorkspace, repo: str) -> 
 
 
 @pytest.mark.parametrize(
-    "repo_name,repo_email,author",
+    ("repo_name", "repo_email", "author"),
     [
         ("Repo Name", None, "Repo Name\x00fallback@example.com"),
         (None, "repo@example.com", "Fallback Name\x00repo@example.com"),
@@ -190,7 +190,7 @@ def remotes(ws: GitWorkspace, repo: str) -> str:
 
 
 @pytest.mark.parametrize(
-    "upstream,args,argv",
+    ("upstream", "args", "argv"),
     [
         ("fork", {}, ["git", "push"]),
         (None, {}, ["git", "push", "-u", "origin", "main"]),

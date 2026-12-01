@@ -82,7 +82,7 @@ async def test_pdf_text_and_dynamic_tool_conversion() -> None:
 
 
 @pytest.mark.parametrize(
-    "payload,match",
+    ("payload", "match"),
     [
         (b"%PDF-invalid", "malformed"),
         (pdf_bytes(encrypted=True), "Encrypted"),

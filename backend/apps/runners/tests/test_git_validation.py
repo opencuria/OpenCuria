@@ -9,7 +9,7 @@ from apps.runners.schemas.git import GitOperationIn
 
 
 @pytest.mark.parametrize(
-    "operation,args",
+    ("operation", "args"),
     [
         ("rm_rf_everything", {}),
         ("list_repos", {"env": {"GIT_DIR": "/tmp"}}),
@@ -30,7 +30,7 @@ def test_unknown_operations_and_free_arguments_are_rejected(operation, args):
 
 
 @pytest.mark.parametrize(
-    "operation,args",
+    ("operation", "args"),
     [
         ("stage", {}),
         ("stage", {"paths": "a.txt"}),

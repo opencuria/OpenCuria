@@ -497,7 +497,7 @@ def test_proxy_handles_fit_the_backend_contract(device_keys):
 
 
 @pytest.mark.parametrize(
-    "status,code,options,expected",
+    ("status", "code", "options", "expected"),
     [
         (410, "invalid_handle", {}, ("invalid", 0)),
         (410, "unregistered", {"provider_code": "apns_unregistered"}, ("invalid", 0)),
