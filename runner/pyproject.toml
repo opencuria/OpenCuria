@@ -5,10 +5,9 @@ python_classes = ["Test*", "*Tests"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
 
-# Same rules as the backend; Ruff's default set changes between releases.
 [tool.ruff]
-line-length = 88
+extend = "../ruff.toml"
 target-version = "py310"
 
-[tool.ruff.lint]
-select = ["E", "F", "I", "N", "W", "UP"]
+[tool.ruff.lint.isort]
+known-first-party = ["src", "tests"]

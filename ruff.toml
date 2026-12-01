@@ -1,0 +1,109 @@
+# Shared Ruff rules for backend/, runner/ and push-proxy/. Each project's
+# pyproject.toml extends this file and adds only its target version, first-party
+# packages and project excludes. The Ruff version is pinned in each
+# requirements-dev.txt and in CI.
+line-length = 88
+target-version = "py310"
+
+[lint]
+# Preview rules only where selected by their full code (PLR0914, PLR0916,
+# PLR1702); the formatter keeps its stable style.
+preview = true
+explicit-preview-rules = true
+select = [
+  "E", "W", "F", "I", "N", "UP", "B", "SIM", "RET", "C4", "PT", "S", "ASYNC",
+  "DJ", "BLE", "ERA", "C90",
+  "PLR0911", "PLR0912", "PLR0913", "PLR0914", "PLR0915", "PLR0916", "PLR0917",
+  "PLR1702",
+  "T10", "T20", "TID", "ARG", "RUF", "PGH", "PIE", "SLF", "DTZ", "ANN", "D", "FBT",
+  "PLE", "PLW", "PLC0415", "TRY", "PERF", "ISC", "INP", "A", "LOG", "G",
+]
+ignore = [
+  "TRY003", # Domain errors carry their message where they are raised.
+  "TRY301", # Raising inside try is how guarded blocks map errors.
+  "RUF012", # Class-level framework config (Django Meta, Ninja schemas).
+  "UP042",  # StrEnum would change str() and format() of persisted enum members.
+  "D105",   # Magic methods document themselves.
+  "D106",   # Nested Meta/Config classes.
+  "D107",   # __init__ is documented on the class.
+  # The formatter owns these.
+  "E501",
+  "ISC001",
+  "COM812",
+]
+
+[lint.per-file-ignores]
+"**/tests/**" = [
+  "S101",    # assert is how pytest checks
+  "PLR2004", # literal expectations
+  "PLR0913", # fixture injection
+  "PLR0917", # fixture injection
+  "ANN",
+  "D",
+  "PLC0415", # imports after monkeypatching/settings overrides
+  "SLF001",  # white-box assertions on internals
+  "FBT",
+  "ARG001",  # fixtures requested only for their side effect
+  "S105",    # fake secrets
+  "S106",    # fake secrets
+]
+"**/conftest.py" = [
+  "S101", "PLR2004", "PLR0913", "PLR0917", "ANN", "D", "PLC0415", "SLF001",
+  "FBT", "ARG001", "S105", "S106",
+]
+# Owners of banned APIs (flake8-tidy-imports.banned-api, TID251). An owner may
+# use only the banned API its comment names; the ignore covers the whole file,
+# so keep every other banned API out of it.
+# httpx.Client/AsyncClient: provider requests over pinned public egress.
+"backend/apps/harness/providers/egress.py" = ["TID251"]
+# httpx.AsyncClient: MCP servers on pinned public HTTPS (OAuth-bound servers).
+"backend/apps/harness/mcp_client/public_http.py" = ["TID251"]
+# httpx.AsyncClient: MCP servers reached through the workspace network.
+"backend/apps/harness/mcp_client/workspace_http.py" = ["TID251"]
+# httpx.Client: MCP OAuth discovery and token endpoints.
+"backend/apps/credentials/oauth/transport.py" = ["TID251"]
+# httpx.AsyncClient: the push proxy.
+"backend/apps/notifications/proxy.py" = ["TID251"]
+# httpx.AsyncClient: APNs/FCM delivery.
+"push-proxy/push_proxy/providers.py" = ["TID251"]
+# logging.getLogger: logging setup quiets third-party stdlib loggers.
+"push-proxy/push_proxy/__main__.py" = ["TID251"]
+# libvirt: the QEMU runtime modules that talk to libvirt.
+"runner/src/runtime/qemu/builds.py" = ["TID251"]
+"runner/src/runtime/qemu/display.py" = ["TID251"]
+"runner/src/runtime/qemu/host.py" = ["TID251"]
+"runner/src/runtime/qemu/image_instances.py" = ["TID251"]
+"runner/src/runtime/qemu/lifecycle.py" = ["TID251"]
+"runner/src/runtime/qemu/network.py" = ["TID251"]
+"runner/src/runtime/qemu/observation.py" = ["TID251"]
+"runner/src/runtime/qemu/windows_install.py" = ["TID251"]
+
+[lint.pydocstyle]
+convention = "pep257"
+
+# Budgets; these are Ruff's defaults, written out so they cannot drift.
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-returns = 6
+max-branches = 12
+max-args = 5
+max-locals = 15
+max-statements = 50
+max-bool-expr = 5
+max-positional-args = 5
+max-nested-blocks = 5
+
+[lint.flake8-tidy-imports.banned-api]
+"requests".msg = "Use httpx through the module that owns the egress."
+"urllib.request".msg = "Use httpx through the module that owns the egress."
+"httpx.Client".msg = "Only the egress/transport module that owns a client creates it."
+"httpx.AsyncClient".msg = "Only the egress/transport module that owns a client creates it."
+"logging.getLogger".msg = "Log with structlog."
+"time.sleep".msg = "Never block the event loop: await asyncio.sleep()."
+"pickle".msg = "Unsafe deserialization: use JSON or a typed schema."
+"os.system".msg = "Use subprocess with an argument list and no shell."
+"django.apps.apps.get_model".msg = "Import the model; the app registry hides dependencies."
+"asyncio.get_event_loop".msg = "Use asyncio.get_running_loop() or asyncio.run()."
+"libvirt".msg = "libvirt belongs to the runner's QEMU runtime (runner/src/runtime/qemu)."
