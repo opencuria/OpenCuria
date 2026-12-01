@@ -128,9 +128,7 @@ async def create_harness_session(
             )
         except Exception:
             # No empty chat stays behind when the first run is refused.
-            await ConversationService().discard_empty_chat(
-                session.id, service.delete_session
-            )
+            await ConversationService().discard_empty_chat(session)
             raise
         fresh = await sync_to_async(ConversationService().get_session)(session.id)
         return Status(

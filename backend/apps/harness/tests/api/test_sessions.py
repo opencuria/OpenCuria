@@ -20,6 +20,7 @@ from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.part_repository import HarnessPartRepository
 from apps.harness.tests.fakes import FakeProvider, drop_emit
 from apps.harness.tests.helpers import api_client
+from common.exceptions import ServiceUnavailableError
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -505,6 +506,32 @@ def test_missing_model_is_explained_and_leaves_no_chat(api_setup, monkeypatch):
     assert body["detail"].startswith("No model selected.")
     assert str(api_setup["org"].id) not in body["detail"]
     # The refused first prompt does not leave an empty chat in the sidebar.
+    assert not HarnessSession.objects.filter(workspace=api_setup["owned"]).exists()
+
+
+def test_unavailable_worker_leaves_no_empty_chat(api_setup, monkeypatch):
+    """The cleanup must not need the execution worker that refused the run."""
+    service = HarnessService(emit=drop_emit)
+
+    async def unavailable(*_args, **_kwargs):
+        raise ServiceUnavailableError(
+            "Agent execution is unavailable. Try again shortly.",
+            code="execution_unavailable",
+        )
+
+    monkeypatch.setattr(service, "start_run", unavailable)
+    monkeypatch.setattr(service, "delete_session", unavailable)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+
+    response = client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "worker down"}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "execution_unavailable"
     assert not HarnessSession.objects.filter(workspace=api_setup["owned"]).exists()
 
 

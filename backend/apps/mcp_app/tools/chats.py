@@ -364,9 +364,7 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             skill_ids=list(session.skill_ids or []),
         )
     except Exception:
-        await ConversationService().discard_empty_chat(
-            session.id, service.delete_session
-        )
+        await ConversationService().discard_empty_chat(session)
         raise
     await wait_for_chat(ctx, session.id, args.get("wait_seconds", 0))
 

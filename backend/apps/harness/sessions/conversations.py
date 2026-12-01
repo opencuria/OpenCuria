@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from types import SimpleNamespace
@@ -114,22 +114,25 @@ class ConversationService:
         self.get_session(session_id)
         return self.messages.list_timeline_for_session(session_id)
 
-    async def discard_empty_chat(
-        self,
-        session_id: uuid.UUID,
-        delete_session: Callable[[uuid.UUID], Awaitable[None]],
-    ) -> None:
-        """Delete a just-created chat whose first run never started.
+    async def discard_empty_chat(self, session: HarnessSession) -> None:
+        """Delete a just-created chat whose first run was never admitted.
 
-        Best effort: a chat that already holds messages is kept, and a failed
-        cleanup only logs, so the caller can report the original error.
+        Deletes here under the admission lock rather than through the
+        execution worker, which may be the reason the run was refused. A chat
+        that holds messages or was admitted (busy) is kept. Best effort: a
+        failed cleanup only logs, so the caller can report the original error.
         """
         try:
-            messages = await sync_to_async(self.list_timeline_messages)(session_id)
-            if not messages:
-                await delete_session(session_id)
+            deleted = await sync_to_async(self.discard_unstarted)(
+                session.id,
+                workspace_id=session.workspace_id,
+                organization_id=session.organization_id,
+                release=lambda: True,
+            )
+            if deleted:
+                await self.events.emit(session.workspace_id)
         except Exception:
-            log.warning("empty_chat_cleanup_failed", session_id=str(session_id))
+            log.warning("empty_chat_cleanup_failed", session_id=str(session.id))
 
     def list_todos(self, session_id: uuid.UUID) -> list[dict[str, Any]]:
         """Return persisted todos of a session as plain dicts."""
