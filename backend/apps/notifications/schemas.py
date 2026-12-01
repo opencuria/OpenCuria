@@ -45,9 +45,8 @@ class DeviceRegistrationIn(Schema):
 
 
 class ActivityRegistrationIn(Schema):
-    """An ActivityKit activity and the proxy handle of its push token."""
+    """The proxy handle of the current Live Activity's push token."""
 
-    activity_id: str = Field(min_length=1, max_length=255)
     push_handle: str = Field(
         min_length=1, max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE
     )

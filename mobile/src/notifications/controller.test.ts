@@ -218,7 +218,6 @@ describe("native notification lifecycle", () => {
     );
     expect(test.api.registerActivity).toHaveBeenLastCalledWith(
       deviceId,
-      "activity-one",
       "handle-activity-activity-token-a-server-key",
     );
     test.handle.token.mockResolvedValue("activity-token-b");
@@ -226,7 +225,6 @@ describe("native notification lifecycle", () => {
     await test.controller.refresh();
     expect(test.api.registerActivity).toHaveBeenLastCalledWith(
       deviceId,
-      "activity-one",
       "handle-activity-activity-token-b-server-key",
     );
     expect(test.proxy.register).toHaveBeenCalledWith(
@@ -255,7 +253,6 @@ describe("native notification lifecycle", () => {
     expect(test.api.registerActivity).toHaveBeenCalledTimes(2);
     expect(test.api.registerActivity).toHaveBeenLastCalledWith(
       deviceId,
-      "activity-one",
       "handle-activity-activity-token-a-rotated-key",
     );
     test.controller.dispose();

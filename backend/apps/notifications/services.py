@@ -93,9 +93,7 @@ class NotificationService:
         device = self.repo.device(device_id, user.id, org_id)
         if device.platform != "ios" or not device.live_activities_enabled:
             raise ValueError("Live Activities are disabled for this device")
-        self.repo.update_activity(
-            device, data.activity_id, encrypt_value(data.push_handle)
-        )
+        self.repo.update_activity(device, encrypt_value(data.push_handle))
         self.repo.enqueue_reconcile(device, {"organization_id": str(org_id)})
 
     def unregister(self, user: User, org_id: uuid.UUID, device_id: uuid.UUID) -> None:

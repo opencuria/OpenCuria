@@ -54,10 +54,6 @@ class Migration(migrations.Migration):
                 ),
                 ("live_activities_enabled", models.BooleanField(default=False)),
                 (
-                    "activity_id",
-                    models.CharField(blank=True, default="", max_length=255),
-                ),
-                (
                     "encrypted_activity_handle",
                     models.TextField(blank=True, default=""),
                 ),

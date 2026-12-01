@@ -84,7 +84,7 @@ def test_device_api_enforces_scope_and_never_echoes_handles(
     assert (
         client.put(
             f"{path}activity/",
-            data=json.dumps({"activity_id": "a", "push_handle": "h"}),
+            data=json.dumps({"push_handle": "h"}),
             content_type="application/json",
             **other_headers,
         ).status_code
@@ -242,7 +242,7 @@ def test_repeated_activity_registration_keeps_one_reconcile(setup, device):
             user,
             org.id,
             device.id,
-            ActivityRegistrationIn(activity_id="a", push_handle=f"handle-{index}"),
+            ActivityRegistrationIn(push_handle=f"handle-{index}"),
         )
     (job,) = PushDelivery.objects.all()
     assert job.kind == "activity" and job.event_key.startswith("reconcile:")
@@ -254,5 +254,5 @@ def test_repeated_activity_registration_keeps_one_reconcile(setup, device):
             user,
             org.id,
             device.id,
-            ActivityRegistrationIn(activity_id="a", push_handle="handle"),
+            ActivityRegistrationIn(push_handle="handle"),
         )

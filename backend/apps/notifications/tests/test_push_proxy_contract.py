@@ -210,7 +210,7 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
                 user,
                 org.id,
                 device.id,
-                ActivityRegistrationIn(activity_id="a", push_handle=activity),
+                ActivityRegistrationIn(push_handle=activity),
             )
             delivery = NotificationDelivery(PushProxyClient(http))
             await drain(delivery)
@@ -453,7 +453,7 @@ def test_proxy_handles_fit_the_backend_contract(device_keys):
     )
     assert len(longest) <= HANDLE_MAX_LENGTH
     DeviceRegistrationIn(platform="android", push_handle=longest)
-    ActivityRegistrationIn(activity_id="a", push_handle=longest)
+    ActivityRegistrationIn(push_handle=longest)
 
 
 @pytest.mark.parametrize(

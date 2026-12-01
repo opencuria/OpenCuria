@@ -80,7 +80,6 @@ export interface OpenCuriaClient {
     unregisterDevice(id: string, signal?: AbortSignal): Promise<void>;
     registerActivity(
       id: string,
-      activityId: string,
       pushHandle: string,
       signal?: AbortSignal,
     ): Promise<void>;
@@ -229,10 +228,10 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
         ),
       unregisterDevice: (id, signal) =>
         api.delete<void>(`/notifications/devices/${segment(id)}/`, signal),
-      registerActivity: (id, activityId, pushHandle, signal) =>
+      registerActivity: (id, pushHandle, signal) =>
         api.put<void>(
           `/notifications/devices/${segment(id)}/activity/`,
-          { activity_id: activityId, push_handle: pushHandle },
+          { push_handle: pushHandle },
           signal,
         ),
       activity: (id, signal) =>

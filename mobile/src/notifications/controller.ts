@@ -376,7 +376,6 @@ export class NotificationController {
       return;
     await this.client.notifications.registerActivity(
       this.preferences.deviceId,
-      id,
       handle,
     );
     if (!this.disposed && this.activity?.id === id) this.activityHandle = handle;

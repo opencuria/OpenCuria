@@ -149,7 +149,7 @@ def test_activity_handle_registration_updates_and_ends_in_background(
         user,
         org.id,
         device.id,
-        ActivityRegistrationIn(activity_id="activity-1", push_handle="activity-handle"),
+        ActivityRegistrationIn(push_handle="activity-handle"),
     )
     assert asyncio.run(delivery.process_one())
     update = sent(transport, "activity")[-1]

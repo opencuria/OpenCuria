@@ -295,11 +295,7 @@ describe("mobile notification API", () => {
     };
     await client.notifications.capabilities();
     await client.notifications.registerDevice("device/id", registration);
-    await client.notifications.registerActivity(
-      "device/id",
-      "activity-id",
-      "activity-handle",
-    );
+    await client.notifications.registerActivity("device/id", "activity-handle");
     await client.notifications.activity("device/id");
     await client.notifications.unregisterDevice("device/id");
     expect(fetch.mock.calls[1]).toMatchObject([
@@ -310,10 +306,7 @@ describe("mobile notification API", () => {
       "https://api.example/curia/api/v1/notifications/devices/device%2Fid/activity/",
       {
         method: "PUT",
-        body: JSON.stringify({
-          activity_id: "activity-id",
-          push_handle: "activity-handle",
-        }),
+        body: JSON.stringify({ push_handle: "activity-handle" }),
       },
     ]);
     expect(fetch.mock.calls[4]?.[1]?.method).toBe("DELETE");

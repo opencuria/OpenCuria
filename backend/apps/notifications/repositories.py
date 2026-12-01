@@ -85,7 +85,7 @@ class NotificationRepository:
             PushDelivery.objects.filter(device__in=previous).delete()
             previous.delete()
         if existing and not fields.get("live_activities_enabled"):
-            fields.update(activity_id="", encrypted_activity_handle="")
+            fields.update(encrypted_activity_handle="")
         fields["notifications_enabled_at"] = (
             (
                 existing.notifications_enabled_at
@@ -111,12 +111,9 @@ class NotificationRepository:
         return device
 
     @staticmethod
-    def update_activity(
-        device: MobileDevice, activity_id: str, encrypted_handle: str
-    ) -> None:
+    def update_activity(device: MobileDevice, encrypted_handle: str) -> None:
         """Replace an activity handle atomically; never keep old destinations."""
         MobileDevice.objects.filter(id=device.id).update(
-            activity_id=activity_id,
             encrypted_activity_handle=encrypted_handle,
             last_seen_at=timezone.now(),
         )
@@ -131,7 +128,7 @@ class NotificationRepository:
         """A stale proxy response cannot remove a newly rotated handle."""
         MobileDevice.objects.filter(
             id=device_id, encrypted_activity_handle=encrypted_handle
-        ).update(activity_id="", encrypted_activity_handle="")
+        ).update(encrypted_activity_handle="")
 
     @staticmethod
     def clear_push_handle(device_id: uuid.UUID, encrypted_handle: str) -> None:
