@@ -39,6 +39,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         // Camera, photo library and microphone strings come from the
         // expo-image-picker plugin below. Apps agents publish run inside
         // OpenCuria (like Expo Go) and may ask for these when opened.
+        // The share sheet of chat images and workspace files offers
+        // "Save Image", which iOS refuses to run without this string.
+        NSPhotoLibraryAddUsageDescription:
+          "Save images you share from OpenCuria to your photo library.",
         NSLocationWhenInUseUsageDescription:
           "Share your location with apps you open in OpenCuria.",
         NSCalendarsUsageDescription:
