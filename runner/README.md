@@ -59,12 +59,14 @@ the runner host at the provider where possible.
   commands; issued commands and agent runs are never replayed.
 - Keep `RUNNER_STATE_DIR` together with disks and snapshots across upgrades. Never
   share it between runners or delete it to resolve a failed operation.
-- Images count as ready only with a verified `.manifest.json`; cloning checks size
-  and SHA-256 first.
+- Images count as ready only with a verified `.manifest.json`; every new
+  workspace or clone on a published image checks its size and SHA-256 first. A
+  publication's digest covers the bytes read back from storage after the flush.
 - Disks, images and seed media hold tenant data. Storage directories are `0711`
-  and files `0600` (enforced on start). libvirt hands images to the QEMU user
-  while a VM runs, so the runner must run as root, as the installed unit does
-  (`UMask=0077`).
+  and files `0600` (enforced on start); published images and the cloud image
+  cache are `0400`. libvirt hands images to the QEMU user while a VM runs (it
+  can read but never write a backing image), so the runner must run as root, as
+  the installed unit does (`UMask=0077`).
 
 ## Code map
 

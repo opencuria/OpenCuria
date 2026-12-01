@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import uuid
 import xml.etree.ElementTree as ET
@@ -12,6 +11,7 @@ from pathlib import Path
 
 import asyncssh
 import libvirt
+import structlog
 
 from ..base import (
     PROBE_OUTPUT_LIMIT,
@@ -23,6 +23,8 @@ from .guest_os import LINUX
 from .host import workspace_status
 from .lifecycle import QemuLifecycle
 from .storage import storage_mutation
+
+logger = structlog.get_logger(__name__)
 
 # Guest filesystem whose usage is reported with the VM metrics.
 _GUEST_DISK_PATH = "/workspace"
@@ -262,6 +264,24 @@ class QemuObservation(QemuLifecycle):
         except Exception:
             return None
 
+    def _report_invalid_publication(
+        self, path: str, stat: os.stat_result, error: Exception
+    ) -> None:
+        """Log each distinct mismatch of a publication once per runner process."""
+        reported = self.__dict__.setdefault("_invalid_publications", set())
+        evidence = (path, str(error))
+        if evidence in reported:
+            return
+        reported.add(evidence)
+        logger.warning(
+            "image_publication_invalid",
+            path=path,
+            reason=str(error),
+            size=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+            ctime_ns=stat.st_ctime_ns,
+        )
+
     @storage_mutation
     async def inventory(self) -> RuntimeInventory:
         """Inspect all owned directories and all libvirt disk references recursively."""
@@ -391,18 +411,9 @@ class QemuObservation(QemuLifecycle):
                     stat = path.stat()
                     inspect_filesystem(path, str(stat.st_dev))
                     marker = path.with_suffix(".manifest.json")
-                    has_marker = marker.exists() or marker.is_symlink()
-                    try:
-                        manifest = (
-                            json.loads(marker.read_text())
-                            if has_marker and not marker.is_symlink()
-                            else None
-                        )
-                    except (OSError, ValueError, UnicodeError):
-                        manifest = None
-                    return stat, manifest, has_marker
+                    return stat, marker.exists() or marker.is_symlink()
 
-                stat, manifest, has_marker = await asyncio.to_thread(inspect_file)
+                stat, has_marker = await asyncio.to_thread(inspect_file)
                 resource.allocated_bytes = stat.st_blocks * 512
                 resource.logical_bytes = stat.st_size
                 resource.metadata = {
@@ -413,21 +424,17 @@ class QemuObservation(QemuLifecycle):
                 resource.virtual_bytes = info.get("virtual-size")
                 if has_marker:
                     try:
-                        if (
-                            not isinstance(manifest, dict)
-                            or manifest.get("image_path") != key
-                            or manifest.get("size_bytes") != stat.st_size
-                            or manifest.get("sha256")
-                            != await asyncio.to_thread(self._publication_digest, path)
-                            or info.get("backing-filename")
-                            or info.get("full-backing-filename")
-                        ):
-                            raise ValueError("Invalid publication marker")
-                    except (OSError, ValueError, TypeError):
+                        manifest = await asyncio.to_thread(
+                            self._verify_publication, path, info
+                        )
+                        if manifest is None:
+                            raise ValueError("Publication marker disappeared")
+                    except (OSError, ValueError, TypeError) as error:
                         # Readiness is not graph completeness. A damaged marker
                         # cannot hide a readable image's physical dependents or
                         # block cleanup of every unrelated workspace on the host.
                         resource.metadata["diagnostic_code"] = "invalid_publication"
+                        self._report_invalid_publication(key, stat, error)
                     else:
                         resource.metadata = {
                             **manifest,

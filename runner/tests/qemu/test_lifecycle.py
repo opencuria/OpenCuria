@@ -125,7 +125,7 @@ async def test_small_workspace_requests_reject_before_allocating_disk_or_network
         disk = r._disk_path("clone")
         assert (await r._image_info(disk))["virtual-size"] == 2 * 1024**3
         assert disk.stat().st_mode & 0o777 == 0o600
-        assert target.stat().st_mode & 0o777 == 0o600
+        assert target.stat().st_mode & 0o777 == 0o400
     finally:
         await r.remove_workspace("clone")
         overlay.unlink()
@@ -622,3 +622,30 @@ async def test_same_id_remove_then_create_clears_disk_iso_key(tmp_path):
     domain.create.assert_called_once()
     info = await r._image_info(r._disk_path(workspace_id))
     assert info.get("backing-filename")
+
+
+async def test_workspace_on_a_mismatched_publication_is_refused_before_allocation(
+    builder,
+):
+    r = builder
+    unpublished = r._resolve_build_base_image.return_value
+    r._build_image_dir.mkdir()
+    target = r._build_image_dir / f"{uuid.uuid4()}.qcow2"
+    await r._publish_image(unpublished, target, {"operation_id": "build"})
+    target.chmod(0o600)
+    with target.open("r+b") as stream:
+        stream.seek(-1, 2)
+        stream.write(b"!")  # same size; only the digest can tell
+    networks = {n.name() for n in r._libvirt_conn().listAllNetworks(0)}
+    with pytest.raises(OperationRejectedError, match="sha256") as invalid:
+        await r.create_workspace(
+            WorkspaceConfig(workspace_id="on-corrupt", image=str(target))
+        )
+    assert invalid.value.code == "image_invalid"
+    assert not r._disk_path("on-corrupt").exists()
+    assert {n.name() for n in r._libvirt_conn().listAllNetworks(0)} == networks
+    # Unpublished bases (cloud images) carry no marker and stay usable.
+    overlay = await r._create_overlay_disk(
+        "on-cloud-image", disk_size_gb=1, base_image=str(unpublished)
+    )
+    assert overlay.exists()

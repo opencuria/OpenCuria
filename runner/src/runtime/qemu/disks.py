@@ -23,7 +23,7 @@ from ..diagnostics import (
 )
 from .guest_os import LINUX, GuestOS, SeedSpec, guest_for
 from .host import QemuHost
-from .storage import FILE_MODE
+from .storage import FILE_MODE, IMAGE_FILE_MODE
 
 logger = structlog.get_logger(__name__)
 
@@ -62,6 +62,14 @@ class QemuDisks(QemuHost):
         info = await self._image_info(Path(backing))
         if info.get("format") != "qcow2":
             raise OperationRejectedError(IMAGE_INVALID, "QEMU base image must be QCOW2")
+        try:
+            # A publication must still match its marker before anything builds
+            # on it; unpublished bases (cloud images, source disks) have none.
+            await asyncio.to_thread(self._verify_publication, Path(backing), info)
+        except (OSError, ValueError) as exc:
+            raise OperationRejectedError(
+                IMAGE_INVALID, f"Invalid published image manifest: {exc}"
+            ) from exc
         disk_size_bytes = disk_size_gb * 1024**3
         if disk_size_bytes < int(info["virtual-size"]):
             minimum = (int(info["virtual-size"]) + 1024**3 - 1) // 1024**3
@@ -169,7 +177,7 @@ class QemuDisks(QemuHost):
                             break
                         f.write(chunk)
             validate(tmp_target)
-            tmp_target.chmod(FILE_MODE)
+            tmp_target.chmod(IMAGE_FILE_MODE)
             with tmp_target.open("rb") as downloaded:
                 os.fsync(downloaded.fileno())
             try:

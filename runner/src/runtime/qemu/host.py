@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import stat
+import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -22,7 +25,7 @@ from .guest_os import (
 )
 from .host_input_guard import HostInputGuard
 from .network_filter import GuestNetwork, interface_xml
-from .storage import ensure_directory, restrict_tree
+from .storage import ensure_directory, restrict_tree, sha256_digest
 from .windows_media import WindowsMedia
 
 logger = structlog.get_logger(__name__)
@@ -168,8 +171,6 @@ class QemuHost:
     _build_image_dir: Path = Path("/var/lib/opencuria/base-images")
 
     def __init__(self, settings: RunnerSettings) -> None:
-        import threading
-
         self._publication_hash_cache: dict[str, tuple[tuple, str]] = {}
         self._publication_hash_lock = threading.Lock()
         self._settings = settings
@@ -375,6 +376,87 @@ class QemuHost:
                 IMAGE_INVALID, "Image guest OS does not match the request"
             )
         return guest_for(recorded)
+
+    def _publication_digest(self, path: Path) -> str:
+        """Cache content verification only for unchanged regular publications.
+
+        Open without following symlinks and compare descriptor/path stat before
+        and after reading. ctime prevents same-size/mtime replacement reuse.
+        No cache is used for active workspace disks or mutable image info.
+        """
+        # Initialized lazily for runtimes constructed without __init__ in tests.
+        if not hasattr(self, "_publication_hash_lock"):
+            self._publication_hash_cache = {}
+            self._publication_hash_lock = threading.Lock()
+
+        def identity(value: os.stat_result) -> tuple[int, ...]:
+            return (
+                value.st_dev,
+                value.st_ino,
+                value.st_size,
+                value.st_mtime_ns,
+                value.st_ctime_ns,
+            )
+
+        with self._publication_hash_lock:
+            before = path.stat(follow_symlinks=False)
+            if not stat.S_ISREG(before.st_mode):
+                raise ValueError("Publication is not a regular file")
+            key = str(path.absolute())
+            signature = identity(before)
+            cached = self._publication_hash_cache.get(key)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                opened = os.fstat(stream.fileno())
+                if not stat.S_ISREG(opened.st_mode) or identity(opened) != signature:
+                    raise ValueError("Publication changed during inspection")
+                digest = (
+                    cached[1]
+                    if cached and cached[0] == signature
+                    else sha256_digest(stream)
+                )
+                if (
+                    identity(os.fstat(stream.fileno())) != signature
+                    or identity(path.stat(follow_symlinks=False)) != signature
+                ):
+                    self._publication_hash_cache.pop(key, None)
+                    raise ValueError("Publication changed during verification")
+            # Bound memory even if an operator creates many immutable images.
+            if len(self._publication_hash_cache) >= 1024:
+                self._publication_hash_cache.clear()
+            self._publication_hash_cache[key] = (signature, digest)
+            return digest
+
+    def _verify_publication(self, path: Path, info: dict) -> dict | None:
+        """Return the manifest of a publication that matches its marker exactly.
+
+        ``None`` means *path* has no marker (cloud images, workspace disks).
+        A marker must name this path, its size and SHA-256, and the image
+        (``qemu-img info`` in *info*) must be self-contained. Every mismatch
+        raises ``ValueError`` naming it; nothing may build on such an image.
+        Blocking: hashes the file unless the digest cache is current.
+        """
+        marker = path.with_suffix(".manifest.json")
+        if marker.is_symlink():
+            raise ValueError("Publication marker is a symlink")
+        if not marker.exists():
+            return None
+        manifest = json.loads(marker.read_text())
+        if not isinstance(manifest, dict):
+            raise ValueError("Publication marker is malformed")
+        if manifest.get("image_path") != str(path.absolute()):
+            raise ValueError("Publication marker names another image")
+        if manifest.get("size_bytes") != path.stat().st_size:
+            raise ValueError("Publication size differs from its marker")
+        if info.get("backing-filename") or info.get("full-backing-filename"):
+            raise ValueError("Published image must be self-contained")
+        digest = self._publication_digest(path)
+        if manifest.get("sha256") != digest:
+            raise ValueError(
+                f"Publication sha256 {digest} differs from its marker "
+                f"{manifest.get('sha256')}"
+            )
+        return manifest
 
     def _get_domain(self, instance_id: str) -> libvirt.virDomain:
         """Look up a libvirt domain by instance_id."""

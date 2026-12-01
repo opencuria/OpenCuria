@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -251,29 +250,10 @@ class QemuImageInstances(QemuImageBuilds):
             raise OperationRejectedError(
                 IMAGE_INVALID, "Clone requires a published image manifest"
             )
-
-        def validate_publication() -> None:
-            manifest = json.loads(
-                snapshot_path.with_suffix(".manifest.json").read_text()
-            )
-            if (
-                manifest.get("image_path") != str(snapshot_path)
-                or manifest.get("size_bytes") != snapshot_path.stat().st_size
-                or manifest.get("sha256") != self._publication_digest(snapshot_path)
-            ):
-                raise OperationRejectedError(
-                    IMAGE_INVALID, "Invalid published image manifest"
-                )
-
-        await asyncio.to_thread(validate_publication)
-        info = await self._image_info(snapshot_path)
-        if info.get("backing-filename") or info.get("full-backing-filename"):
-            raise OperationRejectedError(
-                IMAGE_INVALID, "Published image must be self-contained"
-            )
         guest = await asyncio.to_thread(self._image_guest, snapshot_path, guest_os)
         # Use the same exclusive sparse overlay publication as fresh guests.
-        # Too-small requests fail before allocating a disk or network.
+        # It verifies the publication against its marker; invalid images and
+        # too-small requests fail before allocating a disk or network.
         new_disk = await self._create_overlay_disk(
             new_instance_id,
             disk_size_gb=qemu_disk_size_gb,

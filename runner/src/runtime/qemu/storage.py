@@ -2,7 +2,8 @@
 
 Workspace disks, captured images, image caches and seed media hold tenant data
 (credentials, SSH keys, repositories), so other local users must not read
-them. Files are owner-only. While a domain runs, libvirt's dynamic ownership
+them. Files are owner-only; backing images are read-only even for their owner.
+While a domain runs, libvirt's dynamic ownership
 hands each of its images (overlay, backing chain, seed ISO) to the QEMU user
 and keeps the mode, so QEMU can still open them. Storage directories only let
 others traverse to known names, which QEMU needs; nobody else can list them.
@@ -136,6 +137,10 @@ logger = structlog.get_logger(__name__)
 
 #: Workspace storage files: owner read/write only.
 FILE_MODE = 0o600
+#: Immutable backing images (publications, cloud image cache): owner read only.
+#: libvirt hands a backing image to the QEMU user and keeps the mode, so every
+#: QEMU process can read it but none can open it for writing.
+IMAGE_FILE_MODE = 0o400
 #: Storage directories: owner full access, others traverse without listing.
 DIRECTORY_MODE = 0o711
 

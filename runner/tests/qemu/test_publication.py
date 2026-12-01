@@ -138,6 +138,7 @@ async def test_clone_rejects_invalid_publication_before_allocating_guest(
     marker = target.with_suffix(".manifest.json")
     manifest = json.loads(marker.read_text())
     if corruption == "bytes":
+        target.chmod(0o600)  # publications are read-only, even for their owner
         with target.open("r+b") as stream:
             stream.seek(-1, 2)
             stream.write(b"!")
@@ -577,3 +578,118 @@ async def test_reservation_and_cleanup_crash_windows_do_not_strand_recovery(
         assert (stage / "intent.json").exists()
     else:
         assert not stage.exists()
+
+
+def _corrupt_keeping_size(path: Path) -> None:
+    """Change one byte in place, as an overriding writer would, size unchanged."""
+    path.chmod(0o600)
+    with path.open("r+b") as stream:
+        stream.seek(-1, 2)
+        last = stream.read(1)
+        stream.seek(-1, 2)
+        stream.write(bytes([last[0] ^ 0xFF]))
+
+
+async def test_publications_are_read_only_so_the_qemu_user_cannot_write_them(
+    tmp_path,
+):
+    r = make_runtime(tmp_path)
+    source = r._disk_path("source")
+    qcow(source)
+    r._build_image_dir.mkdir()
+    for target in (
+        r._build_image_dir / f"{uuid.uuid4()}.qcow2",
+        r._snapshot_dir / "capture.qcow2",
+    ):
+        await r._publish_image(source, target, {"operation_id": str(target)})
+        # libvirt chowns backing images to the QEMU user and keeps the mode.
+        assert target.stat().st_mode & 0o777 == 0o400
+    # The writable source disk keeps its mode.
+    assert source.stat().st_mode & 0o200
+
+
+async def test_commit_certifies_only_bytes_read_back_from_storage(
+    tmp_path, monkeypatch
+):
+    from src.runtime.qemu import publication
+
+    r = make_runtime(tmp_path)
+    source = r._disk_path("source")
+    qcow(source)
+    target = r._snapshot_dir / "target.qcow2"
+    dropped = []
+    fadvise = os.posix_fadvise
+
+    def spy(fd, offset, length, advice):
+        dropped.append((os.fstat(fd).st_ino, offset, length, advice))
+        return fadvise(fd, offset, length, advice)
+
+    monkeypatch.setattr(os, "posix_fadvise", spy)
+    manifest = await r._publish_image(source, target, {"operation_id": "ok"})
+    # The second pass ran on the flushed target after dropping its cached pages.
+    assert (target.stat().st_ino, 0, 0, os.POSIX_FADV_DONTNEED) in dropped
+    digest = subprocess.run(
+        ["sha256sum", str(target)], check=True, capture_output=True, text=True
+    ).stdout.split()[0]
+    assert manifest["sha256"] == digest
+
+    # Storage returning other bytes than the converter wrote fails the commit
+    # instead of publishing a marker that a later inventory must reject.
+    monkeypatch.setattr(publication, "sha256_digest", lambda stream: "0" * 64)
+    lost = r._snapshot_dir / "lost.qcow2"
+    with pytest.raises(RuntimeError, match="differ after the flush"):
+        await r._publish_image(source, lost, {"operation_id": "lost"})
+    assert not lost.exists()
+    assert not lost.with_suffix(".manifest.json").exists()
+    assert not list(r._snapshot_dir.glob(".publication-*"))
+    scan = await r.inventory()
+    assert scan.complete, scan.errors
+    ready = {item.resource_id for item in scan.resources if item.state == "ready"}
+    assert str(target) in ready
+
+
+async def test_valid_publication_stays_ready_across_restarts_and_eviction(tmp_path):
+    r = make_runtime(tmp_path)
+    source = r._disk_path("source")
+    qcow(source)
+    r._build_image_dir.mkdir()
+    target = r._build_image_dir / f"{uuid.uuid4()}.qcow2"
+    await r._publish_image(source, target, {"operation_id": "build"})
+    for _restart in range(2):
+        fd = os.open(target, os.O_RDONLY)
+        try:
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        finally:
+            os.close(fd)
+        # A restarted runner starts with an empty digest cache.
+        r._publication_hash_cache.clear()
+        scan = await r.inventory()
+        assert scan.complete, scan.errors
+        image = next(i for i in scan.resources if i.resource_id == str(target))
+        assert image.state == "ready"
+        assert "diagnostic_code" not in image.metadata
+
+
+async def test_inventory_reports_a_mismatched_publication_once_with_evidence(
+    tmp_path,
+):
+    from structlog.testing import capture_logs
+
+    r = make_runtime(tmp_path)
+    source = r._disk_path("source")
+    qcow(source)
+    target = r._snapshot_dir / "published.qcow2"
+    manifest = await r._publish_image(source, target, {"operation_id": "capture"})
+    _corrupt_keeping_size(target)
+    with capture_logs() as logs:
+        for _scan in range(2):
+            scan = await r.inventory()
+            image = next(i for i in scan.resources if i.resource_id == str(target))
+            assert image.metadata["diagnostic_code"] == "invalid_publication"
+            assert image.state != "ready"
+    warnings = [e for e in logs if e["event"] == "image_publication_invalid"]
+    assert len(warnings) == 1
+    assert warnings[0]["path"] == str(target)
+    assert manifest["sha256"] in warnings[0]["reason"]
+    assert r._publication_digest(target) in warnings[0]["reason"]
+    assert warnings[0]["size"] == target.stat().st_size

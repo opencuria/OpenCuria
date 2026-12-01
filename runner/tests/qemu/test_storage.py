@@ -331,20 +331,20 @@ async def test_image_manager_never_bypasses_latest_scrub_proof(cached_clean):
 def test_publication_hash_cache_invalidates_same_size_and_mtime(tmp_path, monkeypatch):
     import os
 
-    from src.runtime.qemu import publication
+    from src.runtime.qemu import host
 
     r = make_runtime(tmp_path)
     disk = r._snapshot_dir / "publication.qcow2"
     disk.write_bytes(b"original")
     original_stat = disk.stat()
-    digest = publication.sha256_digest
+    digest = host.sha256_digest
     calls = []
 
     def counted(stream):
         calls.append(True)
         return digest(stream)
 
-    monkeypatch.setattr(publication, "sha256_digest", counted)
+    monkeypatch.setattr(host, "sha256_digest", counted)
     expected = r._publication_digest(disk)
     assert r._publication_digest(disk) == expected
     assert len(calls) == 1

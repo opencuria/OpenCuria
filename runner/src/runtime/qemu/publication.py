@@ -11,65 +11,28 @@ from pathlib import Path
 from ..recovery import RecoveryConflictError
 from .guest_os import guest_for
 from .lifecycle import QemuLifecycle
-from .storage import FILE_MODE, sha256_digest, storage_mutation
+from .storage import IMAGE_FILE_MODE, sha256_digest, storage_mutation
 
 
 class QemuPublication(QemuLifecycle):
     """Publish, verify and recover image files under the managed roots."""
 
-    def _publication_digest(self, path: Path) -> str:
-        """Cache content verification only for unchanged regular publications.
+    def _stored_publication_digest(self, path: Path) -> str:
+        """Hash a flushed publication as written and as storage returns it.
 
-        Open without following symlinks and compare descriptor/path stat before
-        and after reading. ctime prevents same-size/mtime replacement reuse.
-        No cache is used for active workspace disks or mutable image info.
+        The first pass reads what the converter left in the page cache, the
+        second drops the file's clean pages and reads the stored bytes. A
+        marker must never certify bytes that storage did not keep: that would
+        surface only after eviction as an unrecoverable invalid publication.
         """
-        import os
-        import stat
-        import threading
-
-        # Initialized lazily for runtimes constructed without __init__ in tests.
-        if not hasattr(self, "_publication_hash_lock"):
-            self._publication_hash_cache = {}
-            self._publication_hash_lock = threading.Lock()
-
-        def identity(value):
-            return (
-                value.st_dev,
-                value.st_ino,
-                value.st_size,
-                value.st_mtime_ns,
-                value.st_ctime_ns,
-            )
-
-        with self._publication_hash_lock:
-            before = path.stat(follow_symlinks=False)
-            if not stat.S_ISREG(before.st_mode):
-                raise ValueError("Publication is not a regular file")
-            key = str(path.absolute())
-            signature = identity(before)
-            cached = self._publication_hash_cache.get(key)
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, "rb") as stream:
-                opened = os.fstat(stream.fileno())
-                if not stat.S_ISREG(opened.st_mode) or identity(opened) != signature:
-                    raise ValueError("Publication changed during inspection")
-                digest = (
-                    cached[1]
-                    if cached and cached[0] == signature
-                    else sha256_digest(stream)
-                )
-                if (
-                    identity(os.fstat(stream.fileno())) != signature
-                    or identity(path.stat(follow_symlinks=False)) != signature
-                ):
-                    self._publication_hash_cache.pop(key, None)
-                    raise ValueError("Publication changed during verification")
-            # Bound memory even if an operator creates many immutable images.
-            if len(self._publication_hash_cache) >= 1024:
-                self._publication_hash_cache.clear()
-            self._publication_hash_cache[key] = (signature, digest)
-            return digest
+        written = self._publication_digest(path)
+        with path.open("rb") as stream:
+            # Clean pages only: the caller has fsynced the file.
+            os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+            stored = sha256_digest(stream)
+        if stored != written:
+            raise RuntimeError("Published image bytes differ after the flush")
+        return written
 
     def _publication_stage(self, target: Path, operation_id: str) -> Path:
         """Locate one operation's private staging area without searching storage."""
@@ -397,15 +360,16 @@ class QemuPublication(QemuLifecycle):
 
         def commit(info: dict) -> dict:
             nonlocal marker_published
-            # Owner-only; libvirt hands images to the QEMU user while in use.
-            temp.chmod(FILE_MODE)
+            # Read-only before it is visible: libvirt hands backing images to
+            # the QEMU user, which must never be able to open one for writing.
+            temp.chmod(IMAGE_FILE_MODE)
             with temp.open("rb") as stream:
                 os.fsync(stream.fileno())
             os.link(temp, target)  # exclusive, never replaces a published inode
             owned[target] = owned[temp]
             published = {
                 **manifest,
-                "sha256": self._publication_digest(target),
+                "sha256": self._stored_publication_digest(target),
                 "version": 1,
                 "image_path": str(target),
                 "size_bytes": target.stat().st_size,

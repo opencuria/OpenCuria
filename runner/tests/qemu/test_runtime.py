@@ -313,6 +313,8 @@ class QemuRuntimeBuildBaseImageTests(unittest.TestCase):
             )
             self.assertTrue(target.exists())
             self.assertEqual(target.read_bytes(), b"chunk-1chunk-2")
+            # A backing image: libvirt's QEMU user may read, never write it.
+            self.assertEqual(target.stat().st_mode & 0o777, 0o400)
             ensure_dir_mock.assert_called_once()
             urlopen_mock.assert_called_once_with(
                 "https://cloud-images.ubuntu.com/releases/server/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img",
