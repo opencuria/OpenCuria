@@ -27,6 +27,7 @@ export interface MobileDevice {
   live_activities_enabled: boolean;
 }
 
+/** One run on the Live Activity: running, waiting or checked off. */
 export interface AgentActivityRow {
   sessionId: string;
   workspaceId: string;
@@ -39,12 +40,22 @@ export interface AgentActivityRow {
     | "completed"
     | "error"
     | "interrupted";
+  /** ISO 8601 time a checked-off run finished; `null` while it runs or waits. */
+  finishedAt: string | null;
 }
 
+/**
+ * The single Live Activity of a device. Rows list running and waiting runs
+ * first (attention first), then runs that finished in the last 30 minutes and
+ * are still unread, most recent first; the counts include rows left out.
+ */
 export interface AgentActivitySnapshot {
   organizationId: string;
   deviceId: string;
+  /** Running and waiting runs. */
   activeCount: number;
+  /** Checked-off runs. */
+  finishedCount: number;
   activities: AgentActivityRow[];
   updatedAt: string;
 }
