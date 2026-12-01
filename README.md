@@ -57,7 +57,8 @@ The control plane lives in `/opt/opencuria` (`compose.yml`, `.env`; back up the
 `.env`, it holds the database password and encryption key; apply changes with
 `docker compose up -d` there), the runner in `/opt/opencuria/runner` (settings in
 its `.env`, see [runner/README.md](runner/README.md); Windows 11 images need a
-Windows 11 ISO in `RUNNER_WINDOWS_ISO`).
+Windows 11 ISO in `RUNNER_WINDOWS_ISO`), a push proxy in
+`/opt/opencuria/push-proxy` (back up its `.env` and `secrets/`).
 
 To use your own reverse proxy instead of the bundled Caddy, remove
 `COMPOSE_PROFILES=proxy` from `.env`. The web app listens on `127.0.0.1:8080` and the
