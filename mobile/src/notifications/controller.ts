@@ -330,13 +330,17 @@ export class NotificationController {
       null;
     for (const duplicate of instances.filter((item) => item.id !== current?.id))
       await duplicate.end();
-    if (!snapshot.activeCount) {
+    // Checked-off runs keep the activity up; it ends once no row is left.
+    if (!snapshot.activities.length) {
       await this.endActivities();
       return;
     }
+    // Only a run in progress starts one, and only while the app is open.
     const activity =
       current ??
-      (this.native.isActive() ? await this.live.start(snapshot) : null);
+      (snapshot.activeCount && this.native.isActive()
+        ? await this.live.start(snapshot)
+        : null);
     if (!activity) return;
     if (this.stopped) {
       await activity.end();

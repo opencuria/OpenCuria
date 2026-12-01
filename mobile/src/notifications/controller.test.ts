@@ -17,13 +17,31 @@ const row = {
   title: "Build feature",
   workspaceName: "Workspace",
   phase: "running" as const,
+  finishedAt: null,
 };
 const snapshot: AgentActivitySnapshot = {
   deviceId,
   organizationId,
   activeCount: 1,
+  finishedCount: 0,
   activities: [row],
   updatedAt: new Date().toISOString(),
+};
+/** The run finished and nobody has read its chat yet. */
+const checkedOff: AgentActivitySnapshot = {
+  ...snapshot,
+  activeCount: 0,
+  finishedCount: 1,
+  activities: [
+    { ...row, phase: "completed", finishedAt: "2026-12-01T12:00:00Z" },
+  ],
+};
+/** The chat was read, or the run finished more than 30 minutes ago. */
+const empty: AgentActivitySnapshot = {
+  ...snapshot,
+  activeCount: 0,
+  finishedCount: 0,
+  activities: [],
 };
 
 function setup(
@@ -234,6 +252,49 @@ describe("native notification lifecycle", () => {
     expect(
       test.cleanups.every((cleanup) => cleanup.mock.calls.length === 1),
     ).toBe(true);
+  });
+
+  it("keeps the Live Activity up for checked-off runs and ends it once none are left", async () => {
+    const test = setup({
+      deviceId,
+      notifications: false,
+      liveActivities: true,
+    });
+    await test.controller.start();
+    expect(test.live.start).toHaveBeenCalledWith(snapshot);
+    // In the background the server updates it; the app reconciles on foreground.
+    test.native.isActive.mockReturnValue(false);
+    test.api.activity.mockResolvedValue(checkedOff);
+    test.listeners["foreground"]!();
+    await vi.waitFor(() =>
+      expect(test.handle.update).toHaveBeenLastCalledWith(checkedOff),
+    );
+    expect(test.handle.end).not.toHaveBeenCalled();
+    test.api.activity.mockResolvedValue(empty);
+    await test.controller.refresh();
+    expect(test.handle.end).toHaveBeenCalledOnce();
+    expect(test.live.start).toHaveBeenCalledOnce();
+    test.controller.dispose();
+  });
+
+  it("starts a Live Activity only for runs in progress", async () => {
+    const test = setup({
+      deviceId,
+      notifications: false,
+      liveActivities: true,
+    });
+    test.api.activity.mockResolvedValue(checkedOff);
+    await test.controller.start();
+    expect(test.live.start).not.toHaveBeenCalled();
+    expect(test.api.registerActivity).not.toHaveBeenCalled();
+    test.api.activity.mockResolvedValue(snapshot);
+    test.native.isActive.mockReturnValue(false);
+    await test.controller.refresh();
+    expect(test.live.start).not.toHaveBeenCalled();
+    test.native.isActive.mockReturnValue(true);
+    await test.controller.refresh();
+    expect(test.live.start).toHaveBeenCalledWith(snapshot);
+    test.controller.dispose();
   });
 
   it("registers the Live Activity token again when the server key changes", async () => {
