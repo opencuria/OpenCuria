@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend, jwt_signing_key
 from apps.accounts.models import User
+from apps.accounts.repositories import UserRepository
 from common.exceptions import AuthenticationError
 
 pytestmark = pytest.mark.django_db
@@ -177,3 +178,26 @@ def test_token_rejections(
             "code": "authentication_error",
         }
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("token_type", ["access", "refresh"])
+def test_a_password_change_ends_existing_sessions(user: User, token_type: str) -> None:
+    """Stolen tokens die with the password, whichever tool changed it."""
+    backend = DjangoJWTBackend()
+    tokens = backend.generate_tokens(user)
+    token = getattr(tokens, f"{token_type}_token")
+    validate = (
+        backend.validate_access_token
+        if token_type == "access"
+        else backend.refresh_tokens
+    )
+    validate(token)
+
+    user.set_password("a-new-password")
+    user.save(update_fields=["password"])
+
+    with pytest.raises(AuthenticationError) as error:
+        validate(token)
+    assert error.value.message == "Session ended. Please sign in again."
+    fresh = backend.generate_tokens(UserRepository.get_by_id(user.id))
+    assert backend.validate_access_token(fresh.access_token) == user
