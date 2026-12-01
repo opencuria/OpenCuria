@@ -86,16 +86,22 @@ def activity_snapshot(
     }
 
 
+def current_rows(
+    activity: ConversationActivityService, device: MobileDevice
+) -> tuple[list[ActivityRow], list[ActivityRow]]:
+    """The device's running and waiting rows and its checked-off rows, read now."""
+    org_id, user_id = device.organization_id, device.user_id
+    return (
+        activity.active_rows(org_id, user_id),
+        activity.finished_rows(org_id, user_id, since=activity_cutoff()),
+    )
+
+
 def current_snapshot(
     activity: ConversationActivityService, device: MobileDevice
 ) -> dict[str, Any]:
     """The device's Live Activity state, read now."""
-    org_id, user_id = device.organization_id, device.user_id
-    return activity_snapshot(
-        device,
-        activity.active_rows(org_id, user_id),
-        activity.finished_rows(org_id, user_id, since=activity_cutoff()),
-    )
+    return activity_snapshot(device, *current_rows(activity, device))
 
 
 def collapse_id(event_key: str) -> str:

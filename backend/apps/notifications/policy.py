@@ -41,8 +41,15 @@ def activity_cutoff(now: datetime | None = None) -> datetime:
 
 
 def activity_expiry(finished_at: datetime) -> datetime:
-    """When a run that finished at *finished_at* leaves the Live Activity."""
-    return finished_at + ACTIVITY_RETENTION
+    """When a run that finished at *finished_at* leaves the Live Activity.
+
+    Rounded up to the second, so that one refresh covers every run that
+    finished within the same second.
+    """
+    expiry = finished_at + ACTIVITY_RETENTION
+    if expiry.microsecond:
+        expiry = expiry.replace(microsecond=0) + timedelta(seconds=1)
+    return expiry
 
 
 def registration_auth_hash(user: AbstractBaseUser) -> str:

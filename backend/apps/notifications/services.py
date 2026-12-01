@@ -14,6 +14,7 @@ from common.utils import encrypt_value, hash_token
 from .configuration import PushSettings, get_push_settings
 from .messages import current_snapshot
 from .models import MobileDevice
+from .outbox import activity_refresh
 from .policy import MAX_DEVICES_PER_MEMBER, registration_auth_hash
 from .repositories import NotificationRepository
 from .schemas import ActivityRegistrationIn, DeviceRegistrationIn
@@ -95,7 +96,7 @@ class NotificationService:
         if device.platform != "ios" or not device.live_activities_enabled:
             raise ValueError("Live Activities are disabled for this device")
         self.repo.update_activity(device, encrypt_value(data.push_handle))
-        self.repo.enqueue_reconcile(device, {"organization_id": str(org_id)})
+        self.repo.enqueue_reconcile(device, activity_refresh(device))
 
     def unregister(self, user: User, org_id: uuid.UUID, device_id: uuid.UUID) -> None:
         """Revoke this installation, even after organization membership removal."""

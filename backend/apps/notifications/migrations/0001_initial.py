@@ -57,6 +57,7 @@ class Migration(migrations.Migration):
                     "encrypted_activity_handle",
                     models.TextField(blank=True, default=""),
                 ),
+                ("activity_timestamp", models.PositiveBigIntegerField(default=0)),
                 (
                     "auth_hash",
                     models.CharField(blank=True, default="", max_length=64),

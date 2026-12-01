@@ -1,8 +1,10 @@
 """Disposable organizations, devices and device keys for native delivery tests."""
 
+import asyncio
 import base64
 import json
 import os
+import time
 import uuid
 from dataclasses import dataclass
 from unittest.mock import AsyncMock
@@ -22,6 +24,7 @@ from apps.organizations.models import Membership, Organization
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 
+from ..models import PushDelivery
 from ..proxy import DeliveryResult
 from ..schemas import DeviceRegistrationIn
 from ..services import NotificationService
@@ -158,6 +161,29 @@ def finish(message, reason="stop", error=""):
     message.error = error
     message.completed_at = timezone.now()
     message.save(update_fields=["finish", "error", "completed_at"])
+
+
+def deferred_delay() -> float | None:
+    """Seconds until the next job put back for iOS ordering is due, if any."""
+    job = (
+        PushDelivery.objects.filter(status="pending", error_code="activity_ordering")
+        .order_by("available_at")
+        .first()
+    )
+    if job is None:
+        return None
+    return max(0.0, (job.available_at - timezone.now()).total_seconds())
+
+
+def drain(delivery) -> None:
+    """Deliver every due job, waiting out pushes put back to the next second."""
+    while True:
+        while asyncio.run(delivery.process_one()):
+            pass
+        delay = deferred_delay()
+        if delay is None:
+            return
+        time.sleep(delay)
 
 
 def fake_proxy(result=DeliveryResult("sent")):

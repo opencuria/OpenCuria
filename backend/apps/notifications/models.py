@@ -39,6 +39,9 @@ class MobileDevice(models.Model):
     notifications_enabled_at = models.DateTimeField(null=True, blank=True)
     live_activities_enabled = models.BooleanField(default=False)
     encrypted_activity_handle = models.TextField(blank=True, default="")
+    #: Unix second of the last Live Activity push. iOS ignores a push whose
+    #: timestamp is not newer than the last one it applied.
+    activity_timestamp = models.PositiveBigIntegerField(default=0)
     auth_hash = models.CharField(max_length=64, blank=True, default="")
     last_seen_at = models.DateTimeField(default=timezone.now)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -54,6 +57,8 @@ class PushDelivery(models.Model):
         max_length=8, choices=[("alert", "Alert"), ("activity", "Activity")]
     )
     payload = models.JSONField(default=dict)
+    #: pending, sent, failed, expired, or superseded (an activity refresh that
+    #: another push of the same device's current state covered).
     status = models.CharField(max_length=10, default="pending", db_index=True)
     attempts = models.PositiveIntegerField(default=0)
     #: The next attempt, not before this time.

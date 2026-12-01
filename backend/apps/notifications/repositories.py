@@ -15,6 +15,7 @@ from common.exceptions import NotFoundError
 from .models import MobileDevice, PushDelivery
 
 RECONCILE_PREFIX = "reconcile:"
+EXPIRY_PREFIX = "expire:"
 
 
 class NotificationRepository:
@@ -239,6 +240,72 @@ class NotificationRepository:
             claim_token=None,
             available_at=timezone.now() + timedelta(seconds=delay),
         )
+
+    @staticmethod
+    def defer(job: PushDelivery, delay: int, code: str = "") -> None:
+        """Release a claimed job unattempted; it is due again in *delay* seconds."""
+        PushDelivery.objects.filter(id=job.id, claim_token=job.claim_token).update(
+            attempts=F("attempts") - 1,
+            error_code=code[:64],
+            locked_until=None,
+            claim_token=None,
+            available_at=timezone.now() + timedelta(seconds=delay),
+        )
+
+    @staticmethod
+    def due_activity(job: PushDelivery) -> list[tuple[uuid.UUID, dict]]:
+        """The device's other due activity jobs, with their payloads.
+
+        The claim's per-device lease keeps other workers off them.
+        """
+        return list(
+            PushDelivery.objects.filter(
+                device_id=job.device_id,
+                kind="activity",
+                status="pending",
+                available_at__lte=timezone.now(),
+            )
+            .exclude(id=job.id)
+            .values_list("id", "payload")
+        )
+
+    @staticmethod
+    def supersede(job_ids: list[uuid.UUID]) -> None:
+        """Settle activity jobs that a push of the current state covered."""
+        PushDelivery.objects.filter(id__in=job_ids, status="pending").update(
+            status="superseded", locked_until=None, claim_token=None
+        )
+
+    @staticmethod
+    def stamp_activity(device_id: uuid.UUID, timestamp: int) -> None:
+        """Record a Live Activity push's timestamp before sending it."""
+        MobileDevice.objects.filter(
+            id=device_id, activity_timestamp__lt=timestamp
+        ).update(activity_timestamp=timestamp)
+
+    @staticmethod
+    @transaction.atomic
+    def schedule_expiry(
+        device: MobileDevice, due_at: datetime | None, payload: dict
+    ) -> None:
+        """Keep one future activity refresh, at *due_at*; none when it is None.
+
+        Replaces the device's other future expiry refreshes.
+        """
+        key = f"{EXPIRY_PREFIX}{int(due_at.timestamp())}" if due_at else ""
+        PushDelivery.objects.filter(
+            device=device,
+            event_key__startswith=EXPIRY_PREFIX,
+            status="pending",
+            available_at__gt=timezone.now(),
+        ).exclude(event_key=key).delete()
+        if due_at:
+            PushDelivery.objects.get_or_create(
+                device=device,
+                event_key=key,
+                kind="activity",
+                defaults={"payload": payload, "available_at": due_at, "due_at": due_at},
+            )
 
     @staticmethod
     def activity_devices(*, seen_since: datetime) -> list[MobileDevice]:

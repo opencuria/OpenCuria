@@ -23,10 +23,11 @@ from ..messages import MAX_ACTIVITY_ROWS, activity_snapshot, encode
 from ..models import MobileDevice, PushDelivery
 from ..outbox import NotificationOutbox
 from ..policy import CLAIM_LEASE
+from ..proxy import DeliveryResult
 from ..repositories import NotificationRepository
 from ..schemas import ActivityRegistrationIn
 from ..services import NotificationService
-from .conftest import fake_proxy, finish, sent
+from .conftest import drain, fake_proxy, finish, sent
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -77,11 +78,6 @@ def mark_read(session: HarnessSession) -> None:
     """Read the chat like any client does (the feed fan-out is stubbed)."""
     events = ConversationEvents(emit=AsyncMock())
     ConversationService(events=events).mark_session_read(session.id)
-
-
-def drain(delivery: NotificationDelivery) -> None:
-    while asyncio.run(delivery.process_one()):
-        pass
 
 
 def shown(transport, keys) -> list[tuple[str, dict]]:
@@ -217,6 +213,7 @@ def test_checked_off_runs_keep_the_activity_up_until_their_chat_is_read(
     assert ended.dismissal_date == ended.timestamp
     assert device_keys.open(ended.payload)["activities"] == []
     assert len(ended.payload) == len(failed.payload)
+    assert running.timestamp < failed.timestamp < ended.timestamp
     device.refresh_from_db()
     assert device.encrypted_activity_handle == ""
 
@@ -238,29 +235,46 @@ def test_reading_one_chat_leaves_the_other_checked_off_run(setup, device, device
     assert phases(snapshot) == [("Fix tests", "interrupted")]
 
 
+def expiries(device: MobileDevice) -> list[PushDelivery]:
+    """The device's pending refreshes that take a checked-off run off."""
+    return list(
+        PushDelivery.objects.filter(
+            device=device, event_key__startswith="expire:", status="pending"
+        )
+    )
+
+
+def finished_ago(message: HarnessMessage, age: timedelta) -> None:
+    HarnessMessage.objects.filter(id=message.id).update(
+        completed_at=timezone.now() - age
+    )
+    message.refresh_from_db()
+
+
 def test_a_checked_off_run_leaves_when_its_time_is_up(setup, device, device_keys):
     _, _, _, session, message = setup
     with_activity(device)
     complete(session, message)
-    message.refresh_from_db()
-    expiry = PushDelivery.objects.get(event_key=f"expire:{message.id}")
-    assert expiry.kind == "activity"
-    assert expiry.payload == {"organization_id": str(device.organization_id)}
-    due = message.completed_at + policy.ACTIVITY_RETENTION
-    assert expiry.available_at == expiry.due_at == due
     transport = fake_proxy()
     delivery = NotificationDelivery(transport)
     drain(delivery)
-    expiry.refresh_from_db()
-    assert expiry.status == "pending" and expiry.attempts == 0
     assert sent(transport, "activity")[-1].type == "activity_update"
+    # Showing the checked-off run scheduled the refresh that takes it off.
+    message.refresh_from_db()
+    (expiry,) = expiries(device)
+    due = policy.activity_expiry(message.completed_at)
+    assert expiry.event_key == f"expire:{int(due.timestamp())}"
+    assert expiry.kind == "activity" and expiry.attempts == 0
+    assert expiry.payload == {"organization_id": str(device.organization_id)}
+    assert expiry.available_at == expiry.due_at == due
+    drain(delivery)
+    assert len(sent(transport, "activity")) == 1  # Not due yet.
 
     # The retention period passes: the scheduled refresh ends the activity.
-    finished_at = timezone.now() - policy.ACTIVITY_RETENTION - timedelta(seconds=5)
-    HarnessMessage.objects.filter(id=message.id).update(completed_at=finished_at)
+    finished_ago(message, policy.ACTIVITY_RETENTION + timedelta(seconds=5))
     PushDelivery.objects.filter(id=expiry.id).update(
-        available_at=finished_at + policy.ACTIVITY_RETENTION,
-        due_at=finished_at + policy.ACTIVITY_RETENTION,
+        available_at=policy.activity_expiry(message.completed_at),
+        due_at=policy.activity_expiry(message.completed_at),
     )
     drain(delivery)
     expiry.refresh_from_db()
@@ -269,6 +283,16 @@ def test_a_checked_off_run_leaves_when_its_time_is_up(setup, device, device_keys
     assert ended.type == "activity_end"
     assert ended.dismissal_date == ended.timestamp
     assert device_keys.open(ended.payload)["activities"] == []
+    assert expiries(device) == []
+
+
+def test_runs_finishing_in_one_second_leave_with_one_refresh():
+    first = datetime(2026, 12, 1, 12, 0, 0, 1000, tzinfo=UTC)
+    last = first.replace(microsecond=999999)
+    assert policy.activity_expiry(first) == policy.activity_expiry(last)
+    assert policy.activity_expiry(last) >= last + policy.ACTIVITY_RETENTION
+    exact = first.replace(microsecond=0)
+    assert policy.activity_expiry(exact) == exact + policy.ACTIVITY_RETENTION
 
 
 def test_the_retention_period_is_one_setting(setup, device, device_keys, monkeypatch):
@@ -281,19 +305,136 @@ def test_the_retention_period_is_one_setting(setup, device, device_keys, monkeyp
     drain(NotificationDelivery(transport))
     (ended,) = sent(transport, "activity")
     assert ended.type == "activity_end"
+    assert expiries(device) == []
 
 
-def test_expiry_is_scheduled_for_activities_started_later(setup, device):
-    """A Live Activity started after the run finished still drops it in time."""
-    _, _, _, session, message = setup
-    assert not device.encrypted_activity_handle
+def test_an_activity_started_later_still_drops_an_earlier_run_in_time(
+    setup, device, device_keys
+):
+    """Expiry follows what a push shows, even for runs older than repair's window."""
+    org, user, _, session, message = setup
     complete(session, message)
-    assert PushDelivery.objects.filter(
-        device=device, event_key=f"expire:{message.id}", kind="activity"
-    ).exists()
-    assert not PushDelivery.objects.filter(
-        device=device, event_key=f"finished:{message.id}", kind="activity"
-    ).exists()
+    assert not PushDelivery.objects.filter(device=device, kind="activity").exists()
+    finished_ago(message, timedelta(minutes=20))
+    another_run(setup, "Fix tests")
+    # The app starts an activity for the new run and registers its token.
+    NotificationService().register_activity(
+        user, org.id, device.id, ActivityRegistrationIn(push_handle="activity-handle")
+    )
+    transport = fake_proxy()
+    drain(NotificationDelivery(transport))
+    (update,) = sent(transport, "activity")
+    assert phases(device_keys.open(update.payload)) == [
+        ("Fix tests", "running"),
+        ("Build feature", "completed"),
+    ]
+    (expiry,) = expiries(device)
+    assert expiry.due_at == policy.activity_expiry(message.completed_at)
+
+
+def test_the_next_expiry_follows_the_rows_including_hidden_ones(
+    setup, device, device_keys
+):
+    _, _, _, session, message = setup
+    with_activity(device)
+    complete(session, message)
+    finished_ago(message, timedelta(minutes=25))
+    for index in range(MAX_ACTIVITY_ROWS):
+        complete(*another_run(setup, f"Run {index}"))
+    transport = fake_proxy()
+    delivery = NotificationDelivery(transport)
+    drain(delivery)
+    snapshot = device_keys.open(sent(transport, "activity")[-1].payload)
+    assert snapshot["finishedCount"] == MAX_ACTIVITY_ROWS + 1
+    assert "Build feature" not in {title for title, _ in phases(snapshot)}
+    (expiry,) = expiries(device)
+    assert expiry.due_at == policy.activity_expiry(message.completed_at)
+
+    # Reading the oldest run moves the refresh to the next run that leaves.
+    mark_read(session)
+    drain(delivery)
+    (expiry,) = expiries(device)
+    oldest = HarnessMessage.objects.filter(
+        session__title="Run 0", role="assistant"
+    ).get()
+    assert expiry.due_at == policy.activity_expiry(oldest.completed_at)
+
+
+def test_pushes_to_one_activity_never_share_a_timestamp(setup, device, device_keys):
+    """iOS ignores a push that is not newer than the last; wait for the next second."""
+    _, _, _, session, message = setup
+    with_activity(device)
+    other, other_message = another_run(setup, "Fix tests")
+    transport = fake_proxy()
+    delivery = NotificationDelivery(transport)
+    complete(session, message)
+    drain(delivery)
+    (first,) = sent(transport, "activity")
+    device.refresh_from_db()
+    assert device.activity_timestamp == first.timestamp
+    complete(other, other_message)
+    # Still the second of the last push: put back without counting an attempt.
+    last = int(timezone.now().timestamp()) + 1
+    MobileDevice.objects.filter(id=device.id).update(activity_timestamp=last)
+    while asyncio.run(delivery.process_one()):
+        pass
+    job = PushDelivery.objects.get(
+        device=device, kind="activity", event_key=f"finished:{other_message.id}"
+    )
+    assert (job.status, job.attempts, job.error_code) == (
+        "pending",
+        0,
+        "activity_ordering",
+    )
+    assert job.available_at > timezone.now()
+    assert len(sent(transport, "activity")) == 1
+    drain(delivery)
+    first, second = sent(transport, "activity")
+    assert second.timestamp > last
+    assert phases(device_keys.open(second.payload)) == [
+        ("Fix tests", "completed"),
+        ("Build feature", "completed"),
+    ]
+    job.refresh_from_db()
+    assert (job.status, job.attempts, job.error_code) == ("sent", 1, "")
+    device.refresh_from_db()
+    assert device.activity_timestamp == second.timestamp
+
+
+def test_one_push_covers_every_due_refresh_of_the_device(setup, device, device_keys):
+    _, _, _, session, message = setup
+    with_activity(device)
+    other, other_message = another_run(setup, "Fix tests")
+    complete(session, message)
+    complete(other, other_message)
+    mark_read(session)
+    transport = fake_proxy()
+    drain(NotificationDelivery(transport))
+    (update,) = sent(transport, "activity")
+    assert phases(device_keys.open(update.payload)) == [("Fix tests", "completed")]
+    jobs = PushDelivery.objects.filter(device=device, kind="activity").exclude(
+        event_key__startswith="expire:"
+    )
+    assert sorted(jobs.values_list("status", flat=True)) == [
+        "sent",
+        "superseded",
+        "superseded",
+    ]
+
+
+def test_a_failed_push_leaves_the_other_refreshes_due(setup, device):
+    _, _, _, session, message = setup
+    with_activity(device)
+    other, other_message = another_run(setup, "Fix tests")
+    complete(session, message)
+    complete(other, other_message)
+    transport = fake_proxy(DeliveryResult("retry", "proxy_unreachable"))
+    delivery = NotificationDelivery(transport)
+    while asyncio.run(delivery.process_one()):
+        pass
+    jobs = PushDelivery.objects.filter(device=device, kind="activity")
+    assert set(jobs.values_list("status", flat=True)) == {"pending"}
+    assert expiries(device) == []
 
 
 def test_reads_refresh_only_activities_showing_that_finished_run(setup, device):

@@ -49,7 +49,7 @@ from ..proxy import MAX_RESPONSE_BYTES, ProxyMessage, PushProxyClient, classify
 from ..schemas import HANDLE_MAX_LENGTH, ActivityRegistrationIn, DeviceRegistrationIn
 from ..services import NotificationService
 from ..vapid import TOKEN_LIFETIME, derive_identity
-from .conftest import PROXY_URL, finish, registration
+from .conftest import PROXY_URL, deferred_delay, finish, registration
 
 PUSH_PROXY_ROOT = Path(__file__).resolve().parents[4] / "push-proxy"
 APP_ID = "com.opencuria.mobile"
@@ -186,8 +186,14 @@ async def proxy_handle(
 
 
 async def drain(delivery: NotificationDelivery) -> None:
-    while await delivery.process_one():
-        pass
+    """Deliver every due job, waiting out pushes put back to the next second."""
+    while True:
+        while await delivery.process_one():
+            pass
+        delay = await sync_to_async(deferred_delay)()
+        if delay is None:
+            return
+        await asyncio.sleep(delay)
 
 
 @pytest.mark.parametrize(

@@ -26,11 +26,13 @@ from . import messages
 from .configuration import get_push_settings
 from .encryption import ACTIVITY_PADDED_SIZE, ALERT_PADDED_SIZE, encrypt
 from .models import MobileDevice, PushDelivery
+from .outbox import activity_refresh
 from .policy import (
     ACTIVITY_STALE_SECONDS,
     CLAIM_LEASE,
     DELIVERY_LIFETIME,
     MAX_ATTEMPTS,
+    activity_expiry,
     registration_auth_hash,
     registration_cutoff,
     retry_delay,
@@ -88,6 +90,9 @@ class NotificationDelivery:
     async def _settle(
         self, job: PushDelivery, result: DeliveryResult, expires_at: datetime
     ) -> None:
+        if result.status == "deferred":
+            await sync_to_async(self.repo.defer)(job, result.retry_after, result.code)
+            return
         if result.status != "retry":
             status = "sent" if result.status == "sent" else "failed"
             await sync_to_async(self.repo.settle)(job, status, result.code)
@@ -138,7 +143,7 @@ class NotificationDelivery:
         if not device.encryption_key or not device.encrypted_auth_secret:
             return DeliveryResult("failed", "encryption_key_missing")
         if job.kind == "activity":
-            return await self._deliver_activity(device, ttl)
+            return await self._deliver_activity(job, device, ttl)
         return await self._deliver_alert(
             job, device, source[0] if source else None, ttl
         )
@@ -193,20 +198,33 @@ class NotificationDelivery:
             )
         return result
 
-    async def _deliver_activity(self, device: MobileDevice, ttl: int) -> DeliveryResult:
+    async def _deliver_activity(
+        self, job: PushDelivery, device: MobileDevice, ttl: int
+    ) -> DeliveryResult:
         """Show the device's current rows; end the activity once none are left.
 
         Ending dismisses it at once: an ended activity cannot be updated, so
-        it stays active while checked-off runs remain.
+        it stays active while checked-off runs remain. One push covers every
+        refresh of the device that is due, since it shows the current rows.
         """
         if not device.live_activities_enabled or not device.encrypted_activity_handle:
             return DeliveryResult("failed", "activity_disabled")
-        snapshot = await sync_to_async(messages.current_snapshot)(self.activity, device)
-        ending = not snapshot["activities"]
         now = int(timezone.now().timestamp())
+        if now <= device.activity_timestamp:
+            # iOS ignores a push that is not newer than the last one, so the
+            # state of this second goes out in the next.
+            return DeliveryResult("deferred", "activity_ordering", retry_after=1)
+        covered = await sync_to_async(self.repo.due_activity)(job)
+        active, finished = await sync_to_async(messages.current_rows)(
+            self.activity, device
+        )
+        snapshot = messages.activity_snapshot(device, active, finished)
+        ending = not snapshot["activities"]
+        handle = device.encrypted_activity_handle
+        await sync_to_async(self.repo.stamp_activity)(device.id, now)
         result = await self.proxy.send(
             ProxyMessage(
-                handle=decrypt_value(device.encrypted_activity_handle),
+                handle=decrypt_value(handle),
                 type="activity_end" if ending else "activity_update",
                 payload=self._seal(device, snapshot, ACTIVITY_PADDED_SIZE),
                 ttl=ttl,
@@ -216,8 +234,20 @@ class NotificationDelivery:
             )
         )
         if result.status == "invalid" or ending and result.status == "sent":
-            await sync_to_async(self.repo.clear_activity)(
-                device.id, device.encrypted_activity_handle
+            await sync_to_async(self.repo.clear_activity)(device.id, handle)
+        if result.status == "sent":
+            await sync_to_async(self.repo.supersede)([key for key, _ in covered])
+            # When the next checked-off run leaves, including those not shown.
+            expiry = min(
+                (
+                    activity_expiry(row.finished_at)
+                    for row in finished
+                    if row.finished_at
+                ),
+                default=None,
+            )
+            await sync_to_async(self.repo.schedule_expiry)(
+                device, expiry, activity_refresh(device)
             )
         return result
 

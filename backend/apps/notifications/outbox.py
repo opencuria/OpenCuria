@@ -3,7 +3,8 @@
 Receivers only write outbox rows; network I/O happens in the delivery worker.
 Only the workspace owner's devices are selected, while the owner is an active
 member of the conversation's organization. Activity jobs only say when to
-refresh a device's Live Activity; delivery reads its rows at send time.
+refresh a device's Live Activity; delivery reads its rows at send time and
+schedules the refresh that takes the next checked-off run off.
 """
 
 from __future__ import annotations
@@ -29,10 +30,14 @@ from .policy import (
     HEARTBEAT_SECONDS,
     OUTBOX_RETENTION,
     activity_cutoff,
-    activity_expiry,
     registration_cutoff,
 )
 from .repositories import NotificationRepository
+
+
+def activity_refresh(device: MobileDevice) -> dict[str, Any]:
+    """An activity job's payload: delivery reads the device's rows itself."""
+    return {"organization_id": str(device.organization_id)}
 
 
 class NotificationOutbox:
@@ -63,25 +68,14 @@ class NotificationOutbox:
         session, message = source
         if message.completed_at is None:
             return
-        devices = self._owner_devices(session)
         self._enqueue(
             session,
-            devices,
+            self._owner_devices(session),
             f"finished:{message.id}",
             message.phase,
             message_id=str(message.id),
             occurred_at=message.completed_at,
         )
-        # Takes the checked-off run off the Live Activity once its time is up.
-        for device in devices:
-            if device.live_activities_enabled:
-                self.repo.enqueue(
-                    device,
-                    f"expire:{message.id}",
-                    "activity",
-                    self._refresh(device),
-                    due_at=activity_expiry(message.completed_at),
-                )
 
     def record_read(self, session_id: uuid.UUID) -> None:
         """Take a read conversation's finished run off the owner's Live Activity."""
@@ -100,7 +94,7 @@ class NotificationOutbox:
         for device in self._owner_devices(session):
             if device.live_activities_enabled and device.encrypted_activity_handle:
                 self.repo.enqueue(
-                    device, f"read:{message.id}", "activity", self._refresh(device)
+                    device, f"read:{message.id}", "activity", activity_refresh(device)
                 )
 
     def record_activity(self, event: str, data: dict[str, Any]) -> None:
@@ -168,13 +162,8 @@ class NotificationOutbox:
             seen_since=registration_cutoff()
         ):
             await sync_to_async(self.repo.enqueue)(
-                device, f"heartbeat:{bucket}", "activity", self._refresh(device)
+                device, f"heartbeat:{bucket}", "activity", activity_refresh(device)
             )
-
-    @staticmethod
-    def _refresh(device: MobileDevice) -> dict[str, str]:
-        """An activity job's payload: delivery reads the device's rows itself."""
-        return {"organization_id": str(device.organization_id)}
 
     def _owner_devices(self, session: ConversationActivity) -> list[MobileDevice]:
         """The workspace owner's recent registrations while still a member."""
@@ -222,4 +211,6 @@ class NotificationOutbox:
             if device.notifications_enabled and phase in ALERT_LABELS:
                 self.repo.enqueue(device, event_key, "alert", payload)
             if device.live_activities_enabled and device.encrypted_activity_handle:
-                self.repo.enqueue(device, event_key, "activity", self._refresh(device))
+                self.repo.enqueue(
+                    device, event_key, "activity", activity_refresh(device)
+                )

@@ -41,11 +41,15 @@ MessageType = Literal["alert", "activity_update", "activity_end"]
 
 @dataclass(frozen=True)
 class DeliveryResult:
-    """An attempt's outcome; ``code`` is bounded and never echoes a body."""
+    """An attempt's outcome; ``code`` is bounded and never echoes a body.
 
-    status: Literal["sent", "retry", "invalid", "failed"]
+    ``deferred`` means nothing was sent: try again after ``retry_after``
+    seconds without counting an attempt.
+    """
+
+    status: Literal["sent", "retry", "deferred", "invalid", "failed"]
     code: str = ""
-    #: Seconds the proxy asked to wait before the next attempt (Retry-After).
+    #: Seconds to wait before the next attempt (the proxy's Retry-After).
     retry_after: int = 0
 
 
