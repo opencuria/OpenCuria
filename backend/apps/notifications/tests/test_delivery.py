@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.harness.models import HarnessMessage
 from apps.organizations.models import Membership
+from common.utils import encrypt_value
 
 from ..delivery import NotificationDelivery
 from ..models import MobileDevice, PushDelivery
@@ -236,6 +237,29 @@ def test_a_password_change_revokes_registrations_until_the_next_sign_in(
     asyncio.run(delivery.process_one())
     (alert,) = sent(delivery.proxy)
     assert device_keys.open(alert.payload)["title"] == "Agent finished"
+
+
+def test_a_late_running_update_ends_the_activity_with_the_real_outcome(
+    setup, device, device_keys
+):
+    _, _, _, session, message = setup
+    MobileDevice.objects.filter(id=device.id).update(
+        encrypted_activity_handle=encrypt_value("activity-handle")
+    )
+    # Queued while the run was going, delivered only after it failed.
+    NotificationOutbox().record_activity(
+        "harness.session_status", {"session_id": str(session.id), "status": "busy"}
+    )
+    finish(message, reason="error", error="Invalid API key")
+    session.status = "idle"
+    session.save()
+    transport = fake_proxy()
+    asyncio.run(NotificationDelivery(transport).process_one())
+    (ended,) = sent(transport, "activity")
+    assert ended.type == "activity_end"
+    snapshot = device_keys.open(ended.payload)
+    assert snapshot["activeCount"] == 0
+    assert [row["phase"] for row in snapshot["activities"]] == ["error"]
 
 
 def test_unexpected_failures_retry_and_log_no_content(setup, device):

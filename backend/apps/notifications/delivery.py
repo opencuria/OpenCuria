@@ -16,6 +16,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 
 from apps.harness.sessions.activity import (
+    AssistantActivity,
     ConversationActivity,
     ConversationActivityService,
 )
@@ -138,7 +139,7 @@ class NotificationDelivery:
         if not device.encryption_key or not device.encrypted_auth_secret:
             return DeliveryResult("failed", "encryption_key_missing")
         if job.kind == "activity":
-            return await self._deliver_activity(job, device, ttl)
+            return await self._deliver_activity(job, device, source, ttl)
         return await self._deliver_alert(
             job, device, source[0] if source else None, ttl
         )
@@ -194,16 +195,22 @@ class NotificationDelivery:
         return result
 
     async def _deliver_activity(
-        self, job: PushDelivery, device: MobileDevice, ttl: int
+        self,
+        job: PushDelivery,
+        device: MobileDevice,
+        source: tuple[ConversationActivity, AssistantActivity | None] | None,
+        ttl: int,
     ) -> DeliveryResult:
         if not device.live_activities_enabled or not device.encrypted_activity_handle:
             return DeliveryResult("failed", "activity_disabled")
         rows = await sync_to_async(self.activity.active_rows)(
             device.organization_id, device.user_id
         )
-        snapshot = messages.activity_snapshot(device, rows, job.payload.get("row"))
+        ending = not rows
+        snapshot = messages.activity_snapshot(
+            device, rows, self._outcome(job, source) if ending else None
+        )
         now = int(timezone.now().timestamp())
-        ending = snapshot["activeCount"] == 0
         result = await self.proxy.send(
             ProxyMessage(
                 handle=decrypt_value(device.encrypted_activity_handle),
@@ -220,6 +227,23 @@ class NotificationDelivery:
                 device.id, device.encrypted_activity_handle
             )
         return result
+
+    @staticmethod
+    def _outcome(
+        job: PushDelivery,
+        source: tuple[ConversationActivity, AssistantActivity | None] | None,
+    ) -> dict[str, str] | None:
+        """The row an ending Live Activity shows: how the job's run ended now.
+
+        A job enqueued while the run was still going (running, a gate, its
+        resolution) can be delivered after the run ended; its frozen row
+        would show the wrong outcome.
+        """
+        if source is not None:
+            session, message = source
+            if message is not None and message.completed_at is not None:
+                return messages.activity_row(session, message.phase)
+        return job.payload.get("row")
 
     @staticmethod
     def _seal(device: MobileDevice, plaintext: dict, padded_size: int) -> str:
