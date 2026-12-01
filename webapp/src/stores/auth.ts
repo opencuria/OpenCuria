@@ -96,18 +96,16 @@ export const useAuthStore = defineStore('auth', () => {
 
   // --- Actions ---
 
-  async function login(email: string, password: string): Promise<boolean> {
-    const notifications = useNotificationStore()
+  /** Sign in with a password; resolves `null` on success, else why it failed. */
+  async function login(email: string, password: string): Promise<string | null> {
     loading.value = true
     try {
       const tokens = await authApi.login({ email, password })
       _saveTokens(tokens)
       await fetchMe()
-      return true
+      return null
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Login failed'
-      notifications.error('Login failed', msg)
-      return false
+      return e instanceof Error && e.message ? e.message : 'Login failed. Please try again.'
     } finally {
       loading.value = false
     }

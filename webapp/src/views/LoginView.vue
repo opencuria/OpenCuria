@@ -27,17 +27,13 @@ async function handleLogin() {
     return
   }
 
-  const success = await authStore.login(email.value, password.value)
-  if (success) {
-    connectSocket()
-    if (!authStore.hasOrganizations) {
-      router.push('/create-organization')
-    } else {
-      router.push('/')
-    }
-  } else {
-    error.value = 'Invalid email or password.'
+  const failure = await authStore.login(email.value, password.value)
+  if (failure) {
+    error.value = failure
+    return
   }
+  connectSocket()
+  router.push(authStore.hasOrganizations ? '/' : '/create-organization')
 }
 
 async function loadProviders() {
