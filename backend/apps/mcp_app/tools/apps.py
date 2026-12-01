@@ -58,9 +58,12 @@ def _platforms(sizes: dict[str, int]) -> list[str]:
         name and icon.
         Requirements: Expo SDK {_SDK}; start new projects with
         `npx create-expo-app@latest <dir> --template blank-typescript@sdk-{_SDK}`
-        and add dependencies with `npx expo install`. Only the native modules
-        Expo Go provides are available; custom native code and config plugins
-        do not run.
+        and add dependencies with `npx expo install`. Native modules: Expo
+        Go's, except expo-image, expo-sqlite, expo-notifications, expo-gl,
+        expo-print, expo-media-library, expo-contacts, expo-sms,
+        expo-mail-composer, expo-intent-launcher, expo-video-thumbnails, Skia
+        and react-native-view-shot; publishing warns about any other native
+        dependency. Custom native code and config plugins do not run.
         Backends: the app reaches a server in this workspace as
         `http://<process>.opencuria.local` (fetch, WebSocket, images), where
         <process> is the lowercase name of a process_start(for_user=true)
