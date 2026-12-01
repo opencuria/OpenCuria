@@ -60,6 +60,7 @@ async def test_native_mcp_stays_direct_and_preserves_media_and_permissions(
         tool_policy=TOOL_POLICY,
         plugin_slug="computer-use",
         server_slug="cua_repl",
+        approval_reason=AsyncMock(return_value=None),
         call_tool=AsyncMock(return_value=result),
     )
     if fails:
