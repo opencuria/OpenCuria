@@ -446,6 +446,29 @@ describe("native notification lifecycle", () => {
     },
   );
 
+  it("keeps an opt-in error visible across the sync the permission prompt starts", async () => {
+    const test = setup();
+    await test.controller.start();
+    const failure = "This device could not register for push notifications.";
+    test.native.token.mockRejectedValue(new Error(failure));
+    // Android's permission prompt sends the app to the background and back.
+    const optIn = test.controller.setEnabled("notifications", true);
+    test.listeners["foreground"]!();
+    await optIn;
+    await vi.waitFor(() => {
+      // start, the rollback and the foreground sync
+      expect(test.api.registerDevice).toHaveBeenCalledTimes(3);
+      expect(test.controller.getSnapshot().busy).toBe(false);
+    });
+    expect(test.controller.getSnapshot()).toMatchObject({
+      notifications: false,
+      error: failure,
+    });
+    await test.controller.refresh();
+    expect(test.controller.getSnapshot().error).toBeNull();
+    test.controller.dispose();
+  });
+
   it("rolls back an opt-in the push proxy refuses", async () => {
     const test = setup();
     await test.controller.start();

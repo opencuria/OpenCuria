@@ -26,6 +26,14 @@ export interface NotificationState {
   target: NotificationTarget | null;
 }
 
+/**
+ * Who started an operation. Background syncs (start, foreground, realtime and
+ * token events) leave an opt-in error visible: the permission prompt itself
+ * brings the app back to the foreground, and that sync would otherwise hide
+ * why the toggle turned itself off.
+ */
+type Origin = "background" | "user" | "opt-in";
+
 export interface PreferenceStorage {
   load(): Promise<NotificationPreferences>;
   save(preferences: NotificationPreferences): Promise<void>;
@@ -62,6 +70,7 @@ export class NotificationController {
   private disposed = false;
   private started = false;
   private revoking = false;
+  private optInFailed = false;
 
   constructor(
     private readonly client: OpenCuriaClient,
@@ -83,7 +92,7 @@ export class NotificationController {
   start(): Promise<void> {
     if (this.started) return this.queue.then(() => undefined);
     this.started = true;
-    return this.enqueue(async () => {
+    return this.enqueue("background", async () => {
       this.preferences = await this.storage.load();
       if (this.disposed) return;
       this.patch({
@@ -107,12 +116,12 @@ export class NotificationController {
           this.deviceToken = token;
           // Native getDevicePushTokenAsync also emits this event. An unchanged
           // token must never trigger another read/registration in a loop.
-          if (replacing) void this.refresh();
+          if (replacing) void this.resync("background");
         }),
       );
       this.cleanup.push(
         this.native.onActivity(() => {
-          void this.refresh();
+          void this.resync("background");
         }),
       );
       for (const event of [
@@ -123,7 +132,7 @@ export class NotificationController {
       ] as const) {
         this.cleanup.push(
           this.client.realtime.on(event, () => {
-            void this.refresh();
+            void this.resync("background");
           }),
         );
       }
@@ -132,20 +141,16 @@ export class NotificationController {
     });
   }
 
+  /** Sync again, e.g. from the settings page's retry. */
   refresh(): Promise<void> {
-    if (!this.preferences && this.state.error) {
-      this.patch({ error: null });
-      this.started = false;
-      return this.start();
-    }
-    return this.enqueue(() => this.synchronize(false));
+    return this.resync("user");
   }
 
   setEnabled(
     kind: "notifications" | "liveActivities",
     enabled: boolean,
   ): Promise<void> {
-    return this.enqueue(async () => {
+    return this.enqueue("opt-in", async () => {
       if (!this.preferences) return;
       const before = this.preferences;
       const next = { ...before, [kind]: enabled };
@@ -342,7 +347,7 @@ export class NotificationController {
       this.activity = activity;
       this.activityHandle = "";
       this.stopToken = activity.onToken((token) => {
-        void this.enqueue(async () =>
+        void this.enqueue("background", async () =>
           this.registerActivityToken(activity.id, token),
         );
       });
@@ -391,11 +396,28 @@ export class NotificationController {
     return this.disposed || this.revoking;
   }
 
-  private enqueue(operation: () => Promise<void>): Promise<void> {
+  private resync(origin: Origin): Promise<void> {
+    if (!this.preferences && this.state.error) {
+      this.patch({ error: null });
+      this.started = false;
+      return this.start();
+    }
+    return this.enqueue(origin, () => this.synchronize(false));
+  }
+
+  private enqueue(
+    origin: Origin,
+    operation: () => Promise<void>,
+  ): Promise<void> {
+    const keepsError = () => origin === "background" && this.optInFailed;
     const next = this.queue
       .then(async () => {
         if (this.stopped) return;
-        this.patch({ busy: true, error: null });
+        if (keepsError()) this.patch({ busy: true });
+        else {
+          this.optInFailed = false;
+          this.patch({ busy: true, error: null });
+        }
         try {
           await operation();
         } finally {
@@ -403,13 +425,14 @@ export class NotificationController {
         }
       })
       .catch((error: unknown) => {
-        if (!this.disposed)
-          this.patch({
-            error:
-              error instanceof Error
-                ? error.message
-                : "Could not update notifications.",
-          });
+        if (this.disposed || keepsError()) return;
+        this.optInFailed = origin === "opt-in";
+        this.patch({
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not update notifications.",
+        });
       });
     this.queue = next;
     return next;
