@@ -299,7 +299,7 @@ def test_android_and_foreign_handles_through_the_proxy(setup, device_keys, proxy
 def test_rotating_the_secret_key_makes_devices_register_again(
     setup, device_keys, proxy_env, settings
 ):
-    """Old handles answer 410 and are dropped; the app's new handle works."""
+    """Rotation ends sessions and registrations; the app's new handle works."""
     org, user, _, session, message = setup
     network = Network()
     service = NotificationService()
@@ -324,9 +324,8 @@ def test_rotating_the_secret_key_makes_devices_register_again(
             settings.SECRET_KEY = "rotated-secret-key"
             await complete(message)
             await drain(NotificationDelivery(PushProxyClient(http)))
-            await sync_to_async(device.refresh_from_db)()
-            assert not device.notifications_enabled
-            # The app sees a new server key in the capabilities and registers.
+            assert not await MobileDevice.objects.filter(id=device.id).aexists()
+            # Signed in again, the app sees the new server key and registers.
             new_key = (await sync_to_async(service.capabilities)(user, org.id))[
                 "server_key"
             ]

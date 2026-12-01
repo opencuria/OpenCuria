@@ -1,7 +1,7 @@
 """Send due outbox deliveries through the push proxy, end-to-end encrypted.
 
-Every attempt re-reads the device and rechecks membership, ownership and
-preferences first, so queued work never outlives a revoked grant.
+Every attempt re-reads the device and rechecks the user's password, membership,
+ownership and preferences first, so queued work never outlives a revoked grant.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import structlog
 from asgiref.sync import sync_to_async
 from cryptography.fernet import InvalidToken
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 
 from apps.harness.sessions.activity import (
     ConversationActivity,
@@ -30,6 +31,7 @@ from .policy import (
     CLAIM_LEASE,
     DELIVERY_LIFETIME,
     MAX_ATTEMPTS,
+    registration_auth_hash,
     registration_cutoff,
     retry_delay,
 )
@@ -108,6 +110,13 @@ class NotificationDelivery:
         """
         device = await sync_to_async(self.repo.current_device)(job.device_id)
         if device is None:
+            return DeliveryResult("failed", "registration_revoked")
+        if not constant_time_compare(
+            device.auth_hash, registration_auth_hash(device.user)
+        ):
+            # The password changed: the phone may be lost. Its app registers
+            # again after the next sign-in.
+            await sync_to_async(self.repo.remove)(device)
             return DeliveryResult("failed", "registration_revoked")
         if not await sync_to_async(self._is_authorized)(device):
             return DeliveryResult("failed", "registration_expired")

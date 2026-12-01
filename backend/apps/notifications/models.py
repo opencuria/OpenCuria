@@ -15,7 +15,9 @@ class MobileDevice(models.Model):
     IDs are random installation capabilities, not hardware identifiers. The
     backend never sees native APNs/FCM tokens: it stores the push proxy's opaque
     handles and the device's public encryption key. Handles and the auth secret
-    are encrypted at rest and never returned through the public API.
+    are encrypted at rest and never returned through the public API. A
+    registration is valid only while its user's password is unchanged
+    (``auth_hash``).
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -37,6 +39,7 @@ class MobileDevice(models.Model):
     notifications_enabled_at = models.DateTimeField(null=True, blank=True)
     live_activities_enabled = models.BooleanField(default=False)
     encrypted_activity_handle = models.TextField(blank=True, default="")
+    auth_hash = models.CharField(max_length=64, blank=True, default="")
     last_seen_at = models.DateTimeField(default=timezone.now)
     created_at = models.DateTimeField(auto_now_add=True)
 

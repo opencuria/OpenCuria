@@ -9,6 +9,7 @@ import pytest
 import structlog
 from django.utils import timezone
 
+from apps.harness.models import HarnessMessage
 from apps.organizations.models import Membership
 
 from ..delivery import NotificationDelivery
@@ -210,6 +211,31 @@ def test_membership_revocation_and_expired_jobs_never_reach_the_proxy(setup, dev
     )
     asyncio.run(delivery.process_one())
     assert PushDelivery.objects.get(kind="alert").status == "expired"
+
+
+def test_a_password_change_revokes_registrations_until_the_next_sign_in(
+    setup, device, device_keys
+):
+    org, user, _, session, _ = setup
+    queue_completion(setup)
+    # The remedy for a lost phone: it must not decrypt anything any more.
+    user.set_password("changed after the phone was lost")
+    user.save()
+    delivery = NotificationDelivery(fake_proxy())
+    asyncio.run(delivery.process_one())
+    assert not delivery.proxy.send.called
+    assert not MobileDevice.objects.filter(id=device.id).exists()
+    assert not PushDelivery.objects.exists()
+    # Signed in again, the app registers again and receives the next run.
+    NotificationService().register(user, org.id, device.id, registration(device_keys))
+    message = HarnessMessage.objects.create(
+        session=session, role="assistant", position=2
+    )
+    finish(message)
+    NotificationOutbox().record_finished(message.id)
+    asyncio.run(delivery.process_one())
+    (alert,) = sent(delivery.proxy)
+    assert device_keys.open(alert.payload)["title"] == "Agent finished"
 
 
 def test_unexpected_failures_retry_and_log_no_content(setup, device):

@@ -58,6 +58,10 @@ class Migration(migrations.Migration):
                     models.TextField(blank=True, default=""),
                 ),
                 (
+                    "auth_hash",
+                    models.CharField(blank=True, default="", max_length=64),
+                ),
+                (
                     "last_seen_at",
                     models.DateTimeField(default=django.utils.timezone.now),
                 ),

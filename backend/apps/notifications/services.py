@@ -14,7 +14,7 @@ from common.utils import encrypt_value, hash_token
 from .configuration import PushSettings, get_push_settings
 from .messages import activity_snapshot
 from .models import MobileDevice
-from .policy import MAX_DEVICES_PER_MEMBER
+from .policy import MAX_DEVICES_PER_MEMBER, registration_auth_hash
 from .repositories import NotificationRepository
 from .schemas import ActivityRegistrationIn, DeviceRegistrationIn
 
@@ -79,6 +79,7 @@ class NotificationService:
             push_handle_hash=hash_token(data.push_handle) if data.push_handle else "",
             encryption_key=data.encryption_key if enabled else "",
             encrypted_auth_secret=encrypt_value(data.auth_secret) if enabled else "",
+            auth_hash=registration_auth_hash(user),
         )
 
     def register_activity(

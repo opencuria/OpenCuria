@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from django.contrib.auth.base_user import AbstractBaseUser
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 #: Registrations the app has not refreshed for this long receive nothing.
 REGISTRATION_MAX_AGE = timedelta(days=30)
@@ -28,6 +30,17 @@ ACTIVITY_STALE_SECONDS = 2 * HEARTBEAT_SECONDS
 def registration_cutoff(now: datetime | None = None) -> datetime:
     """Oldest ``last_seen_at`` of a registration that may still receive pushes."""
     return (now if now is not None else timezone.now()) - REGISTRATION_MAX_AGE
+
+
+def registration_auth_hash(user: AbstractBaseUser) -> str:
+    """Binds a registration to the user's current password.
+
+    Changing the password, the remedy for a lost phone, ends every session
+    (``AuthBackend.generate_tokens``) and with this every push registration.
+    """
+    return salted_hmac(
+        "opencuria.push.device", user.get_session_auth_hash(), algorithm="sha256"
+    ).hexdigest()
 
 
 def retry_delay(attempts: int, retry_after: int = 0) -> int:
