@@ -1,5 +1,6 @@
 package expo.modules.opencuriapush
 
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Base64
@@ -20,10 +21,30 @@ import java.util.UUID
  * Decrypts the push proxy's data messages and hands expo-notifications a
  * normal notification, so presentation and tap handling stay unchanged.
  * Unreadable messages show a placeholder, never their ciphertext. Messages
- * without ciphertext are dropped: the proxy never sends them, and showing
- * them would let whoever holds the FCM credentials write notifications.
+ * without ciphertext or with a notification block are dropped: the proxy
+ * never sends them, and showing them would let whoever holds the FCM
+ * credentials write notifications.
  */
 class PushMessagingService : ExpoFirebaseMessagingService() {
+  /**
+   * The FCM SDK itself shows a message with a notification block while the
+   * app is in the background, without calling [onMessageReceived]; such
+   * messages must not get that far.
+   */
+  override fun handleIntent(intent: Intent) {
+    val extras = intent.extras
+    val relayed = isRelayedMessage(
+      intent.action,
+      extras?.getString(MESSAGE_TYPE),
+      extras?.keySet().orEmpty(),
+    )
+    if (!relayed) {
+      Log.w(TAG, "Dropped a push message the push proxy did not send")
+      return
+    }
+    super.handleIntent(intent)
+  }
+
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
     val encrypted = remoteMessage.data["enc"] ?: return
     val alert = decrypt(encrypted)
@@ -93,5 +114,6 @@ class PushMessagingService : ExpoFirebaseMessagingService() {
     const val TAG = "OpenCuriaPush"
     const val FALLBACK_TITLE = "OpenCuria"
     const val FALLBACK_BODY = "New agent activity"
+    const val MESSAGE_TYPE = "message_type"
   }
 }
