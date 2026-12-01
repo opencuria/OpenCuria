@@ -98,10 +98,11 @@ async def test_concurrent_reads_keep_responses_independent(directory: Path) -> N
         assert result["truncated"] is False
 
 
-async def test_missing_file_is_still_a_read_error(directory: Path) -> None:
+async def test_missing_file_is_a_not_found_read_error(directory: Path) -> None:
     manager, workspace_id = _manager(LocalFileRuntime())
-    with pytest.raises(RuntimeError, match="Failed to read file:"):
-        await manager.read_file(workspace_id, str(directory / "missing"))
+    missing = str(directory / "missing")
+    with pytest.raises(FileNotFoundError, match=f"File not found: {missing}"):
+        await manager.read_file(workspace_id, missing)
 
 
 @pytest.mark.parametrize("limit", [0, -1, FILE_READ_ABSOLUTE_MAX_SIZE + 1])

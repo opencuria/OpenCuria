@@ -47,6 +47,8 @@ _FIND_FILES_QUERY_RE = re.compile(r"^[A-Za-z0-9_/:.+-]*$")
 _FIND_FILES_SUCCESS_EXIT_CODES = {0, 1, 141}
 
 FILE_READ_DEFAULT_MAX_SIZE = 5 * 1024 * 1024  # 5 MB
+#: Guest exit code of a read whose path is not a regular file.
+_MISSING_FILE_EXIT = 3
 FILE_READ_ABSOLUTE_MAX_SIZE = 100 * 1024 * 1024  # 100 MB
 FILE_UPLOAD_MAX_SIZE = 10 * 1024 * 1024  # 10 MB, chunked harness writes
 
@@ -481,11 +483,11 @@ class FileManager:
             # cannot break out of the shell quoting.
             qpath = shlex.quote(safe_path)
             shell_cmd = (
-                # Guard: exit 1 immediately if the file does not exist.
+                # Guard: a missing file exits with its own code at once.
                 # Without this, the else-branch's `head | base64` pipeline
                 # exits 0 even on a missing file, causing a ValueError when
                 # we try to parse the empty first line as an integer.
-                f"test -f {qpath} || exit 1; "
+                f"test -f {qpath} || exit {_MISSING_FILE_EXIT}; "
                 f"SZ=$(stat -c '%s' {qpath}); "
                 f"MT=$(file --mime-type -b {qpath} 2>/dev/null "
                 "|| echo 'application/octet-stream'); "
@@ -506,6 +508,8 @@ class FileManager:
                 timeout=FILE_READ_TIMEOUT,
             )
 
+        if exit_code == _MISSING_FILE_EXIT:
+            raise FileNotFoundError(f"File not found: {path}")
         if exit_code != 0:
             raise RuntimeError(f"Failed to read file: {output}")
 

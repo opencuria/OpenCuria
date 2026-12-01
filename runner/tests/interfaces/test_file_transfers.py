@@ -14,6 +14,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+import structlog.testing
 
 from src.config import RunnerSettings
 from src.interfaces.file_transfers import (
@@ -282,6 +283,29 @@ async def test_harness_read_malformed_workspace_answers_small_error() -> None:
     assert results[0]["workspace_id"] == "bad" and results[0].get("error")
     assert len(json.dumps(results[0])) < _SMALL_JSON
     assert service.read_calls == []
+
+
+@pytest.mark.asyncio
+async def test_harness_read_of_a_missing_file_answers_without_a_traceback() -> None:
+    """Context file probes miss on every run; they must not log errors."""
+    service = FakeChunkService()
+
+    async def missing(workspace_id, path, max_size=None):
+        raise FileNotFoundError(f"File not found: {path}")
+
+    service._read_file_impl = missing
+    interface = _interface(service)
+    with structlog.testing.capture_logs() as logs:
+        await interface._sio.handlers["/"]["harness:read_file"](
+            {
+                "workspace_id": str(uuid.uuid4()),
+                "request_id": "hr-missing",
+                "path": "/workspace/AGENTS.md",
+            }
+        )
+    results = _emits_of(interface, "harness:read_file_result")
+    assert results[0]["error"] == "File not found: /workspace/AGENTS.md"
+    assert [entry["log_level"] for entry in logs] == ["debug"]
 
 
 @pytest.mark.asyncio

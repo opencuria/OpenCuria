@@ -78,7 +78,11 @@ class FileHandlers(Connection):
                         "error": str(exc),
                     },
                 )
-                logger.exception("harness_read_file_failed")
+                if isinstance(exc, FileNotFoundError):
+                    # Context file probes (AGENTS.md, CLAUDE.md) miss routinely.
+                    logger.debug("harness_read_file_missing", path=path)
+                else:
+                    logger.exception("harness_read_file_failed")
 
         @sio.on("harness:write_file_start")
         async def on_harness_write_file_start(data: dict) -> None:
