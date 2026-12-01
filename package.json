@@ -28,17 +28,20 @@
   "overrides": {
     "react-native-reanimated": "4.5.5",
     "dompurify": "^3.4.17",
+    "@tailwindcss/typography": {
+      "postcss-selector-parser": "^6.1.5"
+    },
     "tinypool": "^2.1.2",
-    "vue": "3.5.28",
-    "@vue/runtime-core": "3.5.28",
-    "@vue/runtime-dom": "3.5.28",
-    "@vue/reactivity": "3.5.28",
-    "@vue/shared": "3.5.28",
-    "@vue/compiler-core": "3.5.28",
-    "@vue/compiler-dom": "3.5.28",
-    "@vue/compiler-sfc": "3.5.28",
-    "@vue/compiler-ssr": "3.5.28",
-    "@vue/server-renderer": "3.5.28"
+    "vue": "3.5.46",
+    "@vue/runtime-core": "3.5.46",
+    "@vue/runtime-dom": "3.5.46",
+    "@vue/reactivity": "3.5.46",
+    "@vue/shared": "3.5.46",
+    "@vue/compiler-core": "3.5.46",
+    "@vue/compiler-dom": "3.5.46",
+    "@vue/compiler-sfc": "3.5.46",
+    "@vue/compiler-ssr": "3.5.46",
+    "@vue/server-renderer": "3.5.46"
   },
   "engines": {
     "node": ">=22.13.0"

@@ -1,11 +1,11 @@
 {
-  "sha256": "0c7ec072cdaab9203cbc692db83f3456e954d336a9f5ed83b4c35eb24d33ed85",
-  "size": 236749,
+  "sha256": "69ac83e26f3dd85e1f2b65e1ec982843325453e573e93ea4397ff4445a607573",
+  "size": 255744,
   "manifest": {
-    "version": "0.3.6",
+    "version": "0.3.7",
     "protocol_version": 1,
     "files": {
-      "server.js": "e10fb526baabda0d3bc2b786ed87f1b3263325a69565b86028c788eacb74a6d6",
+      "server.js": "66903ac12c0df2164a73d12896168727e4cb2c2c09d2b561aba3b72fc14fc288",
       "worker.js": "1d61d072adb416515e35488553948121f57fa626ea9e68d0b69ccbe8668fdac5",
       "actions.py": "cbe9510e578abbe29efa214c924ca6b2cad655829906ec49c557780cb34090d3",
       "atspi.py": "bf5fa7f039e3ed641f5e72161ead22fb06528a20f78f4407ddf683b1b1503140",
@@ -21,7 +21,7 @@
       "presentation.py": "5ef33290f37f66434e8340c76d57313d5d24e2813a1124f8d47cf6762194387d",
       "tree.py": "1290b645b5157f33db47691357d678baafff642e8dadc8e0bc442eb42eea0e80",
       "windows.py": "bb9c3bf411eecd5031cbe1c15cc7b9a8589c4ef6b124e4efa603d8cb874fceda",
-      "NOTICES.txt": "e3093bc61a9331e6b7ee021eb3842a5ee4ff1773f894c622a8d89c39a98c377f"
+      "NOTICES.txt": "bda1bc679fd5e7ba24b060fee06026d5ce2e8a376aaa3ce6ba73719685534661"
     }
   }
 }
