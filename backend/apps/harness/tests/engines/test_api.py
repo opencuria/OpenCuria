@@ -122,8 +122,8 @@ def test_engine_catalog_permissions_and_organization_scope(
     endpoint = f"/api/v1/harness/engines/{path}"
     assert providers.get(endpoint).status_code == 403
     assert Client().get(endpoint).status_code == 401
-    assert read.get(endpoint, HTTP_X_ORGANIZATION_ID="").status_code == 401
-    assert read.get(endpoint, HTTP_X_ORGANIZATION_ID="not-a-uuid").status_code == 401
+    assert read.get(endpoint, HTTP_X_ORGANIZATION_ID="").status_code == 400
+    assert read.get(endpoint, HTTP_X_ORGANIZATION_ID="not-a-uuid").status_code == 400
     assert (
         read.get(endpoint, HTTP_X_ORGANIZATION_ID=str(uuid.uuid4())).status_code == 404
     )

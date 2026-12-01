@@ -50,8 +50,8 @@ def test_invalid_organization_context_is_rejected(client, headers, organization)
     if organization is not None:
         headers["HTTP_X_ORGANIZATION_ID"] = organization
     response = client.get("/api/v1/notifications/capabilities/", **headers)
-    assert response.status_code == 403
-    assert response.json()["code"] == "authentication_error"
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_request"
 
 
 def test_device_api_enforces_scope_and_never_echoes_tokens(client, setup, headers):
