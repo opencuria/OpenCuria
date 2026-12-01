@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -25,6 +26,9 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 # Apple rejects provider tokens older than an hour and refreshes more often than
 # every 20 minutes (TooManyProviderTokenUpdates).
 APNS_TOKEN_LIFETIME = 50 * 60
+# After a failed OAuth token request, answer from memory instead of asking
+# Google again for every message.
+FCM_AUTH_BACKOFF = 30
 _APNS_UNREGISTERED = {"BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered"}
 
 
@@ -55,15 +59,21 @@ def _json(response: httpx.Response) -> dict[str, Any]:
 class APNsClient:
     """Send alerts and Live Activity updates with one cached provider token."""
 
-    def __init__(self, credentials: APNsCredentials, client: httpx.AsyncClient) -> None:
+    def __init__(
+        self,
+        credentials: APNsCredentials,
+        client: httpx.AsyncClient,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self.credentials = credentials
         self.client = client
+        self.clock = clock
         self._token: tuple[str, float] | None = None
         self._lock = asyncio.Lock()
 
     async def _authorization(self) -> str:
         async with self._lock:
-            now = time.time()
+            now = self.clock()
             if self._token is None or self._token[1] <= now:
                 token = await asyncio.to_thread(
                     jwt.encode,
@@ -88,8 +98,9 @@ class APNsClient:
         collapse_id: str | None = None,
     ) -> ProviderResult:
         """POST one notification; `payload` is the final JSON body."""
+        provider_token = await self._authorization()
         headers = {
-            "authorization": f"bearer {await self._authorization()}",
+            "authorization": f"bearer {provider_token}",
             "apns-topic": topic,
             "apns-push-type": push_type,
             "apns-priority": str(priority),
@@ -109,7 +120,10 @@ class APNsClient:
         if response.status_code == 410 or reason in _APNS_UNREGISTERED:
             return ProviderResult("unregistered", "apns_unregistered")
         if reason == "ExpiredProviderToken":
-            self._token = None
+            # Renew once, not once per concurrent rejection: Apple refuses
+            # frequent renewals (TooManyProviderTokenUpdates).
+            if self._token is not None and self._token[0] == provider_token:
+                self._token = None
             return ProviderResult("retry", "apns_expired_provider_token")
         if response.status_code == 429 or response.status_code >= 500:
             return ProviderResult(
@@ -121,49 +135,69 @@ class APNsClient:
 class FCMClient:
     """Send data messages with a cached Google OAuth access token."""
 
-    def __init__(self, credentials: FCMCredentials, client: httpx.AsyncClient) -> None:
+    def __init__(
+        self,
+        credentials: FCMCredentials,
+        client: httpx.AsyncClient,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self.credentials = credentials
         self.client = client
+        self.clock = clock
         self._token: tuple[str, float] | None = None
+        self._failure: tuple[ProviderResult, float] | None = None
         self._lock = asyncio.Lock()
 
     async def _authorization(self) -> str | ProviderResult:
         async with self._lock:
-            now = time.time()
+            now = self.clock()
             if self._token is not None and self._token[1] > now:
                 return self._token[0]
-            assertion = await asyncio.to_thread(
-                jwt.encode,
-                {
-                    "iss": self.credentials.client_email,
-                    "scope": FCM_SCOPE,
-                    "aud": GOOGLE_TOKEN_URL,
-                    "iat": int(now),
-                    "exp": int(now) + 3600,
-                },
-                self.credentials.private_key,
-                algorithm="RS256",
-            )
-            response = await self.client.post(
-                GOOGLE_TOKEN_URL,
-                data={
-                    "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
-                    "assertion": assertion,
-                },
-            )
-            if response.status_code != 200:
-                retry = response.status_code == 429 or response.status_code >= 500
-                return ProviderResult("retry" if retry else "failed", "fcm_auth_failed")
-            body = _json(response)
-            token = body.get("access_token")
-            try:
-                expires_in = min(int(body.get("expires_in", 3600)), 3600)
-            except (TypeError, ValueError):
-                expires_in = 0
-            if not isinstance(token, str) or not token or expires_in <= 60:
-                return ProviderResult("retry", "fcm_invalid_auth_response")
-            self._token = (token, now + expires_in - 60)
-            return token
+            if self._failure is not None and self._failure[1] > now:
+                result, until = self._failure
+                return ProviderResult(
+                    result.status, result.code, max(1, int(until - now))
+                )
+            result = await self._request_token(now)
+            if isinstance(result, ProviderResult):
+                self._failure = (result, now + FCM_AUTH_BACKOFF)
+                return ProviderResult(result.status, result.code, FCM_AUTH_BACKOFF)
+            self._failure = None
+            return result
+
+    async def _request_token(self, now: float) -> str | ProviderResult:
+        assertion = await asyncio.to_thread(
+            jwt.encode,
+            {
+                "iss": self.credentials.client_email,
+                "scope": FCM_SCOPE,
+                "aud": GOOGLE_TOKEN_URL,
+                "iat": int(now),
+                "exp": int(now) + 3600,
+            },
+            self.credentials.private_key,
+            algorithm="RS256",
+        )
+        response = await self.client.post(
+            GOOGLE_TOKEN_URL,
+            data={
+                "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                "assertion": assertion,
+            },
+        )
+        if response.status_code != 200:
+            retry = response.status_code == 429 or response.status_code >= 500
+            return ProviderResult("retry" if retry else "failed", "fcm_auth_failed")
+        body = _json(response)
+        token = body.get("access_token")
+        try:
+            expires_in = min(int(body.get("expires_in", 3600)), 3600)
+        except (TypeError, ValueError):
+            expires_in = 0
+        if not isinstance(token, str) or not token or expires_in <= 60:
+            return ProviderResult("retry", "fcm_invalid_auth_response")
+        self._token = (token, now + expires_in - 60)
+        return token
 
     async def send(
         self, *, token: str, app_id: str, data: dict[str, str], ttl: int

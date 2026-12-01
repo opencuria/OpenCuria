@@ -809,12 +809,12 @@ push_platforms() { # "iOS", "Android" or "iOS and Android"
 }
 
 validate_proxy_env() {
-  local env_file key
-  env_file="$(push_dir)/.env"
-  for key in PUSH_PROXY_DOMAIN PUSH_PROXY_HANDLE_KEYS; do
-    [[ -n "$(env_value "${env_file}" "${key}")" ]] ||
-      die "${env_file} has no ${key}. Restore the file from your backup, or uninstall OpenCuria to start over."
-  done
+  local dir
+  dir="$(push_dir)"
+  [[ -n "$(env_value "${dir}/.env" PUSH_PROXY_DOMAIN)" ]] ||
+    die "${dir}/.env has no PUSH_PROXY_DOMAIN. Restore the file from your backup, or uninstall OpenCuria to start over."
+  [[ -s "${dir}/secrets/handle_keys" ]] ||
+    die "${dir}/secrets/handle_keys is missing. Restore it from your backup, or uninstall OpenCuria to start over."
 }
 
 collect_proxy_settings() {
@@ -1161,25 +1161,28 @@ bootstrap_control_plane() {
 
 handle_key() { head -c 64 /dev/urandom | base64 | tr -d '\n'; } # AES-256-SIV
 
+# The handle key and the provider keys live in secrets/, readable only by the
+# proxy container's user; .env holds no secret.
 write_proxy_env() {
-  local dir env_file
+  local dir env_file secrets
   dir="$(push_dir)"
   env_file="${dir}/.env"
+  secrets="${dir}/secrets"
+  install -m 600 -o "${PUSH_UID}" -g "${PUSH_UID}" /dev/null "${secrets}/handle_keys"
+  handle_key >"${secrets}/handle_keys"
   if [[ -n "${APNS_KEY_FILE}" ]]; then
-    install -m 600 -o "${PUSH_UID}" -g "${PUSH_UID}" "${APNS_KEY_FILE}" "${dir}/secrets/apns.p8"
+    install -m 600 -o "${PUSH_UID}" -g "${PUSH_UID}" "${APNS_KEY_FILE}" "${secrets}/apns.p8"
   fi
   if [[ -n "${FCM_KEY_FILE}" ]]; then
-    install -m 600 -o "${PUSH_UID}" -g "${PUSH_UID}" "${FCM_KEY_FILE}" "${dir}/secrets/firebase.json"
+    install -m 600 -o "${PUSH_UID}" -g "${PUSH_UID}" "${FCM_KEY_FILE}" "${secrets}/firebase.json"
   fi
   install -m 600 /dev/null "${env_file}"
   {
     cat <<EOF
-# Written by install.sh; compose.yml shows how each value is used. Keep this file
-# and secrets/ private and backed up: without the handle key every device has to
-# register again.
+# Written by install.sh; compose.yml shows how each value is used. Back up this
+# file and secrets/: without secrets/handle_keys every device has to register again.
 PUSH_PROXY_TAG=${VERSION}
 PUSH_PROXY_DOMAIN=${PROXY_DOMAIN}
-PUSH_PROXY_HANDLE_KEYS=$(handle_key)
 EOF
     if [[ -n "${APNS_KEY_FILE}" ]]; then
       printf 'APNS_TEAM_ID=%s\nAPNS_KEY_ID=%s\nAPNS_PRIVATE_KEY_FILE=/run/secrets/apns.p8\nAPNS_APP_IDS=%s\n' \

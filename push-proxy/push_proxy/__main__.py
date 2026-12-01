@@ -10,7 +10,7 @@ import uvicorn
 
 
 def main() -> None:
-    """Serve on PORT; trust X-Forwarded-For only from FORWARDED_ALLOW_IPS."""
+    """Serve on PORT; the app reads X-Forwarded-For from FORWARDED_ALLOW_IPS only."""
     level = getattr(logging, os.environ.get("LOG_LEVEL", "INFO").upper(), logging.INFO)
     logging.basicConfig(level=level, format="%(message)s")
     # Provider URLs contain device tokens: never log HTTP client internals.
@@ -29,8 +29,11 @@ def main() -> None:
         factory=True,
         host=os.environ.get("HOST", "0.0.0.0"),
         port=int(os.environ.get("PORT", "8080")),
-        proxy_headers=True,
-        forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1"),
+        # Uvicorn would take the first X-Forwarded-For entry from trusted
+        # peers, which the client chooses; the app takes the last one.
+        proxy_headers=False,
+        # Excess connections get 503 instead of exhausting memory.
+        limit_concurrency=1000,
         access_log=False,
         server_header=False,
         log_level=logging.getLevelName(level).lower(),

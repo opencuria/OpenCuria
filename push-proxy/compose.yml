@@ -1,9 +1,7 @@
 # OpenCuria push proxy, its own Compose project: one proxy serves every
 # OpenCuria server whose users run the app it holds credentials for.
-# `install.sh --proxy` sets it up in /opt/opencuria/push-proxy. By hand: copy
-# .env.example to .env, put the provider keys into ./secrets/ (mounted at
-# /run/secrets) and run `docker compose up -d`. Next to a control plane on the
-# same host, see compose.colocated.yml.
+# `install.sh --proxy` sets it up in /opt/opencuria/push-proxy. By hand, see
+# README.md. Next to a control plane on the same host, see compose.colocated.yml.
 name: opencuria-push
 services:
   push-proxy:
@@ -13,7 +11,7 @@ services:
     restart: unless-stopped
     environment:
       PUSH_PROXY_PUBLIC_URL: https://${PUSH_PROXY_DOMAIN:?PUSH_PROXY_DOMAIN is required}
-      PUSH_PROXY_HANDLE_KEYS: ${PUSH_PROXY_HANDLE_KEYS:?PUSH_PROXY_HANDLE_KEYS is required}
+      PUSH_PROXY_HANDLE_KEYS_FILE: /run/secrets/handle_keys
       APNS_TEAM_ID: ${APNS_TEAM_ID:-}
       APNS_KEY_ID: ${APNS_KEY_ID:-}
       APNS_PRIVATE_KEY_FILE: ${APNS_PRIVATE_KEY_FILE:-}
@@ -21,10 +19,11 @@ services:
       FCM_SERVICE_ACCOUNT_FILE: ${FCM_SERVICE_ACCOUNT_FILE:-}
       FCM_APP_IDS: ${FCM_APP_IDS:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      # Only the reverse proxy reaches this port; its X-Forwarded-For feeds
-      # the per-client registration limit.
+      # Only the reverse proxy reaches this port; the last X-Forwarded-For
+      # entry it sets feeds the per-client limits.
       FORWARDED_ALLOW_IPS: "*"
     volumes:
+    # Handle key and provider keys, readable only by the container's UID 10001.
     - ./secrets:/run/secrets:ro
     ports:
     # 8090: a control plane on the same host publishes its web app on 8080.
@@ -34,6 +33,13 @@ services:
     - ALL
     security_opt:
     - no-new-privileges:true
+    pids_limit: 128
+    logging: &logging
+      # Bounded on disk: every failed delivery logs a line.
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
     networks:
     - push-net
     healthcheck:
@@ -65,6 +71,7 @@ services:
     - ./Caddyfile:/etc/caddy/Caddyfile:ro
     - caddy-data:/data
     - caddy-config:/config
+    logging: *logging
     networks:
     - push-net
 volumes:

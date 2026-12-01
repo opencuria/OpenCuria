@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 HANDLE_KEY_BYTES = 64  # AES-256-SIV
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 _APP_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
 _APPLE_ID = re.compile(r"^[A-Z0-9]{10}$")
 
@@ -60,6 +62,8 @@ class Settings:
     handle_keys: tuple[bytes, ...]
     apns: APNsCredentials | None
     fcm: FCMCredentials | None
+    # Peers whose X-Forwarded-For names the client: the reverse proxy.
+    trusted_proxies: tuple[IPNetwork, ...]
 
     def app_ids(self, platform: str) -> frozenset[str]:
         """Apps this proxy holds credentials for on a platform."""
@@ -71,9 +75,10 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     """Read and validate all settings once at startup."""
     settings = Settings(
         public_url=_public_url(env.get("PUSH_PROXY_PUBLIC_URL", "")),
-        handle_keys=_handle_keys(env.get("PUSH_PROXY_HANDLE_KEYS", "")),
+        handle_keys=_handle_keys(env.get("PUSH_PROXY_HANDLE_KEYS_FILE", "").strip()),
         apns=_apns(env),
         fcm=_fcm(env),
+        trusted_proxies=_trusted_proxies(env.get("FORWARDED_ALLOW_IPS", "127.0.0.1")),
     )
     if settings.apns is None and settings.fcm is None:
         raise ConfigError("Configure APNs (iOS) and/or FCM (Android) credentials")
@@ -110,9 +115,13 @@ def _public_url(value: str) -> str:
     return f"{parts.scheme}://{host}"
 
 
-def _handle_keys(value: str) -> tuple[bytes, ...]:
+def _handle_keys(path: str) -> tuple[bytes, ...]:
+    if not path:
+        raise ConfigError("PUSH_PROXY_HANDLE_KEYS_FILE is required")
+    # One key per line or comma-separated; the first one seals new handles.
+    text = _read_file(path, "PUSH_PROXY_HANDLE_KEYS_FILE")
     keys = []
-    for item in filter(None, (part.strip() for part in value.split(","))):
+    for item in text.replace(",", " ").split():
         try:
             key = base64.b64decode(
                 item.replace("-", "+").replace("_", "/") + "=" * (-len(item) % 4),
@@ -122,13 +131,28 @@ def _handle_keys(value: str) -> tuple[bytes, ...]:
             key = b""
         if len(key) != HANDLE_KEY_BYTES:
             raise ConfigError(
-                "PUSH_PROXY_HANDLE_KEYS must be comma-separated base64 keys of "
+                "PUSH_PROXY_HANDLE_KEYS_FILE must list base64 keys of "
                 f"{HANDLE_KEY_BYTES} bytes (openssl rand -base64 {HANDLE_KEY_BYTES})"
             )
         keys.append(key)
     if not keys:
-        raise ConfigError("PUSH_PROXY_HANDLE_KEYS is required")
+        raise ConfigError("PUSH_PROXY_HANDLE_KEYS_FILE holds no key")
     return tuple(keys)
+
+
+def _trusted_proxies(value: str) -> tuple[IPNetwork, ...]:
+    """`*` trusts every peer: only the reverse proxy can reach the port."""
+    networks = []
+    for item in filter(None, (part.strip() for part in value.split(","))):
+        if item == "*":
+            return (ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0"))
+        try:
+            networks.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            raise ConfigError(
+                "FORWARDED_ALLOW_IPS must list IP addresses or networks, or be *"
+            ) from None
+    return tuple(networks)
 
 
 def _app_ids(value: str, name: str) -> frozenset[str]:

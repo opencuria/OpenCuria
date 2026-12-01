@@ -3,16 +3,27 @@
 from __future__ import annotations
 
 import json
+import os
 
 import httpx
 import pytest
+from starlette.testclient import TestClient
 
-from push_proxy.app import ALERT_FALLBACK, LIVE_ACTIVITY_NAME
+from push_proxy.app import ALERT_FALLBACK, LIVE_ACTIVITY_NAME, create_app
+from push_proxy.config import load_settings
 
-from .conftest import ANDROID_APP, APNS_TOKEN, FCM_TOKEN, IOS_APP, Backend, ciphertext
+from .conftest import (
+    ANDROID_APP,
+    APNS_TOKEN,
+    FCM_TOKEN,
+    IOS_APP,
+    Backend,
+    ciphertext,
+    write_handle_keys,
+)
 
 
-def register(client, backend, **overrides):
+def register(client, backend, headers=None, **overrides):
     body = {
         "platform": "ios",
         "app_id": IOS_APP,
@@ -22,7 +33,7 @@ def register(client, backend, **overrides):
         "server_key": backend.server_key,
         **overrides,
     }
-    return client.post("/v1/registrations", json=body)
+    return client.post("/v1/registrations", json=body, headers=headers)
 
 
 def handle_for(client, backend, **overrides) -> str:
@@ -95,6 +106,9 @@ def test_registration_requires_an_app_this_proxy_serves(
         {"server_key": "BAAA"},
         {"server_key": "B" + "A" * 86},
         {"unexpected": True},
+        {"app_id": "com.opencuria.mobile\n<script>"},
+        {"platform": ["ios"]},
+        {"token": 1234},
     ],
 )
 def test_invalid_registrations_are_rejected_without_echoing_input(
@@ -103,18 +117,82 @@ def test_invalid_registrations_are_rejected_without_echoing_input(
     response = register(client, backend, **overrides)
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_request"
-    assert overrides.get("token", "\0") not in response.text
+    assert str(overrides.get("token", "\0")) not in response.text
 
 
-def test_registration_is_rate_limited_per_client(client, backend):
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"not json", b"[1, 2]", b"null", b"[" * 3000 + b"]" * 3000],
+)
+def test_bodies_must_be_one_json_object(client, backend, network, content):
+    for path, headers in (
+        ("/v1/registrations", {}),
+        ("/v1/push", {"authorization": backend.authorization()}),
+    ):
+        response = client.post(path, content=content, headers=headers)
+        assert response.status_code == 400, (path, response.text)
+        assert response.json()["error"] == "invalid_request"
+    assert not network.deliveries
+
+
+def test_registration_is_rate_limited_per_client(env, network, backend):
+    # Behind the reverse proxy, the address it appended to X-Forwarded-For
+    # counts; entries a client adds itself do not.
+    settings = load_settings({**env, "FORWARDED_ALLOW_IPS": "*"})
+    http = httpx.AsyncClient(transport=httpx.MockTransport(network.handle))
+    app = create_app(settings, client=http)
+    with TestClient(app, client=("172.18.0.2", 40000)) as client:
+        proxy = client.app.state.proxy
+        proxy.registrations.burst = 2
+        proxy.registrations.rate = 0.001
+        for spoofed in ("198.51.100.1", "198.51.100.2"):
+            headers = {"x-forwarded-for": f"{spoofed}, 203.0.113.9"}
+            assert register(client, backend, headers).status_code == 201
+        response = register(client, backend, {"x-forwarded-for": "203.0.113.9"})
+        assert response.status_code == 429
+        assert int(response.headers["retry-after"]) >= 1
+        other = {"x-forwarded-for": "203.0.113.10"}
+        assert register(client, backend, other).status_code == 201
+
+
+def test_untrusted_peers_cannot_choose_their_address(client, backend):
     proxy = client.app.state.proxy
-    proxy.registrations.burst = 2
+    proxy.registrations.burst = 1
     proxy.registrations.rate = 0.001
-    assert register(client, backend).status_code == 201
-    assert register(client, backend).status_code == 201
-    response = register(client, backend)
+    assert register(client, backend, {"x-forwarded-for": "1.1.1.1"}).status_code == 201
+    response = register(client, backend, {"x-forwarded-for": "2.2.2.2"})
     assert response.status_code == 429
-    assert int(response.headers["retry-after"]) >= 1
+
+
+def test_pushes_are_rate_limited_per_client_before_authentication(
+    client, backend, network
+):
+    proxy = client.app.state.proxy
+    proxy.push_clients.burst = 1
+    proxy.push_clients.rate = 0.001
+    handle = handle_for(client, backend)
+    assert push(
+        client, backend, handle, authorization="vapid t=x, k=y"
+    ).status_code == (401)
+    response = push(client, backend, handle)
+    assert response.status_code == 429
+    assert response.json()["error"] == "rate_limited"
+    assert not network.deliveries
+
+
+def test_unexpected_errors_answer_and_log_without_details(
+    client, backend, network, capsys
+):
+    def explode(request):
+        raise RuntimeError(f"secret {APNS_TOKEN}")
+
+    network.apns = explode
+    response = push(client, backend, handle_for(client, backend))
+    assert response.status_code == 500
+    assert response.json() == {"error": "internal_error"}
+    logged = capsys.readouterr().out
+    assert "request_failed" in logged and "RuntimeError" in logged
+    assert APNS_TOKEN not in response.text + logged
 
 
 def test_ios_alert_carries_only_ciphertext_and_a_fixed_fallback(
@@ -219,25 +297,17 @@ def test_a_handle_works_only_for_its_backend(client, backend, network):
     assert not network.deliveries
 
 
-def test_rotated_handle_keys_keep_old_handles_working(env, backend, network):
-    import base64
-    import os
-
-    from starlette.testclient import TestClient
-
-    from push_proxy.app import create_app
-    from push_proxy.config import load_settings
-
-    def app(keys):
+def test_rotated_handle_keys_keep_old_handles_working(env, tmp_path, backend, network):
+    def app(*keys: bytes) -> TestClient:
         http = httpx.AsyncClient(transport=httpx.MockTransport(network.handle))
-        settings = load_settings({**env, "PUSH_PROXY_HANDLE_KEYS": keys})
+        path = write_handle_keys(tmp_path / "rotated", *keys)
+        settings = load_settings({**env, "PUSH_PROXY_HANDLE_KEYS_FILE": path})
         return TestClient(create_app(settings, client=http))
 
-    old_key = env["PUSH_PROXY_HANDLE_KEYS"]
+    old_key, new_key = os.urandom(64), os.urandom(64)
     with app(old_key) as client:
         handle = handle_for(client, backend)
-    new_key = base64.b64encode(os.urandom(64)).decode()
-    with app(f"{new_key},{old_key}") as client:
+    with app(new_key, old_key) as client:
         assert push(client, backend, handle).status_code == 200
         assert handle_for(client, backend) != handle
     with app(new_key) as client:

@@ -11,6 +11,9 @@ from .encoding import b64url_decode, decode_server_key
 
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
 _PRINTABLE = re.compile(r"^[\x21-\x7e]+$")
+_APP_ID = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$"
+# Live Activity dates are Unix seconds; 2100-01-01 bounds them.
+_MAX_EPOCH = 4_102_444_800
 # aes128gcm (RFC 8188) header: salt(16) + rs(4) + idlen(1) + sender key(65).
 _HEADER = 86
 _MIN_CIPHERTEXT = _HEADER + 17
@@ -19,10 +22,10 @@ _MIN_CIPHERTEXT = _HEADER + 17
 class RegistrationIn(BaseModel):
     """A device or Live Activity token, sealed for one backend key."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
     platform: Literal["ios", "android"]
-    app_id: str = Field(min_length=1, max_length=255)
+    app_id: str = Field(pattern=_APP_ID)
     environment: Literal["production", "sandbox"] = "production"
     kind: Literal["alert", "activity"] = "alert"
     token: str = Field(min_length=1, max_length=4096)
@@ -55,7 +58,7 @@ class RegistrationOut(BaseModel):
 class PushIn(BaseModel):
     """One encrypted message for one handle."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
     handle: str = Field(min_length=1, max_length=8192)
     type: Literal["alert", "activity_update", "activity_end"]
@@ -64,9 +67,9 @@ class PushIn(BaseModel):
     collapse_id: str | None = Field(
         default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"
     )
-    timestamp: int | None = Field(default=None, ge=0)
-    stale_date: int | None = Field(default=None, ge=0)
-    dismissal_date: int | None = Field(default=None, ge=0)
+    timestamp: int | None = Field(default=None, ge=0, le=_MAX_EPOCH)
+    stale_date: int | None = Field(default=None, ge=0, le=_MAX_EPOCH)
+    dismissal_date: int | None = Field(default=None, ge=0, le=_MAX_EPOCH)
 
     @field_validator("payload")
     @classmethod

@@ -44,6 +44,12 @@ def provider_keys() -> dict[str, str]:
     }
 
 
+def write_handle_keys(path, *keys: bytes) -> str:
+    """A handle key file as install.sh writes it; returns its path."""
+    path.write_text("\n".join(base64.b64encode(key).decode() for key in keys))
+    return str(path)
+
+
 @pytest.fixture
 def env(tmp_path, provider_keys) -> dict[str, str]:
     """A complete environment for a proxy serving iOS and Android."""
@@ -62,7 +68,9 @@ def env(tmp_path, provider_keys) -> dict[str, str]:
     )
     return {
         "PUSH_PROXY_PUBLIC_URL": PUBLIC_URL,
-        "PUSH_PROXY_HANDLE_KEYS": base64.b64encode(os.urandom(64)).decode(),
+        "PUSH_PROXY_HANDLE_KEYS_FILE": write_handle_keys(
+            tmp_path / "handle_keys", os.urandom(64)
+        ),
         "APNS_TEAM_ID": "TEAM123456",
         "APNS_KEY_ID": "KEY1234567",
         "APNS_PRIVATE_KEY_FILE": str(apns_key),
@@ -94,7 +102,7 @@ class Backend:
         return b64url_encode(raw)
 
     def authorization(
-        self, audience: str = PUBLIC_URL, expires_in: int = 3600, key=None
+        self, audience: str | list[str] = PUBLIC_URL, expires_in=3600, key=None
     ) -> str:
         token = jwt.encode(
             {"aud": audience, "exp": int(time.time()) + expires_in},
@@ -148,8 +156,11 @@ def network() -> Network:
     return Network()
 
 
+PEER = ("192.0.2.10", 50000)  # an untrusted peer (FORWARDED_ALLOW_IPS default)
+
+
 @pytest.fixture
 def client(settings, network) -> Iterator[TestClient]:
     http = httpx.AsyncClient(transport=httpx.MockTransport(network.handle))
-    with TestClient(create_app(settings, client=http)) as test_client:
+    with TestClient(create_app(settings, client=http), client=PEER) as test_client:
         yield test_client

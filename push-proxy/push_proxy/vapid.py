@@ -11,7 +11,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from .encoding import decode_server_key, server_key_thumbprint
 
-MAX_TOKEN_LIFETIME = 24 * 60 * 60
+MAX_TOKEN_LIFETIME = 24 * 60 * 60  # RFC 8292, section 2
+MAX_HEADER_LENGTH = 2048
 _LEEWAY = 60
 _PARAM = re.compile(r"\s*([a-z]+)\s*=\s*([^,\s]+)\s*(?:,|$)")
 
@@ -31,6 +32,8 @@ def authenticate(header: str | None, audience: str, now: float | None = None) ->
     """Verify `Authorization: vapid t=<jwt>, k=<key>` for this proxy's origin."""
     if not header:
         raise VapidError("Missing VAPID authorization")
+    if len(header) > MAX_HEADER_LENGTH:
+        raise VapidError("Malformed VAPID authorization")
     scheme, _, params = header.strip().partition(" ")
     if scheme.lower() != "vapid":
         raise VapidError("Use the vapid authorization scheme")
@@ -38,7 +41,7 @@ def authenticate(header: str | None, audience: str, now: float | None = None) ->
     position = 0
     while position < len(params):
         match = _PARAM.match(params, position)
-        if not match or match.end() == position:
+        if not match or match.end() == position or match.group(1) in values:
             raise VapidError("Malformed VAPID authorization")
         values[match.group(1)] = match.group(2)
         position = match.end()
@@ -57,7 +60,13 @@ def authenticate(header: str | None, audience: str, now: float | None = None) ->
             algorithms=["ES256"],
             audience=audience,
             leeway=_LEEWAY,
-            options={"require": ["exp", "aud"], "verify_exp": False},
+            # aud must be this proxy's origin as a string, never a list that
+            # also names other proxies.
+            options={
+                "require": ["exp", "aud"],
+                "verify_exp": False,
+                "strict_aud": True,
+            },
         )
     except jwt.PyJWTError:
         raise VapidError("Invalid VAPID token") from None

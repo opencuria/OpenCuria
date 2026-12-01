@@ -7,12 +7,13 @@ make the proxy show plaintext either.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
 import os
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -27,7 +28,7 @@ from .config import Settings, load_settings
 from .encoding import decode_server_key, server_key_thumbprint
 from .handles import Destination, HandleSealer
 from .providers import APNsClient, FCMClient, ProviderResult
-from .ratelimit import RateLimiter
+from .ratelimit import RateLimiter, client_address, client_key
 from .schemas import PushIn, RegistrationIn, RegistrationOut
 from .vapid import VapidError, authenticate
 
@@ -37,6 +38,9 @@ REGISTRATION_BODY_LIMIT = 8 * 1024
 PUSH_BODY_LIMIT = 16 * 1024
 APNS_PAYLOAD_LIMIT = 4096
 FCM_DATA_LIMIT = 4000
+# One delivery, including a provider token refresh, ends before the backend's
+# own 20 second timeout, so it never retries a message still in flight.
+DELIVERY_TIMEOUT = 15
 # Shown only if the app cannot decrypt in time (for example before first unlock).
 ALERT_FALLBACK = {"title": "OpenCuria", "body": "New agent activity"}
 # The app's Live Activity (expo-widgets) decodes {"name", "props"} content state.
@@ -81,7 +85,7 @@ def _validation_detail(error: ValidationError) -> str:
     return f"{location}: {first['msg']}"
 
 
-async def _read_json(request: Request, limit: int) -> Any:
+async def _read_body(request: Request, limit: int) -> bytes:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit:
         raise ApiError(413, "payload_too_large")
@@ -90,10 +94,7 @@ async def _read_json(request: Request, limit: int) -> Any:
         body.extend(chunk)
         if len(body) > limit:
             raise ApiError(413, "payload_too_large")
-    try:
-        return json.loads(body)
-    except ValueError:
-        raise ApiError(400, "invalid_request", "Body must be JSON") from None
+    return bytes(body)
 
 
 def _hash(value: str) -> str:
@@ -118,16 +119,18 @@ class PushProxy:
         self.clock = clock
         # Generous per-IP limit: mobile carriers put many phones behind one IP.
         self.registrations = RateLimiter(rate=2, burst=60)
+        # Checked before the signature: keys are free, addresses are not.
+        self.push_clients = RateLimiter(rate=100, burst=1000)
         self.senders = RateLimiter(rate=50, burst=500)
         self.handles = RateLimiter(rate=1, burst=30)
 
-    def register(self, data: Any, client_ip: str) -> RegistrationOut:
+    def register(self, body: bytes, client: str) -> RegistrationOut:
         """Seal a native token for the backend whose key the app supplies."""
-        retry_after = self.registrations.acquire(client_ip)
+        retry_after = self.registrations.acquire(client_key(client))
         if retry_after:
             raise ApiError(429, "rate_limited", retry_after=retry_after)
         try:
-            registration = RegistrationIn.model_validate(data)
+            registration = RegistrationIn.model_validate_json(body)
         except ValidationError as error:
             raise ApiError(400, "invalid_request", _validation_detail(error)) from None
         if registration.app_id not in self.settings.app_ids(registration.platform):
@@ -156,14 +159,17 @@ class PushProxy:
         )
         return RegistrationOut(handle=handle)
 
-    async def push(self, data: Any, authorization: str | None) -> None:
+    async def push(self, body: bytes, authorization: str | None, client: str) -> None:
         """Deliver one ciphertext; raise ApiError for anything but success."""
+        retry_after = self.push_clients.acquire(client_key(client))
+        if retry_after:
+            raise ApiError(429, "rate_limited", retry_after=retry_after)
         try:
             sender = authenticate(authorization, self.settings.public_url, self.clock())
         except VapidError as error:
             raise ApiError(401, "unauthorized", str(error)) from None
         try:
-            message = PushIn.model_validate(data)
+            message = PushIn.model_validate_json(body)
         except ValidationError as error:
             raise ApiError(400, "invalid_request", _validation_detail(error)) from None
         retry_after = self.senders.acquire(sender.thumbprint)
@@ -181,10 +187,15 @@ class PushProxy:
         if retry_after:
             raise ApiError(429, "rate_limited", retry_after=retry_after)
         try:
-            result = await self._send(destination, message)
-        except httpx.TransportError:
+            result = await asyncio.wait_for(
+                self._send(destination, message), DELIVERY_TIMEOUT
+            )
+        except (httpx.TransportError, asyncio.TimeoutError):
             result = ProviderResult("retry", "provider_unreachable")
-        log_event = log.debug if result.status == "sent" else log.warning
+        # Unregistered devices are routine; only other failures need attention.
+        log_event = {"sent": log.debug, "unregistered": log.info}.get(
+            result.status, log.warning
+        )
         log_event(
             "push_delivery",
             platform=destination.platform,
@@ -266,31 +277,50 @@ class PushProxy:
         )
 
 
+Endpoint = Callable[[Request], Awaitable[JSONResponse]]
+
+
+def _endpoint(handler: Endpoint) -> Endpoint:
+    """Answer every failure with a JSON error code and log no request data."""
+
+    async def endpoint(request: Request) -> JSONResponse:
+        try:
+            return await handler(request)
+        except ApiError as error:
+            return error.response()
+        except Exception as error:
+            log.error(
+                "request_failed", path=request.url.path, error=type(error).__name__
+            )
+            return ApiError(500, "internal_error").response()
+
+    return endpoint
+
+
+def _client(request: Request) -> str:
+    settings: Settings = request.app.state.proxy.settings
+    return client_address(
+        request.client.host if request.client else "",
+        request.headers.getlist("x-forwarded-for"),
+        settings.trusted_proxies,
+    )
+
+
 async def _health(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
 async def _register(request: Request) -> JSONResponse:
     proxy: PushProxy = request.app.state.proxy
-    try:
-        data = await _read_json(request, REGISTRATION_BODY_LIMIT)
-        client_ip = request.client.host if request.client else "unknown"
-        result = proxy.register(data, client_ip)
-    except ApiError as error:
-        return error.response()
+    body = await _read_body(request, REGISTRATION_BODY_LIMIT)
+    result = proxy.register(body, _client(request))
     return JSONResponse(result.model_dump(), status_code=201)
 
 
 async def _push(request: Request) -> JSONResponse:
     proxy: PushProxy = request.app.state.proxy
-    try:
-        data = await _read_json(request, PUSH_BODY_LIMIT)
-        await proxy.push(data, request.headers.get("authorization"))
-    except ApiError as error:
-        return error.response()
-    except Exception:
-        log.error("push_delivery_crashed")
-        return ApiError(500, "internal_error").response()
+    body = await _read_body(request, PUSH_BODY_LIMIT)
+    await proxy.push(body, request.headers.get("authorization"), _client(request))
     return JSONResponse({"status": "sent"})
 
 
@@ -305,12 +335,12 @@ def create_app(
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         http = client or httpx.AsyncClient(
-            http2=True, timeout=httpx.Timeout(15.0, connect=5.0)
+            http2=True, timeout=httpx.Timeout(10.0, connect=5.0)
         )
         app.state.proxy = PushProxy(
             settings,
-            apns=APNsClient(settings.apns, http) if settings.apns else None,
-            fcm=FCMClient(settings.fcm, http) if settings.fcm else None,
+            apns=APNsClient(settings.apns, http, clock) if settings.apns else None,
+            fcm=FCMClient(settings.fcm, http, clock) if settings.fcm else None,
             clock=clock,
         )
         try:
@@ -321,9 +351,9 @@ def create_app(
 
     return Starlette(
         routes=[
-            Route("/healthz", _health, methods=["GET"]),
-            Route("/v1/registrations", _register, methods=["POST"]),
-            Route("/v1/push", _push, methods=["POST"]),
+            Route("/healthz", _endpoint(_health), methods=["GET"]),
+            Route("/v1/registrations", _endpoint(_register), methods=["POST"]),
+            Route("/v1/push", _endpoint(_push), methods=["POST"]),
         ],
         lifespan=lifespan,
     )

@@ -171,3 +171,74 @@ def test_fcm_auth_failures_are_not_device_errors(settings):
 
     result, _ = run(fcm_send(settings, handle))
     assert (result.status, result.code) == ("failed", "fcm_auth_failed")
+
+
+def test_fcm_backs_off_after_an_auth_failure(settings):
+    now = [1_000_000.0]
+    token_requests = []
+
+    def handle(request):
+        if request.url.host == "oauth2.googleapis.com":
+            token_requests.append(request)
+            if len(token_requests) == 1:
+                return httpx.Response(503)
+            return httpx.Response(200, json={"access_token": "oauth"})
+        return httpx.Response(200, json={})
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            client = FCMClient(settings.fcm, http, clock=lambda: now[0])
+            send = {"token": "fcm", "app_id": "com.opencuria.mobile", "data": {}}
+            first = await client.send(**send, ttl=1)
+            now[0] += 10
+            second = await client.send(**send, ttl=1)
+            now[0] += 25
+            third = await client.send(**send, ttl=1)
+            return first, second, third
+
+    first, second, third = run(scenario())
+    assert (first.status, first.retry_after) == ("retry", 30)
+    assert (second.status, second.retry_after) == ("retry", 20)
+    assert third.status == "sent"
+    assert len(token_requests) == 2
+
+
+def test_a_late_rejection_does_not_renew_the_token_again(settings):
+    """Apple refuses frequent renewals; only the rejected token is replaced."""
+    seen: list[str] = []
+    late_gate = asyncio.Event()
+
+    async def handle(request):
+        authorization = request.headers["authorization"]
+        seen.append(authorization)
+        if authorization == seen[0]:
+            if seen.count(authorization) == 1:
+                await late_gate.wait()
+            return httpx.Response(403, json={"reason": "ExpiredProviderToken"})
+        return httpx.Response(200)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            client = APNsClient(settings.apns, http)
+            send = {
+                "token": "ab" * 32,
+                "environment": "production",
+                "topic": "com.opencuria.mobile",
+                "push_type": "alert",
+                "priority": 10,
+                "expiration": 0,
+                "payload": b"{}",
+            }
+            late = asyncio.create_task(client.send(**send))
+            await asyncio.sleep(0.01)
+            early = await client.send(**send)
+            fresh = await client.send(**send)
+            late_gate.set()
+            await late
+            after = await client.send(**send)
+            return late.result(), early, fresh, after
+
+    late, early, fresh, after = run(scenario())
+    assert (late.status, early.status) == ("retry", "retry")
+    assert (fresh.status, after.status) == ("sent", "sent")
+    assert len(set(seen)) == 2

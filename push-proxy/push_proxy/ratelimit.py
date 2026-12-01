@@ -2,9 +2,51 @@
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import time
 from collections import OrderedDict
+from collections.abc import Sequence
+
+from .config import IPNetwork
+
+
+def client_address(
+    peer: str, forwarded_for: Sequence[str], trusted: Sequence[IPNetwork]
+) -> str:
+    """The client's IP: the last X-Forwarded-For entry when a trusted proxy sent it.
+
+    The reverse proxy in front sets or appends the address it saw, so only the
+    last entry is trustworthy; earlier entries come from the client.
+    """
+    try:
+        peer_ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return peer
+    if not forwarded_for or not any(peer_ip in network for network in trusted):
+        return peer
+    last = forwarded_for[-1].rsplit(",", 1)[-1].strip()
+    try:
+        return str(ipaddress.ip_address(last))
+    except ValueError:
+        return peer
+
+
+def client_key(address: str) -> str:
+    """Rate-limit key of a client address: IPv4 address or IPv6 /64 network.
+
+    One IPv6 subscriber usually holds a whole /64, so per-address limits would
+    not limit anything there.
+    """
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.IPv6Network((ip, 64), strict=False))
+    return str(ip)
 
 
 class RateLimiter:

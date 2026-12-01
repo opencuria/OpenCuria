@@ -177,6 +177,7 @@ KEYS=/root/keys
 APNS_KEY="${KEYS}/AuthKey_KEYID12345.p8"
 FCM_KEY="${KEYS}/firebase.json"
 PUSH_ENV=/opt/opencuria/push-proxy/.env
+HANDLE_KEYS=/opt/opencuria/push-proxy/secrets/handle_keys
 
 make_push_keys() { # provider keys as Apple and Google hand them out (shape only)
   mkdir -p "${KEYS}"
@@ -726,8 +727,10 @@ test_full_install_with_proxy() {
   [[ "$(env_of "${PUSH_ENV}" APNS_APP_IDS)" == com.opencuria.mobile,com.opencuria.mobile.dev ]] ||
     fail "the published app's IDs are not the default"
   [[ -z "$(env_of "${PUSH_ENV}" FCM_SERVICE_ACCOUNT_FILE)" ]] || fail "FCM set up without a key"
-  [[ "$(env_of "${PUSH_ENV}" PUSH_PROXY_HANDLE_KEYS | base64 -d | wc -c)" -eq 64 ]] ||
-    fail "the handle key is not 64 random bytes"
+  [[ "$(base64 -d "${HANDLE_KEYS}" | wc -c)" -eq 64 ]] || fail "the handle key is not 64 random bytes"
+  [[ "$(stat -c '%a %u' "${HANDLE_KEYS}")" == "600 10001" ]] ||
+    fail "the handle key is not private to the proxy's user"
+  ! grep -q HANDLE "${PUSH_ENV}" || fail "push proxy .env holds the handle key"
   [[ "$(stat -c '%a %u' "${PUSH_ENV}")" == "600 0" ]] || fail "push proxy .env is not private"
   [[ "$(stat -c '%a %u' /opt/opencuria/push-proxy/secrets)" == "700 10001" ]] ||
     fail "secrets/ is not private to the proxy's user"
@@ -774,7 +777,7 @@ test_proxy_only_lifecycle() {
   [[ -z "$(env_of "${PUSH_ENV}" APNS_TEAM_ID)" ]] || fail "APNs set up without a key"
   expect_path "${FAKE}/docker/containers/opencuria_push_caddy"
   local key
-  key="$(env_of "${PUSH_ENV}" PUSH_PROXY_HANDLE_KEYS)"
+  key="$(cat "${HANDLE_KEYS}")"
   : >"${FAKE}/calls"
   run_tty '1\n\n'
   expect_status 0
@@ -783,13 +786,24 @@ test_proxy_only_lifecycle() {
   expect_out "OpenCuria is up to date (latest)."
   expect_called "compose[opencuria-push] pull"
   expect_not_called "compose[opencuria] "
-  [[ "$(env_of "${PUSH_ENV}" PUSH_PROXY_HANDLE_KEYS)" == "${key}" ]] || fail "update replaced the handle key"
+  [[ "$(cat "${HANDLE_KEYS}")" == "${key}" ]] || fail "update replaced the handle key"
   run uninstall -y
   expect_status 0
   expect_out "Push proxy: 2 containers, 2 volumes"
   expect_out "Removing the push proxy"
   expect_no_out "delete it under Settings > Runners"
   expect_uninstalled
+}
+
+test_update_refuses_a_proxy_without_its_handle_key() {
+  make_push_keys
+  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  rm "${HANDLE_KEYS}"
+  : >"${FAKE}/calls"
+  run update
+  expect_status 1
+  expect_out "secrets/handle_keys is missing. Restore it from your backup"
+  expect_not_called "compose[opencuria-push] up"
 }
 
 test_proxy_only_refuses_busy_ports() {
@@ -803,14 +817,14 @@ test_proxy_only_refuses_busy_ports() {
 test_update_updates_an_installed_proxy() {
   install_full_with_proxy
   local key
-  key="$(env_of "${PUSH_ENV}" PUSH_PROXY_HANDLE_KEYS)"
+  key="$(cat "${HANDLE_KEYS}")"
   run update --dev
   expect_status 0
   expect_out "Push proxy in /opt/opencuria/push-proxy: image dev, https://push.example.com"
   expect_called "compose[opencuria-push] pull"
   expect_called "compose[opencuria-push] up"
   [[ "$(env_of "${PUSH_ENV}" PUSH_PROXY_TAG)" == dev ]] || fail "push proxy not on dev"
-  [[ "$(env_of "${PUSH_ENV}" PUSH_PROXY_HANDLE_KEYS)" == "${key}" ]] || fail "update replaced the handle key"
+  [[ "$(cat "${HANDLE_KEYS}")" == "${key}" ]] || fail "update replaced the handle key"
   expect_proxy_colocated
   expect_no_path "${FAKE}/caddy_reloads" # unchanged Caddyfile
   run update --proxy-domain other.example.com

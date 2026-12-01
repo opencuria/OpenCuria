@@ -40,8 +40,8 @@ case "${group}" in
       pull) [[ ! -f "${FAKE}/pull_fails" ]] || { echo "pull access denied" >&2; exit 1; } ;;
       up)
         if [[ "${project}" == opencuria-push ]]; then
-          grep -q '^PUSH_PROXY_HANDLE_KEYS=.' .env ||
-            { echo "required variable PUSH_PROXY_HANDLE_KEYS is missing a value" >&2; exit 1; }
+          [[ -s secrets/handle_keys ]] ||
+            { echo "PUSH_PROXY_HANDLE_KEYS_FILE must point to a readable UTF-8 file" >&2; exit 1; }
           if [[ "$(sed -n 's/^COMPOSE_FILE=//p' .env)" == *compose.colocated.yml* ]]; then
             net="$(sed -n 's/^CONTROL_PLANE_NETWORK=//p' .env)"
             [[ -e "${S}/networks/${net}" ]] ||
