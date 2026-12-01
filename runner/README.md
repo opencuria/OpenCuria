@@ -7,8 +7,8 @@ decides and the runner executes. Installation: [install](../README.md#install).
 ## Requirements
 
 - Linux with KVM, QEMU 5.1+ and libvirt 6.9+ (free page reporting returns unused
-  guest RAM to the host) with its nwfilter driver and `ebtables` (Debian/Ubuntu:
-  `libvirt-daemon-system`, `iptables`).
+  guest RAM to the host) with its nwfilter driver and `ebtables`, plus `nft`
+  (Debian/Ubuntu: `libvirt-daemon-system`, `iptables`, `nftables`).
 - Image definitions use an `ubuntu:<version>` base; the cloud image is downloaded
   into `RUNNER_QEMU_IMAGE_CACHE_DIR` on first use.
 - Custom workspace images need Git 2.31+.
@@ -45,11 +45,13 @@ to this host's addresses, private (10/8, 172.16/12, 192.168/16), shared
 (100.64/10), link-local (169.254/16, cloud metadata), loopback, multicast and
 reserved IPv4 space is dropped, as is IPv6. Add LAN services guests need (package
 mirrors, Git servers, KMS hosts) to `RUNNER_WORKSPACE_ALLOWED_CIDRS`; allowed networks
-never open this host's addresses or the workspace pool `10.100.0.0/16`. The rules are
-stateless bridge rules: guest replies pass only from ports 22/6901 to the host's
-ephemeral ports, so keep host services off that port range on guest-facing
-addresses. Still block instance credentials (cloud metadata) for the runner host at
-the provider where possible.
+never open this host's addresses or the workspace pool `10.100.0.0/16`. The bridge
+rules are stateless, so the runner also owns the nftables table
+`inet opencuria_guest_input`: it drops everything guest bridges (`ocws-*`) send to
+this host except replies to the runner's connections, DNS and DHCP. The runner
+asserts it on start, for every new guest network and every workspace start, and
+starts no guest without it. Still block instance credentials (cloud metadata) for
+the runner host at the provider where possible.
 
 ## Operations
 

@@ -924,7 +924,7 @@ install_runner() {
   apt_get update -qq || die "apt-get update failed (see the output above)."
   apt_get install -y -qq \
     qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients genisoimage \
-    ovmf swtpm-tools iptables openssh-client build-essential pkg-config \
+    ovmf swtpm-tools iptables nftables openssh-client build-essential pkg-config \
     libvirt-dev python3-dev python3-venv >/dev/null ||
     die "Installing the QEMU/KVM packages failed (see the output above)."
   python_ok="$(python3 -c 'import sys; print(int(sys.version_info >= (3, 10)))')"

@@ -239,6 +239,8 @@ class QemuLifecycle(QemuDisplay, QemuDisks):
             libvirt.VIR_DOMAIN_SHUTOFF,
         ):
             raise RuntimeError(f"Guest cannot start from libvirt state {state}")
+        # Re-asserted on every start: a firewall reload may have removed it.
+        await asyncio.to_thread(self._host_input_guard.apply)
         # An externally stopped guest may leave a silent cached transport.
         await self._invalidate_ssh(instance_id)
         if instance_id not in self._guest_cache:

@@ -8,8 +8,10 @@ operator allows a network explicitly (``RUNNER_WORKSPACE_ALLOWED_CIDRS``).
 
 The rules are bridge (ebtables) rules, so they hold without ``br_netfilter``.
 They are stateless: replies to the runner pass only from the guest's SSH and
-desktop ports to the host's ephemeral port range. ``clean-traffic`` adds MAC,
-IP and ARP anti-spoofing and drops IPv6 and all other non-IPv4 traffic.
+desktop ports to the host's ephemeral port range, and the host input guard
+(``host_input_guard``) drops what of that is not a reply. ``clean-traffic``
+adds MAC, IP and ARP anti-spoofing and drops IPv6 and all other non-IPv4
+traffic.
 """
 
 from __future__ import annotations
@@ -26,6 +28,9 @@ WORKSPACE_FILTER = "opencuria-workspace"
 
 #: Every guest network is a /30 in this pool, its gateway is a host address.
 WORKSPACE_POOL = ipaddress.IPv4Network("10.100.0.0/16")
+
+#: Name prefix of every guest network bridge; the host input guard matches it.
+WORKSPACE_BRIDGE_PREFIX = "ocws-"
 
 #: Guest-originated traffic to these networks is dropped.
 BLOCKED_NETWORKS: tuple[ipaddress.IPv4Network, ...] = tuple(
@@ -100,6 +105,19 @@ def host_ipv4_addresses(
     return tuple(sorted({interface.ip for interface in interfaces}))
 
 
+def workspace_bridge_name(gateway: str) -> str:
+    """Return the bridge of the guest network with this gateway.
+
+    The index of the /30 block in the pool keeps the name unique and within
+    the 15-byte interface name limit (``ocws-16383``).
+    """
+    address = ipaddress.IPv4Address(gateway)
+    if address not in WORKSPACE_POOL:
+        raise ValueError(f"Gateway outside the workspace pool: {gateway}")
+    index = (int(address) - int(WORKSPACE_POOL.network_address)) // 4
+    return f"{WORKSPACE_BRIDGE_PREFIX}{index}"
+
+
 def _attr(value: object) -> str:
     """Return *value* as a single-quoted, escaped XML attribute value."""
     return "'" + escape(str(value), {"'": "&apos;", '"': "&quot;"}) + "'"
@@ -127,6 +145,9 @@ def workspace_filter_xml(policy: EgressPolicy, *, name: str = WORKSPACE_FILTER) 
         _rule("return", 110, protocol="udp", dstipaddr="$GATEWAY", dstportstart=53),
         _rule("return", 110, protocol="tcp", dstipaddr="$GATEWAY", dstportstart=53),
     ]
+    # Replies to the runner's SSH and desktop connections. Stateless, so a
+    # guest can also open connections from these ports; the host input guard
+    # drops those because they are not replies.
     rules.extend(
         _rule(
             "return",
@@ -180,6 +201,7 @@ def interface_xml(network: GuestNetwork, *, filter_name: str = WORKSPACE_FILTER)
 __all__ = [
     "BLOCKED_NETWORKS",
     "RUNNER_GUEST_PORTS",
+    "WORKSPACE_BRIDGE_PREFIX",
     "WORKSPACE_FILTER",
     "WORKSPACE_POOL",
     "EgressPolicy",
@@ -188,5 +210,6 @@ __all__ = [
     "host_ipv4_addresses",
     "interface_xml",
     "parse_allowed_networks",
+    "workspace_bridge_name",
     "workspace_filter_xml",
 ]

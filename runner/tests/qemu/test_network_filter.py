@@ -21,6 +21,7 @@ from src.runtime.qemu.network_filter import (
     ephemeral_port_range,
     interface_xml,
     parse_allowed_networks,
+    workspace_bridge_name,
     workspace_filter_xml,
 )
 from src.runtime.qemu.runtime import QemuRuntime
@@ -203,6 +204,7 @@ def _runtime(addresses: list[str]) -> QemuRuntime:
         workspace_allowed_networks=(ipaddress.IPv4Network("10.9.0.0/24"),)
     )
     runtime._libvirt_conn = MagicMock()
+    runtime._host_input_guard = MagicMock()
     runtime._host_ipv4_interfaces = lambda: [
         ipaddress.IPv4Interface(address) for address in addresses
     ]
@@ -255,6 +257,7 @@ async def test_new_guest_networks_sync_the_filter_before_defining(monkeypatch) -
     runtime._pick_workspace_subnet = lambda: SUBNET
     order: list[str] = []
     conn.nwfilterDefineXML.side_effect = lambda xml: order.append("filter")
+    runtime._host_input_guard.apply.side_effect = lambda: order.append("guard")
     conn.networkDefineXML.side_effect = lambda xml: (
         order.append("network") or MagicMock()
     )
@@ -262,9 +265,12 @@ async def test_new_guest_networks_sync_the_filter_before_defining(monkeypatch) -
     network = await runtime._create_workspace_network("ws-1")
 
     assert network == GuestNetwork("opencuria-ws-ws-1", "10.100.0.1", "10.100.0.2")
-    assert order == ["filter", "network"]
+    assert order == ["filter", "guard", "network"]
+    xml = conn.networkDefineXML.call_args.args[0]
+    assert "<bridge name='ocws-0' stp='on' delay='0'/>" in xml
     await runtime.prepare_host()
-    assert order == ["filter", "network"]  # unchanged rules are not redefined
+    # Unchanged filter rules are not redefined; the guard is re-asserted.
+    assert order == ["filter", "guard", "network", "guard"]
 
 
 async def test_failed_filter_definition_creates_no_network() -> None:
@@ -277,3 +283,12 @@ async def test_failed_filter_definition_creates_no_network() -> None:
     with pytest.raises(RuntimeError, match="nwfilter"):
         await runtime._create_workspace_network("ws-1")
     conn.networkDefineXML.assert_not_called()
+
+
+def test_bridges_are_named_by_their_block_within_the_interface_limit() -> None:
+    assert workspace_bridge_name("10.100.0.1") == "ocws-0"
+    assert workspace_bridge_name(GATEWAY) == "ocws-193"
+    last = workspace_bridge_name(str(WORKSPACE_POOL.broadcast_address - 2))
+    assert last == "ocws-16383" and len(last) <= 15
+    with pytest.raises(ValueError):
+        workspace_bridge_name("192.168.122.1")

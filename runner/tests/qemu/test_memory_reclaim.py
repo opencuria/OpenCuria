@@ -47,6 +47,7 @@ def runtime() -> tuple[QemuRuntime, MagicMock]:
     runtime._invalidate_ssh = AsyncMock()
     runtime._wait_for_ssh = AsyncMock()
     runtime._libvirt_conn = MagicMock()
+    runtime._host_input_guard = MagicMock()
     domain = runtime._libvirt_conn.return_value.lookupByName.return_value
     domain.state.return_value = (libvirt.VIR_DOMAIN_SHUTOFF, 0)
     domain.XMLDesc.return_value = _DOMAIN_XML

@@ -18,6 +18,7 @@ from .network_filter import (
     GuestNetwork,
     ephemeral_port_range,
     host_ipv4_addresses,
+    workspace_bridge_name,
     workspace_filter_xml,
 )
 
@@ -115,9 +116,17 @@ class QemuNetwork(QemuHost):
         self._workspace_filter_xml = xml
         logger.info("workspace_filter_defined", filter=WORKSPACE_FILTER)
 
+    def _sync_guest_isolation(self) -> None:
+        """Assert the egress filter and the host input guard (blocking).
+
+        Raises when either cannot be asserted: no guest starts without both.
+        """
+        self._sync_workspace_filter()
+        self._host_input_guard.apply()
+
     async def prepare_host(self) -> None:
-        """Define the host-wide libvirt objects guests rely on (runner start)."""
-        await asyncio.to_thread(self._sync_workspace_filter)
+        """Assert the host-wide guest isolation (runner start, fail-closed)."""
+        await asyncio.to_thread(self._sync_guest_isolation)
 
     def _pick_workspace_subnet(self) -> tuple[str, str, str]:
         """Find the first unused /30 subnet in the workspace pool.
@@ -150,7 +159,8 @@ class QemuNetwork(QemuHost):
         each other because they are on separate bridge interfaces. With
         ``dhcp`` the network leases exactly the deterministic guest address,
         so a guest that configures its NIC by DHCP gets the same IP. Guest
-        interfaces attach through the egress filter, synced here first.
+        interfaces attach through the egress filter and the bridge is named
+        for the host input guard; both are asserted here first.
         """
 
         def _create() -> tuple[str, str]:
@@ -161,15 +171,16 @@ class QemuNetwork(QemuHost):
             ):
                 raise FileExistsError("Workspace domain already exists")
             gateway, vm_ip, netmask = self._pick_workspace_subnet()
-            self._sync_workspace_filter()
+            self._sync_guest_isolation()
             net_name = self._workspace_network_name(instance_id)
+            bridge = workspace_bridge_name(gateway)
             lease = (
                 f"<dhcp><range start='{vm_ip}' end='{vm_ip}'/></dhcp>" if dhcp else ""
             )
             net_xml = f"""\
 <network>
   <name>{net_name}</name>
-  <bridge stp='on' delay='0'/>
+  <bridge name='{bridge}' stp='on' delay='0'/>
   <forward mode='nat'>
     <nat>
       <port start='1024' end='65535'/>

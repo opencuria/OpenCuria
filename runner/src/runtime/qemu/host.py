@@ -20,6 +20,7 @@ from .guest_os import (
     guest_for,
     validate_guest_os,
 )
+from .host_input_guard import HostInputGuard
 from .network_filter import GuestNetwork, interface_xml
 from .storage import ensure_directory, restrict_tree
 from .windows_media import WindowsMedia
@@ -173,6 +174,7 @@ class QemuHost:
         self._publication_hash_lock = threading.Lock()
         self._settings = settings
         self._conn: libvirt.virConnect | None = None
+        self._host_input_guard = HostInputGuard()
         self._disk_dir = Path(settings.qemu_disk_dir)
         self._snapshot_dir = Path(settings.qemu_snapshot_dir)
         for directory in (

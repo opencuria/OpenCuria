@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from src.config import RunnerSettings
 from src.runtime.diagnostics import OperationRejectedError
+from src.runtime.qemu.network_filter import workspace_bridge_name
 from src.runtime.qemu.runtime import QemuRuntime
 from tests.support.qemu import build, make_runtime
 
@@ -46,10 +47,12 @@ async def test_parallel_builds_have_distinct_networks_and_inventory_stays_availa
             for instance_id in instances
         ]
         assert len({n.findtext("name") for n in networks}) == 2
-        # The test driver retains the name-less XML. The real network driver
-        # allocates bridge names atomically instead of reusing a truncated ID.
-        assert all(n.find("bridge").get("name") is None for n in networks)
-        assert len({n.find("ip").get("address") for n in networks}) == 2
+        gateways = {n.find("ip").get("address") for n in networks}
+        assert len(gateways) == 2
+        # Bridges carry their /30 block, never a truncated instance ID.
+        assert {n.find("bridge").get("name") for n in networks} == {
+            workspace_bridge_name(gateway) for gateway in gateways
+        }
         for network in networks:
             assert network.find("dns").get("enable") == "yes"
             assert network.find("dns").get("forwardPlainNames") == "yes"

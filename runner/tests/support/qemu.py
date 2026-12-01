@@ -31,6 +31,8 @@ def make_runtime(tmp_path: Path) -> QemuRuntime:
     )
     r._libvirt_conn = MagicMock()
     r._libvirt_conn.return_value.listAllDomains.return_value = []
+    # Tests never change the host firewall.
+    r._host_input_guard = MagicMock()
     return r
 
 
