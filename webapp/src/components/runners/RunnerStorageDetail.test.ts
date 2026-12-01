@@ -54,6 +54,9 @@ vi.mock('./RunnerOperationsPanel.vue', () => ({ default: { template: '<div />' }
 vi.mock('./EditRunnerResourcesDialog.vue', () => ({
   default: { template: '<button>Edit runner resources</button>' },
 }))
+vi.mock('./RunnerAdminActions.vue', () => ({
+  default: { template: '<button data-testid="runner-actions">Runner actions</button>' },
+}))
 vi.mock('@/components/images/ImageDeletionDialog.vue', () => ({
   default: defineComponent({
     props: ['target', 'name'],
@@ -341,10 +344,11 @@ describe('runner cockpit progressive disclosure and safety', () => {
     expect(w.get('[role="alert"]').text()).toContain('Rebuild refused')
     expect(state.load).not.toHaveBeenCalled()
   })
-  it('does not mount admin resource editing for a non-admin', async () => {
+  it('does not mount admin resource editing or runner actions for a non-admin', async () => {
     state.auth.isAdmin = false
     await setup()
     expect(button('Edit runner resources')).toBeUndefined()
+    expect(button('Runner actions')).toBeUndefined()
   })
 })
 

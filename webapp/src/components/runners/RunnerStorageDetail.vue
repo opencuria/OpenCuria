@@ -43,6 +43,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import DetailHeader from '@/components/common/DetailHeader.vue'
 import ImageDeletionDialog from '@/components/images/ImageDeletionDialog.vue'
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
+import RunnerAdminActions from './RunnerAdminActions.vue'
 import RunnerResourceOverview from './RunnerResourceOverview.vue'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import RunnerStorageDonut from './RunnerStorageDonut.vue'
@@ -290,6 +291,7 @@ async function rebuild(definition: string) {
             refreshPending ? 'Scan queued' : 'Refresh inventory'
           }}</Button
         >
+        <RunnerAdminActions v-if="auth.isAdmin" :runner="runner" @deleted="emit('back')" />
       </template>
     </DetailHeader>
     <div

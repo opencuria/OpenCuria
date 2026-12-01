@@ -472,6 +472,16 @@ export function createRunnersApi(getApi: () => ApiClient) {
       input: RunnerUpdateInput,
       signal?: AbortSignal,
     ) => getApi().patch<Runner>(runner(runnerId), input, signal),
+    /** Revokes the current token and closes the runner's connection. */
+    rotateToken: (runnerId: string, signal?: AbortSignal) =>
+      getApi().post<RunnerCreateResult>(
+        `${runner(runnerId)}rotate-token/`,
+        undefined,
+        signal,
+      ),
+    /** Refused (409) once the runner hosted a workspace. */
+    remove: (runnerId: string, signal?: AbortSignal) =>
+      getApi().delete<void>(runner(runnerId), signal),
     /** Resolves `null` while the runner has not reported metrics yet. */
     async latestMetrics(
       runnerId: string,

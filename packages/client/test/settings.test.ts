@@ -165,6 +165,8 @@ describe("settings API", () => {
     const client = clientOptions().create(fetch);
     await expect(client.runners.latestMetrics("r1")).resolves.toBeNull();
     await client.runners.update("r1", { qemu_max_active_vcpus: null });
+    await client.runners.rotateToken("r1");
+    await client.runners.remove("r1");
     await client.runners.disposeOperation("op 1", "acknowledge_interrupted");
     await client.images.updateRunnerBuild("d1", "r1", {
       action: "rebuild",
@@ -179,6 +181,8 @@ describe("settings API", () => {
     expect(calls(fetch)).toEqual([
       ["/runners/r1/metrics/latest/", "GET", undefined],
       ["/runners/r1/", "PATCH", { qemu_max_active_vcpus: null }],
+      ["/runners/r1/rotate-token/", "POST", undefined],
+      ["/runners/r1/", "DELETE", undefined],
       [
         "/runners/operations/op%201/acknowledge_interrupted/",
         "POST",

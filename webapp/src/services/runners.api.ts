@@ -6,6 +6,8 @@ export const {
   list: listRunners,
   create: createRunner,
   update: updateRunner,
+  rotateToken: rotateRunnerToken,
+  remove: deleteRunner,
   latestMetrics: getRunnerMetricsLatest,
   metricsHistory: getRunnerMetricsHistory,
 } = createRunnersApi(getApiClient)
