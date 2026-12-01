@@ -112,6 +112,9 @@ PostgreSQL in production.
   workers for a source checkout next to your own `opencuria-backend.service` (the
   uvicorn API; it must exist, `--backend-service` names another unit, `--help` lists
   all options).
+- **Runner tokens:** the runner menu in Settings > Runners rotates a leaked token
+  (the host stays offline until it runs the command shown) and deletes runners
+  that never hosted a workspace.
 - **Stuck runner operations:** use **Check status** in the runner's activity list;
   reconcile, retry and acknowledge are under `/api/v1/runners/operations/{id}/`.
 - **Shared storage:** API and execution worker must share `MEDIA_ROOT`. Multi-host
