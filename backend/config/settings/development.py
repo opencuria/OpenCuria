@@ -28,6 +28,11 @@ MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv(
     "MCP_OAUTH_FRONTEND_RETURN_URL", "http://127.0.0.1:5173/?settings=credentials"
 ).strip()
 
+# Everyone can derive the push identity of the default secret key above, and
+# development servers would share it at the public push proxy: push stays off
+# unless PUSH_PROXY_URL is set (with a DJANGO_SECRET_KEY of your own).
+PUSH_PROXY_URL = os.getenv("PUSH_PROXY_URL", "").strip()
+
 ALLOWED_HOSTS = ["*"]
 
 # SQLite for local development

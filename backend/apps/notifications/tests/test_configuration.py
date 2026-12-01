@@ -1,6 +1,7 @@
 """PUSH_PROXY_URL is the only push setting; it decides where and whether."""
 
 import asyncio
+import importlib.util
 import uuid
 
 import pytest
@@ -90,10 +91,22 @@ def test_proxy_url_is_normalized(settings, value, expected):
     assert get_push_settings().proxy_url == expected
 
 
-def test_default_proxy_is_the_public_opencuria_proxy():
-    from django.conf import settings
+def _settings_module(name: str):
+    """Execute a settings module afresh, as at process start."""
+    spec = importlib.util.find_spec(f"config.settings.{name}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    assert settings.PUSH_PROXY_URL == "https://push.opencuria.dev"
+
+def test_only_production_defaults_to_the_public_opencuria_proxy(monkeypatch):
+    # Development servers share the public default secret key, and with it
+    # one push identity anyone can derive.
+    monkeypatch.delenv("PUSH_PROXY_URL", raising=False)
+    assert _settings_module("base").PUSH_PROXY_URL == "https://push.opencuria.dev"
+    assert _settings_module("development").PUSH_PROXY_URL == ""
+    monkeypatch.setenv("PUSH_PROXY_URL", "http://127.0.0.1:8090")
+    assert _settings_module("development").PUSH_PROXY_URL == "http://127.0.0.1:8090"
 
 
 @pytest.mark.django_db

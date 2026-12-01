@@ -79,7 +79,8 @@ speech model at an OpenAI-compatible stand-in that returns fixed text.
   `app.config.ts` ([`push-proxy/`](../push-proxy/README.md)), end-to-end encrypted
   and decrypted on the device ([`modules/opencuria-push`](modules/opencuria-push/README.md)).
   Servers must use the same proxy; builds with their own bundle IDs and push
-  credentials need their own.
+  credentials need their own. A development backend sends pushes only with
+  `PUSH_PROXY_URL` and its own `DJANGO_SECRET_KEY` set in `backend/.env`.
 
 ## Checks
 
