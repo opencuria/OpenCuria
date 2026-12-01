@@ -121,7 +121,7 @@ function syncSelection(): void {
   resetRuns()
   if (selectedId.value && selectedTask.value) applyTask(selectedTask.value)
   else if (!selectedId.value) applyBlank(taskStore.newTaskPrefill)
-  else applyUnavailable(taskStore.loadError || 'This task is not available yet.')
+  else applyUnavailable()
   tab.value = 'settings'
 }
 function openDialog(): void {
@@ -168,7 +168,10 @@ async function save(): Promise<void> {
     selectedId.value = saved.id
     taskStore.selectedTaskId = saved.id
     applyTask(saved)
-    notifications.success('Schedule saved', `${saved.name} is ready to run.`)
+    notifications.success(
+      'Schedule saved',
+      saved.enabled ? `${saved.name} is ready to run.` : `${saved.name} is paused.`,
+    )
   } catch (error) {
     if (sameOrganization(organizationId))
       apiError.value = error instanceof Error ? error.message : 'Please try again.'
@@ -193,7 +196,10 @@ async function runNow(): Promise<void> {
     if (tab.value === 'runs') void loadRuns(id)
   } catch (error) {
     if (sameOrganization(organizationId))
-      apiError.value = error instanceof Error ? error.message : 'Could not run task.'
+      notifications.error(
+        'Task could not run',
+        error instanceof Error ? error.message : 'Please try again.',
+      )
   } finally {
     actionBusy.value = false
   }
@@ -352,13 +358,21 @@ onMounted(async () => {
                 :enabled="form.enabled"
                 :errors="errors"
                 :busy="busy"
-                :next-run-at="!dirty && selectedTask ? selectedTask.next_run_at : null"
+                :next-run-at="!dirty && selectedTask?.enabled ? selectedTask.next_run_at : null"
                 @update="updateSchedule"
                 @update:timezone="updateTimezone"
                 @update:enabled="updateForm('enabled', $event)"
               />
             </div>
           </div>
+          <p
+            v-if="apiError && !taskUnavailable"
+            class="border-t border-border px-4 py-2 text-sm text-destructive sm:px-6"
+            role="alert"
+            data-testid="task-save-error"
+          >
+            {{ apiError }}
+          </p>
           <DialogFooter
             class="!flex !flex-row !items-center !justify-between gap-2 border-t border-border px-4 py-3 sm:px-6"
           >

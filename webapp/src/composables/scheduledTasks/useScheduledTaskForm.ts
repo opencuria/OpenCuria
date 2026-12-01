@@ -63,6 +63,7 @@ export function useScheduledTaskForm(options: {
   const form = ref<ScheduledTaskForm>(blankForm())
   const errors = ref<Record<string, string>>({})
   const dirty = ref(false)
+  /** Reason the server rejected the last save; cleared by the next edit. */
   const apiError = ref('')
   const composerResetKey = ref(0)
   let generation = 0
@@ -82,12 +83,12 @@ export function useScheduledTaskForm(options: {
   }
 
   /** Replace the form with what was loaded; it stays clean until edited. */
-  function load(next: ScheduledTaskForm, message = ''): void {
+  function load(next: ScheduledTaskForm): void {
     invalidate()
     form.value = next
     dirty.value = false
     errors.value = {}
-    apiError.value = message
+    apiError.value = ''
     baseline = JSON.stringify(next)
   }
 
@@ -119,9 +120,9 @@ export function useScheduledTaskForm(options: {
     load(next)
   }
 
-  /** A clean blank form for a task that is not available, with the reason. */
-  function applyUnavailable(message: string): void {
-    load(blankForm(), message)
+  /** A clean blank form for a task that is not available. */
+  function applyUnavailable(): void {
+    load(blankForm())
   }
 
   function updateSchedule<K extends keyof ScheduleDraft>(key: K, value: ScheduleDraft[K]): void {
@@ -134,6 +135,7 @@ export function useScheduledTaskForm(options: {
   function updateTimezone(value: string): void {
     form.value.timezone_name = value
     dirty.value = true
+    apiError.value = ''
   }
 
   function updateForm<K extends keyof ScheduledTaskForm>(

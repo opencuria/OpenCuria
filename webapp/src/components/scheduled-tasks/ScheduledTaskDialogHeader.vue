@@ -44,7 +44,7 @@ const emit = defineEmits<{
               variant="destructive"
               data-testid="delete-task"
               :disabled="busy"
-              @select.prevent="emit('delete')"
+              @select="emit('delete')"
               ><Trash2 class="mr-2 size-4" />Delete schedule</DropdownMenuItem
             ></DropdownMenuContent
           >

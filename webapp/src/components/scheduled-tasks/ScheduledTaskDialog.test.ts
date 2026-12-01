@@ -457,6 +457,49 @@ describe('ScheduledTaskDialog', () => {
     expect(wrapper.find('[data-testid="composer-send"]').exists()).toBe(false)
   })
 
+  it('shows why the server rejected a save and clears it on the next edit', async () => {
+    api.createScheduledTask.mockRejectedValueOnce(new Error('No model selected.'))
+    const { wrapper } = await mountDialog('new')
+    await wrapper.get('[data-testid="task-name"]').setValue('Morning check')
+    await wrapper.get('[data-testid="task-prompt"]').setValue('Check build health')
+    await wrapper.get('[data-testid="save-task"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="task-save-error"]').text()).toBe('No model selected.')
+    expect(wrapper.emitted('update:open')).toBeUndefined()
+    await wrapper.get('[data-testid="task-name"]').setValue('Morning check 2')
+    expect(wrapper.find('[data-testid="task-save-error"]').exists()).toBe(false)
+  })
+
+  it('reports a failed run now and a paused save', async () => {
+    api.runScheduledTaskNow.mockRejectedValueOnce(new Error('Workspace is gone'))
+    const { wrapper } = await mountDialog()
+    await wrapper.get('[data-testid="run-now"]').trigger('click')
+    await flushPromises()
+    expect(notificationMocks.error).toHaveBeenCalledWith('Task could not run', 'Workspace is gone')
+
+    await wrapper.get('[data-testid="task-name"]').setValue('Paused check')
+    await wrapper.findComponent({ name: 'ScheduledTaskSchedule' }).vm.$emit('update:enabled', false)
+    await wrapper.get('[data-testid="save-task"]').trigger('click')
+    await flushPromises()
+    expect(notificationMocks.success).toHaveBeenCalledWith(
+      'Schedule saved',
+      'Paused check is paused.',
+    )
+  })
+
+  it('previews a paused task from its schedule, not its stale next run', async () => {
+    const { wrapper } = await mountDialog('edit', {
+      ...task,
+      enabled: false,
+      // A Saturday the weekday cadence never hits: left over from before the pause.
+      next_run_at: '2099-01-03T08:30:00Z',
+    })
+    const summary = wrapper.get('[data-testid="schedule-summary"]').text()
+    expect(summary).toContain('Next run ·')
+    expect(summary).not.toContain('Sat')
+  })
+
   it('guards the close button and Escape with the discard confirmation', async () => {
     const { wrapper } = await mountDialog()
     await wrapper.get('[data-testid="task-name"]').setValue('Unsaved title')
