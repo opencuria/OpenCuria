@@ -26,6 +26,11 @@ def client_address(
     if not forwarded_for or not any(peer_ip in network for network in trusted):
         return peer
     last = forwarded_for[-1].rsplit(",", 1)[-1].strip()
+    # Some proxies add the client's port: 203.0.113.9:4711, [2001:db8::1]:4711.
+    if last.startswith("[") and "]" in last:
+        last = last[1 : last.index("]")]
+    elif last.count(":") == 1:
+        last = last.partition(":")[0]
     try:
         return str(ipaddress.ip_address(last))
     except ValueError:
