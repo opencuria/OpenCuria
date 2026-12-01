@@ -24,7 +24,7 @@ from ..models import (
     HarnessSession,
 )
 from ..provider_turns.service import ProviderTurnService
-from ..providers.base import ChatOptions, LLMMessage
+from ..providers.base import ChatOptions, LLMMessage, ProviderError
 from ..providers.models_catalog import normalize_reasoning_effort
 from ..sessions.message_repository import HarnessMessageRepository
 from ..sessions.session_repository import HarnessSessionRepository
@@ -427,7 +427,19 @@ class RunExecution:
                 await self.ports.timeline.fail_open_parts(
                     assistant, state="error", output=public_error, session=session
                 )
-            if not revocation:
+            if revocation:
+                pass
+            elif isinstance(exc, ProviderError):
+                # Expected: blocked endpoint, rejected key, provider outage.
+                # The chat shows the reason; no traceback for operators.
+                log.warning(
+                    "harness_run_provider_failed",
+                    session_id=key,
+                    error_type=type(exc).__name__,
+                    provider=exc.provider,
+                    status_code=getattr(exc, "status_code", None),
+                )
+            else:
                 log.exception("harness_run_failed", session_id=key)
         finally:
             self.ports.run_registry.ensure(key).begin_finalization()

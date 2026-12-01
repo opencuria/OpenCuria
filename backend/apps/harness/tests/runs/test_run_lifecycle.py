@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 import pytest
+import structlog.testing
 from asgiref.sync import sync_to_async
 from django.core.exceptions import SynchronousOnlyOperation
 
@@ -24,6 +25,7 @@ from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import (
     Delta,
+    ProviderAuthError,
     Usage,
 )
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS, assistant_run_finished
@@ -489,6 +491,41 @@ async def test_run_error_preserves_stream_content_and_fails_tools(
     assert reasoning
     assert reasoning[0].state == "completed"
     assert reasoning[0].output == "almost there"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("error", "level", "event"),
+    [
+        (ProviderAuthError("rejected", provider="openai"), "warning", "provider"),
+        (RuntimeError("bug"), "error", "harness_run_failed"),
+    ],
+)
+async def test_provider_failures_log_without_a_traceback(
+    harness_workspace, error, level, event
+) -> None:
+    """A rejected key is user configuration; only unexpected crashes are errors."""
+
+    class FailingProvider(FakeProvider):
+        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+            raise error
+            yield Delta(text="unused")  # pragma: no cover
+
+    service, _, _events = make_service(provider=FailingProvider([]))
+    session = await acreate_session(harness_workspace)
+    with structlog.testing.capture_logs() as logs:
+        await service.start_run(
+            session,
+            "will fail",
+            organization_id=harness_workspace.runner.organization_id,
+            workspace_id=str(harness_workspace.id),
+        )
+        await service.run_registry.get_task(str(session.id))
+
+    failures = [entry for entry in logs if entry["log_level"] in {"warning", "error"}]
+    assert [entry["log_level"] for entry in failures] == [level], failures
+    assert event in failures[0]["event"]
+    assert ("exc_info" in failures[0]) is (level == "error")
 
 
 async def test_spawn_background_detaches_asgiref_executor() -> None:
