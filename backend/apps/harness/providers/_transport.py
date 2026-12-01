@@ -8,6 +8,8 @@ blank or the SessionRetry classifier cannot see them.
 
 from __future__ import annotations
 
+import json
+
 import httpx
 
 from .base import (
@@ -37,6 +39,27 @@ def response_headers(response: httpx.Response) -> dict[str, str]:
     return headers
 
 
+def error_body_message(body: str) -> str:
+    """The provider's own message from a JSON error body, else a body excerpt.
+
+    Covers ``{"error": {"message": ...}}``, ``{"error": "..."}`` and top-level
+    ``message``/``detail``; users see this instead of raw JSON.
+    """
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return body[:500]
+    if isinstance(data, dict):
+        for candidate in (data.get("error"), data):
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()[:500]
+            if isinstance(candidate, dict):
+                message = candidate.get("message") or candidate.get("detail")
+                if isinstance(message, str) and message.strip():
+                    return message.strip()[:500]
+    return body[:500]
+
+
 def status_error(
     status: int,
     headers: dict[str, str],
@@ -46,8 +69,12 @@ def status_error(
     label: str,
     is_retryable: bool | None = None,
 ) -> ProviderError:
-    """Map an HTTP error status to an auth, rate-limit or response error."""
-    excerpt = body[:500]
+    """Map an HTTP error status to an auth, rate-limit or response error.
+
+    The message carries the provider's own error text; classifiers also read
+    the raw ``response_body``.
+    """
+    excerpt = error_body_message(body)
     if status in (401, 403):
         return ProviderAuthError(
             f"{label} auth failed ({status}): {excerpt}",

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from apps.harness.providers._transport import (
     map_httpx_error,
     map_os_transport_error,
+    status_error,
 )
 from apps.harness.providers.base import (
+    ProviderAuthError,
     ProviderResponseError,
     ProviderTimeoutError,
 )
@@ -80,3 +83,22 @@ def test_http_status_error_does_not_force_retry() -> None:
     assert error.status_code == 400
     assert error.is_retryable is None
     assert not is_retryable_provider_error(error)
+
+
+@pytest.mark.parametrize(
+    ("body", "shown"),
+    [
+        ('{"error": {"message": "Incorrect API key provided."}}', "Incorrect API key"),
+        ('{"error": "invalid_api_key"}', "invalid_api_key"),
+        ('{"detail": "Not authenticated"}', "Not authenticated"),
+        ("<html>Unauthorized</html>", "<html>Unauthorized</html>"),
+    ],
+)
+def test_status_error_shows_the_providers_message_not_raw_json(body, shown) -> None:
+    """Users read the provider's own reason; classifiers keep the raw body."""
+    error = status_error(401, {}, body, provider="openai", label="OpenAI-compatible")
+
+    assert isinstance(error, ProviderAuthError)
+    assert str(error).startswith(f"OpenAI-compatible auth failed (401): {shown}")
+    assert "{" not in str(error)
+    assert error.response_body == body
