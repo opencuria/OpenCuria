@@ -57,7 +57,7 @@ class NotificationRepository:
         max_devices: int,
         **fields: Any,
     ) -> MobileDevice:
-        """Serialize registration and retire a token's previous account binding.
+        """Serialize registration and retire a token's previous bindings.
 
         A new device evicts the member's least recently seen devices beyond
         *max_devices*, with their queued deliveries.
@@ -76,12 +76,18 @@ class NotificationRepository:
             )
             MobileDevice.objects.filter(id__in=devices[max_devices - 1 :]).delete()
         # The proxy issues the same handle for the same native token, so an
-        # equal hash is this phone registered under another account.
+        # equal hash is this phone registered again or by another account. The
+        # same member's registrations in other organizations stay: one phone
+        # receives the pushes of each organization it signed in to.
         handle_hash = fields.get("push_handle_hash")
         if handle_hash:
-            previous = MobileDevice.objects.filter(
-                push_handle_hash=handle_hash, platform=fields["platform"]
-            ).exclude(id=device_id)
+            previous = (
+                MobileDevice.objects.filter(
+                    push_handle_hash=handle_hash, platform=fields["platform"]
+                )
+                .exclude(id=device_id)
+                .exclude(Q(user_id=user_id) & ~Q(organization_id=org_id))
+            )
             PushDelivery.objects.filter(device__in=previous).delete()
             previous.delete()
         if existing and not fields.get("live_activities_enabled"):

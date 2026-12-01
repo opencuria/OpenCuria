@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.accounts.models import User
-from apps.organizations.models import Membership
+from apps.organizations.models import Membership, Organization
 from common.utils import decrypt_value
 
 from ..models import MobileDevice, PushDelivery
@@ -171,6 +171,25 @@ def test_handle_rotation_and_account_switch_retire_previous_binding(
     next_device = service.register(other, org.id, uuid.uuid4(), rotated)
     assert MobileDevice.objects.filter(id=next_device.id).exists()
     assert not MobileDevice.objects.filter(id=device.id).exists()
+
+
+def test_one_phone_gets_the_pushes_of_each_organization_it_signed_in_to(
+    setup, device, device_keys
+):
+    org, user, *_ = setup
+    second = Organization.objects.create(
+        name="Second", slug=f"second-{uuid.uuid4().hex}"
+    )
+    Membership.objects.create(user=user, organization=second)
+    service = NotificationService()
+    # Same phone, same server: the proxy issued the same handle for both.
+    other = service.register(user, second.id, uuid.uuid4(), registration(device_keys))
+    assert MobileDevice.objects.filter(id__in=[device.id, other.id]).count() == 2
+    # Another account signing in on that phone still retires both.
+    stranger = User.objects.create_user(email=f"{uuid.uuid4().hex}@example.com")
+    Membership.objects.create(user=stranger, organization=second)
+    service.register(stranger, second.id, uuid.uuid4(), registration(device_keys))
+    assert not MobileDevice.objects.filter(id__in=[device.id, other.id]).exists()
 
 
 def test_new_devices_evict_the_least_recently_seen_beyond_the_cap(
