@@ -82,7 +82,8 @@ def route_stream_output(data: dict[str, Any]) -> bool:
     """Deliver a ``workspace:stream_output`` chunk to its byte stream."""
     mux = _STREAMS_BY_CONNECTION.get(str(data.get("connection_id", "")))
     if mux is None:
-        log.warning(
+        # Late replies after a timeout, or owned by another process.
+        log.debug(
             "stream_output_unknown_connection",
             connection_id=data.get("connection_id", ""),
         )
@@ -104,7 +105,8 @@ def route_stream_closed(data: dict[str, Any]) -> bool:
     """Deliver a ``workspace:stream_closed`` notice to its byte stream."""
     mux = _STREAMS_BY_CONNECTION.get(str(data.get("connection_id", "")))
     if mux is None:
-        log.warning(
+        # Late replies after a timeout, or owned by another process.
+        log.debug(
             "stream_closed_unknown_connection",
             connection_id=data.get("connection_id", ""),
         )

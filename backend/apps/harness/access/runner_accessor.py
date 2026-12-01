@@ -100,7 +100,8 @@ def route_harness_result(data: dict[str, Any]) -> bool:
     """Deliver a ``harness:*_result`` payload to its accessor."""
     accessor = _ACCESSORS_BY_REQUEST.get(str(data.get("request_id", "")))
     if accessor is None:
-        log.warning(
+        # Late replies after a timeout, or owned by another process.
+        log.debug(
             "harness_result_unknown_request",
             request_id=data.get("request_id", ""),
         )
@@ -112,7 +113,8 @@ def route_harness_file_chunk(data: dict[str, Any]) -> bool:
     """Deliver a ``harness:read_file_chunk`` payload to its accessor."""
     accessor = _ACCESSORS_BY_REQUEST.get(str(data.get("request_id", "")))
     if accessor is None:
-        log.warning(
+        # Late replies after a timeout, or owned by another process.
+        log.debug(
             "harness_file_chunk_unknown_request",
             request_id=data.get("request_id", ""),
         )

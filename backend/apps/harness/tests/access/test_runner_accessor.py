@@ -8,6 +8,7 @@ import threading
 import uuid
 
 import pytest
+import structlog.testing
 
 from apps.harness.access.base import RunnerAccessorError
 from apps.harness.access.runner_accessor import (
@@ -157,8 +158,10 @@ async def test_read_write_list_roundtrip() -> None:
 
 
 async def test_unknown_request_id_returns_false() -> None:
-    """Routing helpers return False for unknown request ids."""
-    assert route_harness_result({"request_id": "nope"}) is False
+    """Unknown ids (late or another process's replies) are routine: no warning."""
+    with structlog.testing.capture_logs() as logs:
+        assert route_harness_result({"request_id": "nope"}) is False
+    assert [entry["log_level"] for entry in logs] == ["debug"]
 
 
 async def test_result_delivered_from_worker_thread() -> None:
