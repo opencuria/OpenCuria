@@ -20,6 +20,9 @@ internal object WebPushDecryptor {
   private val B = BigInteger("5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", 16)
   private const val HEADER = 86
 
+  /** FCM and APNs carry at most 4 KiB, so a larger body is never a real message. */
+  const val MAX_BODY = 4096
+
   /** One record from a P-256 sender, or null for anything malformed or foreign. */
   fun decrypt(
     body: ByteArray,
@@ -27,7 +30,8 @@ internal object WebPushDecryptor {
     receiverKey: ByteArray,
     authSecret: ByteArray,
   ): ByteArray? {
-    if (body.size < HEADER + 17 || body[20].toInt() != 65 || authSecret.size != 16) return null
+    if (body.size < HEADER + 17 || body.size > MAX_BODY) return null
+    if (body[20].toInt() != 65 || authSecret.size != 16) return null
     val recordSize = (0 until 4).fold(0L) { size, i -> (size shl 8) or (body[16 + i].toLong() and 0xff) }
     val salt = body.copyOfRange(0, 16)
     val senderKey = body.copyOfRange(21, HEADER)

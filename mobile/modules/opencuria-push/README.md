@@ -25,7 +25,7 @@ device.
 - **Android:** `PushMessagingService` replaces expo-notifications' FCM service
   (manifest priority 1 against -1). It decrypts the data message and hands
   expo-notifications a normal notification, so taps reach the JavaScript
-  listeners as before.
+  listeners as before. Messages without ciphertext are dropped.
 
 Each device tries every stored key, one per signed-in account, so messages
 carry no key ID. Tests: `RFC 8291` vectors in

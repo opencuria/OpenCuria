@@ -32,8 +32,9 @@ def expoModule = { String name, String artifactId ->
 
 dependencies {
   // PushMessagingService extends expo-notifications' FCM service and hands it
-  // the decrypted notification; same Firebase Messaging as expo-notifications.
+  // the decrypted notification. expo-notifications ships Firebase Messaging;
+  // compile against its version (node_modules/expo-notifications/android).
   compileOnly expoModule('expo-notifications', 'expo.modules.notifications')
-  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+  compileOnly 'com.google.firebase:firebase-messaging:25.0.1'
   testImplementation 'junit:junit:4.13.2'
 }

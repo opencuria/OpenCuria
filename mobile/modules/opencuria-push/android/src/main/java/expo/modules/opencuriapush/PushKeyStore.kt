@@ -29,26 +29,29 @@ internal class PushKeyStore(context: Context) {
   private val preferences =
     context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
-  @Synchronized
+  // The module and the messaging service each create their own store; one
+  // lock per process keeps them from creating two wrapping keys or entries.
   fun getOrCreate(id: String): Entry {
-    read(id)?.let { return it }
-    val generator = KeyPairGenerator.getInstance("EC")
-    generator.initialize(ECGenParameterSpec("secp256r1"))
-    val pair = generator.generateKeyPair()
-    val publicKey = WebPushDecryptor.uncompressed(pair.public as ECPublicKey)
-    val auth = ByteArray(16).also { SecureRandom().nextBytes(it) }
-    val encoded = byteArrayOf(VERSION) + auth + publicKey + pair.private.encoded
-    preferences.edit().putString(id, wrap(encoded)).commit()
-    return Entry(pair.private as ECPrivateKey, publicKey, auth)
+    synchronized(LOCK) {
+      read(id)?.let { return it }
+      val generator = KeyPairGenerator.getInstance("EC")
+      generator.initialize(ECGenParameterSpec("secp256r1"))
+      val pair = generator.generateKeyPair()
+      val publicKey = WebPushDecryptor.uncompressed(pair.public as ECPublicKey)
+      val auth = ByteArray(16).also { SecureRandom().nextBytes(it) }
+      val encoded = byteArrayOf(VERSION) + auth + publicKey + pair.private.encoded
+      // A key the app registers but cannot read back would make every push unreadable.
+      val stored = preferences.edit().putString(id, wrap(encoded)).commit()
+      check(stored) { "Could not store the push keys" }
+      return Entry(pair.private as ECPrivateKey, publicKey, auth)
+    }
   }
 
-  @Synchronized
   fun delete(id: String) {
-    preferences.edit().remove(id).commit()
+    synchronized(LOCK) { preferences.edit().remove(id).commit() }
   }
 
-  @Synchronized
-  fun all(): List<Entry> = preferences.all.keys.mapNotNull(::read)
+  fun all(): List<Entry> = synchronized(LOCK) { preferences.all.keys.mapNotNull(::read) }
 
   private fun read(id: String): Entry? {
     val bytes = preferences.getString(id, null)?.let(::unwrap) ?: return null
@@ -101,6 +104,7 @@ internal class PushKeyStore(context: Context) {
   }
 
   private companion object {
+    val LOCK = Any()
     const val PREFERENCES = "opencuria.push.keys"
     const val KEYSTORE = "AndroidKeyStore"
     const val ALIAS = "opencuria.push.keys"

@@ -3,6 +3,7 @@ package expo.modules.opencuriapush
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Base64
+import android.util.Log
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.notifications.enums.NotificationPriority
 import expo.modules.notifications.notifications.model.Notification
@@ -18,11 +19,13 @@ import java.util.UUID
 /**
  * Decrypts the push proxy's data messages and hands expo-notifications a
  * normal notification, so presentation and tap handling stay unchanged.
- * Unreadable messages show a placeholder, never their ciphertext.
+ * Unreadable messages show a placeholder, never their ciphertext. Messages
+ * without ciphertext are dropped: the proxy never sends them, and showing
+ * them would let whoever holds the FCM credentials write notifications.
  */
 class PushMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
-    val encrypted = remoteMessage.data["enc"] ?: return super.onMessageReceived(remoteMessage)
+    val encrypted = remoteMessage.data["enc"] ?: return
     val alert = decrypt(encrypted)
     val content = NotificationContent.Builder()
       .setTitle(alert?.optString("title")?.takeIf { it.isNotEmpty() } ?: FALLBACK_TITLE)
@@ -57,7 +60,12 @@ class PushMessagingService : ExpoFirebaseMessagingService() {
     }
     val plaintext = PushKeyStore(this).all().firstNotNullOfOrNull { entry ->
       WebPushDecryptor.decrypt(body, entry.privateKey, entry.publicKey, entry.authSecret)
-    } ?: return null
+    }
+    if (plaintext == null) {
+      // For example after sign-out, which deletes the account's keys.
+      Log.w(TAG, "No key on this device decrypts the push message")
+      return null
+    }
     return try {
       JSONObject(String(plaintext, Charsets.UTF_8))
     } catch (_: org.json.JSONException) {
@@ -82,6 +90,7 @@ class PushMessagingService : ExpoFirebaseMessagingService() {
   }
 
   private companion object {
+    const val TAG = "OpenCuriaPush"
     const val FALLBACK_TITLE = "OpenCuria"
     const val FALLBACK_BODY = "New agent activity"
   }
