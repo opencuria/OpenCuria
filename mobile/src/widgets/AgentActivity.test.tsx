@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type {
   AgentActivityRow,
   AgentActivitySnapshot,
@@ -100,11 +101,76 @@ const glyphs = (view: Record<string, Node>) =>
 const trailing = (view: Record<string, Node>) =>
   find(view.compactTrailing, "Text")[0]!.props.children;
 
+/** The Babel core babel-preset-expo (and with it Metro) compiles the app with. */
+function appBabel() {
+  return require(
+    require.resolve("@babel/core", {
+      paths: [require.resolve("babel-preset-expo")],
+    }),
+  );
+}
+
+/**
+ * The layout string Metro builds for iOS. Jest compiles for Node; the app's
+ * Babel profiles may turn syntax into helpers (`_slicedToArray`).
+ */
+function metroLayout(engine: "hermes" | undefined): string {
+  const babel = appBabel();
+  const code: string = babel.transformFileSync(
+    join(__dirname, "AgentActivity.tsx"),
+    {
+      configFile: join(__dirname, "../../babel.config.cjs"),
+      babelrc: false,
+      caller: {
+        name: "metro",
+        bundler: "metro",
+        platform: "ios",
+        engine,
+        isDev: false,
+      },
+    },
+  ).code;
+  let literal = "";
+  babel.traverse(babel.parseSync(code, { configFile: false, babelrc: false }), {
+    VariableDeclarator(path: any) {
+      if (path.node.id.name === "layout")
+        literal = code.slice(path.node.init.start, path.node.init.end);
+    },
+  });
+  return new Function(`return ${literal}`)();
+}
+
+/** Names the code reads without defining them. */
+function freeNames(code: string): string[] {
+  const babel = appBabel();
+  let names: string[] = [];
+  babel.traverse(
+    babel.parseSync(`(${code})`, { configFile: false, babelrc: false }),
+    {
+      Program(path: any) {
+        names = Object.keys(path.scope.globals);
+      },
+    },
+  );
+  return names;
+}
+
 describe("Agent Live Activity layout", () => {
   it("compiles into a self-contained widget function", () => {
     expect(typeof source).toBe("string");
     expect(source.startsWith("function")).toBe(true);
   });
+
+  it.each([["hermes"], [undefined]] as const)(
+    "uses only what the widget extension provides when Metro builds it (engine %s)",
+    (engine) => {
+      const names = freeNames(metroLayout(engine));
+      expect(names).toContain("_jsx");
+      expect(
+        names.filter((name) => !(name in runtime) && !(name in globalThis)),
+      ).toEqual([]);
+    },
+  );
 
   it("counts working and checked-off runs in the header", () => {
     const working = render(

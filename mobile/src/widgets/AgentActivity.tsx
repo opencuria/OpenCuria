@@ -37,7 +37,7 @@ function layout(
   );
   const muted = "#A3A3AD";
   // No destructuring: older Babel profiles turn it into helpers the widget
-  // extension lacks.
+  // extension lacks (AgentActivity.test.tsx checks the compiled layout).
   const symbols: Record<string, { glyph: SystemName; color: string }> = {
     running: { glyph: "circle.dashed", color: "#A3B6FF" },
     waiting_for_approval: {
