@@ -14,6 +14,8 @@ from common.exceptions import NotFoundError
 
 from .models import MobileDevice, PushDelivery
 
+RECONCILE_PREFIX = "reconcile:"
+
 
 class NotificationRepository:
     """Persist device ownership and support recoverable event delivery."""
@@ -165,7 +167,24 @@ class NotificationRepository:
 
     @staticmethod
     @transaction.atomic
-    def claim() -> PushDelivery | None:
+    def enqueue_reconcile(device: MobileDevice, payload: dict) -> None:
+        """Queue one Live Activity reconcile, replacing the device's earlier ones.
+
+        Keeps repeated activity registrations from growing the shared outbox.
+        """
+        PushDelivery.objects.filter(
+            device=device, event_key__startswith=RECONCILE_PREFIX
+        ).delete()
+        PushDelivery.objects.create(
+            device=device,
+            event_key=f"{RECONCILE_PREFIX}{uuid.uuid4()}",
+            kind="activity",
+            payload=payload,
+        )
+
+    @staticmethod
+    @transaction.atomic
+    def claim(lease: timedelta) -> PushDelivery | None:
         """Claim one due job with a recoverable lease and per-device ordering."""
         now = timezone.now()
         leased_devices = PushDelivery.objects.filter(
@@ -187,7 +206,7 @@ class NotificationRepository:
             )
             .filter(Q(locked_until__isnull=True) | Q(locked_until__lte=now))
             .update(
-                locked_until=now + timedelta(seconds=60),
+                locked_until=now + lease,
                 claim_token=token,
                 attempts=F("attempts") + 1,
             )

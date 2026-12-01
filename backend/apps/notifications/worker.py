@@ -8,26 +8,37 @@ import time
 
 import structlog
 
+from .delivery import NotificationDelivery
+from .outbox import NotificationOutbox
+from .policy import HEARTBEAT_SECONDS
 from .proxy import PushProxyClient
-from .services import NotificationService
 
 log = structlog.get_logger(__name__)
+REPAIR_SECONDS = 60
 
 
 class NotificationWorker:
     """Process durable jobs without extending the agent's tool or streaming loop."""
 
-    def __init__(self, *, service: NotificationService | None = None) -> None:
-        self.service = service
+    def __init__(
+        self,
+        *,
+        outbox: NotificationOutbox | None = None,
+        delivery: NotificationDelivery | None = None,
+    ) -> None:
+        self.outbox = outbox
+        self.delivery = delivery
         self._task: asyncio.Task | None = None
 
     async def start(self) -> None:
         """Start exactly once alongside the existing execution scheduler."""
         if self._task is not None:
             return
-        if self.service is None:
-            self.service = NotificationService(proxy=PushProxyClient())
-        self._task = asyncio.create_task(self._run(), name="mobile-notifications")
+        self.outbox = self.outbox or NotificationOutbox()
+        self.delivery = self.delivery or NotificationDelivery(PushProxyClient())
+        self._task = asyncio.create_task(
+            self._run(self.outbox, self.delivery), name="mobile-notifications"
+        )
 
     async def stop(self) -> None:
         """Cancel safely; claimed jobs become eligible again after their lease."""
@@ -36,24 +47,28 @@ class NotificationWorker:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
             self._task = None
-        if self.service and self.service.proxy:
-            await self.service.proxy.close()
+        if self.delivery:
+            await self.delivery.proxy.close()
 
-    async def _run(self) -> None:
+    @staticmethod
+    async def _run(outbox: NotificationOutbox, delivery: NotificationDelivery) -> None:
         last_repair = 0.0
         last_heartbeat = 0.0
         while True:
             try:
-                if time.monotonic() - last_repair >= 60:
-                    await self.service.repair()
+                if time.monotonic() - last_repair >= REPAIR_SECONDS:
+                    await outbox.repair()
                     last_repair = time.monotonic()
-                if time.monotonic() - last_heartbeat >= 300:
-                    await self.service.record_heartbeat()
+                if time.monotonic() - last_heartbeat >= HEARTBEAT_SECONDS:
+                    await outbox.record_heartbeat()
                     last_heartbeat = time.monotonic()
-                worked = await self.service.process_one()
+                worked = await delivery.process_one()
                 await asyncio.sleep(0 if worked else 1)
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                log.error("mobile_notification_worker_iteration_failed")
+            except Exception as exc:
+                log.error(
+                    "mobile_notification_worker_iteration_failed",
+                    error_type=type(exc).__name__,
+                )
                 await asyncio.sleep(5)

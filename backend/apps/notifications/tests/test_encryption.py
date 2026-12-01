@@ -1,0 +1,103 @@
+"""RFC 8291 message encryption, padding and device key validation."""
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from ..encryption import (
+    ACTIVITY_PADDED_SIZE,
+    ALERT_PADDED_SIZE,
+    HEADER_SIZE,
+    RECORD_SIZE,
+    b64url_encode,
+    ciphertext_size,
+    decode_auth_secret,
+    decode_receiver_key,
+    encrypt,
+    encrypt_with,
+)
+from .conftest import unb64url
+
+
+def private_key(value: str) -> ec.EllipticCurvePrivateKey:
+    return ec.derive_private_key(int.from_bytes(unb64url(value), "big"), ec.SECP256R1())
+
+
+def test_encryption_matches_the_rfc_8291_example():
+    """RFC 8291 section 5 and appendix A, byte for byte."""
+    body = encrypt_with(
+        b"When I grow up, I want to be a watermelon",
+        receiver_key=unb64url(
+            "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZ"
+            "GH6SRpkNtoIAiw4"
+        ),
+        auth_secret=unb64url("BTBZMqHH6r4Tts7J_aSIgg"),
+        padded_size=41,
+        sender_key=private_key("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"),
+        salt=unb64url("DGv6ra1nlYgDCS1FRnbzlw"),
+    )
+    assert b64url_encode(body) == (
+        "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIg"
+        "Dll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVB"
+        "St2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+    )
+    assert len(body) == ciphertext_size(41)
+
+
+@pytest.mark.parametrize("padded_size", [ALERT_PADDED_SIZE, ACTIVITY_PADDED_SIZE])
+def test_ciphertext_length_hides_the_message_length(device_keys, padded_size):
+    def seal(plaintext: bytes) -> str:
+        return encrypt(
+            plaintext,
+            receiver_key=device_keys.public,
+            auth_secret=device_keys.auth_secret,
+            padded_size=padded_size,
+        )
+
+    short, longest = seal(b"{}"), seal(b"x" * padded_size)
+    expected = len(b64url_encode(b"\0" * ciphertext_size(padded_size)))
+    assert len(short) == len(longest) == expected
+    assert device_keys.decrypt(short) == b"{}"
+    assert device_keys.decrypt(longest) == b"x" * padded_size
+    with pytest.raises(ValueError, match="does not fit"):
+        seal(b"x" * (padded_size + 1))
+
+
+def test_every_message_is_one_record():
+    assert ciphertext_size(ACTIVITY_PADDED_SIZE) - HEADER_SIZE <= RECORD_SIZE
+    with pytest.raises(ValueError, match="does not fit"):
+        encrypt_with(
+            b"",
+            receiver_key=b"",
+            auth_secret=b"0" * 16,
+            padded_size=RECORD_SIZE,
+            sender_key=ec.generate_private_key(ec.SECP256R1()),
+            salt=b"0" * 16,
+        )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "BAAA",
+        "A" * 87,  # 65 bytes without the uncompressed-point prefix
+        "B" + "A" * 86,  # prefix 0x04 but not a point on the curve
+        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZ+",
+        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZ"
+        "GH6SRpkNtoIAiw4=",
+    ],
+)
+def test_receiver_keys_must_be_uncompressed_p256_points(value):
+    with pytest.raises(ValueError):
+        decode_receiver_key(value)
+
+
+def test_valid_receiver_key_and_auth_secret(device_keys):
+    assert len(decode_receiver_key(device_keys.public)) == 65
+    assert decode_auth_secret(device_keys.auth_secret) == device_keys.auth
+
+
+@pytest.mark.parametrize("value", ["", "c2hvcnQ", "A" * 23, "A" * 21 + "!"])
+def test_auth_secrets_are_16_bytes(value):
+    with pytest.raises(ValueError):
+        decode_auth_secret(value)

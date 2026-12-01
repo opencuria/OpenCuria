@@ -5,6 +5,7 @@ import json
 import os
 import uuid
 from dataclasses import dataclass
+from unittest.mock import AsyncMock
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -12,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from django.utils import timezone
 
 from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.accounts.models import User
@@ -20,6 +22,7 @@ from apps.organizations.models import Membership, Organization
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 
+from ..proxy import DeliveryResult
 from ..schemas import DeviceRegistrationIn
 from ..services import NotificationService
 
@@ -147,3 +150,30 @@ def device(setup, device_keys):
     return NotificationService().register(
         user, org.id, uuid.uuid4(), registration(device_keys)
     )
+
+
+def finish(message, reason="stop", error=""):
+    """Complete an assistant message like the harness does at the end of a run."""
+    message.finish = reason
+    message.error = error
+    message.completed_at = timezone.now()
+    message.save(update_fields=["finish", "error", "completed_at"])
+
+
+def fake_proxy(result=DeliveryResult("sent")):
+    """A push proxy client that records messages instead of sending them."""
+
+    class Proxy:
+        send = AsyncMock(return_value=result)
+        close = AsyncMock()
+
+    return Proxy()
+
+
+def sent(transport, kind="alert"):
+    """Messages handed to the proxy, newest last."""
+    return [
+        call.args[0]
+        for call in transport.send.call_args_list
+        if (call.args[0].type == "alert") == (kind == "alert")
+    ]

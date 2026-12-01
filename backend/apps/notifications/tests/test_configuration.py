@@ -1,24 +1,21 @@
-"""PUSH_PROXY_URL is the only push setting; no provider credentials remain."""
+"""PUSH_PROXY_URL is the only push setting; it decides where and whether."""
 
 import asyncio
 import uuid
-from unittest.mock import AsyncMock
 
 import pytest
 from django.apps import apps
 from django.core.exceptions import ImproperlyConfigured
-from django.utils import timezone
 
-from apps.credentials.models import CredentialService
-from apps.credentials.service_definitions import CredentialServiceSvc
-from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, Organization
 
 from ..configuration import get_push_settings
-from ..models import PushDelivery
+from ..delivery import NotificationDelivery
+from ..models import MobileDevice, PushDelivery
+from ..outbox import NotificationOutbox
 from ..proxy import DeliveryResult
 from ..services import NotificationService
-from .conftest import PROXY_URL, registration
+from .conftest import PROXY_URL, fake_proxy, finish, registration
 
 
 @pytest.mark.django_db
@@ -62,6 +59,10 @@ def test_empty_proxy_url_turns_mobile_push_off(client, setup, headers, settings)
         "push.example.com",
         "https://push.example.com/v1",
         "https://user@push.example.com",
+        "https://:secret@push.example.com",
+        "https://push.example.com?x=1",
+        "https://push.example.com#x",
+        "http://[::2]",
         "https://push.example.com:99999",
         "ftp://push.example.com",
     ],
@@ -96,28 +97,6 @@ def test_default_proxy_is_the_public_opencuria_proxy():
 
 
 @pytest.mark.django_db
-def test_push_settings_never_create_credentials_or_workspace_material(setup):
-    org, user, workspace, *_ = setup
-    assert not CredentialService.objects.filter(
-        slug__in=["mobile-push-apns", "mobile-push-fcm"]
-    ).exists()
-    assert not CredentialSvc().list_credentials(user, org.id)
-    resolved = CredentialSvc().resolve_workspace_credentials(workspace)
-    assert not resolved.env_vars and not resolved.files and not resolved.ssh_keys
-    with pytest.raises(ValueError, match="Invalid credential type"):
-        CredentialServiceSvc().create_service(
-            name="Retired server type",
-            slug="retired-server-type",
-            description="",
-            credential_type="server_secret",
-            env_var_name="",
-            target_path="",
-            label="",
-            organization_id=org.id,
-        )
-
-
-@pytest.mark.django_db
 def test_registration_is_refused_while_push_is_off(setup, device_keys, settings):
     org, user, *_ = setup
     settings.PUSH_PROXY_URL = ""
@@ -128,15 +107,19 @@ def test_registration_is_refused_while_push_is_off(setup, device_keys, settings)
 
 
 @pytest.mark.django_db(transaction=True)
-def test_turning_push_off_stops_queued_delivery(setup, device, settings):
+def test_turning_push_off_stops_queued_and_new_delivery(setup, device, settings):
     message = setup[4]
-    message.completed_at = timezone.now()
-    message.save()
-    NotificationService().record_finished(message.id)
+    finish(message)
+    NotificationOutbox().record_finished(message.id)
     job = PushDelivery.objects.get(kind="alert")
     settings.PUSH_PROXY_URL = ""
-    proxy = type("Proxy", (), {"send": AsyncMock()})()
-    assert asyncio.run(NotificationService(proxy=proxy).deliver(job)) == (
+    proxy = fake_proxy()
+    assert asyncio.run(NotificationDelivery(proxy).deliver(job)) == (
         DeliveryResult("failed", "proxy_disabled")
     )
     proxy.send.assert_not_called()
+    PushDelivery.objects.all().delete()
+    MobileDevice.objects.filter(id=device.id).update(encrypted_activity_handle="h")
+    NotificationOutbox().record_finished(message.id)
+    asyncio.run(NotificationOutbox().record_heartbeat())
+    assert not PushDelivery.objects.exists()

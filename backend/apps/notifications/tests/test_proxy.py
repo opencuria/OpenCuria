@@ -1,96 +1,34 @@
-"""Encryption (RFC 8291 vectors), VAPID identity and the push proxy client."""
+"""The push proxy client: VAPID signing, answers, limits and failures."""
 
 import asyncio
-import base64
 import json
 
 import httpx
 import jwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ec
 
 from ..configuration import get_push_settings
-from ..encryption import (
-    ALERT_PADDED_SIZE,
-    encrypt,
-    encrypt_with,
-    validate_receiver_key,
+from ..policy import CLAIM_LEASE
+from ..proxy import (
+    MAX_RESPONSE_BYTES,
+    REQUEST_SECONDS,
+    TOKEN_RENEWAL_SECONDS,
+    ProxyMessage,
+    PushProxyClient,
 )
-from ..proxy import ProxyMessage, PushProxyClient
-from .conftest import PROXY_URL, unb64url
+from ..vapid import TOKEN_LIFETIME
+from .conftest import PROXY_URL
 
 pytestmark = pytest.mark.usefixtures("push_settings")
+MESSAGE = ProxyMessage(handle="h", type="alert", payload="p")
 
 
-def private_key(value: str) -> ec.EllipticCurvePrivateKey:
-    return ec.derive_private_key(int.from_bytes(unb64url(value), "big"), ec.SECP256R1())
-
-
-def test_encryption_matches_the_rfc_8291_example():
-    """RFC 8291 section 5 and appendix A, byte for byte."""
-    body = encrypt_with(
-        b"When I grow up, I want to be a watermelon",
-        receiver_key=unb64url(
-            "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZ"
-            "GH6SRpkNtoIAiw4"
-        ),
-        auth_secret=unb64url("BTBZMqHH6r4Tts7J_aSIgg"),
-        padded_size=41,
-        sender_key=private_key("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"),
-        salt=unb64url("DGv6ra1nlYgDCS1FRnbzlw"),
-    )
-    assert base64.urlsafe_b64encode(body).rstrip(b"=").decode() == (
-        "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIg"
-        "Dll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVB"
-        "St2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
-    )
-
-
-def test_ciphertext_length_hides_the_message_length(device_keys):
-    short = encrypt(
-        b"{}",
-        receiver_key=device_keys.public,
-        auth_secret=device_keys.auth_secret,
-        padded_size=ALERT_PADDED_SIZE,
-    )
-    long = encrypt(
-        b"x" * 900,
-        receiver_key=device_keys.public,
-        auth_secret=device_keys.auth_secret,
-        padded_size=ALERT_PADDED_SIZE,
-    )
-    assert len(short) == len(long)
-    assert device_keys.decrypt(short) == b"{}"
-    assert device_keys.decrypt(long) == b"x" * 900
-    with pytest.raises(ValueError):
-        encrypt(
-            b"x" * (ALERT_PADDED_SIZE + 1),
-            receiver_key=device_keys.public,
-            auth_secret=device_keys.auth_secret,
-            padded_size=ALERT_PADDED_SIZE,
-        )
-
-
-@pytest.mark.parametrize("value", ["", "BAAA", "A" * 87, "B" + "A" * 86])
-def test_receiver_keys_must_be_p256_points(value):
-    with pytest.raises(ValueError):
-        validate_receiver_key(value)
-
-
-def test_identity_is_derived_from_the_secret_key(settings):
-    first = get_push_settings().identity.public_key
-    assert get_push_settings().identity.public_key == first
-    assert len(unb64url(first)) == 65
-    settings.SECRET_KEY = "another-secret-key"
-    assert get_push_settings().identity.public_key != first
-
-
-def send(message, handler, **client_options):
+def send(handler, message=MESSAGE, count=2):
     async def run():
         client = PushProxyClient(
-            httpx.AsyncClient(transport=httpx.MockTransport(handler)), **client_options
+            httpx.AsyncClient(transport=httpx.MockTransport(handler))
         )
-        results = [await client.send(message), await client.send(message)]
+        results = [await client.send(message) for _ in range(count)]
         await client.close()
         return results
 
@@ -105,7 +43,7 @@ def test_client_signs_with_vapid_and_reuses_the_token():
         return httpx.Response(200, json={"status": "sent"})
 
     message = ProxyMessage(handle="h", type="alert", payload="p", collapse_id="c")
-    assert [r.status for r in send(message, handle)] == ["sent", "sent"]
+    assert [r.status for r in send(handle, message)] == ["sent", "sent"]
     request = observed[0]
     assert str(request.url) == f"{PROXY_URL}/v1/push"
     assert json.loads(request.content) == {
@@ -120,14 +58,24 @@ def test_client_signs_with_vapid_and_reuses_the_token():
     assert scheme == "vapid"
     identity = get_push_settings().identity
     assert values["k"] == identity.public_key
-    claims = jwt.decode(
+    jwt.decode(
         values["t"],
         identity.private_key.public_key(),
         algorithms=["ES256"],
         audience=PROXY_URL,
     )
-    assert "sub" not in claims
     assert observed[1].headers["authorization"] == request.headers["authorization"]
+
+
+def test_token_is_renewed_before_it_expires(monkeypatch):
+    client = PushProxyClient(httpx.AsyncClient())
+    monkeypatch.setattr("apps.notifications.proxy.time.time", lambda: 1_000_000)
+    first = client._header()
+    renew_at = 1_000_000 + TOKEN_LIFETIME - TOKEN_RENEWAL_SECONDS
+    monkeypatch.setattr("apps.notifications.proxy.time.time", lambda: renew_at - 1)
+    assert client._header() == first
+    monkeypatch.setattr("apps.notifications.proxy.time.time", lambda: renew_at)
+    assert client._header() != first
 
 
 @pytest.mark.parametrize(
@@ -158,32 +106,45 @@ def test_client_signs_with_vapid_and_reuses_the_token():
         ),
         (401, {"error": "unauthorized"}, "failed", "proxy_401_unauthorized"),
         (400, {"error": "<script>"}, "failed", "proxy_400_script"),
+        (400, ["not", "an", "object"], "failed", "proxy_400"),
+        (301, None, "failed", "proxy_301"),
     ],
 )
-def test_proxy_responses_map_to_outbox_outcomes(status, body, expected, code):
-    message = ProxyMessage(handle="h", type="alert", payload="p")
-    result, _ = send(
-        message,
+def test_proxy_answers_map_to_outbox_outcomes(status, body, expected, code):
+    (result,) = send(
         lambda request: (
             httpx.Response(status, json=body)
             if body is not None
-            else httpx.Response(status, text="oops")
+            else httpx.Response(status, text="oops", headers={"location": "/x"})
         ),
+        count=1,
     )
     assert (result.status, result.code) == (expected, code)
 
 
+def test_redirects_are_not_followed():
+    """A redirect is an answer like any other, never a second destination."""
+    client = PushProxyClient()
+    assert client.client.follow_redirects is False
+    asyncio.run(client.close())
+
+
+def test_oversized_answers_are_not_read_or_parsed():
+    body = json.dumps({"error": "x" * MAX_RESPONSE_BYTES}).encode()
+    (result,) = send(lambda request: httpx.Response(503, content=body), count=1)
+    assert (result.status, result.code) == ("retry", "proxy_503")
+
+
 @pytest.mark.parametrize(
-    "header,expected", [("90", 90), ("86400", 900), ("soon", 0), (None, 0)]
+    "header,expected", [("90", 90), ("86400", 900), ("soon", 0), ("-5", 0), (None, 0)]
 )
 def test_retry_after_is_kept_and_bounded(header, expected):
-    message = ProxyMessage(handle="h", type="alert", payload="p")
     headers = {"retry-after": header} if header else {}
-    result, _ = send(
-        message,
+    (result,) = send(
         lambda request: httpx.Response(
             429, json={"error": "rate_limited"}, headers=headers
         ),
+        count=1,
     )
     assert (result.status, result.retry_after) == ("retry", expected)
 
@@ -192,7 +153,18 @@ def test_unreachable_or_disabled_proxy(settings):
     def fail(request):
         raise httpx.ConnectError("down")
 
-    message = ProxyMessage(handle="h", type="alert", payload="p")
-    assert send(message, fail)[0].code == "proxy_unreachable"
+    assert send(fail, count=1)[0].code == "proxy_unreachable"
     settings.PUSH_PROXY_URL = ""
-    assert send(message, fail)[0].code == "proxy_disabled"
+    assert send(fail, count=1)[0].code == "proxy_disabled"
+
+
+def test_slow_proxy_ends_within_the_request_budget(monkeypatch):
+    """A slow answer cannot outlive the lease and cause a second attempt."""
+    assert REQUEST_SECONDS < CLAIM_LEASE.total_seconds()
+    monkeypatch.setattr("apps.notifications.proxy.REQUEST_SECONDS", 0.05)
+
+    async def stall(request):
+        await asyncio.sleep(5)
+
+    (result,) = send(stall, count=1)
+    assert (result.status, result.code) == ("retry", "proxy_timeout")

@@ -8,8 +8,10 @@ from typing import Literal
 from ninja import Schema
 from pydantic import Field, field_validator
 
-from .encryption import decode_b64url, validate_receiver_key
+from .encryption import decode_auth_secret, decode_receiver_key
 
+#: Proxy handles are opaque base64url; the proxy accepts up to this length.
+HANDLE_MAX_LENGTH = 8192
 _HANDLE = r"^[A-Za-z0-9_-]+$"
 
 
@@ -17,7 +19,9 @@ class DeviceRegistrationIn(Schema):
     """Opt-ins plus this installation's push proxy handle and encryption key."""
 
     platform: Literal["ios", "android"]
-    push_handle: str = Field(default="", max_length=8192, pattern=r"^[A-Za-z0-9_-]*$")
+    push_handle: str = Field(
+        default="", max_length=HANDLE_MAX_LENGTH, pattern=r"^[A-Za-z0-9_-]*$"
+    )
     encryption_key: str = Field(default="", max_length=100)
     auth_secret: str = Field(default="", max_length=32)
     notifications_enabled: bool = False
@@ -28,21 +32,25 @@ class DeviceRegistrationIn(Schema):
     def validate_encryption_key(cls, value: str) -> str:
         """Only valid P-256 receiver keys can be encrypted to."""
         if value:
-            validate_receiver_key(value)
+            decode_receiver_key(value)
         return value
 
     @field_validator("auth_secret")
     @classmethod
     def validate_auth_secret(cls, value: str) -> str:
         """RFC 8291 auth secrets are 16 random bytes."""
-        if value and len(decode_b64url(value)) != 16:
-            raise ValueError("The auth secret must be 16 bytes")
+        if value:
+            decode_auth_secret(value)
         return value
 
 
 class ActivityRegistrationIn(Schema):
+    """An ActivityKit activity and the proxy handle of its push token."""
+
     activity_id: str = Field(min_length=1, max_length=255)
-    push_handle: str = Field(min_length=1, max_length=8192, pattern=_HANDLE)
+    push_handle: str = Field(
+        min_length=1, max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE
+    )
 
 
 class PushCapabilitiesOut(Schema):

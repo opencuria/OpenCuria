@@ -1,0 +1,38 @@
+"""Lifetimes and limits of mobile push registrations and deliveries."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from django.utils import timezone
+
+#: Registrations the app has not refreshed for this long receive nothing.
+REGISTRATION_MAX_AGE = timedelta(days=30)
+#: Registering another device evicts the member's least recently seen one.
+MAX_DEVICES_PER_MEMBER = 10
+#: Settled outbox rows are kept this long for idempotency, then pruned.
+OUTBOX_RETENTION = timedelta(days=2)
+#: A notification older than this is dropped instead of arriving late; it also
+#: bounds retries, the proxy's Retry-After and the provider TTL.
+DELIVERY_LIFETIME = timedelta(minutes=15)
+#: Attempts per delivery, including the first.
+MAX_ATTEMPTS = 6
+#: Another worker may retry a claimed delivery after this lease.
+CLAIM_LEASE = timedelta(seconds=60)
+#: Live Activities are refreshed this often (seconds) and turn stale after
+#: missing two refreshes.
+HEARTBEAT_SECONDS = 5 * 60
+ACTIVITY_STALE_SECONDS = 2 * HEARTBEAT_SECONDS
+
+
+def registration_cutoff(now: datetime | None = None) -> datetime:
+    """Oldest ``last_seen_at`` of a registration that may still receive pushes."""
+    return (now if now is not None else timezone.now()) - REGISTRATION_MAX_AGE
+
+
+def retry_delay(attempts: int, retry_after: int = 0) -> int:
+    """Seconds before the next attempt: 5 s doubling up to 2 minutes.
+
+    Never shorter than the proxy's Retry-After.
+    """
+    return max(min(120, 5 * 2 ** max(attempts - 1, 0)), retry_after)

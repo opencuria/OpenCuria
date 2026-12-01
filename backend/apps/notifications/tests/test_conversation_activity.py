@@ -3,6 +3,7 @@
 import asyncio
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -14,7 +15,7 @@ from apps.harness.permissions.models import PermissionRequest
 from apps.harness.sessions.activity import ConversationActivityService
 
 from ..models import PushDelivery
-from ..services import NotificationService
+from ..outbox import NotificationOutbox
 from ..worker import NotificationWorker
 
 pytestmark = pytest.mark.django_db
@@ -173,11 +174,11 @@ def test_worker_repairs_missed_harness_events_through_activity_service(setup, de
     question = QuestionRequest.objects.create(
         organization_id=org.id, workspace_id=workspace.id, session_id=session.id
     )
-    service = NotificationService()
-    service.process_one = AsyncMock(side_effect=asyncio.CancelledError)
-    worker = NotificationWorker(service=service)
+    delivery = SimpleNamespace(
+        process_one=AsyncMock(side_effect=asyncio.CancelledError)
+    )
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(worker._run())
+        asyncio.run(NotificationWorker._run(NotificationOutbox(), delivery))
     assert set(
         PushDelivery.objects.filter(device=device, kind="alert").values_list(
             "event_key", flat=True
