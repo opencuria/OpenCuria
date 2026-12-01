@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import structlog.testing
 
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
@@ -533,3 +534,28 @@ async def test_credential_presence_adopts_proofs_only_for_unchanged_entries(
         release.set()
         await asyncio.gather(refresh, return_exceptions=True)
         interface._operations.journal.close()
+
+
+async def test_sync_skips_image_guests_quietly_and_warns_on_foreign_ids():
+    """Image build guests show up every 15 s while building; no warning spam."""
+    from src.services.workspace_registry import WorkspaceRegistry
+
+    ws_id = uuid.uuid4()
+    listed = [
+        RuntimeWorkspaceInfo(str(ws_id), str(ws_id), "running"),
+        RuntimeWorkspaceInfo(f"image-build-{uuid.uuid4()}", "b", "running"),
+        RuntimeWorkspaceInfo(f"image-capture-{uuid.uuid4()}", "c", "running"),
+        RuntimeWorkspaceInfo("not-a-workspace", "x", "running"),
+    ]
+    registry = WorkspaceRegistry(
+        runtime=SimpleNamespace(list_workspaces=AsyncMock(return_value=listed))
+    )
+
+    with structlog.testing.capture_logs() as logs:
+        await registry.sync_from_runtime()
+
+    assert registry.get_cached(ws_id).status == "running"
+    warnings = [entry for entry in logs if entry["log_level"] == "warning"]
+    assert [(entry["event"], entry["raw_id"]) for entry in warnings] == [
+        ("skipping_invalid_workspace_id", "not-a-workspace")
+    ]

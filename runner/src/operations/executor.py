@@ -9,6 +9,7 @@ from typing import Any
 
 import structlog
 
+from ..runtime.base import TEMPORARY_GUEST_PREFIXES
 from ..runtime.recovery import RecoveryConflictError, disk_helpers_active
 from .commands import CommandHandler
 from .context import active_operation
@@ -92,7 +93,7 @@ class OperationExecutor:
             resource.get("kind") == "workspace"
             and resource.get("metadata", {})
             .get("workspace_id", "")
-            .startswith(("image-build-", "image-capture-"))
+            .startswith(TEMPORARY_GUEST_PREFIXES)
             and resource.get("state") not in {"exited", "stopped", "removed"}
             and resource.get("metadata", {}).get("workspace_id") not in owned
             for runtime in snapshot.get("runtimes", [])

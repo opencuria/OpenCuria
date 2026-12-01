@@ -154,6 +154,10 @@ def _base_domain_xml(
 """
 
 
+def _drop_libvirt_error_report(_context: object, _error: object) -> None:
+    """Replace libvirt's default error report on stderr; the error still raises."""
+
+
 class QemuHost:
     """Own the libvirt connection, host storage layout and guest OS records."""
 
@@ -253,6 +257,9 @@ class QemuHost:
     def _libvirt_conn(self) -> libvirt.virConnect:
         """Get or create the libvirt connection."""
         if self._conn is None or not self._conn.isAlive():
+            # Errors reach callers as libvirtError; the C library would also
+            # print each one (e.g. an expected "Domain not found") to stderr.
+            libvirt.registerErrorHandler(_drop_libvirt_error_report, None)
             self._conn = libvirt.open("qemu:///system")
         return self._conn
 

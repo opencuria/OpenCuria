@@ -64,6 +64,10 @@ class RuntimeStatus:
     name: str | None = None
 
 
+#: Instance id prefixes of the disposable guests that build and capture images.
+TEMPORARY_GUEST_PREFIXES = ("image-build-", "image-capture-")
+
+
 @dataclass(frozen=True)
 class RuntimeWorkspaceInfo:
     """Workspace information discovered from the runtime.

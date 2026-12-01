@@ -5,11 +5,13 @@ import os
 import threading
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import libvirt
 import pytest
 
 from src.config import RunnerSettings
+from src.runtime.qemu.host import QemuHost
 from tests.support.qemu import make_runtime, qcow, state_runtime
 
 _OBSERVATION_STATES = [
@@ -171,3 +173,17 @@ def test_fresh_runtime_cache_permission_failure_is_explicit(tmp_path, monkeypatc
     with pytest.raises(RuntimeError, match="Missing permissions.*image-cache"):
         QemuRuntime(settings)
     keypair.assert_not_called()
+
+
+def test_libvirt_errors_raise_without_a_stderr_report(monkeypatch):
+    """Expected misses (Domain not found) must not spam the runner's stderr."""
+    handlers = []
+    monkeypatch.setattr(
+        libvirt, "registerErrorHandler", lambda handler, ctx: handlers.append(handler)
+    )
+    monkeypatch.setattr(libvirt, "open", lambda uri: SimpleNamespace(uri=uri))
+
+    connection = QemuHost._libvirt_conn(SimpleNamespace(_conn=None))
+
+    assert connection.uri == "qemu:///system"
+    assert len(handlers) == 1 and handlers[0](None, ("error",)) is None
