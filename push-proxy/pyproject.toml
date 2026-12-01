@@ -5,6 +5,7 @@ description = "End-to-end encrypted APNs/FCM relay for OpenCuria installations"
 requires-python = ">=3.10"
 license = { text = "AGPL-3.0-only" }
 
+# Same rules as the backend; CI pins the Ruff version (.github/workflows/ci.yml).
 [tool.ruff]
 line-length = 88
 target-version = "py310"

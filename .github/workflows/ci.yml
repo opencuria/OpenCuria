@@ -152,7 +152,16 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
       - name: Run tests
-        run: pytest -q
+        run: pytest -q --junitxml=test-results.xml
+      - name: Annotate Python test failures
+        if: always()
+        run: python ../scripts/report_python_tests.py test-results.xml
+      - name: Preserve Python test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-${{ github.job }}-results
+          path: push-proxy/test-results.xml
 
   test-webapp:
     name: Test webapp
