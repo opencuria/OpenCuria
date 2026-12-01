@@ -500,10 +500,20 @@ class SessionLifecycle:
         deleted_ids = await sync_to_async(ports.sessions.list_descendant_ids)(
             session.id
         )
+        owner_id = (
+            await sync_to_async(ports.sessions.workspace_owner_id)(session.id)
+            if session.parent_id is None
+            else None
+        )
         await sync_to_async(ports.sessions.delete)(session)
-        ports.run_registry.clear_abort(str(session.id))
-        ports.forget_run(str(session.id))
+        # Deleting clears ``session.id``.
+        ports.run_registry.clear_abort(str(session_id))
+        ports.forget_run(str(session_id))
         # Deleted chats (and cascaded subagents) keep no Computer Use REPL.
         await session_hosts.close_sessions(deleted_ids, reason="chat_deleted")
         if session.parent_id is None:
             await ports.conversation_events.emit(session.workspace_id)
+        if owner_id is not None:
+            await sync_to_async(ports.conversation_events.deleted)(
+                session_id, organization_id=session.organization_id, owner_id=owner_id
+            )

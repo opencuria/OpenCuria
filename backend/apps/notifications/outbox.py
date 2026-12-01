@@ -48,7 +48,7 @@ def activity_refresh(device: MobileDevice, *, urgent: bool = False) -> dict[str,
 
 
 class NotificationOutbox:
-    """Record completions, running state, approval/question gates and reads."""
+    """Record completions, running state, gates, reads and deleted chats."""
 
     def __init__(
         self,
@@ -102,6 +102,21 @@ class NotificationOutbox:
             if device.live_activities_enabled and device.encrypted_activity_handle:
                 self.repo.enqueue(
                     device, f"read:{message.id}", "activity", activity_refresh(device)
+                )
+
+    def record_deleted(
+        self, session_id: uuid.UUID, organization_id: uuid.UUID, owner_id: int
+    ) -> None:
+        """Take a deleted conversation off the owner's Live Activity."""
+        if not self._active():
+            return
+        for device in self._member_devices(organization_id, owner_id):
+            if device.live_activities_enabled and device.encrypted_activity_handle:
+                self.repo.enqueue(
+                    device,
+                    f"deleted:{session_id}",
+                    "activity",
+                    activity_refresh(device),
                 )
 
     def record_activity(self, event: str, data: dict[str, Any]) -> None:
@@ -174,17 +189,20 @@ class NotificationOutbox:
 
     def _owner_devices(self, session: ConversationActivity) -> list[MobileDevice]:
         """The workspace owner's recent registrations while still a member."""
-        owner_id = session.workspace_owner_id
+        return self._member_devices(session.organization_id, session.workspace_owner_id)
+
+    def _member_devices(
+        self, organization_id: uuid.UUID, user_id: int | None
+    ) -> list[MobileDevice]:
+        """A user's recent registrations in an organization while a member."""
         if (
-            owner_id is None
-            or self.organizations.get_active_membership(
-                owner_id, session.organization_id
-            )
+            user_id is None
+            or self.organizations.get_active_membership(user_id, organization_id)
             is None
         ):
             return []
         return self.repo.devices_for_owner(
-            session.organization_id, owner_id, seen_since=registration_cutoff()
+            organization_id, user_id, seen_since=registration_cutoff()
         )
 
     def _enqueue(

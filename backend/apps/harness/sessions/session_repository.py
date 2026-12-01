@@ -171,6 +171,15 @@ class HarnessSessionRepository:
         return HarnessSession.objects.filter(id=session_id).first()
 
     @staticmethod
+    def workspace_owner_id(session_id: uuid.UUID) -> int | None:
+        """The owner of the session's workspace, if both exist."""
+        return (
+            HarnessSession.objects.filter(id=session_id)
+            .values_list("workspace__created_by_id", flat=True)
+            .first()
+        )
+
+    @staticmethod
     def get_depth(session_id: uuid.UUID) -> int:
         """Count persisted ancestors; reject broken or cross-scope ancestry."""
         session = HarnessSession.objects.get(id=session_id)

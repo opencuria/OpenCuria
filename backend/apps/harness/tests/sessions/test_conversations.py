@@ -10,7 +10,11 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.sessions.conversations import ConversationService
-from apps.harness.sessions.events import ConversationEvents, conversation_read
+from apps.harness.sessions.events import (
+    ConversationEvents,
+    conversation_deleted,
+    conversation_read,
+)
 from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common import realtime
@@ -121,6 +125,46 @@ def test_a_failing_read_receiver_keeps_the_read(harness_workspace) -> None:
 
     assert HarnessSessionRepository.get_by_id(session.id).last_read_at is not None
     assert [log["event"] for log in logs] == ["conversation_read_receiver_failed"]
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_deleting_a_root_tells_the_apps_built_on_the_harness(
+    harness_workspace, monkeypatch
+) -> None:
+    """Consumers learn of deleted root chats, with their owner, once gone."""
+    from apps.harness.computer_use.session_host import session_hosts
+    from apps.harness.harness_service import HarnessService
+
+    org_id = harness_workspace.runner.organization_id
+    root = await sync_to_async(HarnessSessionRepository.create)(
+        workspace_id=harness_workspace.id, organization_id=org_id
+    )
+    child = await sync_to_async(HarnessSessionRepository.create)(
+        workspace_id=harness_workspace.id, organization_id=org_id, parent_id=root.id
+    )
+    received = []
+
+    def receiver(sender: object, session_id: uuid.UUID, **kwargs: object) -> None:
+        assert HarnessSessionRepository.get_by_id(session_id) is None
+        received.append((session_id, kwargs["organization_id"], kwargs["owner_id"]))
+
+    async def emit(event: str, data: dict) -> None:
+        return None
+
+    monkeypatch.setattr(session_hosts, "close_sessions", AsyncMock())
+    conversation_deleted.connect(receiver, dispatch_uid="test-delete-receiver")
+    try:
+        service = HarnessService(emit=emit)
+        await service.delete_session(child.id)
+        assert received == []
+        service.run_registry.request_abort(str(root.id))
+        await service.delete_session(root.id)
+    finally:
+        conversation_deleted.disconnect(dispatch_uid="test-delete-receiver")
+
+    assert received == [(root.id, org_id, harness_workspace.created_by_id)]
+    # The deleted chat leaves no run state behind.
+    assert service.run_registry.get(str(root.id)) is None
 
 
 @pytest.mark.parametrize(

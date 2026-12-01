@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock
 import pytest
 from django.utils import timezone
 
+from apps.harness.computer_use.session_host import session_hosts
+from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.sessions.activity import ActivityRow, ConversationActivity
 from apps.harness.sessions.conversations import ConversationService
@@ -490,6 +492,32 @@ def test_a_failed_push_leaves_the_other_refreshes_due(setup, device):
     jobs = PushDelivery.objects.filter(device=device, kind="activity")
     assert set(jobs.values_list("status", flat=True)) == {"pending"}
     assert expiries(device) == []
+
+
+def test_deleting_a_checked_off_chat_takes_it_off(
+    setup, device, device_keys, monkeypatch
+):
+    _, _, _, session, message = setup
+    with_activity(device)
+    other, other_message = another_run(setup, "Fix tests")
+    complete(session, message)
+    complete(other, other_message)
+    transport = fake_proxy()
+    delivery = NotificationDelivery(transport)
+    drain(delivery)
+    monkeypatch.setattr(session_hosts, "close_sessions", AsyncMock())
+    harness = HarnessService(emit=AsyncMock())
+
+    asyncio.run(harness.delete_session(session.id))
+    drain(delivery)
+    kind, snapshot = shown(transport, device_keys)[-1]
+    assert kind == "activity_update"
+    assert phases(snapshot) == [("Fix tests", "completed")]
+    asyncio.run(harness.delete_session(other.id))
+    drain(delivery)
+    kind, snapshot = shown(transport, device_keys)[-1]
+    assert kind == "activity_end"
+    assert snapshot["activities"] == []
 
 
 def test_reads_refresh_only_activities_showing_that_finished_run(setup, device):
