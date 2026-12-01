@@ -46,6 +46,11 @@ class RunnerTransportService:
         self.validate_file_chunk = validate_file_chunk
         self.sio = sio_server
 
+    async def disconnect(self, sid: str) -> None:
+        """Close a runner session on whichever backend process holds it."""
+        if sid:
+            await self.sio.disconnect(sid)
+
     async def emit_to_runner(
         self,
         runner: Runner,

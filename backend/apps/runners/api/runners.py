@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 
 from asgiref.sync import sync_to_async
@@ -20,6 +21,7 @@ from common.schemas import ErrorOut
 from ..exceptions import (
     RunnerOfflineError,
 )
+from ..reply_routing import notify_runner_disconnected
 from ..schemas.runners import (
     RunnerCreateIn,
     RunnerCreateOut,
@@ -28,9 +30,10 @@ from ..schemas.runners import (
     RunnerSystemMetricsOut,
     RunnerUpdateIn,
 )
-from ..services import get_runner_service
+from ..services import RunnerService, get_runner_service
 
 runner_router = Router(tags=["runners"])
+logger = logging.getLogger(__name__)
 
 
 def _visible_vm_metrics(vm_metrics: dict | None, visible: set[str] | None):
@@ -38,6 +41,27 @@ def _visible_vm_metrics(vm_metrics: dict | None, visible: set[str] | None):
     if vm_metrics is None or visible is None:
         return vm_metrics
     return {key: value for key, value in vm_metrics.items() if key in visible}
+
+
+def _require_admin_runner(user, org_id: uuid.UUID, runner_id: uuid.UUID) -> None:
+    """Raise unless *user* administers *org_id* and the runner belongs to it."""
+    OrganizationService().require_admin(user, org_id)
+    runner = get_runner_service().runner_lifecycle.get_runner(runner_id)
+    if runner.organization_id != org_id:
+        raise NotFoundError("Runner", str(runner_id))
+
+
+async def _end_runner_session(
+    service: RunnerService, runner_id: uuid.UUID, sid: str
+) -> None:
+    """Close a revoked runner session; the database already fences it."""
+    if not sid:
+        return
+    try:
+        await service.runner_transport.disconnect(sid)
+        await notify_runner_disconnected(str(runner_id))
+    except Exception:
+        logger.warning("Revoked runner session %s not closed", sid, exc_info=True)
 
 
 @runner_router.get(
@@ -106,22 +130,16 @@ def update_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerUpd
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_WRITE.value)
     org_id = get_organization_id(request)
-    org_service = OrganizationService()
-    try:
-        org_service.require_admin(request.user, org_id)
-    except AuthenticationError as e:
-        return error_status(403, e)
-
     service = get_runner_service()
     try:
-        runner = service.runner_lifecycle.get_runner(runner_id)
-        if runner.organization_id != org_id:
-            raise NotFoundError("Runner", str(runner_id))
+        _require_admin_runner(request.user, org_id, runner_id)
         updated_fields = payload.model_dump(exclude_unset=True)
         updated = service.runner_lifecycle.update_runner_qemu_settings(
             runner_id, **updated_fields
         )
         return Status(200, updated)
+    except AuthenticationError as e:
+        return error_status(403, e)
     except NotFoundError as e:
         return error_status(404, e)
     except ConflictError as e:
@@ -130,6 +148,72 @@ def update_runner(request: HttpRequest, runner_id: uuid.UUID, payload: RunnerUpd
         return Status(400, ErrorOut(detail=str(e), code="validation_error"))
     except RuntimeError as e:
         return Status(409, ErrorOut(detail=str(e), code="runner_call_failed"))
+
+
+@runner_router.post(
+    "/{runner_id}/rotate-token/",
+    response={200: RunnerCreateOut, 403: ErrorOut, 404: ErrorOut},
+    summary="Replace a runner's API token",
+)
+async def rotate_runner_token(request: HttpRequest, runner_id: uuid.UUID):
+    """Issue a new token, shown only once; the old token stops working now.
+
+    The runner's current connection is closed, so the host stays offline until
+    it is configured with the new token (admin only).
+    """
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.RUNNERS_WRITE.value)
+    org_id = get_organization_id(request)
+    service = get_runner_service()
+    try:
+        await sync_to_async(_require_admin_runner)(request.user, org_id, runner_id)
+        runner, token, previous_sid = await sync_to_async(
+            service.runner_lifecycle.rotate_runner_token
+        )(runner_id)
+    except AuthenticationError as e:
+        return error_status(403, e)
+    except NotFoundError as e:
+        return error_status(404, e)
+    await _end_runner_session(service, runner.id, previous_sid)
+    return Status(
+        200,
+        RunnerCreateOut(
+            id=runner.id,
+            name=runner.name,
+            api_token=token,
+            control_plane_version=settings.OPENCURIA_VERSION,
+        ),
+    )
+
+
+@runner_router.delete(
+    "/{runner_id}/",
+    response={204: None, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    summary="Delete a runner that never hosted a workspace",
+)
+async def delete_runner(request: HttpRequest, runner_id: uuid.UUID):
+    """Delete the runner with its images and revoke its token (admin only).
+
+    Refused with 409 once the runner hosted a workspace, since deleting it
+    would delete those workspaces' chats; rotate its token instead.
+    """
+    if not check_api_key_permission(request, APIKeyPermission.RUNNERS_WRITE):
+        return api_key_permission_denied(APIKeyPermission.RUNNERS_WRITE.value)
+    org_id = get_organization_id(request)
+    service = get_runner_service()
+    try:
+        await sync_to_async(_require_admin_runner)(request.user, org_id, runner_id)
+        previous_sid = await sync_to_async(service.runner_lifecycle.delete_runner)(
+            runner_id
+        )
+    except AuthenticationError as e:
+        return error_status(403, e)
+    except NotFoundError as e:
+        return error_status(404, e)
+    except ConflictError as e:
+        return error_status(409, e)
+    await _end_runner_session(service, runner_id, previous_sid)
+    return Status(204, None)
 
 
 @runner_router.get(

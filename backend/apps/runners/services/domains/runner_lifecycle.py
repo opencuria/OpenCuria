@@ -115,6 +115,31 @@ class RunnerLifecycleService:
         )
         return runner, token
 
+    def rotate_runner_token(self, runner_id: uuid.UUID) -> tuple[Runner, str, str]:
+        """Replace the runner's API token; the old one stops working at once.
+
+        The session the old token opened is fenced and its runner shown
+        offline. Returns the runner, the one-time plaintext token and that
+        session's Socket.IO id (empty when it was offline), which the caller
+        disconnects.
+        """
+        token = generate_api_token()
+        runner, previous_sid = self.runners.replace_token(runner_id, hash_token(token))
+        if previous_sid:
+            self._runner_went_offline(runner)
+        logger.info("Runner token rotated: %s", runner.id)
+        return runner, token, previous_sid
+
+    def delete_runner(self, runner_id: uuid.UUID) -> str:
+        """Delete a runner that never hosted a workspace, revoking its token.
+
+        Returns the Socket.IO id of its session (or empty) to disconnect.
+        Raises ``ConflictError`` while workspaces reference the runner.
+        """
+        previous_sid = self.runners.delete_unused(runner_id)
+        logger.info("Runner deleted: %s", runner_id)
+        return previous_sid
+
     def authenticate_runner(self, token: str) -> Runner:
         """
         Authenticate a runner by its API token.
@@ -165,16 +190,18 @@ class RunnerLifecycleService:
 
         self.runners.set_offline(runner)
         logger.info("Runner unregistered: %s", runner.id)
+        self._runner_went_offline(runner)
+        return str(runner.id)
+
+    def _runner_went_offline(self, runner: Runner) -> None:
+        """Fail the runner's open streams and show it offline to frontends."""
         # Fail any open byte streams so harness waiters surface offline
         # instead of hanging until their timeout.
         try:
             self.stream_transport.fail_streams_for_runner(str(runner.id))
         except Exception:
             logger.exception("Failed failing streams for runner %s", runner.id)
-
-        # Notify frontend about runner going offline so it can update display.
         self.frontend_bus.forward_runner_status_to_frontend(runner, "offline")
-        return str(runner.id)
 
     def is_current_runner_session(
         self, runner_id: str, sid: str, *, require_online: bool = True

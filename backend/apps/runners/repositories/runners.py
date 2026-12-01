@@ -6,16 +6,22 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
+
+from common.exceptions import ConflictError
 
 from ..enums import (
     RunnerStatus,
 )
+from ..locking import lock_runner
+from ..models.images import ImageBuildJob, ImageInstance
 from ..models.runners import (
     Runner,
     RunnerSystemMetrics,
 )
+from ..models.workspaces import Workspace
 
 
 class RunnerRepository:
@@ -116,6 +122,67 @@ class RunnerRepository:
             updated_at=timezone.now(),
         )
         return runner
+
+    @staticmethod
+    def replace_token(runner_id: uuid.UUID, token_hash: str) -> tuple[Runner, str]:
+        """Store a new token hash and fence the session the old token opened.
+
+        Returns the runner and the Socket.IO session it was connected on
+        (empty when it was not connected).
+        """
+        with transaction.atomic():
+            runner = lock_runner(runner_id)
+            previous_sid = runner.sid
+            runner.api_token_hash = token_hash
+            fields = ["api_token_hash", "updated_at"]
+            if previous_sid or runner.status == RunnerStatus.ONLINE:
+                runner.status = RunnerStatus.OFFLINE
+                runner.sid = ""
+                runner.disconnected_at = timezone.now()
+                fields += ["status", "sid", "disconnected_at"]
+            runner.save(update_fields=fields)
+        return runner, previous_sid
+
+    @staticmethod
+    def delete_unused(runner_id: uuid.UUID) -> str:
+        """Delete a runner that never hosted a workspace.
+
+        Its build jobs, images, tasks, metrics and inventory go with it.
+        Returns the Socket.IO session it was connected on (or empty).
+
+        Raises:
+            ConflictError: Workspace rows (whose chats must survive) or an
+                image deletion in progress still reference the runner.
+        """
+        with transaction.atomic():
+            runner = lock_runner(runner_id)
+            if Workspace.objects.filter(runner_id=runner_id).exists():
+                raise ConflictError(
+                    "This runner hosted workspaces, so it cannot be deleted. "
+                    "Rotate its token to revoke the host.",
+                    code="runner_in_use",
+                )
+            deleting = (
+                ImageInstance.Status.PENDING_DELETION,
+                ImageInstance.Status.DELETING,
+            )
+            if ImageInstance.objects.filter(
+                runner_id=runner_id, status__in=deleting
+            ).exists():
+                raise ConflictError(
+                    "Wait until the image deletions on this runner finish.",
+                    code="runner_in_use",
+                )
+            previous_sid = runner.sid
+            # Build jobs protect their images, images protect their captured
+            # lines and built images must keep their build job: unlink the
+            # jobs, delete the images, then let the runner cascade.
+            ImageBuildJob.objects.filter(runner_id=runner_id).update(
+                current_generation=None, pending_generation=None
+            )
+            ImageInstance.objects.filter(runner_id=runner_id).delete()
+            runner.delete()
+        return previous_sid
 
     @staticmethod
     def update_qemu_settings(runner: Runner, **fields) -> Runner:

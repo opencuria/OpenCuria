@@ -10,10 +10,15 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.models import APIKeyPermission
+from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.models.images import ImageBuildJob, ImageInstance
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
 from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.services import get_runner_service
 from apps.runners.tests.factories import (
     api_client,
+    create_built_image,
+    create_image,
     create_org,
     create_runner,
     create_workspace,
@@ -96,10 +101,17 @@ def test_health_check_does_not_disclose_the_version(client, settings):
             APIKeyPermission.WORKSPACES_READ,
             APIKeyPermission.RUNNERS_READ,
         ),
+        (
+            "post",
+            "rotate-token/",
+            APIKeyPermission.RUNNERS_READ,
+            APIKeyPermission.RUNNERS_WRITE,
+        ),
+        ("delete", "", APIKeyPermission.RUNNERS_READ, APIKeyPermission.RUNNERS_WRITE),
     ],
 )
 def test_runner_settings_and_metrics_require_runner_scopes(
-    admin, organization, method, path, granted, required
+    admin, organization, disconnect, method, path, granted, required
 ):
     """An admin's narrowly scoped key cannot change runner limits or read metrics."""
     runner = create_runner(organization, qemu_max_vcpus=8)
@@ -202,3 +214,112 @@ def test_operation_inspection_hides_payload_and_retry_needs_its_task_scope(
     # The stop scope passes the gate; the offline runner then blocks the retry.
     scoped = api_client(owner, organization, [update, APIKeyPermission.WORKSPACES_STOP])
     assert scoped.post(retry_url).status_code == 409
+
+
+def test_rotating_the_token_revokes_the_old_one_and_its_session(
+    runner, admin, organization, disconnect, settings
+):
+    """A leaked runner token stops working and its live session is closed."""
+    settings.OPENCURIA_VERSION = "v1.0.0"
+    old_hash, old_sid = runner.api_token_hash, runner.sid
+    lifecycle = get_runner_service().runner_lifecycle
+
+    response = api_client(admin, organization, RUNNERS).post(
+        f"/api/v1/runners/{runner.id}/rotate-token/"
+    )
+
+    assert response.status_code == 200, response.content
+    data = response.json()
+    assert data["id"] == str(runner.id)
+    assert data["control_plane_version"] == "v1.0.0"
+    runner.refresh_from_db()
+    assert runner.api_token_hash == hash_token(data["api_token"]) != old_hash
+    assert (runner.status, runner.sid) == (RunnerStatus.OFFLINE, "")
+    assert not lifecycle.is_current_runner_session(str(runner.id), old_sid)
+    assert lifecycle.authenticate_runner(data["api_token"]).id == runner.id
+    disconnect.assert_awaited_once_with(old_sid)
+
+
+def test_rotating_an_offline_runner_has_no_session_to_close(
+    offline_runner, admin, organization, disconnect
+):
+    response = api_client(admin, organization, RUNNERS).post(
+        f"/api/v1/runners/{offline_runner.id}/rotate-token/"
+    )
+
+    assert response.status_code == 200
+    disconnect.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("method", "path"), [("post", "rotate-token/"), ("delete", "")]
+)
+def test_only_admins_of_the_runners_organization_revoke_it(
+    runner, owner, admin, organization, disconnect, method, path
+):
+    """Members are refused; another organization's runner does not exist."""
+    old_hash = runner.api_token_hash
+    foreign = create_runner(create_org())
+
+    as_member = getattr(api_client(owner, organization, RUNNERS), method)(
+        f"/api/v1/runners/{runner.id}/{path}"
+    )
+    as_foreign_admin = getattr(api_client(admin, organization, RUNNERS), method)(
+        f"/api/v1/runners/{foreign.id}/{path}"
+    )
+
+    assert as_member.status_code == 403
+    assert as_foreign_admin.status_code == 404
+    assert Runner.objects.get(pk=runner.pk).api_token_hash == old_hash
+    assert Runner.objects.filter(pk=foreign.pk).exists()
+    disconnect.assert_not_awaited()
+
+
+def test_deleting_an_unused_runner_removes_its_images_and_session(
+    runner, admin, organization, disconnect
+):
+    """A mistyped registration goes away with its pending build and images."""
+    built = create_built_image(runner, admin)
+    captured = create_image(runner, admin)
+    _metrics(runner, minutes_ago=1, cpu=1.0)
+    old_sid = runner.sid
+
+    response = api_client(admin, organization, RUNNERS).delete(
+        f"/api/v1/runners/{runner.id}/"
+    )
+
+    assert response.status_code == 204, response.content
+    assert not Runner.objects.filter(pk=runner.pk).exists()
+    assert not ImageInstance.objects.filter(pk__in=[built.pk, captured.pk]).exists()
+    assert not ImageBuildJob.objects.filter(runner_id=runner.pk).exists()
+    disconnect.assert_awaited_once_with(old_sid)
+
+
+@pytest.mark.parametrize("status", [WorkspaceStatus.RUNNING, WorkspaceStatus.DELETED])
+def test_a_runner_that_hosted_workspaces_is_not_deleted(
+    runner, admin, organization, disconnect, status
+):
+    """Deleting it would delete the workspaces' chats; rotation revokes it."""
+    create_workspace(runner=runner, created_by=admin, status=status)
+
+    response = api_client(admin, organization, RUNNERS).delete(
+        f"/api/v1/runners/{runner.id}/"
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "runner_in_use"
+    assert Runner.objects.filter(pk=runner.pk).exists()
+    disconnect.assert_not_awaited()
+
+
+def test_a_runner_with_an_image_deletion_in_progress_is_not_deleted(
+    runner, admin, organization, disconnect
+):
+    create_built_image(runner, admin, status=ImageInstance.Status.DELETING)
+
+    response = api_client(admin, organization, RUNNERS).delete(
+        f"/api/v1/runners/{runner.id}/"
+    )
+
+    assert response.status_code == 409
+    assert Runner.objects.filter(pk=runner.pk).exists()

@@ -35,3 +35,11 @@ def emit(monkeypatch) -> AsyncMock:
     emit = AsyncMock()
     monkeypatch.setattr(get_runner_service().runner_transport, "emit_to_runner", emit)
     return emit
+
+
+@pytest.fixture
+def disconnect(monkeypatch) -> AsyncMock:
+    """Replace closing a runner's Socket.IO session on any backend process."""
+    disconnect = AsyncMock()
+    monkeypatch.setattr(get_runner_service().runner_transport, "disconnect", disconnect)
+    return disconnect
