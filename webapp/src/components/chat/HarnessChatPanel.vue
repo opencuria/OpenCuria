@@ -243,9 +243,15 @@ const busyMessage = computed(() =>
 
 const events = useHarnessEvents(() => props.workspaceId)
 
+/** A run that finished while the tab was hidden is read once it is visible. */
+function markReadWhenVisible(): void {
+  harness.markViewedSessionRead()
+}
+
 onMounted(() => {
   startComposerMorph()
   events.connect()
+  document.addEventListener('visibilitychange', markReadWhenVisible)
   void harness.fetchSessions(props.workspaceId).then(() => {
     applySessionQuery()
     const sessionId = harness.activeSessionId
@@ -256,6 +262,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  document.removeEventListener('visibilitychange', markReadWhenVisible)
   harness.setViewingSession(null)
   events.disconnect()
 })

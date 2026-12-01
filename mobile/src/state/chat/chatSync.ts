@@ -395,6 +395,7 @@ export abstract class ChatSync extends ChatStore {
   }
 
   protected maybeMarkRead(sessionId: string): void {
+    if (this.options.isVisible?.() === false) return;
     const session = this.sessions.find((item) => item.id === sessionId);
     if (shouldMarkViewedSessionRead(session))
       void this.markRead(sessionId).catch(() => undefined);

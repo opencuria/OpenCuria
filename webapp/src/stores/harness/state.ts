@@ -216,6 +216,7 @@ export interface HarnessActions {
   sessionTransitioning(sessionId: string): boolean
   setActiveSession(sessionId: string | null): void
   markSessionRead(sessionId: string, force?: boolean): Promise<void>
+  markViewedSessionRead(): void
   trackUserTurn<T>(sessionId: string, request: () => Promise<T>): Promise<T>
   upsertSession(session: HarnessSession): void
   sendMessage(sessionId: string, prompt: string, options?: SendOptions): Promise<boolean>

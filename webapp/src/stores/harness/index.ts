@@ -156,6 +156,7 @@ export const useHarnessStore = defineStore('harness', () => {
     fetchSessions: actions.fetchSessions,
     setActiveSession: actions.setActiveSession,
     setViewingSession: actions.setViewingSession,
+    markViewedSessionRead: actions.markViewedSessionRead,
     markSessionRead: actions.markSessionRead,
     fetchParts: actions.fetchParts,
     fetchPartDetail: actions.fetchPartDetail,

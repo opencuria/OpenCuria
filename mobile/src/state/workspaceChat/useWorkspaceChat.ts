@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { AppState } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
@@ -114,7 +115,12 @@ export function useWorkspaceChat(options: WorkspaceChatOptions = {}) {
   const offlineRef = useRef(offline);
   offlineRef.current = offline;
   const controller = useMemo(
-    () => (client ? new ChatController(client) : null),
+    () =>
+      client
+        ? new ChatController(client, {
+            isVisible: () => AppState.currentState === "active",
+          })
+        : null,
     [client],
   );
   const subscribe = controller?.subscribe ?? noopSubscribe;

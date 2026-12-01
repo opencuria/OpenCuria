@@ -100,6 +100,29 @@ describe('harness store read tracking', () => {
     expect(store.sessions[0]?.unread).toBe(true)
   })
 
+  it('reads the viewed session only while the tab is visible', async () => {
+    let visibility: DocumentVisibilityState = 'hidden'
+    const visibilityState = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockImplementation(() => visibility)
+    try {
+      const store = useHarnessStore()
+      store.sessions = [makeSession({ status: 'busy', unread: false })]
+      store.setViewingSession('session-1')
+      store.handleSessionStatus('session-1', 'idle')
+      expect(store.sessions[0]?.unread).toBe(true)
+      store.setViewingSession('session-1')
+      expect(markReadMock).not.toHaveBeenCalled()
+
+      visibility = 'visible'
+      store.markViewedSessionRead()
+      await vi.waitFor(() => expect(markReadMock).toHaveBeenCalledWith('session-1'))
+      expect(store.sessions[0]?.unread).toBe(false)
+    } finally {
+      visibilityState.mockRestore()
+    }
+  })
+
   it('marks unread when an idle event arrives for a session that is not viewed', () => {
     const store = useHarnessStore()
     store.sessions = [makeSession({ status: 'busy', unread: false })]

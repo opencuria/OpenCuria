@@ -159,7 +159,16 @@ export function createSessions(state: HarnessState, harness: HarnessActions) {
     viewingSessionId.value = sessionId
     if (sessionId && messagesBySession.value[sessionId]) harness.touchTranscript(sessionId)
     harness.trimInactiveTranscripts()
-    if (!sessionId) return
+    markViewedSessionRead()
+  }
+
+  /**
+   * Mark the shown session read while the user can see it. A run that
+   * finishes in a hidden tab stays unread until the tab is visible again.
+   */
+  function markViewedSessionRead(): void {
+    const sessionId = viewingSessionId.value
+    if (!sessionId || document.visibilityState !== 'visible') return
     const session = sessions.value.find((row) => row.id === sessionId)
     if (shouldMarkViewedSessionRead(session)) void markSessionRead(sessionId)
   }
@@ -551,6 +560,7 @@ export function createSessions(state: HarnessState, harness: HarnessActions) {
     fetchSessions,
     setActiveSession,
     setViewingSession,
+    markViewedSessionRead,
     markSessionRead,
     sessionTransitioning,
     createSession,

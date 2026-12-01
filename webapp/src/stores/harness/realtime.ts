@@ -230,12 +230,8 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
       // Include sessions first populated only by streamed deltas in the LRU.
       harness.touchTranscript(sessionId, true)
       harness.trimInactiveTranscripts()
-      if (viewingSessionId.value === sessionId && !session?.manual_unread) {
-        if (session) session.unread = true
-        void harness.markSessionRead(sessionId)
-        return
-      }
       if (session) session.unread = true
+      if (viewingSessionId.value === sessionId) harness.markViewedSessionRead()
       return
     }
     if (session && !session.manual_unread) session.unread = false

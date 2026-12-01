@@ -53,6 +53,15 @@ export interface SelectionContext {
   selectionGeneration: number;
 }
 
+/** What the platform tells a chat controller. */
+export interface ChatControllerOptions {
+  /**
+   * Whether the user can see the app now. A run that finishes while they
+   * cannot stays unread until the app is in the foreground again.
+   */
+  isVisible?: () => boolean;
+}
+
 export type SessionEvent = { workspace_id: string; session_id: string };
 type RootScopedSessionEvent = SessionEvent & { root_session_id?: string };
 
@@ -167,7 +176,10 @@ export abstract class ChatStore {
   } | null = null;
   protected snapshot: ChatControllerSnapshot;
 
-  constructor(protected readonly client: OpenCuriaClient) {
+  constructor(
+    protected readonly client: OpenCuriaClient,
+    protected readonly options: ChatControllerOptions = {},
+  ) {
     this.timeline = new ChatTimelineController({
       load: (sessionId, range) => this.loadTimeline(sessionId, range),
       tailLimit: TAIL_MESSAGES,

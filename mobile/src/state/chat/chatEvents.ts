@@ -29,6 +29,7 @@ import {
 } from "@opencuria/chat-core/harnessSnapshots";
 import { type OpenCuriaClient } from "@opencuria/client/client";
 import { cloneTodo, freezeMessages } from "./chatSnapshot";
+import type { ChatControllerOptions } from "./chatStore";
 import { ChatSync } from "./chatSync";
 
 /** Realtime events whose state a timeline snapshot also carries. */
@@ -58,8 +59,8 @@ function inheritRunSettings(
 
 /** Realtime handling of `ChatController`; see `chatController.ts`. */
 export abstract class ChatEvents extends ChatSync {
-  constructor(client: OpenCuriaClient) {
-    super(client);
+  constructor(client: OpenCuriaClient, options: ChatControllerOptions = {}) {
+    super(client, options);
     this.bindRealtime();
   }
 

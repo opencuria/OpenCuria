@@ -115,6 +115,30 @@ describe('HarnessChatPanel route navigation', () => {
     await vi.waitFor(() => expect(store.activeSessionId).toBe('session-second'))
   })
 
+  it('marks a run that finished in a hidden tab read once the tab is visible', async () => {
+    let visibility: DocumentVisibilityState = 'visible'
+    const visibilityState = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockImplementation(() => visibility)
+    try {
+      await openChat([makeSession({ status: 'busy' })])
+      visibility = 'hidden'
+      useHarnessStore().handleSessionStatus('session-root', 'idle')
+      await flushPromises()
+      expect(markHarnessSessionRead).not.toHaveBeenCalled()
+      expect(useHarnessStore().activeSession?.unread).toBe(true)
+
+      visibility = 'visible'
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.waitFor(() =>
+        expect(markHarnessSessionRead).toHaveBeenCalledWith('session-root'),
+      )
+      expect(markHarnessSessionRead).toHaveBeenCalledTimes(1)
+    } finally {
+      visibilityState.mockRestore()
+    }
+  })
+
   it('refreshes sessions to open a chat created since the workspace was loaded', async () => {
     await openChat()
     vi.mocked(listHarnessSessions).mockResolvedValueOnce([makeSession(), secondSession])
