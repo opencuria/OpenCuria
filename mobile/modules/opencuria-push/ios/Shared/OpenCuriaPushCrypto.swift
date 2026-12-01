@@ -111,6 +111,9 @@ public enum OpenCuriaPushKeys {
 
 /// Web Push message decryption (RFC 8291 with RFC 8188 aes128gcm).
 public enum OpenCuriaPushCrypto {
+  /// APNs payloads carry at most 4 KiB, so a larger body is never a real message.
+  static let maxBody = 4096
+
   /// A decrypted notification as the backend wrote it.
   public struct Alert {
     public let title: String
@@ -151,7 +154,8 @@ public enum OpenCuriaPushCrypto {
     let bytes = [UInt8](body)
     // Header: salt(16) record size(4) key length(1) sender key(65), then
     // at least the delimiter and the 16-byte tag.
-    guard bytes.count >= 86 + 17, bytes[20] == 65, authSecret.count == 16 else { return nil }
+    guard bytes.count >= 86 + 17, bytes.count <= maxBody, bytes[20] == 65, authSecret.count == 16
+    else { return nil }
     let recordSize =
       UInt32(bytes[16]) << 24 | UInt32(bytes[17]) << 16 | UInt32(bytes[18]) << 8
       | UInt32(bytes[19])

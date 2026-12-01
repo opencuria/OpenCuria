@@ -17,6 +17,8 @@ final class NotificationService: UNNotificationServiceExtension {
     }
     var userInfo = content.userInfo
     let encrypted = userInfo.removeValue(forKey: "enc") as? String
+    // Only a decrypted message hands data to the app (expo-notifications reads "body").
+    userInfo.removeValue(forKey: "body")
     content.userInfo = userInfo
     fallback = content.copy() as? UNNotificationContent
     guard let encrypted, let alert = OpenCuriaPushCrypto.alert(fromEncrypted: encrypted) else {
