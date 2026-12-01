@@ -2,15 +2,18 @@
 name = "opencuria-backend"
 version = "0.1.0"
 description = "Central control plane for opencuria coding agent platform"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "AGPL-3.0-only" }
 
 [tool.ruff]
 line-length = 88
-target-version = "py310"
+target-version = "py311"
+extend-exclude = ["*/migrations/*"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP"]
+# StrEnum would change str() and format() of persisted enum members.
+ignore = ["UP042"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["config", "apps", "common"]

@@ -23,11 +23,11 @@ from ..exceptions import (
 )
 from ..guest_os import distro_guest_os, is_supported_base_distro
 from ..image_recipes import validate_recipe
-from ..repositories import (
+from ..repositories.images import (
     ImageBuildJobRepository,
     ImageDefinitionRepository,
-    RunnerRepository,
 )
+from ..repositories.runners import RunnerRepository
 
 #: Recipe fields an organization admin may set on create and update.
 RECIPE_FIELDS = (

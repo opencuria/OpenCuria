@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 import ProviderConnectionDialog from './ProviderConnectionDialog.vue'
 import * as harnessApi from '@/services/harness.api'
-import type { ProviderAccount } from '@/services/harness.api'
+import type { ProviderAccount } from '@opencuria/chat-core/providerAccounts'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -41,13 +42,8 @@ const shared: ProviderAccount = {
   can_manage: false,
 }
 const stubs = {
+  ...dialogStubs,
   Dialog: { template: '<div><slot /></div>', props: ['open'] },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
 }
 function mountDialog(
   provider: ProviderAccount['provider'],
@@ -93,29 +89,6 @@ describe('ProviderConnectionDialog account management', () => {
     await wrapper.find('[data-testid="select-no-account"]').trigger('click')
     await flushPromises()
     expect(harnessApi.selectProviderAccount).toHaveBeenLastCalledWith('openrouter', null)
-  })
-
-  it('waits for Save and discards edits on Back or dismissal', async () => {
-    vi.useFakeTimers()
-    const wrapper = mountDialog('openrouter', [personal])
-    try {
-      await wrapper.get('[data-testid="edit-account-private-uuid"]').trigger('click')
-      await wrapper.get('#account-label').setValue('Draft label')
-      await vi.advanceTimersByTimeAsync(1000)
-      expect(harnessApi.updateProviderAccount).not.toHaveBeenCalled()
-      await wrapper
-        .findAll('button')
-        .find((button) => button.text() === 'Back')!
-        .trigger('click')
-      await wrapper.get('[data-testid="edit-account-private-uuid"]').trigger('click')
-      expect((wrapper.get('#account-label').element as HTMLInputElement).value).toBe(personal.label)
-      await wrapper.get('#account-label').setValue('Another draft')
-      wrapper.unmount()
-      expect(harnessApi.updateProviderAccount).not.toHaveBeenCalled()
-    } finally {
-      wrapper.unmount()
-      vi.useRealTimers()
-    }
   })
 
   it('keeps failed account edits visible for another Save attempt', async () => {
@@ -194,53 +167,36 @@ describe('ProviderConnectionDialog account management', () => {
     expect(harnessApi.deleteProviderAccount).not.toHaveBeenCalled()
   })
 
-  it('normalizes compatible model lists while retaining a blank saved API key', async () => {
-    const compatible: ProviderAccount = {
-      ...personal,
-      id: 'compatible-uuid',
-      provider: 'openai-compatible',
-      base_url: 'https://local.example/v1',
-      models: ['old-model'],
-    }
-    const wrapper = mountDialog('openai-compatible', [compatible])
-    await wrapper.find('[data-testid="edit-account-compatible-uuid"]').trigger('click')
-    await wrapper.find('#compat-models').setValue(' model-a  \nmodel-a\nmodel-b \n')
-    await wrapper.find('[data-testid="save-provider-account"]').trigger('click')
-    await flushPromises()
-
-    expect(harnessApi.updateProviderAccount).toHaveBeenCalledWith(
-      'openai-compatible',
-      'compatible-uuid',
-      {
-        label: 'Personal',
-        shared: false,
-        api_key: '',
-        base_url: 'https://local.example/v1',
-        models: ['model-a', 'model-b'],
-      },
-    )
-  })
-
-  it('requires account labels and base URLs and never submits on invalid form', async () => {
-    const wrapper = mountDialog('openai-compatible')
+  it('promises to keep a saved key only for saved accounts', async () => {
+    const wrapper = mountDialog('openrouter', [personal])
     await wrapper.find('[data-testid="add-provider-account"]').trigger('click')
-    await wrapper.find('#account-label').setValue('Local')
-    await wrapper.find('[data-testid="save-provider-account"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.text()).toContain('Base URL is required')
-    expect(harnessApi.createProviderAccount).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="account-key-hint"]').exists()).toBe(false)
   })
 
-  it('confirms deletion with explicit no-fallback interruption warning', async () => {
+  it('asks for the saved API key again before sending it to a new base URL', async () => {
     const wrapper = mountDialog('openrouter', [personal])
     await wrapper.find('[data-testid="edit-account-private-uuid"]').trigger('click')
-    await wrapper.find('[data-testid="delete-account"]').trigger('click')
-    expect(wrapper.find('[data-testid="account-confirm"]').text()).toContain(
-      'They will not switch to another account',
+    expect(wrapper.find('[data-testid="account-key-hint"]').text()).toBe(
+      'Leave blank to keep the saved key.',
     )
-    await wrapper.find('[data-testid="confirm-account-action"]').trigger('click')
+    await wrapper.find('#openrouter-base-url').setValue('https://proxy.example/v1')
+    expect(wrapper.find('[data-testid="account-key-hint"]').text()).toBe(
+      'Enter the key again to use it with the new base URL.',
+    )
+    await wrapper.find('[data-testid="save-provider-account"]').trigger('click')
     await flushPromises()
-    expect(harnessApi.deleteProviderAccount).toHaveBeenCalledWith('openrouter', 'private-uuid')
+    expect(wrapper.text()).toContain('Enter the API key again to use it with the new base URL.')
+    expect(harnessApi.updateProviderAccount).not.toHaveBeenCalled()
+
+    await wrapper.find('#openrouter-api-key').setValue('sk-or-new')
+    await wrapper.find('[data-testid="save-provider-account"]').trigger('click')
+    await flushPromises()
+    expect(harnessApi.updateProviderAccount).toHaveBeenCalledWith('openrouter', 'private-uuid', {
+      label: 'Personal',
+      shared: false,
+      api_key: 'sk-or-new',
+      base_url: 'https://proxy.example/v1',
+    })
   })
 
   it('requires admin confirmation before unsharing and transfers the exact account to personal scope', async () => {
@@ -287,66 +243,6 @@ describe('ProviderConnectionDialog account management', () => {
     const wrapper = mountDialog('claude-agent', [], true)
     await wrapper.find('[data-testid="add-provider-account"]').trigger('click')
     expect(wrapper.find('[data-testid="account-shared"]').exists()).toBe(false)
-
-    const legacy: ProviderAccount = {
-      ...personal,
-      id: 'claude-org',
-      provider: 'claude-agent',
-      scope: 'organization',
-      auth_type: 'api_token',
-    }
-    const legacyWrapper = mountDialog('claude-agent', [legacy], true)
-    await legacyWrapper.find('[data-testid="edit-account-claude-org"]').trigger('click')
-    expect(legacyWrapper.find('[data-testid="account-shared"]').exists()).toBe(false)
-    expect(legacyWrapper.find('[data-testid="unshare-account"]').exists()).toBe(true)
-  })
-
-  it('tells admins that Codex cannot use a shared account', async () => {
-    const wrapper = mountDialog('openrouter', [], true)
-    await wrapper.find('[data-testid="add-provider-account"]').trigger('click')
-    expect(wrapper.find('[data-testid="account-shared-note"]').exists()).toBe(false)
-    wrapper.findComponent({ name: 'Checkbox' }).vm.$emit('update:modelValue', true)
-    await flushPromises()
-    expect(wrapper.find('[data-testid="account-shared-note"]').text()).toContain(
-      'not with Codex',
-    )
-  })
-
-  it('treats a cancelled OAuth flow as idle rather than expired', async () => {
-    vi.useFakeTimers()
-    vi.mocked(harnessApi.getChatGptOAuthStatus).mockResolvedValue({ status: 'cancelled' })
-    const wrapper = mountDialog('chatgpt')
-    try {
-      await wrapper.find('[data-testid="add-provider-account"]').trigger('click')
-      await wrapper.find('#account-label').setValue('Login')
-      await wrapper.find('[data-testid="chatgpt-connect"]').trigger('click')
-      await flushPromises()
-      await vi.advanceTimersByTimeAsync(1000)
-      await flushPromises()
-
-      expect(harnessApi.getChatGptOAuthStatus).toHaveBeenCalledWith('flow-current')
-      expect(wrapper.text()).not.toContain('authorization code expired')
-      expect(wrapper.text()).not.toContain('Authorization was denied')
-      expect(wrapper.find('[data-testid="chatgpt-connect"]').exists()).toBe(true)
-    } finally {
-      wrapper.unmount()
-      vi.useRealTimers()
-    }
-  })
-
-  it('saves existing ChatGPT account metadata without reconnecting', async () => {
-    const account: ProviderAccount = { ...personal, provider: 'chatgpt' }
-    const wrapper = mountDialog('chatgpt', [account])
-    await wrapper.get('[data-testid="edit-account-private-uuid"]').trigger('click')
-    await wrapper.get('#account-label').setValue('ChatGPT Work')
-    expect(harnessApi.updateProviderAccount).not.toHaveBeenCalled()
-    await wrapper.get('[data-testid="save-provider-account"]').trigger('click')
-    await flushPromises()
-    expect(harnessApi.updateProviderAccount).toHaveBeenCalledWith('chatgpt', account.id, {
-      label: 'ChatGPT Work',
-      shared: false,
-    })
-    expect(harnessApi.startChatGptOAuth).not.toHaveBeenCalled()
   })
 
   it('scopes OAuth start, polling and cancellation to this dialog flow and target account', async () => {

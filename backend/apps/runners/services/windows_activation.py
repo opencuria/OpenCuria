@@ -8,12 +8,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 
-from ..operations import WINDOWS_ACTIVATION_KEY
+from ..repositories.lifecycle import WINDOWS_ACTIVATION_KEY
 
 
 def windows_activation_payload(workspace: Any) -> dict[str, dict[str, str]]:
     """Return ``{"windows_activation": ...}`` for Windows guests, else nothing."""
-    activation = WindowsLicenseService().activation_payload(workspace)
+    activation = WindowsLicenseAdmission().activation_payload(workspace)
     return {} if activation is None else {WINDOWS_ACTIVATION_KEY: activation}

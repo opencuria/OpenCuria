@@ -32,13 +32,22 @@ export interface AppLaunchRequest {
   backgroundColor?: string;
   /** Missing offline: backend requests then fail like without network. */
   gateway?: AppGatewayLaunch;
+  /**
+   * The chat companion over the app: the account the app was installed for
+   * and its workspace, whose chats it shows (`src/apps/companion`).
+   */
+  companion?: {
+    scope: string;
+    workspaceId: string | null;
+    versionName: string;
+  };
 }
 
 interface AppRuntimeModule {
   open(request: string): Promise<void>;
   clearData(appId: string): Promise<void>;
-  /** Missing in development clients built before it existed. */
-  close?(): Promise<void>;
+  clearCookies(): Promise<void>;
+  close(): Promise<void>;
   /** Android only: iOS draws its widget with expo-widgets. */
   updateAppsWidget?(snapshot: string): Promise<void>;
 }
@@ -62,12 +71,22 @@ export async function openInstalledApp(
 
 /** Close the app that is open, if any; OpenCuria shows again. */
 export async function closeOpenApp(): Promise<void> {
-  await native?.close?.();
+  await native?.close();
 }
 
 /** Remove what the native runtime keeps for an app (cache, SecureStore). */
 export async function clearAppRuntimeData(appId: string): Promise<void> {
   await native?.clearData(appId);
+}
+
+/**
+ * Remove the cookies of OpenCuria's process, which installed apps share
+ * (WebViews and React Native's networking). The native runtime clears them
+ * before an app starts; the desktop viewer clears them when it closes, so
+ * its `desktop_auth` cookie never outlives it.
+ */
+export async function clearSharedCookies(): Promise<void> {
+  await native?.clearCookies();
 }
 
 /** Whether this build draws the Android home screen widget. */

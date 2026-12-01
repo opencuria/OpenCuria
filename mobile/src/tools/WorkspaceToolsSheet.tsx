@@ -5,11 +5,12 @@ import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SegmentedControl } from "@expo/ui/community/segmented-control";
 import { X } from "lucide-react-native";
-import type { OpenCuriaClient } from "@opencuria/client";
-import type { MediaCache } from "../platform";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { MediaCache } from "../platform/media";
 import { IconButton } from "../ui/controls";
 import { NativeSegmentedPicker } from "../ui/selection";
 import { ToastHost } from "../ui/ToastHost";
+import { RecordingOverlay } from "../components/RecordingOverlay";
 import { useTheme } from "../ui/theme";
 import { TOOL_PANELS } from "./panels";
 import type { WorkspaceToolId, WorkspaceToolProps } from "./types";
@@ -181,6 +182,8 @@ export function WorkspaceToolsSheet({
             );
           })}
         </View>
+        {/* The tools cover the composer: a running recording shows here. */}
+        <RecordingOverlay />
         <ToastHost />
       </GestureHandlerRootView>
     </Modal>

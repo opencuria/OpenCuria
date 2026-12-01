@@ -14,8 +14,3 @@ class RunnerConfigDefaultsTests(unittest.TestCase):
 
         env_example = (runner_root / ".env.example").read_text(encoding="utf-8")
         self.assertIn(f"RUNNER_QEMU_SSH_USER={default_user}", env_example)
-
-
-
-if __name__ == "__main__":
-    unittest.main()

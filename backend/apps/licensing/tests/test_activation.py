@@ -7,11 +7,14 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.licensing.models import WindowsLicensePolicy, WindowsWorkspaceLicense
-from apps.licensing.tests.factories import create, product_key, settle, start
+from apps.licensing.tests.factories import create, product_key
 from apps.runners.enums import TaskType, WorkspaceStatus
 from apps.runners.guest_os import LINUX
-from apps.runners.models import LifecycleCommand, Task
-from apps.runners.operations import OperationRepository
+from apps.runners.models.workspaces import (
+    LifecycleCommand,
+    Task,
+)
+from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import apply_result
 
@@ -48,12 +51,14 @@ def _row(workspace) -> WindowsWorkspaceLicense:
     return WindowsWorkspaceLicense.objects.get(workspace=workspace)
 
 
-def test_activation_payload_per_license_kind(runner, admin, member, licenses):
+def test_activation_payload_per_license_kind(
+    runner, admin, member, licenses, admission
+):
     licenses.add_key(
         org_id=runner.organization_id, user=admin, product_key=product_key(7)
     )
     keyed = create(runner, member)
-    assert licenses.activation_payload(keyed) == {
+    assert admission.activation_payload(keyed) == {
         "mode": "key",
         "product_key": product_key(7),
     }
@@ -65,19 +70,19 @@ def test_activation_payload_per_license_kind(runner, admin, member, licenses):
         changes={"user_license_seats": 1},
     )
     licenses.grant_user(org_id=runner.organization_id, user=admin, user_id=member.id)
-    assert licenses.activation_payload(create(runner, member)) == {
+    assert admission.activation_payload(create(runner, member)) == {
         "mode": "kms",
         "kms_host": "kms.example.com",
     }
 
     _policy(runner.organization, mode="unlicensed")
-    assert licenses.activation_payload(create(runner, member)) == {"mode": "none"}
-    assert licenses.activation_payload(create(runner, member, LINUX)) is None
+    assert admission.activation_payload(create(runner, member)) == {"mode": "none"}
+    assert admission.activation_payload(create(runner, member, LINUX)) is None
 
 
 @pytest.mark.parametrize(
     "task_type",
-    [TaskType.CREATE_WORKSPACE, TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT],
+    [TaskType.CREATE_WORKSPACE, TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE],
 )
 def test_created_result_records_the_activation(service, runner, member, task_type):
     _policy(runner.organization, mode="unlicensed")
@@ -95,22 +100,6 @@ def test_created_result_records_the_activation(service, runner, member, task_typ
     assert row.activation_status == "not_activated"
     assert row.activation_code == ("0xC004F074" + "0" * 40)[:32]
     assert row.checked_at is not None
-
-
-def test_resumed_result_records_the_activation(service, runner, member):
-    _policy(runner.organization, mode="unlicensed")
-    workspace = start(settle(create(runner, member), WorkspaceStatus.STOPPED))
-
-    _report(
-        service,
-        runner,
-        workspace,
-        "workspace:resumed",
-        {"status": "activated", "code": ""},
-    )
-
-    row = _row(workspace)
-    assert (row.activation_status, row.activation_code) == ("activated", "")
 
 
 @pytest.mark.parametrize(

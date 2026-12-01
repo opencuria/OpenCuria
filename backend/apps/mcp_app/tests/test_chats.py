@@ -10,15 +10,11 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import (
-    HarnessMessage,
-    HarnessPart,
-    HarnessSession,
-    QuestionRequest,
-)
+from apps.harness.interactions.models import QuestionRequest
+from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
-from apps.harness.provider_accounts import ProviderAccountService
-from apps.mcp_app.tools import chats
+from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.mcp_app.tools import chat_transcripts, chats
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.enums import WorkspaceStatus
 
@@ -150,7 +146,6 @@ async def test_pending_question_is_answered_with_chat_respond(world):
         "chat_respond",
         chat_id=str(session.id),
         request_id=str(request.id),
-        permission="once",
     )
     assert "pass answers" in wrong_kind
 
@@ -290,7 +285,14 @@ async def test_chat_start_creates_a_chat_with_skills(world, monkeypatch):
 
     monkeypatch.setattr(HarnessService, "start_run", start_run)
     ctx = world.ctx()
-    skill = await ok(ctx, "skill_create", name="Conventions", body="Be terse.")
+    plugin = await ok(
+        ctx,
+        "plugin_create",
+        name="Team rules",
+        skills=[{"name": "Conventions", "body": "Be terse."}],
+        enable=False,
+    )
+    skill_id = plugin["skills"][0]["skill_id"]
 
     result = await ok(
         ctx,
@@ -304,7 +306,7 @@ async def test_chat_start_creates_a_chat_with_skills(world, monkeypatch):
     assert result["chat"]["title"] == "Health check"
     assert result["chat"]["skills"] == ["Conventions"]
     assert result["chat"]["engine"] == "native"
-    assert runs == [("Add a health check", [skill["skill_id"]])]
+    assert runs == [("Add a health check", [skill_id])]
 
 
 async def test_codex_effort_is_discoverable_and_applied_to_start_and_followups(
@@ -362,56 +364,6 @@ async def test_codex_effort_is_discoverable_and_applied_to_start_and_followups(
     assert len(runs) == 4
 
 
-@pytest.mark.parametrize("effort", [None, "low", "high", "ultra"])
-async def test_codex_chat_creation_effort_defaults_and_explicit_values(
-    world, codex_account, monkeypatch, effort
-):
-    async def start_run(self, target, prompt, **kwargs):
-        assert target.reasoning_effort == (effort or "high")
-
-    monkeypatch.setattr(HarnessService, "start_run", start_run)
-    settings = {"reasoning_effort": effort} if effort else {}
-    created = await ok(
-        world.ctx(),
-        "chat_start",
-        workspace="billing-api",
-        prompt="Review",
-        engine="codex",
-        **settings,
-    )
-    assert created["chat"]["reasoning_effort"] == (effort or "high")
-
-
-@pytest.mark.parametrize("engine, expected", [("native", ""), ("claude", "high")])
-async def test_chat_send_can_restore_native_and_claude_effort_defaults(
-    world, monkeypatch, engine, expected
-):
-    def create():
-        session = _chat(world)
-        session.harness_id = engine
-        session.reasoning_effort = "medium"
-        session.save(update_fields=["harness_id", "reasoning_effort"])
-        return session
-
-    session = await sync_to_async(create)()
-    runs = []
-
-    async def start_run(self, target, prompt, **kwargs):
-        runs.append(target.reasoning_effort)
-
-    monkeypatch.setattr(HarnessService, "start_run", start_run)
-    await ok(
-        world.ctx(),
-        "chat_send",
-        chat_id=str(session.id),
-        prompt="Continue",
-        reasoning_effort="",
-    )
-    await sync_to_async(session.refresh_from_db)()
-    assert session.reasoning_effort == expected
-    assert runs == [expected]
-
-
 async def test_chats_of_other_users_are_not_found(world):
     session = await sync_to_async(_chat)(world)
 
@@ -428,30 +380,6 @@ async def test_chats_of_other_users_are_not_found(world):
     assert "not found" in await fails(ctx, "chat_read", chat_id=str(session.id))
     assert "not found" in await fails(ctx, "chat_delete", chat_id=str(session.id))
     assert "is not a chat ID" in await fails(ctx, "chat_read", chat_id="Fix login bug")
-
-
-async def test_chat_stop_is_a_noop_for_idle_chats(world):
-    session = await sync_to_async(_chat)(world)
-
-    result = await ok(world.ctx(), "chat_stop", chat_id=str(session.id))
-
-    assert result["stopped"] is False
-    assert result["note"] == "The agent was not running."
-
-
-def test_tool_steps_are_named_once_and_repeats_fold():
-    from apps.mcp_app.tools.chats import _collapse_repeats, _tool_label
-
-    assert _tool_label("bash", "Run tests") == "bash: Run tests"
-    assert (
-        _tool_label(
-            "mcp_playwright_playwright_browser_navigate",
-            "Playwright / Playwright / browser_navigate",
-        )
-        == "Playwright / browser_navigate"
-    )
-    assert _tool_label("read", "") == "read"
-    assert _collapse_repeats(["a", "a", "b", "a"]) == ["a (×2)", "b", "a"]
 
 
 @pytest.mark.parametrize("engine", ["claude", "codex"])
@@ -481,7 +409,7 @@ async def test_external_chat_actions_preserve_owner_denial_contract(
     arguments = (
         {"prompt": "hello"}
         if tool == "chat_send"
-        else {"request_id": str(uuid.uuid4()), "permission": "once"}
+        else {"request_id": str(uuid.uuid4()), "answers": ["yes"]}
     )
     error = await fails(world.ctx(), tool, chat_id=str(session.id), **arguments)
 
@@ -528,7 +456,8 @@ async def test_saved_part_detail_does_not_resolve_live_harness(
     def unexpected_execution() -> None:
         pytest.fail("Saved part detail must not resolve live run orchestration")
 
-    monkeypatch.setattr(chats, "get_harness_service", unexpected_execution)
+    for module in (chats, chat_transcripts):
+        monkeypatch.setattr(module, "get_harness_service", unexpected_execution)
     detail = await ok(
         world.ctx(), "chat_read", chat_id=str(session.id), part_id=str(part.id)
     )

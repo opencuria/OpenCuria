@@ -18,6 +18,7 @@ function installed(appId: string, scope = SCOPE): InstalledApp {
     sdkVersion: "57.0.0",
     publishedAt: "2026-11-01T00:00:00.000Z",
     installedAt: "2026-11-01T00:00:00.000Z",
+    updatedAt: "2026-11-01T00:00:00.000Z",
     hasIcon: false,
   };
 }

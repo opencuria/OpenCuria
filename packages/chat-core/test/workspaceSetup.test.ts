@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { isNewChatModelMissing } from "../src/harnessModels";
 import {
   currentWorkspaceSetupStep,
   isModelProviderConnected,
@@ -15,7 +14,7 @@ const ubuntu = {
 };
 const readyBuilds = {
   "def-1": [
-    { runner_id: "runner-1", status: "active", image_artifact_id: "a1" },
+    { runner_id: "runner-1", status: "active", image_instance_id: "a1" },
   ],
 };
 
@@ -81,15 +80,6 @@ describe("workspaceSetupSteps", () => {
     expect(connected.filter((step) => step.done)).toHaveLength(3);
   });
 
-  it("names offline and unnamed runners without an empty label", () => {
-    const offline = workspaceSetupSteps(
-      input({ runners: [{ id: "r", name: "", status: "offline" }] }),
-    );
-    expect(byId(offline, "runner").detail).toBe(
-      "Your runner is offline. Start it on its host.",
-    );
-  });
-
   it("shows members only their own steps and no admin details", () => {
     const steps = workspaceSetupSteps(input({ isAdmin: false }));
     expect(steps.map((step) => step.id)).toEqual(["provider", "workspace"]);
@@ -120,15 +110,5 @@ describe("isModelProviderConnected", () => {
     expect(
       isModelProviderConnected([], [native, { id: "codex", connected: false }]),
     ).toBe(false);
-  });
-});
-
-describe("isNewChatModelMissing", () => {
-  it("requires a model only on the built-in engine", () => {
-    expect(isNewChatModelMissing("native", "")).toBe(true);
-    expect(isNewChatModelMissing("native", "  ")).toBe(true);
-    expect(isNewChatModelMissing("native", "openrouter/x")).toBe(false);
-    expect(isNewChatModelMissing("claude", "")).toBe(false);
-    expect(isNewChatModelMissing("codex", "")).toBe(false);
   });
 });

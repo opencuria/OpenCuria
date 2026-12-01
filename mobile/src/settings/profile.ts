@@ -1,4 +1,4 @@
-import type { AuthUser, Organization } from "@opencuria/client";
+import type { AuthUser, Organization } from "@opencuria/client/types/account";
 
 /** The name shown for the signed-in user: full name, else the email address. */
 export function profileName(

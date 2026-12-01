@@ -1,6 +1,6 @@
 import { classifyWorkspaceFile } from "@opencuria/chat-core/workspaceFileRefs";
 import { TEXT_PREVIEW_MAX_BYTES } from "@opencuria/chat-core/workspaceFiles";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { createUtf8StreamDecoder } from "../utf8";
 
 export interface WorkspaceText {

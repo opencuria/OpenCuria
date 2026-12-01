@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import suppress
 from typing import Any
 
@@ -15,9 +15,12 @@ import structlog
 
 from . import _streaming, _transport
 from ._lowering import (
+    content_text,
+    pdf_file_part,
     project_openai_tool_schema,
     wrap_system_update,
 )
+from ._openai_chat import lower_tool_calls, map_finish_reason, map_usage
 from .base import (
     ChatOptions,
     Delta,
@@ -31,6 +34,7 @@ from .base import (
     Usage,
 )
 from .context_errors import is_context_overflow_error
+from .egress import provider_client, validate_provider_base_url
 
 log = structlog.get_logger(__name__)
 
@@ -48,18 +52,24 @@ class OpenRouterAdapter(ProviderAdapter):
         api_key: str,
         base_url: str = DEFAULT_BASE_URL,
         client: httpx.AsyncClient | None = None,
+        private_hosts: Collection[str] = (),
     ) -> None:
         """Create an adapter.
 
         Args:
             api_key: OpenRouter API key (never logged).
             base_url: API base URL (defaults to OpenRouter).
-            client: Optional shared httpx client (mainly for tests).
+            client: Optional shared httpx client (mainly for tests); without
+                one, requests go through :func:`~.egress.provider_client`.
+            private_hosts: Operator-allowed private hosts (see :mod:`.egress`).
         """
         if not api_key:
             raise ValueError("api_key must not be empty")
         self._api_key = api_key
-        self._base_url = base_url.rstrip("/")
+        self._private_hosts = frozenset(private_hosts)
+        self._base_url = validate_provider_base_url(
+            base_url, private_hosts=self._private_hosts
+        )
         self._client = client
 
     async def chat_stream(
@@ -108,7 +118,12 @@ class OpenRouterAdapter(ProviderAdapter):
                 ):
                     yield delta
             else:
-                async with httpx.AsyncClient(timeout=timeout) as client:
+                async with provider_client(
+                    self._base_url,
+                    provider=self.name,
+                    timeout=timeout,
+                    private_hosts=self._private_hosts,
+                ) as client:
                     async for delta in self._stream_request(
                         client,
                         url,
@@ -262,55 +277,13 @@ class OpenRouterAdapter(ProviderAdapter):
         seen_system = False
         for message in messages:
             if message.role == "system" and seen_system:
-                text = OpenRouterAdapter._content_text(message.content)
-                converted.append(
-                    {"role": "user", "content": wrap_system_update(text)}
-                )
+                text = content_text(message.content)
+                converted.append({"role": "user", "content": wrap_system_update(text)})
                 continue
             if message.role == "system":
                 seen_system = True
             converted.append(OpenRouterAdapter._message_to_dict(message))
         return converted
-
-    @staticmethod
-    def _content_text(content: str | list[dict[str, Any]] | None) -> str:
-        """Join text parts of harness content without crashing on dicts."""
-        if content is None:
-            return ""
-        if isinstance(content, str):
-            return content
-        texts: list[str] = []
-        for part in content:
-            if not isinstance(part, dict):
-                continue
-            if part.get("type") in ("text", "input_text", "output_text"):
-                text = part.get("text")
-                if isinstance(text, str):
-                    texts.append(text)
-        return "\n".join(texts)
-
-    @staticmethod
-    def _file_part_data(part: dict[str, Any]) -> tuple[str, str, str] | None:
-        """Return (mime, data-URL, filename) of a PDF file part, or None.
-
-        Only canonical ``{"type": "file", "mime": "application/pdf",
-        "url": data-URL}`` parts map; unknown file MIMEs return None so
-        callers keep dropping them without crashing.
-        """
-        if part.get("type") != "file":
-            return None
-        mime = part.get("mime")
-        url = part.get("url")
-        if not isinstance(mime, str) or not isinstance(url, str):
-            return None
-        if mime.strip().lower() != "application/pdf":
-            return None
-        if not url or not url.startswith("data:"):
-            return None
-        filename = part.get("filename", "")
-        if not isinstance(filename, str) or not filename:
-            filename = "document.pdf"
-        return (mime.strip().lower(), url, filename)
 
     @staticmethod
     def _tool_content(
@@ -344,11 +317,9 @@ class OpenRouterAdapter(ProviderAdapter):
                 ref = part.get("image_url")
                 url = ref.get("url") if isinstance(ref, dict) else ref
                 if isinstance(url, str) and url:
-                    lowered.append(
-                        {"type": "image_url", "image_url": {"url": url}}
-                    )
+                    lowered.append({"type": "image_url", "image_url": {"url": url}})
                 continue
-            file_data = OpenRouterAdapter._file_part_data(part)
+            file_data = pdf_file_part(part)
             if file_data is not None:
                 _, url, filename = file_data
                 lowered.append(
@@ -358,7 +329,7 @@ class OpenRouterAdapter(ProviderAdapter):
                     }
                 )
         if not lowered:
-            return OpenRouterAdapter._content_text(content)
+            return content_text(content)
         if len(lowered) == 1 and lowered[0].get("type") == "text":
             text = lowered[0].get("text")
             return text if isinstance(text, str) else ""
@@ -394,7 +365,7 @@ class OpenRouterAdapter(ProviderAdapter):
                 for part in message.content:
                     if not isinstance(part, dict):
                         continue
-                    file_data = OpenRouterAdapter._file_part_data(part)
+                    file_data = pdf_file_part(part)
                     if file_data is not None:
                         _, url, filename = file_data
                         lowered.append(
@@ -412,25 +383,7 @@ class OpenRouterAdapter(ProviderAdapter):
             else:
                 data["content"] = message.content
         if message.tool_calls:
-            converted: list[dict[str, Any]] = []
-            for call in message.tool_calls:
-                if "function" in call:
-                    converted.append(call)
-                else:
-                    arguments = call.get("arguments", "")
-                    if isinstance(arguments, dict):
-                        arguments = json.dumps(arguments)
-                    converted.append(
-                        {
-                            "id": call.get("id", ""),
-                            "type": "function",
-                            "function": {
-                                "name": call.get("name", ""),
-                                "arguments": arguments,
-                            },
-                        }
-                    )
-            data["tool_calls"] = converted
+            data["tool_calls"] = lower_tool_calls(message.tool_calls)
         if message.tool_call_id is not None:
             data["tool_call_id"] = message.tool_call_id
         return data
@@ -460,25 +413,7 @@ class OpenRouterAdapter(ProviderAdapter):
         else:
             data["content"] = None
         if message.tool_calls:
-            converted = []
-            for call in message.tool_calls:
-                if "function" in call and isinstance(call.get("function"), dict):
-                    converted.append(call)
-                    continue
-                arguments = call.get("arguments", "")
-                if isinstance(arguments, dict):
-                    arguments = json.dumps(arguments)
-                converted.append(
-                    {
-                        "id": call.get("id", ""),
-                        "type": "function",
-                        "function": {
-                            "name": call.get("name", ""),
-                            "arguments": arguments,
-                        },
-                    }
-                )
-            data["tool_calls"] = converted
+            data["tool_calls"] = lower_tool_calls(message.tool_calls)
         if reasoning_parts:
             data["reasoning_content"] = "".join(reasoning_parts)
         if message.tool_call_id is not None:
@@ -494,46 +429,14 @@ class OpenRouterAdapter(ProviderAdapter):
         total_timeout: float | None = None,
     ) -> AsyncIterator[Delta]:
         """Validate the HTTP status and parse SSE lines into deltas."""
-        if response.status_code in (401, 403):
-            body = await self._read_body_snippet(response)
-            headers = self._response_headers(response)
-            full_body = await self._read_body(
-                response, _transport.RESPONSE_BODY_MAX_CHARS
-            )
-            raise ProviderAuthError(
-                f"OpenRouter auth failed ({response.status_code}): {body}",
-                provider=self.name,
-                status_code=response.status_code,
-                response_headers=headers,
-                response_body=full_body,
-                is_retryable=self._should_retry_hint(headers),
-            )
-        if response.status_code == 429:
-            body = await self._read_body_snippet(response)
-            headers = self._response_headers(response)
-            full_body = await self._read_body(
-                response, _transport.RESPONSE_BODY_MAX_CHARS
-            )
-            raise ProviderRateLimitError(
-                f"OpenRouter rate limit ({response.status_code}): {body}",
-                provider=self.name,
-                status_code=response.status_code,
-                response_headers=headers,
-                response_body=full_body,
-                is_retryable=self._should_retry_hint(headers),
-            )
         if response.status_code >= 400:
-            body = await self._read_body_snippet(response)
-            headers = self._response_headers(response)
-            full_body = await self._read_body(
-                response, _transport.RESPONSE_BODY_MAX_CHARS
-            )
-            raise ProviderResponseError(
-                f"OpenRouter error ({response.status_code}): {body}",
+            headers, body = await _transport.read_error_body(response)
+            raise _transport.status_error(
+                response.status_code,
+                headers,
+                body,
                 provider=self.name,
-                status_code=response.status_code,
-                response_headers=headers,
-                response_body=full_body,
+                label="OpenRouter",
                 is_retryable=self._should_retry_hint(headers),
             )
 
@@ -548,31 +451,6 @@ class OpenRouterAdapter(ProviderAdapter):
             delta = self._parse_chunk(data)
             if delta is not None:
                 yield delta
-
-    @staticmethod
-    async def _read_body_snippet(response: httpx.Response) -> str:
-        """Read a short error-body snippet without raising."""
-        return await OpenRouterAdapter._read_body(response, 500)
-
-    @staticmethod
-    async def _read_body(response: httpx.Response, limit: int) -> str:
-        """Read up to *limit* chars of the response body without raising."""
-        try:
-            body = await response.aread()
-            return body.decode("utf-8", errors="replace")[:limit]
-        except Exception:
-            return "<unreadable body>"
-
-    @staticmethod
-    def _response_headers(response: httpx.Response) -> dict[str, str]:
-        """Return response headers with lowercased names and str values."""
-        headers: dict[str, str] = {}
-        try:
-            for name, value in response.headers.items():
-                headers[name.lower()] = str(value)
-        except Exception:
-            return {}
-        return headers
 
     @staticmethod
     def _should_retry_hint(headers: dict[str, str]) -> bool | None:
@@ -605,55 +483,13 @@ class OpenRouterAdapter(ProviderAdapter):
             raise ProviderResponseError(
                 text,
                 provider=self.name,
-                response_body=text[:_transport.RESPONSE_BODY_MAX_CHARS],
+                response_body=text[: _transport.RESPONSE_BODY_MAX_CHARS],
                 is_retryable=False,
             )
         raise ProviderResponseError(
             text,
             provider=self.name,
-            response_body=text[:_transport.RESPONSE_BODY_MAX_CHARS],
-        )
-
-    @staticmethod
-    def _map_finish_reason(finish_reason: Any) -> str | None:
-        """Normalize an OpenAI-Chat finish reason (openai-chat.ts parity).
-
-        Returns ``None`` only when no finish reason was provided (``None``
-        stays ``None``); any other raw value maps to a known harness
-        reason, falling back to ``"unknown"``.
-        """
-        if finish_reason is None:
-            return None
-        if finish_reason == "stop":
-            return "stop"
-        if finish_reason == "length":
-            return "length"
-        if finish_reason in ("content_filter", "content-filter"):
-            return "content_filter"
-        if finish_reason in ("function_call", "tool_calls"):
-            return "tool_calls"
-        return "unknown"
-
-    @staticmethod
-    def _map_usage(raw_usage: Any) -> Usage | None:
-        """Map OpenAI-Chat usage (totalTokens policy: honor reported total)."""
-        if not isinstance(raw_usage, dict):
-            return None
-        prompt_tokens = int(raw_usage.get("prompt_tokens", 0) or 0)
-        completion_tokens = int(raw_usage.get("completion_tokens", 0) or 0)
-        reported_total = int(raw_usage.get("total_tokens", 0) or 0)
-        cost = float(raw_usage.get("cost", 0.0) or 0.0)
-        if reported_total > 0:
-            total_tokens = reported_total
-        elif prompt_tokens > 0 or completion_tokens > 0:
-            total_tokens = prompt_tokens + completion_tokens
-        else:
-            total_tokens = 0
-        return Usage(
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=total_tokens,
-            cost=cost,
+            response_body=text[: _transport.RESPONSE_BODY_MAX_CHARS],
         )
 
     def _parse_chunk(self, data: str) -> Delta | None:
@@ -697,7 +533,7 @@ class OpenRouterAdapter(ProviderAdapter):
 
         usage: Usage | None = None
         raw_usage = chunk.get("usage")
-        usage = self._map_usage(raw_usage)
+        usage = map_usage(raw_usage, include_cost=True)
 
         choices = chunk.get("choices", [])
         if not choices:
@@ -712,7 +548,7 @@ class OpenRouterAdapter(ProviderAdapter):
                 provider=self.name,
                 is_retryable=True,
             )
-        finish_reason = self._map_finish_reason(raw_finish)
+        finish_reason = map_finish_reason(raw_finish)
         raw_delta = choice.get("delta", {})
         if not isinstance(raw_delta, dict):
             raw_delta = {}

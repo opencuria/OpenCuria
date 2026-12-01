@@ -1,0 +1,200 @@
+"""Host storage: owner-only permissions, serialized mutations and digests.
+
+Workspace disks, captured images, image caches and seed media hold tenant data
+(credentials, SSH keys, repositories), so other local users must not read
+them. Files are owner-only; backing images are read-only even for their owner.
+While a domain runs, libvirt's dynamic ownership
+hands each of its images (overlay, backing chain, seed ISO) to the QEMU user
+and keeps the mode, so QEMU can still open them. Storage directories only let
+others traverse to known names, which QEMU needs; nobody else can list them.
+Mutations of one runtime's storage graph are serialized and drained on
+cancellation.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import hashlib
+import inspect
+import os
+import stat
+from collections.abc import Callable, Coroutine
+from functools import wraps
+from pathlib import Path
+from typing import Any, BinaryIO, ParamSpec, TypeVar
+
+import structlog
+
+_owner = contextvars.ContextVar("storage_owner", default=None)
+_workspace_owners = contextvars.ContextVar("workspace_owners", default=None)
+_Params = ParamSpec("_Params")
+_Result = TypeVar("_Result")
+
+
+async def _await_drained(task: asyncio.Task[_Result]) -> _Result:
+    """Keep ownership until an issued effect settles, even after cancellation."""
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            if task.cancelled():
+                raise
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
+def drain_cancellation(
+    method: Callable[_Params, Coroutine[Any, Any, _Result]],
+) -> Callable[_Params, Coroutine[Any, Any, _Result]]:
+    """Drain a long operation without holding the shared storage lock."""
+
+    @wraps(method)
+    async def wrapped(*args: _Params.args, **kwargs: _Params.kwargs) -> _Result:
+        return await _await_drained(asyncio.create_task(method(*args, **kwargs)))
+
+    return wrapped
+
+
+def sha256_digest(stream: BinaryIO) -> str:
+    """Hash a binary stream with bounded memory on every supported Python."""
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def storage_mutation(
+    method: Callable[..., Coroutine[Any, Any, _Result]],
+) -> Callable[..., Coroutine[Any, Any, _Result]]:
+    """Hold the runtime lock until all effects finish, including SDK threads."""
+
+    @wraps(method)
+    async def wrapped(self: Any, *args: Any, **kwargs: Any) -> _Result:
+        if _owner.get() == (self, asyncio.current_task()):
+            return await method(self, *args, **kwargs)
+        if not hasattr(self, "_storage_lock"):
+            self._storage_lock = asyncio.Lock()
+
+        async def run() -> _Result:
+            async with self._storage_lock:
+                token = _owner.set((self, asyncio.current_task()))
+                try:
+                    return await method(self, *args, **kwargs)
+                finally:
+                    _owner.reset(token)
+
+        return await _await_drained(asyncio.create_task(run()))
+
+    return wrapped
+
+
+def workspace_mutation(
+    method: Callable[..., Coroutine[Any, Any, _Result]],
+) -> Callable[..., Coroutine[Any, Any, _Result]]:
+    """Serialize one guest's lifecycle while allowing unrelated guests to run.
+
+    Keep the task identity in the context: a spawned child must acquire its
+    own lock, rather than inheriting permission to mutate its parent's guest.
+    """
+    signature = inspect.signature(method)
+
+    @wraps(method)
+    async def wrapped(self: Any, *args: Any, **kwargs: Any) -> _Result:
+        arguments = signature.bind(self, *args, **kwargs).arguments
+        instance_id = arguments.get("instance_id", arguments.get("new_instance_id"))
+        if instance_id is None:
+            instance_id = arguments["config"].workspace_id
+        key = (self, instance_id)
+        if (_workspace_owners.get() or {}).get(key) is asyncio.current_task():
+            return await method(self, *args, **kwargs)
+        if not hasattr(self, "_workspace_locks"):
+            self._workspace_locks = {}
+        lock = self._workspace_locks.setdefault(instance_id, asyncio.Lock())
+
+        async def run() -> _Result:
+            async with lock:
+                owners = {
+                    **(_workspace_owners.get() or {}),
+                    key: asyncio.current_task(),
+                }
+                token = _workspace_owners.set(owners)
+                try:
+                    return await method(self, *args, **kwargs)
+                finally:
+                    _workspace_owners.reset(token)
+
+        return await _await_drained(asyncio.create_task(run()))
+
+    return wrapped
+
+
+logger = structlog.get_logger(__name__)
+
+#: Workspace storage files: owner read/write only.
+FILE_MODE = 0o600
+#: Immutable backing images (publications, cloud image cache): owner read only.
+#: libvirt hands a backing image to the QEMU user and keeps the mode, so every
+#: QEMU process can read it but none can open it for writing.
+IMAGE_FILE_MODE = 0o400
+#: Storage directories: owner full access, others traverse without listing.
+DIRECTORY_MODE = 0o711
+
+
+def ensure_directory(path: Path) -> None:
+    """Create *path* and missing parents as storage directories.
+
+    Every directory created here and *path* itself get :data:`DIRECTORY_MODE`
+    regardless of the process umask. Existing parents keep their mode.
+    """
+    missing: list[Path] = []
+    current = path
+    while not current.exists() and current != current.parent:
+        missing.append(current)
+        current = current.parent
+    for directory in reversed(missing):
+        try:
+            directory.mkdir(mode=DIRECTORY_MODE)
+        except FileExistsError:
+            continue
+        directory.chmod(DIRECTORY_MODE)
+    path.chmod(DIRECTORY_MODE)
+
+
+def restrict_tree(root: Path) -> int:
+    """Remove group and other access below *root*; return changed entries.
+
+    Files keep owner bits only. Directories keep only traversal for others,
+    so QEMU can still reach images libvirt hands it. Symbolic links are
+    neither followed nor changed. Entries the runner cannot change (for
+    example on hosts where it does not run as root) are logged, not fatal.
+    """
+    changed = 0
+    for directory, subdirectories, files in os.walk(root):
+        for name, keep in [(n, 0o711) for n in subdirectories] + [
+            (n, 0o700) for n in files
+        ]:
+            changed += _restrict(Path(directory, name), keep)
+    return changed
+
+
+def _restrict(path: Path, keep: int) -> int:
+    """Clear permission bits outside *keep* on one regular file or directory."""
+    try:
+        info = path.lstat()
+        if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+            return 0
+        mode = stat.S_IMODE(info.st_mode)
+        if not mode & ~keep & 0o777:
+            return 0
+        path.chmod(mode & (keep | ~0o777))
+        return 1
+    except FileNotFoundError:
+        return 0
+    except PermissionError:
+        logger.warning("host_storage_permissions_not_restricted", path=str(path))
+        return 0

@@ -13,7 +13,8 @@ import {
 } from "@opencuria/chat-core/imageDefinitionLifecycle";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
-import { errorMessage, useResource } from "../../resources";
+import { useResource } from "../../resources";
+import { errorMessage } from "../../../ui/formStates";
 import { route } from "../../routes";
 import { loadFailure } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";

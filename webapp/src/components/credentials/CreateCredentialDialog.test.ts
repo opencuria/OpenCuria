@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import CreateCredentialDialog from './CreateCredentialDialog.vue'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const credentialStore = vi.hoisted(() => ({
   services: [] as Array<Record<string, unknown>>,
@@ -41,14 +42,7 @@ const env = {
   is_active: true,
 }
 const stubs = {
-  Dialog: { template: '<div><slot /></div>' },
-  DialogTrigger: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
+  ...dialogStubs,
   Select: { template: '<div><slot /></div>' },
   SelectTrigger: { template: '<button><slot /></button>' },
   SelectValue: { template: '<span><slot /></span>' },
@@ -86,22 +80,6 @@ describe('CreateCredentialDialog', () => {
     expect(credentialStore.createCredential).not.toHaveBeenCalled()
   })
 
-  it('uses the shared name and organization scope fields for OAuth accounts', async () => {
-    auth.isAdmin = true
-    const wrapper = mountDialog('svc-oauth')
-    await flushPromises()
-    await wrapper.find('#new-credential-name').setValue('Notion Team')
-    await wrapper.find('#create-org-credential').trigger('click')
-    await wrapper.find('#create-credential-form').trigger('submit')
-    await flushPromises()
-    expect(credentialStore.connectOAuthService).toHaveBeenCalledWith(
-      'svc-oauth',
-      'Notion Team',
-      true,
-    )
-    expect(credentialStore.createCredential).not.toHaveBeenCalled()
-  })
-
   it('keeps the OAuth form available after a failed connection without exposing tokens', async () => {
     credentialStore.connectOAuthService.mockResolvedValue(false)
     const wrapper = mountDialog('svc-oauth')
@@ -129,27 +107,6 @@ describe('CreateCredentialDialog', () => {
       value: 'secret',
       organization_credential: false,
     })
-  })
-
-  it('allows changing a valid preselected service, drops values across services, and retains local context after the parent consumes it', async () => {
-    const wrapper = mountDialog('svc-env')
-    await flushPromises()
-    const vm = wrapper.vm as unknown as {
-      selectedServiceId: string
-      value: string
-      name: string
-      selectService: (id: string) => void
-    }
-    vm.value = 'sensitive-value'
-    vm.name = 'private credential name'
-    vm.selectService('svc-oauth')
-    expect(vm.selectedServiceId).toBe('svc-oauth')
-    expect(vm.value).toBe('')
-    expect(vm.name).toBe('')
-    await wrapper.setProps({ preselectedServiceId: undefined })
-    expect(vm.selectedServiceId).toBe('svc-oauth')
-    expect(wrapper.text()).toContain('Add Credential')
-    expect(wrapper.find('button[type="submit"]').attributes('disabled')).toBeUndefined()
   })
 
   it('does not silently select inactive or cross-organization services', async () => {

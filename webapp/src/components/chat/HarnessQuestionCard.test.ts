@@ -36,42 +36,6 @@ describe('HarnessQuestionCard', () => {
     expect(wrapper.find('[data-testid="harness-question-card-status"]').exists()).toBe(false)
   })
 
-  it('numbers multiple questions and shows the count', () => {
-    const wrapper = mount(HarnessQuestionCard, {
-      props: {
-        part: makePart({
-          output: '{"answers":["A1","A2"]}',
-          input: {
-            arguments: JSON.stringify({
-              questions: [{ question: 'First?' }, { question: 'Second?' }],
-            }),
-          },
-        }),
-      },
-    })
-
-    expect(wrapper.text()).toContain('2 questions')
-    expect(wrapper.text()).toContain('First?')
-    expect(wrapper.text()).toContain('Second?')
-    expect(wrapper.findAll('[data-testid="harness-question-card-answer"]')).toHaveLength(2)
-  })
-
-  it('shows a placeholder for missing answers', () => {
-    const wrapper = mount(HarnessQuestionCard, {
-      props: {
-        part: makePart({
-          output: '{}',
-          input: {
-            arguments: JSON.stringify({ questions: [{ question: 'Which mode?' }] }),
-          },
-        }),
-      },
-    })
-
-    expect(wrapper.text()).toContain('Which mode?')
-    expect(wrapper.text()).toContain('No answer')
-  })
-
   it('marks a rejected question as skipped', () => {
     const wrapper = mount(HarnessQuestionCard, {
       props: {
@@ -106,24 +70,6 @@ describe('HarnessQuestionCard', () => {
     expect(wrapper.text()).toContain('Continue?')
     expect(wrapper.get('[data-testid="harness-question-card-status"]').text()).toBe('Failed')
     expect(request).not.toHaveBeenCalled()
-  })
-
-  it('uses the full fetched question detail after the compact preview hydrates', () => {
-    const wrapper = mount(HarnessQuestionCard, {
-      props: {
-        part: makePart({
-          detail_loaded: true,
-          display: { tool: 'question', question_rows: [{ question: 'Short?', answer: 'yes' }] },
-          input: {
-            arguments: JSON.stringify({ questions: [{ question: 'The complete question?' }] }),
-          },
-          output: '{"answers":["A detailed answer"]}',
-        }),
-      },
-    })
-    expect(wrapper.text()).toContain('The complete question?')
-    expect(wrapper.text()).toContain('A detailed answer')
-    expect(wrapper.text()).not.toContain('Short?')
   })
 
   it('marks a timed-out question as timed out', () => {

@@ -44,7 +44,7 @@ async def test_reads_config_and_build_in_one_archive():
 
 
 async def test_oversized_build_is_reported_before_the_transfer():
-    from apps.harness.access.runner_accessor import HARNESS_READ_MAX_BYTES
+    from apps.harness.access.runner_files import HARNESS_READ_MAX_BYTES
 
     files, package = build_files()
     accessor = FakeAccessor(
@@ -126,7 +126,7 @@ def test_unpack_bounds_decompressed_bytes(monkeypatch):
 
 
 async def test_interrupted_transfer_is_retried_once_then_reported():
-    from apps.harness.access.runner_accessor import RunnerAccessorError
+    from apps.harness.access.base import RunnerAccessorError
 
     files, package = build_files()
     archive = tarball({**files.files, "package.json": package})

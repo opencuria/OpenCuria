@@ -3,11 +3,16 @@ package expo.modules.opencuriaappruntime
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.net.Uri
 import expo.modules.constants.ConstantsService
+import expo.modules.interfaces.imageloader.ImageLoaderInterface
 import expo.modules.kotlin.services.AppDirectoriesService
 import expo.modules.kotlin.services.FilePermissionService
 import java.io.File
 import java.util.EnumSet
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Future
 
 /**
  * Storage of one installed app, separate from OpenCuria and from other apps,
@@ -105,6 +110,36 @@ class SandboxDirectoriesService(private val sandbox: AppSandbox) :
 class SandboxFilePermissionService(private val sandbox: AppSandbox) : FilePermissionService() {
   override fun getPathPermissions(context: Context, path: String): EnumSet<Permission> =
     sandbox.files.permissions(path)
+}
+
+/**
+ * Images Expo modules load by URL for the app (expo-image-manipulator,
+ * expo-camera's `scanFromURLAsync`, expo-image-picker), only from what the
+ * app may read: they hand the pixels back to the app.
+ */
+class SandboxImageLoader(
+  private val files: AppFileAccess,
+  private val base: ImageLoaderInterface
+) : ImageLoaderInterface {
+  override fun loadImageForDisplayFromURL(url: String): Future<Bitmap> =
+    denied(url)?.let(::failed) ?: base.loadImageForDisplayFromURL(url)
+
+  override fun loadImageForDisplayFromURL(url: String, resultListener: ImageLoaderInterface.ResultListener) {
+    denied(url)?.let(resultListener::onFailure) ?: base.loadImageForDisplayFromURL(url, resultListener)
+  }
+
+  override fun loadImageForManipulationFromURL(url: String): Future<Bitmap> =
+    denied(url)?.let(::failed) ?: base.loadImageForManipulationFromURL(url)
+
+  override fun loadImageForManipulationFromURL(url: String, resultListener: ImageLoaderInterface.ResultListener) {
+    denied(url)?.let(resultListener::onFailure) ?: base.loadImageForManipulationFromURL(url, resultListener)
+  }
+
+  private fun denied(url: String): SecurityException? =
+    if (files.canRead(Uri.parse(url))) null else SecurityException("This app may not read $url.")
+
+  private fun failed(cause: Throwable): Future<Bitmap> =
+    CompletableFuture<Bitmap>().apply { completeExceptionally(cause) }
 }
 
 /** `Constants.manifest` reports the app's own Expo config. */

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Platform } from "react-native";
-import type { OpenCuriaClient, Workspace } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import type {
   NativeFormItemRow,
   NativeFormSection,

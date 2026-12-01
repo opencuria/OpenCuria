@@ -1,9 +1,6 @@
-from __future__ import annotations
+from django.contrib import admin
 
-from django.contrib import admin  # noqa: F401
-from .models import *  # noqa: F401
-
-# Register organization models here once implemented.
+from .models import Membership, Organization
 
 admin.site.register(Organization)
 admin.site.register(Membership)

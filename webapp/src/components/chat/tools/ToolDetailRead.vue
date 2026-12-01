@@ -7,7 +7,6 @@ import type { HarnessPart } from '@opencuria/chat-core/harness'
 import { parseToolArguments, stringArg, truncatePreview } from '@opencuria/chat-core/toolDisplay'
 import { workspaceAttachmentTokens } from '@/lib/harnessAttachments'
 import {
-  attachmentSizeLabel,
   isImageAttachment,
   isPdfAttachment,
   toolAttachments,
@@ -15,9 +14,7 @@ import {
 } from '@opencuria/chat-core/harnessAttachments'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import HarnessMentionImages from '../HarnessMentionImages.vue'
-import ImageLightbox from '../ImageLightbox.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
-import { resolveWorkspaceFilePath } from '@opencuria/chat-core/workspaceFileRefs'
 
 const props = defineProps<{
   part: HarnessPart
@@ -58,11 +55,6 @@ const argsPath = computed(() => {
 })
 
 const path = computed(() => metaPath.value || argsPath.value)
-const pointingPath = computed(() =>
-  path.value.startsWith('/workspace/') && resolveWorkspaceFilePath(path.value) === path.value
-    ? path.value
-    : undefined,
-)
 
 const preview = computed(() => {
   try {
@@ -73,18 +65,10 @@ const preview = computed(() => {
   }
 })
 
-const attachments = computed<ToolAttachment[]>(() => {
-  try {
-    return toolAttachments(props.part)
-  } catch {
-    return []
-  }
-})
-const images = computed(() => attachments.value.filter(isImageAttachment))
-const inlineImages = computed(() => images.value.filter((attachment) => attachment.url))
+const attachments = computed(() => toolAttachments(props.part))
 const workspaceImages = computed(() =>
   workspaceAttachmentTokens(
-    images.value,
+    attachments.value.filter(isImageAttachment),
     (attachment) => attachmentFileName(attachment.filename) || safeBasename(path.value),
   ),
 )
@@ -95,62 +79,19 @@ const pdfs = computed(() => attachments.value.filter(isPdfAttachment))
  * basename(tool args path) > "document.pdf".
  */
 function pdfFileNameFor(attachment: ToolAttachment): string {
-  try {
-    const fromAttachment = attachmentFileName(
-      (attachment as { filename?: unknown } | null)?.filename,
-    )
-    if (fromAttachment) return fromAttachment
-  } catch {
-    // fall through to path fallbacks
-  }
-  const fromMeta = safeBasename(metaPath.value)
-  if (fromMeta) return fromMeta
-  const fromArgs = safeBasename(argsPath.value)
-  if (fromArgs) return fromArgs
-  return 'document.pdf'
-}
-
-function imageAlt(attachment: ToolAttachment | undefined, index: number): string {
-  let fromAttachment = ''
-  try {
-    fromAttachment = attachment ? attachmentFileName(attachment.filename) : ''
-  } catch {
-    fromAttachment = ''
-  }
-  const base = fromAttachment || safeBasename(path.value)
-  return base ? `${base} (image ${index + 1})` : `Image attachment ${index + 1}`
-}
-
-function pdfLabel(attachment: ToolAttachment): string {
-  try {
-    const size = attachment.url ? attachmentSizeLabel(attachment.url) : null
-    return size ? `PDF attachment (${size})` : 'PDF attachment'
-  } catch {
-    return 'PDF attachment'
-  }
-}
-
-const lightbox = ref<{ src: string; alt: string } | null>(null)
-
-function openLightbox(attachment: ToolAttachment, index: number): void {
-  try {
-    lightbox.value = attachment.url
-      ? { src: attachment.url, alt: imageAlt(attachment, index) }
-      : null
-  } catch {
-    lightbox.value = null
-  }
+  return (
+    attachmentFileName(attachment.filename) ||
+    safeBasename(metaPath.value) ||
+    safeBasename(argsPath.value) ||
+    'document.pdf'
+  )
 }
 
 function openPdf(attachment: ToolAttachment): void {
-  if (!attachment.path || !workspaceId.value) return
+  if (!workspaceId.value) return
   void useFileExplorerStore().openPath(workspaceId.value, attachment.path, {
     revealInExplorer: false,
   })
-}
-
-function closeLightbox(): void {
-  lightbox.value = null
 }
 </script>
 
@@ -162,59 +103,23 @@ function closeLightbox(): void {
         path
       }}</code>
     </div>
-    <div v-if="inlineImages.length" class="flex flex-wrap gap-2">
-      <button
-        v-for="(attachment, index) in inlineImages"
-        :key="`${attachment.mime}-${index}`"
-        type="button"
-        class="overflow-hidden rounded-md border border-border bg-muted/30 transition hover:opacity-90"
-        :aria-label="`Open image preview ${index + 1}`"
-        @click="openLightbox(attachment, index)"
-      >
-        <img
-          :src="attachment.url"
-          :alt="imageAlt(attachment, index)"
-          :data-voice-image-path="pointingPath"
-          :data-voice-workspace="pointingPath ? workspaceId : undefined"
-          data-testid="tool-detail-read-image"
-          class="max-h-32 max-w-full cursor-zoom-in object-contain"
-        />
-      </button>
-    </div>
     <HarnessMentionImages
       v-if="workspaceImages.length"
       :tokens="workspaceImages"
       :workspace-id="workspaceId"
     />
     <div v-if="pdfs.length" class="space-y-1">
-      <template v-for="(attachment, index) in pdfs" :key="`${attachment.mime}-${index}`">
-        <button
-          v-if="attachment.path"
-          type="button"
-          data-testid="tool-detail-read-pdf"
-          class="flex items-center gap-1.5 font-mono text-[11px] text-primary hover:underline"
-          @click="openPdf(attachment)"
-        >
-          <WorkspaceFileIcon :path="pdfFileNameFor(attachment)" :size="14" class="shrink-0" />
-          <span class="truncate"
-            >{{ pdfLabel(attachment) }} · {{ pdfFileNameFor(attachment) }}</span
-          >
-        </button>
-        <a
-          v-else
-          :href="attachment.url"
-          :download="pdfFileNameFor(attachment)"
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="tool-detail-read-pdf"
-          class="flex items-center gap-1.5 font-mono text-[11px] text-primary hover:underline"
-        >
-          <WorkspaceFileIcon :path="pdfFileNameFor(attachment)" :size="14" class="shrink-0" />
-          <span class="truncate"
-            >{{ pdfLabel(attachment) }} · {{ pdfFileNameFor(attachment) }}</span
-          >
-        </a>
-      </template>
+      <button
+        v-for="(attachment, index) in pdfs"
+        :key="`${attachment.path}-${index}`"
+        type="button"
+        data-testid="tool-detail-read-pdf"
+        class="flex items-center gap-1.5 font-mono text-[11px] text-primary hover:underline"
+        @click="openPdf(attachment)"
+      >
+        <WorkspaceFileIcon :path="pdfFileNameFor(attachment)" :size="14" class="shrink-0" />
+        <span class="truncate">PDF attachment · {{ pdfFileNameFor(attachment) }}</span>
+      </button>
     </div>
     <pre
       v-if="preview"
@@ -222,13 +127,5 @@ function closeLightbox(): void {
       >{{ preview }}</pre
     >
     <p v-else-if="part?.state === 'running'" class="text-[11px] text-muted-foreground">Reading…</p>
-    <ImageLightbox
-      v-if="lightbox"
-      :src="lightbox.src"
-      :alt="lightbox.alt"
-      :path="pointingPath"
-      :workspace-id="pointingPath ? workspaceId : undefined"
-      @close="closeLightbox"
-    />
   </div>
 </template>

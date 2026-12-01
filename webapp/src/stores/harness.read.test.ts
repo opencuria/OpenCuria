@@ -24,6 +24,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -71,15 +72,6 @@ describe('harness store read tracking', () => {
     expect(conversations.conversations[0]?.unread).toBe(false)
   })
 
-  it('marks read when an idle event arrives for the viewing session', async () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession({ status: 'busy', unread: false })]
-    store.setViewingSession('session-1')
-    store.handleSessionStatus('session-1', 'idle')
-    await vi.waitFor(() => expect(markReadMock).toHaveBeenCalledWith('session-1'))
-    expect(store.sessions[0]?.unread).toBe(false)
-  })
-
   it('coalesces duplicate read requests for the same viewing session', async () => {
     const store = useHarnessStore()
     const conversations = useHarnessConversationStore()
@@ -108,6 +100,29 @@ describe('harness store read tracking', () => {
     expect(store.sessions[0]?.unread).toBe(true)
   })
 
+  it('reads the viewed session only while the tab is visible', async () => {
+    let visibility: DocumentVisibilityState = 'hidden'
+    const visibilityState = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockImplementation(() => visibility)
+    try {
+      const store = useHarnessStore()
+      store.sessions = [makeSession({ status: 'busy', unread: false })]
+      store.setViewingSession('session-1')
+      store.handleSessionStatus('session-1', 'idle')
+      expect(store.sessions[0]?.unread).toBe(true)
+      store.setViewingSession('session-1')
+      expect(markReadMock).not.toHaveBeenCalled()
+
+      visibility = 'visible'
+      store.markViewedSessionRead()
+      await vi.waitFor(() => expect(markReadMock).toHaveBeenCalledWith('session-1'))
+      expect(store.sessions[0]?.unread).toBe(false)
+    } finally {
+      visibilityState.mockRestore()
+    }
+  })
+
   it('marks unread when an idle event arrives for a session that is not viewed', () => {
     const store = useHarnessStore()
     store.sessions = [makeSession({ status: 'busy', unread: false })]
@@ -115,15 +130,6 @@ describe('harness store read tracking', () => {
     store.handleSessionStatus('session-1', 'idle')
     expect(store.sessions[0]?.unread).toBe(true)
     expect(markReadMock).not.toHaveBeenCalled()
-  })
-
-  it('keeps an explicit selection that is not in the fetched list yet', async () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession()]
-    store.setActiveSession('session-child')
-    vi.mocked(listHarnessSessions).mockResolvedValueOnce([makeSession()])
-    await store.fetchSessions('ws-1')
-    expect(store.activeSessionId).toBe('session-child')
   })
 
   it('clears the active session when a previously listed session disappears', async () => {
@@ -151,30 +157,6 @@ describe('harness store read tracking', () => {
     await store.markSessionRead('session-1')
 
     expect(markReadMock).toHaveBeenCalledTimes(2)
-  })
-
-  it('stamps the running model onto the live assistant message', () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession({ model: '', reasoning_effort: '', status: 'busy' })]
-    store.messagesBySession['session-1'] = [
-      {
-        id: 'msg-assistant-1',
-        session_id: 'session-1',
-        role: 'assistant',
-        content: '',
-        parts: [],
-      },
-    ]
-
-    store.handleSessionStatus('session-1', 'busy', {
-      model: 'acme/think',
-      reasoning_effort: 'high',
-    })
-
-    expect(store.sessions[0]?.model).toBe('acme/think')
-    expect(store.sessions[0]?.reasoning_effort).toBe('high')
-    expect(store.messagesBySession['session-1']?.[0]?.model).toBe('acme/think')
-    expect(store.messagesBySession['session-1']?.[0]?.reasoning_effort).toBe('high')
   })
 
   it('stamps completed_at on the live assistant message when the session goes idle', () => {

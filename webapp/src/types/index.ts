@@ -2,6 +2,9 @@
 // TypeScript type definitions mirroring backend Pydantic schemas & enums.
 // ---------------------------------------------------------------------------
 
+import type { WorkspaceWindowsLicense } from '@opencuria/client/types/windowsLicensing'
+import type { ImageVersionRef, WorkspaceDiskUsage } from '@opencuria/client/types/workspaces'
+
 // --- Enums ---
 
 export enum RunnerStatus {
@@ -46,40 +49,10 @@ export enum TaskType {
   RESUME_WORKSPACE = 'resume_workspace',
   REMOVE_WORKSPACE = 'remove_workspace',
   START_TERMINAL = 'start_terminal',
-  CREATE_IMAGE_ARTIFACT = 'create_image_artifact',
-  CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT = 'create_workspace_from_image_artifact',
+  CREATE_IMAGE_INSTANCE = 'create_image_instance',
+  CREATE_WORKSPACE_FROM_IMAGE_INSTANCE = 'create_workspace_from_image_instance',
   BUILD_IMAGE = 'build_image',
 }
-
-// --- Shared REST DTOs (one definition for web and mobile) ---
-
-export type {
-  ApiKey,
-  ApiKeyCreated,
-  ApiKeyCreateInput,
-  ApiKeyPermission,
-  CapturedImage,
-  CapturedImageWorkspaceInput,
-  Credential,
-  CredentialCreateInput,
-  CredentialServiceCreateInput,
-  CredentialUpdateInput,
-  ImageArtifact,
-  ImageCaptureInput,
-  ImageCaptureResult,
-  ImageDefinition,
-  ImageDefinitionInput,
-  Runner,
-  RunnerCreateResult,
-  RunnerImageBuild,
-  RunnerSystemMetrics,
-  RunnerUpdateInput,
-  Skill,
-  SkillCreateInput,
-  SkillUpdateInput,
-  VmSystemMetrics,
-} from '@opencuria/client/types'
-import type { ImageArtifact, WorkspaceWindowsLicense } from '@opencuria/client/types'
 
 // --- Auth ---
 
@@ -108,7 +81,6 @@ export interface SsoProvider {
   authorization_endpoint: string | null
   client_id: string | null
   scope: string | null
-  supports_pkce: boolean
 }
 
 export interface AuthProviders {
@@ -147,30 +119,20 @@ export interface Organization {
   created_at: string
 }
 
-// --- Runner ---
-
 // --- Workspace ---
 
-/** Last observed filesystem usage inside a workspace (`/workspace`). */
-export interface WorkspaceDiskUsage {
-  used_bytes: number
-  free_bytes: number
-  total_bytes: number
-  observed_at: string
-}
-
 export interface Workspace {
-  intervention_required?: boolean
-  lifecycle_diagnostic?: string
+  intervention_required: boolean
+  lifecycle_diagnostic: string
   id: string
   runner_id: string
   status: WorkspaceStatus
   active_operation: WorkspaceOperation | null
   name: string
-  qemu_vcpus: number | null
-  qemu_memory_mb: number | null
-  qemu_disk_size_gb: number | null
-  disk_usage?: WorkspaceDiskUsage | null
+  qemu_vcpus: number
+  qemu_memory_mb: number
+  qemu_disk_size_gb: number
+  disk_usage: WorkspaceDiskUsage | null
   desktop_width: number
   desktop_height: number
   created_by_id: number
@@ -189,28 +151,14 @@ export interface Workspace {
   credential_ids: string[]
   plugin_ids: string[]
   credentials_present: boolean
-  base_image_name?: string | null
-  base_image?: ImageVersionRef | null
-  pending_base_image?: ImageVersionRef | null
-  repos?: string[]
-  /** Guest OS of the workspace's image; older servers omit it (Linux). */
-  guest_os?: 'linux' | 'windows'
+  base_image_name: string | null
+  base_image: ImageVersionRef | null
+  pending_base_image: ImageVersionRef | null
+  repos: string[]
+  /** Guest OS of the workspace's image. */
+  guest_os: 'linux' | 'windows'
   /** License state of a Windows workspace; `null` for Linux. */
-  windows_license?: WorkspaceWindowsLicense | null
-}
-
-/** The image version a workspace is (or is being) based on. */
-export interface ImageVersionRef {
-  id: string
-  line_kind: 'captured' | 'definition' | null
-  line_id: string | null
-  name: string
-  version: number | null
-  message: string
-  status: ImageArtifact['status']
-  latest_id: string | null
-  latest_version: number | null
-  update_available: boolean
+  windows_license: WorkspaceWindowsLicense | null
 }
 
 export interface WorkspaceRecreateOut {
@@ -256,9 +204,9 @@ export interface WorkspaceUpdateOut {
   credentials_present: boolean
   credential_sync_status: 'synced' | 'pending' | 'failed' | 'not_required'
   credential_sync_detail?: string | null
-  qemu_vcpus: number | null
-  qemu_memory_mb: number | null
-  qemu_disk_size_gb: number | null
+  qemu_vcpus: number
+  qemu_memory_mb: number
+  qemu_disk_size_gb: number
   desktop_width: number
   desktop_height: number
 }
@@ -300,8 +248,6 @@ export interface FileNode {
   children?: FileNode[]
   isExpanded?: boolean
 }
-
-export type { FileEntry as FileEntryRaw } from '@opencuria/client/types'
 
 // --- Background processes ---
 

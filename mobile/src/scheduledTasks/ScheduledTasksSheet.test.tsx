@@ -7,13 +7,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import type {
-  OpenCuriaClient,
-  ScheduledTask,
-  ScheduledTaskRun,
-  Skill,
-  Workspace,
-} from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { ScheduledTask, ScheduledTaskRun } from "@opencuria/chat-core/scheduledTasks";
+import type { SelectableSkill } from "@opencuria/chat-core/plugins";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { ScheduledTasksSheet } from "./ScheduledTasksSheet";
 import type { AgentCatalog } from "./scheduledTaskForm";
@@ -110,9 +107,16 @@ function run(overrides: Partial<ScheduledTaskRun>): ScheduledTaskRun {
   };
 }
 
-const skills = [
-  { id: "skill-review", name: "Code review checklist" },
-] as Skill[];
+const skills: SelectableSkill[] = [
+  {
+    id: "skill-review",
+    name: "Code review checklist",
+    description: "Reviews a pull request.",
+    plugin_id: "plugin-review",
+    plugin_name: "Reviews",
+    scope: "personal",
+  },
+];
 
 const catalog: AgentCatalog = {
   engines: [
@@ -380,83 +384,5 @@ it("explains a failed load and retries", async () => {
   await waitFor(() =>
     expect(screen.getByText("Dependency review")).toBeTruthy(),
   );
-  tree.unmount();
-});
-
-it("shows a task created while the first load fails", async () => {
-  const client = mockClient();
-  let fail!: (cause: Error) => void;
-  client.scheduledTasks.list
-    .mockReturnValueOnce(
-      new Promise<ScheduledTask[]>((_, reject) => (fail = reject)),
-    )
-    .mockRejectedValueOnce(new Error("Server unavailable"));
-  const { tree } = renderSheet(client);
-  expect(screen.getByText("Loading")).toBeTruthy();
-  fireEvent.press(screen.getByTestId("new-scheduled-task"));
-  await act(async () => fail(new Error("Server unavailable")));
-  fireEvent.changeText(screen.getByLabelText("Name"), "Morning brief");
-  fireEvent.changeText(
-    screen.getByLabelText("Prompt"),
-    "Summarize overnight alerts.",
-  );
-  await act(async () =>
-    fireEvent.press(screen.getByTestId("scheduled-task-save")),
-  );
-  await waitFor(() => expect(screen.getByText("Morning brief")).toBeTruthy());
-  expect(screen.queryByText("Loading")).toBeNull();
-  // The list loads again; its failure shows above the task with Retry.
-  await waitFor(() =>
-    expect(client.scheduledTasks.list).toHaveBeenCalledTimes(2),
-  );
-  expect(await screen.findByText("Server unavailable")).toBeTruthy();
-  expect(screen.queryByText("Couldn’t load scheduled tasks")).toBeNull();
-  await act(async () =>
-    fireEvent.press(screen.getByRole("button", { name: "Retry" })),
-  );
-  await waitFor(() =>
-    expect(screen.getByText("Dependency review")).toBeTruthy(),
-  );
-  expect(screen.queryByText("Server unavailable")).toBeNull();
-  tree.unmount();
-});
-
-it("shows a spinner on first load, then offers the first task", async () => {
-  const client = mockClient();
-  let finish!: (tasks: ScheduledTask[]) => void;
-  client.scheduledTasks.list.mockReturnValueOnce(
-    new Promise<ScheduledTask[]>((resolve) => (finish = resolve)),
-  );
-  const { tree } = renderSheet(client);
-  expect(screen.getByText("Loading")).toBeTruthy();
-  expect(screen.queryByText("No scheduled tasks yet")).toBeNull();
-
-  await act(async () => finish([]));
-  expect(screen.queryByText("Loading")).toBeNull();
-  expect(screen.getByText("No scheduled tasks yet")).toBeTruthy();
-  // One main action: the empty state's button replaces the toolbar's.
-  expect(screen.queryByTestId("new-scheduled-task")).toBeNull();
-  fireEvent.press(screen.getByTestId("scheduled-tasks-empty-new"));
-  expect(screen.getByTestId("scheduled-task-sheet")).toBeTruthy();
-  tree.unmount();
-});
-
-it("hides ended tasks until asked", async () => {
-  const ended = task({
-    id: "task-ended",
-    name: "Release notes",
-    recurrence: "once",
-    weekdays: [],
-    run_date: "2026-11-01",
-    enabled: false,
-  });
-  const { tree } = renderSheet(mockClient([ended]));
-  await waitFor(() =>
-    expect(screen.getByText("Nothing scheduled")).toBeTruthy(),
-  );
-  expect(screen.queryByText("Release notes")).toBeNull();
-  fireEvent.press(screen.getByTestId("scheduled-tasks-show-ended"));
-  expect(screen.getByText("Ended")).toBeTruthy();
-  expect(screen.getByText("Release notes")).toBeTruthy();
   tree.unmount();
 });

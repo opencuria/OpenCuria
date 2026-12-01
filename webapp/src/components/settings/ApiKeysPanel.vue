@@ -10,7 +10,7 @@ import RevokeApiKeyDialog from '@/components/api-keys/RevokeApiKeyDialog.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import SettingsSection from './SettingsSection.vue'
-import type { ApiKey } from '@/types'
+import type { ApiKey } from '@opencuria/client/types/credentials'
 import { KeyRound } from '@lucide/vue'
 
 const apiKeyStore = useApiKeyStore()

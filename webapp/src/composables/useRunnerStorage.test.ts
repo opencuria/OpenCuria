@@ -2,8 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 import { useRunnerStorage } from './useRunnerStorage'
-import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
-import type { RunnerStorage } from '@opencuria/client/types'
+import type { RunnerStorage } from '@opencuria/client/types/runners'
 const api = vi.hoisted(() => ({
   getRunnerStorage: vi.fn(),
   listDeletions: vi.fn(),
@@ -28,6 +27,7 @@ const snapshot = (id: string, complete = true): RunnerStorage => ({
     },
   ],
   generations: [],
+  activities: [],
   operations: [],
   capture_requests: [],
 })
@@ -35,11 +35,6 @@ describe('runner storage evidence', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     api.listDeletions.mockResolvedValue([])
-  })
-  it('keeps nullable measurements distinct from zero', () => {
-    expect(formatStorageBytes(null)).toBe('Unknown')
-    expect(formatStorageBytes(undefined)).toBe('Unknown')
-    expect(formatStorageBytes(0)).toBe('0 B')
   })
   it('rejects stale replies when selecting another runner and after unmount', async () => {
     let old!: (value: RunnerStorage) => void

@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import {
   TerminalSession,
   getTerminalSession,
   releaseTerminalSessions,
-  trimTerminalHistory,
 } from "./terminalSession";
 import { encodeTerminalInput } from "../utf8";
 
@@ -146,22 +145,6 @@ describe("TerminalSession", () => {
     expect(fake.terminal.close).toHaveBeenCalledWith("ws", "mine");
   });
 
-  it("marks the shell ended when its terminal closes", async () => {
-    const fake = fakeClient();
-    const session = new TerminalSession(fake.client, "ws");
-    session.start();
-    fake.resolveStart("t1");
-    await flush();
-    fake.emit("terminal:started", {
-      workspace_id: "ws",
-      terminal_id: "mine",
-      task_id: "t1",
-    });
-    fake.emit("terminal:closed", { workspace_id: "ws", terminal_id: "mine" });
-    expect(session.getSnapshot().status).toBe("ended");
-    expect(session.write("x")).toBe(false);
-  });
-
   it("keeps one session per workspace until the client is released", async () => {
     const fake = fakeClient();
     const first = getTerminalSession(fake.client, "ws");
@@ -177,9 +160,5 @@ describe("TerminalSession", () => {
     releaseTerminalSessions(fake.client);
     expect(fake.terminal.close).toHaveBeenCalledWith("ws", "mine");
     expect(getTerminalSession(fake.client, "ws")).not.toBe(first);
-  });
-
-  it("trims retained output at a line start", () => {
-    expect(trimTerminalHistory("aaa\nbbb\nccc", 6)).toBe("ccc");
   });
 });

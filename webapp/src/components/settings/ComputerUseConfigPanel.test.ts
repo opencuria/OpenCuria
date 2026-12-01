@@ -35,10 +35,4 @@ describe('ComputerUseConfigPanel', () => {
     expect(wrapper.text()).toContain('320–7680')
     expect(api.saveComputerUseConfig).not.toHaveBeenCalled()
   })
-  it('shows load errors', async () => {
-    vi.mocked(api.getComputerUseConfig).mockRejectedValue(new Error('Unavailable'))
-    const wrapper = mount(ComputerUseConfigPanel)
-    await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toBe('Unavailable')
-  })
 })

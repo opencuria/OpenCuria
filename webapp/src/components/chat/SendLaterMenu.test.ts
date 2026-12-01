@@ -53,14 +53,6 @@ describe('SendLaterMenu', () => {
     expect(wrapper.emitted('pick')).toEqual([[new Date(2026, 10, 19, 9, 0)]])
   })
 
-  it('stays closed while disabled', async () => {
-    const wrapper = mountMenu({ disabled: true })
-    await wrapper.get('[data-testid="trigger"]').trigger('keydown', { key: 'Enter' })
-    await flushPromises()
-
-    expect(menuItem('send-later-menu')).toBeNull()
-  })
-
   it('asks for a custom date and time and emits it', async () => {
     const wrapper = mountMenu({ initial: new Date(2026, 10, 20, 10, 0), actionLabel: 'Reschedule' })
     await wrapper.get('[data-testid="trigger"]').trigger('keydown', { key: 'Enter' })

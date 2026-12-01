@@ -42,7 +42,7 @@ class APIKeyPermission(str, enum.Enum):
 
     # Runners
     RUNNERS_READ = "runners:read"
-    RUNNERS_CREATE = "runners:create"
+    RUNNERS_WRITE = "runners:write"
 
     # Organizations
     ORGANIZATIONS_READ = "organizations:read"
@@ -54,7 +54,7 @@ class APIKeyPermission(str, enum.Enum):
     ORG_CREDENTIAL_SERVICES_READ = "org_credential_services:read"
     ORG_CREDENTIAL_SERVICES_WRITE = "org_credential_services:write"
 
-    # Image artifacts
+    # Images
     IMAGES_READ = "images:read"
     IMAGES_CREATE = "images:create"
     IMAGES_DELETE = "images:delete"
@@ -65,9 +65,8 @@ class APIKeyPermission(str, enum.Enum):
     IMAGE_DEFINITIONS_WRITE = "image_definitions:write"
     IMAGE_DEFINITIONS_MANAGE_RUNNERS = "image_definitions:manage_runners"
 
-    # Skills
+    # Skills (read-only; skills are edited as part of their plugin)
     SKILLS_READ = "skills:read"
-    SKILLS_WRITE = "skills:write"
 
     # Plugins (additive; existing keys are never auto-granted these)
     PLUGINS_READ = "plugins:read"
@@ -177,10 +176,7 @@ class APIKey(models.Model):
     permissions = models.JSONField(
         default=list,
         blank=True,
-        help_text=(
-            "List of permission strings. "
-            "An empty list grants no access."
-        ),
+        help_text=("List of permission strings. An empty list grants no access."),
     )
 
     class Meta:
@@ -198,5 +194,7 @@ class APIKey(models.Model):
 
         Permissions are an explicit allowlist.
         """
-        perm_value = permission.value if isinstance(permission, APIKeyPermission) else permission
+        perm_value = (
+            permission.value if isinstance(permission, APIKeyPermission) else permission
+        )
         return perm_value in (self.permissions or [])

@@ -13,14 +13,17 @@ from datetime import timedelta
 from typing import Any
 
 from apps.credentials.services import CredentialSvc
-from apps.licensing.services import WindowsLicenseService
-from apps.plugins.services import PluginService
+from apps.licensing.admission import WindowsLicenseAdmission
+from apps.plugins.workspace_selection import WorkspacePluginService
 
 from ..disk_usage import WorkspaceDiskUsage
 from ..enums import RunnerStatus, WorkspaceStatus
 from ..guest_os import WINDOWS, normalize_guest_os
-from ..models import Workspace
-from ..workspace_read_repository import WorkspaceReadRelations, WorkspaceReadRepository
+from ..models.workspaces import Workspace
+from ..repositories.workspace_configuration import (
+    WorkspaceReadRelations,
+    WorkspaceReadRepository,
+)
 from .image_versions import ImageVersionService
 
 
@@ -32,16 +35,16 @@ class WorkspaceReadService:
         *,
         repository: type[WorkspaceReadRepository] | None = None,
         credentials: CredentialSvc | None = None,
-        plugins: PluginService | None = None,
+        plugins: WorkspacePluginService | None = None,
         versions: ImageVersionService | None = None,
-        licenses: WindowsLicenseService | None = None,
+        licenses: WindowsLicenseAdmission | None = None,
     ) -> None:
         """Inject read boundaries without constructing runner execution."""
         self.repository = repository or WorkspaceReadRepository
         self.credentials = credentials or CredentialSvc()
-        self.plugins = plugins or PluginService()
+        self.plugins = plugins or WorkspacePluginService()
         self.versions = versions or ImageVersionService()
-        self.licenses = licenses or WindowsLicenseService()
+        self.licenses = licenses or WindowsLicenseAdmission()
 
     @staticmethod
     def _summary_values(

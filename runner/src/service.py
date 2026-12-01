@@ -14,19 +14,21 @@ from functools import partial
 import structlog
 
 from .config import RunnerSettings
-from .journal import Journal
-from .runtime.artifacts import RuntimeArtifactManager
+from .operations.journal import Journal
+from .runtime.artifacts.manager import RuntimeArtifactManager
 from .runtime.base import RuntimeBackend
 from .runtime.recovery import disk_helpers_active
 from .services.capture_fence import CaptureFence
 from .services.credentials import WORKSPACE_CREDENTIAL_ENV_FILE, CredentialManager
 from .services.files import FileManager
-from .services.git_service import GitService
+from .services.git.service import GitService
 from .services.harness_exec import HarnessExecService
 from .services.images import ImageManager
-from .services.sessions.background import BackgroundProcessManager
-from .services.sessions.desktop import DesktopManager
-from .services.sessions.streams import StreamManager
+from .services.sessions.background.manager import BackgroundProcessManager
+from .services.sessions.desktop.lease_store import DesktopLeaseStore
+from .services.sessions.desktop.manager import DesktopManager
+from .services.sessions.streams.intents import StreamIntentStore
+from .services.sessions.streams.manager import StreamManager
 from .services.sessions.terminals import TerminalManager
 from .services.windows_activation import WindowsActivationService
 from .services.workspace_helpers import sanitize_exec_workdir
@@ -151,7 +153,7 @@ class WorkspaceService:
         """Collect the QEMU storage inventory with explicit completeness."""
         from dataclasses import asdict
 
-        from .runtime.inventory import RuntimeInventory
+        from .runtime.base import RuntimeInventory
 
         snapshots = []
         runtime = self._runtime
@@ -229,7 +231,7 @@ class WorkspaceService:
         return result
 
     async def publication_evidence(self, identity: dict) -> tuple[str, dict] | None:
-        """Prove publication or exact incarnation-bound initialization/scrub checkpoint."""
+        """Prove publication or an incarnation-bound init/scrub checkpoint."""
         if identity.get("workspace_id") and self.journal:
             observed = await self.workspace_incarnation(identity["workspace_id"])
             proof = (
@@ -265,9 +267,9 @@ class WorkspaceService:
             for resource in scan["resources"]:
                 meta = resource["metadata"]
                 op = meta.get("operation_id")
-                image = meta.get("artifact_id")
+                image = meta.get("image_instance_id")
                 failure = identity.get("failure_event")
-                capture = failure == "image_artifact:failed"
+                capture = failure == "image_instance:failed"
                 target = identity.get("workspace_id") if capture else image
                 if (
                     op != identity.get("operation_id")
@@ -297,13 +299,13 @@ class WorkspaceService:
                         **size_details,
                     }
                 if (
-                    failure == "image_artifact:failed"
+                    failure == "image_instance:failed"
                     and meta.get("credential_clean") is True
                 ):
                     await self._recover_image_publication(identity)
-                    return "image_artifact:created", {
+                    return "image_instance:created", {
                         **identity,
-                        "image_artifact_id": image,
+                        "image_ref": image,
                         "name": meta["name"],
                         "created_at": meta["created_at"],
                         "size_bytes": meta["size_bytes"],
@@ -328,16 +330,18 @@ class WorkspaceService:
         outliving the execution fence. Only disposable build guests are removed.
         """
         failure = identity.get("failure_event")
-        if failure in {"image:build_failed", "image_artifact:failed"}:
+        if failure in {"image:build_failed", "image_instance:failed"}:
             await self._recover_image_publication(identity)
         if failure == "image:build_failed":
             recover = getattr(self._runtime, "recover_interrupted_build", None)
             if recover is not None:
                 await recover(identity["operation_id"])
-        elif failure in {"workspace:error", "image_artifact:failed"}:
-            if failure == "image_artifact:failed":
+        elif failure in {"workspace:error", "image_instance:failed"}:
+            if failure == "image_instance:failed":
                 # A capture may have left its disposable generalize copy.
-                recover_copy = getattr(self._runtime, "recover_interrupted_capture", None)
+                recover_copy = getattr(
+                    self._runtime, "recover_interrupted_capture", None
+                )
                 if recover_copy is not None and identity.get("operation_id"):
                     await recover_copy(identity["operation_id"])
             workspace_id = identity.get("workspace_id")
@@ -475,9 +479,6 @@ class WorkspaceService:
 
     def configure_desktop_leases(self, state_dir: str, epoch: str) -> None:
         """Wire durable ownership after the transport acquires its writer lock."""
-        from .services.sessions.desktop_leases import DesktopLeaseStore
-        from .services.sessions.stream_intents import StreamIntentStore
-
         store = DesktopLeaseStore(state_dir)
         self.streams.intent_store = StreamIntentStore(state_dir)
         self.streams.lease_store = store

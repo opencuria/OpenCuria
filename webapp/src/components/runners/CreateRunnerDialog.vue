@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { getConfig } from '@/services/config'
+import { ref } from 'vue'
+import type { RunnerCreateResult } from '@opencuria/client/types/runners'
 import { useRunnerStore } from '@/stores/runners'
 import { Button } from '@/components/ui/button'
-import CopyButton from '@/components/common/CopyButton.vue'
 import { Input } from '@/components/ui/input'
 import {
   Dialog,
@@ -15,24 +14,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import RunnerTokenReveal from './RunnerTokenReveal.vue'
 
 const runnerStore = useRunnerStore()
 
 const open = ref(false)
 const name = ref('')
-const createdToken = ref<string | null>(null)
+const created = ref<RunnerCreateResult | null>(null)
 const submitting = ref(false)
-
-const INSTALL_SCRIPT_URL = 'https://raw.githubusercontent.com/opencuria/OpenCuria/main/install.sh'
-
-/** One-line runner setup for a KVM host, pointing at this control plane. */
-const installCommand = computed(() => {
-  const backendUrl = getConfig().wsBaseUrl || window.location.origin
-  return (
-    `curl -fsSL ${INSTALL_SCRIPT_URL} | sudo bash -s -- runner ` +
-    `--url ${backendUrl} --token ${createdToken.value}`
-  )
-})
 
 async function handleSubmit(): Promise<void> {
   submitting.value = true
@@ -40,7 +29,7 @@ async function handleSubmit(): Promise<void> {
   submitting.value = false
 
   if (result) {
-    createdToken.value = result.api_token
+    created.value = result
   }
 }
 
@@ -48,7 +37,7 @@ function handleClose(): void {
   open.value = false
   setTimeout(() => {
     name.value = ''
-    createdToken.value = null
+    created.value = null
   }, 200)
 }
 </script>
@@ -70,7 +59,7 @@ function handleClose(): void {
       </DialogHeader>
 
       <DialogBody>
-      <form v-if="!createdToken" id="create-runner-form" class="flex flex-col gap-4" @submit.prevent="handleSubmit">
+      <form v-if="!created" id="create-runner-form" class="flex flex-col gap-4" @submit.prevent="handleSubmit">
         <div>
           <label class="text-sm font-medium text-foreground mb-1.5 block">Name</label>
           <Input
@@ -81,37 +70,14 @@ function handleClose(): void {
         </div>
       </form>
 
-      <div v-else class="flex flex-col gap-4">
-        <div class="rounded-md border border-warning/40 bg-warning-muted p-4">
-          <p class="mb-2 text-sm font-medium text-foreground">Save this API token now</p>
-          <p class="mb-3 text-xs text-muted-foreground">
-            This token will not be shown again. Store it securely.
-          </p>
-          <div class="flex items-center gap-2">
-            <code
-              class="flex-1 break-all rounded-md border border-border bg-card px-3 py-2 font-mono text-xs select-all"
-            >
-              {{ createdToken }}
-            </code>
-            <CopyButton :text="createdToken" label="runner token" variant="outline" />
-          </div>
-        </div>
-
-        <div>
-          <p class="mb-2 text-sm font-medium text-foreground">Install on a Linux host with KVM</p>
-          <div class="flex items-center gap-2">
-            <code
-              class="flex-1 break-all rounded-md border border-border bg-card px-3 py-2 font-mono text-xs select-all"
-            >
-              {{ installCommand }}
-            </code>
-            <CopyButton :text="installCommand" label="install command" variant="outline" />
-          </div>
-        </div>
-      </div>
+      <RunnerTokenReveal
+        v-else
+        :result="created"
+        command-label="Install on a Linux host with KVM"
+      />
       </DialogBody>
 
-      <DialogFooter v-if="!createdToken">
+      <DialogFooter v-if="!created">
         <Button variant="outline" type="button" @click="handleClose">
           Cancel
         </Button>

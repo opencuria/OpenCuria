@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
+from django.contrib.auth.hashers import make_password
 from django.db.models import QuerySet
 from django.utils import timezone
 
@@ -39,6 +40,11 @@ class UserRepository:
     def verify_password(user: User, password: str) -> bool:
         """Check a password, persisting Django's hash upgrade when needed."""
         return user.check_password(password)
+
+    @staticmethod
+    def hash_dummy_password(password: str) -> None:
+        """Spend one password hash so unknown emails cost as much as known ones."""
+        make_password(password)
 
     @staticmethod
     def create_without_password(email: str, **profile: str) -> User:

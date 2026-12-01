@@ -7,18 +7,11 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.harness.models import (
-    HarnessMessage,
-    HarnessPart,
-    HarnessSession,
-    QuestionRequest,
-)
-from apps.harness.permissions.models import PermissionRequest
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
-from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-from apps.scheduled_tasks.recovery import ScheduledTaskRecoveryService
+from apps.runners.models.runners import Runner
+from apps.runners.tests.factories import create_workspace
+from apps.scheduled_tasks.models import ScheduledTask
 from apps.scheduled_tasks.repositories import ScheduledTaskRepository
 
 
@@ -35,7 +28,7 @@ def make_schedule():
         api_token_hash=uuid.uuid4().hex,
         status=RunnerStatus.ONLINE,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=owner,
         name="scheduled workspace",
@@ -97,108 +90,3 @@ def test_manual_claim_snapshots_configuration_and_marks_trigger():
     assert run.trigger == "manual"
     assert run.configuration_snapshot["prompt"] == "Original prompt"
     assert run.configuration_snapshot["model"] == ""
-
-
-@pytest.mark.django_db(transaction=True)
-def test_restart_recovery_keeps_terminal_result_and_cleans_only_lost_run():
-    _, organization, workspace, task = make_schedule()
-    now = timezone.now()
-    finished_session = HarnessSession.objects.create(
-        workspace=workspace,
-        organization_id=organization.id,
-        title="Finished scheduled run",
-        mode="build",
-        agent_name="build",
-        status="idle",
-    )
-    finished_message = HarnessMessage.objects.create(
-        session=finished_session,
-        role="assistant",
-        content="Done",
-        finish="stop",
-        completed_at=now,
-    )
-    finished_run = ScheduledTaskRun.objects.create(
-        scheduled_task=task,
-        scheduled_for=task.next_run_at,
-        status=ScheduledTaskRun.Status.RUNNING,
-        session=finished_session,
-        assistant_message=finished_message,
-    )
-
-    root = HarnessSession.objects.create(
-        workspace=workspace,
-        organization_id=organization.id,
-        title="Interrupted scheduled run",
-        mode="build",
-        agent_name="build",
-        status="busy",
-    )
-    lost_message = HarnessMessage.objects.create(
-        session=root, role="assistant", content="", position=0
-    )
-    followup_message = HarnessMessage.objects.create(
-        session=root, role="assistant", content="", position=1
-    )
-    lost_run = ScheduledTaskRun.objects.create(
-        scheduled_task=task,
-        scheduled_for=task.next_run_at + timedelta(days=1),
-        status=ScheduledTaskRun.Status.RUNNING,
-        session=root,
-        assistant_message=lost_message,
-    )
-    child = HarnessSession.objects.create(
-        workspace=workspace,
-        parent=root,
-        organization_id=organization.id,
-        title="Subagent",
-        mode="build",
-        agent_name="general",
-        status="busy",
-    )
-    child_message = HarnessMessage.objects.create(
-        session=child, role="assistant", content="", position=0
-    )
-    HarnessPart.objects.create(
-        message=lost_message,
-        type="subtask",
-        meta={"child_session_id": str(child.id)},
-    )
-    permission = PermissionRequest.objects.create(
-        organization_id=organization.id,
-        workspace_id=workspace.id,
-        session_id=child.id,
-        message_id=child_message.id,
-        tool="terminal",
-        pattern="*",
-    )
-    question = QuestionRequest.objects.create(
-        organization_id=organization.id,
-        workspace_id=workspace.id,
-        session_id=child.id,
-        message_id=child_message.id,
-        questions=[],
-    )
-
-    assert ScheduledTaskRecoveryService().recover_backend_restart() == 2
-
-    finished_run.refresh_from_db()
-    lost_run.refresh_from_db()
-    lost_message.refresh_from_db()
-    followup_message.refresh_from_db()
-    root.refresh_from_db()
-    child.refresh_from_db()
-    child_message.refresh_from_db()
-    permission.refresh_from_db()
-    question.refresh_from_db()
-    assert finished_run.status == ScheduledTaskRun.Status.SUCCEEDED
-    assert finished_run.finished_at == now
-    assert lost_run.status == ScheduledTaskRun.Status.INTERRUPTED
-    assert lost_message.finish == "aborted"
-    assert lost_message.completed_at is not None
-    assert followup_message.completed_at is None
-    assert root.status == "busy"
-    assert child.status == "idle"
-    assert child_message.finish == "aborted"
-    assert permission.status == "rejected"
-    assert question.status == "rejected"

@@ -1,24 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isValidDate,
+  isValidTimeZone,
+  nextDateAt,
+  onceOccurrence,
+  validateSchedule,
+} from '@opencuria/chat-core/scheduledTasks'
+import {
   cronWeekdayField,
   defaultScheduleDraft,
   describeSchedule,
   describeScheduleDraft,
-  isScheduleEnded,
-  isValidDate,
-  isValidTimeZone,
   maxRunsPerDay,
-  nextDateAt,
-  nextLocalOccurrence,
-  onceOccurrence,
   scheduleDraftFromTask,
   scheduleDraftToCron,
   schedulePayload,
-  scheduleStateLabel,
-  validateSchedule,
   validateScheduleDraft,
-} from '@opencuria/chat-core/scheduledTasks'
-import type { ScheduleDraft } from '@opencuria/chat-core/scheduledTasks'
+} from '@opencuria/chat-core/scheduleDrafts'
+import type { ScheduleDraft } from '@opencuria/chat-core/scheduleDrafts'
+import { nextCronOccurrences } from '@opencuria/chat-core/scheduleCron'
 
 const base = {
   name: 'Daily review', workspace_id: 'ws-1', prompt: 'Check the project',
@@ -42,42 +42,17 @@ describe('scheduled-task schedule helpers', () => {
     expect(isValidTimeZone('Not/AZone')).toBe(false)
   })
 
-  it('previews daily and selected weekdays in the chosen timezone', () => {
-    const now = new Date('2025-01-06T07:00:00.000Z') // Monday, 08:00 in Berlin
-    expect(nextLocalOccurrence('daily', [], '09:00', 'Europe/Berlin', now)?.toISOString()).toBe('2025-01-06T08:00:00.000Z')
-    expect(nextLocalOccurrence('weekly', [2], '09:00', 'Europe/Berlin', now)?.toISOString()).toBe('2025-01-08T08:00:00.000Z')
-    expect(nextLocalOccurrence('daily', [], '09:00', 'Not/AZone', now)).toBeNull()
-  })
-
-  it('ignores the default hidden weekday selection for daily drafts and previews the next UTC run', () => {
-    const now = new Date('2025-01-06T10:00:00.000Z')
-    expect(nextLocalOccurrence('daily', [0, 1, 2, 3, 4], '09:00', 'UTC', now)?.toISOString())
-      .toBe('2025-01-07T09:00:00.000Z')
-  })
-
-  it('skips nonexistent spring-forward wall times for daily and weekly schedules', () => {
+  it('skips nonexistent spring-forward wall times', () => {
     const now = new Date('2025-03-29T12:00:00.000Z')
-    expect(nextLocalOccurrence('daily', [], '02:30', 'Europe/Berlin', now)?.toISOString()).toBe('2025-03-31T00:30:00.000Z')
-    expect(nextLocalOccurrence('weekly', [6], '02:30', 'Europe/Berlin', now)?.toISOString()).toBe('2025-04-06T00:30:00.000Z')
+    expect(nextCronOccurrences('30 2 * * *', 'Europe/Berlin', now)[0]?.toISOString()).toBe('2025-03-31T00:30:00.000Z')
+    expect(nextCronOccurrences(`30 2 * * ${cronWeekdayField([6])}`, 'Europe/Berlin', now)[0]?.toISOString()).toBe('2025-04-06T00:30:00.000Z')
   })
 
   it('selects the earlier fall-back instant and never duplicates a passed fold', () => {
     const beforeFold = new Date('2025-10-25T12:00:00.000Z')
-    expect(nextLocalOccurrence('daily', [], '02:30', 'Europe/Berlin', beforeFold)?.toISOString()).toBe('2025-10-26T00:30:00.000Z')
+    expect(nextCronOccurrences('30 2 * * *', 'Europe/Berlin', beforeFold)[0]?.toISOString()).toBe('2025-10-26T00:30:00.000Z')
     const betweenFolds = new Date('2025-10-26T01:00:00.000Z')
-    expect(nextLocalOccurrence('daily', [], '02:30', 'Europe/Berlin', betweenFolds)?.toISOString()).toBe('2025-10-27T01:30:00.000Z')
-    expect(nextLocalOccurrence('weekly', [6], '02:30', 'Europe/Berlin', beforeFold)?.toISOString()).toBe('2025-10-26T00:30:00.000Z')
-    expect(nextLocalOccurrence('weekly', [6], '02:30', 'Europe/Berlin', betweenFolds)?.toISOString()).toBe('2025-11-02T01:30:00.000Z')
-  })
-
-  it('rejects malformed clock strings and invalid recurrence days', () => {
-    const now = new Date('2025-01-01T00:00:00.000Z')
-    for (const time of ['9:00', '09:0', '24:00', '12:60', '09:00x', ' 09:00']) {
-      expect(nextLocalOccurrence('daily', [], time, 'UTC', now)).toBeNull()
-    }
-    expect(nextLocalOccurrence('weekly', [7], '09:00', 'UTC', now)).toBeNull()
-    expect(nextLocalOccurrence('weekly', [], '09:00', 'UTC', now)).toBeNull()
-    expect(nextLocalOccurrence('daily', [0], '09:00', 'UTC', now)?.toISOString()).toBe('2025-01-01T09:00:00.000Z')
+    expect(nextCronOccurrences('30 2 * * *', 'Europe/Berlin', betweenFolds)[0]?.toISOString()).toBe('2025-10-27T01:30:00.000Z')
   })
 })
 
@@ -117,17 +92,6 @@ describe('schedule drafts', () => {
     // 02:30 does not exist when Berlin springs forward.
     expect(onceOccurrence('2026-03-29', '02:30', 'Europe/Berlin')).toBeNull()
     expect(onceOccurrence('2026-10-25', '09:00', 'Not/AZone')).toBeNull()
-  })
-
-  it('labels finished one-time tasks as ended instead of paused', () => {
-    const now = new Date('2026-10-24T10:00:00Z')
-    const once = { recurrence: 'once' as const, run_date: '2026-10-24', local_time: '09:00', timezone_name: 'UTC' }
-    expect(isScheduleEnded(once, now)).toBe(true)
-    expect(scheduleStateLabel({ ...once, enabled: false }, now)).toBe('Ended')
-    expect(scheduleStateLabel({ ...once, enabled: false, is_running: true }, now)).toBe('Running')
-    expect(scheduleStateLabel({ ...once, run_date: '2026-10-25', enabled: false }, now)).toBe('Paused')
-    expect(scheduleStateLabel({ ...once, run_date: '2026-10-25', enabled: true }, now)).toBe('')
-    expect(scheduleStateLabel({ ...once, recurrence: 'daily', enabled: true }, now)).toBe('')
   })
 
   it('keeps a single time as the classic daily/weekly payload', () => {

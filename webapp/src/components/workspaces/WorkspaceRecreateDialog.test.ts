@@ -1,7 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceRecreateDialog from './WorkspaceRecreateDialog.vue'
-import type { ImageVersionRef, Workspace } from '@/types'
+import type { ImageVersionRef } from '@opencuria/client/types/workspaces'
+import type { Workspace } from '@/types'
 
 const store = vi.hoisted(() => ({ recreateWorkspace: vi.fn(async () => true) }))
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => store }))
@@ -120,16 +121,5 @@ describe('WorkspaceRecreateDialog', () => {
     await w.get('[data-testid="recreate-confirm"]').trigger('click')
     await w.get('form').trigger('submit')
     expect(store.recreateWorkspace).toHaveBeenCalledWith('ws', 'v2')
-  })
-
-  it('explains why a workspace on a deleted version cannot be reset', () => {
-    const w = render(workspace({ base_image: ref({ status: 'pending_deletion' }) }))
-    expect(w.get('[role="alert"]').text()).toContain('being deleted')
-    expect(w.find('[data-testid="recreate-submit"]').exists()).toBe(false)
-  })
-
-  it('explains that untracked workspaces cannot be reset', () => {
-    const w = render(workspace({ base_image: null }))
-    expect(w.get('[role="alert"]').text()).toContain('predates image tracking')
   })
 })

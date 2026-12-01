@@ -15,13 +15,12 @@ from ..models import (
     HarnessMessage,
     HarnessMessageRole,
     HarnessPart,
-    HarnessRun,
-    HarnessRunStatus,
     HarnessSession,
     HarnessSessionStatus,
 )
-from ..provider_turn_models import ProviderTurn
-from ..run_recovery_repository import RunRecoveryRepository
+from ..provider_turns.models import ProviderTurn
+from ..runs.recovery_repository import RunRecoveryRepository
+from .models import HarnessRun, HarnessRunStatus
 
 LIVE_STATUSES = (
     HarnessRunStatus.STARTING,
@@ -294,7 +293,6 @@ class HarnessRunRepository:
                 assistant_message_id=row.assistant_message_id, active=True
             ).update(
                 active=False,
-                holds=0,
                 holder_tokens=[],
                 monitor_required=False,
                 completed_at=moment,

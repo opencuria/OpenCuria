@@ -56,13 +56,6 @@ describe('editor Git patches applied by real Git', () => {
     })).toEqual({ staged: 'a\nx\nz\nb\n', reverted: 'a\ny\nb\n' })
   })
 
-  it('stages and reverts a selected replacement line', () => {
-    expect(applyPatch('a\nb\nc\nd\n', 'a\nB\nC\nd\n', {
-      originalStart: 2, originalEnd: 4, modifiedStart: 2, modifiedEnd: 4,
-      selection: { side: 'modified', startLine: 3, endLine: 4 },
-    })).toEqual({ staged: 'a\nb\nC\nd\n', reverted: 'a\nB\nc\nd\n' })
-  })
-
   it('handles whole-file additions, empty files, and deletions', () => {
     expect(applyPatch('', 'a\nb\n', { originalStart: 1, originalEnd: 1, modifiedStart: 1, modifiedEnd: 4 }))
       .toEqual({ staged: 'a\nb\n', reverted: '' })
@@ -89,12 +82,5 @@ describe('editor Git patches applied by real Git', () => {
       originalStart: 2, originalEnd: 2, modifiedStart: 3, modifiedEnd: 4,
       additionalChanges: [{ originalStart: 4, originalEnd: 4, modifiedStart: 6, modifiedEnd: 7 }],
     })).toEqual({ staged: 'a\nY\nb\nc\nZ\nd\n', reverted: 'X\na\nb\nc\nd\n' })
-  })
-
-  it('ignores selections outside the changed lines', () => {
-    expect(buildMonacoChangePatch('a\nb\n', 'a\nB\n', {
-      originalStart: 2, originalEnd: 3, modifiedStart: 2, modifiedEnd: 3,
-      selection: { side: 'modified', startLine: 4, endLine: 5 },
-    })).toBeNull()
   })
 })

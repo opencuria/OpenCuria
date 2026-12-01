@@ -6,19 +6,26 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from apps.credentials.services import CredentialSvc
-from apps.licensing.services import WindowsLicenseService
-from apps.plugins.services import PluginSelectionError, PluginService
+from apps.licensing.admission import WindowsLicenseAdmission
+from apps.plugins.workspace_selection import (
+    PluginSelectionError,
+    WorkspacePluginService,
+)
 from apps.runners.enums import TaskType
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import generate_uuid
 
 from ..provisioning import disk_size_for
-from ..repositories import TaskRepository, WorkspaceRepository
-from ..workspace_configuration_repository import WorkspaceConfigurationRepository
+from ..repositories.lifecycle import TaskRepository
+from ..repositories.workspace_configuration import WorkspaceConfigurationRepository
+from ..repositories.workspaces import WorkspaceRepository
 from .workspace_capacity import WorkspaceCapacityService
 
 if TYPE_CHECKING:
-    from ..models import Task, Workspace
+    from ..models.workspaces import (
+        Task,
+        Workspace,
+    )
 
 
 class WorkspaceConfigurationService:
@@ -28,8 +35,8 @@ class WorkspaceConfigurationService:
         self.workspaces = WorkspaceRepository
         self.tasks = TaskRepository
         self.repository = WorkspaceConfigurationRepository
-        self.plugins = PluginService()
-        self.licenses = WindowsLicenseService()
+        self.plugins = WorkspacePluginService()
+        self.licenses = WindowsLicenseAdmission()
 
     def create(
         self,
@@ -46,24 +53,22 @@ class WorkspaceConfigurationService:
         task_type: TaskType = TaskType.CREATE_WORKSPACE,
     ) -> tuple[Workspace, Task]:
         """Create workspace, selections, task, and initial state atomically."""
-        selected = workspace_fields.get("base_image_instance")
         with self.repository.creating(
-            runner.id, selected.id if selected is not None else None
+            runner.id, workspace_fields["base_image_instance"].id
         ) as selected:
-            if selected is not None:
-                if selected.captured_image_id and (
-                    user is None or selected.created_by_id != user.id
-                ):
-                    raise NotFoundError("Image artifact", str(selected.id))
-                workspace_fields["base_image_instance"] = selected
-                workspace_fields["qemu_disk_size_gb"] = disk_size_for(
-                    workspace_fields.get("qemu_disk_size_gb"), selected
-                )
-                if operation_payload is not None:
-                    operation_payload = {
-                        **operation_payload,
-                        "qemu_disk_size_gb": workspace_fields["qemu_disk_size_gb"],
-                    }
+            if selected.captured_image_id and (
+                user is None or selected.created_by_id != user.id
+            ):
+                raise NotFoundError("Image version", str(selected.id))
+            workspace_fields["base_image_instance"] = selected
+            workspace_fields["qemu_disk_size_gb"] = disk_size_for(
+                workspace_fields.get("qemu_disk_size_gb"), selected
+            )
+            if operation_payload is not None:
+                operation_payload = {
+                    **operation_payload,
+                    "qemu_disk_size_gb": workspace_fields["qemu_disk_size_gb"],
+                }
             WorkspaceCapacityService.ensure(
                 runner.id,
                 vcpus=workspace_fields.get("qemu_vcpus"),
@@ -226,6 +231,7 @@ class WorkspaceConfigurationService:
                     credential,
                     workspace_id=workspace.id,
                     org_id=workspace.runner.organization_id,
+                    owner_id=workspace.created_by_id,
                 )
             )
         return gaps

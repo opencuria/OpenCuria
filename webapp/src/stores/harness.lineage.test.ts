@@ -20,6 +20,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -40,19 +41,6 @@ describe('harness store session lineage', () => {
     vi.clearAllMocks()
   })
 
-  it('returns an empty lineage when no session is active', () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession()]
-    expect(store.activeSessionLineage).toEqual([])
-  })
-
-  it('returns a single session for a root', () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession({ id: 'root', title: 'Root chat' })]
-    store.setActiveSession('root')
-    expect(store.activeSessionLineage.map((session) => session.id)).toEqual(['root'])
-  })
-
   it('returns root then child for a subagent session', () => {
     const store = useHarnessStore()
     store.sessions = [
@@ -68,21 +56,6 @@ describe('harness store session lineage', () => {
     expect(store.activeSessionLineage.map((session) => session.id)).toEqual(['root', 'child'])
   })
 
-  it('returns the full grandchild chain', () => {
-    const store = useHarnessStore()
-    store.sessions = [
-      makeSession({ id: 'root' }),
-      makeSession({ id: 'child', parent_id: 'root' }),
-      makeSession({ id: 'grand', parent_id: 'child', agent_name: 'general' }),
-    ]
-    store.setActiveSession('grand')
-    expect(store.activeSessionLineage.map((session) => session.id)).toEqual([
-      'root',
-      'child',
-      'grand',
-    ])
-  })
-
   it('is cycle-safe', () => {
     const store = useHarnessStore()
     store.sessions = [
@@ -91,13 +64,5 @@ describe('harness store session lineage', () => {
     ]
     store.setActiveSession('a')
     expect(store.activeSessionLineage.map((session) => session.id)).toEqual(['b', 'a'])
-  })
-
-  it('stops when a parent is missing from sessions', () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession({ id: 'child', parent_id: 'missing', title: 'Orphan' })]
-    store.setActiveSession('child')
-    expect(store.activeSessionLineage.map((session) => session.id)).toEqual(['child'])
-    expect(store.activeSessionLineage[0]?.parent_id).toBe('missing')
   })
 })

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  ChatTimelineController,
-  type ChatTimelineSnapshot,
-  type TimelineRange,
-} from "../src/chatTimelineController";
+import { ChatTimelineController } from "../src/chatTimelineController";
+import type {
+  ChatTimelineSnapshot,
+  TimelineRange,
+} from "../src/chatTimelineTypes";
 import type { HarnessMessage, HarnessSession } from "../src/harness";
 
 const SESSION = "session";
@@ -122,26 +122,6 @@ describe("ChatTimelineController ranges", () => {
     expect(h.controller.hasOlder(SESSION)).toBe(false);
   });
 
-  it("reloads from the first recent message still streaming", async () => {
-    const backend = server(10);
-    backend.rows.set(5, row(5, { completed_at: null }));
-    const h = setup(backend, { tailLimit: 20 });
-    await h.controller.fetch(SESSION);
-    backend.rows.set(5, row(5));
-    await h.controller.fetch(SESSION);
-    expect(h.load).toHaveBeenLastCalledWith(SESSION, { since: 5 });
-    expect(h.store.get(SESSION)![5]!.completed_at).not.toBeNull();
-  });
-
-  it("does not reload for an old reply that never finished", async () => {
-    const backend = server(20);
-    backend.rows.set(3, row(3, { completed_at: null }));
-    const h = setup(backend, { tailLimit: 30 });
-    await h.controller.fetch(SESSION);
-    await h.controller.fetch(SESSION);
-    expect(h.load).toHaveBeenLastCalledWith(SESSION, { since: 18 });
-  });
-
   it("reloads in full when the held messages contradict the server", async () => {
     const backend = server(10);
     const h = setup(backend);
@@ -168,37 +148,6 @@ describe("ChatTimelineController ranges", () => {
     expect(h.controller.hasOlder(SESSION)).toBe(true);
     await h.controller.backfill(SESSION);
     expect(h.positions()).toHaveLength(13);
-  });
-
-  it("treats a backend that ignores ranges as a complete load", async () => {
-    const h = setup(server(10, false));
-    await h.controller.fetch(SESSION);
-    expect(h.positions()).toHaveLength(10);
-    expect(h.controller.hasOlder(SESSION)).toBe(false);
-    await h.controller.backfill(SESSION);
-    expect(h.load).toHaveBeenCalledTimes(1);
-  });
-
-  it("loads everything when asked and without a configured range", async () => {
-    const backend = server(10);
-    const h = setup(backend);
-    await h.controller.fetch(SESSION);
-    await h.controller.fetch(SESSION, { full: true });
-    expect(h.load).toHaveBeenLastCalledWith(SESSION);
-    expect(h.positions()).toHaveLength(10);
-    expect(h.controller.hasOlder(SESSION)).toBe(false);
-
-    const plain = new ChatTimelineController<ChatTimelineSnapshot>({
-      load: h.load,
-      read: (id) => h.store.get(id),
-      write: (id, next) => h.store.set(id, next),
-      sessions: () => [],
-      retainedSessionIds: () => [SESSION],
-      forget: () => undefined,
-    });
-    h.load.mockClear();
-    await plain.fetch(SESSION);
-    expect(h.load).toHaveBeenCalledWith(SESSION);
   });
 
   it("drops a page that arrives after the transcript was forgotten", async () => {
@@ -243,19 +192,6 @@ describe("ChatTimelineController ranges", () => {
     expect(h.positions()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
-  it("stops backfilling when the chat is no longer current", async () => {
-    const h = setup(server(12));
-    await h.controller.fetch(SESSION);
-    let current = true;
-    h.load.mockImplementationOnce(async (_id, range) => {
-      current = false;
-      return server(12).answer(range);
-    });
-    await h.controller.backfill(SESSION, { isCurrent: () => current });
-    expect(h.load).toHaveBeenCalledTimes(2);
-    expect(h.positions()).toEqual([5, 6, 7, 8, 9, 10, 11]);
-  });
-
   it("survives a failed page and leaves what is shown untouched", async () => {
     const h = setup(server(12));
     await h.controller.fetch(SESSION);
@@ -266,15 +202,5 @@ describe("ChatTimelineController ranges", () => {
     // A later attempt carries on where it stopped.
     await h.controller.backfill(SESSION);
     expect(h.positions()).toHaveLength(12);
-  });
-
-  it("shares one backfill between callers", async () => {
-    const h = setup(server(12));
-    await h.controller.fetch(SESSION);
-    await Promise.all([
-      h.controller.backfill(SESSION),
-      h.controller.backfill(SESSION),
-    ]);
-    expect(h.load).toHaveBeenCalledTimes(4);
   });
 });

@@ -3,17 +3,11 @@ import type {
   HarnessMessage,
   HarnessSession,
   HarnessTodo,
-} from "@opencuria/chat-core/harness";
-import {
-  classifyWorkspaceFile,
-  getWorkspaceFileExtension,
-} from "@opencuria/chat-core/workspaceFileRefs";
-import type {
-  AuthUser,
   HarnessConversation,
-  Organization,
-  Workspace,
-} from "@opencuria/client";
+} from "@opencuria/chat-core/harness";
+import { classifyWorkspaceFile, getWorkspaceFileExtension } from "@opencuria/chat-core/workspaceFileRefs";
+import type { AuthUser, Organization } from "@opencuria/client/types/account";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import {
   createLocalFiles,
   joinUri,

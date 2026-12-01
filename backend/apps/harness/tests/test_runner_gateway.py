@@ -9,57 +9,31 @@ from unittest.mock import Mock
 
 import pytest
 
-from apps.harness.access import runner_accessor
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.access import runner_accessor, runner_streams
+from apps.harness.access.base import RunnerAccessorError
 from apps.harness.runner_gateway import RunnerHarnessGateway
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.runners.exceptions import HarnessActionError
-from apps.runners.models import Workspace
+from apps.runners.tests.factories import create_workspace
 
 
-class _StreamAccessor:
+class _StreamMux:
     def __init__(self, workspace_id: str) -> None:
         self.workspace_id = workspace_id
         self.errors: list[str] = []
 
-    def fail_all_streams(self, error: str) -> None:
+    def fail_all(self, error: str) -> None:
         self.errors.append(error)
 
 
 def test_fail_streams_only_fails_matching_workspaces(monkeypatch):
-    target, other = _StreamAccessor("ws-a"), _StreamAccessor("ws-b")
+    target, other = _StreamMux("ws-a"), _StreamMux("ws-b")
     monkeypatch.setattr(
-        runner_accessor, "_ACCESSORS_BY_STREAM", {"c1": target, "c2": other}
+        runner_streams, "_STREAMS_BY_CONNECTION", {"c1": target, "c2": other}
     )
     RunnerHarnessGateway().fail_streams(lambda ws: ws == "ws-a", "gone")
     assert target.errors == ["gone"]
     assert other.errors == []
-
-
-def test_routing_delegates_to_accessor_registry(monkeypatch):
-    calls = []
-    for name in (
-        "route_harness_result",
-        "route_harness_file_chunk",
-        "route_stream_output",
-        "route_stream_closed",
-    ):
-        monkeypatch.setattr(
-            runner_accessor,
-            name,
-            lambda data, name=name: calls.append((name, data)) or True,
-        )
-    gateway = RunnerHarnessGateway()
-    payload = {"request_id": "r"}
-    assert gateway.route_harness_result(payload) is True
-    assert gateway.route_harness_file_chunk(payload) is True
-    assert gateway.route_stream_output(payload) is True
-    assert gateway.route_stream_closed(payload) is True
-    assert [name for name, _ in calls] == [
-        "route_harness_result",
-        "route_harness_file_chunk",
-        "route_stream_output",
-        "route_stream_closed",
-    ]
 
 
 def test_desktop_action_translates_accessor_errors(monkeypatch):
@@ -84,13 +58,11 @@ def test_desktop_action_translates_accessor_errors(monkeypatch):
     assert created == [(service, "ws")]
 
     async def _fail(action, args):
-        raise runner_accessor.RunnerAccessorError("desktop unavailable")
+        raise RunnerAccessorError("desktop unavailable")
 
     accessor.desktop_action = _fail
     with pytest.raises(HarnessActionError, match="desktop unavailable"):
-        asyncio.run(
-            RunnerHarnessGateway().desktop_action(service, "ws", "status", {})
-        )
+        asyncio.run(RunnerHarnessGateway().desktop_action(service, "ws", "status", {}))
 
 
 @pytest.mark.parametrize("sessions, expected", [([], False), ([object()], True)])
@@ -125,7 +97,7 @@ def test_busy_workspace_batch_is_scoped_and_includes_children(
 ):
     """Busy children count once, idle/foreign/missing workspaces stay absent."""
     gateway = RunnerHarnessGateway()
-    idle = Workspace.objects.create(
+    idle = create_workspace(
         runner=harness_workspace.runner, created_by=harness_workspace.created_by
     )
     root = HarnessSessionRepository.create(

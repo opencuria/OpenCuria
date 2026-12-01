@@ -147,7 +147,7 @@ describe("current harness streaming contract", () => {
           {
             type: "file",
             mime: "image/png",
-            url: "data:image/png;base64,YQ==",
+            path: "/workspace/.opencuria/tool-media/cat.png",
           },
         ],
       },
@@ -246,17 +246,6 @@ describe("current harness streaming contract", () => {
     expect(routeAssistantMessage(messages, "session-1", "assistant-2")).toBe(
       fresh,
     );
-  });
-
-  it("does not invent a part ID for notices without a persisted row", () => {
-    const messages: HarnessMessage[] = [];
-    const assistant = applyPartDelta(
-      messages,
-      "session-1",
-      {},
-      { messageId: "assistant-1" },
-    );
-    expect(assistant.parts).toEqual([]);
   });
 
   it("anchors busy turns after the optimistic user while the server echo is pending", () => {

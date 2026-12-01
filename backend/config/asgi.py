@@ -8,11 +8,11 @@ gateway from published apps to the processes of their workspace.
 
 from __future__ import annotations
 
-import os
-
 import django
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+from config.settings import select_settings_module
+
+select_settings_module()
 django.setup()
 
 from django.core.asgi import get_asgi_application  # noqa: E402
@@ -20,12 +20,13 @@ from django.core.asgi import get_asgi_application  # noqa: E402
 from apps.mobile_apps.gateway import app_backend_gateway  # noqa: E402
 from apps.mobile_apps.gateway_protocol import GATEWAY_PREFIX  # noqa: E402
 from apps.runners.desktop_proxy import desktop_proxy_app  # noqa: E402
+from apps.runners.frontend_socket import register_frontend_handlers  # noqa: E402
 from apps.runners.sio_server import create_sio_app  # noqa: E402
 from apps.workspace_files.http import PREFIX as FILES_PREFIX  # noqa: E402
 from apps.workspace_files.http import workspace_files_app  # noqa: E402
 
 django_asgi = get_asgi_application()
-sio_asgi = create_sio_app()
+sio_asgi = create_sio_app(register_frontend_handlers)
 
 
 async def application(scope, receive, send):

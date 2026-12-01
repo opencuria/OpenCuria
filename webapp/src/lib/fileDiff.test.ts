@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { diffFileName, parseFileDiff } from './fileDiff'
+import { parseFileDiff } from './fileDiff'
 
 const MULTI_HUNK = `--- a/CommandPalette.vue
 +++ b/CommandPalette.vue
@@ -87,21 +87,5 @@ describe('parseFileDiff', () => {
     ])
     expect(parsed.expanded.some((line) => line.content === 'keep-1')).toBe(false)
     expect(parsed.expanded.some((line) => line.content === 'keep-6')).toBe(false)
-  })
-
-  it('parses diffs that omit hunk headers', () => {
-    const parsed = parseFileDiff('--- a/a.txt\n+++ b/a.txt\n-old\n+new')
-    expect(parsed.additions).toBe(1)
-    expect(parsed.deletions).toBe(1)
-    expect(parsed.collapsed.map((line) => line.content)).toEqual(['old', 'new'])
-  })
-})
-
-describe('diffFileName', () => {
-  it('returns the basename of a workspace path', () => {
-    expect(diffFileName('/workspace/src/CommandPalette.vue')).toBe(
-      'CommandPalette.vue',
-    )
-    expect(diffFileName('a.txt')).toBe('a.txt')
   })
 })

@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { computed, toRef, watch } from 'vue'
 import { Cpu, MemoryStick, HardDrive, ChevronDown, TriangleAlert } from '@lucide/vue'
-import type { Runner, RunnerSystemMetrics } from '@/types'
+import type { Runner, RunnerSystemMetrics, RunnerStorageRuntime } from '@opencuria/client/types/runners'
 import { RunnerStatus } from '@/types'
-import type { RunnerStorageRuntime } from '@opencuria/client/types'
 import { useRunnerMetrics, resourcePercent, sampleOutdated } from '@/composables/useRunnerMetrics'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import Sparkline from '@/components/charts/Sparkline.vue'
+import SparklineChart from '@/components/charts/SparklineChart.vue'
 
 const props = defineProps<{ runner: Runner; runtimes: RunnerStorageRuntime[] }>()
 const emit = defineEmits<{ sample: [sample: RunnerSystemMetrics | null] }>()
@@ -190,7 +189,7 @@ const policy = computed(() => [
         </p>
         <template v-if="resource.name === 'CPU' && cpuHistory.length > 1">
           <div class="h-5 text-primary/60" aria-label="CPU history: available 24h samples">
-            <Sparkline :data="cpuHistory" :min="0" :max="100" :stroke-width="1.5" />
+            <SparklineChart :data="cpuHistory" :min="0" :max="100" :stroke-width="1.5" />
           </div>
           <p class="text-[11px] text-muted-foreground">24h samples</p>
         </template>

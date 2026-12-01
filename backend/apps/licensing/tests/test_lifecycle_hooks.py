@@ -9,16 +9,15 @@ import pytest
 
 from apps.licensing.models import WindowsLicensePolicy, WindowsWorkspaceLicense
 from apps.licensing.tests.factories import create, product_key, settle
-from apps.runners.disposition_repository import DispositionRepository
 from apps.runners.enums import TaskType, WorkspaceStatus
-from apps.runners.models import (
+from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
     Task,
     WorkspaceRecreateRequest,
 )
-from apps.runners.operations import OperationRepository
-from apps.runners.repositories import TaskRepository
+from apps.runners.repositories.disposition import DispositionRepository
+from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.disposition import DispositionService
@@ -111,8 +110,8 @@ def test_capture_replacement_waits_for_a_running_slot(runner, member):
         service,
         runner,
         request.child,
-        "image_artifact:created",
-        image_artifact_id="/captures/snapshot.qcow2",
+        "image_instance:created",
+        image_ref="/captures/snapshot.qcow2",
         name="Snapshot",
         size_bytes=1,
     )

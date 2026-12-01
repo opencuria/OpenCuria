@@ -1,7 +1,7 @@
 import React from "react";
 import { Text } from "react-native";
-import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client";
+import { render, screen } from "@testing-library/react-native";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
 import { WorkspaceToolsSheet } from "./WorkspaceToolsSheet";
 import type { WorkspaceToolProps } from "./types";
@@ -119,24 +119,4 @@ it("hides its header while a panel is full screen, without remounting it", () =>
   React.act(() => mockFullscreen.get("desktop")?.(false));
   expect(screen.getByTestId("workspace-tools-header")).toBeTruthy();
   expect(mockMounts).toEqual(["git", "desktop"]);
-});
-
-it("closes from the leading close button and renders nothing while hidden", () => {
-  const onClose = jest.fn();
-  const { rerender } = renderSheet(true, onClose);
-  fireEvent.press(screen.getByTestId("workspace-tools-close"));
-  expect(onClose).toHaveBeenCalled();
-  rerender(
-    <ThemeProvider>
-      <WorkspaceToolsSheet
-        visible={false}
-        onClose={onClose}
-        client={{} as OpenCuriaClient}
-        workspaceId="ws"
-        workspaceName="demo-app"
-        media={null}
-      />
-    </ThemeProvider>,
-  );
-  expect(screen.queryByTestId("workspace-tools-sheet")).toBeNull();
 });

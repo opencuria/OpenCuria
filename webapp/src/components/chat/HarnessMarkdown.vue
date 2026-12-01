@@ -12,7 +12,6 @@ import {
 } from 'vue'
 import type { PropType, VNodeChild } from 'vue'
 import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 import ImageLightbox from './ImageLightbox.vue'
 import HarnessCodeBlock from './HarnessCodeBlock.vue'
 import WorkspaceMedia from './WorkspaceMedia.vue'
@@ -21,6 +20,7 @@ import {
   resolveWorkspaceLinkPath,
 } from '@opencuria/chat-core/workspaceFileRefs'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
+import { sanitizeMarkdownHtml } from '@/lib/markdownHtml'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import {
   parseComposerSegments,
@@ -115,12 +115,7 @@ type MarkdownSegment = {
 /** Parse and sanitize the complete document so reference links remain in scope. */
 function parseMarkdownRoot(text: string): { html: string; root: HTMLElement | null } {
   if (!text) return { html: '', root: null }
-  const rawHtml = marked.parse(text) as string
-  const sanitized = DOMPurify.sanitize(rawHtml, {
-    ADD_DATA_URI_TAGS: ['img'],
-    ALLOWED_URI_REGEXP:
-      /^(?:(?:https?|ftp|mailto|tel|file|data|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i,
-  })
+  const sanitized = sanitizeMarkdownHtml(marked.parse(text) as string)
   if (typeof DOMParser === 'undefined') return { html: sanitized, root: null }
 
   const parser = new DOMParser()

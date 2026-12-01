@@ -22,8 +22,9 @@ Wiring status (what ``RunnerService`` consumes):
   receive ``has_busy_session`` from the service as a predicate evaluated
   under their row lock.
 
-Everything else in ``workspace_lifecycle`` / ``interactive_sessions`` /
-``file_transfer`` use the shared ``emit_to_frontend`` transport adapter.
+Everything else in ``workspace_lifecycle``, ``terminal_sessions``,
+``desktop_sessions`` and ``file_transfer`` uses the shared ``emit_to_frontend``
+transport adapter.
 """
 
 from __future__ import annotations

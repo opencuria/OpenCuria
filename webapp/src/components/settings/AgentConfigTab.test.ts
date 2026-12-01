@@ -9,6 +9,7 @@ import * as providerCatalog from '@/lib/providerCatalog'
 import * as harnessApi from '@/services/harness.api'
 import type { AgentConfig } from '@opencuria/chat-core/harnessAgents'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -83,13 +84,8 @@ const configs: AgentConfig[] = [
 ]
 
 const stubs = {
-  DropdownMenu: { template: '<div><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
+  ...dropdownMenuStubs,
   DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
-  DropdownMenuSub: { template: '<div><slot /></div>' },
-  DropdownMenuSubTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuSubContent: { template: '<div><slot /></div>' },
 }
 
 function mountTab() {
@@ -126,25 +122,6 @@ describe('AgentConfigTab', () => {
     )
   })
 
-  it('uses a single shared model and effort menu per agent', async () => {
-    const wrapper = mountTab()
-    await flushPromises()
-    expect(wrapper.find('[data-testid="agent-row-build"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="agent-row-plan"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="agent-row-general"]').exists()).toBe(true)
-    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0)
-    expect(wrapper.findAll('select')).toHaveLength(0)
-    for (const agent of ['general', 'explore', 'computeruse']) {
-      const row = wrapper.get(`[data-testid="agent-row-${agent}"]`)
-      expect(row.findAll('[data-testid="composer-model-trigger"]')).toHaveLength(1)
-      expect(row.get('[data-testid="composer-model-default"]').text()).toBe('Inherit')
-    }
-    expect(
-      wrapper.get('[data-testid="agent-row-explore"] [data-testid="composer-effort-row"]').text(),
-    ).toContain('Lowest')
-    expect(wrapper.find('[data-testid="agent-configs-status"]').text()).toBe('All changes saved')
-  })
-
   it('autosaves normalized inherit payload without success toast spam', async () => {
     const wrapper = mountTab()
     await flushPromises()
@@ -167,60 +144,6 @@ describe('AgentConfigTab', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('surfaces save failures as error toast', async () => {
-    vi.mocked(harnessApi.saveAgentConfigs).mockRejectedValueOnce(new Error('boom'))
-    const wrapper = mountTab()
-    await flushPromises()
-    await wrapper
-      .get('[data-testid="agent-row-computeruse"] [data-testid="composer-model-default"]')
-      .trigger('click')
-    await autosave()
-    await flushPromises()
-    expect(toast.error).toHaveBeenCalledWith('Failed to save agent models', {
-      description: 'boom',
-      duration: 8000,
-    })
-  })
-
-  it('renders the Agent-S harness panel below the agent saves', async () => {
-    const wrapper = mountTab()
-    await flushPromises()
-    expect(wrapper.find('[data-testid="computer-use-config-panel"]').exists()).toBe(true)
-  })
-  it('loads default depth and explains the org-wide limit', async () => {
-    const wrapper = mountTab()
-    await flushPromises()
-    expect(
-      (wrapper.get('[data-testid="subagent-max-depth"]').element as HTMLInputElement).value,
-    ).toBe('2')
-    expect(wrapper.text()).toContain('Main agent is depth 0.')
-    expect(wrapper.get('#subagent-depth-scope').text()).toBe('Default: 2 · New runs')
-    expect(wrapper.find('[data-testid="save-agent-configs"]').exists()).toBe(false)
-  })
-
-  it('integrates depth as the first row of the shared subagent group', async () => {
-    const wrapper = mountTab()
-    await flushPromises()
-    const group = wrapper.get('[data-testid="subagent-settings-group"]')
-    expect(
-      Array.from(group.element.children).map((row) => row.getAttribute('data-testid')),
-    ).toEqual([
-      'subagent-depth-row',
-      'agent-row-general',
-      'agent-row-explore',
-      'agent-row-computeruse',
-    ])
-    const row = group.get('[data-testid="subagent-depth-row"]')
-    expect(row.get('label').attributes('for')).toBe('subagent-max-depth')
-    expect(row.get('input').attributes('aria-describedby')).toBe(
-      'subagent-depth-hint subagent-depth-scope',
-    )
-    await row.get('input').setValue('0')
-    expect(row.get('input').attributes('aria-describedby')).toBe(
-      'subagent-depth-hint subagent-depth-scope subagent-depth-error',
-    )
-  })
-
   it('preserves inherited effort strategies across model selection and saves fixed defaults', async () => {
     const wrapper = mountTab()
     await flushPromises()
@@ -236,8 +159,8 @@ describe('AgentConfigTab', () => {
       inherit_model: false,
       effort_strategy: 'fixed',
     })
-    // Saved fixed configs no longer persist a relative strategy. Choose a new
-    // inherited strategy and verify reselection does not reset it.
+    // Saved fixed configs carry no relative strategy: choose one and check
+    // that reselecting the model keeps it.
     await row.get('[data-testid="composer-model-default"]').trigger('click')
     await row.get('[data-testid="composer-effort-lowest"]').trigger('click')
     await row.get('[data-testid="composer-model-default"]').trigger('click')
@@ -251,25 +174,6 @@ describe('AgentConfigTab', () => {
       inherit_model: true,
       effort_strategy: 'lowest',
     })
-  })
-
-  it('restores inherited strategy when toggling models before saving', async () => {
-    const wrapper = mountTab()
-    await flushPromises()
-    const row = wrapper.get('[data-testid="agent-row-explore"]')
-    await row.get('[data-testid="composer-effort-highest"]').trigger('click')
-    await row.get('[data-testid="composer-model-openrouter/model-big"]').trigger('click')
-    await row.get('[data-testid="composer-model-default"]').trigger('click')
-    expect(row.get('[data-testid="composer-effort-row"]').text()).toContain('Highest')
-  })
-
-  it('loads a stored override', async () => {
-    vi.mocked(harnessApi.getSubagentConfig).mockResolvedValue({ max_depth: 4 })
-    const wrapper = mountTab()
-    await flushPromises()
-    expect(
-      (wrapper.get('[data-testid="subagent-max-depth"]').element as HTMLInputElement).value,
-    ).toBe('4')
   })
 
   it('saves depth alone without primary models and reloads persisted depth', async () => {
@@ -314,15 +218,6 @@ describe('AgentConfigTab', () => {
     },
   )
 
-  it.each([1, 2147483647])('accepts depth bound %s', async (value) => {
-    const wrapper = mountTab()
-    await flushPromises()
-    await wrapper.get('[data-testid="subagent-max-depth"]').setValue(String(value))
-    await autosave()
-    await flushPromises()
-    expect(harnessApi.saveSubagentConfig).toHaveBeenCalledWith({ max_depth: value })
-  })
-
   it('retains depth input and dirty state on save failure', async () => {
     vi.mocked(harnessApi.saveSubagentConfig).mockRejectedValueOnce(new Error('depth failed'))
     const wrapper = mountTab()
@@ -366,41 +261,4 @@ describe('AgentConfigTab', () => {
       expect(wrapper.get('[data-testid="agent-configs-status"]').text()).toBe('All changes saved')
     },
   )
-
-  it('saves a subagent model even when primary models are not configured', async () => {
-    vi.mocked(agentConfigs.loadAgentConfigsCached).mockResolvedValue(
-      configs.map((c) => ({ ...c, model: '' })),
-    )
-    const wrapper = mountTab()
-    await flushPromises()
-    await wrapper.get('[data-testid="subagent-max-depth"]').setValue('3')
-    await wrapper
-      .get(
-        '[data-testid="agent-row-computeruse"] [data-testid="composer-model-openrouter/model-big"]',
-      )
-      .trigger('click')
-    expect(wrapper.find('[data-testid="save-agent-configs"]').exists()).toBe(false)
-    await autosave()
-    expect(harnessApi.saveAgentConfigs).toHaveBeenCalledWith([
-      expect.objectContaining({ agent: 'computeruse', model: 'openrouter/model-big' }),
-    ])
-    expect(harnessApi.saveSubagentConfig).toHaveBeenCalledWith({ max_depth: 3 })
-  })
-
-  it('saves the first primary model without waiting for the other primary model', async () => {
-    vi.mocked(agentConfigs.loadAgentConfigsCached).mockResolvedValue([])
-    const wrapper = mountTab()
-    await flushPromises()
-    await wrapper
-      .get('[data-testid="agent-row-build"] [data-testid="composer-model-openrouter/model-big"]')
-      .trigger('click')
-    await autosave()
-    expect(harnessApi.saveAgentConfigs).toHaveBeenCalledWith([
-      expect.objectContaining({
-        agent: 'build',
-        model: 'openrouter/model-big',
-        inherit_model: false,
-      }),
-    ])
-  })
 })

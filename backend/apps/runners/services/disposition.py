@@ -8,12 +8,15 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from apps.accounts.models import APIKeyPermission
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 
-from ..disposition_repository import DispositionRepository, DispositionState
-from ..operations import OperationRepository
+from ..repositories.disposition import (
+    DispositionRepository,
+    DispositionState,
+)
+from ..repositories.lifecycle import OperationRepository
 from .operation_results import apply_result
 from .runner_diagnostics import recovered_message
 
@@ -59,7 +62,7 @@ class DispositionService:
             if (
                 not isinstance(blocked_code, str)
                 or blocked_code not in RECOVERY_BLOCKED_CODES
-                or row.task_type not in {"build_image", "create_image_artifact"}
+                or row.task_type not in {"build_image", "create_image_instance"}
                 or not isinstance(diagnostic, str)
                 or not diagnostic.strip()
                 or not isinstance(evidence.get("instance_id"), str)
@@ -273,7 +276,7 @@ class DispositionService:
                     }.get(evidence.get("workspace_status"), "failed")
                 if current.task_type in {
                     "create_workspace",
-                    "create_workspace_from_image_artifact",
+                    "create_workspace_from_image_instance",
                 }:
                     workspace_status = "failed"
                 elif current.task_type == "remove_workspace":
@@ -297,7 +300,7 @@ class DispositionService:
             )
             if action == "retry":
                 if current.task_type == "resume_workspace":
-                    WindowsLicenseService().admit(repository.workspace())
+                    WindowsLicenseAdmission().admit(repository.workspace())
                 new_id = repository.create_retry(current.retry_count + 1)
                 return {
                     "operation_id": str(new_id),

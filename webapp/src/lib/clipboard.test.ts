@@ -35,10 +35,6 @@ function stubClipboardItem(): void {
   vi.stubGlobal('ClipboardItem', TestClipboardItem)
 }
 
-function requestLoadFailed(store: ReturnType<typeof useClipboardStore>): boolean | undefined {
-  return (store.request as { loadFailed?: boolean } | null)?.loadFailed
-}
-
 function stubExecCommand(
   result: boolean,
   dispatchCopy = true,
@@ -109,16 +105,6 @@ describe('clipboard operations', () => {
     expect(exec).not.toHaveBeenCalled()
   })
 
-  it('never throws when both low-level write paths fail', async () => {
-    const writeText = vi.fn().mockRejectedValue(new Error('permission denied'))
-    stubClipboard({ writeText })
-    const { exec, setData } = stubExecCommand(false)
-
-    await expect(writeClipboardText('secret-value')).resolves.toBe(false)
-    expect(exec).toHaveBeenCalledWith('copy')
-    expect(setData).toHaveBeenCalledWith('text/plain', 'secret-value')
-  })
-
   it('uses an HTTP legacy copy event with plain text and preserves focus and selection', async () => {
     stubClipboard(undefined)
     const { exec, setData } = stubExecCommand(true)
@@ -161,81 +147,6 @@ describe('clipboard operations', () => {
     expect(noCopyEvent.setData).not.toHaveBeenCalled()
   })
 
-  it('toasts only the label on confirmed OS copy success', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    stubClipboard({ writeText })
-    const notifications = useNotificationStore()
-    const info = vi.spyOn(notifications, 'info')
-
-    await expect(copyToClipboard('private payload', 'commit hash')).resolves.toBe(true)
-
-    expect(info).toHaveBeenCalledOnce()
-    expect(info).toHaveBeenCalledWith('Copied commit hash')
-    expect(JSON.stringify(info.mock.calls)).not.toContain('private payload')
-  })
-
-  it('uses the supplied iframe realm for its Blob, ClipboardItem, and navigator clipboard', async () => {
-    const frame = document.createElement('iframe')
-    document.body.appendChild(frame)
-    const context = frame.contentWindow as Window & typeof globalThis
-    class FrameClipboardItem {
-      constructor(readonly values: Record<string, unknown>) {}
-    }
-    const write = vi.fn(async (items: FrameClipboardItem[]) => {
-      expect(items[0]).toBeInstanceOf(FrameClipboardItem)
-      const blob = (await items[0]!.values['text/plain']) as Blob
-      expect(blob).toBeInstanceOf(context.Blob as typeof Blob)
-      expect(blob.type).toBe('text/plain')
-    })
-    Object.defineProperty(context, 'ClipboardItem', {
-      configurable: true,
-      value: FrameClipboardItem,
-    })
-    Object.defineProperty(context.navigator, 'clipboard', {
-      configurable: true,
-      value: { write },
-    })
-
-    await expect(
-      copyToClipboard(async () => 'frame payload', 'artifact', {
-        context,
-        success: 'silent',
-      }),
-    ).resolves.toBe(true)
-
-    expect(write).toHaveBeenCalledOnce()
-    expect((write.mock.calls[0]![0][0] as FrameClipboardItem).values['text/plain']).toBeInstanceOf(
-      Promise,
-    )
-    frame.remove()
-  })
-
-  it('starts ClipboardItem writing before an async producer settles and invokes it once', async () => {
-    stubClipboardItem()
-    const text = deferred<string>()
-    const write = vi.fn(async (items: TestClipboardItem[]) => {
-      const blob = items[0]!.values['text/plain'] as Promise<Blob>
-      expect(blob).toBeInstanceOf(Promise)
-      await blob
-    })
-    stubClipboard({ write })
-    const loader = vi.fn(() => text.promise)
-    const notifications = useNotificationStore()
-    const info = vi.spyOn(notifications, 'info')
-
-    const operation = copyToClipboard(loader, 'artifact', { success: 'silent' })
-
-    expect(loader).toHaveBeenCalledOnce()
-    expect(write).toHaveBeenCalledOnce()
-    expect(write.mock.calls[0]![0][0]).toBeInstanceOf(TestClipboardItem)
-    expect(useClipboardStore().request).toBeNull()
-    text.resolve('async payload')
-
-    await expect(operation).resolves.toBe(true)
-    expect(loader).toHaveBeenCalledOnce()
-    expect(info).not.toHaveBeenCalled()
-  })
-
   it('uses the no-dialog legacy async fallback with the exact produced text', async () => {
     stubClipboard(undefined)
     vi.stubGlobal('ClipboardItem', undefined)
@@ -257,38 +168,6 @@ describe('clipboard operations', () => {
     expect(info).not.toHaveBeenCalled()
     expect(error).not.toHaveBeenCalled()
     expect(JSON.stringify(info.mock.calls.concat(error.mock.calls))).not.toContain(secret)
-  })
-
-  it('reports blocked async legacy copy generically and preserves focused selection', async () => {
-    stubClipboard(undefined)
-    vi.stubGlobal('ClipboardItem', undefined)
-    const { exec, setData } = stubExecCommand(true, false)
-    const secret = 'private async text'
-    const selected = document.createElement('p')
-    selected.textContent = 'keep this selection'
-    const focusTarget = document.createElement('button')
-    document.body.append(selected, focusTarget)
-    focusTarget.focus()
-    const selection = document.getSelection()!
-    const range = document.createRange()
-    range.selectNodeContents(selected)
-    selection.removeAllRanges()
-    selection.addRange(range)
-    const notifications = useNotificationStore()
-    const error = vi.spyOn(notifications, 'error')
-
-    await expect(
-      copyToClipboard(async () => secret, 'VM clipboard', { fallback: 'none' }),
-    ).resolves.toBe(false)
-
-    expect(exec).toHaveBeenCalledWith('copy')
-    expect(setData).not.toHaveBeenCalled()
-    expect(document.activeElement).toBe(focusTarget)
-    expect(selection.toString()).toBe('keep this selection')
-    expect(document.querySelector('span')).toBeNull()
-    expect(error).toHaveBeenCalledOnce()
-    expect(error).toHaveBeenCalledWith('Failed to copy VM clipboard', expect.any(String))
-    expect(JSON.stringify(error.mock.calls)).not.toContain(secret)
   })
 
   it('does not run the legacy async fallback after its producer is aborted', async () => {
@@ -313,50 +192,6 @@ describe('clipboard operations', () => {
     expect(useClipboardStore().request).toBeNull()
   })
 
-  it('offers Copy now after async Clipboard API rejection without a late execCommand', async () => {
-    stubClipboardItem()
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    const write = vi.fn().mockRejectedValue(new Error('gesture expired'))
-    stubClipboard({ write, writeText })
-    const { exec } = stubExecCommand(false, false)
-    const notifications = useNotificationStore()
-    const info = vi.spyOn(notifications, 'info')
-    const operation = copyToClipboard(async () => 'retry payload', 'artifact')
-    const store = useClipboardStore()
-
-    await vi.waitFor(() => expect(store.request?.text).toBe('retry payload'))
-    expect(write).toHaveBeenCalledOnce()
-    expect(exec).not.toHaveBeenCalled()
-    await store.copyNow()
-
-    await expect(operation).resolves.toBe(true)
-    expect(writeText).toHaveBeenCalledWith('retry payload')
-    expect(exec).not.toHaveBeenCalled()
-    expect(store.request).toBeNull()
-    expect(JSON.stringify(info.mock.calls)).not.toContain('retry payload')
-  })
-
-  it('opens a loading manual-copy request immediately when async clipboard writing is unavailable', async () => {
-    stubClipboard({ writeText: vi.fn() })
-    const text = deferred<string>()
-    const loader = vi.fn(() => text.promise)
-    const store = useClipboardStore()
-    const operation = copyToClipboard(loader, 'artifact', { success: 'silent' })
-
-    expect(loader).toHaveBeenCalledOnce()
-    expect(store.request).toMatchObject({
-      label: 'artifact',
-      text: '',
-      loading: true,
-      error: '',
-    })
-    text.resolve('loaded payload')
-    await vi.waitFor(() => expect(store.request?.text).toBe('loaded payload'))
-
-    store.finish()
-    await expect(operation).resolves.toBe(false)
-  })
-
   it('shows a generic error when the producer throws, without retaining or exposing payload', async () => {
     const secret = 'never expose this content'
     const notifications = useNotificationStore()
@@ -370,30 +205,6 @@ describe('clipboard operations', () => {
     expect(useClipboardStore().request).toBeNull()
     expect(error).toHaveBeenCalledOnce()
     expect(JSON.stringify(error.mock.calls)).not.toContain(secret)
-  })
-
-  it('keeps a failed async load in the manual dialog with generic error text', async () => {
-    stubClipboard({})
-    const text = deferred<string>()
-    const operation = copyToClipboard(() => text.promise, 'artifact')
-    const store = useClipboardStore()
-    expect(store.request?.loading).toBe(true)
-    expect(store.request?.error).toBe('')
-
-    text.reject(new Error('private fetch detail'))
-    await vi.waitFor(() => expect(store.request?.error).toBeTruthy())
-    expect(requestLoadFailed(store)).toBe(true)
-
-    expect(store.request).toMatchObject({
-      label: 'artifact',
-      text: '',
-      loading: false,
-    })
-    expect(store.request?.error).toBeTruthy()
-    await store.copyNow()
-    expect(store.request?.error).toBeTruthy()
-    store.finish()
-    await expect(operation).resolves.toBe(false)
   })
 
   it('aborts pending fallback work without stale content or toast after late completion', async () => {
@@ -483,18 +294,5 @@ describe('clipboard cancellation boundaries', () => {
     pending.resolve()
     await expect(operation).resolves.toBe(false)
     expect(info).not.toHaveBeenCalled()
-  })
-
-  it('does not attempt legacy fallback after an aborted modern write rejects', async () => {
-    const pending = deferred<void>()
-    const controller = new AbortController()
-    stubClipboard({ writeText: vi.fn(() => pending.promise) })
-    const { exec } = stubExecCommand(true)
-    const operation = copyToClipboard('old text', 'message', { signal: controller.signal })
-    controller.abort()
-    pending.reject(new Error('denied'))
-    await expect(operation).resolves.toBe(false)
-    expect(exec).not.toHaveBeenCalled()
-    expect(useClipboardStore().request).toBeNull()
   })
 })

@@ -15,9 +15,10 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.organizations.models import Membership, Organization
 
+from ..delivery import NotificationDelivery
 from ..models import MobileDevice, PushDelivery
-from ..providers import DeliveryResult
-from ..services import NotificationService
+from ..outbox import NotificationOutbox
+from ..proxy import DeliveryResult
 from ..worker import NotificationWorker
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -62,12 +63,12 @@ def test_enqueue_requires_active_owner_membership_and_recent_registration(
     _, user, _, _, message = setup
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
-    MobileDevice.objects.filter(id=device.id).update(encrypted_activity_token="token")
+    MobileDevice.objects.filter(id=device.id).update(encrypted_activity_handle="handle")
     change_recipient(user, device, state, now)
     message.completed_at = now
     message.save(update_fields=["completed_at"])
 
-    NotificationService().record_finished(message.id)
+    NotificationOutbox().record_finished(message.id)
 
     kinds = set(PushDelivery.objects.values_list("kind", flat=True))
     assert kinds == ({"alert", "activity"} if eligible else set())
@@ -87,22 +88,19 @@ def test_delivery_rechecks_recipient_after_enqueue(
     monkeypatch.setattr(timezone, "now", lambda: now)
     message.completed_at = now
     message.save(update_fields=["completed_at"])
-    transport = SimpleNamespace(
-        send_apns=AsyncMock(return_value=DeliveryResult("sent"))
-    )
-    service = NotificationService(providers=transport)
-    service.record_finished(message.id)
+    transport = SimpleNamespace(send=AsyncMock(return_value=DeliveryResult("sent")))
+    NotificationOutbox().record_finished(message.id)
     job = PushDelivery.objects.get(kind="alert")
     change_recipient(user, device, state, now)
 
-    result = asyncio.run(service.deliver(job))
+    result = asyncio.run(NotificationDelivery(transport).deliver(job))
 
     assert result == (
         DeliveryResult("sent")
         if eligible
         else DeliveryResult("failed", "registration_expired")
     )
-    assert transport.send_apns.call_count == int(eligible)
+    assert transport.send.call_count == int(eligible)
 
 
 def test_activity_without_owner_does_not_enqueue_notifications(
@@ -112,15 +110,15 @@ def test_activity_without_owner_does_not_enqueue_notifications(
     message = setup[4]
     message.completed_at = timezone.now()
     message.save(update_fields=["completed_at"])
-    service = NotificationService()
-    conversation, assistant = service.activity.message_source(message.id)
+    outbox = NotificationOutbox()
+    conversation, assistant = outbox.activity.message_source(message.id)
     monkeypatch.setattr(
-        service.activity,
+        outbox.activity,
         "message_source",
         lambda _: (replace(conversation, workspace_owner_id=None), assistant),
     )
 
-    service.record_finished(message.id)
+    outbox.record_finished(message.id)
 
     assert not PushDelivery.objects.exists()
 
@@ -133,7 +131,7 @@ def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr("apps.notifications.worker.time.monotonic", lambda: 1000.0)
-    monkeypatch.setattr("apps.notifications.worker.time.time", lambda: 1200.0)
+    monkeypatch.setattr("apps.notifications.outbox.time.time", lambda: 1200.0)
     devices = {}
     for name, fields in {
         "fresh": {},
@@ -143,16 +141,15 @@ def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
         },
         "android": {"platform": "android"},
         "disabled": {"live_activities_enabled": False},
-        "no_token": {"encrypted_activity_token": ""},
+        "no_handle": {"encrypted_activity_handle": ""},
     }.items():
         devices[name] = MobileDevice.objects.create(
             organization=org,
             user=user,
-            app_id="com.opencuria.mobile.dev",
             **{
                 "platform": "ios",
                 "live_activities_enabled": True,
-                "encrypted_activity_token": "token",
+                "encrypted_activity_handle": "handle",
                 "last_seen_at": now,
                 **fields,
             },
@@ -169,11 +166,12 @@ def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
     PushDelivery.objects.filter(id=expired.id).update(
         created_at=now - timedelta(days=2, microseconds=1)
     )
-    service = NotificationService()
-    service.process_one = AsyncMock(side_effect=asyncio.CancelledError)
+    delivery = SimpleNamespace(
+        process_one=AsyncMock(side_effect=asyncio.CancelledError)
+    )
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(NotificationWorker(service=service)._run())
+        asyncio.run(NotificationWorker._run(NotificationOutbox(), delivery))
 
     assert not MobileDevice.objects.filter(id=devices["stale"].id).exists()
     assert MobileDevice.objects.filter(id=devices["boundary"].id).exists()
@@ -188,27 +186,3 @@ def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
         job.kind == "activity" and job.payload == {"organization_id": str(org.id)}
         for job in heartbeats
     )
-
-
-def test_worker_schedules_only_notification_service_operations(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The ASGI worker needs no persistence or harness activity ports."""
-    monkeypatch.setattr("apps.notifications.worker.time.monotonic", lambda: 1000.0)
-    monkeypatch.setattr("apps.notifications.worker.time.time", lambda: 1200.0)
-    monkeypatch.setattr(
-        "apps.notifications.worker.asyncio.sleep",
-        AsyncMock(side_effect=AssertionError("Unexpected worker error or idle wait")),
-    )
-    service = SimpleNamespace(
-        repair=AsyncMock(),
-        record_heartbeat=AsyncMock(),
-        process_one=AsyncMock(side_effect=asyncio.CancelledError),
-    )
-
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(NotificationWorker(service=service)._run())
-
-    service.repair.assert_awaited_once_with()
-    service.record_heartbeat.assert_awaited_once_with()
-    service.process_one.assert_awaited_once_with()

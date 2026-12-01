@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
-
-import { buildRenderBlocks, wrapFinishedWork } from "../src/harnessBlocks";
 import type { HarnessMessage, HarnessPart } from "../src/harness";
 import {
   applyPartDelta,
   hasDeliveredSteer,
-  mergeBusyFetchedMessages,
   steerPartId,
 } from "../src/harnessReducer";
+import { mergeBusyFetchedMessages } from "../src/harnessSnapshots";
 
 function makePart(
   type: HarnessPart["type"],
@@ -138,45 +136,5 @@ describe("shared harness steering", () => {
       output: "Use pnpm",
       meta: { steer_id: "steer-1" },
     });
-  });
-
-  it("keeps delivered steers outside work groups and finished work cards", () => {
-    const parts = [
-      makePart("text", { id: "text-1", output: "Working" }),
-      makePart("tool", { id: "tool-1", input: { tool: "read" } }),
-      makePart("tool", { id: "tool-2", input: { tool: "write" } }),
-      makePart("steer", {
-        id: "steer-1",
-        output: "Use pnpm",
-        meta: { steer_id: "steer-1" },
-      }),
-      makePart("tool", { id: "tool-3", input: { tool: "read" } }),
-      makePart("tool", { id: "tool-4", input: { tool: "write" } }),
-      makePart("text", { id: "text-2", output: "Done" }),
-    ];
-
-    const flat = buildRenderBlocks(parts);
-    expect(flat.map((block) => block.kind)).toEqual([
-      "text",
-      "group",
-      "steer",
-      "group",
-      "text",
-    ]);
-
-    const wrapped = wrapFinishedWork(flat);
-    expect(wrapped.map((block) => block.kind)).toEqual([
-      "workedFor",
-      "steer",
-      "workedFor",
-      "text",
-    ]);
-    for (const block of wrapped) {
-      if (block.kind === "workedFor") {
-        expect(block.blocks.some((inner) => inner.kind === "steer")).toBe(
-          false,
-        );
-      }
-    }
   });
 });

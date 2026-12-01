@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildWorkspaceReferenceMarkdown,
   classifyWorkspaceFile,
-  extractWorkspacePathReferences,
   resolveWorkspaceFilePath,
   resolveWorkspaceLinkPath,
-  resolveWorkspaceMediaPath,
 } from '@opencuria/chat-core/workspaceFileRefs'
 
 describe('workspaceFileRefs', () => {
@@ -17,37 +14,7 @@ describe('workspaceFileRefs', () => {
     expect(classifyWorkspaceFile('noext', 'text/plain')).toBe('text')
   })
 
-  it('builds markdown references by kind', () => {
-    expect(buildWorkspaceReferenceMarkdown('cat.png', '/workspace/cat.png', 'image')).toBe(
-      '![cat.png](/workspace/cat.png)',
-    )
-    expect(buildWorkspaceReferenceMarkdown('notes.txt', '/workspace/notes.txt', 'text')).toBe(
-      '[notes.txt](/workspace/notes.txt)',
-    )
-  })
-
-  it('resolves relative and absolute dests under /workspace', () => {
-    expect(resolveWorkspaceMediaPath('cat.png')).toBe('/workspace/cat.png')
-    expect(resolveWorkspaceMediaPath('./cat.png')).toBe('/workspace/cat.png')
-    expect(resolveWorkspaceMediaPath('screenshots/login.png')).toBe(
-      '/workspace/screenshots/login.png',
-    )
-    expect(resolveWorkspaceMediaPath('/workspace/cat.png')).toBe('/workspace/cat.png')
-    expect(resolveWorkspaceMediaPath('cat.png "kitten"')).toBe('/workspace/cat.png')
-    expect(resolveWorkspaceMediaPath('<screenshots/login.png>')).toBe(
-      '/workspace/screenshots/login.png',
-    )
-  })
-
-  it('decodes markdown dests once but keeps literal file paths as they are', () => {
-    expect(resolveWorkspaceMediaPath('screenshots/my%20shot.png')).toBe(
-      '/workspace/screenshots/my shot.png',
-    )
-    expect(resolveWorkspaceMediaPath('<screenshots/my shot.png> "title"')).toBe(
-      '/workspace/screenshots/my shot.png',
-    )
-    expect(resolveWorkspaceMediaPath('a%252e.png')).toBe('/workspace/a%2e.png')
-    expect(resolveWorkspaceMediaPath('%2e%2e/etc/passwd.png')).toBeNull()
+  it('keeps literal file paths as they are and rejects escapes', () => {
     expect(resolveWorkspaceFilePath('/workspace/my shot.png')).toBe('/workspace/my shot.png')
     expect(resolveWorkspaceFilePath('/workspace/100%25 #1?.png')).toBe(
       '/workspace/100%25 #1?.png',
@@ -56,15 +23,9 @@ describe('workspaceFileRefs', () => {
     expect(resolveWorkspaceFilePath('/workspace/a\u0000.png')).toBeNull()
   })
 
-  it('rejects remote URLs and sandbox escapes', () => {
-    expect(resolveWorkspaceMediaPath('https://example.com/a.png')).toBeNull()
-    expect(resolveWorkspaceMediaPath('data:image/png;base64,AAAA')).toBeNull()
-    expect(resolveWorkspaceMediaPath('../etc/passwd.png')).toBeNull()
-    expect(resolveWorkspaceMediaPath('/tmp/x.png')).toBeNull()
-    expect(resolveWorkspaceMediaPath('/workspace/../etc/passwd.png')).toBeNull()
-  })
-
   it.each([
+    ['cat.png', '/workspace/cat.png'],
+    ['./cat.png', '/workspace/cat.png'],
     ['sb-laden-konzept/sb-laden-konzept.pdf', '/workspace/sb-laden-konzept/sb-laden-konzept.pdf'],
     ['./docs/../README.md', '/workspace/README.md'],
     ['/workspace/docs/plan.pdf', '/workspace/docs/plan.pdf'],
@@ -105,6 +66,7 @@ describe('workspaceFileRefs', () => {
     'blob:abc',
     'javascript:alert(1)',
     '../etc/passwd',
+    '/workspace/../etc/passwd',
     '/workspace-other/plan.pdf',
     '/tmp/plan.pdf',
     '/workspace/%2e%2e/etc/passwd',
@@ -119,17 +81,5 @@ describe('workspaceFileRefs', () => {
     'docs%5cplan.pdf',
   ])('does not treat %s as a workspace file link', (href) => {
     expect(resolveWorkspaceLinkPath(href)).toBeNull()
-  })
-
-  it('extracts workspace path references from markdown', () => {
-    const refs = extractWorkspacePathReferences(
-      '![img](/workspace/pic.png)\n[file](/workspace/doc.txt)\n[web](https://example.com)\n![shot](screenshots/a.png)',
-    )
-
-    expect(refs).toEqual([
-      { path: '/workspace/pic.png', label: 'img', isMediaMarkdown: true },
-      { path: '/workspace/doc.txt', label: 'file', isMediaMarkdown: false },
-      { path: '/workspace/screenshots/a.png', label: 'shot', isMediaMarkdown: true },
-    ])
   })
 })

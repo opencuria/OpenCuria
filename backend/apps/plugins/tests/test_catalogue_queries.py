@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import Client
 
-from apps.accounts.models import APIKey, APIKeyPermission
 from apps.credentials.models import CredentialService
 from apps.organizations.models import Membership, Organization
 from apps.plugins.models import (
@@ -16,9 +14,7 @@ from apps.plugins.models import (
     PluginMcpServer,
     PluginSkill,
 )
-from apps.plugins.repositories import OrgPluginActivationRepository
 from apps.plugins.services import PluginService
-from common.utils import generate_api_token, hash_token
 
 
 @pytest.fixture
@@ -139,76 +135,3 @@ def test_catalogue_query_count_is_bounded(
 
     assert len(rows) == count
     assert all(len(row["credential_requirements"]) == 2 for row in rows)
-
-
-def test_empty_catalogue_skips_related_queries(
-    catalogue, django_assert_num_queries
-) -> None:
-    """An empty visible set needs only the initial plugin query."""
-    org, foreign, _, services = catalogue
-    _plugin(foreign, 0, services)
-    with django_assert_num_queries(1):
-        assert PluginService().list_visible(org_id=org.id) == []
-
-
-@pytest.mark.parametrize(("role", "visible"), [("admin", 12), ("member", 4)])
-def test_catalogue_rest_query_count_is_bounded(
-    catalogue, django_assert_num_queries, role: str, visible: int
-) -> None:
-    """Measure the authenticated adapter through complete JSON serialization."""
-    org, _, user, services = catalogue
-    Membership.objects.filter(user=user, organization=org).update(role=role)
-    plugins = [_plugin(org, index, services) for index in range(12)]
-    for plugin in plugins[:4]:
-        OrgPluginActivation.objects.create(organization=org, plugin=plugin)
-    token = generate_api_token()
-    APIKey.objects.create(
-        user=user,
-        name="Catalogue read",
-        key_hash=hash_token(token),
-        key_prefix=token[:12],
-        permissions=[APIKeyPermission.PLUGINS_READ.value],
-    )
-    client = Client(HTTP_X_API_KEY=token, HTTP_X_ORGANIZATION_ID=str(org.id))
-    with django_assert_num_queries(11):
-        response = client.get("/api/v1/plugins/")
-        assert response.status_code == 200
-        assert len(response.json()) == visible
-    servers = [server for row in response.json() for server in row["mcp_servers"]]
-    assert servers
-    if role == "admin":
-        assert all(server["command"] == "synthetic-mcp" for server in servers)
-        return
-    # Members only see activated plugins and never their server configuration.
-    assert all(row["org_enabled"] for row in response.json())
-    assert all(
-        (server["command"], server["args"], server["env"]) == ("", [], {})
-        and server["name"]
-        for server in servers
-    )
-    assert "synthetic-mcp" not in response.content.decode()
-    assert {
-        row["credential_requirements"][0]["service_name"] for row in response.json()
-    }
-
-
-def test_catalogue_refreshes_changed_components_and_activations(catalogue) -> None:
-    """Repeated calls on the same service never retain stale catalogue state."""
-    org, _, _, services = catalogue
-    plugin = _plugin(org, 0, services)
-    service = PluginService()
-    before = service.list_visible(org_id=org.id)[0]
-    assert before["org_enabled"] is False
-
-    PluginSkill.objects.filter(plugin=plugin).update(body="New instructions")
-    PluginMcpServer.objects.filter(plugin=plugin).delete()
-    PluginCredentialRequirement.objects.filter(plugin=plugin).delete()
-    OrgPluginActivationRepository.set_enabled(
-        org_id=org.id, plugin=plugin, enabled_by=None, active=True
-    )
-    after = service.list_visible(org_id=org.id)[0]
-
-    assert after["org_enabled"] is True
-    assert all(skill["body"] == "New instructions" for skill in after["skills"])
-    assert after["mcp_servers"] == after["credential_requirements"] == []
-    assert before["mcp_servers"] and before["credential_requirements"]

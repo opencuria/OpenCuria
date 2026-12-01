@@ -197,31 +197,45 @@ export function validateCronExpression(value: string): string | null {
   return null;
 }
 
-type LocalParts = Record<"year" | "month" | "day" | "hour" | "minute", number>;
+export type ZonedParts = Record<
+  "year" | "month" | "day" | "hour" | "minute",
+  number
+>;
+
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
 
 function zoneFormatter(
   timezone: string,
-): ((instant: Date) => LocalParts) | null {
-  let formatter: Intl.DateTimeFormat;
-  try {
-    formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-      hour: "numeric",
-      minute: "numeric",
-      hourCycle: "h23",
-    });
-  } catch {
-    return null;
+): ((instant: Date) => ZonedParts) | null {
+  let formatter = zoneFormatters.get(timezone);
+  if (!formatter) {
+    try {
+      formatter = new Intl.DateTimeFormat("en-US", {
+        timeZone: timezone,
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        hourCycle: "h23",
+      });
+    } catch {
+      return null;
+    }
+    zoneFormatters.set(timezone, formatter);
   }
+  const zoned = formatter;
   return (instant) =>
     Object.fromEntries(
-      formatter
+      zoned
         .formatToParts(instant)
         .map((part) => [part.type, Number(part.value)]),
-    ) as LocalParts;
+    ) as ZonedParts;
+}
+
+/** Wall-clock date and time of an instant in an IANA zone; null for an unknown zone. */
+export function zonedParts(instant: Date, timezone: string): ZonedParts | null {
+  return zoneFormatter(timezone)?.(instant) ?? null;
 }
 
 /**

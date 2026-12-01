@@ -5,7 +5,6 @@ import {
   computerUseSummary,
   hydrateHarnessPart,
   parseToolArguments,
-  resolveToolName,
   toolDisplayLabel,
   truncatePreview,
 } from '@opencuria/chat-core/toolDisplay'
@@ -23,19 +22,6 @@ function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
 }
 
 describe('parseToolArguments', () => {
-  it('parses a JSON argument string', () => {
-    const part = makePart({
-      input: { tool: 'read', arguments: '{"path":"/workspace/a.ts"}' },
-    })
-    expect(parseToolArguments(part)).toEqual({ path: '/workspace/a.ts' })
-  })
-
-  it('accepts an already-parsed arguments object', () => {
-    const part = makePart({
-      input: { tool: 'bash', arguments: { command: 'ls' } },
-    })
-    expect(parseToolArguments(part)).toEqual({ command: 'ls' })
-  })
 
   it('returns {} for missing or invalid arguments', () => {
     expect(parseToolArguments(makePart())).toEqual({})
@@ -44,10 +30,6 @@ describe('parseToolArguments', () => {
 })
 
 describe('resolveToolName / hydrateHarnessPart', () => {
-  it('prefers part.tool then input.tool', () => {
-    expect(resolveToolName(makePart({ tool: 'read' }))).toBe('read')
-    expect(resolveToolName(makePart({ input: { tool: 'bash' } }))).toBe('bash')
-  })
 
   it('hydrates tool from input after a parts reload', () => {
     const hydrated = hydrateHarnessPart(
@@ -58,13 +40,6 @@ describe('resolveToolName / hydrateHarnessPart', () => {
 })
 
 describe('toolDisplayLabel', () => {
-  it('labels reasoning as Thought', () => {
-    expect(toolDisplayLabel(makePart({ type: 'reasoning', output: 'hmm' }))).toBe('Thought')
-  })
-
-  it('prefers the persisted title', () => {
-    expect(toolDisplayLabel(makePart({ tool: 'read', title: 'Read a.ts' }))).toBe('Read a.ts')
-  })
 
   it('falls back to argument-derived labels', () => {
     expect(

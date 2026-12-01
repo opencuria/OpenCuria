@@ -17,7 +17,9 @@ const bundled = await build({
   target: 'node22',
   banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
 });
-await copyFile(path.join(root, 'native/linux.py'), path.join(output, 'linux.py'));
+// The Linux driver ships as flat modules next to its entry point linux.py.
+const driver = (await readdir(path.join(root, 'native'))).filter(name => name.endsWith('.py')).sort();
+for (const name of driver) await copyFile(path.join(root, 'native', name), path.join(output, name));
 const packages = new Set();
 for (const input of Object.keys(bundled.metafile.inputs)) {
   if (!input.includes('node_modules')) continue;
@@ -39,9 +41,9 @@ for (const directory of [...packages].sort()) {
   }
   if (!licenses.length) throw new Error(`Missing license notice for ${pkg.name}`);
 }
-await writeFile(path.join(output, 'NOTICES.txt'), notices.join('\n\n')); 
+await writeFile(path.join(output, 'NOTICES.txt'), notices.join('\n\n'));
 const files = {};
-for (const name of ['server.js', 'worker.js', 'linux.py', 'NOTICES.txt']) {
+for (const name of ['server.js', 'worker.js', ...driver, 'NOTICES.txt']) {
   files[name] = createHash('sha256').update(await readFile(path.join(output, name))).digest('hex');
 }
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));

@@ -36,11 +36,13 @@ class ScheduledTaskRepository:
         *, organization_id: uuid.UUID, owner_id: int
     ) -> list[ScheduledTask]:
         return list(
-            ScheduledTaskRepository._with_run_state().filter(
+            ScheduledTaskRepository._with_run_state()
+            .filter(
                 organization_id=organization_id,
                 owner_id=owner_id,
                 is_deleted=False,
-            ).select_related("workspace")
+            )
+            .select_related("workspace")
         )
 
     @staticmethod
@@ -84,33 +86,29 @@ class ScheduledTaskRepository:
         Runs under the harness admission locks before the chat is discarded;
         False keeps the chat because the claim started or another run uses it.
         """
-        claim = ScheduledTaskRun.objects.select_for_update().filter(
-            pk=run_id,
-            scheduled_task_id=task_id,
-            session_id=session_id,
-            status=ScheduledTaskRun.Status.CLAIMED,
-            started_at__isnull=True,
-            assistant_message__isnull=True,
-        ).first()
+        claim = (
+            ScheduledTaskRun.objects.select_for_update()
+            .filter(
+                pk=run_id,
+                scheduled_task_id=task_id,
+                session_id=session_id,
+                status=ScheduledTaskRun.Status.CLAIMED,
+                started_at__isnull=True,
+                assistant_message__isnull=True,
+            )
+            .first()
+        )
         if claim is None:
             return False
-        if ScheduledTaskRun.objects.filter(session_id=session_id).exclude(
-            pk=run_id
-        ).exists():
+        if (
+            ScheduledTaskRun.objects.filter(session_id=session_id)
+            .exclude(pk=run_id)
+            .exists()
+        ):
             return False
         claim.session = None
         claim.save(update_fields=["session"])
         return True
-
-    @staticmethod
-    def has_active_run(task_id: uuid.UUID) -> bool:
-        return ScheduledTaskRun.objects.filter(
-            scheduled_task_id=task_id,
-            status__in=[
-                ScheduledTaskRun.Status.CLAIMED,
-                ScheduledTaskRun.Status.RUNNING,
-            ],
-        ).exists()
 
     @staticmethod
     def list_runs(task: ScheduledTask, *, limit: int = 100) -> list[ScheduledTaskRun]:
@@ -136,9 +134,7 @@ class ScheduledTaskRepository:
         return list(
             ScheduledTask.objects.filter(
                 enabled=True, is_deleted=False, next_run_at__lte=now
-            ).order_by(
-                "next_run_at"
-            )[:100]
+            ).order_by("next_run_at")[:100]
         )
 
     @staticmethod
@@ -229,7 +225,9 @@ class ScheduledTaskRepository:
                     finished_at=timezone.now() if active else None,
                     reason="task_already_active" if active else "",
                     error=(
-                        "This scheduled task already has an active run" if active else ""
+                        "This scheduled task already has an active run"
+                        if active
+                        else ""
                     ),
                 )
                 fields = ScheduledTaskRepository._advance_fields(next_run_at)
@@ -341,14 +339,17 @@ class ScheduledTaskRepository:
     def pending_completion_checks() -> list[ScheduledTaskRun]:
         """Keep completion-triggered auto-stop checks durable after eager settlement."""
         return list(
-            ScheduledTaskRun.objects.filter(completion_check_pending=True)
-            .select_related("scheduled_task", "session")
+            ScheduledTaskRun.objects.filter(
+                completion_check_pending=True
+            ).select_related("scheduled_task", "session")
         )
 
     @staticmethod
     def clear_completion_check(run_id: uuid.UUID) -> None:
         """Consume a successful completion check, including a policy no-op."""
-        ScheduledTaskRun.objects.filter(id=run_id).update(completion_check_pending=False)
+        ScheduledTaskRun.objects.filter(id=run_id).update(
+            completion_check_pending=False
+        )
 
     @staticmethod
     @contextmanager

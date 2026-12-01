@@ -1,0 +1,3 @@
+# Tests only; the image installs requirements.txt and CI lints with pinned Ruff.
+-r requirements.txt
+pytest>=9.0.3

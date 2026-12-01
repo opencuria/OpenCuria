@@ -7,7 +7,8 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import SettingsSection from './SettingsSection.vue'
 import AutosaveStatus from './AutosaveStatus.vue'
 import { useAutosave } from '@/composables/useAutosave'
-import { getComputerUseConfig, saveComputerUseConfig, type ComputerUseConfig } from '@/services/harness.api'
+import { getComputerUseConfig, saveComputerUseConfig } from '@/services/harness.api'
+import { type ComputerUseConfig } from '@opencuria/client/types/harness'
 
 const loading = ref(true)
 const error = ref('')

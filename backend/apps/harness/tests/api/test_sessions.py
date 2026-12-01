@@ -1,0 +1,954 @@
+"""Tests for M6 harness REST contracts: auth, scope, key permissions."""
+
+from __future__ import annotations
+
+import json
+import uuid
+
+import pytest
+
+from apps.accounts.models import APIKeyPermission
+from apps.harness.api import common as harness_api
+from apps.harness.harness_service import HarnessService
+from apps.harness.interactions.repositories import QuestionRequestRepository
+from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.permissions.repositories import PermissionRequestRepository
+from apps.harness.permissions.service import PermissionService
+from apps.harness.providers.base import Delta, Usage
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.tests.fakes import FakeProvider, drop_emit
+from apps.harness.tests.helpers import api_client
+from common.exceptions import ServiceUnavailableError
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+READ = [APIKeyPermission.HARNESS_READ.value]
+RUN = [APIKeyPermission.HARNESS_RUN.value]
+PERMS = [APIKeyPermission.HARNESS_PERMISSIONS.value]
+
+
+def test_create_session_returns_busy_without_waiting(api_setup, monkeypatch):
+    """POST sessions returns immediately with busy status (fire-and-forget)."""
+    import asyncio as _asyncio
+
+    class SlowProvider(FakeProvider):
+        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+            await _asyncio.sleep(2)
+            yield Delta(text="slow", usage=Usage(1, 1, 2))
+
+    service = HarnessService(
+        permissions=PermissionService(
+            evaluator=PermissionEvaluator(global_rules={"*": "allow"})
+        ),
+        emit=drop_emit,
+        provider_factory=lambda _org: SlowProvider(),
+    )
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "hello", "agent_name": "build", "mode": "build"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 201, response.content[:500]
+    body = response.json()
+    assert body["status"] == "busy"
+
+
+def test_create_session_invalid_mode_is_400(api_setup, fake_harness_service):
+    """Unknown mode/agent is a validation error, not a 500."""
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "hi", "mode": "turbo"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 400
+
+
+def test_foreign_workspace_is_404(api_setup, fake_harness_service):
+    """Owner scoping: another user's workspace reads as not found."""
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.post(
+        f"/api/v1/workspaces/{api_setup['foreign'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "hi"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 404
+
+
+def test_missing_key_permission_is_403(api_setup, fake_harness_service):
+    """A key without harness:run cannot create sessions."""
+    client = api_client(
+        user=api_setup["owner"],
+        org=api_setup["org"],
+        permissions=[APIKeyPermission.WORKSPACES_READ.value],
+    )
+    response = client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "hi"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 403
+    assert response.json()["code"] == "permission_denied"
+
+
+def test_timeline_todos_abort_flow(api_setup, fake_harness_service):
+    """Timeline, todos and abort endpoints honor read/run permissions."""
+    run_client = api_client(
+        user=api_setup["owner"], org=api_setup["org"], permissions=RUN
+    )
+    created = run_client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "flow"}),
+        content_type="application/json",
+    )
+    assert created.status_code == 201
+    session_id = created.json()["id"]
+
+    read_client = api_client(
+        user=api_setup["owner"], org=api_setup["org"], permissions=READ
+    )
+    timeline = read_client.get(f"/api/v1/harness/sessions/{session_id}/timeline")
+    assert timeline.status_code == 200
+    assert "messages" in timeline.json()
+    assert timeline.json()["permissions"] == []
+    assert timeline.json()["questions"] == []
+    removed = read_client.get(f"/api/v1/harness/sessions/{session_id}/parts")
+    assert removed.status_code == 404
+
+    todos = read_client.get(f"/api/v1/harness/sessions/{session_id}/todos")
+    assert todos.status_code == 200
+    assert todos.json() == []
+
+    denied = read_client.post(f"/api/v1/harness/sessions/{session_id}/abort")
+    assert denied.status_code == 403
+
+    stranger_client = api_client(
+        user=api_setup["stranger"], org=api_setup["org"], permissions=RUN
+    )
+    foreign = stranger_client.post(f"/api/v1/harness/sessions/{session_id}/abort")
+    assert foreign.status_code == 404
+
+    abort = run_client.post(f"/api/v1/harness/sessions/{session_id}/abort")
+    assert abort.status_code == 200
+
+
+@pytest.mark.parametrize("harness_id", ["native", "claude", "codex"])
+def test_timeline_projects_parts_and_detail_endpoint_is_session_scoped(
+    api_setup, fake_harness_service, harness_id
+):
+    """Timeline omits detail fields; explicit expansion loads one owned part."""
+    session = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="timeline",
+    )
+    session.harness_id = harness_id
+    session.save(update_fields=["harness_id"])
+    assistant = HarnessMessageRepository.create(
+        session_id=session.id, role="assistant", content="answer", harness_id=harness_id
+    )
+    text_part = HarnessPartRepository.create(
+        message_id=assistant.id,
+        type="text",
+        state="completed",
+        output="answer",
+    )
+    tool = HarnessPartRepository.create(
+        message_id=assistant.id,
+        type="tool",
+        state="completed",
+        call_id="call-1",
+        title="Read a.txt",
+        input={"tool": "read", "arguments": '{"path":"a.txt"}'},
+        output="large tool output",
+        meta={"step": 2, "attachments": [{"url": "data:image/png;base64,SECRET"}]},
+    )
+    patch = HarnessPartRepository.create(
+        message_id=assistant.id,
+        type="patch",
+        state="completed",
+        title="Patch src/a.py",
+        output="--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-old\n+new",
+        meta={"path": "src/a.py", "old_content": "old copy", "new_content": "new copy"},
+    )
+    patch.display["_reasoning_line"] = "internal incremental state"
+    patch.save(update_fields=["display"])
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=READ)
+    timeline = client.get(f"/api/v1/harness/sessions/{session.id}/timeline")
+    assert timeline.status_code == 200
+    envelope = timeline.json()
+    assert envelope["session"]["harness_id"] == harness_id
+    assert {message["harness_id"] for message in envelope["messages"]} == {harness_id}
+    assert {"session", "messages", "permissions", "questions"} <= envelope.keys()
+    assistant_view = next(
+        item for item in envelope["messages"] if item["id"] == str(assistant.id)
+    )
+    # Timeline clients reconstruct assistant text exclusively from ordered parts.
+    assert assistant_view["content"] == ""
+    assert (
+        next(
+            item for item in assistant_view["parts"] if item["id"] == str(text_part.id)
+        )["output"]
+        == "answer"
+    )
+    empty_assistant = HarnessMessageRepository.create(
+        session_id=session.id,
+        role="assistant",
+        content="aggregate assistant content must not leak",
+        harness_id=harness_id,
+    )
+    empty_timeline = client.get(
+        f"/api/v1/harness/sessions/{session.id}/timeline"
+    ).json()
+    empty_view = next(
+        item
+        for item in empty_timeline["messages"]
+        if item["id"] == str(empty_assistant.id)
+    )
+    assert empty_view["content"] == ""
+    assert empty_view["parts"] == []
+    parts = assistant_view["parts"]
+    tool_view = next(item for item in parts if item["id"] == str(tool.id))
+    assert tool_view["detail_loaded"] is False
+    assert tool_view["tool"] == "read"
+    assert tool_view["input"] == {"tool": "read"}
+    assert tool_view["output"] == ""
+    assert tool_view["meta"] == {}
+    patch_view = next(item for item in parts if item["id"] == str(patch.id))
+    assert len(patch_view["display"]["preview"]) <= 4
+    assert patch_view["display"]["additions"] == 1
+    assert patch_view["display"]["deletions"] == 1
+    assert "_reasoning_line" not in patch_view["display"]
+
+    # Newly persisted questions retain their compact question/answer preview.
+    question_part = HarnessPartRepository.create(
+        message_id=assistant.id,
+        type="tool",
+        state="completed",
+        title="Which color?",
+        input={
+            "tool": "question",
+            "arguments": '{"questions":[{"question":"Which color?"}]}',
+        },
+        output='{"answers":["blue"]}',
+    )
+    HarnessPartRepository.mark_state(question_part, "completed")
+    timeline = client.get(f"/api/v1/harness/sessions/{session.id}/timeline").json()
+    question_view = next(
+        item
+        for message_item in timeline["messages"]
+        for item in message_item["parts"]
+        if item["id"] == str(question_part.id)
+    )
+    assert question_view["display"]["question_rows"] == [
+        {
+            "header": "",
+            "question": "Which color?",
+            "options": [],
+            "multiple": False,
+            "answer": "blue",
+        }
+    ]
+
+    detail = client.get(f"/api/v1/harness/sessions/{session.id}/parts/{tool.id}")
+    assert detail.status_code == 200
+    assert detail.json()["detail_loaded"] is True
+    assert detail.json()["input"] == {"tool": "read", "arguments": '{"path":"a.txt"}'}
+    assert detail.json()["output"] == "large tool output"
+    assert "attachments" in detail.json()["meta"]
+    patch_detail = client.get(
+        f"/api/v1/harness/sessions/{session.id}/parts/{patch.id}"
+    ).json()
+    assert "_reasoning_line" not in patch_detail["display"]
+    assert patch_detail["output"].startswith("--- a/src/a.py")
+    assert not {"old_content", "new_content"} & patch_detail["meta"].keys()
+    other = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="other session",
+    )
+    assert (
+        client.get(f"/api/v1/harness/sessions/{other.id}/parts/{tool.id}").status_code
+        == 404
+    )
+
+
+def test_timeline_includes_descendant_pending_gates(api_setup, fake_harness_service):
+    """GET timeline includes child gates, not sibling-tree gates."""
+    parent = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="parent",
+    )
+    child = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="explore",
+        agent_name="explore",
+        parent_id=parent.id,
+        title="Explore backend",
+    )
+    other_parent = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="other",
+    )
+    other_child = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="other child",
+        agent_name="explore",
+        parent_id=other_parent.id,
+    )
+    child_perm = PermissionRequestRepository.create(
+        organization_id=api_setup["org"].id,
+        session_id=child.id,
+        workspace_id=api_setup["owned"].id,
+        tool="bash",
+        pattern="find /workspace",
+        title="$ find /workspace",
+    )
+    PermissionRequestRepository.create(
+        organization_id=api_setup["org"].id,
+        session_id=other_child.id,
+        workspace_id=api_setup["owned"].id,
+        tool="bash",
+        pattern="rm -rf /tmp",
+        title="$ rm -rf /tmp",
+    )
+    child_question = QuestionRequestRepository.create(
+        organization_id=api_setup["org"].id,
+        session_id=child.id,
+        workspace_id=api_setup["owned"].id,
+        questions=[{"question": "Which file?"}],
+    )
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=READ)
+    parent_body = client.get(f"/api/v1/harness/sessions/{parent.id}/timeline").json()
+    assert [item["request_id"] for item in parent_body["permissions"]] == [
+        str(child_perm.id)
+    ]
+    assert parent_body["permissions"][0]["session_id"] == str(child.id)
+    assert parent_body["permissions"][0]["agent_name"] == "explore"
+    assert [item["request_id"] for item in parent_body["questions"]] == [
+        str(child_question.id)
+    ]
+    assert parent_body["questions"][0]["agent_name"] == "explore"
+
+    child_body = client.get(f"/api/v1/harness/sessions/{child.id}/timeline").json()
+    assert [item["request_id"] for item in child_body["permissions"]] == [
+        str(child_perm.id)
+    ]
+    other_body = client.get(
+        f"/api/v1/harness/sessions/{other_parent.id}/timeline"
+    ).json()
+    assert [item["session_id"] for item in other_body["permissions"]] == [
+        str(other_child.id)
+    ]
+
+
+def test_double_message_is_409_while_busy(api_setup, monkeypatch):
+    """A second prompt while busy is rejected with 409 (no provider)."""
+    service = HarnessService(emit=drop_emit)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
+    session = service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="first",
+    )
+    # Fake a busy task without running the loop.
+    import asyncio as _asyncio
+
+    async def _never() -> None:
+        await _asyncio.Event().wait()
+
+    loop = _asyncio.new_event_loop()
+    task = loop.create_task(_never())
+    service.run_registry.start_execution(str(session.id), task)
+    try:
+        client = api_client(
+            user=api_setup["owner"],
+            org=api_setup["org"],
+            permissions=RUN,
+        )
+        response = client.post(
+            f"/api/v1/harness/sessions/{session.id}/message",
+            data=json.dumps({"prompt": "second"}),
+            content_type="application/json",
+        )
+        assert response.status_code == 409
+    finally:
+        task.cancel()
+        loop.close()
+
+
+def test_permission_resolve_via_api(api_setup, fake_harness_service):
+    """POST .../permissions/{pid} resolves once via the M3 service."""
+    run_client = api_client(
+        user=api_setup["owner"],
+        org=api_setup["org"],
+        permissions=RUN + PERMS + READ,
+    )
+    created = run_client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "perm-flow"}),
+        content_type="application/json",
+    )
+    assert created.status_code == 201
+    session_id = created.json()["id"]
+    session = HarnessSession.objects.get(id=session_id)
+    request = fake_harness_service.permissions.requests.create(
+        organization_id=api_setup["org"].id,
+        session_id=session.id,
+        workspace_id=api_setup["owned"].id,
+        tool="bash",
+        pattern="rm -rf /tmp/x",
+        title="$ rm -rf /tmp/x",
+    )
+    response = run_client.post(
+        f"/api/v1/harness/sessions/{session_id}/permissions/{request.id}",
+        data=json.dumps({"response": "once"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content[:500]
+    assert response.json()["decision"] == "allow"
+
+
+def test_mode_switch_happy_path(api_setup, fake_harness_service):
+    """PATCH .../mode switches build->plan on an idle session."""
+    session = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="mode switch",
+        mode="build",
+    )
+    assert session.mode == "build"
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.patch(
+        f"/api/v1/harness/sessions/{session.id}/mode",
+        data=json.dumps({"mode": "plan"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content[:500]
+    body = response.json()
+    assert body["mode"] == "plan"
+    assert body["agent_name"] == "plan"
+    row = HarnessSession.objects.get(id=session.id)
+    assert row.mode == "plan"
+    assert row.agent_name == "plan"
+
+
+def test_mode_switch_while_busy_is_409(api_setup, fake_harness_service):
+    """Mode switch on a session with an active run is rejected with 409."""
+    session = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="mode busy",
+    )
+    # Fake a busy task without running the loop.
+    import asyncio as _asyncio
+
+    async def _never() -> None:
+        await _asyncio.Event().wait()
+
+    loop = _asyncio.new_event_loop()
+    task = loop.create_task(_never())
+    fake_harness_service.run_registry.start_execution(str(session.id), task)
+    try:
+        client = api_client(
+            user=api_setup["owner"],
+            org=api_setup["org"],
+            permissions=RUN,
+        )
+        response = client.patch(
+            f"/api/v1/harness/sessions/{session.id}/mode",
+            data=json.dumps({"mode": "plan"}),
+            content_type="application/json",
+        )
+        assert response.status_code == 409
+    finally:
+        task.cancel()
+        loop.close()
+
+
+def test_mode_switch_foreign_workspace_is_404(api_setup, fake_harness_service):
+    """Owner scoping: mode switch on another user's session reads as not found."""
+    session = fake_harness_service.create_session(
+        workspace_id=api_setup["foreign"].id,
+        organization_id=api_setup["org"].id,
+        prompt="mode foreign",
+    )
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.patch(
+        f"/api/v1/harness/sessions/{session.id}/mode",
+        data=json.dumps({"mode": "plan"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 404
+
+
+def test_missing_model_is_explained_and_leaves_no_chat(api_setup, monkeypatch):
+    """Without a model or agent default the API names the fix, not an internal id."""
+    service = HarnessService(emit=drop_emit)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "no provider"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 400
+    body = response.json()
+    assert body["code"] == "validation_error"
+    assert body["detail"].startswith("No model selected.")
+    assert str(api_setup["org"].id) not in body["detail"]
+    # The refused first prompt does not leave an empty chat in the sidebar.
+    assert not HarnessSession.objects.filter(workspace=api_setup["owned"]).exists()
+
+
+def test_unavailable_worker_leaves_no_empty_chat(api_setup, monkeypatch):
+    """The cleanup must not need the execution worker that refused the run."""
+    service = HarnessService(emit=drop_emit)
+
+    async def unavailable(*_args, **_kwargs):
+        raise ServiceUnavailableError(
+            "Agent execution is unavailable. Try again shortly.",
+            code="execution_unavailable",
+        )
+
+    monkeypatch.setattr(service, "start_run", unavailable)
+    monkeypatch.setattr(service, "delete_session", unavailable)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: service)
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+
+    response = client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "worker down"}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "execution_unavailable"
+    assert not HarnessSession.objects.filter(workspace=api_setup["owned"]).exists()
+
+
+def test_followup_message_to_subagent_is_400(api_setup, fake_harness_service):
+    """Users cannot send follow-up prompts to a subagent child session."""
+    parent = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="parent",
+    )
+    child = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="child",
+        parent_id=parent.id,
+    )
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.post(
+        f"/api/v1/harness/sessions/{child.id}/message",
+        data=json.dumps({"prompt": "hello subagent"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 400
+    body = response.json()
+    assert body["code"] == "validation_error"
+    assert "subagent" in body["detail"].lower()
+
+
+def test_permission_resolve_needs_permission_key(api_setup, fake_harness_service):
+    """Resolving without harness:permissions is 403."""
+    run_client = api_client(
+        user=api_setup["owner"], org=api_setup["org"], permissions=RUN
+    )
+    created = run_client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "perm-403"}),
+        content_type="application/json",
+    )
+    session_id = created.json()["id"]
+    session = HarnessSession.objects.get(id=session_id)
+    request = fake_harness_service.permissions.requests.create(
+        organization_id=api_setup["org"].id,
+        session_id=session.id,
+        workspace_id=api_setup["owned"].id,
+        tool="bash",
+        pattern="ls",
+    )
+    response = run_client.post(
+        f"/api/v1/harness/sessions/{session_id}/permissions/{request.id}",
+        data=json.dumps({"response": "once"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 403
+
+
+def test_notice_dismiss_persists_and_shows_in_timeline(api_setup, fake_harness_service):
+    """POST notice-dismiss stores the timestamp; GET timeline exposes it."""
+    client = api_client(
+        user=api_setup["owner"],
+        org=api_setup["org"],
+        permissions=RUN + READ,
+    )
+    created = client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "hello", "mode": "build", "model": "fake-model"}),
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content[:500]
+    session_id = created.json()["id"]
+    session = HarnessSession.objects.get(id=session_id)
+    message = HarnessMessageRepository.create(
+        session_id=session.id, role="assistant", content="", model="fake-model"
+    )
+    HarnessMessageRepository.complete(
+        message, finish="aborted", error="aborted by user"
+    )
+
+    dismissed = client.post(
+        f"/api/v1/harness/sessions/{session_id}/messages/{message.id}/notice-dismiss"
+    )
+    assert dismissed.status_code == 204, dismissed.content[:500]
+
+    timeline = client.get(f"/api/v1/harness/sessions/{session_id}/timeline")
+    assert timeline.status_code == 200, timeline.content[:500]
+    dismissed_row = next(
+        row for row in timeline.json()["messages"] if row["id"] == str(message.id)
+    )
+    assert dismissed_row["notice_dismissed_at"] is not None
+
+
+def test_notice_dismiss_rejects_foreign_message(api_setup, fake_harness_service):
+    """Dismissing a message of another session yields 404."""
+    client = api_client(
+        user=api_setup["owner"],
+        org=api_setup["org"],
+        permissions=RUN + READ,
+    )
+    first = client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "hello", "mode": "build", "model": "fake-model"}),
+        content_type="application/json",
+    )
+    second = client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "world", "mode": "build", "model": "fake-model"}),
+        content_type="application/json",
+    )
+    other_session = HarnessSession.objects.get(id=second.json()["id"])
+    other_message = HarnessMessageRepository.create(
+        session_id=other_session.id, role="assistant", content=""
+    )
+    response = client.post(
+        f"/api/v1/harness/sessions/{first.json()['id']}/messages/{other_message.id}/notice-dismiss"
+    )
+    assert response.status_code == 404
+
+
+def test_start_run_dismisses_prior_notices(api_setup, fake_harness_service):
+    """A follow-up send auto-clears older stopped/failed notices."""
+    client = api_client(
+        user=api_setup["owner"],
+        org=api_setup["org"],
+        permissions=RUN + READ,
+    )
+    created = client.post(
+        f"/api/v1/workspaces/{api_setup['owned'].id}/harness/sessions/",
+        data=json.dumps({"prompt": "hello", "mode": "build", "model": "fake-model"}),
+        content_type="application/json",
+    )
+    session_id = created.json()["id"]
+    session = HarnessSession.objects.get(id=session_id)
+    old = HarnessMessageRepository.create(
+        session_id=session.id, role="assistant", content=""
+    )
+    HarnessMessageRepository.complete(old, finish="error", error="boom")
+    assert old.notice_dismissed_at is None
+
+    sent = client.post(
+        f"/api/v1/harness/sessions/{session_id}/message",
+        data=json.dumps({"prompt": "again", "model": "fake-model"}),
+        content_type="application/json",
+    )
+    assert sent.status_code == 202, sent.content[:500]
+    old.refresh_from_db()
+    assert old.notice_dismissed_at is not None
+
+
+@pytest.fixture
+def active_run(fake_harness_service):
+    """Pretend a run is active for a session so steers can be queued."""
+    import asyncio as _asyncio
+
+    from apps.harness.runs.steering import SteeringChannel
+
+    loop = _asyncio.new_event_loop()
+    tasks = []
+
+    def _start(session):  # type: ignore[no-untyped-def]
+        async def _never() -> None:
+            await _asyncio.Event().wait()
+
+        key = str(session.id)
+        task = loop.create_task(_never())
+        loop.run_until_complete(_asyncio.sleep(0))
+        tasks.append(task)
+
+        async def _deliver(_entries):  # type: ignore[no-untyped-def]
+            return None
+
+        channel = SteeringChannel(deliver=_deliver)
+        fake_harness_service.run_registry.start_execution(key, task)
+        fake_harness_service.run_registry.attach_context(key, {"steering": channel})
+        return channel
+
+    yield _start
+    for task in tasks:
+        task.cancel()
+    loop.close()
+
+
+def test_steer_queues_message_for_active_run(
+    api_setup, fake_harness_service, active_run
+):
+    """POST .../steer queues, lists in the timeline, and can be withdrawn."""
+    session = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="seed",
+    )
+    channel = active_run(session)
+    client = api_client(
+        user=api_setup["owner"],
+        org=api_setup["org"],
+        permissions=RUN + READ,
+    )
+    response = client.post(
+        f"/api/v1/harness/sessions/{session.id}/steer",
+        data=json.dumps({"prompt": "  also add tests  "}),
+        content_type="application/json",
+    )
+    assert response.status_code == 202, response.content[:500]
+    body = response.json()
+    assert body["content"] == "also add tests"
+    assert [entry.id for entry in channel.pending()] == [body["id"]]
+
+    listed = client.get(f"/api/v1/harness/sessions/{session.id}/timeline")
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()["steers"]] == [body["id"]]
+
+    steer_url = f"/api/v1/harness/sessions/{session.id}/steer/{body['id']}"
+    withdrawn = client.delete(steer_url)
+    assert withdrawn.status_code == 200
+    assert withdrawn.json()["content"] == "also add tests"
+    assert channel.pending() == []
+    assert client.delete(steer_url).status_code == 404
+
+
+def test_steer_without_active_run_is_409(api_setup, fake_harness_service):
+    """An idle session cannot be steered; clients fall back to /message."""
+    session = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="seed",
+    )
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+    response = client.post(
+        f"/api/v1/harness/sessions/{session.id}/steer",
+        data=json.dumps({"prompt": "hello?"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "no_active_run"
+
+
+def test_steer_rejects_empty_subagent_foreign_and_read_only_keys(
+    api_setup, fake_harness_service, active_run
+):
+    """Validation, scope and key permission are enforced like /message."""
+    session = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="seed",
+    )
+    child = fake_harness_service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="child",
+        parent_id=session.id,
+    )
+    active_run(session)
+    owner = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
+
+    def steer(client, target, prompt="hi"):  # type: ignore[no-untyped-def]
+        return client.post(
+            f"/api/v1/harness/sessions/{target.id}/steer",
+            data=json.dumps({"prompt": prompt}),
+            content_type="application/json",
+        )
+
+    assert steer(owner, session, "   ").status_code == 400
+    assert steer(owner, child).status_code == 400
+    stranger = api_client(
+        user=api_setup["stranger"], org=api_setup["org"], permissions=RUN
+    )
+    assert steer(stranger, session).status_code == 404
+    read_only = api_client(
+        user=api_setup["owner"], org=api_setup["org"], permissions=READ
+    )
+    assert steer(read_only, session).status_code == 403
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+@pytest.mark.parametrize("missing_owner", [False, True])
+@pytest.mark.parametrize(
+    ("method", "suffix", "payload", "code"),
+    [
+        ("post", "message", {"prompt": "hello"}, "permission_denied"),
+        ("post", "steer", {"prompt": "hello"}, "authentication_error"),
+        ("delete", "steer/{id}", None, "authentication_error"),
+        ("post", "messages/{id}/edit", {"prompt": "edit"}, "permission_denied"),
+        ("post", "permissions/{id}", {"response": "once"}, "permission_denied"),
+        ("post", "questions/{id}", {"answers": [["yes"]]}, "permission_denied"),
+    ],
+)
+def test_external_session_actions_preserve_owner_denial_contract(
+    api_setup,
+    fake_harness_service,
+    engine: str,
+    missing_owner: bool,
+    method: str,
+    suffix: str,
+    payload: dict | None,
+    code: str,
+) -> None:
+    """Workspace access must not grant access to a session's personal account."""
+    session = HarnessSession.objects.create(
+        workspace=api_setup["owned"],
+        organization_id=api_setup["org"].id,
+        harness_id=engine,
+        created_by=None if missing_owner else api_setup["stranger"],
+    )
+    client = api_client(
+        user=api_setup["owner"],
+        org=api_setup["org"],
+        permissions=RUN + PERMS,
+    )
+    route = suffix.format(id=uuid.uuid4())
+    response = getattr(client, method)(
+        f"/api/v1/harness/sessions/{session.id}/{route}",
+        data=json.dumps(payload) if payload is not None else None,
+        content_type="application/json",
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "Only the session owner may use its external engine connection",
+        "code": code,
+    }
+    assert HarnessMessageRepository.list_for_session(session.id) == []
+
+
+def _chat_with_turns(api_setup, service, turns: int):
+    """A session of *turns* user/assistant pairs at positions 0..2*turns-1."""
+    session = service.create_session(
+        workspace_id=api_setup["owned"].id,
+        organization_id=api_setup["org"].id,
+        prompt="seed",
+    )
+    HarnessMessage.objects.filter(session_id=session.id).delete()
+    for turn in range(turns):
+        HarnessMessageRepository.create(
+            session_id=session.id,
+            role="user",
+            content=f"prompt {turn}",
+        )
+        assistant = HarnessMessageRepository.create(
+            session_id=session.id, role="assistant"
+        )
+        HarnessPartRepository.create(
+            message_id=assistant.id,
+            type="text",
+            state="completed",
+            output=f"answer {turn}",
+        )
+    return session
+
+
+def test_timeline_window_returns_newest_messages_and_older_flag(
+    api_setup, fake_harness_service
+):
+    """limit keeps the newest rows with their own parts; before pages back.
+
+    ``older_count`` is how many messages precede the returned ones."""
+    session = _chat_with_turns(api_setup, fake_harness_service, 5)
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=READ)
+    url = f"/api/v1/harness/sessions/{session.id}/timeline"
+
+    everything = client.get(url).json()
+    assert len(everything["messages"]) == 10
+    assert everything["older_count"] == 0
+
+    tail = client.get(url, {"limit": 4}).json()
+    assert [m["position"] for m in tail["messages"]] == [6, 7, 8, 9]
+    assert tail["older_count"] == 6
+    assert [p["output"] for m in tail["messages"] for p in m["parts"]] == [
+        "answer 3",
+        "answer 4",
+    ]
+    assert tail["session"]["id"] == str(session.id)
+    assert tail["todos"] == []
+
+    page = client.get(url, {"limit": 4, "before": 6}).json()
+    assert [m["position"] for m in page["messages"]] == [2, 3, 4, 5]
+    assert page["older_count"] == 2
+
+    first = client.get(url, {"limit": 4, "before": 2}).json()
+    assert [m["position"] for m in first["messages"]] == [0, 1]
+    assert first["older_count"] == 0
+
+    # Everything from a known message on, however much arrived since.
+    delta = client.get(url, {"since": 7}).json()
+    assert [m["position"] for m in delta["messages"]] == [7, 8, 9]
+    assert delta["older_count"] == 7
+    assert [p["output"] for m in delta["messages"] for p in m["parts"]] == [
+        "answer 3",
+        "answer 4",
+    ]
+
+    beyond = client.get(url, {"since": 50}).json()
+    assert beyond["messages"] == []
+    assert beyond["older_count"] == 10
+
+
+def test_timeline_window_keeps_ownership_scope(api_setup, fake_harness_service):
+    """A window never widens access: foreign sessions stay 404."""
+    session = _chat_with_turns(api_setup, fake_harness_service, 1)
+    stranger = api_client(
+        user=api_setup["stranger"], org=api_setup["org"], permissions=READ
+    )
+    response = stranger.get(
+        f"/api/v1/harness/sessions/{session.id}/timeline", {"limit": 1}
+    )
+    assert response.status_code == 404
+
+
+def test_timeline_is_gzipped_for_clients_that_accept_it(
+    api_setup, fake_harness_service
+):
+    """A long transcript travels compressed and decodes to the plain payload."""
+    import gzip
+
+    session = _chat_with_turns(api_setup, fake_harness_service, 30)
+    client = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=READ)
+    url = f"/api/v1/harness/sessions/{session.id}/timeline"
+    plain = client.get(url)
+    packed = client.get(url, HTTP_ACCEPT_ENCODING="gzip")
+    assert not plain.has_header("Content-Encoding")
+    assert packed["Content-Encoding"] == "gzip"
+    assert len(packed.content) < len(plain.content)
+    assert json.loads(gzip.decompress(packed.content)) == plain.json()

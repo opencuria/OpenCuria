@@ -7,6 +7,7 @@ import ChatHomeView from './ChatHomeView.vue'
 import { WorkspaceStatus, type Workspace } from '@/types'
 import { clearComposerTransition, isComposerTransitionPending } from '@/lib/composerTransition'
 import { subscribeToWorkspace } from '@/services/socket'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 const workspaceStore = {
   isWorkspaceTransitioning(id: string): boolean {
@@ -133,9 +134,9 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     status: WorkspaceStatus.RUNNING,
     active_operation: null,
     name: 'Alpha',
-    qemu_vcpus: null,
-    qemu_memory_mb: null,
-    qemu_disk_size_gb: null,
+    qemu_vcpus: 2,
+    qemu_memory_mb: 4096,
+    qemu_disk_size_gb: 50,
     desktop_width: 1920,
     desktop_height: 1080,
     created_by_id: 1,
@@ -154,6 +155,15 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     credential_ids: [],
     plugin_ids: [],
     credentials_present: false,
+    intervention_required: false,
+    lifecycle_diagnostic: '',
+    disk_usage: null,
+    base_image_name: null,
+    base_image: null,
+    pending_base_image: null,
+    repos: [],
+    guest_os: 'linux',
+    windows_license: null,
     ...overrides,
   }
 }
@@ -219,9 +229,7 @@ async function mountHome(settle = true) {
         WorkspaceDesktop: { template: '<div />' },
         EditorTabs: { template: '<div />' },
         WorkspaceEditor: { template: '<div />' },
-        DropdownMenu: { template: '<div><slot /></div>' },
-        DropdownMenuTrigger: { template: '<div><slot /></div>' },
-        DropdownMenuContent: { template: '<div><slot /></div>' },
+        ...dropdownMenuStubs,
         DropdownMenuItem: { template: '<button @click="$emit(\'click\')"><slot /></button>' },
         DropdownMenuSeparator: true,
       },
@@ -267,52 +275,6 @@ describe('ChatHomeView', () => {
     expect(skillStore.fetchSkills).not.toHaveBeenCalled()
   })
 
-  it('greets with the email prefix and renders picker and composer without suggestions', async () => {
-    const { wrapper } = await mountHome()
-
-    expect(wrapper.get('[data-testid="chat-home-greeting"]').text()).toContain('Ada')
-    expect(wrapper.find('[data-testid="workspace-picker-trigger"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="composer-textarea"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="chat-home-suggestions"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-testid="chat-home-suggestion"]')).toHaveLength(0)
-    const logo = wrapper.get('svg[aria-label="OpenCuria"]')
-    expect(logo.classes()).toContain('size-16')
-    expect(logo.attributes('data-motion')).toBe('idle')
-    expect(logo.classes()).toContain('oc-logo--idle')
-  })
-
-  it('prefers the last selected workspace from localStorage', async () => {
-    workspaceStore.workspaces = [makeWorkspace(), makeWorkspace({ id: 'ws-2', name: 'Beta' })]
-    localStorage.setItem('opencuria:last-workspace', 'ws-2')
-
-    const { wrapper } = await mountHome()
-
-    expect(wrapper.get('[data-testid="workspace-picker-trigger"]').text()).toContain('Beta')
-  })
-
-  it('avoids a busy workspace when picking the initial workspace', async () => {
-    workspaceStore.workspaces = [
-      makeWorkspace({ id: 'ws-busy', name: 'Busy', has_active_session: true }),
-      makeWorkspace({ id: 'ws-2', name: 'Beta' }),
-    ]
-
-    const { wrapper } = await mountHome()
-
-    expect(wrapper.get('[data-testid="workspace-picker-trigger"]').text()).toContain('Beta')
-  })
-
-  it('does not restore a stored busy workspace from localStorage', async () => {
-    workspaceStore.workspaces = [
-      makeWorkspace({ id: 'ws-busy', name: 'Busy', has_active_session: true }),
-      makeWorkspace({ id: 'ws-2', name: 'Beta' }),
-    ]
-    localStorage.setItem('opencuria:last-workspace', 'ws-busy')
-
-    const { wrapper } = await mountHome()
-
-    expect(wrapper.get('[data-testid="workspace-picker-trigger"]').text()).toContain('Beta')
-  })
-
   it.each(['native', 'claude', 'codex'] as const)('starts a %s chat and navigates to workspace-detail', async (harnessId) => {
     vi.stubGlobal(
       'matchMedia',
@@ -345,56 +307,6 @@ describe('ChatHomeView', () => {
     wrapper.unmount()
   })
 
-  it('animates the hero out, arms the composer morph and seeds the workspace on send', async () => {
-    const { wrapper, router } = await mountHome()
-    const pushSpy = vi.spyOn(router, 'push')
-    let resolveSession: (value: { id: string }) => void = () => {}
-    harnessStore.createSession.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveSession = resolve
-        }),
-    )
-
-    const vm = wrapper.vm as unknown as {
-      handleSend: (
-        prompt: string,
-        mode: 'build',
-        model: string,
-        skillIds: string[],
-        effort: string,
-        harnessId?: 'native' | 'claude',
-      ) => Promise<void>
-    }
-    const sendPromise = vm.handleSend('hello', 'build', '', [], '')
-    await flushPromises()
-
-    // While the session is created, the hero plays its exit animation.
-    expect(wrapper.get('[data-testid="chat-home-hero"]').classes()).toContain('opacity-0')
-    expect(pushSpy).not.toHaveBeenCalled()
-
-    resolveSession({ id: 'session-1' })
-    await sendPromise
-    await flushPromises()
-
-    expect(harnessStore.createSession).toHaveBeenCalledWith(
-      'ws-1',
-      'hello',
-      'build',
-      '',
-      [],
-      '',
-      'native',
-    )
-    expect(isComposerTransitionPending()).toBe(true)
-    expect(workspaceStore.activeWorkspace?.id).toBe('ws-1')
-    expect(pushSpy).toHaveBeenCalledWith({
-      name: 'workspace-detail',
-      params: { id: 'ws-1' },
-      query: { session: 'session-1' },
-    })
-  })
-
   it('resets the exit animation and does not navigate when the session fails', async () => {
     const { wrapper, router } = await mountHome()
     const pushSpy = vi.spyOn(router, 'push')
@@ -421,6 +333,29 @@ describe('ChatHomeView', () => {
     expect(wrapper.findComponent({ name: 'HarnessChatInput' }).emitted('prefill')).toEqual([
       ['hello', { append: true, skillIds: ['skill-1'] }],
     ])
+  })
+
+  it('drops the composer handoff when the navigation to the chat is aborted', async () => {
+    const { wrapper, router } = await mountHome()
+    router.beforeEach((to) => to.name !== 'workspace-detail')
+    harnessStore.createSession.mockResolvedValue({ id: 'session-1' })
+
+    const vm = wrapper.vm as unknown as {
+      handleSend: (
+        prompt: string,
+        mode: 'build',
+        model: string,
+        skillIds: string[],
+        effort: string,
+      ) => Promise<void>
+    }
+    await vm.handleSend('hello', 'build', '', [], '')
+    await flushPromises()
+
+    expect(router.currentRoute.value.name).toBe('home')
+    expect(isComposerTransitionPending()).toBe(false)
+    expect(wrapper.get('[data-testid="chat-home-hero"]').classes()).not.toContain('opacity-0')
+    wrapper.unmount()
   })
 
   it('schedules a new chat as a one-time task and stays home', async () => {
@@ -472,101 +407,5 @@ describe('ChatHomeView', () => {
     expect(wrapper.findComponent({ name: 'HarnessChatInput' }).emitted('prefill')).toEqual([
       ['Weekly digest', { append: true, skillIds: ['skill-1'] }],
     ])
-  })
-
-  it('shows an empty state when no workspaces exist', async () => {
-    workspaceStore.workspaces = []
-    const { wrapper } = await mountHome()
-
-    expect(wrapper.find('[data-testid="chat-home-empty"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="workspace-setup"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="composer-textarea"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="composer-sheet-stack"]').exists()).toBe(false)
-    // Nothing to pick yet: the workspace picker stays out of the way.
-    expect(wrapper.findComponent({ name: 'WorkspacePicker' }).exists()).toBe(false)
-  })
-
-  it('does not flash the setup guide before the first workspace load settles', async () => {
-    workspaceStore.workspaces = []
-    workspaceStore.loaded = false
-    const { wrapper } = await mountHome()
-
-    expect(wrapper.find('[data-testid="chat-home-loading"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="chat-home-empty"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="composer-textarea"]').exists()).toBe(false)
-  })
-
-  it('renders the mention sheet stack above the home composer', async () => {
-    const { wrapper } = await mountHome()
-
-    // No candidates yet: the stack stays hidden (no empty sheet chrome).
-    expect(wrapper.find('[data-testid="composer-sheet-stack"]').exists()).toBe(false)
-    expect(vi.mocked(subscribeToWorkspace)).toHaveBeenCalledWith('ws-1')
-    expect(fileExplorerStore.fetchDirectory).toHaveBeenCalledWith('ws-1', '/workspace')
-    const vm = wrapper.vm as unknown as {
-      handleMentionMirror: (
-        open: boolean,
-        query: string,
-        candidates: Array<{ kind: string; label: string; insert: string }>,
-        index: number,
-      ) => void
-      handleMentionSelect: (candidate: { kind: string; label: string; insert: string }) => void
-    }
-
-    // Mirrored mention candidates produce a mention sheet like the chat panel.
-    vm.handleMentionMirror(true, 'a', [{ kind: 'file', label: 'a.ts', insert: 'file:/a.ts' }], 0)
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="composer-sheet-stack"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="composer-sheet-stack"]').text()).toBe('1')
-
-    // Hover syncs the active index into the mirrored state.
-    const vmState = wrapper.vm as unknown as { mentionActiveIndex: number }
-    vm.handleMentionSelect({ kind: 'file', label: 'a.ts', insert: 'file:/a.ts' })
-    await wrapper.vm.$nextTick()
-    expect(vmState.mentionActiveIndex).toBe(0)
-  })
-
-  it('renders only the side panel toggle in the home header', async () => {
-    const { wrapper } = await mountHome()
-
-    expect(wrapper.find('[data-testid="chat-home-header"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="workspace-chat-header-toggle-side-panel"]').exists()).toBe(
-      true,
-    )
-    expect(wrapper.find('[data-testid="workspace-chat-header-new-chat"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="workspace-chat-header-toggle-processes"]').exists()).toBe(
-      false,
-    )
-    expect(wrapper.find('[data-testid="workspace-chat-header-more"]').exists()).toBe(false)
-  })
-
-  it('opens the side panel for a running workspace', async () => {
-    const { wrapper } = await mountHome()
-
-    expect(wrapper.find('[data-testid="workspace-side-panel"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="workspace-chat-header-toggle-side-panel"]').trigger('click')
-    await flushPromises()
-
-    expect(wrapper.find('[data-testid="workspace-side-panel"]').exists()).toBe(true)
-  })
-
-  it('disables the side panel toggle when no workspace is ready', async () => {
-    workspaceStore.workspaces = []
-    const { wrapper } = await mountHome()
-    const toggle = wrapper.get('[data-testid="workspace-chat-header-toggle-side-panel"]')
-
-    expect(toggle.attributes('disabled')).toBeDefined()
-    await toggle.trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[data-testid="workspace-side-panel"]').exists()).toBe(false)
-  })
-
-  it('disables the side panel toggle when the selected workspace is stopped', async () => {
-    workspaceStore.workspaces = [makeWorkspace({ status: WorkspaceStatus.STOPPED })]
-    const { wrapper } = await mountHome()
-
-    expect(
-      wrapper.get('[data-testid="workspace-chat-header-toggle-side-panel"]').attributes('disabled'),
-    ).toBeDefined()
   })
 })

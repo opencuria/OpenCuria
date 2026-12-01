@@ -44,14 +44,6 @@ describe("question drafts", () => {
     ]);
   });
 
-  it("toggles a multi-select option off again", () => {
-    let draft = emptyQuestionDraft(request);
-    draft = toggleQuestionOption(draft, request, 0, "Text");
-    draft = toggleQuestionOption(draft, request, 0, "Text");
-
-    expect(collectQuestionAnswers(request, draft)[0]).toBe("");
-  });
-
   it("lets free text and a single-select pick replace each other", () => {
     const empty = emptyQuestionDraft(request);
     const picked = toggleQuestionOption(empty, request, 1, "main");

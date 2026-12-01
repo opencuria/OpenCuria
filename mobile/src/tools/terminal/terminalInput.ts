@@ -4,7 +4,7 @@
 export type PendingModifier = "ctrl" | "meta";
 export type HostPlatform = "mac" | "linux" | "windows" | "unknown";
 
-/** Upper bound of `TerminalWriteInput.data`; longer writes are rejected by the server. */
+/** Largest single terminal write; `chunkTerminalWrite` splits longer input. */
 export const TERMINAL_WRITE_MAX_LENGTH = 65_536;
 
 export type ModifiedTerminalInput =
@@ -85,12 +85,4 @@ export function chunkTerminalWrite(data: string): ReadonlyArray<string> {
     start = end;
   }
   return chunks;
-}
-
-/** Returns null for unknown OSes so callers can try weaker signals. */
-export function hostPlatformFromOs(os: string | null): HostPlatform | null {
-  if (os === "darwin") return "mac";
-  if (os === "linux") return "linux";
-  if (os === "windows") return "windows";
-  return null;
 }

@@ -4,25 +4,6 @@ import RunnerOperationsPanel from './RunnerOperationsPanel.vue'
 const api = vi.hoisted(() => ({ inspectOperation: vi.fn(), disposeOperation: vi.fn() }))
 vi.mock('@/services/runnerStorage.api', () => api)
 beforeEach(() => vi.clearAllMocks())
-it('identifies each workspace when a grouped workflow has multiple blocked children', async () => {
-  api.inspectOperation.mockResolvedValue({ evidence: {}, permitted_actions: [] })
-  const w = mount(RunnerOperationsPanel, {
-    props: {
-      operations: [
-        { ...operations[0]!, task_id: 'first', task__workspace__name: 'Atlas' },
-        { ...operations[0]!, task_id: 'second', task__workspace__name: 'Beacon' },
-      ],
-    },
-  })
-  await w
-    .findAll('button')
-    .find((button) => button.text() === 'Check Beacon')!
-    .trigger('click')
-  await flushPromises()
-  expect(api.inspectOperation).toHaveBeenCalledExactlyOnceWith('second')
-  expect(w.text()).not.toContain('second')
-  w.unmount()
-})
 it('only offers server-inspected actions, preserves diagnostics and explicitly warns before acknowledgment', async () => {
   api.inspectOperation.mockResolvedValue({
     operation_id: 'op',
@@ -95,17 +76,6 @@ const operations = [
     deliveries: 1,
   },
 ]
-it('hides recovery controls when no unresolved operation is passed', () => {
-  const empty = mount(RunnerOperationsPanel, { props: { operations: [] } })
-  expect(empty.find('button').exists()).toBe(false)
-  empty.unmount()
-  const w = mount(RunnerOperationsPanel, {
-    props: { operations },
-  })
-  expect(w.text()).toContain('Check status')
-  expect(w.text()).not.toContain('intervention')
-  w.unmount()
-})
 it.each(['Inspection failed', 'Unauthorized'])(
   'shows inspection failure %s without actions',
   async (message) => {

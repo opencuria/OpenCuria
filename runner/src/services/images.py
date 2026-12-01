@@ -1,4 +1,4 @@
-"""Image build, artifact, and image-backed workspace operations.
+"""Image builds, image instances and image-backed workspace operations.
 
 :class:`ImageManager` uses injected runtime, workspace lookup/store, and
 credential dependencies; image-backed workspace updates go through the
@@ -15,7 +15,7 @@ from typing import Any
 import structlog
 
 from ..models import WorkspaceInfo
-from ..runtime.base import ImageArtifactInfo, RuntimeBackend
+from ..runtime.base import ImageInstanceInfo, RuntimeBackend
 from ..runtime.diagnostics import OperationRejectedError
 from .capture_fence import CaptureFence
 
@@ -23,7 +23,7 @@ logger = structlog.get_logger(__name__)
 
 
 class ImageManager:
-    """Owns image build and artifact operations.
+    """Owns image build and image instance operations.
 
     Runtime lookup, workspace storage, and credential injection are provided by
     the runner composition root. ``store_workspace`` writes new workspace
@@ -105,19 +105,16 @@ class ImageManager:
                         await fence.drain(workspace_id)
                         yield
 
-    async def create_image_artifact(
+    async def create_image_instance(
         self,
         workspace_id: uuid.UUID,
         name: str,
         *,
-        artifact_id: str | None = None,
+        image_instance_id: str | None = None,
         operation_id: str | None = None,
         credential_clean: bool = False,
-    ) -> "ImageArtifactInfo":
-        """Create an image artifact from a workspace.
-
-        The runtime must support artifact capture.
-        """
+    ) -> ImageInstanceInfo:
+        """Capture a workspace as an image instance (the runtime must support it)."""
         async with self._capture_context(workspace_id):
             if self._get_cached is None or self._get_runtime is None:
                 raise RuntimeError("ImageManager has no workspace lookup configured")
@@ -126,20 +123,20 @@ class ImageManager:
             proven_clean = False
             if self.scrub_proof_hook is not None:
                 proven_clean = await self.scrub_proof_hook(workspace_id)
-            artifact = await runtime.create_image_artifact(
+            image = await runtime.create_image_instance(
                 info.instance_id,
                 name,
-                artifact_id=artifact_id,
+                image_instance_id=image_instance_id,
                 operation_id=operation_id,
                 credential_clean=proven_clean,
             )
             logger.info(
-                "image_artifact_created",
+                "image_instance_created",
                 workspace_id=str(workspace_id),
-                image_artifact_id=artifact.artifact_id,
+                image_ref=image.image_ref,
                 name=name,
             )
-            return artifact
+            return image
 
     async def delete_image_reference(
         self,
@@ -157,16 +154,16 @@ class ImageManager:
             raise RuntimeError("Workspace runtime is unavailable")
         runtime = self._runtime
         try:
-            await runtime.delete_image_artifact(image_ref)
+            await runtime.delete_image_instance(image_ref)
             logger.info("qemu_image_deleted", image_ref=image_ref)
             return "deleted"
         except FileNotFoundError:
             logger.info("qemu_image_already_absent", image_ref=image_ref)
             return "already_absent"
 
-    async def create_workspace_from_image_artifact(
+    async def create_workspace_from_image_instance(
         self,
-        image_artifact_id: str,
+        image_ref: str,
         new_workspace_id: uuid.UUID,
         qemu_vcpus: int | None = None,
         qemu_memory_mb: int | None = None,
@@ -178,7 +175,7 @@ class ImageManager:
     ) -> tuple[uuid.UUID, bool]:
         """Fence clone initialization against inventory while retaining leaf API."""
         kwargs = dict(
-            image_artifact_id=image_artifact_id,
+            image_ref=image_ref,
             new_workspace_id=new_workspace_id,
             qemu_vcpus=qemu_vcpus,
             qemu_memory_mb=qemu_memory_mb,
@@ -190,13 +187,13 @@ class ImageManager:
         if guest_os is not None:
             kwargs["guest_os"] = guest_os
         if self.lifecycle_context is None:
-            return await self._create_workspace_from_image_artifact(**kwargs)
+            return await self._create_workspace_from_image_instance(**kwargs)
         async with self.lifecycle_context(new_workspace_id):
-            return await self._create_workspace_from_image_artifact(**kwargs)
+            return await self._create_workspace_from_image_instance(**kwargs)
 
-    async def _create_workspace_from_image_artifact(
+    async def _create_workspace_from_image_instance(
         self,
-        image_artifact_id: str,
+        image_ref: str,
         new_workspace_id: uuid.UUID,
         qemu_vcpus: int | None = None,
         qemu_memory_mb: int | None = None,
@@ -206,7 +203,7 @@ class ImageManager:
         ssh_keys: list[str] | None = None,
         guest_os: str | None = None,
     ) -> tuple[uuid.UUID, bool]:
-        """Create a workspace from an image artifact and inject credentials.
+        """Create a workspace from an image instance and inject credentials.
 
         Credentials remain on disk until a controlled stop.
         """
@@ -215,14 +212,16 @@ class ImageManager:
         runtime = self._runtime
 
         info = WorkspaceInfo(
-            workspace_id=new_workspace_id, instance_id="", status="creating",
+            workspace_id=new_workspace_id,
+            instance_id="",
+            status="creating",
         )
         if self._store_workspace is None:
             raise RuntimeError("ImageManager has no workspace store configured")
         self._store_workspace(info)
         try:
-            instance_id = await runtime.create_workspace_from_image_artifact(
-                image_artifact_id,
+            instance_id = await runtime.create_workspace_from_image_instance(
+                image_ref,
                 str(new_workspace_id),
                 qemu_vcpus=qemu_vcpus,
                 qemu_memory_mb=qemu_memory_mb,
@@ -239,9 +238,9 @@ class ImageManager:
 
         log = logger.bind(
             workspace_id=str(new_workspace_id),
-            image_artifact_id=image_artifact_id,
+            image_ref=image_ref,
         )
-        log.info("workspace_created_from_image_artifact")
+        log.info("workspace_created_from_image_instance")
 
         if self._credentials_injector is None:
             raise RuntimeError("ImageManager has no credentials injector configured")

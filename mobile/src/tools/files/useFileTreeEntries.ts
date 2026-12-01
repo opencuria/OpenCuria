@@ -1,8 +1,9 @@
 // Behaviour adapted from t3code (https://github.com/pingdotgg/t3code), MIT License,
 // Copyright (c) 2026 T3 Tools Inc. See mobile/modules/opencuria-highlights/LICENSE.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ProjectEntry } from "./fileTree";
+import { errorMessage } from "../../ui/formStates";
 
 export const WORKSPACE_ROOT = "/workspace";
 const SEARCH_DEBOUNCE_MS = 200;
@@ -24,9 +25,6 @@ export function absoluteWorkspacePath(
   return relative ? `${root}/${relative}` : root;
 }
 
-function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
 
 export interface FileTreeEntries {
   entries: ReadonlyArray<ProjectEntry>;

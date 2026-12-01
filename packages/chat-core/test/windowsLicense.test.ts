@@ -11,10 +11,13 @@ const license = (activation_status: string, activation_code = "") => ({
 });
 
 describe("Windows workspace license view", () => {
-  it("has no label for Linux and legacy workspaces", () => {
-    expect(workspaceWindowsView({ status: "running" })).toBeNull();
+  it("has no label for Linux workspaces", () => {
     expect(
-      workspaceWindowsView({ status: "running", guest_os: "linux" }),
+      workspaceWindowsView({
+        status: "running",
+        guest_os: "linux",
+        windows_license: null,
+      }),
     ).toBeNull();
   });
 
@@ -56,16 +59,6 @@ describe("Windows workspace license view", () => {
       })?.text,
     ).toBe("Windows · Activation pending");
     expect(windowsActivationLabel("pending").label).toBe("Activation pending");
-  });
-
-  it("shows only the OS while the server reports no license state", () => {
-    expect(
-      workspaceWindowsView({
-        status: "running",
-        guest_os: "windows",
-        windows_license: null,
-      }),
-    ).toEqual({ os: "Windows", license: null, text: "Windows" });
   });
 
   it("reads unknown states as not activated", () => {

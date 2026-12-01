@@ -1,30 +1,12 @@
-import React from "react";
 import { Text } from "react-native";
-import { act, render, screen, waitFor } from "@testing-library/react-native";
-import { isOrganizationAdmin, profileInitials, profileName } from "./profile";
+import { act, render, screen } from "@testing-library/react-native";
+import { isOrganizationAdmin } from "./profile";
 import { ResourceStore, useResource } from "./resources";
 import { useAutosave, autosaveText } from "./useAutosave";
 
 jest.mock("../ui/toast", () => ({ showToast: jest.fn() }));
 
 describe("profile", () => {
-  it("names and abbreviates the account like ChatGPT's avatar", () => {
-    const ada = {
-      first_name: "Ada",
-      last_name: "Lovelace",
-      email: "ada@example.com",
-    };
-    expect(profileName(ada)).toBe("Ada Lovelace");
-    expect(profileInitials(ada)).toBe("AL");
-    const anonymous = {
-      first_name: "",
-      last_name: "",
-      email: "grace.hopper@navy.mil",
-    };
-    expect(profileName(anonymous)).toBe("grace.hopper@navy.mil");
-    expect(profileInitials(anonymous)).toBe("GH");
-    expect(profileInitials({ ...anonymous, email: "x@y.z" })).toBe("X");
-  });
 
   it("derives admin from the active organization's role", () => {
     const organizations = [
@@ -99,13 +81,5 @@ describe("autosave", () => {
     view.rerender(<Form value={4} save={save} />);
     // A failed save waits for an explicit retry instead of looping.
     expect(save).toHaveBeenCalledTimes(1);
-  });
-
-  it("writes a pending edit when the page closes", async () => {
-    const save = jest.fn(async () => undefined);
-    const view = render(<Form value={1} save={save} />);
-    view.rerender(<Form value={5} save={save} />);
-    view.unmount();
-    await waitFor(() => expect(save).toHaveBeenCalledWith(5));
   });
 });

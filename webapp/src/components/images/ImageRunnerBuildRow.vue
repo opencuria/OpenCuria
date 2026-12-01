@@ -24,7 +24,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { RunnerStatus, type ImageArtifact, type Runner, type RunnerImageBuild } from '@/types'
+import { RunnerStatus } from '@/types'
+import { type ImageInstance, type RunnerImageBuild } from '@opencuria/client/types/images'
+import { type Runner } from '@opencuria/client/types/runners'
 import ImageStatusBadge from './ImageStatusBadge.vue'
 import ImageVersionList from './ImageVersionList.vue'
 import {
@@ -46,7 +48,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   action: [action: RunnerBuildAction]
-  deleteVersion: [version: ImageArtifact]
+  deleteVersion: [version: ImageInstance]
 }>()
 
 const ACTION_ICONS: Record<RunnerBuildActionId, Component> = {

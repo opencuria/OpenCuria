@@ -11,6 +11,8 @@ OpenCuria provisions, manages and monitors AI coding agents.
 - `runner/` (Python, asyncio): exec daemon for QEMU/KVM workspaces (lifecycle, exec,
   files, terminal, desktop, Git RPC). No agent logic.
 - `webapp/` (Vue 3) and `mobile/` (Expo, React Native): clients.
+- `push-proxy/` (Python, Starlette): stateless relay to APNs/FCM, the only way
+  mobile pushes leave a server. It relays ciphertext only; keep it content-blind.
 - `packages/chat-core/`, `packages/client/`: shared chat rules and REST/Socket.IO client.
 
 Flow: client → REST + Socket.IO `/frontend` → backend → `harness:*` RPC → runner → workspace.
@@ -31,8 +33,9 @@ Follow SOLID, separation of concerns and DRY. Extend existing structures:
 
 ## Architecture
 
-- Backend: `api.py` (validation, routing) → `services.py` (business logic) →
-  `repositories.py` (ORM only). No business logic in API/Socket.IO, no ORM in services.
+- Backend: `api` (validation, routing) → `services` (business logic) →
+  `repositories` (ORM only), each a module or a package split by responsibility.
+  No business logic in API/Socket.IO, no ORM in services.
 - Runner and frontends never prompt, decide or own provider/tool/permission logic.
 - Webapp: only shadcn-vue components from `webapp/src/components/ui/`; use the shared
   `ModelPicker` and start list detail views with `DetailHeader`.
@@ -49,8 +52,9 @@ Follow SOLID, separation of concerns and DRY. Extend existing structures:
 
 ## Code
 
-- English everywhere. Python 3.10+, type hints on all signatures, docstrings on
-  public APIs, PEP 8 at 88 columns, dataclasses/Pydantic over raw dicts.
+- English everywhere. Python 3.10+ (runner), 3.11+ (backend), type hints on all
+  signatures, docstrings on public APIs, PEP 8 at 88 columns, dataclasses/Pydantic
+  over raw dicts.
 - Async-first: `asyncio.to_thread()` for blocking calls, never `time.sleep()`.
 - `structlog` only, never `print()`; bind `workspace_id`, `task_id` early.
 - No dependency without justification. Never bypass todo or permission gates.
@@ -72,6 +76,7 @@ failure path). Run the checks relevant to your change:
 ```bash
 cd backend && .venv/bin/pytest -q
 cd runner && .venv/bin/pytest -q
+cd push-proxy && .venv/bin/pytest -q
 npm run type-check
 npm run test
 sudo scripts/test-install.sh   # install.sh, against stubs in a private namespace

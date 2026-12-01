@@ -21,7 +21,8 @@ import {
   nextImageVersion,
 } from '@opencuria/chat-core/imageVersions'
 import { useImageStore } from '@/stores/images'
-import type { ImageCaptureInput, Workspace } from '@/types'
+import type { ImageCaptureInput } from '@opencuria/client/types/workspaces'
+import type { Workspace } from '@/types'
 
 const props = defineProps<{
   workspace: Workspace | null

@@ -1,0 +1,559 @@
+"""Persistence for harness sessions, run reservations and edits."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from datetime import datetime
+
+from django.db import transaction
+from django.db.models import (
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    Subquery,
+)
+from django.utils import timezone
+
+from ..interactions.models import QuestionRequest
+from ..models import (
+    HarnessMessage,
+    HarnessMessageRole,
+    HarnessPart,
+    HarnessSession,
+    HarnessSessionStatus,
+)
+
+
+class HarnessSessionRepository:
+    """Data access for HarnessSession records."""
+
+    model = HarnessSession
+
+    @staticmethod
+    def create(
+        *,
+        workspace_id: uuid.UUID,
+        organization_id: uuid.UUID,
+        title: str = "",
+        mode: str = "build",
+        agent_name: str = "build",
+        model: str = "",
+        reasoning_effort: str = "",
+        parent_id: uuid.UUID | None = None,
+        skill_ids: list[str] | None = None,
+        harness_id: str = "native",
+        created_by_id: int | None = None,
+        external_session_id: str = "",
+        engine_state: dict | None = None,
+    ) -> HarnessSession:
+        """Create a harness session bound to a workspace."""
+        return HarnessSession.objects.create(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            title=title or "",
+            mode=mode,
+            agent_name=agent_name,
+            model=model or "",
+            reasoning_effort=reasoning_effort or "",
+            parent_id=parent_id,
+            skill_ids=list(skill_ids or []),
+            harness_id=(harness_id or "native").strip(),
+            created_by_id=created_by_id,
+            external_session_id=(external_session_id or "").strip(),
+            engine_state=dict(engine_state or {}),
+            last_message_at=timezone.now(),
+        )
+
+    @staticmethod
+    def create_fork(
+        *,
+        workspace_id: uuid.UUID,
+        organization_id: uuid.UUID,
+        title: str = "",
+        mode: str = "build",
+        agent_name: str = "build",
+        model: str = "",
+        reasoning_effort: str = "",
+        skill_ids: list[str] | None = None,
+        harness_id: str = "native",
+        created_by_id: int | None = None,
+        external_session_id: str = "",
+        engine_state: dict | None = None,
+    ) -> HarnessSession:
+        """Create a root fork session (parent always None, fresh usage)."""
+        return HarnessSession.objects.create(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            title=title or "",
+            mode=mode,
+            agent_name=agent_name,
+            model=model or "",
+            reasoning_effort=reasoning_effort or "",
+            parent_id=None,
+            skill_ids=list(skill_ids or []),
+            harness_id=(harness_id or "native").strip(),
+            created_by_id=created_by_id,
+            external_session_id=(external_session_id or "").strip(),
+            engine_state=dict(engine_state or {}),
+            cost=0.0,
+            tokens={},
+            last_read_at=None,
+            manual_unread_at=None,
+            last_message_at=timezone.now(),
+        )
+
+    @staticmethod
+    def reserve_run(session_id: uuid.UUID, *, scheduled: bool = False) -> bool:
+        """Mark a root/child session busy; run under the workspace admission lock.
+
+        A scheduled launch rejects any other busy root observed at that boundary.
+        Manual roots do not reject an already-running chat, so a scheduled run
+        never blocks a user's later chat.
+        """
+        session = HarnessSession.objects.get(id=session_id)
+        if session.status == HarnessSessionStatus.BUSY:
+            return False
+        if (
+            scheduled
+            and HarnessSession.objects.filter(
+                workspace_id=session.workspace_id,
+                parent__isnull=True,
+                status=HarnessSessionStatus.BUSY,
+            )
+            .exclude(id=session_id)
+            .exists()
+        ):
+            return False
+        return (
+            HarnessSession.objects.filter(id=session_id)
+            .exclude(status=HarnessSessionStatus.BUSY)
+            .update(status=HarnessSessionStatus.BUSY)
+            == 1
+        )
+
+    @staticmethod
+    def delete_unstarted_root(
+        session_id: uuid.UUID,
+        *,
+        workspace_id: uuid.UUID,
+        organization_id: uuid.UUID,
+        release: Callable[[], bool],
+    ) -> bool:
+        """Delete an empty, idle root session its creator releases.
+
+        Run under the workspace admission lock so deletion serializes with run
+        admission. ``release`` runs under that lock and returns False to keep
+        the chat.
+        """
+        session = (
+            HarnessSession.objects.select_for_update()
+            .filter(
+                pk=session_id,
+                workspace_id=workspace_id,
+                organization_id=organization_id,
+                parent__isnull=True,
+                status=HarnessSessionStatus.IDLE,
+            )
+            .first()
+        )
+        if session is None or session.messages.exists() or session.children.exists():
+            return False
+        if not release():
+            return False
+        session.delete()
+        return True
+
+    @staticmethod
+    def get_by_id(session_id: uuid.UUID) -> HarnessSession | None:
+        """Fetch a session by ID."""
+        return HarnessSession.objects.filter(id=session_id).first()
+
+    @staticmethod
+    def workspace_owner_id(session_id: uuid.UUID) -> int | None:
+        """The owner of the session's workspace, if both exist."""
+        return (
+            HarnessSession.objects.filter(id=session_id)
+            .values_list("workspace__created_by_id", flat=True)
+            .first()
+        )
+
+    @staticmethod
+    def get_depth(session_id: uuid.UUID) -> int:
+        """Count persisted ancestors; reject broken or cross-scope ancestry."""
+        session = HarnessSession.objects.get(id=session_id)
+        depth = 0
+        seen = {session.id}
+        parent_id = session.parent_id
+        while parent_id is not None:
+            if parent_id in seen:
+                raise ValueError("Cyclic subagent session ancestry")
+            seen.add(parent_id)
+            parent = (
+                HarnessSession.objects.filter(
+                    id=parent_id,
+                    organization_id=session.organization_id,
+                    workspace_id=session.workspace_id,
+                )
+                .only("parent_id")
+                .first()
+            )
+            if parent is None:
+                raise ValueError("Invalid subagent session ancestry")
+            depth += 1
+            parent_id = parent.parent_id
+        return depth
+
+    @staticmethod
+    def get_for_workspace(
+        session_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+    ) -> HarnessSession | None:
+        """Fetch a session only when it belongs to *workspace_id*."""
+        return HarnessSession.objects.filter(
+            id=session_id, workspace_id=workspace_id
+        ).first()
+
+    @staticmethod
+    def list_for_workspace(workspace_id: uuid.UUID) -> list[HarnessSession]:
+        """Return all sessions of a workspace ordered by creation."""
+        return list(
+            HarnessSession.objects.filter(workspace_id=workspace_id).order_by(
+                "created_at"
+            )
+        )
+
+    @staticmethod
+    def list_descendant_ids(session_id: uuid.UUID) -> list[uuid.UUID]:
+        """Return *session_id* followed by descendant ids (breadth-first).
+
+        Reads one tree level per query: every timeline load walks the tree,
+        and wide subagent fan-outs must not cost one query per session.
+        """
+        ids: list[uuid.UUID] = [session_id]
+        seen: set[uuid.UUID] = {session_id}
+        level: list[uuid.UUID] = [session_id]
+        while level:
+            children = HarnessSession.objects.filter(parent_id__in=level).values_list(
+                "id", flat=True
+            )
+            level = [child_id for child_id in children if child_id not in seen]
+            seen.update(level)
+            ids.extend(level)
+        return ids
+
+    @staticmethod
+    def list_by_ids(session_ids: list[uuid.UUID]) -> list[HarnessSession]:
+        """Return sessions for *session_ids* (order not guaranteed)."""
+        if not session_ids:
+            return []
+        return list(HarnessSession.objects.filter(id__in=session_ids))
+
+    @staticmethod
+    def agent_names_by_ids(session_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """Read gate attribution without loading resumable session state."""
+        if not session_ids:
+            return {}
+        return dict(
+            HarnessSession.objects.filter(id__in=session_ids)
+            .order_by()
+            .values_list("id", "agent_name")
+        )
+
+    @staticmethod
+    def has_busy_for_workspace(workspace_id: uuid.UUID) -> bool:
+        """Return True when any session in *workspace_id* is busy."""
+        return bool(HarnessSessionRepository.busy_workspace_ids([workspace_id]))
+
+    @staticmethod
+    def busy_workspace_ids(workspace_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Return requested workspaces with any busy root or child session."""
+        if not workspace_ids:
+            return set()
+        return set(
+            HarnessSession.objects.filter(
+                workspace_id__in=workspace_ids, status=HarnessSessionStatus.BUSY
+            )
+            .order_by()
+            .values_list("workspace_id", flat=True)
+            .distinct()
+        )
+
+    @staticmethod
+    def list_busy_computeruse_for_workspace(
+        workspace_id: uuid.UUID,
+    ) -> list[HarnessSession]:
+        """Return busy specialist and root runs currently using Computer Use."""
+        latest = (
+            HarnessMessage.objects.filter(
+                session_id=OuterRef("message__session_id"), role="assistant"
+            )
+            .order_by("-created_at")
+            .values("id")[:1]
+        )
+        parts = HarnessPart.objects.filter(
+            message__session_id=OuterRef("pk"),
+            message_id=Subquery(latest),
+            input__tool__startswith="mcp_computer-use_cua_repl_",
+        )
+        return list(
+            HarnessSession.objects.filter(
+                workspace_id=workspace_id,
+                status=HarnessSessionStatus.BUSY,
+            )
+            .annotate(_uses_computer_use=Exists(parts))
+            .filter(Q(agent_name="computeruse") | Q(_uses_computer_use=True))
+            .order_by("created_at")
+        )
+
+    @staticmethod
+    def list_for_workspaces(workspace_ids: list[uuid.UUID]) -> list[HarnessSession]:
+        """Return root sessions across *workspace_ids* (newest first).
+
+        Each row carries its owning workspace's name as ``workspace_name``.
+        """
+        if not workspace_ids:
+            return []
+        return list(
+            HarnessSession.objects.filter(
+                workspace_id__in=workspace_ids,
+                parent__isnull=True,
+            )
+            .annotate(workspace_name=F("workspace__name"))
+            .order_by("-last_message_at")
+        )
+
+    @staticmethod
+    def list_id_parent_for_workspaces(
+        workspace_ids: list[uuid.UUID],
+    ) -> list[tuple[uuid.UUID, uuid.UUID | None]]:
+        """Return ``(id, parent_id)`` for every session in *workspace_ids*."""
+        if not workspace_ids:
+            return []
+        return list(
+            HarnessSession.objects.filter(workspace_id__in=workspace_ids).values_list(
+                "id", "parent_id"
+            )
+        )
+
+    @staticmethod
+    def get_root_id(session: HarnessSession) -> uuid.UUID:
+        """Return the top-level session id for *session*."""
+        current_id = session.id
+        parent_id = session.parent_id
+        seen: set[uuid.UUID] = {current_id}
+        while parent_id is not None:
+            if parent_id in seen:
+                break
+            seen.add(parent_id)
+            parent = (
+                HarnessSession.objects.filter(id=parent_id)
+                .only("id", "parent_id")
+                .first()
+            )
+            if parent is None:
+                break
+            current_id = parent.id
+            parent_id = parent.parent_id
+        return current_id
+
+    @staticmethod
+    def touch_last_message_at(
+        session_id: uuid.UUID,
+        when: datetime | None = None,
+    ) -> None:
+        """Record that a completed user or assistant message landed."""
+        HarnessSession.objects.filter(id=session_id).update(
+            last_message_at=when or timezone.now()
+        )
+
+    @staticmethod
+    def mark_read(session: HarnessSession) -> HarnessSession:
+        """Record that the user opened this session."""
+        session.last_read_at = timezone.now()
+        session.manual_unread_at = None
+        session.save(update_fields=["last_read_at", "manual_unread_at", "updated_at"])
+        return session
+
+    @staticmethod
+    def mark_unread(session: HarnessSession) -> HarnessSession:
+        """Record that the user explicitly marked this session unread."""
+        session.manual_unread_at = timezone.now()
+        session.save(update_fields=["manual_unread_at", "updated_at"])
+        return session
+
+    @staticmethod
+    def set_title(session: HarnessSession, title: str) -> HarnessSession:
+        """Persist a session title."""
+        session.title = (title or "").strip()[:255]
+        session.save(update_fields=["title", "updated_at"])
+        return session
+
+    @staticmethod
+    def set_generated_title(
+        session_id: uuid.UUID, expected_title: str, title: str
+    ) -> bool:
+        """Replace the prompt fallback atomically; a manual rename always wins."""
+        return (
+            HarnessSession.objects.filter(id=session_id, title=expected_title).update(
+                title=(title or "").strip()[:255], updated_at=timezone.now()
+            )
+            == 1
+        )
+
+    @staticmethod
+    def clear_summary(session_id: uuid.UUID) -> None:
+        """Drop the status sentence once a new run of the session starts."""
+        HarnessSession.objects.filter(id=session_id).exclude(summary="").update(
+            summary=""
+        )
+
+    @staticmethod
+    def set_summary_for_turn(
+        session_id: uuid.UUID, assistant_message_id: uuid.UUID, summary: str
+    ) -> bool:
+        """Store the status sentence of a settled turn; False when outdated.
+
+        Only applies while the session is idle and *assistant_message_id* is
+        still its latest assistant message, so a slow generation cannot
+        overwrite the state of a newer run.
+        """
+        latest_assistant_id = (
+            HarnessMessage.objects.filter(
+                session_id=OuterRef("pk"), role=HarnessMessageRole.ASSISTANT
+            )
+            .order_by("-position")
+            .values("id")[:1]
+        )
+        return (
+            HarnessSession.objects.filter(
+                id=session_id, status=HarnessSessionStatus.IDLE
+            )
+            .annotate(latest_assistant_id=Subquery(latest_assistant_id))
+            .filter(latest_assistant_id=assistant_message_id)
+            .update(summary=(summary or "").strip()[:200])
+            == 1
+        )
+
+    @staticmethod
+    def set_skill_ids(session: HarnessSession, skill_ids: list[str]) -> HarnessSession:
+        """Persist selected skill IDs for subsequent runs."""
+        session.skill_ids = list(skill_ids or [])
+        session.save(update_fields=["skill_ids", "updated_at"])
+        return session
+
+    @staticmethod
+    def commit_message_edit(
+        session: HarnessSession,
+        *,
+        suffix_ids: list[uuid.UUID],
+        child_ids: list[uuid.UUID],
+        model: str,
+        reasoning_effort: str,
+    ) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+        """Atomically replace an admitted edit's old timeline and run options."""
+        from ..engines.repositories import HarnessEngineRepository
+        from ..permissions.models import PermissionRequest
+
+        with transaction.atomic():
+            scope = Q(message_id__in=suffix_ids) | Q(message_id__isnull=True)
+            permissions = PermissionRequest.objects.filter(
+                scope, session_id=session.id, status="pending"
+            )
+            questions = QuestionRequest.objects.filter(
+                scope, session_id=session.id, status="pending"
+            )
+            permission_ids = list(permissions.values_list("id", flat=True))
+            question_ids = list(questions.values_list("id", flat=True))
+            now = timezone.now()
+            permissions.update(status="rejected", remember="once", resolved_at=now)
+            questions.update(status="rejected", answers=[], resolved_at=now)
+            HarnessSession.objects.filter(id__in=child_ids).delete()
+            HarnessMessage.objects.filter(
+                session_id=session.id, id__in=suffix_ids
+            ).delete()
+            updates = {
+                "mode": session.mode,
+                "agent_name": session.agent_name,
+                "model": model,
+                "reasoning_effort": reasoning_effort,
+                "skill_ids": list(session.skill_ids or []),
+                "summary": "",
+                "updated_at": now,
+            }
+            if session.harness_id != "native":
+                HarnessEngineRepository.clear_transcript(session.id)
+                state = {}
+                if session.harness_id == "codex":
+                    from ..engines.codex.catalog import codex_provider
+
+                    state = {
+                        "provider_id": codex_provider(
+                            session.model, session.engine_state
+                        )
+                    }
+                updates.update(external_session_id="", engine_state=state)
+            HarnessSession.objects.filter(id=session.id).update(**updates)
+            from .message_repository import HarnessMessageRepository
+
+            HarnessMessageRepository.dismiss_prior_notices(session.id)
+            return permission_ids, question_ids
+
+    @staticmethod
+    def delete(session: HarnessSession) -> None:
+        """Delete a harness session and its related rows."""
+        session.delete()
+
+    @staticmethod
+    def mark_status(session: HarnessSession, status: str) -> HarnessSession:
+        """Persist a session status change (busy|idle)."""
+        session.status = status
+        session.save(update_fields=["status", "updated_at"])
+        return session
+
+    @staticmethod
+    def set_mode(session: HarnessSession, mode: str) -> HarnessSession:
+        """Persist mode (plan|build) and align primary agent_name when applicable."""
+        session.mode = mode
+        update_fields = ["mode", "updated_at"]
+        if mode in ("plan", "build"):
+            session.agent_name = mode
+            update_fields.append("agent_name")
+        session.save(update_fields=update_fields)
+        return session
+
+    @staticmethod
+    def set_model(session: HarnessSession, model: str) -> HarnessSession:
+        """Persist the session model override for subsequent runs."""
+        session.model = (model or "").strip()
+        session.save(update_fields=["model", "updated_at"])
+        return session
+
+    @staticmethod
+    def set_reasoning_effort(
+        session: HarnessSession, reasoning_effort: str
+    ) -> HarnessSession:
+        """Persist the OpenRouter reasoning effort for subsequent runs."""
+        session.reasoning_effort = (reasoning_effort or "").strip()
+        session.save(update_fields=["reasoning_effort", "updated_at"])
+        return session
+
+    @staticmethod
+    def add_usage(
+        session: HarnessSession,
+        *,
+        cost: float = 0.0,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        total_tokens: int = 0,
+    ) -> HarnessSession:
+        """Accumulate cost/tokens counters on a session."""
+        tokens = dict(session.tokens or {})
+        tokens["prompt"] = int(tokens.get("prompt", 0)) + prompt_tokens
+        tokens["completion"] = int(tokens.get("completion", 0)) + (completion_tokens)
+        tokens["total"] = int(tokens.get("total", 0)) + total_tokens
+        session.tokens = tokens
+        session.cost = float(session.cost or 0.0) + float(cost or 0.0)
+        session.save(update_fields=["tokens", "cost", "updated_at"])
+        return session

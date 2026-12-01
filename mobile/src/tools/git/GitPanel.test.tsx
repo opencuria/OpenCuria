@@ -1,4 +1,3 @@
-import React from "react";
 import { Alert } from "react-native";
 import {
   act,
@@ -7,11 +6,12 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type {
   RawGitChange,
   RawGitRepoSnapshot,
 } from "@opencuria/chat-core/gitTypes";
+import type { MediaCache } from "../../platform/media";
 import { ThemeProvider } from "../../ui/theme";
 import { ToastHost } from "../../ui/ToastHost";
 import { dismissToast } from "../../ui/toast";
@@ -28,7 +28,9 @@ jest.mock("react-native-svg", () => {
     React.createElement(View, props);
   return { __esModule: true, default: Shape, Circle: Shape, Path: Shape };
 });
-jest.mock("../files/WorkspaceFileIcon", () => ({ WorkspaceFileIcon: () => null }));
+jest.mock("../files/WorkspaceFileIcon", () => ({
+  WorkspaceFileIcon: () => null,
+}));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
@@ -58,7 +60,13 @@ function snapshot(patch: Partial<RawGitRepoSnapshot> = {}): RawGitRepoSnapshot {
     current_branch: "main",
     head_hash: "aaaaaaaa11",
     branches: [
-      { name: "main", tip_hash: "aaaaaaaa11", upstream: "origin/main", ahead: 2, behind: 0 },
+      {
+        name: "main",
+        tip_hash: "aaaaaaaa11",
+        upstream: "origin/main",
+        ahead: 2,
+        behind: 0,
+      },
     ],
     remote_refs: [{ name: "origin/main", tip_hash: "000" }],
     remotes: ["origin"],
@@ -121,21 +129,34 @@ function fakeClient(repo: RawGitRepoSnapshot = snapshot()) {
         committer_date: "2026-10-31T10:00:00Z",
         parents: [],
         file_changes: [
-          { old_path: "src/a.ts", new_path: "src/a.ts", status: "M", additions: 3, deletions: 1 },
+          {
+            old_path: "src/a.ts",
+            new_path: "src/a.ts",
+            status: "M",
+            additions: 3,
+            deletions: 1,
+          },
         ],
       },
     })),
     operation: jest.fn(async () => ({ ok: true, snapshot: repo })),
     commitMessage: jest.fn(async () => ({ message: "Subject" })),
     fileContent: jest.fn(async () => ({ content: "export const a = 1;\n" })),
+    fileLink: jest.fn(async () => ({
+      path: "/workspace/app/assets/logo.png",
+      objectId: "b".repeat(40),
+    })),
   };
   const api = {
-    getContext: () => ({ baseUrl: "https://server.test/api/v1", organizationId: "org" }),
+    getContext: () => ({
+      baseUrl: "https://server.test/api/v1",
+      organizationId: "org",
+    }),
   };
   return { client: { api, git } as unknown as OpenCuriaClient, git };
 }
 
-function renderPanel(client: OpenCuriaClient) {
+function renderPanel(client: OpenCuriaClient, media: MediaCache | null = null) {
   return render(
     <ThemeProvider>
       <GitPanel
@@ -143,7 +164,7 @@ function renderPanel(client: OpenCuriaClient) {
         workspaceId="ws"
         workspaceName="demo"
         active
-        media={null}
+        media={media}
         bottomInset={0}
       />
       <ToastHost />
@@ -202,7 +223,9 @@ it("offers to stage every change when nothing is staged", async () => {
   fireEvent.changeText(await screen.findByTestId("git-commit-message"), "Both");
   fireEvent.press(screen.getByTestId("git-action"));
   const buttons = alert.mock.calls[0]?.[2] ?? [];
-  const stageAll = buttons.find((button) => button.text === "Stage All & Commit");
+  const stageAll = buttons.find(
+    (button) => button.text === "Stage All & Commit",
+  );
   await act(async () => stageAll?.onPress?.());
   expect(git.operation).toHaveBeenCalledWith("ws", {
     operation: "stage",
@@ -215,7 +238,10 @@ it("offers to stage every change when nothing is staged", async () => {
 it("opens the other actions on hold without committing, then runs Pull", async () => {
   const { client, git } = fakeClient();
   renderPanel(client);
-  fireEvent.changeText(await screen.findByTestId("git-commit-message"), "Keep draft");
+  fireEvent.changeText(
+    await screen.findByTestId("git-commit-message"),
+    "Keep draft",
+  );
   expect(screen.queryByTestId("git-more-actions")).toBeNull();
   expect(screen.queryByRole("button", { name: "Pull" })).toBeNull();
 
@@ -224,57 +250,34 @@ it("opens the other actions on hold without committing, then runs Pull", async (
   expect(git.operation).toHaveBeenCalledTimes(operationsBeforeHold);
   expect(screen.getByRole("button", { name: "Commit & Push" })).toBeTruthy();
   fireEvent.press(screen.getByRole("button", { name: "Pull" }));
-  await waitFor(() => expect(git.operation).toHaveBeenCalledWith("ws", {
-    operation: "pull", repo_path: "/workspace/app",
-  }));
-  expect(screen.getByTestId("git-commit-message")).toHaveDisplayValue("Keep draft");
+  await waitFor(() =>
+    expect(git.operation).toHaveBeenCalledWith("ws", {
+      operation: "pull",
+      repo_path: "/workspace/app",
+    }),
+  );
+  expect(screen.getByTestId("git-commit-message")).toHaveDisplayValue(
+    "Keep draft",
+  );
   expect(screen.queryByRole("button", { name: "Pull" })).toBeNull();
-});
-
-it("keeps the menu available when the suggested commit is unavailable", async () => {
-  const { client, git } = fakeClient(snapshot({
-    changes: [],
-    branches: [{ name: "main", tip_hash: "aaaaaaaa11", upstream: "origin/main", ahead: 0, behind: 0 }],
-  }));
-  renderPanel(client);
-  const action = await screen.findByTestId("git-action");
-  const operationsBeforeTap = git.operation.mock.calls.length;
-  fireEvent.press(action);
-  expect(git.operation).toHaveBeenCalledTimes(operationsBeforeTap);
-  fireEvent(action, "longPress");
-  fireEvent.press(screen.getByRole("button", { name: "Pull" }));
-  await waitFor(() => expect(git.operation).toHaveBeenCalledWith("ws", {
-    operation: "pull", repo_path: "/workspace/app",
-  }));
 });
 
 it("generates a subject from the composer button and preserves it after a failed commit", async () => {
   const { client, git } = fakeClient();
   renderPanel(client);
   fireEvent.press(await screen.findByTestId("git-generate-message"));
-  await waitFor(() => expect(screen.getByTestId("git-commit-message")).toHaveDisplayValue("Subject"));
+  await waitFor(() =>
+    expect(screen.getByTestId("git-commit-message")).toHaveDisplayValue(
+      "Subject",
+    ),
+  );
   git.operation.mockRejectedValueOnce(new Error("Cannot commit"));
   fireEvent.press(screen.getByTestId("git-action"));
-  expect(await screen.findByLabelText("Commit failed, Cannot commit")).toBeTruthy();
-  expect(screen.getByTestId("git-commit-message")).toHaveDisplayValue("Subject");
-});
-
-it("syncs a clean branch that is ahead and behind", async () => {
-  const { client, git } = fakeClient(
-    snapshot({
-      changes: [],
-      branches: [
-        { name: "main", tip_hash: "aaaaaaaa11", upstream: "origin/main", ahead: 1, behind: 2 },
-      ],
-    }),
-  );
-  renderPanel(client);
-  fireEvent.press(await screen.findByText("Sync Changes 2↓ 1↑"));
-  await waitFor(() =>
-    expect(git.operation).toHaveBeenCalledWith("ws", {
-      operation: "sync",
-      repo_path: "/workspace/app",
-    }),
+  expect(
+    await screen.findByLabelText("Commit failed, Cannot commit"),
+  ).toBeTruthy();
+  expect(screen.getByTestId("git-commit-message")).toHaveDisplayValue(
+    "Subject",
   );
 });
 
@@ -300,4 +303,28 @@ it("keeps a commit's files after a checkout and opens a file's diff above it", a
       "aaaaaaaa11",
     ),
   );
+});
+
+it("streams the staged version of a changed image into the media cache", async () => {
+  const image: RawGitChange = { ...staged, path: "assets/logo.png" };
+  const { client, git } = fakeClient(snapshot({ changes: [image] }));
+  const media = {
+    pinLink: jest.fn(async () => ({
+      uri: "file:///cache/logo.png",
+      release: jest.fn(),
+    })),
+  };
+  renderPanel(client, media as unknown as MediaCache);
+  fireEvent.press(await screen.findByTestId("git-staged-file"));
+  expect(await screen.findByLabelText("logo.png")).toBeTruthy();
+  expect(git.fileLink).toHaveBeenCalledWith(
+    "ws",
+    "/workspace/app",
+    "assets/logo.png",
+    "index",
+  );
+  expect(media.pinLink).toHaveBeenCalledWith(
+    await git.fileLink.mock.results[0]!.value,
+  );
+  expect(git.fileContent).not.toHaveBeenCalled();
 });

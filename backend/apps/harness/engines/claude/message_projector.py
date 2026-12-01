@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from .engine import ClaudeEngine
 
 
-log = structlog.get_logger("apps.harness.engines.claude.engine")
+log = structlog.get_logger(__name__)
 
 
 class ClaudeMessageProjector:

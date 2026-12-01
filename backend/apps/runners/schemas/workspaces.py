@@ -1,0 +1,328 @@
+"""Workspace REST schemas: workspaces, tasks, processes, terminal and desktop."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from ninja import Schema
+from pydantic import ConfigDict, Field, field_validator, model_validator
+
+from ..desktop import (
+    DEFAULT_DESKTOP_HEIGHT,
+    DEFAULT_DESKTOP_WIDTH,
+    validate_desktop_dimension,
+)
+from ..provisioning import validate_repository_urls
+
+#: Operating system of an image and the workspaces started from it.
+GuestOs = Literal["linux", "windows"]
+
+
+class ImageVersionRefOut(Schema):
+    """The image version a workspace is (or is being) based on."""
+
+    id: uuid.UUID
+    line_kind: str | None = None
+    line_id: uuid.UUID | None = None
+    name: str
+    version: int | None = None
+    message: str = ""
+    status: str
+    latest_id: uuid.UUID | None = None
+    latest_version: int | None = None
+    update_available: bool = False
+
+
+class WorkspaceDiskUsageOut(Schema):
+    """Last observed filesystem usage inside a workspace."""
+
+    used_bytes: int
+    free_bytes: int
+    total_bytes: int
+    observed_at: datetime
+
+
+class WorkspaceWindowsLicenseOut(Schema):
+    """License state of a Windows workspace, shown to its owner."""
+
+    kind: str
+    activation_status: str
+    activation_code: str = ""
+
+
+class WorkspaceOut(Schema):
+    """Response schema for a workspace."""
+
+    id: uuid.UUID
+    runner_id: uuid.UUID
+    status: str
+    active_operation: str | None = None
+    intervention_required: bool = False
+    lifecycle_diagnostic: str = ""
+    name: str
+    qemu_vcpus: int
+    qemu_memory_mb: int
+    qemu_disk_size_gb: int
+    disk_usage: WorkspaceDiskUsageOut | None = None
+    desktop_width: int = DEFAULT_DESKTOP_WIDTH
+    desktop_height: int = DEFAULT_DESKTOP_HEIGHT
+    created_by_id: int
+    last_activity_at: datetime
+    auto_stop_timeout_minutes: int | None = None
+    auto_stop_at: datetime | None = None
+    delete_requested_at: datetime | None = None
+    delete_started_at: datetime | None = None
+    delete_confirmed_at: datetime | None = None
+    delete_last_error: str = ""
+    delete_attempt_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+    has_active_session: bool = False
+    runner_online: bool = False
+    credential_ids: list[uuid.UUID] = []
+    plugin_ids: list[uuid.UUID] = []
+    credentials_present: bool = False
+    base_image_name: str | None = None
+    base_image: ImageVersionRefOut | None = None
+    pending_base_image: ImageVersionRefOut | None = None
+    guest_os: GuestOs = "linux"
+    repos: list[str] = []
+    windows_license: WorkspaceWindowsLicenseOut | None = None
+
+
+class WorkspaceRecreateIn(Schema):
+    """Recreate a workspace on its own version (reset) or the latest (update)."""
+
+    image_id: uuid.UUID
+
+
+class WorkspaceRecreateOut(Schema):
+    """Response after a recreate was accepted."""
+
+    workspace_id: uuid.UUID
+    task_id: uuid.UUID
+    active_operation: str | None = None
+
+
+class WorkspaceCreateIn(Schema):
+    """Request schema for creating a workspace."""
+
+    name: str
+    repos: list[str] = []
+    credential_ids: list[uuid.UUID] = []
+    plugin_ids: list[uuid.UUID] = []
+    runner_id: uuid.UUID | None = None
+    qemu_vcpus: int | None = None
+    qemu_memory_mb: int | None = None
+    qemu_disk_size_gb: int | None = None
+    desktop_width: int = DEFAULT_DESKTOP_WIDTH
+    desktop_height: int = DEFAULT_DESKTOP_HEIGHT
+    image_instance_id: uuid.UUID
+
+    @field_validator("repos")
+    @classmethod
+    def _validate_repos(cls, value: list[str]) -> list[str]:
+        return validate_repository_urls(value)
+
+    @field_validator("desktop_width")
+    @classmethod
+    def _validate_desktop_width(cls, value: int) -> int:
+        return validate_desktop_dimension(value, kind="width")
+
+    @field_validator("desktop_height")
+    @classmethod
+    def _validate_desktop_height(cls, value: int) -> int:
+        return validate_desktop_dimension(value, kind="height")
+
+
+class WorkspaceUpdateIn(Schema):
+    """Request schema for updating workspace metadata."""
+
+    name: str | None = None
+    credential_ids: list[uuid.UUID] | None = None
+    plugin_ids: list[uuid.UUID] | None = None
+    qemu_vcpus: int | None = None
+    qemu_memory_mb: int | None = None
+    qemu_disk_size_gb: int | None = None
+    desktop_width: int | None = None
+    desktop_height: int | None = None
+
+    @field_validator("desktop_width")
+    @classmethod
+    def _validate_desktop_width(cls, value: int | None) -> int | None:
+        if value is None:
+            return value
+        return validate_desktop_dimension(value, kind="width")
+
+    @field_validator("desktop_height")
+    @classmethod
+    def _validate_desktop_height(cls, value: int | None) -> int | None:
+        if value is None:
+            return value
+        return validate_desktop_dimension(value, kind="height")
+
+
+class WorkspaceUpdateOut(Schema):
+    """Response schema for workspace metadata updates."""
+
+    id: uuid.UUID
+    name: str
+    updated_at: datetime
+    active_operation: str | None = None
+    intervention_required: bool = False
+    lifecycle_diagnostic: str = ""
+    credential_ids: list[uuid.UUID] = []
+    plugin_ids: list[uuid.UUID] = []
+    credentials_present: bool = False
+    credential_sync_status: str = "not_required"
+    credential_sync_detail: str | None = None
+    qemu_vcpus: int
+    qemu_memory_mb: int
+    qemu_disk_size_gb: int
+    desktop_width: int = DEFAULT_DESKTOP_WIDTH
+    desktop_height: int = DEFAULT_DESKTOP_HEIGHT
+
+
+class WorkspaceCreateOut(Schema):
+    """Response schema after workspace creation is dispatched."""
+
+    workspace_id: uuid.UUID
+    task_id: uuid.UUID
+    status: str
+    plugin_ids: list[uuid.UUID] = []
+
+
+class TaskOut(Schema):
+    """Response schema for a task."""
+
+    id: uuid.UUID
+    runner_id: uuid.UUID
+    workspace_id: uuid.UUID | None
+    type: str
+    status: str
+    error: str
+    created_at: datetime
+    completed_at: datetime | None
+
+
+class ProcessOut(Schema):
+    """Response schema for a workspace background process."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    name: str
+    command: str
+    workdir: str
+    pid: int | None = None
+    log_path: str = ""
+    status: str
+    exit_code: int | None = None
+    run_count: int = 0
+    kind: str = "persistent"
+    started_at: datetime
+    ended_at: datetime | None = None
+    updated_at: datetime
+
+
+class TerminalStartIn(Schema):
+    """Request schema for starting an interactive terminal."""
+
+    cols: int = 80
+    rows: int = 24
+    client_id: str | None = Field(
+        default=None,
+        max_length=128,
+        description=(
+            "Socket.IO connection id of the client that uses the terminal. "
+            "The terminal closes when that connection ends."
+        ),
+    )
+
+
+class TerminalStartOut(Schema):
+    """Response schema after terminal start is dispatched."""
+
+    task_id: uuid.UUID
+
+
+class DesktopViewerIntentIn(Schema):
+    """A tab-local viewer intent, scoped to the authenticated user."""
+
+    viewer_client_id: uuid.UUID
+    intent_revision: int = Field(gt=0, strict=True)
+
+
+class DesktopRenewOut(Schema):
+    """Own renewable viewer intent only."""
+
+    viewer_lease_state: str
+    revision: int | None = None
+    epoch: str | None = None
+
+
+class DesktopTicketOut(Schema):
+    """Single-use ticket for opening the desktop viewer (``?ticket=``)."""
+
+    ticket: str
+    expires_in: int
+
+
+class DesktopStartOut(Schema):
+    """Response schema after desktop start is dispatched."""
+
+    task_id: uuid.UUID
+
+
+class DesktopStopOut(Schema):
+    """Response schema after desktop stop is dispatched."""
+
+    task_id: uuid.UUID
+
+
+class DesktopStatusOut(Schema):
+    """Response schema for desktop session status check."""
+
+    active: bool
+    proxy_url: str | None = None
+    viewer_held: bool = False
+    computer_use_active: bool = False
+    mcp_active: bool = False
+    holder_count: int = 0
+    viewer_lease_state: str = "unknown"
+    revision: int | None = None
+    epoch: str | None = None
+
+
+class DesktopTakeControlOut(Schema):
+    """Response schema after taking control of the desktop from computer-use."""
+
+    aborted_session_ids: list[uuid.UUID]
+
+
+class DesktopClipboardWriteIn(Schema):
+    """Request schema for writing plain text into the VM clipboard."""
+
+    text: str
+
+
+class DesktopClipboardReadIn(Schema):
+    """Optional request options for reading or copying desktop text."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    copy_selection: bool = Field(default=False, strict=True)
+    shift: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def _shift_requires_selection(self) -> DesktopClipboardReadIn:
+        if self.shift and not self.copy_selection:
+            raise ValueError("shift requires copy_selection")
+        return self
+
+
+class DesktopClipboardReadOut(Schema):
+    """Response schema for reading plain text from the VM clipboard."""
+
+    text: str

@@ -3,7 +3,7 @@ import { Alert } from "react-native";
 import {
   compatibleRunners,
   defaultWorkspaceImageOption,
-  definitionArtifactForRunner,
+  definitionImageInstanceForRunner,
   fitQemuResources,
   qemuResourceLimits,
   workspaceImageOptions,
@@ -12,7 +12,7 @@ import {
   type WorkspaceImageOption,
 } from "@opencuria/chat-core/workspaceCreation";
 import { imageOsBadge } from "@opencuria/chat-core/imageDefinitionLifecycle";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { NativeFormRow, NativeFormSection } from "../ui/NativeForm.types";
 import { errorRows } from "../ui/formStates";
 import { NativeModal } from "../ui/primitives";
@@ -156,12 +156,16 @@ function CreateSheet({
     onCredentialIds: setCredentialIds,
     disabled: submitting,
   });
-  const artifactId = definitionArtifactForRunner(selected, runner?.id);
+  const imageInstanceId = definitionImageInstanceForRunner(
+    selected,
+    runner?.id,
+  );
   const valid =
     Boolean(name.trim()) &&
     Boolean(selected) &&
     selection.valid &&
-    (captured || (Boolean(artifactId) && resourcesValid(effective, limits)));
+    (captured ||
+      (Boolean(imageInstanceId) && resourcesValid(effective, limits)));
 
   // Anything the user entered or chose; closing then asks to discard it.
   const dirty =
@@ -197,7 +201,7 @@ function CreateSheet({
             })
           : await client.workspaces.create({
               name: name.trim(),
-              image_id: artifactId!,
+              image_id: imageInstanceId!,
               repos: addRepo(),
               credential_ids: credentialIds,
               plugin_ids: pluginIds,

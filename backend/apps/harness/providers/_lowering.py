@@ -108,14 +108,55 @@ def project_openai_tool_schema(
                 for key, field in properties.items():
                     # First variant wins (TS: {...variant.props, ...acc}).
                     merged.setdefault(key, field)
-        flattened = {
-            key: value for key, value in schema.items() if key != "anyOf"
-        }
+        flattened = {key: value for key, value in schema.items() if key != "anyOf"}
         flattened["type"] = "object"
         flattened["properties"] = merged
         flattened["additionalProperties"] = False
     normalized = _remove_null_schemas(flattened)
     return normalized if isinstance(normalized, dict) else {"type": "object"}
+
+
+_TEXT_PART_TYPES = ("text", "input_text", "output_text")
+
+
+def content_text(content: str | list[dict[str, Any]] | None) -> str:
+    """Join the text parts of harness message content (other parts drop)."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    texts: list[str] = []
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") in _TEXT_PART_TYPES:
+            text = part.get("text")
+            if isinstance(text, str):
+                texts.append(text)
+    return "\n".join(texts)
+
+
+def pdf_file_part(part: dict[str, Any]) -> tuple[str, str, str] | None:
+    """Return (mime, data-URL, filename) of a PDF file part, or None.
+
+    Only canonical ``{"type": "file", "mime": "application/pdf",
+    "url": data-URL}`` parts map; unknown file MIMEs return None so
+    callers keep dropping them without crashing.
+    """
+    if part.get("type") != "file":
+        return None
+    mime = part.get("mime")
+    url = part.get("url")
+    if not isinstance(mime, str) or not isinstance(url, str):
+        return None
+    if mime.strip().lower() != "application/pdf":
+        return None
+    if not url or not url.startswith("data:"):
+        return None
+    filename = part.get("filename", "")
+    if not isinstance(filename, str) or not filename:
+        filename = "document.pdf"
+    return (mime.strip().lower(), url, filename)
 
 
 def escape_system_update(text: str) -> str:
@@ -164,8 +205,7 @@ def _decode_data_url(url: str, *, provider: str) -> tuple[str, bytes]:
     """Split a ``data:{mime};base64,{payload}`` URL into MIME and bytes."""
     if not url.startswith("data:"):
         raise ProviderResponseError(
-            "Bedrock Converse media must be a base64 data URL, "
-            f"got {url[:48]!r}",
+            f"Bedrock Converse media must be a base64 data URL, got {url[:48]!r}",
             provider=provider,
         )
     header, separator, encoded = url.partition(",")
@@ -199,7 +239,7 @@ def bedrock_media_block(
     silently dropped (bedrock-media.ts parity).
 
     Supported shapes: ``image_url`` (OpenAI-style, incl. the
-    ``images.py`` hydration output), ``input_image``, and explicit
+    hydrated workspace images), ``input_image``, and explicit
     ``media``/``document``/``file`` parts with ``mediaType``/``mime``
     plus ``data``/``uri``/``url``.
     """

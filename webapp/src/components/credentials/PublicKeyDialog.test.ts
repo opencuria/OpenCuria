@@ -4,7 +4,8 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useNotificationStore } from '@/stores/notifications'
 import PublicKeyDialog from './PublicKeyDialog.vue'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const credentialStore = vi.hoisted(() => ({ getPublicKey: vi.fn() }))
 vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => credentialStore }))
@@ -27,16 +28,6 @@ const credential: Credential = {
   oauth_status: '',
   oauth_reconnect_required: false,
   oauth_expires_at: null,
-}
-
-const dialogStubs = {
-  Dialog: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
 }
 
 describe('PublicKeyDialog copy controls', () => {

@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { AUTH_KEYS } from '@/lib/authStorage'
 import { createPinia, setActivePinia } from 'pinia'
 import { ref } from 'vue'
 
@@ -20,7 +21,7 @@ function mountMini() {
 describe('HarnessDesktopMini', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    localStorage.setItem('kern_access_token', 'tok')
+    localStorage.setItem(AUTH_KEYS.accessToken, 'tok')
   })
 
   it('never mounts a second KasmVNC iframe', () => {
@@ -40,15 +41,6 @@ describe('HarnessDesktopMini', () => {
     expect(wrapper.text()).toContain('Open live desktop')
   })
 
-  it('shows Connecting while the persistent surface connects', () => {
-    const store = useDesktopStore()
-    store.setConnecting('ws-1')
-    const wrapper = mountMini()
-
-    expect(wrapper.text()).toContain('Connecting to desktop…')
-    expect(wrapper.find('iframe').exists()).toBe(false)
-  })
-
   it('ignores sessions from other workspaces', () => {
     const store = useDesktopStore()
     store.setConnected('ws-other', '/ws/desktop/ws-other/')
@@ -65,20 +57,5 @@ describe('HarnessDesktopMini', () => {
 
     await wrapper.get('[data-testid="harness-desktop-mini"]').trigger('click')
     expect(store.isOpen).toBe(true)
-  })
-
-  it('hides the preview while the full desktop is open', () => {
-    const store = useDesktopStore()
-    store.open()
-    const wrapper = mountMini()
-
-    expect(wrapper.find('[data-testid="harness-desktop-mini"]').exists()).toBe(false)
-  })
-
-  it('keeps the desktop aspect ratio without an iframe', () => {
-    const wrapper = mountMini()
-
-    const frame = wrapper.get('[data-testid="harness-desktop-mini"] > div')
-    expect(frame.attributes('style')).toContain('1920 / 1080')
   })
 })

@@ -6,18 +6,19 @@ import { useRoute, useRouter } from 'vue-router'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { useHarnessStore } from '@/stores/harness'
 import { useSkillStore } from '@/stores/skills'
-import { onEvent, onReconnect, subscribeToWorkspace } from '@/services/socket'
+import { useHarnessEvents } from '@/composables/useHarnessEvents'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
 import {
   buildComposerSheets,
+  runNotice,
   type ContextSheetState,
   type NoticeSheetState,
 } from '@opencuria/chat-core/composerSheets'
-import { resolveSessionUsedTokens } from '@/lib/sessionContextUsage'
+import { resolveSessionUsedTokens } from '@opencuria/chat-core/harnessUsage'
 import { COMPOSER_MORPH_MS, consumeComposerTransition } from '@/lib/composerTransition'
 import { armPromptTransition } from '@/lib/promptTransition'
-import { getDroppedFiles, isFileDrag } from '@/lib/chatUpload'
+import { useChatDropZone, useMentionMirror } from '@/composables/composer/useComposerHost'
 import { scheduleNewChat } from '@/lib/scheduledChat'
 import HarnessChatContainer from '@/components/chat/HarnessChatContainer.vue'
 import HarnessChatInput from '@/components/chat/HarnessChatInput.vue'
@@ -90,9 +91,6 @@ const activeRequests = computed(() => harness.activePermissionRequests)
 const activeQuestions = computed(() => harness.activeQuestionRequests)
 
 /** `@` mention mirror from the chat input (renders as the topmost stack sheet). */
-const mentionActive = ref(false)
-const mentionActiveIndex = ref(0)
-const mentionCandidates = ref<MentionCandidate[]>([])
 
 const contextOpen = ref(false)
 const contextMetrics = ref<Pick<ContextSheetState, 'used' | 'limit' | 'percent'> | null>(null)
@@ -109,32 +107,9 @@ const contextSheet = computed<ContextSheetState | null>(() => {
   }
 })
 
-const activeNotice = computed<NoticeSheetState | null>(() => {
-  const messages = harness.activeMessages
-  // Instant auto-clear: only errors *after* the last user message count.
-  // The backend additionally dismisses priors on send (incl. edit rerun).
-  let lastUserIndex = -1
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i]?.role === 'user') {
-      lastUserIndex = i
-      break
-    }
-  }
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i]
-    if (message?.role !== 'assistant' || !message.error) continue
-    if (i < lastUserIndex) break
-    if (message.notice_dismissed_at) continue
-    if (harness.dismissedNoticeIds[message.id]) continue
-    const stoppedByUser = message.finish === 'aborted' && message.error === 'aborted by user'
-    return {
-      messageId: message.id,
-      text: stoppedByUser ? 'Run stopped by user' : message.error,
-      tone: stoppedByUser ? 'info' : 'error',
-    }
-  }
-  return null
-})
+const activeNotice = computed<NoticeSheetState | null>(() =>
+  runNotice(harness.activeMessages, harness.dismissedNoticeIds),
+)
 
 const composerSheets = computed(() =>
   buildComposerSheets({
@@ -162,63 +137,30 @@ const chatInputRef = ref<{
   ) => void
   uploadChatFiles: (files: File[] | FileList) => Promise<void>
 } | null>(null)
+const {
+  mentionActive,
+  mentionActiveIndex,
+  mentionCandidates,
+  handleMentionMirror,
+  handleMentionSelect,
+  handleMentionHover,
+} = useMentionMirror(chatInputRef)
 
 /**
- * Chat-wide drop zone: files dropped anywhere over history + composer
- * upload into `/workspace/.opencuria/user-uploaded` and insert an `@file:`
- * token. Subtle composer highlight only (no overlay). Ignored while the
- * workspace is not ready for prompts (`inputDisabled`); a running session
- * still accepts uploads because its composer steers the run.
+ * Chat-wide drop zone over history and composer. A running session still
+ * accepts uploads because its composer steers the run.
  */
-const chatDragCounter = ref(0)
-const chatDragActive = ref(false)
-const uploadDragState = computed(() => ({
-  active: chatDragActive.value,
-  uploading: false,
-}))
-
 const dropEnabled = computed(() => !inputDisabled.value && !isSubagentSession.value)
-
-function resetChatDrag(): void {
-  chatDragCounter.value = 0
-  chatDragActive.value = false
-}
-
-function onChatDragEnter(event: DragEvent): void {
-  if (!dropEnabled.value || !isFileDrag(event)) return
-  event.preventDefault()
-  chatDragCounter.value += 1
-  chatDragActive.value = true
-}
-
-function onChatDragLeave(event: DragEvent): void {
-  if (!chatDragActive.value) return
-  event.preventDefault()
-  chatDragCounter.value -= 1
-  if (chatDragCounter.value <= 0) resetChatDrag()
-}
-
-function onChatDragOver(event: DragEvent): void {
-  if (!dropEnabled.value || !isFileDrag(event)) return
-  event.preventDefault()
-}
-
-function onChatDrop(event: DragEvent): void {
-  // The composer card handles its own drops and stops propagation; if the
-  // event still reaches us marked as handled, ignore it to avoid a second
-  // upload of the same files (double `@file:` reference).
-  if (event.defaultPrevented) return
-  const wasActive = chatDragActive.value
-  resetChatDrag()
-  if (!dropEnabled.value) return
-  // Only handle drops that started inside this panel (prevents double
-  // uploads when nested composer handlers also match).
-  if (!wasActive && !isFileDrag(event)) return
-  event.preventDefault()
-  const files = getDroppedFiles(event)
-  if (files.length === 0) return
-  void chatInputRef.value?.uploadChatFiles(files)
-}
+const {
+  uploadDragState,
+  onDragEnter: onChatDragEnter,
+  onDragLeave: onChatDragLeave,
+  onDragOver: onChatDragOver,
+  onDrop: onChatDrop,
+} = useChatDropZone(
+  () => dropEnabled.value,
+  (files) => void chatInputRef.value?.uploadChatFiles(files),
+)
 
 /** Composer section container, used to locate the FLIP morph anchor card. */
 const composerMorphEl = ref<HTMLElement | null>(null)
@@ -256,26 +198,6 @@ function startComposerMorph(): void {
       entering.value = false
     }, COMPOSER_MORPH_MS + 60)
   })
-}
-
-function handleMentionMirror(
-  open: boolean,
-  query: string,
-  candidates: MentionCandidate[],
-  index: number,
-): void {
-  void query
-  mentionCandidates.value = open ? candidates : []
-  mentionActiveIndex.value = open ? index : 0
-  mentionActive.value = open && candidates.length > 0
-}
-
-function handleMentionSelect(candidate: MentionCandidate): void {
-  chatInputRef.value?.chooseMention(candidate)
-}
-
-function handleMentionHover(index: number): void {
-  mentionActiveIndex.value = index
 }
 
 function handleToggleContext(): void {
@@ -319,197 +241,17 @@ const busyMessage = computed(() =>
   props.canPrompt ? undefined : 'Workspace is not ready for prompts.',
 )
 
-const cleanupFns: Array<() => void> = []
+const events = useHarnessEvents(() => props.workspaceId)
 
-function reconcileActiveSession(): void {
-  const sessionId = harness.activeSessionId
-  if (!sessionId) return
-  void harness.fetchSessions(props.workspaceId).then(() => {
-    if (harness.activeSessionId !== sessionId) return
-    const latest = harness.sessions.find((item) => item.id === sessionId)
-    if (latest) {
-      harness.handleSessionStatus(sessionId, latest.status)
-      refreshSessionDetails(sessionId)
-    }
-  })
-}
-
-function refreshSessionDetails(sessionId: string): void {
-  void harness.fetchParts(sessionId)
-  void harness.fetchTodos(sessionId)
-  // Pending permission/question state is authoritative in parts responses.
-}
-
-function setupSocketListeners(): void {
-  cleanupFns.push(subscribeToWorkspace(props.workspaceId))
-  cleanupFns.push(
-    onReconnect(() => {
-      reconcileActiveSession()
-    }),
-  )
-
-  cleanupFns.push(
-    onEvent('harness.part_updated', (data) => {
-      if (data.workspace_id === props.workspaceId) {
-        harness.handlePartUpdated(data.session_id, data.delta, {
-          step: data.step,
-          partId: data.part_id,
-          partPosition: data.part_position,
-          messageId: data.message_id,
-        })
-        if (data.delta?.compaction) {
-          void harness.fetchParts(data.session_id)
-        }
-      }
-    }),
-  )
-
-  cleanupFns.push(
-    onEvent('harness.todo_updated', (data) => {
-      if (data.workspace_id === props.workspaceId) {
-        harness.handleTodoUpdated(data.session_id, data.todos)
-      }
-    }),
-  )
-
-  cleanupFns.push(
-    onEvent('harness.steer_queue', (data) => {
-      if (data.workspace_id === props.workspaceId) {
-        harness.handleSteerQueue(data.session_id, data.steers)
-      }
-    }),
-  )
-
-  cleanupFns.push(
-    onEvent('harness.scheduled_messages', (data) => {
-      if (data.workspace_id === props.workspaceId) {
-        harness.handleScheduledMessages(data.session_id, data.messages)
-      }
-    }),
-  )
-
-  cleanupFns.push(
-    onEvent('harness.subtask_started', (data) => {
-      if (data.workspace_id === props.workspaceId) {
-        harness.handleSubtaskStarted(data.session_id, {
-          subtask_id: data.subtask_id,
-          agent: data.agent,
-          description: data.description,
-          part_id: data.part_id,
-          part_position: data.part_position,
-          child_session_id: data.child_session_id,
-          model: data.model,
-          reasoning_effort: data.reasoning_effort,
-          message_id: data.message_id,
-        })
-        if (data.child_session_id) {
-          // Same-workspace refresh must not flash the skeleton over the
-          // parent chat: `fetchSessions` only sets `loading` on the true
-          // initial load (store-level guard), and the container hides the
-          // skeleton while messages exist.
-          void harness.fetchSessions(props.workspaceId)
-          void harness.fetchParts(data.child_session_id)
-        }
-      }
-    }),
-  )
-
-  cleanupFns.push(
-    onEvent('harness.subtask_finished', (data) => {
-      if (data.workspace_id === props.workspaceId) {
-        harness.handleSubtaskFinished(data.session_id, {
-          subtask_id: data.subtask_id,
-          agent: data.agent,
-          status: data.status,
-          summary: data.summary,
-          child_session_id: data.child_session_id,
-          message_id: data.message_id,
-        })
-      }
-    }),
-  )
-
-  cleanupFns.push(
-    onEvent('harness.session_status', (data) => {
-      if (data.workspace_id === props.workspaceId) {
-        harness.handleSessionStatus(data.session_id, data.status, {
-          model: data.model,
-          reasoning_effort: data.reasoning_effort,
-          message_id: data.message_id,
-          user_message_id: data.user_message_id,
-        })
-        if (data.status === 'busy' && data.user_message_id) {
-          // A run opened by the server (queued steer follow-up) brings a user
-          // message this client has not loaded yet.
-          void harness.ensureUserTurnLoaded(data.session_id, data.user_message_id)
-        }
-        if (data.status === 'idle') {
-          void harness.refreshPartsAfterIdle(data.session_id)
-          void harness.fetchTodos(data.session_id)
-        }
-      }
-    }),
-  )
-
-  cleanupFns.push(
-    onEvent('harness.session_summary', (data) => {
-      if (data.workspace_id === props.workspaceId) {
-        harness.handleSessionSummary(data.session_id, data.summary)
-      }
-    }),
-  )
-
-  cleanupFns.push(
-    onEvent('harness.permission_required', (data) => {
-      if (data.workspace_id === props.workspaceId) {
-        if (!data.request_id) return
-        if (data.decision) {
-          harness.handlePermissionResolved(data.request_id, data.decision)
-          return
-        }
-        harness.handlePermissionRequired({
-          request_id: data.request_id,
-          session_id: data.session_id,
-          workspace_id: data.workspace_id,
-          tool: data.tool,
-          pattern: data.pattern,
-          title: data.title,
-          call_id: data.call_id,
-          agent_name: data.agent_name,
-        })
-      }
-    }),
-  )
-
-  cleanupFns.push(
-    onEvent('harness.question_required', (data) => {
-      if (data.workspace_id === props.workspaceId) {
-        if (!data.request_id) return
-        if (data.status && data.status !== 'pending') {
-          harness.handleQuestionResolved(data.request_id, data.status)
-          return
-        }
-        harness.handleQuestionRequired({
-          request_id: data.request_id,
-          session_id: data.session_id,
-          workspace_id: data.workspace_id,
-          questions: data.questions ?? [],
-          call_id: data.call_id,
-          status: 'pending',
-          agent_name: data.agent_name,
-        })
-      }
-    }),
-  )
-}
-
-function cleanupSocket(): void {
-  for (const fn of cleanupFns.splice(0)) fn()
+/** A run that finished while the tab was hidden is read once it is visible. */
+function markReadWhenVisible(): void {
+  harness.markViewedSessionRead()
 }
 
 onMounted(() => {
   startComposerMorph()
-  setupSocketListeners()
+  events.connect()
+  document.addEventListener('visibilitychange', markReadWhenVisible)
   void harness.fetchSessions(props.workspaceId).then(() => {
     applySessionQuery()
     const sessionId = harness.activeSessionId
@@ -520,16 +262,17 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  document.removeEventListener('visibilitychange', markReadWhenVisible)
   harness.setViewingSession(null)
-  cleanupSocket()
+  events.disconnect()
 })
 
 watch(
   () => props.workspaceId,
   (next, prev) => {
     if (next === prev) return
-    cleanupSocket()
-    setupSocketListeners()
+    events.disconnect()
+    events.connect()
     void harness.fetchSessions(next).then(() => {
       applySessionQuery()
       const sessionId = harness.activeSessionId
@@ -585,8 +328,7 @@ function syncSessionComposer(sessionId: string): void {
   const session = harness.sessions.find((item) => item.id === sessionId)
   if (!session) return
   composerMode.value = session.mode
-  const harnessId = session.harness_id ?? 'native'
-  composerHarnessId.value = harnessId
+  composerHarnessId.value = session.harness_id
   harness.loadSessionIntoComposer(session.model, session.reasoning_effort ?? '')
 }
 
@@ -610,13 +352,7 @@ watch(
   () => {
     const session = harness.sessions.find((item) => item.id === harness.activeSessionId)
     return session
-      ? [
-          session.id,
-          session.harness_id ?? 'native',
-          session.mode,
-          session.model,
-          session.reasoning_effort,
-        ]
+      ? [session.id, session.harness_id, session.mode, session.model, session.reasoning_effort]
       : [harness.activeSessionId, '', '', '', '']
   },
   ([sessionId]) => {

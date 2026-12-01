@@ -15,6 +15,7 @@ from ...permissions.evaluator import (
     combine_decisions,
 )
 from ...tools.base import ToolRegistry
+from .servers import managed_wire_name
 
 # Claude Code native tools mapped to OpenCuria registry/policy keys.
 NATIVE_TOOL_KEYS: dict[str, str] = {
@@ -76,10 +77,10 @@ def tool_identity(
 ) -> tuple[str, str, str]:
     """Return (event tool, permission key, action) for Claude tool calls."""
     raw_name = str(source_name or "")
-    if raw_name.startswith("mcp__opencuria__"):
+    wire_name = managed_wire_name(raw_name)
+    if wire_name is not None:
         # A configured MCP tool is always resolved by the exact registry wire
         # name; never reinterpret source names as Claude-native tool names.
-        wire_name = raw_name.removeprefix("mcp__opencuria__")
         try:
             registered = tools.get(wire_name)
         except KeyError:
@@ -168,7 +169,9 @@ def _action(name: str, arguments: dict[str, Any], registered: Any | None) -> str
     if key == "question":
         return ""
     if key in ("bash", "process"):
-        return str(arguments.get("command", "") or "")
+        from ...tools.shell import shell_permission_action
+
+        return shell_permission_action(arguments)
     if key in ("read", "edit", "write", "list"):
         return str(
             arguments.get("file_path")
@@ -204,21 +207,6 @@ def workflow_label(arguments: dict[str, Any]) -> str:
         return os.path.basename(script_path)
     match = _WORKFLOW_META_NAME.search(str(arguments.get("script") or "")[:4000])
     return match.group(2).strip() if match else ""
-
-
-def _resolve_registered_tool(source_name: str, tools: ToolRegistry) -> Any | None:
-    """Resolve a registry name or unique original MCP wire name."""
-    try:
-        return tools.get(source_name)
-    except KeyError:
-        normalized = source_name.strip().lower()
-        candidates = [
-            tool
-            for tool in tools.list()
-            if str(getattr(tool, "original_name", "") or "").strip().lower()
-            == normalized
-        ]
-        return candidates[0] if len(candidates) == 1 else None
 
 
 def registry_tool_identity(
@@ -271,7 +259,7 @@ def decide_tool(
     raw_source = str(source_name or "")
     # Explicit hook routing prevents native names such as Write being treated
     # as similarly named registry tools, and MCP wire identities stay exact.
-    if raw_source.startswith("mcp__opencuria__"):
+    if managed_wire_name(raw_source) is not None:
         event_tool, key, action = tool_identity(
             source_name, arguments, tools, cwd=cwd, guest=guest
         )

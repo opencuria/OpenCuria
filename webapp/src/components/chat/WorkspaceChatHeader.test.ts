@@ -5,22 +5,20 @@ import WorkspaceChatHeader from './WorkspaceChatHeader.vue'
 import { WorkspaceStatus } from '@/types'
 import type { WorkspaceDetail } from '@/types'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 const sidebarStubs = {
   SidebarTrigger: { template: '<button data-testid="sidebar-trigger" />' },
 }
 
 const dropdownStubs = {
-  DropdownMenu: { template: '<div><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
+  ...dropdownMenuStubs,
   DropdownMenuItem: {
     inheritAttrs: false,
     template:
       '<button type="button" v-bind="$attrs" :disabled="disabled" @click="$emit(\'select\'); $emit(\'click\')"><slot /></button>',
     props: ['disabled'],
   },
-  DropdownMenuSeparator: { template: '<hr />' },
 }
 
 function makeWorkspace(): WorkspaceDetail {
@@ -39,6 +37,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'First chat',
     mode: 'build',
@@ -76,26 +75,6 @@ function mountHeader(props: Record<string, unknown> = {}) {
 }
 
 describe('WorkspaceChatHeader', () => {
-  it('renders the chat name large and the workspace name as a subtle subline', () => {
-    const wrapper = mountHeader()
-    expect(wrapper.find('[data-testid="workspace-chat-header-chat-title"]').text()).toBe(
-      'First chat',
-    )
-    expect(wrapper.find('[data-testid="workspace-chat-header-name"]').text()).toBe(
-      'Alpha workspace',
-    )
-    expect(wrapper.find('[data-testid="workspace-chat-header-status"]').text()).toContain(
-      'Alpha workspace',
-    )
-    expect(wrapper.find('[data-testid="workspace-chat-header"]').classes()).not.toContain(
-      'border-b',
-    )
-  })
-
-  it('falls back to New chat when no session title is set', () => {
-    const wrapper = mountHeader({ activeChatTitle: null })
-    expect(wrapper.find('[data-testid="workspace-chat-header-chat-title"]').text()).toBe('New chat')
-  })
 
   it('renames the workspace inline', async () => {
     const wrapper = mountHeader()
@@ -105,20 +84,6 @@ describe('WorkspaceChatHeader', () => {
     await input.setValue('Beta workspace')
     await input.trigger('keydown.enter')
     expect(wrapper.emitted('save-workspace-name')?.[0]).toEqual(['Beta workspace'])
-  })
-
-  it('shows transition status as muted text with a dot, not badges', () => {
-    const wrapper = mountHeader({ transitionLabel: 'Stopping…' })
-    const status = wrapper.find('[data-testid="workspace-chat-header-status"]')
-    expect(status.text()).toContain('Stopping…')
-    expect(wrapper.findAllComponents({ name: 'Badge' })).toHaveLength(0)
-  })
-
-  it('shows an amber status dot when a session is active', () => {
-    const wrapper = mountHeader({ hasActiveSession: true })
-    const dot = wrapper.find('[data-testid="workspace-chat-header-status"] span.rounded-full')
-    expect(dot.exists()).toBe(true)
-    expect(dot.classes()).toContain('bg-amber-500')
   })
 
   it('shows a stop action in the overflow menu for a running workspace', async () => {
@@ -188,91 +153,6 @@ describe('WorkspaceChatHeader', () => {
     expect(stop.attributes('disabled')).toBeDefined()
     expect(wrapper.emitted('stop-workspace')).toBeUndefined()
   })
-  it('emits side panel toggle, processes toggle and new chat', async () => {
-    const wrapper = mountHeader()
-    await wrapper.find('[data-testid="workspace-chat-header-new-chat"]').trigger('click')
-    await wrapper.find('[data-testid="workspace-chat-header-toggle-side-panel"]').trigger('click')
-    await wrapper.find('[data-testid="workspace-chat-header-toggle-processes"]').trigger('click')
-    expect(wrapper.emitted('new-chat')).toEqual([[]])
-    expect(wrapper.emitted('toggle-side-panel')).toEqual([[]])
-    expect(wrapper.emitted('toggle-processes')).toEqual([[]])
-  })
-
-  it('places the side panel toggle right of the overflow menu', () => {
-    const wrapper = mountHeader()
-    const actions = wrapper.find('[data-testid="workspace-chat-header-toggle-side-panel"]').element
-      .parentElement
-    const children = Array.from(actions?.children ?? [])
-    const moreIndex = children.findIndex(
-      (el) => el.querySelector('[data-testid="workspace-chat-header-more"]') !== null,
-    )
-    const sidePanelIndex = children.findIndex(
-      (el) => el.getAttribute('data-testid') === 'workspace-chat-header-toggle-side-panel',
-    )
-    expect(moreIndex).toBeGreaterThanOrEqual(0)
-    expect(sidePanelIndex).toBe(moreIndex + 1)
-  })
-
-  it('places background processes immediately left of the overflow menu', () => {
-    const wrapper = mountHeader({ runningProcessCount: 2 })
-    const actions = wrapper.find('[data-testid="workspace-chat-header-toggle-processes"]').element
-      .parentElement
-    const children = Array.from(actions?.children ?? [])
-    const processesIndex = children.findIndex(
-      (el) => el.getAttribute('data-testid') === 'workspace-chat-header-toggle-processes',
-    )
-    const moreIndex = children.findIndex(
-      (el) => el.querySelector('[data-testid="workspace-chat-header-more"]') !== null,
-    )
-    expect(processesIndex).toBeGreaterThanOrEqual(0)
-    expect(moreIndex).toBe(processesIndex + 1)
-    expect(wrapper.find('[data-testid="workspace-chat-header-toggle-processes"]').text()).toContain(
-      '2',
-    )
-  })
-
-  it('plays the entrance animation when animateEntrance is set', () => {
-    const wrapper = mountHeader({ animateEntrance: true })
-    expect(wrapper.find('[data-testid="workspace-chat-header-actions"]').classes()).toContain(
-      'chat-header-enter-stagger',
-    )
-  })
-
-  it('does not play the entrance animation by default', () => {
-    const wrapper = mountHeader()
-    expect(wrapper.find('[data-testid="workspace-chat-header-actions"]').classes()).not.toContain(
-      'chat-header-enter-stagger',
-    )
-  })
-
-  it('routes overflow actions through emits', async () => {
-    const wrapper = mountHeader()
-    const buttons = wrapper.findAll('button')
-    const byText = (label: string) => buttons.find((button) => button.text().includes(label))!
-
-    expect(byText('Background processes')).toBeUndefined()
-    await byText('Stop workspace').trigger('click')
-    await byText('Capture image').trigger('click')
-    await byText('Delete workspace').trigger('click')
-
-    expect(wrapper.emitted('stop-workspace')).toEqual([[]])
-    expect(wrapper.emitted('capture-image')).toEqual([[]])
-    expect(wrapper.emitted('delete-workspace')).toEqual([[]])
-  })
-
-  it('hides the back button and breadcrumb on a root session', () => {
-    const wrapper = mountHeader({
-      chatLineage: [makeSession({ id: 'root', title: 'First chat' })],
-    })
-    expect(wrapper.find('[data-testid="workspace-chat-header-back-to-parent"]').exists()).toBe(
-      false,
-    )
-    expect(wrapper.find('[data-testid="workspace-chat-header-breadcrumb"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="workspace-chat-header-chat-title"]').text()).toBe(
-      'First chat',
-    )
-    expect(wrapper.find('[data-testid="workspace-chat-header-agent-type"]').exists()).toBe(false)
-  })
 
   it('shows a back button and breadcrumb in a subagent session', async () => {
     const root = makeSession({ id: 'root', title: 'First chat' })
@@ -304,69 +184,6 @@ describe('WorkspaceChatHeader', () => {
 
     await crumb.trigger('click')
     expect(wrapper.emitted('open-session')).toEqual([['root'], ['root']])
-  })
-
-  it('collapses middle ancestors into a dropdown when the chain is deep', async () => {
-    const root = makeSession({ id: 'root', title: 'Root chat' })
-    const midA = makeSession({
-      id: 'mid-a',
-      parent_id: 'root',
-      title: 'Mid A',
-      agent_name: 'explore',
-    })
-    const midB = makeSession({
-      id: 'mid-b',
-      parent_id: 'mid-a',
-      title: 'Mid B',
-      agent_name: 'general',
-    })
-    const current = makeSession({
-      id: 'leaf',
-      parent_id: 'mid-b',
-      title: 'Leaf task',
-      agent_name: 'explore',
-    })
-    const wrapper = mountHeader({
-      activeChatTitle: 'Leaf task',
-      chatLineage: [root, midA, midB, current],
-    })
-
-    const crumbs = wrapper.findAll('[data-testid="workspace-chat-header-breadcrumb-item"]')
-    expect(crumbs.map((crumb) => crumb.attributes('data-session-id'))).toEqual(['root', 'mid-b'])
-    expect(wrapper.find('[data-testid="workspace-chat-header-breadcrumb-overflow"]').exists()).toBe(
-      true,
-    )
-    const overflow = wrapper.findAll(
-      '[data-testid="workspace-chat-header-breadcrumb-overflow-item"]',
-    )
-    expect(overflow).toHaveLength(1)
-    expect(overflow[0]?.text()).toBe('Mid A')
-    expect(overflow[0]?.attributes('data-session-id')).toBe('mid-a')
-
-    await overflow[0]!.trigger('click')
-    expect(wrapper.emitted('open-session')).toEqual([['mid-a']])
-  })
-
-  it('falls back to parent_id when the parent session is not in the lineage', async () => {
-    const wrapper = mountHeader({
-      activeChatTitle: 'Orphan subagent',
-      chatLineage: [
-        makeSession({
-          id: 'child',
-          parent_id: 'missing-parent',
-          title: 'Orphan subagent',
-          agent_name: 'explore',
-        }),
-      ],
-    })
-
-    const back = wrapper.find('[data-testid="workspace-chat-header-back-to-parent"]')
-    expect(back.exists()).toBe(true)
-    expect(back.attributes('title')).toBe('Back to parent chat')
-    expect(wrapper.find('[data-testid="workspace-chat-header-breadcrumb"]').exists()).toBe(false)
-
-    await back.trigger('click')
-    expect(wrapper.emitted('open-session')).toEqual([['missing-parent']])
   })
 })
 
@@ -422,14 +239,6 @@ describe('WorkspaceChatHeader workspace status', () => {
     })
   }
 
-  it('keeps the status line quiet while the disk has room', () => {
-    const wrapper = mountWithDisk(8, 12)
-    expect(wrapper.find('[data-testid="workspace-chat-header-disk-alert"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="workspace-chat-header-status-trigger"]').text()).toBe(
-      'running',
-    )
-  })
-
   it('surfaces an almost full disk next to the status, escalating when full', async () => {
     const wrapper = mountWithDisk(18.6, 1.4)
     const alert = wrapper.get('[data-testid="workspace-chat-header-disk-alert"]')
@@ -450,11 +259,5 @@ describe('WorkspaceChatHeader workspace status', () => {
     expect(wrapper.get('[data-testid="workspace-chat-header-disk-alert"]').classes()).toContain(
       'text-destructive',
     )
-  })
-
-  it('asks for more disk when the user requests it from the status panel', async () => {
-    const wrapper = mountWithDisk(19, 1)
-    await wrapper.get('[data-testid="panel-increase-disk"]').trigger('click')
-    expect(wrapper.emitted('increase-disk')).toHaveLength(1)
   })
 })

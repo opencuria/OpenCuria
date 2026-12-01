@@ -14,6 +14,10 @@ EnvironmentFile=__RUNNER_DIR__/.env
 ExecStart=__RUNNER_DIR__/.venv/bin/python -m src
 Restart=always
 RestartSec=5
+# Guest output is bounded in the runner; this caps any leak, and under memory
+# pressure the kernel kills (and systemd restarts) the runner before a tenant VM.
+MemoryMax=4G
+OOMScoreAdjust=500
 
 [Install]
 WantedBy=multi-user.target

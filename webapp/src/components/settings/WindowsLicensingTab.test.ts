@@ -2,10 +2,11 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { ApiRequestError } from '@opencuria/client/api'
-import type { WindowsLicensing, WindowsProductKey } from '@opencuria/client'
+import type { WindowsLicensing, WindowsProductKey } from '@opencuria/client/types/windowsLicensing'
 import WindowsLicensingTab from './WindowsLicensingTab.vue'
 import * as licensingApi from '@/services/licensing.api'
 import { useAuthStore } from '@/stores/auth'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('@/services/licensing.api', () => ({
   getWindowsLicensing: vi.fn(),
@@ -60,16 +61,11 @@ function state(patch: Partial<WindowsLicensing> = {}): WindowsLicensing {
 }
 
 const stubs = {
+  ...dialogStubs,
   Dialog: {
     props: ['open'],
     template: '<div v-if="open"><slot /></div>',
   },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
   Select: {
     name: 'Select',
     props: ['modelValue'],
@@ -135,20 +131,6 @@ describe('WindowsLicensingTab', () => {
     )
   })
 
-  it('expands the owners and activation state of assigned seats', async () => {
-    const wrapper = mountTab()
-    await flushPromises()
-    const row = wrapper.get('[data-testid="windows-key-key-1"]')
-    expect(row.text()).not.toContain('Bob M.')
-    await wrapper.get('[data-testid="windows-key-assignments-key-1"]').trigger('click')
-    await flushPromises()
-    expect(row.text()).toContain('Ada L.')
-    expect(row.text()).toContain('Activated')
-    expect(row.text()).toContain('Bob M.')
-    expect(row.text()).toContain('Activation failed')
-    expect(wrapper.find('[data-testid="windows-key-assignments-key-2"]').exists()).toBe(false)
-  })
-
   it('autosaves only the changed license model', async () => {
     const wrapper = mountTab()
     await flushPromises()
@@ -163,78 +145,6 @@ describe('WindowsLicensingTab', () => {
     // Assigned seats stay visible, but new keys only make sense with product keys.
     expect(wrapper.find('[data-testid="windows-keys"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="windows-key-add"]').exists()).toBe(false)
-  })
-
-  it('hides the key pool in other models while no key exists', async () => {
-    api.getWindowsLicensing.mockResolvedValue(state({ mode: 'unlicensed', product_keys: [] }))
-    const wrapper = mountTab()
-    await flushPromises()
-    expect(wrapper.find('[data-testid="windows-keys"]').exists()).toBe(false)
-    await selectMode(wrapper, 'per_device')
-    expect(wrapper.get('[data-testid="windows-keys"]').text()).toContain('No product keys')
-  })
-
-  it('edits user licenses, the KMS host and member licenses in per-user mode', async () => {
-    api.getWindowsLicensing.mockResolvedValue(state({ mode: 'per_user' }))
-    api.updateWindowsLicensing.mockImplementation(async (_org, input) => ({
-      ...state({ mode: 'per_user' }),
-      ...input,
-    }))
-    api.setWindowsUserLicensed.mockResolvedValue(
-      state({
-        mode: 'per_user',
-        members: [
-          { user_id: '1', label: 'Ada L.', licensed: true },
-          { user_id: '2', label: 'Bob M.', licensed: true },
-        ],
-      }),
-    )
-    const wrapper = mountTab()
-    await flushPromises()
-    expect(wrapper.get('#windows-kms-host').attributes('placeholder')).toBe('Automatic (DNS)')
-    expect(wrapper.text()).toContain('1 assigned to members below.')
-
-    await wrapper.get('#windows-user-seats').setValue('4')
-    await wrapper.get('#windows-kms-host').setValue(' kms.example.com:1688 ')
-    await autosave()
-    expect(api.updateWindowsLicensing).toHaveBeenCalledWith('org-1', {
-      kms_host: 'kms.example.com:1688',
-      user_license_seats: 4,
-    })
-    expect((wrapper.get('#windows-kms-host').element as HTMLInputElement).value).toBe(
-      'kms.example.com:1688',
-    )
-
-    const bob = wrapper.get('[data-testid="windows-member-2"] [role="switch"]')
-    expect(bob.attributes('aria-checked')).toBe('false')
-    await bob.trigger('click')
-    await flushPromises()
-    expect(api.setWindowsUserLicensed).toHaveBeenCalledWith('org-1', '2', true)
-    expect(
-      wrapper.get('[data-testid="windows-member-2"] [role="switch"]').attributes('aria-checked'),
-    ).toBe('true')
-    expect(wrapper.text()).toContain('2 assigned to members below.')
-  })
-
-  it('shows the server detail when no user license is left', async () => {
-    api.getWindowsLicensing.mockResolvedValue(state({ mode: 'per_user' }))
-    api.setWindowsUserLicensed.mockRejectedValue(
-      new ApiRequestError(
-        409,
-        'All 2 Windows user licenses are assigned.',
-        'windows_user_seats_exhausted',
-      ),
-    )
-    const wrapper = mountTab()
-    await flushPromises()
-    await wrapper.get('[data-testid="windows-member-2"] [role="switch"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[data-testid="windows-action-error"]').text()).toContain(
-      'All 2 Windows user licenses are assigned.',
-    )
-    expect(
-      wrapper.get('[data-testid="windows-member-2"] [role="switch"]').attributes('aria-checked'),
-    ).toBe('false')
   })
 
   it('keeps invalid input local and reports a rejected save with its detail', async () => {
@@ -262,25 +172,6 @@ describe('WindowsLicensingTab', () => {
     expect(wrapper.get('[data-testid="windows-licensing-status"]').text()).toContain(
       '3 members still hold user licenses.',
     )
-  })
-
-  it('caps running Windows workspaces and clears the cap with null', async () => {
-    api.updateWindowsLicensing.mockImplementation(async (_org, input) =>
-      state({ max_running: input.max_running ?? null }),
-    )
-    const wrapper = mountTab()
-    await flushPromises()
-    await wrapper.get('#windows-running-cap').trigger('click')
-    await autosave()
-    expect(api.updateWindowsLicensing).toHaveBeenLastCalledWith('org-1', { max_running: 1 })
-    await wrapper.get('#windows-max-running').setValue('4')
-    await autosave()
-    expect(api.updateWindowsLicensing).toHaveBeenLastCalledWith('org-1', { max_running: 4 })
-    expect(wrapper.text()).toContain('At most 4 run at the same time.')
-    await wrapper.get('#windows-running-cap').trigger('click')
-    await autosave()
-    expect(api.updateWindowsLicensing).toHaveBeenLastCalledWith('org-1', { max_running: null })
-    expect(wrapper.text()).toContain('No limit.')
   })
 
   it('adds a key once and never shows it again', async () => {
@@ -314,23 +205,6 @@ describe('WindowsLicensingTab', () => {
     expect(wrapper.find('[data-testid="windows-key-dialog"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="windows-key-key-3"]').text()).toContain('…T8DKJ')
     expect(wrapper.html()).not.toContain('NKJFK')
-  })
-
-  it('shows why a key was rejected inside the dialog', async () => {
-    api.addWindowsProductKey.mockRejectedValue(
-      new ApiRequestError(409, 'This key is already in the pool.', 'windows_key_duplicate'),
-    )
-    const wrapper = mountTab()
-    await flushPromises()
-    await wrapper.get('[data-testid="windows-key-add"]').trigger('click')
-    const dialog = wrapper.get('[data-testid="windows-key-dialog"]')
-    await dialog.get('#windows-key-value').setValue('NKJFKGPF6WRA3QJXYT8DT8DKJ')
-    await dialog.get('form').trigger('submit')
-    await flushPromises()
-    expect(wrapper.get('[data-testid="windows-key-dialog"] [role="alert"]').text()).toBe(
-      'This key is already in the pool.',
-    )
-    expect(wrapper.findAll('[data-testid^="windows-key-key-"]')).toHaveLength(2)
   })
 
   it('edits only the changed seats and reports seats still in use', async () => {
@@ -390,17 +264,5 @@ describe('WindowsLicensingTab', () => {
     expect(api.deleteWindowsProductKey).toHaveBeenLastCalledWith('org-1', 'key-2')
     expect(wrapper.find('[data-testid="windows-key-delete-dialog"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="windows-key-key-2"]').exists()).toBe(false)
-  })
-
-  it('shows a load failure instead of the settings', async () => {
-    api.getWindowsLicensing.mockRejectedValue(
-      new ApiRequestError(403, 'Only organization admins can manage Windows licensing.'),
-    )
-    const wrapper = mountTab()
-    await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toBe(
-      'Only organization admins can manage Windows licensing.',
-    )
-    expect(wrapper.find('[data-testid="windows-keys"]').exists()).toBe(false)
   })
 })

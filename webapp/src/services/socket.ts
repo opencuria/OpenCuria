@@ -1,13 +1,15 @@
 /** Browser state and frontend commands over the shared realtime transport. */
 import { FileTransferError } from '@opencuria/client/files'
 import { RealtimeClient } from '@opencuria/client/realtime'
-import type { FileListResult, FileFindResult } from '@opencuria/client/types'
+import { RealtimeFileRequests } from '@opencuria/client/realtimeFiles'
+import type { FileListResult, FileFindResult, WorkspaceDiskUsage } from '@opencuria/client/types/workspaces'
 import { getActivePinia } from 'pinia'
 import { ref } from 'vue'
+import { accessToken } from '@/lib/authStorage'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { getConfig } from './config'
 import { getApiClient } from './api'
-import type { ProcessRemovedEvent, ProcessStatusChangedEvent, WorkspaceDiskUsage } from '@/types'
+import type { ProcessRemovedEvent, ProcessStatusChangedEvent } from '@/types'
 import type {
   HarnessPartUpdatedEvent,
   HarnessPermissionRequiredEvent,
@@ -23,13 +25,14 @@ import type {
 
 export const isConnected = ref(false)
 let client: RealtimeClient | null = null
+let fileRequests: RealtimeFileRequests | null = null
 
 function getClient(): RealtimeClient {
   if (!client) {
     const api = getApiClient()
     client = new RealtimeClient({
       wsBaseUrl: getConfig().wsBaseUrl,
-      getAccessToken: () => localStorage.getItem('kern_access_token'),
+      getAccessToken: accessToken,
       getContextKey: () => {
         const context = api.getContext()
         return `${context.generation}:${context.baseUrl}:${context.organizationId ?? ''}`
@@ -45,6 +48,11 @@ function getClient(): RealtimeClient {
     })
   }
   return client
+}
+
+function getFileRequests(): RealtimeFileRequests {
+  fileRequests ??= new RealtimeFileRequests(getClient().requestPort())
+  return fileRequests
 }
 
 function handleVisibilityChange(): void {
@@ -169,6 +177,7 @@ export function disconnect(): void {
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   client?.dispose()
   client = null
+  fileRequests = null
   isConnected.value = false
 }
 
@@ -253,7 +262,7 @@ export async function listWorkspaceFiles(
   if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) {
     throw new FileTransferError('Workspace is transitioning', 'workspace_transitioning')
   }
-  return getClient().listFiles(workspaceId, path, signal)
+  return getFileRequests().listFiles(workspaceId, path, signal)
 }
 
 /** Search workspace files through the shared correlated file transport. */
@@ -266,5 +275,5 @@ export async function findWorkspaceFiles(
   if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) {
     throw new FileTransferError('Workspace is transitioning', 'workspace_transitioning')
   }
-  return getClient().findFiles(workspaceId, query, limit, signal)
+  return getFileRequests().findFiles(workspaceId, query, limit, signal)
 }

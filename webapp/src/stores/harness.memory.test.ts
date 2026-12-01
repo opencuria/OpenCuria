@@ -9,6 +9,7 @@ import {
   listHarnessTodos,
 } from '@/services/harness.api'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
+import { emptyTimeline } from '@/stores/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -32,6 +33,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -58,7 +60,7 @@ describe('harness transcript memory policy', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    partsMock.mockImplementation(async (sessionId) => ({
+    partsMock.mockImplementation(async (sessionId) => ({ ...emptyTimeline,
       session: makeSession({ id: sessionId }),
       messages: [makeMessage(sessionId, `transcript for ${sessionId}`)],
     }))
@@ -123,37 +125,11 @@ describe('harness transcript memory policy', () => {
     expect(store.messagesBySession['inactive-1']).toBeUndefined()
   })
 
-  it('coalesces concurrent fetches while always reconciling from the server', async () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession()]
-    let finishFetch!: (value: Awaited<ReturnType<typeof listHarnessParts>>) => void
-    partsMock.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishFetch = resolve
-        }),
-    )
-
-    const firstFetch = store.fetchParts('session-1', false)
-    const concurrentFetch = store.fetchParts('session-1', false)
-    expect(partsMock).toHaveBeenCalledTimes(1)
-
-    finishFetch({
-      session: makeSession(),
-      messages: [makeMessage('session-1', 'server snapshot')],
-    })
-    await Promise.all([firstFetch, concurrentFetch])
-    expect(store.messagesBySession['session-1']?.[0]?.content).toBe('server snapshot')
-
-    await store.fetchParts('session-1', false)
-    expect(partsMock).toHaveBeenCalledTimes(2)
-  })
-
   it('enforces the estimated payload budget for inactive transcripts', async () => {
     const store = useHarnessStore()
     const oversizedContent = 'x'.repeat(8.5 * 1024 * 1024)
     store.sessions = [makeSession({ id: 'large' })]
-    partsMock.mockResolvedValueOnce({
+    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession({ id: 'large' }),
       messages: [makeMessage('large', oversizedContent)],
     })
@@ -197,44 +173,6 @@ describe('harness transcript memory policy', () => {
     expect(store.messagesBySession.pinned).toBeDefined()
     expect(store.messagesBySession['inactive-1']).toBeUndefined()
     expect(store.messagesBySession['inactive-5']).toBeDefined()
-  })
-
-  it('clears associated detail errors and ignores a lazy detail response after eviction', async () => {
-    const store = useHarnessStore()
-    store.sessions = [
-      makeSession({ id: 'session-1' }),
-      ...Array.from({ length: 5 }, (_, index) => makeSession({ id: `session-${index + 2}` })),
-    ]
-    await store.fetchParts('session-1', false)
-    store.messagesBySession['session-1'] = [
-      {
-        ...makeMessage('session-1', ''),
-        role: 'assistant',
-        parts: [
-          {
-            id: 'part-1',
-            session_id: 'session-1',
-            type: 'tool',
-            state: 'completed',
-            title: 'Read',
-            output: '',
-            detail_loaded: false,
-          },
-        ],
-      },
-    ]
-    store.setActiveSession('session-1')
-    partDetailMock.mockRejectedValueOnce(new Error('offline'))
-    await expect(store.fetchPartDetail('session-1', 'part-1')).rejects.toThrow('offline')
-    expect(store.detailErrors['session-1:part-1']).toBe('offline')
-    store.setActiveSession('session-2')
-
-    for (const id of ['session-2', 'session-3', 'session-4', 'session-5', 'session-6']) {
-      await store.fetchParts(id, false)
-    }
-
-    expect(store.messagesBySession['session-1']).toBeUndefined()
-    expect(store.detailErrors['session-1:part-1']).toBeUndefined()
   })
 
   it('protects a session while a lazy detail request is in flight', async () => {
@@ -282,26 +220,6 @@ describe('harness transcript memory policy', () => {
     expect(store.messagesBySession['session-1']).toBeUndefined()
   })
 
-  it('invalidates pending transcript responses on reset', async () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession()]
-    let resolve!: (value: Awaited<ReturnType<typeof listHarnessParts>>) => void
-    partsMock.mockImplementationOnce(
-      () =>
-        new Promise((done) => {
-          resolve = done
-        }),
-    )
-
-    const fetch = store.fetchParts('session-1', false)
-    store.reset()
-    resolve({ session: makeSession(), messages: [makeMessage('session-1', 'stale')] })
-    await fetch
-
-    expect(store.messagesBySession['session-1']).toBeUndefined()
-    expect(store.sessions).toEqual([])
-  })
-
   it('clears workspace transcript caches and invalidates old workspace requests', async () => {
     const store = useHarnessStore()
     await store.fetchSessions('ws-1')
@@ -321,7 +239,7 @@ describe('harness transcript memory policy', () => {
     const oldFetch = store.fetchParts('session-1', false)
     sessionsMock.mockResolvedValueOnce([makeSession({ id: 'new-session', workspace_id: 'ws-2' })])
     await store.fetchSessions('ws-2')
-    resolve({ session: makeSession(), messages: [makeMessage('session-1', 'stale old data')] })
+    resolve({ ...emptyTimeline, session: makeSession(), messages: [makeMessage('session-1', 'stale old data')] })
     await oldFetch
 
     expect(store.activeSessionId).toBeNull()

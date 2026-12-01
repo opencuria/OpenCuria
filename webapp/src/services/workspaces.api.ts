@@ -11,50 +11,61 @@ import type {
   WorkspaceUpdateOut,
   WorkspaceProcess,
   Task,
-  ImageCaptureInput,
-  ImageCaptureResult,
   WorkspaceRecreateOut,
 } from '@/types'
+import type { ImageCaptureInput, ImageCaptureResult } from '@opencuria/client/types/workspaces'
 import { createDesktopApi } from '@opencuria/client/desktop'
 import { createImagesApi } from '@opencuria/client/settings'
 import type { DesktopStatus, DesktopViewerIntent } from '@opencuria/client/desktop'
 import { get, post, del, patch, getApiClient, postDuringClipboardGesture } from './api'
 
+/**
+ * IDs can come from the address bar (`/workspaces/:id`): encode them so a
+ * crafted link cannot point authenticated requests at other API paths.
+ */
+function workspacePath(id: string, rest = ''): string {
+  return `/workspaces/${encodeURIComponent(id)}/${rest}`
+}
+
+function processPath(workspaceId: string, processId: string, rest = ''): string {
+  return workspacePath(workspaceId, `processes/${encodeURIComponent(processId)}/${rest}`)
+}
+
 export function listWorkspaces(runnerId?: string): Promise<Workspace[]> {
-  const query = runnerId ? `?runner_id=${runnerId}` : ''
+  const query = runnerId ? `?${new URLSearchParams({ runner_id: runnerId })}` : ''
   return get<Workspace[]>(`/workspaces/${query}`)
 }
 
 export function getWorkspace(id: string): Promise<WorkspaceDetail> {
-  return get<WorkspaceDetail>(`/workspaces/${id}/`)
+  return get<WorkspaceDetail>(workspacePath(id))
 }
 
 export function createWorkspace(data: WorkspaceCreateIn): Promise<WorkspaceCreateOut> {
   return post<WorkspaceCreateOut>('/workspaces/', {
     ...data,
-    image_artifact_id: data.image_id,
+    image_instance_id: data.image_id,
   })
 }
 
 export function updateWorkspace(id: string, data: WorkspaceUpdateIn): Promise<WorkspaceUpdateOut> {
-  return patch<WorkspaceUpdateOut>(`/workspaces/${id}/`, data)
+  return patch<WorkspaceUpdateOut>(workspacePath(id), data)
 }
 
 export function deleteWorkspace(id: string): Promise<Task> {
-  return del<Task>(`/workspaces/${id}/`)
+  return del<Task>(workspacePath(id))
 }
 
 export function stopWorkspace(id: string): Promise<Task> {
-  return post<Task>(`/workspaces/${id}/stop/`)
+  return post<Task>(workspacePath(id, 'stop/'))
 }
 
 export function resumeWorkspace(id: string): Promise<Task> {
-  return post<Task>(`/workspaces/${id}/resume/`)
+  return post<Task>(workspacePath(id, 'resume/'))
 }
 
 /** Reset (own version) or update (latest version); workspace data is lost. */
 export function recreateWorkspace(id: string, imageId: string): Promise<WorkspaceRecreateOut> {
-  return post<WorkspaceRecreateOut>(`/workspaces/${id}/recreate/`, { image_id: imageId })
+  return post<WorkspaceRecreateOut>(workspacePath(id, 'recreate/'), { image_id: imageId })
 }
 
 // --- Terminal API ---
@@ -66,7 +77,7 @@ export function startTerminal(
   rows: number = 24,
   clientId: string | null = null,
 ): Promise<{ task_id: string }> {
-  return post<{ task_id: string }>(`/workspaces/${id}/terminal/`, {
+  return post<{ task_id: string }>(workspacePath(id, 'terminal/'), {
     cols,
     rows,
     client_id: clientId ?? undefined,
@@ -131,7 +142,7 @@ export function copyDesktopSelectionDuringGesture(
   shift = false,
 ): string {
   const response = postDuringClipboardGesture<{ text: unknown }>(
-    `/workspaces/${id}/desktop/clipboard/read/`,
+    workspacePath(id, 'desktop/clipboard/read/'),
     { copy_selection: true, shift },
     context,
   )
@@ -142,12 +153,12 @@ export function copyDesktopSelectionDuringGesture(
 // --- Background process API (workspace-bound) ---
 
 export function listProcesses(workspaceId: string): Promise<WorkspaceProcess[]> {
-  return get<WorkspaceProcess[]>(`/workspaces/${workspaceId}/processes/`)
+  return get<WorkspaceProcess[]>(workspacePath(workspaceId, 'processes/'))
 }
 
 /** Fetch processes reconciled against the runner's current live state. */
 export function listLiveProcesses(workspaceId: string): Promise<WorkspaceProcess[]> {
-  return get<WorkspaceProcess[]>(`/workspaces/${workspaceId}/processes/?live=true`)
+  return get<WorkspaceProcess[]>(workspacePath(workspaceId, 'processes/?live=true'))
 }
 
 export function stopProcess(
@@ -155,7 +166,7 @@ export function stopProcess(
   processId: string,
 ): Promise<WorkspaceProcess> {
   return post<WorkspaceProcess>(
-    `/workspaces/${workspaceId}/processes/${processId}/stop/`,
+    processPath(workspaceId, processId, 'stop/'),
   )
 }
 
@@ -164,7 +175,7 @@ export function restartProcess(
   processId: string,
 ): Promise<WorkspaceProcess> {
   return post<WorkspaceProcess>(
-    `/workspaces/${workspaceId}/processes/${processId}/restart/`,
+    processPath(workspaceId, processId, 'restart/'),
   )
 }
 
@@ -172,16 +183,16 @@ export function deleteProcess(
   workspaceId: string,
   processId: string,
 ): Promise<void> {
-  return del<void>(`/workspaces/${workspaceId}/processes/${processId}/`)
+  return del<void>(processPath(workspaceId, processId))
 }
 
-// --- Workspace image artifact API ---
+// --- Workspace image instance API ---
 
-export function createWorkspaceImageArtifact(
+export function createWorkspaceImageInstance(
   workspaceId: string,
   data: ImageCaptureInput,
 ): Promise<ImageCaptureResult> {
-  return post<ImageCaptureResult>(`/workspaces/${workspaceId}/image-artifacts/`, data)
+  return post<ImageCaptureResult>(workspacePath(workspaceId, 'image-instances/'), data)
 }
 
 // --- Captured images, image definitions and runner builds ---

@@ -1,4 +1,4 @@
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 
 /** Resource keys shared by the access pages. */
 export const CREDENTIALS = "credentials";

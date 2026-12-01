@@ -36,12 +36,11 @@ export interface ChatInputCache {
   move(from: ChatInputScope, to: ChatInputScope, text: string): void;
 }
 
-/** Storage key of a draft; native drafts keep the key from before engines. */
+/** Storage key of a draft. */
 export function chatInputCacheKey(scope: ChatInputScope): string {
   const chat = scope.sessionId || "default";
   const engine = scope.harnessId || "native";
-  const suffix = engine === "native" ? "" : `-${engine}`;
-  return `chat-input-${scope.workspaceId}-${chat}${suffix}`;
+  return `chat-input-${scope.workspaceId}-${chat}-${engine}`;
 }
 
 /**

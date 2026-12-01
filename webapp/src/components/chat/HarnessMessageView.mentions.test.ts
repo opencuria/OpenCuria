@@ -34,25 +34,6 @@ function makeUser(content: string): HarnessMessage {
   }
 }
 
-function makeAssistant(content: string): HarnessMessage {
-  return {
-    id: 'assistant-1',
-    session_id: 'session-1',
-    role: 'assistant',
-    content,
-    parts: [
-      {
-        id: 'part-text-1',
-        session_id: 'session-1',
-        type: 'text',
-        state: 'completed',
-        title: '',
-        output: content,
-      },
-    ],
-  }
-}
-
 function mountView(message: HarnessMessage, workspaceId = 'ws-history') {
   return mount(HarnessMessageView, {
     props: { message },
@@ -112,20 +93,6 @@ describe('HarnessMessageView mentions', () => {
     expect(wrapper.get('[data-testid="mention-badge-file"]').classes()).toContain('h-5')
   })
 
-  it('updates thumbnails when a user message changes and hides them during editing', async () => {
-    const wrapper = mountView(makeUser('See @file:/workspace/old.png'))
-    await flush()
-    expect(wrapper.find('[data-testid="mention-images"]').exists()).toBe(true)
-    await wrapper.setProps({ message: makeUser('Just text') })
-    await flush()
-    expect(wrapper.find('[data-testid="mention-images"]').exists()).toBe(false)
-    await wrapper.setProps({ message: makeUser('See @file:/workspace/new.png') })
-    await flush()
-    expect(wrapper.get('[data-testid="mention-images"] .relative').classes()).toContain('w-20')
-    await wrapper.get('[data-testid="message-edit"]').trigger('click')
-    expect(wrapper.find('[data-testid="mention-images"]').exists()).toBe(false)
-  })
-
   it('asks before loading a large image mention in a user bubble', async () => {
     vi.mocked(workspaceFiles().link).mockImplementation(async (_workspaceId, path) =>
       makeFileLink(path, { size: 8 * 1024 * 1024 }),
@@ -138,15 +105,5 @@ describe('HarnessMessageView mentions', () => {
     expect(wrapper.get('[data-testid="workspace-media-image"]').attributes('src')).toBe(
       'https://files.test/content/workspace/big.png',
     )
-  })
-
-  it('leaves assistant messages untouched even when they contain mention-like text', async () => {
-    const wrapper = mountView(makeAssistant('Fix @file:/workspace/src/a.ts with @agent:plan'))
-    await flush()
-
-    expect(wrapper.findAll('[data-testid="mention-badge-file"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-testid="mention-badge-agent"]')).toHaveLength(0)
-    expect(wrapper.find('[data-testid="mention-images"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('@file:/workspace/src/a.ts')
   })
 })

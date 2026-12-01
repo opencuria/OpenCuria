@@ -4,27 +4,6 @@ Native iOS and Android client (Expo SDK 57, React Native 0.86.3). It talks direc
 to the OpenCuria server and uses platform controls: SwiftUI/UIKit on iOS, Material
 on Android (`@expo/ui`, native menus, native navigation and text editing).
 
-## Features
-
-- Workspaces and chats: live output, subtasks, permission/question gates, Markdown,
-  mentions, skills, model choice, photo/camera/document attachments. Messages sent
-  while the agent works steer its turn; holding Send schedules a message for later.
-- Workspace tools: Git, the KasmVNC desktop (trackpad and keyboard), terminal, files.
-- Apps published by agents (`app_publish`): installed and run inside OpenCuria like
-  in Expo Go, also offline, with an app menu (shake, three fingers or menu button)
-  and a home screen widget. See
-  [`modules/opencuria-app-runtime`](modules/opencuria-app-runtime/README.md).
-- Scheduled tasks, push notifications, iOS Live Activities and every webapp setting.
-  MCP OAuth connections finish in the browser.
-- Dictation as in the webapp: the microphone takes Send's place while the draft
-  is empty. Recordings are saved on the device first (`src/voice/`), wait there
-  through lost connections and restarts, and their text goes to the draft of
-  the chat they were recorded in. Sign out deletes them.
-- Offline mode: opened chats and their pictures are cached per account
-  (`src/offline/`) and shown read-only when the server is unreachable. Composer
-  drafts (one per chat and engine, as in the webapp) are kept there too, never in
-  AsyncStorage, which installed apps share; sign out deletes both.
-
 ## Local development
 
 Requirements: Node.js 22.13+, Java 17, Android SDK Platform 36, Build-Tools 36.0.0
@@ -53,23 +32,55 @@ device use `adb reverse tcp:8000 tcp:8000` and `adb reverse tcp:8081 tcp:8081`
 with `http://127.0.0.1:8000`. Plain `http://` is accepted only for local-network
 hosts; public hosts need `https://`.
 
+Emulator recordings (API 35 image) are silent: its audio HAL drops host and
+injected microphone input. To test recordings end to end, point the test user's
+speech model at an OpenAI-compatible stand-in that returns fixed text.
+
 ## Repository map
 
 - `app/`: Expo Router routes only. Screens live in `src/screens/`; never add `src/app/`.
-- `src/state/chatController.ts`: REST hydration, live subscriptions, immutable chat snapshots.
-- `src/components/`, `src/ui/`: chat presentation and native controls. One design
-  language everywhere: ink on a white/black canvas (`theme.primary` is the text
-  color), color only for status (`ui/statusColors.ts`) and destructive actions,
-  shared list states in `ui/formStates.ts`.
+  `index.ts` also registers `OpenCuriaAppCompanion`, a second React root drawn over
+  open apps; roots share one session (`SessionScope`), draft store and voice queue.
+- `src/state/chat/`: the chat controller (REST hydration, live subscriptions,
+  immutable snapshots), layered `chatStore` → `chatSync` → `chatEvents` →
+  `chatTurns` → `chatController`.
+- `src/state/workspaceChat/`: `useWorkspaceChat` and its hooks (overview,
+  catalogs, model selection, composer actions, media), used by `MainScreen` and
+  `AppCompanionScreen` around `components/WorkspaceChatView`.
+- `src/components/`: chat presentation; `messages/` (transcript), `composer/`
+  (composer, its sheets and editor). `src/ui/`: native controls, one entry per
+  control with `.ios`/`.android` variants (`ui/nativeForm/` holds the form rows).
 - `src/tools/`: workspace tools sheet (Git, desktop, terminal, files).
 - `src/settings/`: settings sheet and pages.
-- `src/apps/`: installing and opening published apps. After adding or upgrading a
-  native dependency run `node mobile/scripts/sync-app-runtime.mjs`.
-- `src/voice/`: dictation (expo-audio capture, saved recordings, transcription
-  queue from `@opencuria/chat-core/voiceTranscriptions`).
+- `src/apps/`: installing and opening published apps; `src/apps/companion/` holds
+  the companion over an open app. After adding or upgrading a native dependency
+  run `node mobile/scripts/sync-app-runtime.mjs`.
+- `src/voice/`: dictation and recordings (saved on the device first, transcribed by
+  the queue from `@opencuria/chat-core/voiceTranscriptions`).
 - `src/scheduledTasks/`, `src/notifications/`, `src/widgets/`, `src/offline/`,
   `src/platform/` (secure storage, pickers, uploads, media cache).
-- `modules/`: local Expo modules (app runtime, terminal, highlighter, PDF, toolbar).
+- `modules/`: local Expo modules (app runtime, terminal, highlighter, PDF, toolbar,
+  push decryption keys).
+- `plugins/`: local config plugins (app extensions take the app's version and build
+  number; the iOS notification service extension).
+
+## Invariants
+
+- Rules shared with the webapp live in `@opencuria/chat-core`; import its modules
+  directly. Chat snapshots are immutable.
+- One design language: ink on a white/black canvas (`theme.primary` is the text
+  color), color only for status (`ui/statusColors.ts`) and destructive actions,
+  shared list states in `ui/formStates.ts`. Content on liquid glass takes its
+  colors from `useInk()` (`ui/ink.tsx`).
+- Offline data (opened chats, their pictures, composer drafts) is cached per account
+  in `src/offline/`, never in AsyncStorage, which installed apps share; sign out
+  deletes it together with saved recordings.
+- Push notifications and Live Activities arrive only through the push proxy fixed in
+  `app.config.ts` ([`push-proxy/`](../push-proxy/README.md)), end-to-end encrypted
+  and decrypted on the device ([`modules/opencuria-push`](modules/opencuria-push/README.md)).
+  Servers must use the same proxy; builds with their own bundle IDs and push
+  credentials need their own. A development backend sends pushes only with
+  `PUSH_PROXY_URL` and its own `DJANGO_SECRET_KEY` set in `backend/.env`.
 
 ## Checks
 
@@ -77,8 +88,10 @@ From the repository root:
 
 ```sh
 npm run type-check
-npm run test
+npm run test:mobile
 npm run export -w mobile    # JS bundle for both platforms, not a signed build
+# Push decryption (Kotlin), after `npm run prebuild -w mobile -- --platform android`:
+(cd mobile/android && ./gradlew :opencuria-push:testDebugUnitTest)
 ```
 
 ## TestFlight
@@ -86,4 +99,7 @@ npm run export -w mobile    # JS bundle for both platforms, not a signed build
 `.github/workflows/testflight-dev.yml` uploads `dev` nightly when the app changed,
 or on demand (Actions → TestFlight (dev) → Run workflow). It uses the `production`
 profile of `eas.json` with credentials and build numbers stored on EAS; the
-secrets it needs are listed at the top of the workflow.
+secrets it needs are listed at the top of the workflow. Every app extension needs
+a provisioning profile on EAS (`<bundle id>.ExpoWidgetsTarget`,
+`<bundle id>.NotificationService`, both in the app group); create missing ones once
+with an interactive `eas build -p ios` or `eas credentials`.

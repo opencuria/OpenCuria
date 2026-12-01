@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { OpenCuriaClient, ScheduledTask } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
 import { errorText } from "../workspaces/workspaceOperations";
 
 /** Session events precede some ledger writes; let a dispatch settle first. */

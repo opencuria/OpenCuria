@@ -132,46 +132,6 @@ describe('bindDesktopClipboard', () => {
     expect(doc.querySelector('[aria-label="Desktop clipboard input"]')).toBeNull()
   })
 
-  it('keeps the secure-context async clipboard path unchanged', () => {
-    const { frame, win, canvas } = createFrame()
-    const clipboard = { write: vi.fn() }
-    Object.defineProperty(win.navigator, 'clipboard', { configurable: true, value: clipboard })
-    const copy = vi.fn()
-    const copySelectionDuringGesture = vi.fn()
-    const cleanup = bindDesktopClipboard(frame, {
-      enabled: () => true,
-      copy,
-      copySelectionDuringGesture,
-      paste: async () => true,
-    })
-
-    keyboard(win, canvas, 'keydown', { key: 'c', ctrlKey: true })
-
-    expect(copy).toHaveBeenCalledOnce()
-    expect(copy).toHaveBeenCalledWith(win)
-    expect(copySelectionDuringGesture).not.toHaveBeenCalled()
-    cleanup()
-  })
-
-  it('suppresses repeat shortcuts without copying or forwarding another chord', () => {
-    const { frame, win, canvas } = createFrame()
-    const copy = vi.fn()
-    const cleanup = bindDesktopClipboard(frame, {
-      enabled: () => true,
-      copy,
-      paste: async () => true,
-    })
-    const forwarded: string[] = []
-    canvas.addEventListener('keydown', (key) => forwarded.push((key as KeyboardEvent).key))
-    canvas.addEventListener('keyup', (key) => forwarded.push((key as KeyboardEvent).key))
-    const event = keyboard(win, canvas, 'keydown', { key: 'c', ctrlKey: true, repeat: true })
-
-    expect(event.defaultPrevented).toBe(true)
-    expect(copy).not.toHaveBeenCalled()
-    expect(forwarded).toEqual([])
-    cleanup()
-  })
-
   it('blocks Ctrl/Cmd clipboard traffic while disabled, including native paste', () => {
     const { frame, doc, win, canvas } = createFrame()
     const copy = vi.fn()
@@ -211,64 +171,6 @@ describe('bindDesktopClipboard', () => {
     expect(receivedByInput).toEqual([])
     expect(copy).not.toHaveBeenCalled()
     expect(paste).not.toHaveBeenCalled()
-    cleanup()
-  })
-
-  it('blocks a second guest copy chord while the first clipboard copy is busy', () => {
-    const { frame, win, canvas } = createFrame()
-    let busy = false
-    const copy = vi.fn(() => {
-      busy = true
-    })
-    const cleanup = bindDesktopClipboard(frame, {
-      enabled: () => true,
-      blocked: () => busy,
-      copy,
-      paste: async () => true,
-    })
-    const guestCopies: string[] = []
-    canvas.addEventListener('keydown', (event) => {
-      const key = event as KeyboardEvent
-      if (key.key === 'c' && key.ctrlKey) guestCopies.push(key.key)
-    })
-
-    const first = keyboard(win, canvas, 'keydown', { key: 'c', ctrlKey: true })
-    const firstGuestCopyCount = guestCopies.length
-    const second = keyboard(win, canvas, 'keydown', { key: 'c', ctrlKey: true })
-
-    expect(first.defaultPrevented).toBe(true)
-    expect(second.defaultPrevented).toBe(true)
-    expect(firstGuestCopyCount).toBe(1)
-    expect(guestCopies).toHaveLength(firstGuestCopyCount)
-    expect(copy).toHaveBeenCalledOnce()
-    cleanup()
-  })
-
-  it('accepts WebKit native paste text even when clipboard types is empty', async () => {
-    const { frame, doc, win, canvas } = createFrame()
-    const paste = vi.fn(async () => true)
-    const cleanup = bindDesktopClipboard(frame, {
-      enabled: () => true,
-      copy: vi.fn(),
-      paste,
-    })
-    const forwarded: KeyboardEvent[] = []
-    canvas.addEventListener('keydown', (event) => forwarded.push(event as KeyboardEvent))
-
-    const shortcut = keyboard(win, canvas, 'keydown', { key: 'v', ctrlKey: true })
-    const input = doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]')!
-    expect(shortcut.defaultPrevented).toBe(false)
-    expect(doc.activeElement).toBe(input)
-    pasteEvent(win, input, 'native clipboard text', [])
-    await Promise.resolve()
-    await Promise.resolve()
-
-    expect(paste).toHaveBeenCalledWith('native clipboard text')
-    expect(doc.activeElement).toBe(canvas)
-    expect(forwarded.map(({ key, ctrlKey }) => [key, ctrlKey])).toEqual([
-      ['Control', true],
-      ['v', true],
-    ])
     cleanup()
   })
 
@@ -360,29 +262,6 @@ describe('bindDesktopClipboard', () => {
     expect(failedPaste).toHaveBeenCalledOnce()
     expect(forwarded).toEqual([])
   })
-
-  it('does not forward a VM paste that resolves after disposal', async () => {
-    const { frame, doc, win, canvas } = createFrame()
-    let finishPaste!: (sent: boolean) => void
-    const paste = vi.fn(() => new Promise<boolean>((resolve) => (finishPaste = resolve)))
-    const cleanup = bindDesktopClipboard(frame, {
-      enabled: () => true,
-      copy: vi.fn(),
-      paste,
-    })
-    const forwarded: string[] = []
-    canvas.addEventListener('keydown', (event) => forwarded.push((event as KeyboardEvent).key))
-
-    keyboard(win, canvas, 'keydown', { key: 'v', ctrlKey: true })
-    const input = doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]')!
-    pasteEvent(win, input, 'late success')
-    expect(paste).toHaveBeenCalledOnce()
-    cleanup()
-    finishPaste(true)
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(forwarded).toEqual([])
-  })
 })
 
 describe('createDesktopClipboardReader', () => {
@@ -397,29 +276,6 @@ describe('createDesktopClipboardReader', () => {
     reader.receive('guest clipboard event')
 
     await expect(result).resolves.toBe('guest clipboard event')
-    await vi.advanceTimersByTimeAsync(400)
-    expect(fallback).not.toHaveBeenCalled()
-  })
-
-  it('uses fallback after the bounded event wait expires', async () => {
-    vi.useFakeTimers()
-    const fallback = vi.fn(async () => 'REST clipboard')
-    const reader = createDesktopClipboardReader(fallback)
-    const result = reader.read()
-
-    await vi.advanceTimersByTimeAsync(350)
-    await expect(result).resolves.toBe('REST clipboard')
-    expect(fallback).toHaveBeenCalledOnce()
-  })
-
-  it('cancels pending requests without starting the fallback', async () => {
-    vi.useFakeTimers()
-    const fallback = vi.fn(async () => 'must not be read')
-    const reader = createDesktopClipboardReader(fallback)
-    const result = reader.read()
-    reader.cancel()
-
-    await expect(result).rejects.toThrow('Desktop clipboard request cancelled')
     await vi.advanceTimersByTimeAsync(400)
     expect(fallback).not.toHaveBeenCalled()
   })

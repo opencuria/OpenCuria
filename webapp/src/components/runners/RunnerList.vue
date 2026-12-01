@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Runner } from '@/types'
+import type { Runner } from '@opencuria/client/types/runners'
 import RunnerCard from './RunnerCard.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { Server } from '@lucide/vue'

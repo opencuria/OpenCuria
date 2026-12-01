@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from django.utils import timezone
@@ -19,20 +20,66 @@ from ...exceptions import RunnerNotFoundError, WorkspaceNotFoundError
 from ..qemu_resources import validate_runner_qemu_limits
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
-    from ...models import Runner, RunnerSystemMetrics, Workspace
+    from ...models.runners import (
+        Runner,
+        RunnerSystemMetrics,
+    )
+    from ...models.workspaces import Workspace
 
 if TYPE_CHECKING:
-    from ...repositories import (
+    from ...repositories.runners import (
         RunnerRepository,
         RunnerSystemMetricsRepository,
-        WorkspaceRepository,
     )
+    from ...repositories.workspaces import WorkspaceRepository
     from ..domains.stream_transport import StreamTransportService
     from ..infra.frontend_bus import FrontendBusService
     from ..infra.session_store import SessionStoreService
     from ..ports import HarnessGateway
 
 logger = logging.getLogger(__name__)
+
+#: Runners report every 60 s; faster samples are dropped.
+METRICS_MIN_INTERVAL = timedelta(seconds=30)
+_MAX_COUNTER = 2**63 - 1
+_VM_METRIC_KEYS = frozenset(
+    {
+        "cpu_usage_percent",
+        "ram_used_bytes",
+        "ram_total_bytes",
+        "disk_used_bytes",
+        "disk_total_bytes",
+        "guest_disk_used_bytes",
+        "guest_disk_free_bytes",
+        "guest_disk_total_bytes",
+    }
+)
+
+
+def _counter(value: object) -> float | None:
+    """Return a finite, non-negative metric value, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or not 0 <= value <= _MAX_COUNTER:
+        return None
+    return value
+
+
+def _runner_vm_metrics(
+    vm_metrics: object, workspace_ids: set[str]
+) -> dict[str, dict[str, float]] | None:
+    """Keep known numeric VM counters of the runner's own workspaces."""
+    if not isinstance(vm_metrics, dict):
+        return None
+    return {
+        workspace_id: {
+            key: value
+            for key, value in metric.items()
+            if key in _VM_METRIC_KEYS and _counter(value) is not None
+        }
+        for workspace_id, metric in vm_metrics.items()
+        if workspace_id in workspace_ids and isinstance(metric, dict)
+    }
 
 
 class RunnerLifecycleService:
@@ -67,6 +114,31 @@ class RunnerLifecycleService:
             organization=organization,
         )
         return runner, token
+
+    def rotate_runner_token(self, runner_id: uuid.UUID) -> tuple[Runner, str, str]:
+        """Replace the runner's API token; the old one stops working at once.
+
+        The session the old token opened is fenced and its runner shown
+        offline. Returns the runner, the one-time plaintext token and that
+        session's Socket.IO id (empty when it was offline), which the caller
+        disconnects.
+        """
+        token = generate_api_token()
+        runner, previous_sid = self.runners.replace_token(runner_id, hash_token(token))
+        if previous_sid:
+            self._runner_went_offline(runner)
+        logger.info("Runner token rotated: %s", runner.id)
+        return runner, token, previous_sid
+
+    def delete_runner(self, runner_id: uuid.UUID) -> str:
+        """Delete a runner that never hosted a workspace, revoking its token.
+
+        Returns the Socket.IO id of its session (or empty) to disconnect.
+        Raises ``ConflictError`` while workspaces reference the runner.
+        """
+        previous_sid = self.runners.delete_unused(runner_id)
+        logger.info("Runner deleted: %s", runner_id)
+        return previous_sid
 
     def authenticate_runner(self, token: str) -> Runner:
         """
@@ -118,16 +190,18 @@ class RunnerLifecycleService:
 
         self.runners.set_offline(runner)
         logger.info("Runner unregistered: %s", runner.id)
+        self._runner_went_offline(runner)
+        return str(runner.id)
+
+    def _runner_went_offline(self, runner: Runner) -> None:
+        """Fail the runner's open streams and show it offline to frontends."""
         # Fail any open byte streams so harness waiters surface offline
         # instead of hanging until their timeout.
         try:
             self.stream_transport.fail_streams_for_runner(str(runner.id))
         except Exception:
             logger.exception("Failed failing streams for runner %s", runner.id)
-
-        # Notify frontend about runner going offline so it can update display.
         self.frontend_bus.forward_runner_status_to_frontend(runner, "offline")
-        return str(runner.id)
 
     def is_current_runner_session(
         self, runner_id: str, sid: str, *, require_online: bool = True
@@ -146,25 +220,32 @@ class RunnerLifecycleService:
     def record_runner_system_metrics(self, runner: Runner, metrics: dict) -> None:
         """Persist one host metrics sample and prune samples older than 24 h.
 
-        Guest filesystem usage contained in the VM metrics is stored on each
-        workspace and pushed to its subscribed frontend clients.
+        Samples carry server time and at most one per ``METRICS_MIN_INTERVAL``
+        is kept, so retention bounds the rows of every runner. VM metrics keep
+        only known counters of the runner's own workspaces. Guest filesystem
+        usage among them is stored on each workspace and pushed to its
+        subscribed frontend clients.
         """
-        reported_at = metrics.get("timestamp")
-        vm_metrics = metrics.get("vm_metrics")
-        if not isinstance(vm_metrics, dict):
-            vm_metrics = None
+        now = timezone.now()
+        latest = self.runner_metrics.get_latest(runner.id)
+        if latest is not None and now - latest.timestamp < METRICS_MIN_INTERVAL:
+            return
+        vm_metrics = _runner_vm_metrics(
+            metrics.get("vm_metrics"), self.workspaces.ids_for_runner(runner.id)
+        )
         self.runner_metrics.create(
             runner=runner,
-            timestamp=(
-                datetime.fromisoformat(reported_at.replace("Z", "+00:00"))
-                if reported_at
-                else timezone.now()
-            ),
-            cpu_usage_percent=float(metrics.get("cpu_usage_percent", 0.0)),
-            ram_used_bytes=int(metrics.get("ram_used_bytes", 0)),
-            ram_total_bytes=int(metrics.get("ram_total_bytes", 0)),
-            disk_used_bytes=int(metrics.get("disk_used_bytes", 0)),
-            disk_total_bytes=int(metrics.get("disk_total_bytes", 0)),
+            timestamp=now,
+            cpu_usage_percent=float(_counter(metrics.get("cpu_usage_percent")) or 0),
+            **{
+                key: int(_counter(metrics.get(key)) or 0)
+                for key in (
+                    "ram_used_bytes",
+                    "ram_total_bytes",
+                    "disk_used_bytes",
+                    "disk_total_bytes",
+                )
+            },
             vm_metrics=vm_metrics,
         )
         self.runner_metrics.purge_old(runner_id=runner.id)

@@ -7,7 +7,7 @@ export default {
         new URL("../../../packages/chat-core/src", import.meta.url),
       ),
       "@opencuria/client": fileURLToPath(
-        new URL("../../../packages/client/src/index.ts", import.meta.url),
+        new URL("../../../packages/client/src", import.meta.url),
       ),
       "expo-file-system": fileURLToPath(
         new URL("./test-mocks/expo-file-system.ts", import.meta.url),

@@ -6,9 +6,7 @@ import { workspaceAttachmentTokens } from '@/lib/harnessAttachments'
 import { isImageAttachment, toolAttachments } from '@opencuria/chat-core/harnessAttachments'
 import { parseToolArguments, stringArg, truncatePreview } from '@opencuria/chat-core/toolDisplay'
 import HarnessMentionImages from '../HarnessMentionImages.vue'
-import ImageLightbox from '../ImageLightbox.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
-import { resolveWorkspaceFilePath } from '@opencuria/chat-core/workspaceFileRefs'
 
 const props = defineProps<{
   part: HarnessPart
@@ -32,12 +30,6 @@ const savedPath = computed(() => {
   const value = result.value?.savedPath ?? result.value?.saved_path
   return typeof value === 'string' ? value : ''
 })
-const pointingPath = computed(() =>
-  savedPath.value.startsWith('/workspace/') &&
-  resolveWorkspaceFilePath(savedPath.value) === savedPath.value
-    ? savedPath.value
-    : undefined,
-)
 const status = computed(() => {
   const value = result.value?.status
   return typeof value === 'string' ? value : ''
@@ -53,15 +45,12 @@ const preview = computed(() => {
     return ''
   return truncatePreview(props.part.output || '')
 })
-const attachments = computed(() => toolAttachments(props.part).filter(isImageAttachment))
-const images = computed(() => attachments.value.filter((attachment) => attachment.url))
 const workspaceImages = computed(() =>
   workspaceAttachmentTokens(
-    attachments.value,
+    toolAttachments(props.part).filter(isImageAttachment),
     (_attachment, index) => `Generated image ${index + 1}`,
   ),
 )
-const lightbox = ref<{ src: string; alt: string } | null>(null)
 </script>
 
 <template>
@@ -80,25 +69,6 @@ const lightbox = ref<{ src: string; alt: string } | null>(null)
       </p>
       <p v-if="status" class="text-muted-foreground">{{ status }}</p>
     </div>
-    <div v-if="images.length" class="flex flex-wrap gap-2">
-      <button
-        v-for="(attachment, index) in images"
-        :key="`${attachment.mime}-${index}`"
-        type="button"
-        class="overflow-hidden rounded-md border border-border bg-muted/30 transition hover:opacity-90"
-        :aria-label="`Open generated image preview ${index + 1}`"
-        @click="lightbox = { src: attachment.url!, alt: `Generated image ${index + 1}` }"
-      >
-        <img
-          :src="attachment.url"
-          :alt="`Generated image ${index + 1}`"
-          :data-voice-image-path="pointingPath"
-          :data-voice-workspace="pointingPath ? workspaceId : undefined"
-          data-testid="tool-detail-image-generation-image"
-          class="max-h-32 max-w-full cursor-zoom-in object-contain"
-        />
-      </button>
-    </div>
     <HarnessMentionImages
       v-if="workspaceImages.length"
       :tokens="workspaceImages"
@@ -114,13 +84,5 @@ const lightbox = ref<{ src: string; alt: string } | null>(null)
     <p v-else-if="part.state === 'running'" class="text-[11px] text-muted-foreground">
       Generating image…
     </p>
-    <ImageLightbox
-      v-if="lightbox"
-      :src="lightbox.src"
-      :alt="lightbox.alt"
-      :path="pointingPath"
-      :workspace-id="pointingPath ? workspaceId : undefined"
-      @close="lightbox = null"
-    />
   </div>
 </template>

@@ -2,10 +2,7 @@
 # opencuria Backend — Production Docker Image
 # ─────────────────────────────────────────────────────────────────────────────
 # Multi-stage build: install deps in builder stage, copy to slim runtime image.
-#
-# Usage:
-#   docker build -t opencuria-backend .
-#   docker run -p 8000:8000 --env-file .env opencuria-backend
+# Run it through compose.yml (install.sh writes its .env with the secrets).
 # ─────────────────────────────────────────────────────────────────────────────
 
 FROM python:3.12-slim AS builder
@@ -28,6 +25,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 FROM python:3.12-slim
 
 WORKDIR /app
+
+ENV DJANGO_ENV=production
 
 # Runtime dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \

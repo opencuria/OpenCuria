@@ -8,16 +8,35 @@ from __future__ import annotations
 
 import os
 
+from cryptography.fernet import Fernet
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F401, F403
 
 DEBUG = False
 
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "")
+if (
+    len(SECRET_KEY) < 50
+    or len(set(SECRET_KEY)) < 5
+    or SECRET_KEY.lower().startswith(("change", "insecure", "django-insecure"))
+):
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY must be a random value of at least 50 characters"
+    )
+
+CREDENTIAL_ENCRYPTION_KEY = os.getenv("CREDENTIAL_ENCRYPTION_KEY", "")
+try:
+    Fernet(CREDENTIAL_ENCRYPTION_KEY)
+except ValueError as exc:
+    raise ImproperlyConfigured(
+        "CREDENTIAL_ENCRYPTION_KEY must be a Fernet key. Generate one with: "
+        'python -c "from cryptography.fernet import Fernet; '
+        'print(Fernet.generate_key().decode())"'
+    ) from exc
+
 MCP_OAUTH_CALLBACK_URL = os.getenv("MCP_OAUTH_CALLBACK_URL", "").strip()
-MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv(
-    "MCP_OAUTH_FRONTEND_RETURN_URL", ""
-).strip()
+MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv("MCP_OAUTH_FRONTEND_RETURN_URL", "").strip()
 if not MCP_OAUTH_CALLBACK_URL or not MCP_OAUTH_FRONTEND_RETURN_URL:
     raise ImproperlyConfigured(
         "MCP_OAUTH_CALLBACK_URL and MCP_OAUTH_FRONTEND_RETURN_URL must be set "
@@ -30,7 +49,16 @@ ALLOWED_HOSTS = [
     if h.strip()
 ]
 
-SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
+# Shared by all backend processes: login throttles, desktop ticket nonces.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+    }
+}
+
+# The bundled proxy puts the client address last in X-Forwarded-For.
+NINJA_NUM_PROXIES = 1
 
 # PostgreSQL for production
 DATABASES = {
@@ -50,8 +78,15 @@ CSRF_TRUSTED_ORIGINS = os.getenv(
     os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173"),
 ).split(",")
 
+# Compose sets CSRF_TRUSTED_ORIGINS to PUBLIC_URL; the proxy terminates TLS.
+DESKTOP_COOKIE_SECURE = all(
+    origin.strip().startswith("https://") for origin in CSRF_TRUSTED_ORIGINS
+)
+
 # CORS
-CORS_ALLOWED_ORIGINS = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173").split(",")
+CORS_ALLOWED_ORIGINS = os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173").split(
+    ","
+)
 
 # Socket.IO CORS — used by common.realtime
 SIO_CORS_ALLOWED_ORIGINS = os.getenv(
@@ -70,7 +105,6 @@ STORAGES = {
 }
 
 # Security
-SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True

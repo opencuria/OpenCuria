@@ -1,0 +1,151 @@
+"""Activity reads stay bounded while preserving root, turn and gate semantics."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.sessions.activity import ConversationActivityService
+from apps.runners.models.workspaces import Workspace
+
+pytestmark = pytest.mark.django_db
+
+
+def test_activity_uses_latest_assistant_position_and_preserves_root_order(
+    harness_workspace: Workspace,
+    django_assert_num_queries: Callable[[int], AbstractContextManager],
+) -> None:
+    """Missing assistants stay active; newer users cannot hide completed turns."""
+    org_id = harness_workspace.runner.organization_id
+    roots = [
+        HarnessSession(
+            workspace=harness_workspace, organization_id=org_id, status="busy"
+        )
+        for _ in range(3)
+    ]
+    HarnessSession.objects.bulk_create(roots)
+    completed = timezone.now()
+    old = completed - timedelta(days=1)
+    for index, root in enumerate(roots):
+        HarnessSession.objects.filter(id=root.id).update(
+            updated_at=old + timedelta(minutes=index)
+        )
+    first = HarnessMessage.objects.create(
+        session=roots[0], role="assistant", position=0, completed_at=completed
+    )
+    latest = HarnessMessage.objects.create(
+        session=roots[0], role="assistant", position=1
+    )
+    # Creation timestamps deliberately disagree with the durable turn order.
+    HarnessMessage.objects.filter(id=latest.id).update(created_at=old)
+    HarnessMessage.objects.filter(id=first.id).update(created_at=completed)
+    HarnessMessage.objects.create(
+        session=roots[1], role="assistant", position=0, completed_at=completed
+    )
+    HarnessMessage.objects.create(session=roots[1], role="user", position=1)
+    activity = ConversationActivityService()
+    with django_assert_num_queries(3):
+        rows = activity.active_rows(org_id, harness_workspace.created_by_id)
+    assert [(row.conversation.id, row.phase) for row in rows] == [
+        (roots[2].id, "running"),
+        (roots[0].id, "running"),
+    ]
+    # No cross-call cache: completion and later admission are visible immediately.
+    HarnessMessage.objects.filter(id=latest.id).update(completed_at=completed)
+    assert [
+        row.conversation.id
+        for row in activity.active_rows(org_id, harness_workspace.created_by_id)
+    ] == [roots[2].id]
+    HarnessMessage.objects.create(session=roots[0], role="assistant", position=2)
+    assert len(activity.active_rows(org_id, harness_workspace.created_by_id)) == 2
+
+
+def test_batch_ancestry_rejects_cycles_and_missing_links() -> None:
+    """Converging paths are read once and invalid graphs never gain a root."""
+    root, child, grandchild, cycle_a, cycle_b, orphan, missing = [
+        uuid.uuid4() for _ in range(7)
+    ]
+    parents = {
+        root: None,
+        child: root,
+        grandchild: child,
+        cycle_a: cycle_b,
+        cycle_b: cycle_a,
+        orphan: missing,
+    }
+
+    class Repository:
+        calls: list[set[uuid.UUID]] = []
+
+        @classmethod
+        def session_parents(
+            cls, session_ids: set[uuid.UUID]
+        ) -> dict[uuid.UUID, uuid.UUID | None]:
+            cls.calls.append(session_ids)
+            return {key: parents[key] for key in session_ids if key in parents}
+
+    activity = ConversationActivityService(repository=Repository)
+    assert activity._root_ids({child, grandchild, cycle_a, orphan}) == {
+        child: root,
+        grandchild: root,
+        cycle_a: None,
+        orphan: None,
+    }
+    assert len(Repository.calls) == 2
+    assert sum(map(len, Repository.calls)) == len(set().union(*Repository.calls))
+    assert activity.root_id(grandchild) == root
+    assert activity.root_id(cycle_b) is None
+    assert activity.root_id(missing) is None
+    parents[child] = None
+    assert activity.root_id(grandchild) == child
+
+
+def test_activity_metadata_revalidates_ownership_and_outcome(
+    harness_workspace: Workspace,
+    django_assert_num_queries: Callable[[int], AbstractContextManager],
+) -> None:
+    """Narrow projections still observe completion and workspace reassignment."""
+    from apps.organizations.models import Organization
+    from apps.runners.models.runners import Runner
+
+    org_id = harness_workspace.runner.organization_id
+    session = HarnessSession.objects.create(
+        workspace=harness_workspace, organization_id=org_id, status="busy"
+    )
+    message = HarnessMessage.objects.create(session=session, role="assistant")
+    activity = ConversationActivityService()
+    assert activity.source(session.id)[1].completed_at is None
+    completed = timezone.now()
+    HarnessMessage.objects.filter(pk=message.id).update(
+        completed_at=completed, finish="error", error="Provider failed"
+    )
+    for result in (activity.source(session.id), activity.message_source(message.id)):
+        assert result[1].completed_at == completed
+        assert result[1].phase == "error"
+    assert activity.active_rows(org_id, harness_workspace.created_by_id) == []
+    since = completed - timedelta(minutes=30)
+    with django_assert_num_queries(1):
+        (finished,) = activity.finished_rows(
+            org_id, harness_workspace.created_by_id, since=since
+        )
+    assert (finished.conversation.id, finished.phase) == (session.id, "error")
+    assert finished.finished_at == completed
+
+    foreign_org = Organization.objects.create(name="Foreign", slug="foreign-activity")
+    foreign_runner = Runner.objects.create(
+        organization=foreign_org, api_token_hash=uuid.uuid4().hex
+    )
+    Workspace.objects.filter(pk=harness_workspace.id).update(runner=foreign_runner)
+    assert activity.source(session.id) is None
+    assert activity.message_source(message.id) is None
+    assert activity.active_rows(org_id, harness_workspace.created_by_id) == []
+    assert (
+        activity.finished_rows(org_id, harness_workspace.created_by_id, since=since)
+        == []
+    )

@@ -2,7 +2,7 @@
 
 Runs the pinned **0.166.0** standalone Codex app-server inside the workspace over
 private stdio and adapts its experimental internal API to OpenCuria's harness
-contracts. Setup and tests: [backend README](../../../../README.md#codex-harness).
+contracts. Setup and tests: [backend README](../../../../README.md#tests).
 
 | Module | Responsibility |
 | --- | --- |
@@ -25,7 +25,7 @@ and transports; it makes no model, prompt, tool or permission decisions.
 - Engine and provider are fixed per chat. Model IDs are `chatgpt/<id>` or
   `openrouter/<vendor>/<model>`.
 - Only the caller's own personal account reaches the workspace; org-shared accounts
-  serve the native engine only (`provider_accounts.py`).
+  serve the native engine only (`provider_accounts/service.py`).
 - No refresh token reaches the workspace. ChatGPT tokens are refreshed centrally
   (`providers/chatgpt_credentials.py`) and passed over stdio; the OpenRouter key goes
   only into the runner's private stdin environment preamble.
@@ -33,8 +33,9 @@ and transports; it makes no model, prompt, tool or permission decisions.
   missing or mismatched state never falls back to an older checkpoint.
 - Clear `codex_dirty` only after terminal state, confirmed process-tree closure and
   a persisted checkpoint.
-- Dynamic tool signatures are immutable on resume; incompatible changes need a fork
-  or new chat. Role, depth and policy are checked on every dispatch.
+- A thread keeps the dynamic tools it started with; tools of plugins enabled
+  later arrive with the next chat, removed ones answer with an error. Role, depth
+  and policy are checked on every dispatch.
 - Native question/plan tools are replaced by OpenCuria's question/todo tools; no
   duplicate file/shell tools are advertised. Codex runs subagents natively.
 - Steering sends `turn/steer` before acknowledging delivery; uncertain transport

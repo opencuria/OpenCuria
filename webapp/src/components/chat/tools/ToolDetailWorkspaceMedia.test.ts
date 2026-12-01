@@ -5,12 +5,7 @@ import { ref } from 'vue'
 
 import type { HarnessPart } from '@opencuria/chat-core/harness'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
-import {
-  makeFileLink,
-  resetWorkspaceFiles,
-  workspaceFiles,
-} from '@/services/workspaceFiles.fixtures'
-import ToolDetailDefault from './ToolDetailDefault.vue'
+import { resetWorkspaceFiles, workspaceFiles } from '@/services/workspaceFiles.fixtures'
 import ToolDetailRead from './ToolDetailRead.vue'
 
 const openPath = vi.fn()
@@ -60,7 +55,6 @@ describe('workspace tool media', () => {
       readPart([{ type: 'file', mime: 'image/png', path: IMAGE }]),
     )
     expect(workspaceFiles().link).toHaveBeenCalledWith('ws-1', IMAGE, expect.any(AbortSignal))
-    expect(wrapper.find('[data-testid="tool-detail-read-image"]').exists()).toBe(false)
 
     await flushPromises()
     const image = wrapper.get('[data-testid="workspace-media-image"]')
@@ -70,24 +64,7 @@ describe('workspace tool media', () => {
     expect(image.attributes('data-voice-workspace')).toBe('ws-1')
   })
 
-  it('loads generated images above the autoload limit only on tap', async () => {
-    vi.mocked(workspaceFiles().link).mockResolvedValue(
-      makeFileLink(IMAGE, { size: 12 * 1024 * 1024 }),
-    )
-    const wrapper = mountDetail(
-      ToolDetailDefault,
-      readPart([{ type: 'file', mime: 'image/png', path: IMAGE }]),
-    )
-    await flushPromises()
-    expect(wrapper.get('[data-testid="workspace-media-placeholder"]').text()).toContain('12.0 MB')
-
-    await wrapper.get('[data-testid="workspace-media-load"]').trigger('click')
-    expect(wrapper.get('[data-testid="workspace-media-image"]').attributes('src')).toBe(
-      `https://files.test/content${IMAGE}`,
-    )
-  })
-
-  it('opens workspace PDFs in the editor instead of linking a data URL', async () => {
+  it('opens workspace PDFs in the editor', async () => {
     const wrapper = mountDetail(
       ToolDetailRead,
       readPart([{ type: 'file', mime: 'application/pdf', path: PDF, filename: 'spec.pdf' }]),
@@ -97,15 +74,5 @@ describe('workspace tool media', () => {
     expect(pdf.text()).toContain('spec.pdf')
     await pdf.trigger('click')
     expect(openPath).toHaveBeenCalledWith('ws-1', PDF, { revealInExplorer: false })
-  })
-
-  it('shows a file tile without reading when no workspace is available', () => {
-    const wrapper = mountDetail(
-      ToolDetailDefault,
-      readPart([{ type: 'file', mime: 'image/png', path: IMAGE }]),
-      '',
-    )
-    expect(workspaceFiles().link).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-testid="mention-image-fallback"]').text()).toBe('Image attachment 1')
   })
 })

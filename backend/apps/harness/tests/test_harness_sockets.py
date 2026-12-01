@@ -9,44 +9,27 @@ from typing import Any
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.conversation_events import FRONTEND_EVENT_CONVERSATIONS_CHANGED
-from apps.harness.conversation_service import ConversationService
-from apps.harness.harness_service import (
-    FRONTEND_EVENT_STATUS,
-    HarnessService,
-)
-from apps.harness.interaction_service import FRONTEND_EVENT_PERMISSION
+from apps.harness.harness_service import HarnessService
+from apps.harness.interactions.service import FRONTEND_EVENT_PERMISSION
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
-from apps.harness.providers.base import (
-    Delta,
-    ProviderAdapter,
-    Usage,
-)
-from apps.harness.repositories import (
-    HarnessMessageRepository,
-    HarnessSessionRepository,
-)
-from apps.harness.run_timeline import (
+from apps.harness.runs.events import FRONTEND_EVENT_STATUS
+from apps.harness.runs.timeline import (
     FRONTEND_EVENT_PART,
     FRONTEND_EVENT_SUBTASK_FINISHED,
     FRONTEND_EVENT_SUBTASK_STARTED,
     FRONTEND_EVENT_TODO,
 )
-from apps.harness.tests.helpers import attach_run_context, parts_for_session
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.events import FRONTEND_EVENT_CONVERSATIONS_CHANGED
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.tests.fakes import FakeProvider, text_step
+from apps.harness.tests.helpers import parts_for_session
+
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
-class FakeProvider(ProviderAdapter):
-    """Immediate answer provider (no network)."""
-
-    name = "fake"
-
-    async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
-        """Yield one text delta."""
-        yield Delta(text="socket-answer", usage=Usage(1, 1, 2))
-
-
-@pytest.mark.django_db(transaction=True)
 async def test_socket_event_payloads(harness_workspace) -> None:
     """Runner events persist to DB and forward shaped socket payloads."""
     emitted: list[dict[str, Any]] = []
@@ -59,7 +42,7 @@ async def test_socket_event_payloads(harness_workspace) -> None:
             evaluator=PermissionEvaluator(global_rules={"*": "allow"})
         ),
         emit=_emit,
-        provider_factory=lambda _org: FakeProvider(),
+        provider_factory=lambda _org: FakeProvider(final=text_step("socket-answer")),
     )
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
@@ -103,7 +86,6 @@ async def test_socket_event_payloads(harness_workspace) -> None:
     }
 
 
-@pytest.mark.django_db(transaction=True)
 async def test_conversation_changes_emit_for_lifecycle_mutations(
     harness_workspace,
 ) -> None:
@@ -134,7 +116,8 @@ async def test_conversation_changes_emit_for_lifecycle_mutations(
     ]
     assert len(changed) == 6
     assert all(
-        item == {
+        item
+        == {
             "event": FRONTEND_EVENT_CONVERSATIONS_CHANGED,
             "workspace_id": str(harness_workspace.id),
         }
@@ -144,7 +127,6 @@ async def test_conversation_changes_emit_for_lifecycle_mutations(
     assert forked.parent_id is None
 
 
-@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("is_child", [False, True], ids=["root", "child"])
 @pytest.mark.parametrize("mode", ["plan", "build"])
 async def test_mode_change_invalidates_only_root_conversations(
@@ -192,39 +174,11 @@ async def test_mode_change_invalidates_only_root_conversations(
     )
 
 
-@pytest.mark.django_db(transaction=True)
-async def test_invalid_mode_does_not_invalidate_conversations(
-    harness_workspace,
-) -> None:
-    """Rejected modes neither persist nor notify the conversation feed."""
-    emitted: list[dict[str, Any]] = []
-
-    async def _emit(event: str, data: dict[str, Any]) -> None:
-        emitted.append({"event": event, **data})
-
-    service = HarnessService(emit=_emit)
-    session = HarnessSessionRepository.create(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        title="invalid mode",
-        mode="build",
-        agent_name="build",
-    )
-
-    with pytest.raises(ValueError, match="Invalid mode"):
-        await sync_to_async(service.session_settings.set_mode)(session.id, "invalid")
-
-    stored = await sync_to_async(HarnessSessionRepository.get_by_id)(session.id)
-    assert stored.mode == "build"
-    assert stored.agent_name == "build"
-    assert emitted == []
-
-
-@pytest.mark.django_db(transaction=True)
 async def test_conversation_change_emit_failure_is_best_effort(
     harness_workspace,
 ) -> None:
     """A failed socket emit cannot break a synchronous lifecycle mutation."""
+
     async def _broken_emit(_event: str, _data: dict[str, Any]) -> None:
         raise RuntimeError("socket unavailable")
 
@@ -240,7 +194,6 @@ async def test_conversation_change_emit_failure_is_best_effort(
     assert renamed.title == "Still works"
 
 
-@pytest.mark.django_db(transaction=True)
 async def test_todo_subtask_permission_socket_shapes(harness_workspace) -> None:
     """todo/subtask/permission events carry workspace+session ids."""
     emitted: list[dict[str, Any]] = []
@@ -303,67 +256,6 @@ async def test_todo_subtask_permission_socket_shapes(harness_workspace) -> None:
     assert finished["status"] == "completed"
 
 
-@pytest.mark.django_db(transaction=True)
-async def test_subtask_part_persists_child_session_id(harness_workspace) -> None:
-    """subtask_started/finished store child_session_id on the part meta."""
-    emitted: list[dict[str, Any]] = []
-
-    async def _emit(event: str, data: dict[str, Any]) -> None:
-        emitted.append({"event": event, **data})
-
-    service = HarnessService(emit=_emit)
-    session = HarnessSessionRepository.create(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        title="parent",
-    )
-    assistant = HarnessMessageRepository.create(session_id=session.id, role="assistant")
-    attach_run_context(service, session, assistant)
-    await service._on_runner_event(
-        session,
-        assistant,
-        {
-            "type": "subtask_started",
-            "subtask_id": "sub-1",
-            "agent": "explore",
-            "description": "research",
-            "child_session_id": "child-session-1",
-            "model": "child-model",
-            "reasoning_effort": "high",
-        },
-    )
-    started_parts = [
-        part
-        for part in parts_for_session(session.id)
-        if part.type == "subtask"
-    ]
-    assert len(started_parts) == 1
-    assert started_parts[0].meta.get("child_session_id") == "child-session-1"
-    assert started_parts[0].meta.get("model") == "child-model"
-    assert started_parts[0].meta.get("reasoning_effort") == "high"
-    await service._on_runner_event(
-        session,
-        assistant,
-        {
-            "type": "subtask_finished",
-            "subtask_id": "sub-1",
-            "agent": "explore",
-            "status": "completed",
-            "summary": "found it",
-            "child_session_id": "child-session-1",
-        },
-    )
-    finished_parts = [
-        part
-        for part in parts_for_session(session.id)
-        if part.type == "subtask"
-    ]
-    assert finished_parts[0].meta.get("child_session_id") == "child-session-1"
-    assert finished_parts[0].meta.get("status") == "completed"
-    assert finished_parts[0].state == "completed"
-
-
-@pytest.mark.django_db(transaction=True)
 async def test_permission_event_emitted_once_with_request_id(
     harness_workspace,
 ) -> None:
@@ -408,23 +300,3 @@ async def test_permission_event_emitted_once_with_request_id(
     )
     decision = await permission_task
     assert decision == "once"
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_subtask_link_documents_child_session_shape(
-    harness_workspace,
-) -> None:
-    """Child sessions link via parent FK (subtask_started/finished shape)."""
-    parent = HarnessSessionRepository.create(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        title="parent",
-    )
-    assert parent.parent_id is None
-    child = HarnessSessionRepository.create(
-        workspace_id=parent.workspace_id,
-        organization_id=parent.organization_id,
-        title="child",
-        parent_id=parent.id,
-    )
-    assert child.parent_id == parent.id

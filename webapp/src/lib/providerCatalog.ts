@@ -2,6 +2,7 @@
  * Shared provider catalog fetch so chat surfaces reuse one in-flight request.
  */
 
+import { activeOrganizationId, storedUserId } from '@/lib/authStorage'
 import { HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, listEngineModels } from '@/services/harness.api'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 
@@ -13,17 +14,7 @@ interface CatalogCacheEntry {
 const cached = new Map<string, CatalogCacheEntry>()
 
 export function providerCatalogContext(): string {
-  const userId = (() => {
-    try {
-      const user = JSON.parse(localStorage.getItem('kern_user') ?? 'null') as {
-        id?: string | number
-      } | null
-      return user?.id == null ? '' : String(user.id)
-    } catch {
-      return ''
-    }
-  })()
-  return `${userId}:${localStorage.getItem('kern_active_org_id') ?? ''}`
+  return `${storedUserId()}:${activeOrganizationId() ?? ''}`
 }
 
 /** Load provider models, coalescing concurrent and repeat callers per organization. */

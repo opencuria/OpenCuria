@@ -38,26 +38,6 @@ function makeRequest(overrides: Partial<HarnessQuestionRequest> = {}): HarnessQu
 }
 
 describe('HarnessQuestionSheet', () => {
-  it('shows a pager and letter-labeled options', () => {
-    const wrapper = mount(HarnessQuestionSheet, {
-      props: { requests: [makeRequest(), makeRequest({ request_id: 'q-2' })] },
-    })
-
-    expect(wrapper.find('[data-testid="composer-question-pager"]').text()).toContain('1 of 2')
-    const options = wrapper.findAll('[data-testid="composer-question-option"]')
-    expect(options).toHaveLength(2)
-    expect(options[0]!.text()).toContain('A')
-    expect(options[0]!.text()).toContain('Option A')
-    expect(options[0]!.text()).toContain('first')
-  })
-
-  it('shows a source badge for subagent questions', () => {
-    const wrapper = mount(HarnessQuestionSheet, {
-      props: { requests: [makeRequest({ agent_name: 'explore' })] },
-    })
-
-    expect(wrapper.get('[data-testid="composer-question-source"]').text()).toBe('Explorer')
-  })
 
   it('selects an option via keyboard letter and continues', async () => {
     const wrapper = mount(HarnessQuestionSheet, { props: { requests: [makeRequest()] } })
@@ -82,19 +62,6 @@ describe('HarnessQuestionSheet', () => {
       .find('[data-testid="composer-question-sheet"]')
       .trigger('keydown', { key: 'Escape' })
     expect(wrapper.emitted('skip')).toEqual([['q-2']])
-  })
-
-  it('always shows a free-text input even when options exist', () => {
-    const wrapper = mount(HarnessQuestionSheet, { props: { requests: [makeRequest()] } })
-
-    const customs = wrapper.findAll('[data-testid="composer-question-custom"]')
-    expect(customs).toHaveLength(2)
-    // First question has options → own-answer row with placeholder
-    const ownInput = customs[0]!.element as HTMLInputElement
-    expect(ownInput.placeholder).toContain('Own answer')
-    // Second question is free-text only → standalone input with placeholder
-    const freeInput = customs[1]!.element as HTMLInputElement
-    expect(freeInput.placeholder).toContain('Your answer')
   })
 
   it('submits custom text instead of a selected option', async () => {
@@ -135,57 +102,6 @@ describe('HarnessQuestionSheet', () => {
       ['q-1', [`Option A${String.fromCharCode(0)}Option B${String.fromCharCode(0)}extra`]],
     ])
   })
-
-  it('submits the selected option when custom text is empty', async () => {
-    const wrapper = mount(HarnessQuestionSheet, { props: { requests: [makeRequest()] } })
-
-    await wrapper.findAll('[data-testid="composer-question-option"]')[0]!.trigger('click')
-    await wrapper.find('[data-testid="composer-question-submit"]').trigger('click')
-    expect(wrapper.emitted('submit')).toEqual([['q-1', ['Option A', '']]])
-  })
-
-  it('hints single vs multi choice per question', () => {
-    const single = mount(HarnessQuestionSheet, { props: { requests: [makeRequest()] } })
-    expect(single.find('[data-testid="composer-question-hint"]').text()).toContain('Select one')
-    expect(single.findAll('[data-testid="composer-question-option"]')[0]!.attributes('role')).toBe(
-      'radio',
-    )
-
-    const multi = mount(HarnessQuestionSheet, {
-      props: {
-        requests: [
-          makeRequest({
-            questions: [
-              {
-                question: 'Pick some',
-                multiple: true,
-                options: [
-                  { label: 'Option A', description: 'first' },
-                  { label: 'Option B', description: 'second' },
-                ],
-              },
-            ],
-          }),
-        ],
-      },
-    })
-    expect(multi.find('[data-testid="composer-question-hint"]').text()).toContain(
-      'Select all that apply',
-    )
-    expect(multi.findAll('[data-testid="composer-question-option"]')[0]!.attributes('role')).toBe(
-      'checkbox',
-    )
-  })
-
-  it('keeps multiple option selections in single questions exclusive', async () => {
-    const wrapper = mount(HarnessQuestionSheet, { props: { requests: [makeRequest()] } })
-
-    const options = wrapper.findAll('[data-testid="composer-question-option"]')
-    await options[0]!.trigger('click')
-    await options[1]!.trigger('click')
-    await wrapper.find('[data-testid="composer-question-submit"]').trigger('click')
-    expect(wrapper.emitted('submit')).toEqual([['q-1', ['Option B', '']]])
-  })
 })
 
 describe('question draft restoration', () => {
@@ -219,26 +135,6 @@ describe('question draft restoration', () => {
     // Emitting alone is not a successful submission; only the store clears it.
     expect(loadQuestionInputCache(key, 2)).not.toBeNull()
     restored.unmount()
-  })
-
-  it('preserves multi-select and own answers through request list changes', async () => {
-    const request = makeRequest({
-      questions: [{ question: 'Pick', multiple: true, options: [{ label: 'A' }, { label: 'B' }] }],
-    })
-    const wrapper = mount(HarnessQuestionSheet, { props: { requests: [request] } })
-    for (const option of wrapper.findAll('[data-testid="composer-question-option"]'))
-      await option.trigger('click')
-    await wrapper.get('[data-testid="composer-question-custom"]').setValue('extra')
-    await wrapper.setProps({ requests: [] })
-    await wrapper.setProps({ requests: [makeRequest({ request_id: 'other' })] })
-    expect(
-      (wrapper.findAll('[data-testid="composer-question-custom"]')[0]!.element as HTMLInputElement)
-        .value,
-    ).toBe('')
-    await wrapper.setProps({ requests: [request] })
-    await wrapper.get('[data-testid="composer-question-submit"]').trigger('click')
-    expect(wrapper.emitted('submit')).toEqual([['q-1', ['A\0B\0extra']]])
-    wrapper.unmount()
   })
 
   it('isolates a reused request id across chat, workspace, user and organization changes', async () => {

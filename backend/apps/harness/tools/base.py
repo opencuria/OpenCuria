@@ -43,7 +43,7 @@ class ToolError(Exception):
 class ToolContext:
     """Runtime context handed to every tool execution.
 
-    ``depth``/``max_depth`` implement the M5 subagent recursion limit
+    ``depth``/``max_depth`` implement the subagent recursion limit
     (OpenCode-style): the top-level turn runs at ``depth=0``; each
     ``task`` child runs at ``depth+1``. When ``depth >= max_depth`` the
     runner withholds the ``task`` tool (and denies direct calls), so
@@ -118,6 +118,14 @@ class Tool(abc.ABC):
         """
         return self.args_schema.model_json_schema()
 
+    async def approval_reason(self, args: dict[str, Any]) -> str | None:
+        """Return why this call needs the user's approval, or None.
+
+        A reason turns an allowed call into an ``ask`` in every engine;
+        denials still win. Default: no extra approval.
+        """
+        return None
+
     def coerce_args(self, args: BaseModel | dict[str, Any]) -> BaseModel:
         """Validate *args* against the tool schema.
 
@@ -156,6 +164,13 @@ class ToolRegistry:
             raise ValueError(f"Tool already registered: {tool.name}")
         self._tools[key] = tool
         log.debug("tool_registered", tool=tool.name)
+        return tool
+
+    def unregister(self, name: str) -> Tool | None:
+        """Remove and return the tool registered as *name*, if any."""
+        tool = self._tools.pop(name.strip().lower(), None)
+        if tool is not None:
+            log.debug("tool_unregistered", tool=tool.name)
         return tool
 
     def get(self, name: str) -> Tool:

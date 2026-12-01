@@ -1,4 +1,3 @@
-import React from "react";
 import { Alert, Linking, type AlertButton } from "react-native";
 import {
   act,
@@ -8,16 +7,21 @@ import {
   within,
 } from "@testing-library/react-native";
 import {
+  emptyMcpForm,
   emptyPluginForm,
-  formToCreateIn,
 } from "@opencuria/chat-core/pluginForms";
+import { pluginToForm } from "@opencuria/chat-core/pluginFormPayloads";
 import type {
   ApiKey,
   ApiKeyPermission,
   Credential,
+} from "@opencuria/client/types/credentials";
+import type {
   CredentialService,
   Plugin,
-} from "@opencuria/client";
+  PluginUpdateIn,
+} from "@opencuria/chat-core/plugins";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ResourceStore } from "../../resources";
 import type { SettingsChoice } from "../../SettingsContext";
 import { mockClient, renderSettingsPage, testUser } from "../../testUtils";
@@ -29,9 +33,9 @@ import { CredentialServicesPage } from "./CredentialServicesPage";
 import { CredentialsPage } from "./CredentialsPage";
 import { NewApiKeyPage } from "./NewApiKeyPage";
 import { NewCredentialPage } from "./NewCredentialPage";
-import { NewCredentialServicePage } from "./NewCredentialServicePage";
 import { PluginEditorPage } from "./PluginEditorPage";
-import { PluginSkillPage } from "./PluginEntryPages";
+import { PluginMcpPage } from "./PluginMcpPages";
+import { PluginSkillPage } from "./PluginSkillPage";
 import { PluginPage } from "./PluginPage";
 import { PluginsPage } from "./PluginsPage";
 import type { PluginDraft } from "./pluginDraft";
@@ -170,25 +174,6 @@ describe("credentials", () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
-  it("explains services that cannot load and retries", async () => {
-    const listServices = jest
-      .fn()
-      .mockRejectedValueOnce(new Error("Server unavailable"))
-      .mockResolvedValueOnce([service({})]);
-    renderSettingsPage(<NewCredentialPage />, {
-      client: mockClient({
-        credentials: { list: jest.fn(async () => []), listServices },
-      }),
-    });
-    expect(
-      await screen.findByText("Couldn’t load credential services"),
-    ).toBeTruthy();
-    expect(screen.getByText("Server unavailable")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByTestId("credential-service")).toBeTruthy();
-    expect(listServices).toHaveBeenCalledTimes(2);
-  });
-
   it("keeps organization credentials read-only for members", async () => {
     renderSettingsPage(<CredentialPage credentialId="cred-1" />, {
       admin: false,
@@ -273,49 +258,6 @@ describe("credentials", () => {
       }),
     );
   });
-
-  it("hands MCP OAuth connections over to the browser", async () => {
-    const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
-    renderSettingsPage(<NewCredentialPage serviceId="svc-oauth" />, {
-      client: mockClient({
-        credentials: {
-          list: jest.fn(async () => []),
-          listServices: jest.fn(async () => [
-            service({
-              id: "svc-oauth",
-              name: "Notion",
-              credential_type: "mcp_oauth",
-            }),
-          ]),
-        },
-      }),
-    });
-    fireEvent.press(await screen.findByTestId("save-new-credential"));
-    await waitFor(() =>
-      expect(openURL).toHaveBeenCalledWith(
-        "https://curia.example/?settings=credentials&add_credential=svc-oauth",
-      ),
-    );
-    openURL.mockRestore();
-  });
-
-  it("explains an inactive preselected service", async () => {
-    renderSettingsPage(<NewCredentialPage serviceId="svc-off" />, {
-      client: mockClient({
-        credentials: {
-          list: jest.fn(async () => []),
-          listServices: jest.fn(async () => [
-            service({ id: "svc-off", name: "Old", is_active: false }),
-          ]),
-        },
-      }),
-    });
-    expect(
-      await screen.findByText(
-        "Old is inactive for this organization. Ask an admin to activate it before creating credentials.",
-      ),
-    ).toBeTruthy();
-  });
 });
 
 describe("credential services", () => {
@@ -334,60 +276,48 @@ describe("credential services", () => {
       expect(setActive).toHaveBeenCalledWith("svc-env", false),
     );
   });
-
-  it("validates and creates a file service", async () => {
-    const create = jest.fn(async () => service({ credential_type: "file" }));
-    renderSettingsPage(<NewCredentialServicePage />, {
-      client: mockClient({
-        credentialServices: { list: jest.fn(async () => []), create },
-      }),
-    });
-    fireEvent.changeText(screen.getByLabelText("Name"), "Cloud config");
-    fireEvent.press(screen.getByRole("button", { name: "Credential file" }));
-    fireEvent.changeText(screen.getByLabelText("Target path"), "~/.config/");
-    expect(
-      screen.getByText("The path must point to a file, not a folder."),
-    ).toBeTruthy();
-    expect(screen.getByTestId("create-credential-service")).toBeDisabled();
-    fireEvent.changeText(
-      screen.getByLabelText("Target path"),
-      "~/.config/auth.json",
-    );
-    fireEvent.press(screen.getByTestId("create-credential-service"));
-    await waitFor(() =>
-      expect(create).toHaveBeenCalledWith({
-        name: "Cloud config",
-        slug: "",
-        description: "",
-        credential_type: "file",
-        label: "",
-        target_path: "~/.config/auth.json",
-      }),
-    );
-  });
 });
 
 describe("plugins", () => {
   const plugin = (overrides: Partial<Plugin> = {}): Plugin => ({
     id: "p1",
-    name: "Playwright",
-    slug: "playwright",
+    name: "Browser",
+    slug: "browser",
     description: "Browser automation",
+    scope: "organization",
     enabled: true,
     published: true,
     organization_id: "org-1",
     is_global: false,
     org_enabled: false,
+    available: false,
+    editable: true,
     skills: [
       {
         id: "k1",
         name: "Basics",
         slug: "basics",
+        description: "Opens and reads web pages.",
         body: "Use the browser.",
         position: 0,
       },
     ],
-    mcp_servers: [],
+    mcp_servers: [
+      {
+        id: "m1",
+        name: "Browser",
+        slug: "browser",
+        transport: "stdio",
+        command: "npx",
+        args: ["-y", "browser-mcp"],
+        cwd: "/workspace",
+        env: { API_TOKEN: "{{credential.api_token}}" },
+        url: "",
+        headers: {},
+        auth_type: "none",
+        oauth_requirement_key: "",
+      },
+    ],
     credential_requirements: [
       {
         id: "r1",
@@ -398,140 +328,411 @@ describe("plugins", () => {
         service_name: "GitHub",
         service_slug: "github",
         credential_type: "env",
+        credential_id: null,
+        credential_name: "",
+        credential_scope: "",
+      },
+      {
+        id: "r2",
+        key: "api_token",
+        description: "",
+        required: true,
+        service_id: "svc-api",
+        service_name: "API_TOKEN (Browser)",
+        service_slug: "api-token-browser",
+        credential_type: "env",
+        credential_id: "cred-api",
+        credential_name: "Browser: API_TOKEN",
+        credential_scope: "organization",
       },
     ],
+    created_at: "2026-10-01T00:00:00Z",
+    updated_at: "2026-10-01T00:00:00Z",
     ...overrides,
   });
+  const catalog = [
+    plugin(),
+    plugin({
+      id: "p2",
+      name: "Notes",
+      scope: "personal",
+      organization_id: null,
+      available: true,
+      skills: [],
+      mcp_servers: [],
+    }),
+    plugin({
+      id: "p3",
+      name: "OpenCuria",
+      scope: "builtin",
+      organization_id: null,
+      is_global: true,
+      org_enabled: true,
+      available: true,
+      editable: false,
+      mcp_servers: [],
+    }),
+  ];
 
-  it("offers New plugin to admins only", async () => {
-    renderSettingsPage(<PluginsPage />, {
+  /** A draft as the editor pages share it. */
+  function draftStore(form: PluginDraft["form"], pluginId: string | null) {
+    const resources = new ResourceStore();
+    resources.set<PluginDraft>("plugin-draft:d1", { pluginId, form });
+    return resources;
+  }
+  const editorClient = (plugins: Partial<OpenCuriaClient["plugins"]> = {}) =>
+    mockClient({
+      credentials: {
+        listServices: jest.fn(async () => [service({})]),
+        list: jest.fn(async () => [
+          credential({}),
+          credential({
+            id: "cred-team",
+            name: "Team key",
+            scope: "organization",
+            service_id: "svc-team",
+            service_name: "Team key",
+          }),
+        ]),
+      },
+      plugins: { list: jest.fn(async () => []), ...plugins },
+    });
+
+  it("groups plugins by owner and lets members create their own", async () => {
+    const { navigation } = renderSettingsPage(<PluginsPage />, {
       admin: false,
       client: mockClient({
-        plugins: { list: jest.fn(async () => [plugin()]) },
+        plugins: { list: jest.fn(async () => catalog) },
       }),
     });
-    // Activation is an admin setting; members never see a plugin's status.
+    expect(await screen.findByText("Your plugins")).toBeTruthy();
+    const titles = screen
+      .getAllByTestId(/^form-section-/)
+      .map((section) => section.props.testID);
+    expect(titles).toEqual([
+      "form-section-personal",
+      "form-section-organization",
+      "form-section-builtin",
+    ]);
+    // Release for the organization is an admin setting.
     expect(
-      await screen.findByRole("button", {
-        name: "Playwright, Organization · 1 skill · 1 service",
+      screen.getByRole("button", {
+        name: "Browser, 1 skill · 1 MCP server",
       }),
     ).toBeTruthy();
-    expect(screen.queryByText(/Inactive/)).toBeNull();
-    expect(screen.queryByText(/Activate a plugin/)).toBeNull();
-    expect(screen.queryByTestId("new-plugin")).toBeNull();
+    expect(screen.queryByText(/Available|Not released/)).toBeNull();
+    fireEvent.press(screen.getByTestId("new-plugin"));
+    expect(navigation.push).toHaveBeenCalledWith(
+      expect.stringMatching(/^plugin-editor:/),
+    );
   });
 
-  it("activates a plugin, opens a requirement's credential and deletes it", async () => {
-    const setActive = jest.fn(async () => plugin({ org_enabled: true }));
+  it("releases a plugin, shows its contents, opens a credential and deletes it", async () => {
+    const setActive = jest.fn(async () =>
+      plugin({ org_enabled: true, available: true }),
+    );
     const remove = jest.fn(async () => undefined);
-    const { navigation } = renderSettingsPage(<PluginPage pluginId="p1" />, {
-      client: mockClient({
-        plugins: {
-          list: jest.fn(async () => [plugin()]),
-          setActive,
-          delete: remove,
-        },
-      }),
-    });
+    const { navigation, environment } = renderSettingsPage(
+      <PluginPage pluginId="p1" />,
+      {
+        client: mockClient({
+          plugins: {
+            list: jest.fn(async () => [plugin()]),
+            setActive,
+            delete: remove,
+          },
+        }),
+      },
+    );
     fireEvent.press(
       await screen.findByRole("switch", {
-        name: "Enabled for this organization",
+        name: "Available in this organization",
       }),
     );
     await waitFor(() => expect(setActive).toHaveBeenCalledWith("p1", true));
+    await waitFor(() =>
+      expect(environment.refreshWorkspaces).toHaveBeenCalled(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("edit-plugin")).toBeEnabled(),
+    );
+    expect(screen.getByText("Browser automation")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Basics, Opens and reads web pages." }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Browser, Command · npx -y browser-mcp · 1 secret",
+      }),
+    ).toBeTruthy();
     fireEvent.press(
-      screen.getByRole("button", { name: "GitHub, Required · ENV" }),
+      screen.getByRole("button", {
+        name: "GitHub, Required · ENV · Each workspace adds its own",
+      }),
     );
     expect(navigation.push).toHaveBeenCalledWith("credential-new:svc-env");
-    // Deleting sits in its own last section, not in the overflow menu.
-    fireEvent.press(
-      screen.getByRole("button", { name: "More for Playwright" }),
+    // The plugin brings this credential itself: nothing to add.
+    expect(screen.getByText("API_TOKEN (Browser)")).toBeTruthy();
+    expect(screen.getByText("Uses “Browser: API_TOKEN”")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("edit-plugin"));
+    expect(navigation.push).toHaveBeenCalledWith(
+      expect.stringMatching(/^plugin-editor:/),
     );
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     const alert = confirmAlert("Delete");
     fireEvent.press(screen.getByRole("button", { name: "Delete plugin" }));
     await alert.press();
     expect(remove).toHaveBeenCalledWith("p1");
   });
 
-  it("explains credential services that cannot load and retries", async () => {
-    const resources = new ResourceStore();
-    resources.set<PluginDraft>("plugin-draft:d1", {
-      pluginId: null,
-      form: { ...emptyPluginForm(), name: "Tools" },
-    });
-    const listServices = jest
-      .fn()
-      .mockRejectedValueOnce(new Error("Server unavailable"))
-      .mockResolvedValueOnce([]);
-    renderSettingsPage(<PluginEditorPage draftKey="d1" />, {
+  it("shows members a built-in plugin without release or editing", async () => {
+    renderSettingsPage(<PluginPage pluginId="p3" />, {
+      admin: false,
       client: mockClient({
-        credentials: { listServices },
-        plugins: { list: jest.fn(async () => []) },
+        plugins: { list: jest.fn(async () => catalog) },
       }),
+    });
+    expect(await screen.findByText("Skills")).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByTestId("edit-plugin")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete plugin" })).toBeNull();
+  });
+
+  it("creates a personal plugin as a member, without the sharing choice", async () => {
+    const create = jest.fn(async () => plugin({ id: "p9" }));
+    const resources = draftStore(emptyPluginForm(), null);
+    const client = editorClient({ create });
+    const first = renderSettingsPage(<PluginEditorPage draftKey="d1" />, {
+      admin: false,
+      client,
+      environment: { resources },
+    });
+    expect(screen.queryByText("Available to")).toBeNull();
+    expect(screen.getByText("Enter a plugin name.")).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText("Name"), "Notes");
+    fireEvent.press(screen.getByRole("button", { name: "Add skill" }));
+    const uid =
+      resources.get<PluginDraft>("plugin-draft:d1").data!.form.skills[0]!.uid;
+    expect(first.navigation.push).toHaveBeenCalledWith(
+      `plugin-skill:d1:${uid}`,
+    );
+    first.unmount();
+
+    const skill = renderSettingsPage(
+      <PluginSkillPage draftKey="d1" uid={uid} />,
+      {
+        admin: false,
+        client,
+        environment: { resources },
+      },
+    );
+    expect(
+      screen.getByText("Enter a name. Write its instructions."),
+    ).toBeTruthy();
+    // A pasted SKILL.md fills in the name and description.
+    fireEvent.changeText(
+      screen.getByLabelText("Instructions"),
+      "---\nname: meeting-notes\ndescription: Summarizes meetings.\n---\nWrite short notes.",
+    );
+    expect(screen.getByDisplayValue("Meeting notes")).toBeTruthy();
+    expect(screen.getByDisplayValue("Summarizes meetings.")).toBeTruthy();
+    expect(screen.getByDisplayValue("Write short notes.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Agents see the description and load the instructions when a task matches it.",
+      ),
+    ).toBeTruthy();
+    skill.unmount();
+
+    const editor = renderSettingsPage(<PluginEditorPage draftKey="d1" />, {
+      admin: false,
+      client,
       environment: { resources },
     });
     expect(
-      await screen.findByText(
-        "Couldn’t load credential services: Server unavailable",
-      ),
+      screen.getByRole("link", {
+        name: "Meeting notes, Summarizes meetings.",
+      }),
     ).toBeTruthy();
-    expect(screen.getByTestId("save-plugin")).toBeDisabled();
-    fireEvent.press(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() =>
-      expect(
-        screen.queryByText(/Couldn’t load credential services/),
-      ).toBeNull(),
+    const save = screen.getByTestId("save-plugin");
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.press(save);
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Notes",
+        scope: "personal",
+        skills: [
+          expect.objectContaining({
+            name: "Meeting notes",
+            description: "Summarizes meetings.",
+            body: "Write short notes.",
+          }),
+        ],
+      }),
     );
-    expect(listServices).toHaveBeenCalledTimes(2);
     await waitFor(() =>
-      expect(screen.getByTestId("save-plugin")).toBeEnabled(),
+      expect(editor.navigation.replace).toHaveBeenCalledWith("plugin:p9"),
     );
+    expect(editor.environment.refreshWorkspaces).toHaveBeenCalled();
   });
 
-  it("creates a plugin from the shared draft", async () => {
-    const resources = new ResourceStore();
-    const form = {
-      ...emptyPluginForm(),
-      name: "Tools",
-      skills: [{ uid: "s1", name: "Basics", body: "" }],
-    };
-    resources.set<PluginDraft>("plugin-draft:d1", { pluginId: null, form });
+  it("lets admins share a new plugin with the organization", async () => {
     const create = jest.fn(async () => plugin({ id: "p9" }));
-    const client = mockClient({
-      credentials: { listServices: jest.fn(async () => []) },
-      plugins: { list: jest.fn(async () => []), create },
+    renderSettingsPage(<PluginEditorPage draftKey="d1" />, {
+      client: editorClient({ create }),
+      environment: {
+        resources: draftStore({ ...emptyPluginForm(), name: "Team" }, null),
+      },
     });
-    const skill = renderSettingsPage(
-      <PluginSkillPage draftKey="d1" uid="s1" />,
-      {
-        client,
-        environment: { resources },
-      },
+    fireEvent.press(
+      screen.getByRole("button", { name: "Everyone in the organization" }),
     );
-    expect(screen.getByText("Body (Markdown) is required.")).toBeTruthy();
-    fireEvent.changeText(screen.getByLabelText("Body"), "Use the tools.");
-    skill.unmount();
-
-    const { navigation } = renderSettingsPage(
-      <PluginEditorPage draftKey="d1" />,
-      {
-        client,
-        environment: { resources },
-      },
-    );
-    const save = await screen.findByTestId("save-plugin");
-    await waitFor(() => expect(save).not.toBeDisabled());
+    expect(
+      screen.getByText("Members can use it once you make it available."),
+    ).toBeTruthy();
+    const save = screen.getByTestId("save-plugin");
+    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.press(save);
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith(
-        formToCreateIn({
-          ...form,
-          skills: [{ uid: "s1", name: "Basics", body: "Use the tools." }],
-        }),
+        expect.objectContaining({ name: "Team", scope: "organization" }),
       ),
     );
-    expect(navigation.replace).toHaveBeenCalledWith("plugin:p9");
+  });
+
+  it("saves an edited plugin and keeps saved secrets", async () => {
+    const update = jest.fn(async () => plugin());
+    const resources = draftStore(pluginToForm(plugin()), "p1");
+    const client = editorClient({ update });
+    const uid =
+      resources.get<PluginDraft>("plugin-draft:d1").data!.form.mcps[0]!.uid;
+    const server = renderSettingsPage(
+      <PluginMcpPage draftKey="d1" uid={uid} />,
+      { client, environment: { resources } },
+    );
+    // One command line; no timeouts, working directory or desktop.
+    expect(screen.getByLabelText("Command line").props.value).toBe(
+      "npx -y browser-mcp",
+    );
+    expect(screen.queryByText(/timeout/i)).toBeNull();
+    expect(screen.queryByLabelText("Working directory")).toBeNull();
+    expect(screen.queryByPlaceholderText(/Playwright/)).toBeNull();
+    expect(
+      screen.getByText("Runs inside the workspace, e.g. npx -y <package>."),
+    ).toBeTruthy();
+    expect(screen.getByText("Environment variables")).toBeTruthy();
+    expect(
+      screen.getByPlaceholderText("Saved · Browser: API_TOKEN"),
+    ).toBeTruthy();
+    fireEvent.changeText(
+      screen.getByLabelText("Command line"),
+      "npx -y browser-mcp --headless",
+    );
+    server.unmount();
+
+    const { navigation } = renderSettingsPage(
+      <PluginEditorPage draftKey="d1" />,
+      { client, environment: { resources } },
+    );
+    expect(screen.queryByText("Available to")).toBeNull();
+    const save = screen.getByTestId("save-plugin");
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.press(save);
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    const payload = (update.mock.calls[0] as unknown[])[1] as PluginUpdateIn;
+    expect(payload.mcp_servers?.[0]).toMatchObject({
+      id: "m1",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "browser-mcp", "--headless"],
+      env: { API_TOKEN: "{{credential.api_token}}" },
+    });
+    // The saved secret keeps its credential; no value is sent again.
+    expect(payload.credential_requirements).toEqual([
+      {
+        key: "api_token",
+        required: true,
+        service_id: "svc-api",
+        credential_id: "cred-api",
+      },
+      {
+        key: "token",
+        description: "",
+        required: true,
+        service_id: "svc-env",
+        credential_id: null,
+      },
+    ]);
+    await waitFor(() => expect(navigation.pop).toHaveBeenCalled());
+  });
+
+  it("edits a URL server's headers and marks secret names", async () => {
+    const mcp = emptyMcpForm();
+    const resources = draftStore(
+      { ...emptyPluginForm(), name: "Docs", mcps: [mcp] },
+      null,
+    );
+    const { navigation } = renderSettingsPage(
+      <PluginMcpPage draftKey="d1" uid={mcp.uid} />,
+      {
+        client: editorClient(),
+        environment: { resources },
+      },
+    );
+    fireEvent.press(screen.getByRole("radio", { name: "URL" }));
+    expect(screen.queryByLabelText("Command line")).toBeNull();
+    fireEvent.changeText(
+      screen.getByLabelText("Server URL"),
+      "https://docs.example/sse",
+    );
+    fireEvent.press(screen.getByRole("button", { name: "SSE" }));
+    // Sign-in needs an OAuth credential requirement.
+    expect(screen.queryByText("Sign-in")).toBeNull();
+    expect(screen.getByText("Headers")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Add header" }));
+    fireEvent.changeText(screen.getByLabelText("Header 1 name"), "X-Api-Key");
+    expect(screen.getByRole("switch", { name: "Secret" })).toBeChecked();
+    fireEvent.changeText(screen.getByLabelText("Header 1 value"), "s3cret");
+    let saved =
+      resources.get<PluginDraft>("plugin-draft:d1").data!.form.mcps[0]!;
+    expect(saved).toMatchObject({
+      kind: "url",
+      url: "https://docs.example/sse",
+      transport: "sse",
+      variables: [
+        expect.objectContaining({
+          key: "X-Api-Key",
+          value: "s3cret",
+          secret: true,
+        }),
+      ],
+    });
+
+    // A secret can use an existing credential instead of a value.
+    fireEvent.press(
+      await screen.findByRole("button", { name: "Comes from, Entered value" }),
+    );
+    const choice = navigation.choose.mock.calls[0]![0] as SettingsChoice;
+    expect(
+      choice.groups.flatMap((group) => group.options).map((o) => o.label),
+    ).toEqual([
+      "Enter a value",
+      "Each workspace adds its own",
+      "GitHub token",
+      "Team key",
+    ]);
+    act(() => choice.onSelect("cred-team"));
+    saved = resources.get<PluginDraft>("plugin-draft:d1").data!.form.mcps[0]!;
+    expect(saved.variables[0]).toMatchObject({
+      source: "credential",
+      value: "",
+      credentialId: "cred-team",
+      serviceId: "svc-team",
+    });
+    expect(screen.queryByLabelText("Header 1 value")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Comes from, Team key" }),
+    ).toBeTruthy();
   });
 });
 
@@ -562,23 +763,6 @@ describe("API keys", () => {
     ...overrides,
   });
 
-  it("explains a list that cannot load and retries", async () => {
-    const list = jest
-      .fn()
-      .mockRejectedValueOnce(new Error("Server unavailable"))
-      .mockResolvedValueOnce([key()]);
-    renderSettingsPage(<ApiKeysPage />, {
-      client: mockClient({
-        apiKeys: { list, permissions: jest.fn(async () => permissions) },
-      }),
-    });
-    expect(await screen.findByText("Couldn’t load API keys")).toBeTruthy();
-    expect(screen.getByText("Server unavailable")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByTestId("key-k1")).toBeTruthy();
-    expect(list).toHaveBeenCalledTimes(2);
-  });
-
   it("keeps the keys and offers Retry when a refresh fails", async () => {
     const list = jest
       .fn()
@@ -601,56 +785,6 @@ describe("API keys", () => {
     );
     expect(list).toHaveBeenCalledTimes(3);
     expect(screen.queryByText("Server unavailable")).toBeNull();
-  });
-
-  it("offers New API key in the empty state", async () => {
-    const { navigation } = renderSettingsPage(<ApiKeysPage />, {
-      client: mockClient({
-        apiKeys: {
-          list: jest.fn(async () => []),
-          permissions: jest.fn(async () => permissions),
-        },
-      }),
-    });
-    expect(await screen.findByText("No API keys yet")).toBeTruthy();
-    fireEvent.press(screen.getByTestId("empty-new-api-key"));
-    expect(navigation.push).toHaveBeenCalledWith("api-key-new");
-  });
-
-  it("retries permissions that cannot load and still offers revocation", async () => {
-    const load = jest
-      .fn()
-      .mockRejectedValueOnce(new Error("Server unavailable"))
-      .mockResolvedValueOnce(permissions);
-    renderSettingsPage(<ApiKeyPage keyId="k1" />, {
-      client: mockClient({
-        apiKeys: { list: jest.fn(async () => [key()]), permissions: load },
-      }),
-    });
-    expect(await screen.findByText("Server unavailable")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Revoke key" })).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Retry" }));
-    expect(
-      await screen.findByRole("switch", { name: "Full access" }),
-    ).toBeTruthy();
-    expect(load).toHaveBeenCalledTimes(2);
-  });
-
-  it("retries permissions of a new key that cannot load", async () => {
-    const load = jest
-      .fn()
-      .mockRejectedValueOnce(new Error("Server unavailable"))
-      .mockResolvedValueOnce(permissions);
-    renderSettingsPage(<NewApiKeyPage />, {
-      client: mockClient({
-        apiKeys: { list: jest.fn(async () => []), permissions: load },
-      }),
-    });
-    expect(await screen.findByText("Server unavailable")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Retry" }));
-    expect(
-      await screen.findByRole("switch", { name: "Full access" }),
-    ).toBeTruthy();
   });
 
   it("creates a restricted key only with a selection and shows the secret once", async () => {

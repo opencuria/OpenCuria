@@ -1,10 +1,14 @@
 /** Workspace-scoped voice input; credentials and model calls stay server-side. */
 import { createAgentSettingsApi } from '@opencuria/client/settings'
 import { createVoiceApi } from '@opencuria/client/voice'
-import type { VoiceRecordingInput, VoiceSettings, VoiceTranscript } from '@opencuria/client'
+import type {
+  VoiceRecordingInput,
+  VoiceSettings,
+  VoiceTranscribeInput,
+  VoiceTranscript,
+} from '@opencuria/client/types/voice'
 import { getApiClient } from './api'
 
-export type { VoiceSegment, VoiceTranscript } from '@opencuria/client'
 export type VoiceConfig = VoiceSettings
 
 /** Organization voice capabilities for provider settings, without a workspace. */
@@ -16,7 +20,7 @@ export function getVoiceConfig(workspaceId: string, signal?: AbortSignal): Promi
 }
 export function transcribeVoice(
   workspaceId: string,
-  payload: { audio_base64: string; mime_type: string; model: string; duration_ms: number },
+  payload: VoiceTranscribeInput,
   signal?: AbortSignal,
 ): Promise<VoiceTranscript> {
   return voice.transcribe(workspaceId, payload, signal)

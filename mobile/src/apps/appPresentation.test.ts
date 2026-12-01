@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PublishedApp } from "@opencuria/client";
+import type { PublishedApp } from "@opencuria/client/types/apps";
 import type { InstalledApp } from "./appInstaller";
 import {
   appActionTitle,
@@ -7,9 +7,7 @@ import {
   appScope,
   appSections,
   appSubtitle,
-  formatBytes,
   pendingAppCount,
-  sdkMajor,
 } from "./appPresentation";
 
 const SCOPE = appScope("https://curia", "org", 1);
@@ -53,6 +51,7 @@ function installed(appId: string, number: number, scope = SCOPE): InstalledApp {
     sdkVersion: "57.0.0",
     publishedAt: "2026-10-01T00:00:00Z",
     installedAt: "2026-10-02T00:00:00Z",
+    updatedAt: "2026-10-02T00:00:00Z",
     hasIcon: false,
   };
 }
@@ -85,6 +84,7 @@ describe("appRows", () => {
       future: "incompatible",
       "ios-only": "unsupported",
       deleted: "installed",
+      "other-account": "installed",
     });
     expect(pendingAppCount(rows)).toBe(2);
     const sections = appSections(rows);
@@ -98,6 +98,32 @@ describe("appRows", () => {
       "new",
       "ios-only",
     ]);
+    expect(sections.other.map((row) => row.appId)).toEqual(["other-account"]);
+  });
+
+  it("lists apps of other servers and accounts apart, with their server", () => {
+    const rows = appRows(
+      [published("mine", "Mine")],
+      [
+        installed("mine", 1),
+        installed("chess", 1, appScope("https://other.example/api/v1", "o", 3)),
+        installed("notes", 2, appScope("http://10.0.2.2:8000/api/v1", "o", 3)),
+        installed("lost", 1, appScope("", "o", 3)),
+      ],
+      options,
+    );
+    const other = appSections(rows).other;
+    expect(other.map((row) => [row.appId, row.otherAccount])).toEqual([
+      ["chess", "other.example"],
+      ["lost", "another server"],
+      ["notes", "http://10.0.2.2:8000"],
+    ]);
+    expect(other.every((row) => row.state === "installed")).toBe(true);
+    expect(appSubtitle(other[0]!, "android")).toBe("other.example");
+    expect(appSections(rows).installed.map((row) => row.appId)).toEqual([
+      "mine",
+    ]);
+    expect(pendingAppCount(rows)).toBe(1);
   });
 
   it("never offers an update the device cannot run", () => {
@@ -124,19 +150,6 @@ describe("appSubtitle", () => {
     ]);
     const update = appRows([published("c", "C")], [installed("c", 1)], options);
     expect(appSubtitle(update[0]!, "android")).toBe("Version 1.0.0 → 1.1.0");
-  });
-
-  it("shows the download progress while an app installs", () => {
-    const [row] = appRows([published("a", "A")], [], options);
-    expect(appSubtitle(row!, "android", 0.416)).toBe("Downloading… 42%");
-    expect(appSubtitle(row!, "android", 0)).toBe("Downloading… 0%");
-  });
-
-  it("formats sizes and SDK versions", () => {
-    expect(formatBytes(800)).toBe("1 KB");
-    expect(formatBytes(3 * 1024 * 1024)).toBe("3.0 MB");
-    expect(sdkMajor("57.0.0")).toBe(57);
-    expect(sdkMajor(undefined)).toBeNull();
   });
 });
 

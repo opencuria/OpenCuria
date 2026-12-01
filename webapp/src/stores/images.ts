@@ -6,10 +6,10 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type {
   CapturedImage,
-  CapturedImageWorkspaceInput,
   ImageDefinition,
   RunnerImageBuild,
-} from '@/types'
+} from '@opencuria/client/types/images'
+import type { CapturedImageWorkspaceInput } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
 import { useNotificationStore } from './notifications'
 

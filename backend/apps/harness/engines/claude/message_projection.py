@@ -6,9 +6,12 @@ import difflib
 from dataclasses import dataclass
 from typing import Any
 
-from ...access.base import HARNESS_WORKSPACE_ROOT, sanitize_harness_path
+from ...access.base import (
+    HARNESS_WORKSPACE_ROOT,
+    RunnerAccessorError,
+    sanitize_harness_path,
+)
 from ...access.guest import LINUX_GUEST, GuestPlatform, guest_of
-from ...access.runner_accessor import RunnerAccessorError
 
 MAX_NATIVE_FILE_SNAPSHOT_BYTES = 512 * 1024
 MAX_NATIVE_UNIFIED_DIFF_BYTES = 128 * 1024

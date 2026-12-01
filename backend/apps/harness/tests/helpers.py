@@ -1,11 +1,29 @@
-"""Shared run fixtures and queries for inspecting persisted harness state."""
+"""Shared factories, API clients and queries for persisted harness state."""
 
 from __future__ import annotations
 
+import asyncio
+import os
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from asgiref.sync import sync_to_async
+from django.test import Client
+
+from apps.accounts.models import APIKey
+from apps.harness.engines.base import RunOptions
 from apps.harness.models import HarnessPart
+from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.providers.resolver import StaticModelResolver
+from apps.harness.runner import HarnessRunner
+from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.tests.fakes import (
+    FakeAccessor,
+    FakeProvider,
+    text_step,
+)
+from apps.harness.tools import default_tool_registry
+from common.utils import generate_api_token, hash_token
 
 if TYPE_CHECKING:
     from apps.harness.harness_service import HarnessService
@@ -44,3 +62,116 @@ def parts_for_session(session_id: uuid.UUID) -> list[HarnessPart]:
             "id",
         )
     )
+
+
+def parts_for_message(message_id: uuid.UUID) -> list[HarnessPart]:
+    """Return full parts of one message in their persisted timeline order."""
+    return list(
+        HarnessPart.objects.filter(message_id=message_id).order_by(
+            "position", "created_at", "id"
+        )
+    )
+
+
+def api_client(user: Any, org: Any, permissions: list[str]) -> Client:
+    """Return a test client authenticated by a fresh API key of ``user``."""
+    token = generate_api_token()
+    APIKey.objects.create(
+        user=user,
+        name=f"harness-test-{uuid.uuid4().hex[:8]}",
+        key_hash=hash_token(token),
+        key_prefix=token[:12],
+        permissions=permissions,
+    )
+    return Client(HTTP_X_API_KEY=token, HTTP_X_ORGANIZATION_ID=str(org.id))
+
+
+def create_session(workspace: Any, **fields: Any) -> HarnessSession:
+    """Persist a native build session in ``workspace`` (fields override defaults)."""
+    defaults: dict[str, Any] = {
+        "title": "session",
+        "agent_name": "build",
+        "mode": "build",
+        "model": "fake-model",
+    }
+    return HarnessSessionRepository.create(
+        workspace_id=workspace.id,
+        organization_id=workspace.runner.organization_id,
+        **{**defaults, **fields},
+    )
+
+
+async def acreate_session(workspace: Any, **fields: Any) -> HarnessSession:
+    """Create a session from async test code on the loop's own DB connection."""
+    os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = "true"
+    return create_session(workspace, **fields)
+
+
+def make_service(
+    *,
+    provider: FakeProvider | None = None,
+    events: list[dict[str, Any]] | None = None,
+    accessor: FakeAccessor | None = None,
+) -> tuple[HarnessService, FakeProvider, list[dict[str, Any]]]:
+    """Build an allow-all native service that records every frontend event."""
+    from apps.harness.harness_service import HarnessService
+    from apps.harness.permissions.evaluator import PermissionEvaluator
+    from apps.harness.permissions.service import PermissionService
+
+    collected: list[dict[str, Any]] = events if events is not None else []
+    fake = provider or FakeProvider(final=text_step("hello"))
+
+    async def emit(event: str, data: dict[str, Any]) -> None:
+        collected.append({"event": event, **data})
+
+    service = HarnessService(
+        permissions=PermissionService(
+            evaluator=PermissionEvaluator(global_rules={"*": "allow"})
+        ),
+        emit=emit,
+        provider_factory=lambda _org: fake,
+        accessor_factory=None if accessor is None else (lambda _ws: accessor),
+    )
+    return service, fake, collected
+
+
+def make_runner(
+    provider: FakeProvider,
+    events: list[dict[str, Any]],
+    *,
+    agent_rules: dict[str, Any] | None = None,
+    permission_timeout: float | None = None,
+    auto_approve: bool = False,
+    on_permission=None,
+    files: dict[str, bytes] | None = None,
+) -> tuple[HarnessRunner, RunOptions]:
+    """Build a native runner over ``provider`` and a fake workspace, plus options."""
+
+    async def emit(event: dict[str, Any]) -> None:
+        events.append(event)
+
+    return HarnessRunner(
+        model_resolver=StaticModelResolver(provider).resolve,
+        tools=default_tool_registry(),
+        evaluator=PermissionEvaluator(global_rules=agent_rules),
+        accessor=FakeAccessor(files=files or {"/workspace/a.txt": b"hi"}),
+        emit=emit,
+    ), RunOptions(
+        permission_timeout=permission_timeout,
+        auto_approve=auto_approve,
+        on_permission=on_permission,
+    )
+
+
+async def wait_for_part(
+    session_id: uuid.UUID, *, part_type: str, timeout: float = 2.0
+) -> HarnessPart:
+    """Poll until a part of ``part_type`` exists for ``session_id``."""
+    deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < deadline:
+        parts = await sync_to_async(parts_for_session)(session_id)
+        match = [part for part in parts if part.type == part_type]
+        if match:
+            return match[0]
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"no {part_type} part within {timeout}s")

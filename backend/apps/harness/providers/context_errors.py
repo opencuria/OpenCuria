@@ -68,8 +68,7 @@ CONTEXT_OVERFLOW_PATTERNS = (
     re.compile(r"too many tokens", re.I),
     re.compile(r"token limit exceeded", re.I),
     re.compile(r"^4(?:00|13)\s*(?:status code)?\s*\(no body\)", re.I),
-    # Pi-legacy broad fallbacks (superset of the strict OpenCode literals
-    # above so older provider messages keep classifying as overflow).
+    # Broader wordings some providers use for the same overflow.
     re.compile(r"exceeds (?:the )?maximum allowed input length", re.I),
     re.compile(r"too large for model", re.I),
     re.compile(r"range of input length", re.I),

@@ -23,12 +23,15 @@ import { providerMeta } from './providerMeta'
 import {
   chatGptOAuthOutcome,
   providerAccountForm,
+  providerAccountKeyRequired,
   providerAccountPayload,
   providerAccountShareable,
   sharedAccountNote,
   unsharePayload,
   type ProviderAccountForm,
   type ProviderAccountProvider,
+  type ProviderAccount,
+  type ProviderAccountInput,
 } from '@opencuria/chat-core/providerAccounts'
 import {
   cancelChatGptOAuth,
@@ -39,8 +42,6 @@ import {
   selectProviderAccount,
   startChatGptOAuth,
   updateProviderAccount,
-  type ProviderAccount,
-  type ProviderAccountInput,
 } from '@/services/harness.api'
 
 const props = withDefaults(
@@ -73,7 +74,21 @@ let dialogGeneration = 0
 const isEditing = computed(() => creating.value || selectedAccount.value !== null)
 const canEdit = computed(() => creating.value || Boolean(selectedAccount.value?.can_manage))
 const secretHint = computed(() => selectedAccount.value?.api_key_hint || '')
-// Older shared accounts of non-shareable providers keep the Unshare button.
+const keyRequired = computed(
+  () =>
+    Boolean(props.provider) &&
+    providerAccountKeyRequired(props.provider!, form.value, selectedAccount.value),
+)
+/** Only a saved account has a secret that a blank field keeps. */
+const hasSavedSecret = computed(() => Boolean(selectedAccount.value?.connected))
+const keepSecretPlaceholder = computed(() =>
+  hasSavedSecret.value ? 'Leave blank to keep existing' : '',
+)
+const keyHint = computed(() =>
+  keyRequired.value
+    ? 'Enter the key again to use it with the new base URL.'
+    : 'Leave blank to keep the saved key.',
+)
 const showShareToggle = computed(
   () => props.isAdmin && Boolean(props.provider) && providerAccountShareable(props.provider!),
 )
@@ -423,7 +438,14 @@ onBeforeUnmount(() => {
                 autocomplete="off"
                 :placeholder="secretHint ? `Saved key (${secretHint})` : 'sk-or-…'"
               />
-              <p class="text-xs text-muted-foreground">Leave blank to keep the saved key.</p>
+              <p
+                v-if="hasSavedSecret"
+                class="text-xs"
+                :class="keyRequired ? 'text-destructive' : 'text-muted-foreground'"
+                data-testid="account-key-hint"
+              >
+                {{ keyHint }}
+              </p>
             </div>
             <div class="space-y-2">
               <Label for="openrouter-base-url">Base URL</Label
@@ -494,7 +516,14 @@ onBeforeUnmount(() => {
                 autocomplete="off"
                 :placeholder="secretHint ? `Saved key (${secretHint})` : 'Optional API key'"
               />
-              <p class="text-xs text-muted-foreground">Leave blank to keep the saved key.</p>
+              <p
+                v-if="hasSavedSecret"
+                class="text-xs"
+                :class="keyRequired ? 'text-destructive' : 'text-muted-foreground'"
+                data-testid="account-key-hint"
+              >
+                {{ keyHint }}
+              </p>
             </div>
             <div class="space-y-2">
               <Label for="compat-models">Models (one per line)</Label
@@ -562,7 +591,7 @@ onBeforeUnmount(() => {
                     v-model="form.secretAccessKey"
                     type="password"
                     autocomplete="off"
-                    placeholder="Leave blank to keep existing"
+                    :placeholder="keepSecretPlaceholder"
                   />
                 </div>
                 <div class="space-y-2">
@@ -572,7 +601,7 @@ onBeforeUnmount(() => {
                     v-model="form.sessionToken"
                     type="password"
                     autocomplete="off"
-                    placeholder="Leave blank to keep existing"
+                    :placeholder="keepSecretPlaceholder"
                   /></div></TabsContent
               ><TabsContent value="bearer" class="mt-4 space-y-3"
                 ><div class="space-y-2">
@@ -582,7 +611,7 @@ onBeforeUnmount(() => {
                     v-model="form.bearerToken"
                     type="password"
                     autocomplete="off"
-                    placeholder="Leave blank to keep existing"
+                    :placeholder="keepSecretPlaceholder"
                   /></div></TabsContent
             ></Tabs>
             <div class="space-y-2">

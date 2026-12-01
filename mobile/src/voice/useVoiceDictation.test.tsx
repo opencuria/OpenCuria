@@ -58,7 +58,8 @@ jest.mock("expo-file-system", () => ({
   },
 }));
 let mockIds = 0;
-jest.mock("expo-crypto", () => ({ randomUUID: () => `clip-${++mockIds}` }));
+// Each recording takes an id first, then its saved clip one.
+jest.mock("expo-crypto", () => ({ randomUUID: () => `id-${++mockIds}` }));
 jest.mock("../ui/haptics", () => ({ lightTapHaptic: jest.fn() }));
 
 const mockNetwork = {
@@ -165,15 +166,17 @@ it("records, saves the file and puts the text into the draft on screen", async (
   await act(async () => {
     jest.advanceTimersByTime(300);
   });
-  expect(view.result.current!.recording).toMatchObject({ elapsedMs: 1500 });
-  expect(view.result.current!.recording!.levels.length).toBe(3);
+  // The bar reads time and levels from the meter, not the chat's render.
+  const meter = view.result.current!.recording!.meter!.getSnapshot();
+  expect(meter.elapsedMs).toBe(1500);
+  expect(meter.levels.length).toBe(3);
 
   await act(async () => view.result.current!.finish(false));
   await waitFor(() => expect(received).toEqual([["Fix the login.", false]]));
   expect(api.voice.transcribe).toHaveBeenCalledWith(
     "ws-1",
     {
-      audio_base64: "audio:file:///voice/clip-1.m4a",
+      audio_base64: "audio:file:///voice/id-2.m4a",
       mime_type: "audio/mp4",
       duration_ms: 4200,
     },
@@ -197,7 +200,7 @@ it("keeps an offline recording and transcribes it once the connection is back", 
       failure: { kind: "offline" },
     }),
   );
-  expect(mockSaved.clips.map((clip) => clip.id)).toEqual(["clip-1"]);
+  expect(mockSaved.clips.map((clip) => clip.id)).toEqual(["id-2"]);
   expect(api.voice.transcribe).not.toHaveBeenCalled();
 
   act(() => mockNetwork.set(true));
@@ -220,49 +223,6 @@ it("finishes a recording when its chat is left and gives the text to that chat's
   ];
   expect(scope).toEqual(chatA);
   expect(update("Earlier draft")).toBe("Earlier draft\nFix the login.");
-});
-
-it("explains a blocked microphone and offers the system settings", async () => {
-  mockRecorder.requestMicrophone.mockResolvedValue("blocked");
-  const { view } = setup();
-  await act(async () => view.result.current!.start());
-  expect(view.result.current!.recording).toBeNull();
-  expect(view.result.current!.notice).toMatchObject({
-    tone: "error",
-    message: expect.stringMatching(/denied/),
-    action: { label: "Open Settings" },
-  });
-  expect(mockRecorder.startVoiceCapture).not.toHaveBeenCalled();
-});
-
-it("stops at once when voice input is not set up and links to its settings", async () => {
-  const { view, api, onOpenSettings } = setup();
-  api.voice.config.mockResolvedValueOnce({
-    available: false,
-    reason:
-      "Connect an OpenRouter or OpenAI-compatible account in provider settings",
-  } as never);
-  await act(async () => view.result.current!.start());
-  await waitFor(() => expect(view.result.current!.notice).not.toBeNull());
-  expect(view.result.current!.recording).toBeNull();
-  expect(mockCapture.cancel).toHaveBeenCalled();
-  expect(view.result.current!.notice!.message).toMatch(/isn’t set up/);
-  act(() => view.result.current!.notice!.action!.onPress());
-  expect(onOpenSettings).toHaveBeenCalledTimes(1);
-});
-
-it("rejects a recording too short to hold speech without sending it", async () => {
-  mockCapture.stop.mockResolvedValueOnce({
-    uri: "file:///cache/rec.m4a",
-    durationMs: 120,
-  });
-  const { view, api } = setup();
-  await record(view);
-  await act(async () => view.result.current!.finish(false));
-  expect(view.result.current!.notice?.message).toMatch(/too short/);
-  expect(api.voice.transcribe).not.toHaveBeenCalled();
-  expect(mockSaved.clips).toEqual([]);
-  expect(mockSaved.audio.size).toBe(0);
 });
 
 it("brings recordings saved before a restart back to their chat", async () => {

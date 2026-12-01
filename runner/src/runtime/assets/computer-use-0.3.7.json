@@ -1,0 +1,27 @@
+{
+  "sha256": "69ac83e26f3dd85e1f2b65e1ec982843325453e573e93ea4397ff4445a607573",
+  "size": 255744,
+  "manifest": {
+    "version": "0.3.7",
+    "protocol_version": 1,
+    "files": {
+      "server.js": "66903ac12c0df2164a73d12896168727e4cb2c2c09d2b561aba3b72fc14fc288",
+      "worker.js": "1d61d072adb416515e35488553948121f57fa626ea9e68d0b69ccbe8668fdac5",
+      "actions.py": "cbe9510e578abbe29efa214c924ca6b2cad655829906ec49c557780cb34090d3",
+      "atspi.py": "bf5fa7f039e3ed641f5e72161ead22fb06528a20f78f4407ddf683b1b1503140",
+      "common.py": "bc9b99086dc37437d2d3f7ebcdf2a672cf7ab4037dba7e3c53ba2717a393c4f6",
+      "context.py": "09d24c5e65c5fea56948d63373ef88589c65a8d205130ebd070139d6f9f6026c",
+      "driver.py": "c199bd76674e192a08a6a7785a57cc739ed0713e421dd6b8b017a816853f504e",
+      "elements.py": "4a6c23f110126a431c48750546eaa29a6d1cbaded38411cada3c4cac8e55b25b",
+      "files.py": "652317b55bdc67a7da52867c431c1827cf4a65ba5871312cd8956b460d41afb8",
+      "input_events.py": "11e122b7185aa12707858f7fdd4d27f870e5cec43abbc63cc269cc3d4bdbf848",
+      "linux.py": "58fe382a85fb27b3a9492f23c8965dd248b7c3eee870227b97d419c3948f2fd6",
+      "observation.py": "dad83257a6ce7f32f1e41d1a77e26f6d895f53025cf5489e5069f656f6559965",
+      "popups.py": "58cca8c577e9d724f51fab01631f2ed8724122a414fbe12ba1ed5d053625b52c",
+      "presentation.py": "5ef33290f37f66434e8340c76d57313d5d24e2813a1124f8d47cf6762194387d",
+      "tree.py": "1290b645b5157f33db47691357d678baafff642e8dadc8e0bc442eb42eea0e80",
+      "windows.py": "bb9c3bf411eecd5031cbe1c15cc7b9a8589c4ef6b124e4efa603d8cb874fceda",
+      "NOTICES.txt": "bda1bc679fd5e7ba24b060fee06026d5ce2e8a376aaa3ce6ba73719685534661"
+    }
+  }
+}

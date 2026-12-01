@@ -43,11 +43,28 @@ class ConflictError(ServiceError):
         super().__init__(message=message, code=code)
 
 
+class InvalidRequestError(ServiceError):
+    """Raised when a request lacks or malforms required context.
+
+    The REST API answers it with HTTP 400 on every endpoint.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message=message, code="invalid_request")
+
+
 class AuthenticationError(ServiceError):
     """Raised when authentication fails."""
 
     def __init__(self, message: str = "Authentication failed") -> None:
         super().__init__(message=message, code="authentication_error")
+
+
+class TooManyAttemptsError(ServiceError):
+    """Raised when a caller exhausted its attempts; APIs answer HTTP 429."""
+
+    def __init__(self, message: str = "Too many attempts. Try again later.") -> None:
+        super().__init__(message=message, code="too_many_attempts")
 
 
 class ServiceUnavailableError(ServiceError):

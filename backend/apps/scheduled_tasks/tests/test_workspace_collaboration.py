@@ -15,10 +15,11 @@ from django.utils import timezone
 
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.organizations.models import Membership, Organization
-from apps.runners.models import Runner, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
 from apps.runners.services import RunnerService
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTaskRun
-from apps.scheduled_tasks.services import ScheduledTaskService
 from apps.scheduled_tasks.tests.test_service_api import (
     scheduled_run_setup,  # noqa: F401
 )
@@ -47,7 +48,7 @@ def test_launch_skips_workspace_its_owner_no_longer_reaches(
     else:
         get_user_model().objects.filter(pk=owner.pk).update(is_active=False)
 
-    run = asyncio.run(ScheduledTaskService(harness=UnexpectedHarness()).run_now(task))
+    run = asyncio.run(ScheduledRunLauncher(harness=UnexpectedHarness()).run_now(task))
 
     assert run.status == ScheduledTaskRun.Status.SKIPPED
     assert run.reason == "workspace_unavailable"
@@ -72,7 +73,7 @@ def test_started_launch_marks_workspace_active(scheduled_run_setup):
                 session=session, role="assistant"
             )
 
-    run = asyncio.run(ScheduledTaskService(harness=Harness()).run_now(task))
+    run = asyncio.run(ScheduledRunLauncher(harness=Harness()).run_now(task))
 
     assert run.status == ScheduledTaskRun.Status.RUNNING
     workspace.refresh_from_db()
@@ -114,7 +115,7 @@ def test_completed_run_applies_workspace_auto_stop_policy(
     runner = RunnerService()
     runner.workspace_lifecycle.stop_workspace = AsyncMock()
 
-    asyncio.run(ScheduledTaskService(runner=runner).reconcile_runs())
+    asyncio.run(ScheduledRunLauncher(runner=runner).reconcile_runs())
 
     if stops:
         runner.workspace_lifecycle.stop_workspace.assert_awaited_once_with(

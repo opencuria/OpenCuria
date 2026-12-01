@@ -14,7 +14,7 @@ from apps.mobile_apps import backends
 from apps.mobile_apps.backends import AppBackendService, BackendError
 from apps.mobile_apps.gateway_protocol import BackendAddress
 from apps.mobile_apps.models import App
-from apps.runners.repositories import WorkspaceLaunchState
+from apps.runners.repositories.workspaces import WorkspaceLaunchState
 from common.exceptions import ConflictError, NotFoundError
 
 from .conftest import AppWorld, build_world

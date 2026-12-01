@@ -33,7 +33,7 @@ RUNNER_REPLY_METHODS = {
             "harness:process_stop_result",
             "harness:process_verify_result",
         ),
-        ("process_manager", "handle_process_reply"),
+        ("process_rpc", "handle_reply"),
     ),
     **dict.fromkeys(
         ("workspace:stream_output", "workspace:stream_closed"),
@@ -55,7 +55,7 @@ def _owns_local_reply(event: str, data: dict) -> bool:
         return get_runner_service().rpc_registry.owns_request(
             "git", str(data.get("request_id", ""))
         )
-    if domain == "process_manager":
+    if domain == "process_rpc":
         return get_runner_service().rpc_registry.owns_request(
             "process", str(data.get("request_id", ""))
         )

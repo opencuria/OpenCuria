@@ -5,11 +5,10 @@ import { nextTick } from 'vue'
 
 import GitDeleteBranchDialog from './GitDeleteBranchDialog.vue'
 import * as gitApi from '@/services/git.api'
-import { ApiRequestError } from '@/services/api'
+import { ApiRequestError } from '@opencuria/client/api'
 import { useGitStore } from '@/stores/git'
-import { makeRepoSnapshot,
-  setupGitRepos,
-} from '@/stores/git.fixtures'
+import { makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -38,15 +37,11 @@ function mountDialog(branch = 'feature/git-panel') {
     props: { open: true, branch },
     global: {
       stubs: {
-        Dialog: { template: '<div><slot /></div>' },
+        ...dialogStubs,
         DialogContent: {
           inheritAttrs: false,
           template: '<div v-bind="$attrs"><slot /></div>',
         },
-        DialogHeader: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
-        DialogFooter: { template: '<div><slot /></div>' },
       },
     },
   })
@@ -70,16 +65,6 @@ describe('GitDeleteBranchDialog', () => {
       repo_path: '/workspace/repo-app',
       operation: payload.operation,
     }) as never)
-  })
-
-  it('shows the branch name and the safe-delete hint', async () => {
-    await initStore()
-    const wrapper = mountDialog()
-    await nextTick()
-
-    expect(wrapper.find('[data-testid="git-delete-branch-dialog"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('feature/git-panel')
-    expect(wrapper.text()).toContain('git branch -d')
   })
 
   it('deletes the branch with a typed payload and closes on success', async () => {

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { ApiRequestError } from './api'
+import { AUTH_KEYS } from '@/lib/authStorage'
+import { ApiRequestError } from '@opencuria/client/api'
 import { getGitRepos, readGitFileContent, runGitOperation } from './git.api'
 
 afterEach(() => {
@@ -10,11 +11,11 @@ afterEach(() => {
 it('uses the current web auth context and forwards editor cancellation through the shared client', async () => {
   const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response('{}'))
   vi.stubGlobal('fetch', fetchMock)
-  localStorage.setItem('kern_access_token', 'access-token')
-  localStorage.setItem('kern_active_org_id', 'org-a')
+  localStorage.setItem(AUTH_KEYS.accessToken, 'access-token')
+  localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-a')
   await getGitRepos('ws')
 
-  localStorage.setItem('kern_active_org_id', 'org-b')
+  localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-b')
   const controller = new AbortController()
   fetchMock.mockImplementationOnce(() => new Promise(() => undefined))
   const pending = readGitFileContent('ws', '/workspace/repo', 'a.txt', 'index', controller.signal)

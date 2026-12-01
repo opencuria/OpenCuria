@@ -5,14 +5,16 @@
  * `@opencuria/client`; the Socket.IO adapter shares its auth context.
  */
 import { ApiClient, ApiRequestError, type FetchLike } from '@opencuria/client/api'
+import {
+  accessToken,
+  activeOrganizationId,
+  clearStoredAuth,
+  refreshToken,
+  storeTokens,
+} from '@/lib/authStorage'
 import { clearQuestionInputCaches } from '@/lib/questionInputCache'
 import { getConfig } from './config'
 
-export { ApiRequestError }
-
-const ACCESS_TOKEN_KEY = 'kern_access_token'
-const REFRESH_TOKEN_KEY = 'kern_refresh_token'
-const ORGANIZATION_ID_KEY = 'kern_active_org_id'
 let client: ApiClient | null = null
 let clientBaseUrl = ''
 
@@ -27,22 +29,17 @@ export function getApiClient(): ApiClient {
     clientBaseUrl = apiBaseUrl
     client = new ApiClient({
       apiBaseUrl,
-      getAccessToken: () => localStorage.getItem(ACCESS_TOKEN_KEY),
-      getRefreshToken: () => localStorage.getItem(REFRESH_TOKEN_KEY),
-      setTokens: (tokens) => {
-        localStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token)
-        localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token)
-      },
-      getOrganizationId: () => localStorage.getItem(ORGANIZATION_ID_KEY),
+      getAccessToken: accessToken,
+      getRefreshToken: refreshToken,
+      setTokens: storeTokens,
+      getOrganizationId: activeOrganizationId,
       onAuthenticationExpired: () => {
         clearQuestionInputCaches()
-        localStorage.removeItem(ACCESS_TOKEN_KEY)
-        localStorage.removeItem(REFRESH_TOKEN_KEY)
-        localStorage.removeItem(ORGANIZATION_ID_KEY)
+        clearStoredAuth()
         window.location.href = '/login'
       },
-      // Resolve fetch when a request is made, so test spies/polyfills installed
-      // after module import retain the same behavior as the former wrapper.
+      // Resolve fetch per request, so spies and polyfills installed after
+      // module import are used.
       fetch: ((...args) => globalThis.fetch(...args)) as FetchLike,
       credentials: 'same-origin',
     })
@@ -52,8 +49,8 @@ export function getApiClient(): ApiClient {
 
 function getAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = {}
-  const token = localStorage.getItem(ACCESS_TOKEN_KEY)
-  const organizationId = localStorage.getItem(ORGANIZATION_ID_KEY)
+  const token = accessToken()
+  const organizationId = activeOrganizationId()
   if (token) headers.Authorization = `Bearer ${token}`
   if (organizationId) headers['X-Organization-Id'] = organizationId
   return headers

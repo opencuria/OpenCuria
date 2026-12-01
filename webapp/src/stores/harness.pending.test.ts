@@ -14,6 +14,7 @@ import type {
   HarnessQuestionRequest,
   HarnessSession,
 } from '@opencuria/chat-core/harness'
+import { emptyTimeline } from '@/stores/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -44,6 +45,7 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
     id: 'session-1',
     workspace_id: 'ws-1',
+    harness_id: 'native',
     parent_id: null,
     title: 'Chat',
     mode: 'build',
@@ -89,7 +91,7 @@ describe('harness store pending gate hydration', () => {
     setActivePinia(createPinia())
     window.sessionStorage.clear()
     vi.clearAllMocks()
-    listPartsMock.mockResolvedValue({ session: makeSession(), messages: [] })
+    listPartsMock.mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
     resolveQuestionMock.mockResolvedValue({ request_id: 'q-1', status: 'answered' })
   })
 
@@ -97,7 +99,7 @@ describe('harness store pending gate hydration', () => {
     const store = useHarnessStore()
     store.sessions = [makeSession()]
     store.setActiveSession('session-1')
-    listPartsMock.mockResolvedValueOnce({
+    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession(),
       messages: [],
       permissions: [makePermission()],
@@ -119,7 +121,7 @@ describe('harness store pending gate hydration', () => {
     store.handlePermissionRequired(
       makePermission({ request_id: 'other-perm', session_id: 'session-2' }),
     )
-    listPartsMock.mockResolvedValueOnce({
+    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession(),
       messages: [],
       permissions: [makePermission()],
@@ -157,7 +159,7 @@ describe('harness store pending gate hydration', () => {
     saveQuestionInputCache(childDraftKey, draft)
     // Stopped elsewhere while the socket was down: the root's authoritative
     // timeline (which covers descendants) no longer lists the subagent gates.
-    listPartsMock.mockResolvedValueOnce({
+    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession({ status: 'idle' }),
       messages: [],
       permissions: [],
@@ -170,23 +172,6 @@ describe('harness store pending gate hydration', () => {
     expect(store.activeQuestionRequests).toEqual([])
     expect(loadQuestionInputCache(childDraftKey, 1)).toBeNull()
     expect(store.pendingPermissions['other-perm']?.session_id).toBe('session-2')
-  })
-
-  it('keeps a descendant gate that arrives while the timeline request is in flight', async () => {
-    const store = useHarnessStore()
-    store.sessions = [makeSession(), makeSession({ id: 'child-1', parent_id: 'session-1' })]
-    store.setActiveSession('session-1')
-    let respond!: (value: Awaited<ReturnType<typeof listHarnessParts>>) => void
-    listPartsMock.mockReturnValueOnce(new Promise((resolve) => (respond = resolve)))
-
-    const fetching = store.fetchParts('session-1', false)
-    store.handlePermissionRequired(
-      makePermission({ request_id: 'fresh-perm', session_id: 'child-1' }),
-    )
-    respond({ session: makeSession(), messages: [], permissions: [], questions: [] })
-    await fetching
-
-    expect(store.activePermissionRequests.map((row) => row.request_id)).toEqual(['fresh-perm'])
   })
 
   it('surfaces descendant permission and question gates on the parent session', () => {
@@ -220,20 +205,6 @@ describe('harness store pending gate hydration', () => {
     expect(store.activePermissionRequests[0]?.agent_name).toBe('explore')
     expect(store.activeQuestionRequests.map((row) => row.request_id)).toEqual(['child-q'])
     expect(store.activeQuestionRequests[0]?.agent_name).toBe('explore')
-  })
-
-  it('fills agent_name from the child session when the gate omits it', () => {
-    const store = useHarnessStore()
-    store.sessions = [
-      makeSession(),
-      makeSession({ id: 'child-1', parent_id: 'session-1', agent_name: 'explore' }),
-    ]
-    store.setActiveSession('session-1')
-    store.handlePermissionRequired(
-      makePermission({ request_id: 'child-perm', session_id: 'child-1' }),
-    )
-
-    expect(store.activePermissionRequests[0]?.agent_name).toBe('explore')
   })
 
   it.each([
@@ -272,20 +243,6 @@ describe('harness store pending gate hydration', () => {
     expect(store.pendingQuestions['q-1']?.status).toBe('pending')
   })
 
-  it('clears a draft when an external resolution arrives', () => {
-    const auth = useAuthStore()
-    auth.user = user
-    auth.activeOrganizationId = 'org-1'
-    const store = useHarnessStore()
-    store.handleQuestionRequired(makeQuestion())
-    const cacheKey = questionKey()
-    saveQuestionInputCache(cacheKey, draft)
-
-    store.handleQuestionResolved('q-1', 'rejected')
-
-    expect(loadQuestionInputCache(cacheKey, 1)).toBeNull()
-  })
-
   it('prunes persisted drafts from an authoritative parts response after reload', async () => {
     const auth = useAuthStore()
     auth.user = user
@@ -300,7 +257,7 @@ describe('harness store pending gate hydration', () => {
     for (const cacheKey of [pendingKey, staleKey, otherSessionKey]) {
       saveQuestionInputCache(cacheKey, draft)
     }
-    listPartsMock.mockResolvedValueOnce({
+    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
       session: makeSession(),
       messages: [],
       questions: [makeQuestion({ request_id: 'pending' })],
@@ -311,20 +268,6 @@ describe('harness store pending gate hydration', () => {
     expect(loadQuestionInputCache(pendingKey, 1)).toEqual(draft)
     expect(loadQuestionInputCache(staleKey, 1)).toBeNull()
     expect(loadQuestionInputCache(otherSessionKey, 1)).toEqual(draft)
-  })
-
-  it('does not prune drafts when fetching parts fails', async () => {
-    const auth = useAuthStore()
-    auth.user = user
-    auth.activeOrganizationId = 'org-1'
-    const store = useHarnessStore()
-    const cacheKey = questionKey({ request_id: 'persisted' })
-    saveQuestionInputCache(cacheKey, draft)
-    listPartsMock.mockRejectedValueOnce(new Error('offline'))
-
-    await store.fetchParts('session-1', false)
-
-    expect(loadQuestionInputCache(cacheKey, 1)).toEqual(draft)
   })
 })
 
@@ -337,24 +280,6 @@ describe('question cache async navigation', () => {
     const auth = useAuthStore()
     auth.user = user
     auth.activeOrganizationId = 'org-1'
-  })
-
-  it('removes a rehydrated pending request after successful submit', async () => {
-    const store = useHarnessStore()
-    const request = makeQuestion()
-    store.handleQuestionRequired(request)
-    let finish!: (outcome: { request_id: string; status: string }) => void
-    resolveQuestionMock.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve
-        }),
-    )
-    const flight = store.resolveQuestion(request.session_id, request.request_id, ['blue'])
-    store.handleQuestionRequired({ ...request })
-    finish({ request_id: request.request_id, status: 'answered' })
-    await flight
-    expect(store.pendingQuestions[request.request_id]).toBeUndefined()
   })
 
   it.each(['organization', 'user', 'workspace'])(

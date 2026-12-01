@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -6,19 +12,26 @@ import {
   StyleSheet,
   Text,
   View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
-import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
 import * as Clipboard from "expo-clipboard";
 import * as Sharing from "expo-sharing";
-import { SvgXml } from "react-native-svg";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import { previewLines, type Size } from "@opencuria/chat-core/visualRecording";
+import type {
+  VisualSurface,
+  VisualSurfaceSpec,
+} from "@opencuria/chat-core/visualRecorder";
 import { ChatMarkdown } from "../../components/ChatMarkdown";
 import type { ChatMediaResolver } from "../../components/useWorkspaceMedia";
-import type { MediaCache } from "../../platform";
+import type { MediaCache } from "../../platform/media";
 import { Button } from "../../ui/controls";
 import type { NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme } from "../../ui/theme";
+import { useRecordingSurface } from "../../voice/useRecordingSurface";
 import { ToolDetailSheet } from "../ToolDetailSheet";
 import {
   BinaryFileError,
@@ -32,21 +45,16 @@ import {
   readWorkspaceText,
   type WorkspaceText,
 } from "./fileContent";
+import { ImagePreview, SvgPreview } from "./ImagePreview";
 import { hasNativePdfView, PdfPreview } from "./PdfPreview";
 import { SourceView } from "./SourceView";
 
 type Mode = "preview" | "source";
-/** A workspace path or an inline tool attachment from the chat. */
-export type FileViewerTarget =
-  | string
-  | { uri: string; filename: string; mime: string };
-
 type Content =
   | { phase: "loading" }
   | { phase: "error"; message: string; shareable?: boolean }
   | { phase: "text"; file: WorkspaceText }
-  | { phase: "image" | "video" | "pdf"; uri: string }
-  | { phase: "attachment" };
+  | { phase: "image" | "video" | "pdf"; uri: string };
 
 /** Source wrap preference for this app session. */
 let wrapSource = false;
@@ -61,14 +69,46 @@ function previewable(path: string): boolean {
 }
 
 /**
+ * Lines a rendered preview shows, estimated while it scrolls, for a
+ * recording's `surface`.
+ */
+function usePreviewView(surface: VisualSurface | null, lineCount: number) {
+  const metrics = useRef({ offset: 0, viewport: 0, content: 0 });
+  const report = useCallback(() => {
+    surface?.view(previewLines(metrics.current, lineCount));
+  }, [lineCount, surface]);
+  useEffect(() => {
+    if (surface) report();
+  }, [report, surface]);
+  return {
+    onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      metrics.current.offset = event.nativeEvent.contentOffset.y;
+      report();
+    },
+    onLayout: (event: LayoutChangeEvent) => {
+      metrics.current.viewport = event.nativeEvent.layout.height;
+      report();
+    },
+    onContentSizeChange: (_width: number, height: number) => {
+      metrics.current.content = height;
+      report();
+    },
+    scrollEventThrottle: 100,
+  };
+}
+
+/**
  * File viewer like t3code's file screen: highlighted source, Markdown, table
  * and media previews, Preview/Source, word wrap, copy and share actions.
+ * While a recording runs, what it shows joins it: lines of source (with the
+ * line under a finger), estimated lines of a rendered preview, an image's
+ * pixels.
  */
 export function FileViewerSheet({
   client,
   workspaceId,
   media,
-  file: target,
+  file: path,
   bottomInset,
   onInsertIntoChat,
   onClose,
@@ -76,7 +116,8 @@ export function FileViewerSheet({
   client: OpenCuriaClient;
   workspaceId: string;
   media: MediaCache | null;
-  file: FileViewerTarget | null;
+  /** Workspace path of the file shown. */
+  file: string | null;
   bottomInset: number;
   onInsertIntoChat?: (text: string) => void;
   onClose: () => void;
@@ -86,8 +127,6 @@ export function FileViewerSheet({
   const [mode, setMode] = useState<Mode>("preview");
   const [wrap, setWrap] = useState(wrapSource);
   const [attempt, setAttempt] = useState(0);
-  const path = typeof target === "string" ? target : null;
-  const attachment = typeof target === "object" ? target : null;
   // Pictures in a Markdown file load like those in the chat.
   const resolveMedia = useMemo<ChatMediaResolver | undefined>(
     () =>
@@ -100,47 +139,16 @@ export function FileViewerSheet({
   );
 
   useEffect(() => {
-    if (!path && !attachment) return;
+    if (!path) return;
     setMode(
-      !path || previewable(path) || isVideoPath(path) || isPdfPath(path)
+      previewable(path) || isVideoPath(path) || isPdfPath(path)
         ? "preview"
         : "source",
     );
     setContent({ phase: "loading" });
     let live = true;
     let release: (() => void) | undefined;
-    if (attachment) {
-      if (!media) {
-        setContent({
-          phase: "error",
-          message: "Attachments need a connected workspace.",
-        });
-        return;
-      }
-      const mime = attachment.mime.toLowerCase();
-      const phase = mime.startsWith("image/")
-        ? "image"
-        : mime.startsWith("video/")
-          ? "video"
-          : mime === "application/pdf" && hasNativePdfView()
-            ? "pdf"
-            : "attachment";
-      if (phase === "attachment") setContent({ phase });
-      else
-        media
-          .saveAttachment(attachment.uri)
-          .then((uri) => live && setContent({ phase, uri }))
-          .catch((error: unknown) => {
-            if (live)
-              setContent({
-                phase: "error",
-                message:
-                  error instanceof Error
-                    ? error.message
-                    : "Could not load the attachment",
-              });
-          });
-    } else if (path && (isImagePath(path) || isVideoPath(path))) {
+    if (isImagePath(path) || isVideoPath(path)) {
       const phase = isVideoPath(path) ? "video" : "image";
       if (!media) {
         setContent({
@@ -166,7 +174,7 @@ export function FileViewerSheet({
                   : "Could not load the media",
             });
         });
-    } else if (path && isPdfPath(path)) {
+    } else if (isPdfPath(path)) {
       if (!media || !hasNativePdfView()) {
         setContent({
           phase: "error",
@@ -190,7 +198,7 @@ export function FileViewerSheet({
                   : "Could not load the PDF",
             });
         });
-    } else if (path) {
+    } else {
       readWorkspaceText(client, workspaceId, path)
         .then((file) => live && setContent({ phase: "text", file }))
         .catch((error: unknown) => {
@@ -211,26 +219,52 @@ export function FileViewerSheet({
       live = false;
       release?.();
     };
-  }, [attempt, attachment, client, media, path, workspaceId]);
+  }, [attempt, client, media, path, workspaceId]);
 
-  if (!target) return null;
-  const name = path?.split("/").pop() ?? attachment!.filename;
-  const folder = path
-    ? path.slice(0, path.length - name.length - 1) || "/"
-    : "";
-  const relative = folder.replace(/^\/workspace\/?/, "");
-  const canToggle = path && previewable(path) && !isImagePath(path);
+  // What a running recording sees of this file.
   const text = content.phase === "text" ? content.file.text : null;
-  const delimiter = path ? delimiterFor(path) : null;
+  const lines = useMemo(
+    () => (text === null ? null : text.split(/\r?\n/)),
+    [text],
+  );
+  const shows =
+    !path || !lines
+      ? null
+      : mode === "preview" && isMarkdownPath(path)
+        ? "markdown"
+        : mode === "preview" && delimiterFor(path)
+          ? "table"
+          : mode === "preview" && isSvgPath(path)
+            ? null
+            : "source";
+  const [imageSize, setImageSize] = useState<Size | null>(null);
+  useEffect(() => setImageSize(null), [path]);
+  const spec = useMemo<VisualSurfaceSpec | null>(() => {
+    if (!path) return null;
+    if (lines && shows)
+      return shows === "source"
+        ? { kind: "file", path, lines }
+        : { kind: "file", path, lines, approximate: true };
+    if (content.phase === "image" && imageSize)
+      return { kind: "image", path, ...imageSize };
+    return null;
+  }, [content.phase, imageSize, lines, path, shows]);
+  const surface = useRecordingSurface(spec);
+  const preview = usePreviewView(
+    shows === "markdown" || shows === "table" ? surface : null,
+    lines?.length ?? 0,
+  );
+
+  if (!path) return null;
+  const name = path.split("/").pop() ?? path;
+  const folder = path.slice(0, path.length - name.length - 1) || "/";
+  const relative = folder.replace(/^\/workspace\/?/, "");
+  const canToggle = previewable(path) && !isImagePath(path);
+  const delimiter = delimiterFor(path);
 
   const share = async () => {
     if (!media) return;
     try {
-      if (attachment) {
-        await media.shareAttachment(attachment.uri);
-        return;
-      }
-      if (!path) return;
       // A PDF on screen is already downloaded.
       const opened =
         content.phase === "pdf"
@@ -344,15 +378,6 @@ export function FileViewerSheet({
         )}
       </View>
     );
-  else if (content.phase === "attachment")
-    body = (
-      <View style={styles.center}>
-        <Text style={[styles.detail, { color: theme.mutedText }]}>
-          Open or share this document with another app.
-        </Text>
-        <Button title="Share or open" onPress={() => void share()} />
-      </View>
-    );
   else if (content.phase === "video") body = <VideoPreview uri={content.uri} />;
   else if (content.phase === "pdf")
     body = (
@@ -367,19 +392,12 @@ export function FileViewerSheet({
     );
   else if (content.phase === "image")
     body = (
-      <ScrollView
-        contentContainerStyle={styles.imageScroll}
-        maximumZoomScale={4}
-        minimumZoomScale={1}
-        centerContent
-      >
-        <Image
-          source={{ uri: content.uri }}
-          style={styles.image}
-          contentFit="contain"
-          accessibilityLabel={name}
-        />
-      </ScrollView>
+      <ImagePreview
+        uri={content.uri}
+        name={name}
+        surface={surface}
+        onSize={setImageSize}
+      />
     );
   else if (content.phase === "text" && path) {
     const file = content.file;
@@ -401,6 +419,7 @@ export function FileViewerSheet({
     if (mode === "preview" && isMarkdownPath(path))
       body = (
         <ScrollView
+          {...preview}
           contentContainerStyle={[
             styles.markdown,
             { paddingBottom: bottomInset + 32 },
@@ -417,6 +436,7 @@ export function FileViewerSheet({
           <DelimitedTable
             rows={parseDelimited(file.text, delimiter)}
             bottomInset={bottomInset}
+            scroll={preview}
           />
         </>
       );
@@ -433,8 +453,10 @@ export function FileViewerSheet({
           <SourceView
             path={path}
             contents={file.text}
+            lines={lines ?? undefined}
             wrap={wrap}
             bottomInset={bottomInset}
+            surface={shows === "source" ? surface : null}
           />
         </View>
       );
@@ -468,33 +490,17 @@ function VideoPreview({ uri }: { uri: string }): React.JSX.Element {
   );
 }
 
-function SvgPreview({ xml }: { xml: string }): React.JSX.Element {
-  const { theme } = useTheme();
-  const [failed, setFailed] = useState(false);
-  if (failed)
-    return (
-      <Text style={{ color: theme.mutedText }}>
-        This SVG can't be previewed. Use Source.
-      </Text>
-    );
-  return (
-    <SvgXml
-      xml={xml}
-      width="90%"
-      height="70%"
-      onError={() => setFailed(true)}
-    />
-  );
-}
-
 const MAX_TABLE_COLUMNS = 40;
 
 function DelimitedTable({
   rows,
   bottomInset,
+  scroll,
 }: {
   rows: string[][];
   bottomInset: number;
+  /** Vertical scroll handlers, e.g. a recording's view of the rows. */
+  scroll?: Partial<React.ComponentProps<typeof ScrollView>>;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const columns = Math.min(
@@ -503,7 +509,10 @@ function DelimitedTable({
   );
   return (
     <ScrollView horizontal bounces={false}>
-      <ScrollView contentContainerStyle={{ paddingBottom: bottomInset + 24 }}>
+      <ScrollView
+        {...scroll}
+        contentContainerStyle={{ paddingBottom: bottomInset + 24 }}
+      >
         {rows.map((row, rowIndex) => (
           <View
             key={rowIndex}
@@ -546,8 +555,6 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 17, fontWeight: "600" },
   detail: { fontSize: 14, textAlign: "center" },
-  imageScroll: { flexGrow: 1, alignItems: "center", justifyContent: "center" },
-  image: { width: "100%", height: 480 },
   markdown: { padding: 20 },
   notice: {
     margin: 12,

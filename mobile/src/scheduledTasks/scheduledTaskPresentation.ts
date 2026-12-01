@@ -4,13 +4,13 @@
  * device's zone; schedules keep their own zone for the rules.
  */
 import {
-  describeSchedule,
   isScheduleEnded,
   isScheduleRunActive,
   scheduleRunStatusLabel,
   type ScheduledTask,
   type ScheduledTaskRun,
 } from "@opencuria/chat-core/scheduledTasks";
+import { describeSchedule } from "@opencuria/chat-core/scheduleDrafts";
 import type { NativeSymbol } from "../ui/controls.types";
 import type { NativeFormStatus, NativeFormTone } from "../ui/NativeForm.types";
 

@@ -12,13 +12,14 @@ from django.db import transaction
 from common import realtime
 
 from ...enums import WorkspaceStatus
-from ...workspace_operation_repository import WorkspaceOperationRepository
+from ...repositories.workspace_operations import WorkspaceOperationRepository
 
 if TYPE_CHECKING:
-    from ...models import Runner, Workspace
+    from ...models.runners import Runner
+    from ...models.workspaces import Workspace
 
 if TYPE_CHECKING:
-    from ...repositories import WorkspaceRepository
+    from ...repositories.workspaces import WorkspaceRepository
 
 logger = logging.getLogger(__name__)
 

@@ -26,7 +26,9 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.access.base import ExecResult, StreamClosedError, WorkspaceByteStream
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
+from apps.runners.tests.factories import create_workspace
 from apps.workspace_files import services as file_services
 from common.utils import generate_api_token, hash_token
 
@@ -163,7 +165,7 @@ def file_world(db, tmp_path, monkeypatch) -> FileWorld:
     runner = Runner.objects.create(
         organization=org, api_token_hash=uuid.uuid4().hex, status=RunnerStatus.ONLINE
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner, created_by=owner, name="files", status=WorkspaceStatus.RUNNING
     )
     root = tmp_path / "workspace"

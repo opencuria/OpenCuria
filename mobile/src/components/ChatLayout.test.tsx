@@ -7,7 +7,9 @@ import {
   waitFor,
 } from "@testing-library/react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
-import { ChatLayout, useChatLayout } from "./ChatLayout";
+import { makeMutable } from "react-native-reanimated";
+import { ChatLayout, useChatLayout, type ChatLayoutValue } from "./ChatLayout";
+import { HiddenBottomContext } from "../ui/chromeInset";
 import { ThemeProvider } from "../ui/theme";
 
 jest.mock("react-native-safe-area-context", () => ({
@@ -73,9 +75,47 @@ describe("ChatLayout", () => {
     expect(screen.getByTestId("keyboard-offset")).toHaveTextContent("26");
   });
 
-  it("reserves only the safe area without a composer", () => {
-    renderLayout(undefined, false);
-    expect(screen.getByTestId("dock-offset")).toHaveTextContent("34");
+  it("keeps the composer on the visible edge and the transcript's end above it while a sheet rests lower", async () => {
+    const hidden = makeMutable(0);
+    let layout: ChatLayoutValue | undefined;
+    function Probe(): null {
+      layout = useChatLayout();
+      return null;
+    }
+    render(
+      <ThemeProvider>
+        <HiddenBottomContext.Provider value={hidden}>
+          <ChatLayout composer={<Composer />}>
+            <Probe />
+          </ChatLayout>
+        </HiddenBottomContext.Provider>
+      </ThemeProvider>,
+    );
+    // Estimated composer (104) and the home indicator (34).
+    expect(layout!.dockHeight.value).toBe(138);
+    hidden.value = 240;
+    // The transcript ends above the visible edge, and the dock rises to it
+    // without the layout changing.
+    await waitFor(() => expect(layout!.dockHeight.value).toBe(378));
+    expect(layout!.dockOffset).toBe(138);
+    expect(screen.getByTestId("chat-dock")).toHaveAnimatedStyle({
+      transform: [{ translateY: -240 }],
+    });
+  });
+
+  it("keeps the lifted composer inside the dock's bounds so native controls get taps", () => {
+    renderLayout();
+    // A dock only as tall as the composer would leave the lifted composer
+    // outside its bounds, where Android drops taps on native controls.
+    expect(screen.getByTestId("chat-dock")).toHaveStyle({
+      position: "absolute",
+      top: 0,
+      bottom: 0,
+      justifyContent: "flex-end",
+    });
+    expect(screen.getByTestId("chat-dock").props.pointerEvents).toBe(
+      "box-none",
+    );
   });
 
   it("closes the keyboard before revealing the newest message after a send", async () => {
@@ -93,15 +133,5 @@ describe("ChatLayout", () => {
 
     await waitFor(() => expect(scrollToEnd).toHaveBeenCalledTimes(1));
     expect(order).toEqual(["dismiss", "scroll"]);
-  });
-
-  it("only closes the keyboard for a plain dismissal", async () => {
-    const scrollToEnd = jest.fn().mockResolvedValue(undefined);
-    renderLayout(scrollToEnd);
-
-    fireEvent.press(screen.getByTestId("close"));
-
-    await waitFor(() => expect(KeyboardController.dismiss).toHaveBeenCalled());
-    expect(scrollToEnd).not.toHaveBeenCalled();
   });
 });

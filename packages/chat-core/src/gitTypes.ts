@@ -2,7 +2,7 @@
  * Git wire contracts and domain models shared by the web and mobile clients.
  *
  * Raw (snake_case) shapes mirror the backend git integration
- * (`backend/apps/runners/api.py`, `runner/src/git.py`). Domain models are
+ * (`backend/apps/runners/api/git.py`, `runner/src/services/git/`). Domain models are
  * the camelCase projections both clients render. `headHash` is null for an
  * unborn repository; `currentBranch` is null while HEAD is detached.
  */
@@ -153,20 +153,6 @@ export interface RawGitOperationSuccess {
   ok: boolean;
   snapshot: RawGitRepoSnapshot;
   repo_path?: string;
-  conflict?: boolean;
-  stayed_on_target?: boolean;
-  target?: string;
-  source?: string;
-  [key: string]: unknown;
-}
-
-/** HTTP 409 merge-conflict payload (still carries a fresh snapshot). */
-export interface RawGitConflictPayload {
-  ok: boolean;
-  code: string;
-  message: string;
-  stderr?: string;
-  snapshot?: RawGitRepoSnapshot;
   conflict?: boolean;
   stayed_on_target?: boolean;
   target?: string;

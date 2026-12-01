@@ -9,7 +9,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.organizations.services import OrganizationService
-from apps.runners.models import Runner
+from apps.runners.models.runners import Runner
 from common.utils import hash_token
 
 

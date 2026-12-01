@@ -5,7 +5,9 @@ import { onEvent, onReconnect } from '@/services/socket'
 import { usePolling } from '@/composables/usePolling'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import { useAuthStore } from '@/stores/auth'
-const ScheduledTaskDialog = defineAsyncComponent(() => import('./ScheduledTaskDialog.vue'))
+const ScheduledTaskDialog = defineAsyncComponent(
+  () => import('@/components/scheduled-tasks/ScheduledTaskDialog.vue'),
+)
 
 const route = useRoute()
 const router = useRouter()

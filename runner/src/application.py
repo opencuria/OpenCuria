@@ -5,17 +5,18 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable
 
-from .commands import LifecycleCommands
 from .config import RunnerSettings
-from .interfaces.websocket import (
-    SOCKETIO_MAX_HTTP_BUFFER_SIZE,
-    WebSocketInterface,
-    _ReconnectingAsyncClient,
+from .interfaces.websocket.connection import (
+    SOCKETIO_MAX_FRAME_BYTES,
+    BoundedPacket,
+    ReconnectingAsyncClient,
 )
-from .journal import Journal
-from .operation_executor import OperationExecutor
+from .interfaces.websocket.interface import WebSocketInterface
+from .operations.commands import LifecycleCommands
+from .operations.evidence import WorkspaceEvidence
+from .operations.executor import OperationExecutor
+from .operations.journal import Journal
 from .service import WorkspaceService
-from .workspace_evidence import WorkspaceEvidence
 
 
 class RunnerApplication:
@@ -28,13 +29,14 @@ class RunnerApplication:
         *,
         publish: Callable[[str, dict], Awaitable[None]] | None = None,
     ) -> None:
-        sio = _ReconnectingAsyncClient(
+        sio = ReconnectingAsyncClient(
             reconnection=True,
             reconnection_attempts=0,
             reconnection_delay=2,
             reconnection_delay_max=30,
             logger=False,
-            websocket_extra_options={"max_msg_size": SOCKETIO_MAX_HTTP_BUFFER_SIZE},
+            serializer=BoundedPacket,
+            websocket_extra_options={"max_msg_size": SOCKETIO_MAX_FRAME_BYTES},
         )
         journal = Journal(settings.state_dir, defer_recovery=True)
         try:

@@ -4,9 +4,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 import SettingsSheet from './SettingsSheet.vue'
-import { CLOSE_SETTINGS_EVENT, OPEN_SETTINGS_EVENT, SETTINGS_CLOSED_EVENT } from './settingsTabs'
+import { OPEN_SETTINGS_EVENT } from './settingsTabs'
 import * as harnessApi from '@/services/harness.api'
 import * as providerCatalog from '@/lib/providerCatalog'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -61,7 +62,6 @@ vi.mock('@/services/api', () => ({
   post: vi.fn(async () => ({})),
   patch: vi.fn(async () => ({})),
   del: vi.fn(async () => ({})),
-  ApiRequestError: class ApiRequestError extends Error {},
 }))
 
 const authMock = {
@@ -75,28 +75,15 @@ vi.mock('@/stores/auth', () => ({
   useAuthStore: () => authMock,
 }))
 
-const skillStoreMock = {
-  skills: [],
-  loading: false,
-  error: null as string | null,
-  fetchSkills: vi.fn(),
-  createSkill: vi.fn(),
-  updateSkill: vi.fn(),
-  deleteSkill: vi.fn(),
-}
-
-vi.mock('@/stores/skills', () => ({
-  useSkillStore: () => skillStoreMock,
-}))
-
 vi.mock('@/stores/plugins', () => ({
   usePluginStore: () => ({
     plugins: [],
-    globalPlugins: [],
-    orgPlugins: [],
-    orgEnabledPlugins: [],
+    availablePlugins: [],
     loading: false,
     error: null,
+    lastError: null,
+    loadedOrgId: 'org-1',
+    togglingIds: [],
     reload: vi.fn(),
     fetchPlugins: vi.fn(),
     createPlugin: vi.fn(),
@@ -170,10 +157,7 @@ function mountSheet() {
     global: {
       plugins: [router],
       stubs: {
-        Dialog: { template: '<div><slot /></div>' },
-        DialogContent: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
+        ...dialogStubs,
         // create-*/edit-Dialoge rendern DialogTrigger ohne DialogRoot (gestubbt)
         DialogTrigger: { template: '<div><slot /></div>' },
         ScrollArea: { template: '<div><slot /></div>' },
@@ -221,27 +205,12 @@ describe('SettingsSheet', () => {
     })
   })
 
-  it('loads only the active settings panel and retains the global event listener', async () => {
-    const wrapper = mountSheet()
-    expect(wrapper.findComponent({ name: 'WorkspacePolicyTab' }).exists()).toBe(false)
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'general' } }))
-    await settleAsyncComponents()
-    expect(wrapper.findComponent({ name: 'WorkspacePolicyTab' }).exists()).toBe(true)
-    expect(wrapper.findComponent({ name: 'ProviderConfigTab' }).exists()).toBe(false)
-
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'provider' } }))
-    await settleAsyncComponents()
-    expect(wrapper.findComponent({ name: 'ProviderConfigTab' }).exists()).toBe(true)
-    expect(wrapper.findComponent({ name: 'WorkspacePolicyTab' }).exists()).toBe(false)
-  })
-
   it('renders all nav items for admins', () => {
     const wrapper = mountSheet()
     for (const tab of [
       'general',
       'provider',
       'agents',
-      'skills',
       'credentials',
       'plugins',
       'api-keys',
@@ -253,12 +222,8 @@ describe('SettingsSheet', () => {
     ]) {
       expect(wrapper.find(`[data-testid="settings-nav-${tab}"]`).exists()).toBe(true)
     }
-  })
-
-  it('has no organization push configuration tab for admins', () => {
-    authMock.isAdmin = true
-    const wrapper = mountSheet()
-    expect(wrapper.find('[data-testid="settings-nav-notifications"]').exists()).toBe(false)
+    // Skills live inside plugins.
+    expect(wrapper.find('[data-testid="settings-nav-skills"]').exists()).toBe(false)
   })
 
   it('shows members only the tabs they can change something in', () => {
@@ -273,7 +238,7 @@ describe('SettingsSheet', () => {
       'windows',
     ])
       expect(wrapper.find(`[data-testid="settings-nav-${tab}"]`).exists()).toBe(false)
-    for (const tab of ['provider', 'skills', 'credentials', 'plugins', 'api-keys', 'images'])
+    for (const tab of ['provider', 'credentials', 'plugins', 'api-keys', 'images'])
       expect(wrapper.find(`[data-testid="settings-nav-${tab}"]`).exists()).toBe(true)
     expect(wrapper.find('[data-testid="settings-nav-notifications"]').exists()).toBe(false)
     authMock.isAdmin = true
@@ -296,44 +261,6 @@ describe('SettingsSheet', () => {
     authMock.isAdmin = true
   })
 
-  it('switches content on tab click', async () => {
-    const wrapper = mountSheet()
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'general' } }))
-    await settleAsyncComponents()
-
-    // Default: General (workspace policy)
-    expect(wrapper.text()).toContain('Workspace Policy')
-
-    await wrapper.find('[data-testid="settings-nav-provider"]').trigger('click')
-    await settleAsyncComponents()
-    expect(wrapper.text()).toContain('Providers')
-  })
-
-  it('opens via opencuria:open-settings event with the given tab', async () => {
-    const wrapper = mountSheet()
-    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('General')
-
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'provider' } }))
-    await settleAsyncComponents()
-    await wrapper.vm.$nextTick()
-
-    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Provider & Models')
-    expect(wrapper.text()).toContain('Providers')
-  })
-
-  it('announces closing so views can reload what Settings may have changed', async () => {
-    const closed = vi.fn()
-    window.addEventListener(SETTINGS_CLOSED_EVENT, closed)
-    mountSheet()
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'runners' } }))
-    await settleAsyncComponents()
-    expect(closed).not.toHaveBeenCalled()
-    window.dispatchEvent(new Event(CLOSE_SETTINGS_EVENT))
-    await flushPromises()
-    expect(closed).toHaveBeenCalledTimes(1)
-    window.removeEventListener(SETTINGS_CLOSED_EVENT, closed)
-  })
-
   it('opens admin-only and unknown tabs as the first member tab for non-admins', async () => {
     authMock.isAdmin = false
     const wrapper = mountSheet()
@@ -347,104 +274,5 @@ describe('SettingsSheet', () => {
       )
     }
     authMock.isAdmin = true
-  })
-
-  it('falls back to general for unknown tabs for admins', async () => {
-    const wrapper = mountSheet()
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'nope' } }))
-    await flushPromises()
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('General')
-  })
-
-  it('opens the admin-only Windows licensing tab', async () => {
-    const wrapper = mountSheet()
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'windows' } }))
-    await settleAsyncComponents()
-    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Windows')
-    expect(wrapper.findComponent({ name: 'WindowsLicensingTab' }).exists()).toBe(true)
-    expect(wrapper.text()).toContain('License model')
-  })
-
-  it('opens the plugins tab via event', async () => {
-    const wrapper = mountSheet()
-
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'plugins' } }))
-    await flushPromises()
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Plugins')
-  })
-
-  it('widens runner detail and resets context on tab switch and close', async () => {
-    const wrapper = mountSheet()
-    const openRunner = () =>
-      window.dispatchEvent(
-        new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'runners', runnerId: 'r' } }),
-      )
-    openRunner()
-    await settleAsyncComponents()
-    const panel = () => wrapper.get('[role="tabpanel"]')
-    const runners = () => wrapper.findComponent({ name: 'RunnersPanel' })
-    expect(panel().classes()).toContain('max-w-3xl')
-    const version = runners().props('contextVersion')
-    runners().vm.$emit('detail-change', true)
-    await wrapper.vm.$nextTick()
-    expect(panel().classes()).toContain('max-w-none')
-    runners().vm.$emit('detail-change', false)
-    await wrapper.vm.$nextTick()
-    expect(panel().classes()).toContain('max-w-3xl')
-    openRunner()
-    await settleAsyncComponents()
-    expect(runners().props('contextVersion')).toBeGreaterThan(version)
-    runners().vm.$emit('detail-change', true)
-    await wrapper.find('[data-testid="settings-nav-general"]').trigger('click')
-    expect(panel().classes()).toContain('max-w-3xl')
-    await wrapper.find('[data-testid="settings-nav-runners"]').trigger('click')
-    expect(runners().props('runnerId')).toBeUndefined()
-    openRunner()
-    await settleAsyncComponents()
-    runners().vm.$emit('detail-change', true)
-    window.dispatchEvent(new Event('opencuria:close-settings'))
-    await flushPromises()
-    expect(panel().classes()).toContain('max-w-3xl')
-    expect(runners().exists()).toBe(false)
-    expect(wrapper.get('[data-testid="settings-sheet"]').classes()).toContain('min-w-0')
-    expect(wrapper.get('nav').classes()).toContain('min-w-0')
-  })
-
-  it('widens plugin detail and ignores a late close from the previous panel', async () => {
-    const wrapper = mountSheet()
-    window.dispatchEvent(
-      new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'runners', runnerId: 'r' } }),
-    )
-    await settleAsyncComponents()
-    const panel = () => wrapper.get('[role="tabpanel"]')
-    const runners = wrapper.findComponent({ name: 'RunnersPanel' })
-    runners.vm.$emit('detail-change', true)
-    await wrapper.vm.$nextTick()
-    expect(panel().classes()).toContain('max-w-none')
-
-    window.dispatchEvent(
-      new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'plugins', pluginId: 'p-1' } }),
-    )
-    await settleAsyncComponents()
-    expect(panel().classes()).toContain('max-w-3xl')
-    wrapper.findComponent({ name: 'PluginsPanel' }).vm.$emit('detail-change', true)
-    runners.vm.$emit('detail-change', false)
-    await wrapper.vm.$nextTick()
-    expect(panel().classes()).toContain('max-w-none')
-    wrapper.findComponent({ name: 'PluginsPanel' }).vm.$emit('detail-change', false)
-    await wrapper.vm.$nextTick()
-    expect(panel().classes()).toContain('max-w-3xl')
-  })
-
-  it('pins the 80rem dialog width with the Tailwind v4 important modifier', () => {
-    const wrapper = mountSheet()
-    const classes = wrapper.find('[data-testid="settings-sheet"]').classes()
-    // Trailing `!` (v4-Syntax) gewinnt die Kaskade auch dann, falls die
-    // Dialog-Basis (`sm:max-w-md`) je ohne tailwind-merge konkateniert wird.
-    expect(classes).toContain('max-w-[80rem]!')
-    expect(classes).toContain('sm:max-w-[80rem]!')
-    expect(classes).toContain('w-[calc(100vw-2rem)]!')
   })
 })

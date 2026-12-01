@@ -1,5 +1,5 @@
 import type { RunnerTopology, RunnerTopologyNode } from './runnerTopology'
-import type { RunnerStorageResource, RunnerStorageRuntime } from '@opencuria/client/types'
+import type { RunnerStorageResource, RunnerStorageRuntime } from '@opencuria/client/types/runners'
 
 export interface StorageSlice {
   key: string

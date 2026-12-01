@@ -7,6 +7,7 @@ import { packageDir, PRIVATE } from "../../scripts/sync-app-runtime.mjs";
 
 const MOBILE = fileURLToPath(new URL("../../", import.meta.url));
 const RUNTIME = join(MOBILE, "modules/opencuria-app-runtime");
+const PUSH = join(MOBILE, "modules/opencuria-push");
 
 interface ExpoModuleConfig {
   apple?: { modules?: string[]; podspecPath?: string; swiftModuleName?: string };
@@ -15,6 +16,13 @@ interface ExpoModuleConfig {
 
 const isPrivate = (name: string) =>
   (PRIVATE as RegExp[]).some((pattern) => pattern.test(name));
+
+/** The first capture of `pattern` in a native source. */
+function capture(file: string, pattern: RegExp): string {
+  const match = readFileSync(file, "utf8").match(pattern);
+  expect(match?.[1], `${pattern} in ${file}`).toBeTruthy();
+  return match![1]!;
+}
 
 /** String literals of the first `<start> … <end>` block in a native source. */
 function literals(file: string, start: string, end: string): string[] {
@@ -100,5 +108,69 @@ describe("app runtime host modules", () => {
       }
     }
     expect(checked).toBeGreaterThan(5);
+  });
+});
+
+describe("push decryption keys", () => {
+  // opencuria-push creates this device's private keys and decrypts pushes;
+  // an app that reached it or its storage could read OpenCuria's
+  // notifications. Apps reach SharedPreferences, the Keystore and the
+  // Keychain only under their own prefix, and files only in their own
+  // directories (AppFileAccess); the key store keeps no files.
+  it("hides the push module from apps on both platforms", () => {
+    const config = JSON.parse(
+      readFileSync(join(PUSH, "expo-module.config.json"), "utf8"),
+    ) as ExpoModuleConfig;
+    expect(config.android?.modules).toEqual([
+      "expo.modules.opencuriapush.OpenCuriaPushModule",
+    ]);
+    for (const module of config.android!.modules!) {
+      expect(ANDROID_PREFIXES.some((prefix) => module.startsWith(prefix))).toBe(
+        true,
+      );
+    }
+    expect(swiftModule(PUSH, config).startsWith(IOS_SWIFT_PREFIX)).toBe(true);
+    const spec = join(MOBILE, "../backend/apps/mobile_apps/runtime.json");
+    const runtime = JSON.parse(readFileSync(spec, "utf8")) as {
+      packages: Record<string, string>;
+    };
+    expect(Object.keys(runtime.packages)).not.toContain("opencuria-push");
+  });
+
+  it("keeps the key storage outside every app's namespace", () => {
+    const store = join(
+      PUSH,
+      "android/src/main/java/expo/modules/opencuriapush/PushKeyStore.kt",
+    );
+    const native = join(
+      RUNTIME,
+      "android/src/main/java/expo/modules/opencuriaappruntime",
+    );
+    const appPreferences = capture(
+      join(native, "AppSandbox.kt"),
+      /fun preferencesPrefix\(appId: String\) = "([^"$]+)/,
+    );
+    const appSecureStore = capture(
+      join(native, "AppSecureStore.kt"),
+      /fun preferencesName\(appId: String\) = "([^"$]+)/,
+    );
+    const appAliases = capture(
+      join(native, "AppSecureStore.kt"),
+      /fun aliasPrefix\(appId: String\) = "([^"$]+)/,
+    );
+    const appKeychain = capture(
+      join(RUNTIME, "ios/AppSandbox.swift"),
+      /func keychainPrefix\(appId: String\) -> String \{\s*"([^"\\]+)/,
+    );
+    const preferences = capture(store, /const val PREFERENCES = "([^"]+)"/);
+    const alias = capture(store, /const val ALIAS = "([^"]+)"/);
+    const service = capture(
+      join(PUSH, "ios/Shared/OpenCuriaPushCrypto.swift"),
+      /static let service = "([^"]+)"/,
+    );
+    for (const prefix of [appPreferences, appSecureStore])
+      expect(preferences.startsWith(prefix), prefix).toBe(false);
+    expect(alias.startsWith(appAliases)).toBe(false);
+    expect(service.startsWith(appKeychain)).toBe(false);
   });
 });

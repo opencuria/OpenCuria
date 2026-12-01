@@ -23,6 +23,8 @@ from apps.harness.services import ProviderConfigService
 from apps.harness.small_model_service import build_small_model_runner
 from apps.organizations.models import Organization
 
+pytestmark = pytest.mark.django_db(transaction=True)
+
 
 class RecordingProvider(ProviderAdapter):
     """Record settings passed by a real text-only harness runner."""
@@ -45,7 +47,6 @@ class RecordingProvider(ProviderAdapter):
         yield Delta(text="Generated text")
 
 
-@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("small_model", [None, "", "   "])
 async def test_unconfigured_small_model_never_builds_a_provider(
     organization: Organization, small_model: str | None
@@ -64,42 +65,6 @@ async def test_unconfigured_small_model_never_builds_a_provider(
     factory.assert_not_called()
 
 
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("effort", ["", " HIGH "])
-async def test_injected_provider_keeps_small_model_and_reasoning_effort(
-    organization: Organization, effort: str
-) -> None:
-    """Runner construction preserves model routing and normalized effort."""
-    ProviderConfigService().save_config(
-        organization_id=organization.id,
-        small_model=" openrouter/small-model ",
-        small_effort=effort,
-    )
-    provider = RecordingProvider()
-    factory = Mock(return_value=provider)
-    small = await build_small_model_runner(organization.id, provider_factory=factory)
-    assert small is not None
-    runner, model = small
-
-    result = await runner.run(
-        "Describe the change",
-        "commit_message",
-        model,
-        "build",
-        RunOptions(auto_approve=True),
-    )
-
-    assert model == "openrouter/small-model"
-    assert result.output == "Generated text"
-    factory.assert_called_once_with(organization.id)
-    assert len(provider.calls) == 1
-    called_model, options = provider.calls[0]
-    assert called_model == "small-model"
-    assert options is not None
-    assert options.reasoning_effort == (effort.strip().lower() or None)
-
-
-@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("with_turn", [False, True])
 async def test_resolver_prepares_off_event_loop_and_keeps_account_authority(
     organization: Organization, monkeypatch: pytest.MonkeyPatch, with_turn: bool

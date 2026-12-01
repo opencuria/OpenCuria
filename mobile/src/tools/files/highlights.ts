@@ -13,7 +13,6 @@ export interface HighlightedToken {
   readonly fontStyle: number | null;
 }
 
-export type HighlightedLines = ReadonlyArray<ReadonlyArray<HighlightedToken>>;
 
 const LINE_END = 0xffffffff;
 // Longer lines stay one plain token so a minified line does not become
@@ -92,17 +91,4 @@ export function tokenizeCode(code: string, language: string): TokenizedCode {
       return line;
     },
   };
-}
-
-/** LF and CRLF split lines; a trailing line break yields a final empty line. */
-export function highlightCode(
-  code: string,
-  language: string,
-  scheme: HighlightScheme,
-): HighlightedLines {
-  const source = tokenizeCode(code, language);
-  return Array.from(
-    { length: source.lineCount },
-    (_, index) => source.highlightLine(index, scheme)!,
-  );
 }

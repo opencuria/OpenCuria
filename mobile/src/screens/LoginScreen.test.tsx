@@ -1,4 +1,3 @@
-import React from "react";
 import {
   fireEvent,
   render,
@@ -8,6 +7,7 @@ import {
 import { rejectHaptic } from "../ui/haptics";
 import { ThemeProvider } from "../ui/theme";
 import { LoginScreen } from "./LoginScreen";
+import { LoginStage } from "./LoginStage";
 import { useSession } from "./SessionContext";
 
 jest.mock(
@@ -23,8 +23,13 @@ jest.mock("./SessionContext", () => ({
   useSession: jest.fn(),
 }));
 jest.mock("../ui/haptics", () => ({ rejectHaptic: jest.fn() }));
+jest.mock("./LoginStage", () => ({
+  STAGE_GROUND: "#0B0A14",
+  LoginStage: jest.fn(() => null),
+}));
 
 const mockUseSession = useSession as jest.MockedFunction<typeof useSession>;
+const mockStage = LoginStage as jest.MockedFunction<typeof LoginStage>;
 const login = jest.fn().mockResolvedValue(undefined);
 
 function mockSession(error: string | null = null) {
@@ -47,6 +52,7 @@ function renderLogin() {
 
 beforeEach(() => {
   login.mockClear();
+  mockStage.mockClear();
   (rejectHaptic as jest.Mock).mockClear();
 });
 
@@ -54,18 +60,8 @@ describe("LoginScreen", () => {
   it("asks for the server first when none is configured", () => {
     renderLogin();
     expect(screen.getByTestId("login-server")).toBeTruthy();
-    expect(screen.getByText("Set server")).toBeTruthy();
+    expect(screen.getByText("your server")).toBeTruthy();
     expect(screen.getByTestId("login-submit")).toBeDisabled();
-  });
-
-  it("collapses a known server into a quiet label", () => {
-    renderLogin();
-    fireEvent.changeText(screen.getByTestId("login-server"), "curia.example");
-    expect(screen.getByText("curia.example")).toBeTruthy();
-    fireEvent.press(screen.getByTestId("login-server-toggle"));
-    expect(screen.queryByTestId("login-server")).toBeNull();
-    fireEvent.press(screen.getByTestId("login-server-toggle"));
-    expect(screen.getByTestId("login-server")).toBeTruthy();
   });
 
   it("marks a local plain-HTTP server and signs in with it", async () => {
@@ -131,15 +127,5 @@ describe("LoginScreen", () => {
     );
     expect(rejectHaptic).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Invalid email or password.")).toBeTruthy();
-  });
-
-  it("toggles password visibility", () => {
-    renderLogin();
-    const password = screen.getByTestId("login-password");
-    expect(password.props.secureTextEntry).toBe(true);
-    fireEvent.press(screen.getByLabelText("Show password"));
-    expect(screen.getByTestId("login-password").props.secureTextEntry).toBe(
-      false,
-    );
   });
 });

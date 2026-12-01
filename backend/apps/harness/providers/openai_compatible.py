@@ -2,10 +2,9 @@
 OpenAI-compatible provider adapter (non-streaming chat completions).
 
 Small generic adapter for self-hosted / HuggingFace UI-TARS style
-endpoints: ``POST {base_url}/chat/completions`` with ``stream: False``,
-like the Agent-S SDK. Primary use: Agent-S no-tools calls (worker,
-reflection, grounding, text spans). Multimodal ``LLMMessage`` payloads
-(incl. PNG data URLs) and optional ``temperature`` are forwarded;
+endpoints: ``POST {base_url}/chat/completions`` with ``stream: False``.
+Multimodal ``LLMMessage`` payloads (incl. PNG data URLs) and optional
+``temperature`` are forwarded;
 standard OpenAI function schemas are sent when *tools* are given but
 manually configured models are catalogued with ``supports_tools=False``.
 """
@@ -13,7 +12,7 @@ manually configured models are catalogued with ``supports_tools=False``.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from typing import Any
 
 import httpx
@@ -21,6 +20,7 @@ import structlog
 
 from . import _streaming, _transport
 from ._lowering import project_openai_tool_schema
+from ._openai_chat import lower_message, map_finish_reason, map_usage
 from .base import (
     ChatOptions,
     Delta,
@@ -31,7 +31,13 @@ from .base import (
     ProviderResponseError,
     ProviderTimeoutError,
     ToolSchema,
-    Usage,
+)
+from .egress import (
+    MAX_RESPONSE_BYTES,
+    provider_client,
+    read_error_text,
+    read_limited,
+    validate_provider_base_url,
 )
 
 log = structlog.get_logger(__name__)
@@ -39,71 +45,13 @@ log = structlog.get_logger(__name__)
 CHAT_COMPLETIONS_PATH = "/chat/completions"
 
 
-def _parse_base_url(base_url: str):
-    """Parse *base_url*; require http/https + host (raises ValueError)."""
-    from urllib.parse import urlparse
-
-    parsed = urlparse(base_url)
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-        raise ValueError("base_url must be an http(s) URL with a host")
-    return parsed
-
-
-def validate_base_url(base_url: str) -> str:
+def validate_base_url(base_url: str, *, private_hosts: Collection[str] = ()) -> str:
     """Validate an http/https base URL; return it without trailing slash.
 
-    Pure public helper shared by the adapter constructor and the service
-    layer (single source of truth: ``urlparse`` scheme + ``netloc`` check,
-    so ``https://`` or ``http:///x`` are rejected while ``localhost``
-    stays allowed). Raises ``ValueError`` on misuse.
+    Shared by the adapter constructor and the service layer (see
+    :func:`~.egress.validate_provider_base_url`). Raises ``ValueError``.
     """
-    cleaned = (base_url or "").strip()
-    if not cleaned:
-        raise ValueError("base_url is required")
-    _parse_base_url(cleaned)
-    return cleaned.rstrip("/")
-
-
-def _message_to_dict(message: LLMMessage) -> dict[str, Any]:
-    """Lower an LLMMessage to the OpenAI chat wire format.
-
-    String content passes through; list content keeps text and
-    ``image_url`` parts verbatim (Agent-S PNG data URLs included).
-    Tool-role messages keep ``tool_call_id``; assistant tool calls
-    replay in OpenAI shape.
-    """
-    if message.role == "assistant" and message.tool_calls:
-        converted: list[dict[str, Any]] = []
-        for call in message.tool_calls:
-            if "function" in call and isinstance(call.get("function"), dict):
-                converted.append(call)
-                continue
-            arguments = call.get("arguments", "")
-            if isinstance(arguments, dict):
-                arguments = json.dumps(arguments)
-            converted.append(
-                {
-                    "id": call.get("id", ""),
-                    "type": "function",
-                    "function": {
-                        "name": call.get("name", ""),
-                        "arguments": arguments,
-                    },
-                }
-            )
-        data: dict[str, Any] = {"role": "assistant", "content": message.content}
-        data["tool_calls"] = converted
-        if message.tool_call_id is not None:
-            data["tool_call_id"] = message.tool_call_id
-        return data
-    data = {"role": message.role}
-    if message.content is not None:
-        data["content"] = message.content
-    if message.tool_calls:
-        data["tool_calls"] = list(message.tool_calls)
-    if message.tool_call_id is not None:
-        data["tool_call_id"] = message.tool_call_id
-    return data
+    return validate_provider_base_url(base_url, private_hosts=private_hosts)
 
 
 class OpenAICompatibleAdapter(ProviderAdapter):
@@ -116,22 +64,22 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         base_url: str,
         api_key: str = "",
         client: httpx.AsyncClient | None = None,
+        private_hosts: Collection[str] = (),
     ) -> None:
         """Create an adapter.
 
         Args:
             base_url: Endpoint base URL (required, http/https with host).
             api_key: Optional bearer token (empty = no auth header).
-            client: Optional shared httpx client (mainly for tests).
-
-        Note: any admin/org-configured external provider endpoint (e.g.
-        OpenRouter-style) may be used here; ``localhost``/self-hosted
-        bases stay allowed. Only the scheme + host presence is enforced.
+            client: Optional shared httpx client (mainly for tests); without
+                one, requests go through :func:`~.egress.provider_client`.
+            private_hosts: Operator-allowed private hosts (see :mod:`.egress`).
         """
         cleaned = (base_url or "").strip()
         if not cleaned:
             raise ValueError("base_url must not be empty")
-        self._base_url = validate_base_url(cleaned)
+        self._private_hosts = frozenset(private_hosts)
+        self._base_url = validate_base_url(cleaned, private_hosts=self._private_hosts)
         self._api_key = api_key or ""
         self._client = client
 
@@ -145,7 +93,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         """Build the non-streaming chat-completions payload."""
         payload: dict[str, Any] = {
             "model": model,
-            "messages": [_message_to_dict(message) for message in messages],
+            "messages": [lower_message(message) for message in messages],
             "stream": False,
         }
         if tools:
@@ -199,29 +147,45 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         logger = log.bind(provider=self.name, model=model)
         deadline = _streaming.stream_deadline(options)
 
+        async def _fetch(
+            client: httpx.AsyncClient,
+        ) -> tuple[int, dict[str, str], bytes, str]:
+            """Return status, headers, a bounded body and an error excerpt."""
+            async with client.stream(
+                "POST", url, json=payload, headers=headers, timeout=timeout
+            ) as response:
+                status = response.status_code
+                response_headers = _transport.response_headers(response)
+                if status >= 400:
+                    error = await read_error_text(
+                        response, _transport.RESPONSE_BODY_MAX_CHARS
+                    )
+                    return status, response_headers, b"", error
+                body = await read_limited(
+                    response,
+                    MAX_RESPONSE_BYTES,
+                    provider=self.name,
+                    label="OpenAI-compatible",
+                )
+                return status, response_headers, body, ""
+
         async def _run(client: httpx.AsyncClient) -> AsyncIterator[Delta]:
             import asyncio
             import time
 
             # Non-streaming total deadline: wait at most
-            # min(header, remaining total) for headers, like the streaming
-            # adapters combine phase + deadline (see _streaming.effective_timeout).
+            # min(header, remaining total) for the whole response, like the
+            # streaming adapters combine phase + deadline
+            # (see _streaming.effective_timeout).
             effective = _streaming.effective_timeout(
                 options.header_timeout_seconds, deadline
             )
             try:
                 if effective is None:
-                    response = await client.post(
-                        url, json=payload, headers=headers,
-                        timeout=timeout,
-                    )
+                    status, response_headers, body, error = await _fetch(client)
                 else:
-                    response = await asyncio.wait_for(
-                        client.post(
-                            url, json=payload, headers=headers,
-                            timeout=timeout,
-                        ),
-                        timeout=effective,
+                    status, response_headers, body, error = await asyncio.wait_for(
+                        _fetch(client), timeout=effective
                     )
             except TimeoutError as exc:
                 raise _streaming.header_or_total_timeout(
@@ -240,48 +204,33 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                 raise _transport.map_httpx_error(
                     exc, provider=self.name, label="OpenAI-compatible"
                 ) from exc
-            if response.status_code in (401, 403):
-                raise ProviderAuthError(
-                    f"OpenAI-compatible auth failed ({response.status_code}): "
-                    f"{response.text[:500]}",
+            if status >= 400:
+                raise _transport.status_error(
+                    status,
+                    response_headers,
+                    error,
                     provider=self.name,
-                    status_code=response.status_code,
-                    response_headers=self._headers(response),
-                    response_body=response.text[:_transport.RESPONSE_BODY_MAX_CHARS],
-                )
-            if response.status_code == 429:
-                raise ProviderRateLimitError(
-                    f"OpenAI-compatible rate limit ({response.status_code}): "
-                    f"{response.text[:500]}",
-                    provider=self.name,
-                    status_code=response.status_code,
-                    response_headers=self._headers(response),
-                    response_body=response.text[:_transport.RESPONSE_BODY_MAX_CHARS],
-                )
-            if response.status_code >= 400:
-                raise ProviderResponseError(
-                    f"OpenAI-compatible error ({response.status_code}): "
-                    f"{response.text[:500]}",
-                    provider=self.name,
-                    status_code=response.status_code,
-                    response_headers=self._headers(response),
-                    response_body=response.text[:_transport.RESPONSE_BODY_MAX_CHARS],
+                    label="OpenAI-compatible",
                 )
             if deadline is not None and (deadline - time.monotonic()) <= 0:
                 total = _streaming.positive_timeout(options.timeout_seconds) or 0.0
                 raise ProviderTimeoutError(
-                    "OpenAI-compatible request timed out after "
-                    f"{int(total * 1000)}ms",
+                    f"OpenAI-compatible request timed out after {int(total * 1000)}ms",
                     provider=self.name,
                 )
-            yield self._parse_response(response)
+            yield self._parse_response(status, body)
 
         try:
             if self._client is not None:
                 async for delta in _run(self._client):
                     yield delta
             else:
-                async with httpx.AsyncClient(timeout=timeout) as client:
+                async with provider_client(
+                    self._base_url,
+                    provider=self.name,
+                    timeout=timeout,
+                    private_hosts=self._private_hosts,
+                ) as client:
                     async for delta in _run(client):
                         yield delta
         except ProviderAuthError:
@@ -306,32 +255,21 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                 logger.warning("provider_http_error")
             raise mapped from exc
 
-    @staticmethod
-    def _headers(response: httpx.Response) -> dict[str, str]:
-        """Return response headers with lowercased names and str values."""
-        headers: dict[str, str] = {}
-        try:
-            for name, value in response.headers.items():
-                headers[name.lower()] = str(value)
-        except Exception:
-            return {}
-        return headers
-
-    def _parse_response(self, response: httpx.Response) -> Delta:
+    def _parse_response(self, status_code: int, raw: bytes) -> Delta:
         """Parse a non-streaming chat-completions body into one delta."""
         try:
-            body = response.json()
+            body = json.loads(raw)
         except ValueError as exc:
             raise ProviderResponseError(
                 "OpenAI-compatible response was not JSON",
                 provider=self.name,
-                status_code=response.status_code,
+                status_code=status_code,
             ) from exc
         if not isinstance(body, dict):
             raise ProviderResponseError(
                 "OpenAI-compatible response was not an object",
                 provider=self.name,
-                status_code=response.status_code,
+                status_code=status_code,
             )
         error_payload = body.get("error")
         if isinstance(error_payload, dict):
@@ -339,8 +277,8 @@ class OpenAICompatibleAdapter(ProviderAdapter):
             raise ProviderResponseError(
                 f"OpenAI-compatible error: {message}",
                 provider=self.name,
-                status_code=response.status_code,
-                response_body=message[:_transport.RESPONSE_BODY_MAX_CHARS],
+                status_code=status_code,
+                response_body=message[: _transport.RESPONSE_BODY_MAX_CHARS],
             )
         choices = body.get("choices", [])
         text = ""
@@ -349,7 +287,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         if isinstance(choices, list) and choices:
             choice = choices[0] if isinstance(choices[0], dict) else {}
             raw_finish = choice.get("finish_reason")
-            finish_reason = self._map_finish_reason(raw_finish)
+            finish_reason = map_finish_reason(raw_finish)
             message = choice.get("message", {})
             if isinstance(message, dict):
                 content = message.get("content", "")
@@ -390,52 +328,16 @@ class OpenAICompatibleAdapter(ProviderAdapter):
                                 "arguments": arguments,
                             }
                         )
-        usage = self._map_usage(body.get("usage"))
+        usage = map_usage(body.get("usage"))
         if not text and not tool_calls and usage is None and finish_reason is None:
             raise ProviderResponseError(
                 "OpenAI-compatible response had no choices or usage",
                 provider=self.name,
-                status_code=response.status_code,
+                status_code=status_code,
             )
         return Delta(
             text=text,
             tool_calls=tuple(tool_calls),
             usage=usage,
             finish_reason=finish_reason,
-        )
-
-    @staticmethod
-    def _map_finish_reason(finish_reason: Any) -> str | None:
-        """Normalize an OpenAI-Chat finish reason."""
-        if finish_reason is None:
-            return None
-        if finish_reason == "stop":
-            return "stop"
-        if finish_reason == "length":
-            return "length"
-        if finish_reason in ("content_filter", "content-filter"):
-            return "content_filter"
-        if finish_reason in ("function_call", "tool_calls"):
-            return "tool_calls"
-        return "unknown"
-
-    @staticmethod
-    def _map_usage(raw_usage: Any) -> Usage | None:
-        """Map an OpenAI-Chat usage block (honor reported total)."""
-        if not isinstance(raw_usage, dict):
-            return None
-        prompt_tokens = int(raw_usage.get("prompt_tokens", 0) or 0)
-        completion_tokens = int(raw_usage.get("completion_tokens", 0) or 0)
-        reported_total = int(raw_usage.get("total_tokens", 0) or 0)
-        if reported_total > 0:
-            total_tokens = reported_total
-        elif prompt_tokens > 0 or completion_tokens > 0:
-            total_tokens = prompt_tokens + completion_tokens
-        else:
-            total_tokens = 0
-        return Usage(
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=total_tokens,
-            cost=0.0,
         )

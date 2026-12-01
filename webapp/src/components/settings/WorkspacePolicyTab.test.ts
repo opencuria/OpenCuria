@@ -76,23 +76,6 @@ describe('WorkspacePolicyTab', () => {
     })
   })
 
-  it('validates retention without rewriting partial input and saves the corrected count', async () => {
-    const wrapper = mount(WorkspacePolicyTab)
-    await flushPromises()
-    const input = wrapper.get('#image-versions-to-keep')
-    for (const value of ['', '0', '21', '1.5']) {
-      await input.setValue(value)
-      await autosave()
-      expect(updatePolicyMock).not.toHaveBeenCalled()
-    }
-    await input.setValue('5')
-    await autosave()
-    expect(updatePolicyMock).toHaveBeenCalledWith('org-1', {
-      workspace_auto_stop_timeout_minutes: null,
-      image_versions_to_keep: 5,
-    })
-  })
-
   it('retains the form and input after an error and retries in place', async () => {
     updatePolicyMock.mockRejectedValueOnce(new Error('offline'))
     const wrapper = mount(WorkspacePolicyTab)

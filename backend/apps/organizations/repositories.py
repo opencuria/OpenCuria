@@ -116,13 +116,6 @@ class MembershipRepository:
         )
 
     @staticmethod
-    def list_for_organization(organization: Organization) -> QuerySet[Membership]:
-        """List all memberships for an organization."""
-        return Membership.objects.filter(
-            organization=organization,
-        ).select_related("user")
-
-    @staticmethod
     def list_active_for_organization(org_id: uuid.UUID) -> list[Membership]:
         """List memberships of active users with the user loaded."""
         return list(

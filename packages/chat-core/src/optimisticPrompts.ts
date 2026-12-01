@@ -12,7 +12,7 @@ import {
   isLocalId,
   isOptimisticPrompt,
   sortHarnessMessages,
-} from "./harnessReducer";
+} from "./harnessSnapshots";
 
 let fallbackSequence = 0;
 

@@ -1,0 +1,195 @@
+/**
+ * Commit layer of `GitController`: lazy commit details (dropped after an
+ * operation changes the repository), history paging and both sides of a
+ * working-tree or commit diff.
+ */
+
+import {
+  GIT_HISTORY_LIMIT,
+  commitDetailsKey,
+  mergeGitHistoryPage,
+  normalizeCommitDetails,
+} from "./gitModel";
+import { GitRepoState, gitErrorMessage } from "./gitRepoState";
+import type { WorkspaceFileLink } from "./workspaceFiles";
+
+export abstract class GitCommitHistory extends GitRepoState {
+  /** Drop the cached commit details of a repository an operation changed. */
+  protected invalidateCommitDetails(repoPath: string): void {
+    const prefix = `${repoPath}::`;
+    const without = <T>(record: Readonly<Record<string, T>>) =>
+      Object.fromEntries(
+        Object.entries(record).filter(([key]) => !key.startsWith(prefix)),
+      ) as Record<string, T>;
+    this.set({
+      commitDetails: without(this.snapshot.commitDetails),
+      commitDetailsLoading: without(this.snapshot.commitDetailsLoading),
+      commitDetailsError: without(this.snapshot.commitDetailsError),
+    });
+  }
+
+  async toggleCommitDetails(hash: string): Promise<void> {
+    if (this.snapshot.expandedCommitHash === hash) {
+      this.set({ expandedCommitHash: null });
+      return;
+    }
+    await this.openCommitDetails(hash);
+  }
+
+  /** Show one commit's details; they reload after an operation. */
+  async openCommitDetails(hash: string): Promise<void> {
+    this.set({ expandedCommitHash: hash });
+    await this.ensureCommitDetails(hash);
+  }
+
+  closeCommitDetails(): void {
+    this.set({ expandedCommitHash: null });
+  }
+
+  async ensureCommitDetails(hash: string): Promise<void> {
+    const repo = this.repo;
+    if (!repo) return;
+    const key = commitDetailsKey(repo.path, hash);
+    if (
+      this.snapshot.commitDetails[key] ||
+      this.snapshot.commitDetailsLoading[key]
+    )
+      return;
+    const gen = this.generation;
+    this.set({
+      commitDetailsLoading: {
+        ...this.snapshot.commitDetailsLoading,
+        [key]: true,
+      },
+      commitDetailsError: { ...this.snapshot.commitDetailsError, [key]: null },
+    });
+    try {
+      const res = await this.git.commitDetails(
+        this.workspaceId,
+        repo.path,
+        hash,
+      );
+      if (!this.current(gen)) return;
+      this.set({
+        commitDetails: {
+          ...this.snapshot.commitDetails,
+          [key]: normalizeCommitDetails(res.details),
+        },
+      });
+    } catch (error) {
+      if (!this.current(gen)) return;
+      this.set({
+        commitDetailsError: {
+          ...this.snapshot.commitDetailsError,
+          [key]: gitErrorMessage(error),
+        },
+      });
+    } finally {
+      if (this.current(gen))
+        this.set({
+          commitDetailsLoading: {
+            ...this.snapshot.commitDetailsLoading,
+            [key]: false,
+          },
+        });
+    }
+  }
+
+  /** Append the next history page (optionally filtered to one branch). */
+  async loadMoreHistory(branch?: string): Promise<void> {
+    const repo = this.repo;
+    if (
+      !repo ||
+      !repo.hasMore ||
+      this.snapshot.historyLoading ||
+      this.snapshot.busyOperation ||
+      !this.snapshot.repoDetails[repo.path]
+    )
+      return;
+    const gen = this.generation;
+    const pageSize = repo.historyLimit ?? GIT_HISTORY_LIMIT;
+    const skip = repo.commits.length;
+    this.set({ historyLoading: true });
+    try {
+      const page = await this.git.history(this.workspaceId, repo.path, {
+        limit: pageSize,
+        skip,
+        ...(branch ? { branch } : {}),
+      });
+      const current = this.snapshot.repoDetails[repo.path];
+      if (!this.current(gen) || !current) return;
+      this.set({
+        repoDetails: {
+          ...this.snapshot.repoDetails,
+          [repo.path]: mergeGitHistoryPage(current, page, skip, pageSize),
+        },
+      });
+    } catch (error) {
+      if (this.current(gen))
+        this.notify(
+          "error",
+          "Failed to load more history",
+          gitErrorMessage(error),
+        );
+    } finally {
+      if (this.current(gen)) this.set({ historyLoading: false });
+    }
+  }
+
+  // -- diffs --------------------------------------------------------------------
+
+  /** Both sides of a working-tree change (staged: HEAD→index, else index→worktree). */
+  async workingDiff(
+    path: string,
+    oldPath: string | null,
+    staged: boolean,
+  ): Promise<{ original: string; modified: string }> {
+    const repo = this.repo;
+    if (!repo) throw new Error("No repository selected");
+    const [original, modified] = await Promise.all([
+      this.git.fileContent(
+        this.workspaceId,
+        repo.path,
+        staged ? (oldPath ?? path) : path,
+        staged ? "head" : "index",
+      ),
+      this.git.fileContent(
+        this.workspaceId,
+        repo.path,
+        path,
+        staged ? "index" : "worktree",
+      ),
+    ]);
+    return { original: original.content, modified: modified.content };
+  }
+
+  /** Both sides of one file in a commit (parent → commit). */
+  async commitDiff(
+    hash: string,
+    path: string,
+    oldPath: string,
+  ): Promise<{ original: string; modified: string }> {
+    const repo = this.repo;
+    if (!repo) throw new Error("No repository selected");
+    const [original, modified] = await Promise.all([
+      this.git.fileContent(this.workspaceId, repo.path, oldPath, `${hash}^`),
+      this.git.fileContent(this.workspaceId, repo.path, path, hash),
+    ]);
+    return { original: original.content, modified: modified.content };
+  }
+
+  /**
+   * Streaming link to the new side of a change (staged: index, else
+   * worktree; with `hash`: that commit), or null when it deletes the file.
+   */
+  async newFileLink(
+    path: string,
+    side: { staged: boolean } | { hash: string },
+  ): Promise<WorkspaceFileLink | null> {
+    const repo = this.repo;
+    if (!repo) throw new Error("No repository selected");
+    const revision =
+      "hash" in side ? side.hash : side.staged ? "index" : "worktree";
+    return this.git.fileLink(this.workspaceId, repo.path, path, revision);
+  }
+}

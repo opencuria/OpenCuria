@@ -1,5 +1,6 @@
-import type { OpenCuriaClient } from "@opencuria/client";
-import { GitController, type GitNotice } from "@opencuria/chat-core/gitController";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import { GitController } from "@opencuria/chat-core/gitController";
+import type { GitNotice } from "@opencuria/chat-core/gitSnapshot";
 import { NativeGitSelectionStorage } from "../../platform/gitSelection";
 import { showToast } from "../../ui/toast";
 
@@ -24,4 +25,33 @@ export function createGitController(
       save: (path) => selectedRepos.save(scope, path),
     },
   });
+}
+
+const controllers = new WeakMap<OpenCuriaClient, Map<string, GitController>>();
+/** Commit messages being written, kept while the panel is closed. */
+export const commitDrafts = new WeakMap<GitController, string>();
+
+/** One controller per workspace, so reopening the sheet shows data at once. */
+export function gitControllerFor(
+  client: OpenCuriaClient,
+  workspaceId: string,
+): GitController {
+  let byWorkspace = controllers.get(client);
+  if (!byWorkspace) {
+    byWorkspace = new Map();
+    controllers.set(client, byWorkspace);
+  }
+  let controller = byWorkspace.get(workspaceId);
+  if (!controller) {
+    controller = createGitController(client, workspaceId);
+    byWorkspace.set(workspaceId, controller);
+  }
+  return controller;
+}
+
+/** Stop polling and drop cached Git state of a client (sign-out, org change). */
+export function releaseGitControllers(client: OpenCuriaClient): void {
+  const byWorkspace = controllers.get(client);
+  controllers.delete(client);
+  byWorkspace?.forEach((controller) => controller.dispose());
 }

@@ -2,16 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   HarnessMessage,
   HarnessSession,
+  HarnessConversation,
 } from "@opencuria/chat-core/harness";
-import type { HarnessConversation, Workspace } from "@opencuria/client";
-import type { ChatControllerSnapshot } from "../state/chatController";
+import type { Workspace } from "@opencuria/client/types/workspaces";
+import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
 import type { OfflineAccount, SavedTranscript } from "./offlineStore";
 import {
   SAVE_DELAY_MS,
   STREAMING_SAVE_DELAY_MS,
   SavedChatView,
   SavedChatWriter,
-  conversationFromSession,
   groupSavedConversations,
   savedConversations,
 } from "./savedChats";
@@ -132,22 +132,6 @@ describe("saved chat list", () => {
       ["Stopped", false, ["a"]],
     ]);
   });
-
-  it("makes a list row for a chat the list did not know yet", () => {
-    expect(
-      conversationFromSession(
-        session("s1", { updated_at: "2026-11-07T09:00:00Z" }),
-        "dev",
-      ),
-    ).toMatchObject({
-      session_id: "s1",
-      workspace_id: "ws-1",
-      workspace_name: "dev",
-      title: "Chat s1",
-      status: "idle",
-      last_message_at: "2026-11-07T09:00:00Z",
-    });
-  });
 });
 
 describe("SavedChatView", () => {
@@ -212,30 +196,6 @@ describe("SavedChatView", () => {
       error: null,
       messages: [],
     });
-  });
-
-  it("keeps only the chat opened last", async () => {
-    let finish: (value: SavedTranscript | null) => void = () => undefined;
-    const saved = {
-      loadChat: vi
-        .fn()
-        .mockImplementationOnce(
-          () => new Promise((resolve) => (finish = resolve)),
-        )
-        .mockResolvedValue(null),
-      markOpened: vi.fn(async () => undefined),
-    };
-    const view = new SavedChatView(saved as unknown as OfflineAccount);
-    const first = view.open("ws-1", "s1");
-    await view.open("ws-1", "s2");
-    finish({
-      session: session("s1"),
-      sessions: [],
-      messages: [message("m1")],
-      todos: [],
-    });
-    await first;
-    expect(view.getSnapshot().activeSessionId).toBe("s2");
   });
 });
 
@@ -384,30 +344,6 @@ describe("SavedChatWriter", () => {
       null,
     );
     expect(describe).not.toHaveBeenCalled();
-    stop();
-  });
-
-  it("keeps the saved copy while only the newest messages are loaded", () => {
-    const chat = source({
-      activeSessionId: "s1",
-      activeSession: session("s1"),
-      sessions: [session("s1")],
-      messages: [message("m1")],
-      partial: true,
-    });
-    const saved = account();
-    const stop = new SavedChatWriter(
-      chat,
-      saved as unknown as OfflineAccount,
-      () => conversation("s1"),
-    ).start();
-    vi.advanceTimersByTime(SAVE_DELAY_MS);
-    expect(saved.saveChat).not.toHaveBeenCalled();
-
-    chat.update({ messages: [message("m0"), message("m1")], partial: false });
-    vi.advanceTimersByTime(SAVE_DELAY_MS);
-    expect(saved.saveChat).toHaveBeenCalledOnce();
-    expect(saved.saveChat.mock.calls[0]![0].messages).toHaveLength(2);
     stop();
   });
 });

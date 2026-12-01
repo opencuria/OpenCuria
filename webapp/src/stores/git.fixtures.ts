@@ -89,7 +89,7 @@ export function makeRawStash(
   }
 }
 
-export interface RepoFixtureOptions {
+interface RepoFixtureOptions {
   id?: string
   name?: string
   path?: string
@@ -188,26 +188,8 @@ export function makeCommitDetails(
   }
 }
 
-export const mockedGitApiPath = '@/services/git.api'
-
-export function makeRepoSummary(
-  path = '/workspace/repo-app',
-  overrides: Partial<RawGitRepoSummary> = {},
-): RawGitRepoSummary {
-  const { id, name, current_branch, head_hash, ...rest } = overrides
-  void rest
-  return {
-    id: id ?? path,
-    name: name ?? path.split('/').pop() ?? 'repo-app',
-    path,
-    current_branch: current_branch === undefined ? 'main' : current_branch,
-    head_hash: head_hash === undefined ? 'f4a9c21' : head_hash,
-  }
-}
-
 /**
  * Wire summaries + detail snapshots + paged history for the lazy git API
- * (replaces the old `getGitSnapshot.mockResolvedValue({ok, repos})`).
  * Accepts raw snapshots; summaries are derived automatically and
  * getGitHistory slices the fixture commits.
  */

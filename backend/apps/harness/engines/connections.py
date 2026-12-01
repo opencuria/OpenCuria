@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from apps.organizations.services import OrganizationService
 from common.exceptions import NotFoundError
 
-from ..provider_accounts import ProviderAccountService
+from ..provider_accounts.service import ProviderAccountService
 
 AUTH_TYPE_TO_ENV = {
     "api_token": "ANTHROPIC_API_KEY",
@@ -70,16 +70,6 @@ class EngineConnectionService:
         """Return the selected Claude account, or None when explicitly empty."""
         return self.accounts.selected_accounts(organization_id, user_id).get(
             self.PROVIDER
-        )
-
-    def is_connected(self, organization_id: uuid.UUID, user_id: object) -> bool:
-        """Return whether the caller's selected personal Claude account works."""
-        organization_id, user_id = self._ids(organization_id, user_id)
-        self._assert_member(organization_id, user_id)
-        account = self._active_account(organization_id, user_id)
-        return (
-            self.accounts.usable_in_workspace(account, user_id)
-            and account.credential_id is not None
         )
 
     def resolve(

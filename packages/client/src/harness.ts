@@ -9,24 +9,22 @@ import type {
   HarnessSessionCreateIn,
   HarnessSessionMode,
   HarnessSessionPatchIn,
-} from "@opencuria/chat-core/harness";
-import type { ApiClient } from "./api";
-import type {
-  AgentConfig,
-  AgentConfigInput,
   HarnessConversation,
-  HarnessEngine,
   HarnessPermissionRequest,
   HarnessSession,
   HarnessSteer,
+  HarnessTodo,
+} from "@opencuria/chat-core/harness";
+import type { ApiClient } from "./api";
+import type { AgentConfig, AgentConfigInput } from "@opencuria/chat-core/harnessAgents";
+import type { HarnessEngine, ProviderModel } from "@opencuria/chat-core/harnessModels";
+import type {
   HarnessTimeline,
   HarnessTimelineRange,
-  HarnessTodo,
   ProviderConfig,
   ProviderConfigInput,
-  ProviderModel,
   RecentModelUsage,
-} from "./types";
+} from "./types/harness";
 
 /** Query string bounding a timeline to a range of messages. */
 function timelineQuery(range?: HarnessTimelineRange): string {
@@ -304,7 +302,7 @@ export function createHarnessApi(getApi: () => ApiClient) {
       model: string,
       effort = "",
       signal?: AbortSignal,
-      selection: Pick<RecentModelUsage, "harness_id" | "mode"> = {},
+      selection: Partial<Pick<RecentModelUsage, "harness_id" | "mode">> = {},
     ) =>
       request<RecentModelUsage>(
         "PUT",

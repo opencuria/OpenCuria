@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 import CapturedImagesPanel from './CapturedImagesPanel.vue'
-import type { CapturedImage, ImageArtifact } from '@/types'
+import type { CapturedImage, ImageInstance } from '@opencuria/client/types/images'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const { requestDeletion } = vi.hoisted(() => ({
   requestDeletion: vi.fn(async () => ({
@@ -23,15 +24,15 @@ vi.mock('@/services/runnerStorage.api', () => ({
 const fetchCapturedImages = vi.fn(async () => undefined)
 const renameCapturedImage = vi.fn(async () => true)
 
-function version(patch: Partial<ImageArtifact>): ImageArtifact {
+function version(patch: Partial<ImageInstance>): ImageInstance {
   return {
     id: 'v',
     name: 'Before refactor',
-    artifact_kind: 'captured',
+    kind: 'captured',
     status: 'ready',
     size_bytes: 1024,
     created_at: '2026-01-01T00:00:00.000Z',
-    runner_artifact_id: 'art',
+    runner_ref: 'art',
     created_by_id: 1,
     source_workspace_id: 'ws-12345678',
     captured_image_id: 'line-1',
@@ -85,17 +86,12 @@ function mountPanel() {
     attachTo: document.body,
     global: {
       stubs: {
-        CreateImageArtifactDialog: { template: '<div />' },
-        CreateWorkspaceFromImageArtifactDialog: {
+        CreateImageInstanceDialog: { template: '<div />' },
+        CreateWorkspaceFromImageInstanceDialog: {
           props: ['capturedImageId'],
           template: '<div data-testid="new-workspace" :data-image="capturedImageId"><slot /></div>',
         },
-        Dialog: { template: '<div><slot /></div>' },
-        DialogContent: { template: '<div><slot /></div>' },
-        DialogHeader: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
-        DialogFooter: { template: '<div><slot /></div>' },
+        ...dialogStubs,
         Collapsible: { template: '<div><slot /></div>' },
         CollapsibleTrigger: { template: '<button><slot /></button>' },
         CollapsibleContent: { template: '<div><slot /></div>' },
@@ -110,17 +106,6 @@ describe('CapturedImagesPanel', () => {
     imageStore.capturedImages = [image]
     imageStore.loading = false
     imageStore.capturedImagesLoaded = true
-  })
-
-  it('keeps the empty state on screen while a poll refreshes an empty list', () => {
-    imageStore.capturedImages = []
-    imageStore.loading = true
-    const wrapper = mountPanel()
-    try {
-      expect(wrapper.text()).toContain('No captured images yet')
-    } finally {
-      wrapper.unmount()
-    }
   })
 
   it('shows a capture in progress without offering a workspace before a ready version exists', () => {

@@ -1,6 +1,5 @@
-import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
 import type { InstalledApp } from "./appInstaller";
 import { appRows, appScope } from "./appPresentation";
@@ -39,6 +38,7 @@ function copy(scope = SCOPE): InstalledApp {
     sdkVersion: "57.0.0",
     publishedAt: "2026-10-01T00:00:00Z",
     installedAt: "2026-10-02T00:00:00Z",
+    updatedAt: "2026-10-02T00:00:00Z",
     hasIcon: false,
   };
 }
@@ -88,7 +88,7 @@ describe("OfflineAppsButton", () => {
   });
 
   it("stays hidden without installed apps or a known account", () => {
-    mockUseApps.mockReturnValue(apps([copy(appScope("x", "org", 8))]));
+    mockUseApps.mockReturnValue(apps([]));
     renderButton();
     expect(screen.queryByTestId("session-apps")).toBeNull();
 

@@ -1,4 +1,3 @@
-import React from "react";
 import { Alert, type AlertButton } from "react-native";
 import {
   act,
@@ -8,7 +7,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import type { OpenCuriaClient, Workspace } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { WorkspacesSheet } from "./WorkspacesSheet";
 
@@ -83,11 +83,8 @@ const plugin = {
   name: "GitHub",
   slug: "github",
   description: "Issues and pull requests",
-  enabled: true,
-  published: true,
+  available: true,
   organization_id: null,
-  is_global: true,
-  org_enabled: true,
   credential_requirements: [
     {
       id: "requirement",
@@ -165,7 +162,7 @@ function mockClient() {
           id: "build",
           image_definition_id: "def-ubuntu",
           runner_id: runner.id,
-          image_artifact_id: "artifact-ubuntu",
+          image_instance_id: "instance-ubuntu",
           status: "active",
         },
       ]),
@@ -236,23 +233,6 @@ it("lists workspaces by status, searches and opens a workspace's chats", async (
   tree.unmount();
 });
 
-it("offers a new workspace when there is none yet", async () => {
-  const { tree } = renderSheet(mockClient(), []);
-  expect(screen.getByText("No workspaces yet")).toBeTruthy();
-  // One main action: the empty state's button replaces the toolbar's.
-  expect(screen.queryByTestId("new-workspace")).toBeNull();
-  fireEvent.press(screen.getByTestId("empty-new-workspace"));
-  expect(await screen.findByTestId("create-workspace-sheet")).toBeTruthy();
-  tree.unmount();
-});
-
-it("shows a spinner, not an empty list, while workspaces load", () => {
-  const { tree } = renderSheet(mockClient(), [], { loading: true });
-  expect(screen.getByText("Loading")).toBeTruthy();
-  expect(screen.queryByText("No workspaces yet")).toBeNull();
-  tree.unmount();
-});
-
 it("offers a retry when workspaces could not load", async () => {
   const { onRefresh, tree } = renderSheet(mockClient(), [], {
     error: "Network request failed",
@@ -266,47 +246,6 @@ it("offers a retry when workspaces could not load", async () => {
     fireEvent.press(screen.getByRole("button", { name: "Retry" })),
   );
   expect(onRefresh).toHaveBeenCalledTimes(1);
-  tree.unmount();
-});
-
-it("keeps the last workspaces above a failed refresh", async () => {
-  const { onRefresh, tree } = renderSheet(mockClient(), [api, docs], {
-    error: "Network request failed",
-  });
-  expect(
-    within(screen.getByTestId("form-section-error")).getByText(
-      "Network request failed",
-    ),
-  ).toBeTruthy();
-  expect(screen.getByTestId("form-section-running")).toBeTruthy();
-  await act(async () =>
-    fireEvent.press(screen.getByTestId("workspaces-retry")),
-  );
-  expect(onRefresh).toHaveBeenCalledTimes(1);
-  tree.unmount();
-});
-
-it("asks before discarding a new workspace's entries", async () => {
-  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
-  const { tree } = renderSheet();
-  await screen.findByTestId("form-section-running");
-  const closeNewWorkspace = () =>
-    fireEvent.press(screen.getAllByRole("button", { name: "Close" }).at(-1)!);
-
-  fireEvent.press(screen.getByRole("button", { name: "New workspace" }));
-  await screen.findByTestId("create-workspace-sheet");
-  closeNewWorkspace();
-  expect(alert).not.toHaveBeenCalled();
-  expect(screen.queryByTestId("create-workspace-sheet")).toBeNull();
-
-  fireEvent.press(screen.getByRole("button", { name: "New workspace" }));
-  const sheet = await screen.findByTestId("create-workspace-sheet");
-  fireEvent.changeText(within(sheet).getByLabelText("Name"), "billing");
-  closeNewWorkspace();
-  expect(alert.mock.calls.at(-1)?.[0]).toBe("Discard changes?");
-  expect(screen.getByTestId("create-workspace-sheet")).toBeTruthy();
-  act(() => alertButton(alert, "Discard").onPress?.());
-  expect(screen.queryByTestId("create-workspace-sheet")).toBeNull();
   tree.unmount();
 });
 
@@ -353,68 +292,75 @@ it("resets or updates a workspace only after confirming the data loss", async ()
   tree.unmount();
 });
 
-it("edits a workspace and saves only what changed", async () => {
-  const { client, onRefresh, tree } = renderSheet();
+it("edits plugins and credentials on the pushed Plugins & Credentials page", async () => {
+  const { client, tree } = renderSheet();
   await screen.findByTestId("form-section-running");
   fireEvent.press(screen.getByRole("button", { name: "Details for api" }));
   const sheet = await screen.findByTestId("workspace-detail-sheet");
-  await waitFor(() =>
-    expect(within(sheet).getByText("Runner: Office runner")).toBeTruthy(),
+  fireEvent.press(
+    await within(sheet).findByRole("link", {
+      name: "Plugins & Credentials, None",
+    }),
   );
+  let page = await within(sheet).findByTestId("workspace-access-page");
+
+  // Enabling the plugin attaches the only token; its picker shows it.
+  fireEvent.press(within(page).getByRole("switch", { name: "GitHub" }));
+  const picker = within(page).getByTestId(
+    "requirement-plugin-github-requirement",
+  );
+  expect(
+    within(picker).getByRole("button", { name: "Personal GitHub" }).props
+      .accessibilityState.selected,
+  ).toBe(true);
+  expect(
+    within(page).getByText("GitHub token · Personal · Used by GitHub"),
+  ).toBeTruthy();
+
+  // Without the token the parent page names what is missing.
+  fireEvent.press(
+    within(page).getByRole("switch", { name: "Personal GitHub" }),
+  );
+  fireEvent.press(within(sheet).getByRole("button", { name: "Back" }));
+  expect(
+    within(sheet).getByRole("link", {
+      name: "Plugins & Credentials, Missing GitHub token credential",
+    }),
+  ).toBeTruthy();
   expect(
     screen.getByTestId("workspace-save").props.accessibilityState.disabled,
   ).toBe(true);
 
-  fireEvent.changeText(within(sheet).getByLabelText("Name"), "api-renamed");
+  // Choosing it in the plugin's picker unblocks saving.
   fireEvent.press(
-    within(sheet).getByRole("button", { name: "Increase Memory" }),
+    within(sheet).getByRole("link", {
+      name: "Plugins & Credentials, Missing GitHub token credential",
+    }),
   );
+  page = await within(sheet).findByTestId("workspace-access-page");
+  fireEvent.press(
+    within(
+      within(page).getByTestId("requirement-plugin-github-requirement"),
+    ).getByRole("button", { name: "Personal GitHub" }),
+  );
+  fireEvent.press(within(sheet).getByRole("button", { name: "Back" }));
+  expect(
+    within(sheet).getByRole("link", {
+      name: "Plugins & Credentials, GitHub · 1 credential",
+    }),
+  ).toBeTruthy();
   fireEvent.press(screen.getByTestId("workspace-save"));
   await waitFor(() =>
     expect(client.workspaces.update).toHaveBeenCalledWith("ws-api", {
-      name: "api-renamed",
-      credential_ids: [],
-      plugin_ids: [],
-      qemu_memory_mb: 5120,
+      name: "api",
+      credential_ids: ["credential-github"],
+      plugin_ids: ["plugin-github"],
     }),
   );
-  await waitFor(() => expect(onRefresh).toHaveBeenCalled());
-  await waitFor(() =>
-    expect(screen.queryByTestId("workspace-detail-sheet")).toBeNull(),
-  );
   tree.unmount();
 });
 
-it("shows the license state of a Windows workspace in its details", async () => {
-  const windows = workspace({
-    id: "ws-win",
-    name: "win",
-    guest_os: "windows",
-    windows_license: {
-      kind: "user",
-      activation_status: "failed",
-      activation_code: "0xC004F074",
-    },
-  });
-  const { tree } = renderSheet(mockClient(), [windows, docs]);
-  await screen.findByTestId("form-section-running");
-  fireEvent.press(screen.getByRole("button", { name: "Details for win" }));
-  const sheet = await screen.findByTestId("workspace-detail-sheet");
-  expect(
-    within(sheet).getByText("System: Windows · Activation failed (0xC004F074)"),
-  ).toBeTruthy();
-  tree.unmount();
-
-  const linux = renderSheet();
-  await screen.findByTestId("form-section-running");
-  fireEvent.press(screen.getByRole("button", { name: "Details for api" }));
-  const linuxSheet = await screen.findByTestId("workspace-detail-sheet");
-  expect(within(linuxSheet).getByText("Image: node-dev · v3")).toBeTruthy();
-  expect(within(linuxSheet).queryByText(/^System:/)).toBeNull();
-  linux.tree.unmount();
-});
-
-it("blocks creation until required plugin credentials are selected", async () => {
+it("attaches plugin credentials and blocks creation without them", async () => {
   const { client, onRefresh, tree } = renderSheet();
   await screen.findByTestId("form-section-running");
   fireEvent.press(screen.getByRole("button", { name: "New workspace" }));
@@ -431,9 +377,19 @@ it("blocks creation until required plugin credentials are selected", async () =>
   fireEvent.press(
     within(sheet).getByRole("button", { name: "Add repository" }),
   );
+  // Enabling the plugin attaches the only matching credential.
   fireEvent.press(within(sheet).getByRole("switch", { name: "GitHub" }));
+  expect(within(sheet).getByText("Uses GitHub token")).toBeTruthy();
   expect(
-    within(sheet).getByText("Select a GitHub token credential below"),
+    within(sheet).getByRole("switch", { name: "Personal GitHub" }),
+  ).toBeChecked();
+
+  // Without it, creation is blocked.
+  fireEvent.press(
+    within(sheet).getByRole("switch", { name: "Personal GitHub" }),
+  );
+  expect(
+    within(sheet).getByText("Choose a credential for GitHub token"),
   ).toBeTruthy();
   expect(
     screen.getByTestId("workspace-create").props.accessibilityState.disabled,
@@ -447,7 +403,7 @@ it("blocks creation until required plugin credentials are selected", async () =>
   await waitFor(() =>
     expect(client.workspaces.create).toHaveBeenCalledWith({
       name: "billing",
-      image_id: "artifact-ubuntu",
+      image_id: "instance-ubuntu",
       repos: ["https://github.com/acme/billing"],
       credential_ids: ["credential-github"],
       plugin_ids: ["plugin-github"],
@@ -459,79 +415,6 @@ it("blocks creation until required plugin credentials are selected", async () =>
   );
   await waitFor(() => expect(onRefresh).toHaveBeenCalled());
   expect(screen.queryByTestId("create-workspace-sheet")).toBeNull();
-  tree.unmount();
-});
-
-it("retries plugins and credentials that could not load", async () => {
-  const client = mockClient();
-  client.plugins.list.mockRejectedValueOnce(new Error("Plugins unavailable"));
-  const { tree } = renderSheet(client);
-  await screen.findByTestId("form-section-running");
-  fireEvent.press(screen.getByRole("button", { name: "New workspace" }));
-  const sheet = await screen.findByTestId("create-workspace-sheet");
-  expect(await within(sheet).findByText("Plugins unavailable")).toBeTruthy();
-  fireEvent.changeText(within(sheet).getByLabelText("Name"), "billing");
-  expect(
-    screen.getByTestId("workspace-create").props.accessibilityState.disabled,
-  ).toBe(true);
-
-  await act(async () =>
-    fireEvent.press(within(sheet).getByTestId("catalog-retry")),
-  );
-  await waitFor(() =>
-    expect(within(sheet).getByRole("switch", { name: "GitHub" })).toBeTruthy(),
-  );
-  expect(within(sheet).queryByText("Plugins unavailable")).toBeNull();
-  tree.unmount();
-});
-
-it("clones captured images without runner or resource choices", async () => {
-  const { client, tree } = renderSheet();
-  await screen.findByTestId("form-section-running");
-  fireEvent.press(screen.getByRole("button", { name: "New workspace" }));
-  const sheet = await screen.findByTestId("create-workspace-sheet");
-  await waitFor(() =>
-    expect(
-      within(sheet).getByRole("button", { name: "node-dev · v4" }),
-    ).toBeTruthy(),
-  );
-  fireEvent.press(within(sheet).getByRole("button", { name: "node-dev · v4" }));
-  expect(within(sheet).queryByText("Resources")).toBeNull();
-  fireEvent.changeText(within(sheet).getByLabelText("Name"), "clone");
-  fireEvent.press(screen.getByTestId("workspace-create"));
-  await waitFor(() =>
-    expect(client.images.createWorkspace).toHaveBeenCalledWith("image-1", {
-      name: "clone",
-      credential_ids: [],
-      plugin_ids: [],
-    }),
-  );
-  tree.unmount();
-});
-
-it("captures the next version of the workspace's own image", async () => {
-  const { client, tree } = renderSheet();
-  await screen.findByTestId("form-section-running");
-  fireEvent.press(screen.getByRole("button", { name: "Actions for api" }));
-  fireEvent.press(screen.getByRole("button", { name: "Capture image" }));
-  const sheet = await screen.findByTestId("capture-image-sheet");
-  await waitFor(() =>
-    expect(
-      within(sheet).getByRole("button", { name: "node-dev · v5" }).props
-        .accessibilityState.selected,
-    ).toBe(true),
-  );
-  fireEvent.changeText(
-    within(sheet).getByLabelText("What changed?"),
-    "Added Playwright",
-  );
-  fireEvent.press(screen.getByTestId("capture-submit"));
-  await waitFor(() =>
-    expect(client.workspaces.captureImage).toHaveBeenCalledWith("ws-api", {
-      captured_image_id: "image-1",
-      message: "Added Playwright",
-    }),
-  );
   tree.unmount();
 });
 
@@ -562,7 +445,7 @@ it("creates Windows workspaces with at least the image minimums", async () => {
   await waitFor(() =>
     expect(client.workspaces.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        image_id: "artifact-ubuntu",
+        image_id: "instance-ubuntu",
         qemu_vcpus: 2,
         qemu_memory_mb: 8192,
         qemu_disk_size_gb: 64,

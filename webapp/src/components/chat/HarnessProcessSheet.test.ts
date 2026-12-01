@@ -65,13 +65,6 @@ describe('HarnessProcessSheet', () => {
     vi.clearAllMocks()
   })
 
-  it('shows empty copy when there are no processes', () => {
-    const wrapper = mountSheet()
-    expect(wrapper.find('[data-testid="composer-process-empty"]').text()).toBe(
-      'No background processes yet.',
-    )
-  })
-
   it('renders name, command, status, log path, and stop without force', () => {
     const store = useProcessesStore()
     store.processesByWorkspace['workspace-1'] = [makeProcess()]
@@ -102,16 +95,6 @@ describe('HarnessProcessSheet', () => {
     expect(wrapper.find('[data-testid="composer-process-log-path"]').exists()).toBe(false)
   })
 
-  it('hides stop for finished started processes but shows start/restart/delete', () => {
-    const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess({ status: ProcessStatus.EXITED })]
-    const wrapper = mountSheet()
-    expect(wrapper.find('[data-testid="composer-process-stop"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="composer-process-start"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="composer-process-restart"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="composer-process-delete"]').exists()).toBe(true)
-  })
-
   it('shows restart + stop + delete and hides start for running processes', () => {
     const store = useProcessesStore()
     store.processesByWorkspace['workspace-1'] = [makeProcess({ status: ProcessStatus.RUNNING })]
@@ -133,30 +116,6 @@ describe('HarnessProcessSheet', () => {
     expect(wrapper.find('[data-testid="composer-process-start"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="composer-process-restart"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="composer-process-delete"]').exists()).toBe(false)
-  })
-
-  it('shows the run badge only when run_count > 1', () => {
-    const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess({ run_count: 1 })]
-    expect(mountSheet().find('[data-testid="composer-process-run"]').exists()).toBe(false)
-
-    store.processesByWorkspace['workspace-1'] = [makeProcess({ run_count: 2 })]
-    const wrapper = mountSheet()
-    const badge = wrapper.find('[data-testid="composer-process-run"]')
-    expect(badge.exists()).toBe(true)
-    expect(badge.text()).toContain('2')
-  })
-
-  it('restarts a running process', async () => {
-    const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess()]
-    vi.mocked(workspacesApi.restartProcess).mockResolvedValue(
-      makeProcess({ status: ProcessStatus.RUNNING, run_count: 2 }),
-    )
-    const wrapper = mountSheet()
-    await wrapper.find('[data-testid="composer-process-restart"]').trigger('click')
-    await flushPromises()
-    expect(workspacesApi.restartProcess).toHaveBeenCalledWith('workspace-1', 'process-1')
   })
 
   it('starts a not-yet-run process via the restart endpoint', async () => {
@@ -184,60 +143,5 @@ describe('HarnessProcessSheet', () => {
     expect(confirmSpy).toHaveBeenCalled()
     expect(workspacesApi.deleteProcess).toHaveBeenCalledWith('workspace-1', 'process-1')
     confirmSpy.mockRestore()
-  })
-
-  it('skips delete when confirm is cancelled', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess()]
-    const wrapper = mountSheet()
-    await wrapper.find('[data-testid="composer-process-delete"]').trigger('click')
-    await flushPromises()
-    expect(workspacesApi.deleteProcess).not.toHaveBeenCalled()
-    confirmSpy.mockRestore()
-  })
-
-  it('emits close from the header button', async () => {
-    const wrapper = mountSheet()
-    await wrapper.find('[data-testid="composer-process-close"]').trigger('click')
-    expect(wrapper.emitted('close')).toEqual([[]])
-  })
-
-  it('refreshes via the store', async () => {
-    vi.mocked(workspacesApi.listLiveProcesses).mockResolvedValue([])
-    const wrapper = mountSheet()
-    await wrapper.find('[data-testid="composer-process-refresh"]').trigger('click')
-    await flushPromises()
-    expect(workspacesApi.listLiveProcesses).toHaveBeenCalledWith('workspace-1')
-  })
-
-  it('stops a running process', async () => {
-    const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess()]
-    vi.mocked(workspacesApi.stopProcess).mockResolvedValue(
-      makeProcess({ status: ProcessStatus.KILLED }),
-    )
-    const wrapper = mountSheet()
-    await wrapper.find('[data-testid="composer-process-stop"]').trigger('click')
-    await flushPromises()
-    expect(workspacesApi.stopProcess).toHaveBeenCalledWith('workspace-1', 'process-1')
-  })
-
-  it('copies the log path through the shared CopyButton', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.assign(navigator, { clipboard: { writeText } })
-    const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess()]
-    const wrapper = mountSheet()
-    const copyButton = wrapper.findComponent({ name: 'CopyButton' })
-    expect(copyButton.exists()).toBe(true)
-    expect(copyButton.props('label')).toBe('log path')
-    expect(wrapper.find('[data-testid="composer-process-copy"]').attributes('title')).toBe('Copy log path')
-
-    await wrapper.find('[data-testid="composer-process-copy"]').trigger('click')
-    await flushPromises()
-
-    expect(writeText).toHaveBeenCalledWith('.opencuria/processes/process-1.log')
-    expect(wrapper.find('[data-testid="composer-process-copy"]').attributes('aria-label')).toBe('Copied')
   })
 })

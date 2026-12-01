@@ -1,4 +1,4 @@
-"""ORM operations for mobile destinations and outbox claims."""
+"""ORM operations for push proxy destinations and outbox claims."""
 
 from __future__ import annotations
 
@@ -13,6 +13,9 @@ from django.utils import timezone
 from common.exceptions import NotFoundError
 
 from .models import MobileDevice, PushDelivery
+
+RECONCILE_PREFIX = "reconcile:"
+EXPIRY_PREFIX = "expire:"
 
 
 class NotificationRepository:
@@ -48,27 +51,48 @@ class NotificationRepository:
     @staticmethod
     @transaction.atomic
     def register(
-        device_id: uuid.UUID, user_id: int, org_id: uuid.UUID, **fields: Any
+        device_id: uuid.UUID,
+        user_id: int,
+        org_id: uuid.UUID,
+        *,
+        max_devices: int,
+        **fields: Any,
     ) -> MobileDevice:
-        """Serialize registration and retire a token's previous account binding."""
+        """Serialize registration and retire a token's previous bindings.
+
+        A new device evicts the member's least recently seen devices beyond
+        *max_devices*, with their queued deliveries.
+        """
         existing = MobileDevice.objects.select_for_update().filter(id=device_id).first()
         if existing and (
             existing.user_id != user_id or existing.organization_id != org_id
         ):
             raise NotFoundError("Mobile device")
-        token_hash = fields.get("push_token_hash")
-        if token_hash:
-            previous = MobileDevice.objects.filter(
-                push_token_hash=token_hash,
-                platform=fields["platform"],
-                app_id=fields["app_id"],
-            ).exclude(id=device_id)
+        if existing is None:
+            devices = list(
+                MobileDevice.objects.select_for_update()
+                .filter(user_id=user_id, organization_id=org_id)
+                .order_by("-last_seen_at", "-id")
+                .values_list("id", flat=True)
+            )
+            MobileDevice.objects.filter(id__in=devices[max_devices - 1 :]).delete()
+        # The proxy issues the same handle for the same native token, so an
+        # equal hash is this phone registered again or by another account. The
+        # same member's registrations in other organizations stay: one phone
+        # receives the pushes of each organization it signed in to.
+        handle_hash = fields.get("push_handle_hash")
+        if handle_hash:
+            previous = (
+                MobileDevice.objects.filter(
+                    push_handle_hash=handle_hash, platform=fields["platform"]
+                )
+                .exclude(id=device_id)
+                .exclude(Q(user_id=user_id) & ~Q(organization_id=org_id))
+            )
             PushDelivery.objects.filter(device__in=previous).delete()
             previous.delete()
         if existing and not fields.get("live_activities_enabled"):
-            fields.update(
-                activity_id="", encrypted_activity_token="", activity_updated_at=None
-            )
+            fields.update(encrypted_activity_handle="")
         fields["notifications_enabled_at"] = (
             (
                 existing.notifications_enabled_at
@@ -94,14 +118,10 @@ class NotificationRepository:
         return device
 
     @staticmethod
-    def update_activity(
-        device: MobileDevice, activity_id: str, encrypted_token: str
-    ) -> None:
-        """Replace an activity token atomically; never keep old destinations."""
+    def update_activity(device: MobileDevice, encrypted_handle: str) -> None:
+        """Replace an activity handle atomically; never keep old destinations."""
         MobileDevice.objects.filter(id=device.id).update(
-            activity_id=activity_id,
-            encrypted_activity_token=encrypted_token,
-            activity_updated_at=timezone.now(),
+            encrypted_activity_handle=encrypted_handle,
             last_seen_at=timezone.now(),
         )
 
@@ -111,19 +131,19 @@ class NotificationRepository:
         device.delete()
 
     @staticmethod
-    def clear_activity(device_id: uuid.UUID, encrypted_token: str) -> None:
-        """A stale provider response cannot remove a newly rotated token."""
+    def clear_activity(device_id: uuid.UUID, encrypted_handle: str) -> None:
+        """A stale proxy response cannot remove a newly rotated handle."""
         MobileDevice.objects.filter(
-            id=device_id, encrypted_activity_token=encrypted_token
-        ).update(activity_id="", encrypted_activity_token="", activity_updated_at=None)
+            id=device_id, encrypted_activity_handle=encrypted_handle
+        ).update(encrypted_activity_handle="")
 
     @staticmethod
-    def clear_push_token(device_id: uuid.UUID, encrypted_token: str) -> None:
-        """Invalidate only the destination rejected by the provider."""
+    def clear_push_handle(device_id: uuid.UUID, encrypted_handle: str) -> None:
+        """Invalidate only the destination the proxy rejected."""
         MobileDevice.objects.filter(
-            id=device_id, encrypted_push_token=encrypted_token
+            id=device_id, encrypted_push_handle=encrypted_handle
         ).update(
-            encrypted_push_token="", push_token_hash="", notifications_enabled=False
+            encrypted_push_handle="", push_handle_hash="", notifications_enabled=False
         )
 
     @staticmethod
@@ -140,15 +160,46 @@ class NotificationRepository:
         )
 
     @staticmethod
-    def enqueue(device: MobileDevice, event_key: str, kind: str, payload: dict) -> None:
-        """Use a database uniqueness constraint for repeat-safe event receivers."""
+    def enqueue(
+        device: MobileDevice,
+        event_key: str,
+        kind: str,
+        payload: dict,
+        *,
+        due_at: datetime | None = None,
+    ) -> None:
+        """Use a database uniqueness constraint for repeat-safe event receivers.
+
+        A delivery with *due_at* is held back until then.
+        """
+        due = due_at or timezone.now()
         PushDelivery.objects.get_or_create(
-            device=device, event_key=event_key, kind=kind, defaults={"payload": payload}
+            device=device,
+            event_key=event_key,
+            kind=kind,
+            defaults={"payload": payload, "available_at": due, "due_at": due},
         )
 
     @staticmethod
     @transaction.atomic
-    def claim() -> PushDelivery | None:
+    def enqueue_reconcile(device: MobileDevice, payload: dict) -> None:
+        """Queue one Live Activity reconcile, replacing the device's earlier ones.
+
+        Keeps repeated activity registrations from growing the shared outbox.
+        """
+        PushDelivery.objects.filter(
+            device=device, event_key__startswith=RECONCILE_PREFIX
+        ).delete()
+        PushDelivery.objects.create(
+            device=device,
+            event_key=f"{RECONCILE_PREFIX}{uuid.uuid4()}",
+            kind="activity",
+            payload=payload,
+        )
+
+    @staticmethod
+    @transaction.atomic
+    def claim(lease: timedelta) -> PushDelivery | None:
         """Claim one due job with a recoverable lease and per-device ordering."""
         now = timezone.now()
         leased_devices = PushDelivery.objects.filter(
@@ -158,7 +209,7 @@ class NotificationRepository:
             PushDelivery.objects.filter(status="pending", available_at__lte=now)
             .filter(Q(locked_until__isnull=True) | Q(locked_until__lte=now))
             .exclude(device_id__in=leased_devices)
-            .order_by("created_at", "id")
+            .order_by("due_at", "id")
             .first()
         )
         if job is None:
@@ -170,7 +221,7 @@ class NotificationRepository:
             )
             .filter(Q(locked_until__isnull=True) | Q(locked_until__lte=now))
             .update(
-                locked_until=now + timedelta(seconds=60),
+                locked_until=now + lease,
                 claim_token=token,
                 attempts=F("attempts") + 1,
             )
@@ -191,6 +242,72 @@ class NotificationRepository:
         )
 
     @staticmethod
+    def defer(job: PushDelivery, delay: int, code: str = "") -> None:
+        """Release a claimed job unattempted; it is due again in *delay* seconds."""
+        PushDelivery.objects.filter(id=job.id, claim_token=job.claim_token).update(
+            attempts=F("attempts") - 1,
+            error_code=code[:64],
+            locked_until=None,
+            claim_token=None,
+            available_at=timezone.now() + timedelta(seconds=delay),
+        )
+
+    @staticmethod
+    def due_activity(job: PushDelivery) -> list[tuple[uuid.UUID, dict]]:
+        """The device's other due activity jobs, with their payloads.
+
+        The claim's per-device lease keeps other workers off them.
+        """
+        return list(
+            PushDelivery.objects.filter(
+                device_id=job.device_id,
+                kind="activity",
+                status="pending",
+                available_at__lte=timezone.now(),
+            )
+            .exclude(id=job.id)
+            .values_list("id", "payload")
+        )
+
+    @staticmethod
+    def supersede(job_ids: list[uuid.UUID]) -> None:
+        """Settle activity jobs that a push of the current state covered."""
+        PushDelivery.objects.filter(id__in=job_ids, status="pending").update(
+            status="superseded", locked_until=None, claim_token=None
+        )
+
+    @staticmethod
+    def stamp_activity(device_id: uuid.UUID, timestamp: int) -> None:
+        """Record a Live Activity push's timestamp before sending it."""
+        MobileDevice.objects.filter(
+            id=device_id, activity_timestamp__lt=timestamp
+        ).update(activity_timestamp=timestamp)
+
+    @staticmethod
+    @transaction.atomic
+    def schedule_expiry(
+        device: MobileDevice, due_at: datetime | None, payload: dict
+    ) -> None:
+        """Keep one future activity refresh, at *due_at*; none when it is None.
+
+        Replaces the device's other future expiry refreshes.
+        """
+        key = f"{EXPIRY_PREFIX}{int(due_at.timestamp())}" if due_at else ""
+        PushDelivery.objects.filter(
+            device=device,
+            event_key__startswith=EXPIRY_PREFIX,
+            status="pending",
+            available_at__gt=timezone.now(),
+        ).exclude(event_key=key).delete()
+        if due_at:
+            PushDelivery.objects.get_or_create(
+                device=device,
+                event_key=key,
+                kind="activity",
+                defaults={"payload": payload, "available_at": due_at, "due_at": due_at},
+            )
+
+    @staticmethod
     def activity_devices(*, seen_since: datetime) -> list[MobileDevice]:
         """Read iOS activity destinations within the supplied freshness window."""
         return list(
@@ -198,7 +315,7 @@ class NotificationRepository:
                 live_activities_enabled=True,
                 platform="ios",
                 last_seen_at__gte=seen_since,
-            ).exclude(encrypted_activity_token="")
+            ).exclude(encrypted_activity_handle="")
         )
 
     @staticmethod

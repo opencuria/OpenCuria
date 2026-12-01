@@ -109,7 +109,7 @@ class PermissionService:
         )
         if is_permission_scope(action):
             # A fingerprint is an exact action capability. Never apply glob
-            # semantics to its public display or let a legacy redacted grant
+            # semantics to its public display or let a redacted display grant
             # bridge multiple distinct secret-bearing actions.
             return any(
                 is_permission_scope(pattern)

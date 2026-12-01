@@ -20,10 +20,10 @@ from ...git_validation import GIT_ALLOWED_ARGS, validate_git_args, validate_repo
 from ..infra.rpc_registry import PendingGitRequest
 
 if TYPE_CHECKING:
-    from ...models import Runner
+    from ...models.runners import Runner
 
 if TYPE_CHECKING:
-    from ...repositories import WorkspaceRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..domains.workspace_lifecycle import WorkspaceLifecycleService
     from ..infra.ownership import OwnershipService
     from ..infra.rpc_registry import RpcRegistryService
@@ -224,7 +224,7 @@ class GitOperationsService:
         try:
             await self.runner_transport.emit_to_runner(runner, "git:operation", payload)
             return await asyncio.wait_for(future, timeout)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise RunnerTimeoutError("git:operation", timeout) from exc
         finally:
             self.rpc_registry.git_pending.pop(request_id, None)

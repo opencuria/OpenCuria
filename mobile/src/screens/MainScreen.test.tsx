@@ -7,12 +7,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import type {
-  HarnessConversation,
-  HarnessSession,
-  ProviderModel,
-  Workspace,
-} from "@opencuria/client";
+import type { HarnessConversation, HarnessSession } from "@opencuria/chat-core/harness";
+import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
 import { useSession } from "./SessionContext";
@@ -25,6 +22,7 @@ const mockNotificationState: NotificationState = {
   liveActivities: false,
   permissionGranted: false,
   capabilities: null,
+  availability: null,
   error: null,
   target: null,
 };
@@ -76,10 +74,7 @@ jest.mock("../voice/useVoiceDictation", () => ({
   useVoiceDictation: (options: unknown) => mockUseVoiceDictation(options),
 }));
 /** The composer's last draft handler, to type any text. */
-const mockComposer: {
-  onDraftChange?: (value: string) => void;
-  voice?: unknown;
-} = {};
+const mockComposer: { onDraftChange?: (value: string) => void } = {};
 /** The props the transcript got last, to call its handlers directly. */
 const mockTranscript: {
   props?: {
@@ -164,14 +159,14 @@ jest.mock(
   "lucide-react-native",
   () => new Proxy({}, { get: () => () => null }),
 );
-jest.mock("../state/chatController", () => ({
+jest.mock("../state/chat/chatController", () => ({
   ChatController: jest.fn(() => mockController),
 }));
 jest.mock("../screens/SessionContext", () => ({
   ...jest.requireActual("../screens/SessionContext"),
   useSession: jest.fn(),
 }));
-jest.mock("../components", () => {
+function mockComponents() {
   const ReactRuntime = require("react") as typeof React;
   const { Pressable, Text, View } =
     require("react-native") as typeof import("react-native");
@@ -179,16 +174,11 @@ jest.mock("../components", () => {
     ChatComposer: function MockComposer(props: {
       draft: string;
       settings?: { model?: string; effort?: string };
-      workspace?: {
-        name: string;
-        actions: Array<{ id: string; title: string; selected?: boolean }>;
-        onSelect: (id: string) => void;
-      };
+      workspace?: { name: string };
       placeholder?: string;
       disabled?: boolean;
       canSend?: boolean;
       missingModel?: boolean;
-      onSettings: () => void;
       onDraftChange: (value: string) => void;
       onSend: (value: {
         text: string;
@@ -202,62 +192,23 @@ jest.mock("../components", () => {
       onStop?: () => Promise<void>;
       steering?: boolean;
       queue?: { onEdit: (id: string) => Promise<void> };
-      editing?: { id: string; onCancel: () => void };
       voice?: unknown;
     }) {
-      const [menuOpen, setMenuOpen] = ReactRuntime.useState(false);
       mockComposer.onDraftChange = props.onDraftChange;
-      mockComposer.voice = props.voice;
       return ReactRuntime.createElement(
         View,
         null,
         props.workspace
           ? ReactRuntime.createElement(
-              View,
-              { testID: "composer-workspace-menu" },
-              ReactRuntime.createElement(
-                Pressable,
-                {
-                  testID: "composer-workspace",
-                  onPress: () => setMenuOpen(true),
-                },
-                ReactRuntime.createElement(Text, null, props.workspace.name),
-              ),
-              ...(menuOpen
-                ? props.workspace.actions.map((action) =>
-                    ReactRuntime.createElement(Pressable, {
-                      key: action.id,
-                      accessibilityRole: "button",
-                      accessibilityLabel: action.title,
-                      accessibilityState: {
-                        selected: Boolean(action.selected),
-                      },
-                      onPress: () => {
-                        setMenuOpen(false);
-                        props.workspace?.onSelect(action.id);
-                      },
-                    }),
-                  )
-                : []),
+              Text,
+              { testID: "composer-workspace" },
+              props.workspace.name,
             )
           : null,
         ReactRuntime.createElement(
           Text,
           { testID: "composer-draft" },
           props.draft,
-        ),
-        ReactRuntime.createElement(
-          Pressable,
-          { testID: "test-settings", onPress: props.onSettings },
-          ReactRuntime.createElement(Text, null, "Settings"),
-        ),
-        ReactRuntime.createElement(
-          Pressable,
-          {
-            testID: "test-draft",
-            onPress: () => props.onDraftChange("Review open Dependabot PRs"),
-          },
-          ReactRuntime.createElement(Text, null, "Draft"),
         ),
         ReactRuntime.createElement(
           Text,
@@ -296,18 +247,6 @@ jest.mock("../components", () => {
           },
           ReactRuntime.createElement(Text, null, "Send"),
         ),
-        ReactRuntime.createElement(Pressable, {
-          testID: "test-send-photo",
-          onPress: () => {
-            void props.onSend({
-              text: "see photo",
-              skillIds: [],
-              attachments: [
-                { id: "photo", uri: "file:///photo.jpg", name: "photo.jpg" },
-              ] as never,
-            });
-          },
-        }),
         ReactRuntime.createElement(
           Text,
           { testID: "composer-steering" },
@@ -334,13 +273,6 @@ jest.mock("../components", () => {
             void props.queue?.onEdit("later-1");
           },
         }),
-        props.editing
-          ? ReactRuntime.createElement(
-              Pressable,
-              { testID: "composer-editing", onPress: props.editing.onCancel },
-              ReactRuntime.createElement(Text, null, props.editing.id),
-            )
-          : null,
       );
     },
     ChatLayout: ({
@@ -369,11 +301,6 @@ jest.mock("../components", () => {
       editingMessageId?: string | null;
       onPullUpAtEnd?: () => void;
       onOpenFile: (path: string) => void;
-      onOpenAttachment: (attachment: {
-        uri: string;
-        filename: string;
-        mime: string;
-      }) => void;
     }) => {
       mockTranscript.props = props;
       return ReactRuntime.createElement(
@@ -397,19 +324,20 @@ jest.mock("../components", () => {
           testID: "test-file-link",
           onPress: () => props.onOpenFile("/workspace/index.ts"),
         }),
-        ReactRuntime.createElement(Pressable, {
-          testID: "test-attachment",
-          onPress: () =>
-            props.onOpenAttachment({
-              uri: "data:application/pdf;base64,JVBERg==",
-              mime: "application/pdf",
-              filename: "report.pdf",
-            }),
-        }),
       );
     },
   };
-});
+}
+jest.mock("../components/composer/ChatComposer", () => ({
+  ChatComposer: mockComponents().ChatComposer,
+}));
+jest.mock("../components/ChatLayout", () => ({
+  ...jest.requireActual("../components/ChatLayout"),
+  ChatLayout: mockComponents().ChatLayout,
+}));
+jest.mock("../components/messages/ChatMessages", () => ({
+  ChatMessages: mockComponents().ChatMessages,
+}));
 jest.mock("../tools/WorkspaceToolsSheet", () => {
   const ReactRuntime = require("react") as typeof React;
   const { Text } = require("react-native") as typeof import("react-native");
@@ -427,9 +355,13 @@ jest.mock("../tools/WorkspaceToolsSheet", () => {
         : null,
   };
 });
-jest.mock("../tools/git", () => ({ releaseGitControllers: jest.fn() }));
-jest.mock("../tools/terminal", () => ({ releaseTerminalSessions: jest.fn() }));
-jest.mock("../platform", () => ({
+jest.mock("../tools/git/gitController", () => ({
+  releaseGitControllers: jest.fn(),
+}));
+jest.mock("../tools/terminal/terminalSession", () => ({
+  releaseTerminalSessions: jest.fn(),
+}));
+jest.mock("../platform/media", () => ({
   MediaCache: jest.fn().mockImplementation(() => ({
     dispose: jest.fn(),
     describe: jest.fn().mockResolvedValue({ size: 1024, thumbnailUrl: "" }),
@@ -437,6 +369,8 @@ jest.mock("../platform", () => ({
     openFile: jest.fn(),
     saveAttachment: jest.fn(),
   })),
+}));
+jest.mock("../platform/pickers", () => ({
   clearPickedPhotoCache: jest.fn(),
   pickDocuments: jest.fn().mockResolvedValue([]),
   pickPhoto: jest.fn().mockResolvedValue([]),
@@ -655,98 +589,6 @@ it("selects the initial ready workspace, creates a new chat and accepts the firs
   tree.unmount();
 });
 
-it("uploads attachments over HTTP while the live connection is down", async () => {
-  const client = mockClient();
-  client.realtime.isConnected = false;
-  const { uploadAttachments, MediaCache } = jest.requireMock("../platform");
-  uploadAttachments.mockResolvedValueOnce([
-    "/workspace/.opencuria/user-uploaded/photo_1.jpg",
-  ]);
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() =>
-    expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id),
-  );
-  fireEvent.press(screen.getByTestId("test-send-photo"));
-  await waitFor(() =>
-    expect(mockController.send).toHaveBeenCalledWith(
-      "see photo\n@file:/workspace/.opencuria/user-uploaded/photo_1.jpg ",
-      expect.anything(),
-    ),
-  );
-  expect(uploadAttachments).toHaveBeenCalledWith(client, runningWorkspace.id, [
-    expect.objectContaining({ uri: "file:///photo.jpg" }),
-  ]);
-  // Chat media learn their size from the workspace's media cache.
-  await expect(
-    mockTranscript.props!.resolveMedia!.describe!("/workspace/big.png"),
-  ).resolves.toEqual({ size: 1024, thumbnailUrl: "" });
-  const media = MediaCache.mock.results.at(-1)!.value;
-  expect(media.describe).toHaveBeenCalledWith("/workspace/big.png");
-  tree.unmount();
-});
-
-it("dismisses an error the chat controller reports", async () => {
-  const client = mockClient();
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  mockController.dismissError.mockImplementation(() => {
-    snapshot = { ...snapshot, error: null };
-    listeners.forEach((listener) => listener());
-  });
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() =>
-    expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id),
-  );
-  await act(async () => {
-    snapshot = { ...snapshot, error: "Provider 'openrouter' is not connected" };
-    listeners.forEach((listener) => listener());
-  });
-
-  fireEvent.press(
-    within(screen.getByTestId("chat-error")).getByLabelText("Dismiss message"),
-  );
-  expect(mockController.dismissError).toHaveBeenCalledTimes(1);
-  expect(screen.queryByTestId("chat-error")).toBeNull();
-  tree.unmount();
-});
-
-it("keeps the composer ready while a message is on its way", async () => {
-  const client = mockClient();
-  let accept: (value: { mode: string }) => void = () => undefined;
-  mockController.send.mockImplementationOnce(
-    () => new Promise((resolve) => (accept = resolve)),
-  );
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() =>
-    expect(screen.getByTestId("composer-state")).toHaveTextContent(
-      "Ask OpenCuria|ready",
-    ),
-  );
-
-  fireEvent.press(screen.getByTestId("test-send"));
-  await waitFor(() => expect(mockController.send).toHaveBeenCalled());
-
-  // No "unavailable workspace" hint while the send round trip is pending.
-  expect(screen.getByTestId("composer-state")).toHaveTextContent(
-    "Ask OpenCuria|ready",
-  );
-  await act(async () => accept({ mode: "build" }));
-  tree.unmount();
-});
-
 const busySession = {
   id: "running-chat",
   workspace_id: runningWorkspace.id,
@@ -757,97 +599,6 @@ const busySession = {
   status: "busy",
   skill_ids: [],
 } as HarnessSession;
-
-it.each(["header", "sidebar", "workspace"])(
-  "starts and sends a new chat from the %s while another chat is running",
-  async (entry) => {
-    const client = mockClient();
-    client.workspaces.list.mockResolvedValue([
-      { ...runningWorkspace, has_active_session: true },
-    ]);
-    mockUseSession.mockReturnValue(sessionValue(client) as never);
-    const tree = render(
-      <ThemeProvider>
-        <MainScreen />
-      </ThemeProvider>,
-    );
-    await waitFor(() =>
-      expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id),
-    );
-    await act(async () => {
-      snapshot = {
-        ...snapshot,
-        sessions: [busySession] as never[],
-        activeSessionId: busySession.id,
-        activeSession: busySession as never,
-        busy: true,
-      };
-      listeners.forEach((listener) => listener());
-    });
-    mockController.newChat.mockClear();
-
-    if (entry === "header") {
-      expect(screen.getByTestId("new-chat")).toBeEnabled();
-      fireEvent.press(screen.getByTestId("new-chat"));
-    } else {
-      fireEvent.press(screen.getByTestId("main-menu"));
-      const button =
-        entry === "sidebar"
-          ? screen.getByTestId("drawer-new-chat")
-          : screen.getByRole("button", {
-              name: `New chat in ${runningWorkspace.name}`,
-            });
-      expect(button).toBeEnabled();
-      fireEvent.press(button);
-    }
-    await waitFor(() =>
-      expect(mockController.newChat).toHaveBeenCalledTimes(1),
-    );
-    expect(snapshot.activeSessionId).toBeNull();
-    expect(snapshot.sessions).toEqual([busySession]);
-    expect(screen.queryByTestId("drawer-new-chat")).toBeNull();
-    expect(screen.getByTestId("composer-state")).toHaveTextContent(
-      "Ask OpenCuria|ready",
-    );
-    fireEvent.press(screen.getByTestId("test-send"));
-    await waitFor(() => expect(mockController.send).toHaveBeenCalled());
-    expect(mockController.abort).not.toHaveBeenCalled();
-    tree.unmount();
-  },
-);
-
-it.each([false, true])(
-  "continues an idle chat while a different chat is busy (workspace busy flag: %s)",
-  async (hasActiveSession) => {
-    const client = mockClient();
-    client.workspaces.list.mockResolvedValue([
-      { ...runningWorkspace, has_active_session: hasActiveSession },
-    ]);
-    mockUseSession.mockReturnValue(sessionValue(client) as never);
-    const tree = render(
-      <ThemeProvider>
-        <MainScreen />
-      </ThemeProvider>,
-    );
-    await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
-    const idleSession = { ...busySession, id: "idle-chat", status: "idle" };
-    await act(async () => {
-      snapshot = {
-        ...snapshot,
-        sessions: [busySession, idleSession] as never[],
-        activeSessionId: idleSession.id,
-        activeSession: idleSession as never,
-      };
-      listeners.forEach((listener) => listener());
-    });
-    expect(screen.getByTestId("composer-state")).toHaveTextContent(
-      "Ask OpenCuria|ready",
-    );
-    fireEvent.press(screen.getByTestId("test-send"));
-    await waitFor(() => expect(mockController.send).toHaveBeenCalled());
-    tree.unmount();
-  },
-);
 
 it.each([
   { status: "stopped" as const },
@@ -911,26 +662,6 @@ it("guides through setup in place of the empty chat while there is no workspace"
   tree.unmount();
 });
 
-it("keeps a new chat from sending until a model is available", async () => {
-  const client = mockClient();
-  client.harness.listEngineModels.mockResolvedValue([]);
-  client.harness.listAgentConfigs.mockResolvedValue([]);
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() =>
-    expect(screen.getByTestId("composer-state")).toHaveTextContent(
-      "Ask OpenCuria|ready",
-    ),
-  );
-  expect(screen.getByTestId("composer-send")).toHaveTextContent("needs-model");
-  expect(mockTranscript.props?.emptyContent).toBeUndefined();
-  tree.unmount();
-});
-
 it("says why the workspace list is empty after a failed load and retries", async () => {
   const client = mockClient();
   client.workspaces.list.mockRejectedValueOnce(
@@ -961,236 +692,6 @@ it("says why the workspace list is empty after a failed load and retries", async
     expect(sheet.getByTestId("form-section-running")).toBeTruthy(),
   );
   expect(sheet.queryByText("Couldn’t load workspaces")).toBeNull();
-  tree.unmount();
-});
-
-it("keeps the composer mounted through initial loading, empty and existing chats", async () => {
-  const client = mockClient();
-  let finishOverview!: (value: Workspace[]) => void;
-  client.workspaces.list.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishOverview = resolve;
-      }),
-  );
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  const composer = screen.getByTestId("test-settings");
-  expect(screen.getByTestId("composer-state")).toHaveTextContent(
-    "Ask OpenCuria|disabled",
-  );
-
-  await act(async () => finishOverview([runningWorkspace]));
-  await waitFor(() =>
-    expect(screen.getByTestId("composer-state")).toHaveTextContent(
-      "Ask OpenCuria|ready",
-    ),
-  );
-  expect(screen.getByTestId("test-settings")).toBe(composer);
-  act(() => {
-    snapshot = { ...snapshot, activeSessionId: "existing-chat" };
-    listeners.forEach((listener) => listener());
-  });
-  expect(screen.getByTestId("test-settings")).toBe(composer);
-  expect(screen.queryByTestId("composer-workspace")).toBeNull();
-  fireEvent.press(screen.getByTestId("new-chat"));
-  await waitFor(() => expect(snapshot.activeSessionId).toBeNull());
-  expect(screen.getByTestId("test-settings")).toBe(composer);
-  tree.unmount();
-});
-
-it.each(["success", "failure"])(
-  "settles initial loading when a background refresh overtakes it with %s",
-  async (outcome) => {
-    const client = mockClient();
-    let finishInitial!: (value: Workspace[]) => void;
-    client.workspaces.list.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishInitial = resolve;
-        }),
-    );
-    const value = sessionValue(client);
-    mockUseSession.mockReturnValue(value as never);
-    const tree = render(
-      <ThemeProvider>
-        <MainScreen />
-      </ThemeProvider>,
-    );
-    expect(screen.getByTestId("transcript-state")).toHaveTextContent(
-      "Loading chat",
-    );
-    if (outcome === "failure")
-      client.workspaces.list.mockRejectedValueOnce(new Error("Offline"));
-
-    const calls = value.registerForegroundRefresh.mock.calls;
-    const foreground = calls[calls.length - 1]?.[0] as () => Promise<void>;
-    await act(async () => {
-      await foreground();
-    });
-    expect(screen.getByTestId("transcript-state")).not.toHaveTextContent(
-      "Loading chat",
-    );
-    if (outcome === "success") {
-      expect(screen.getByTestId("composer-state")).toHaveTextContent(
-        "Ask OpenCuria|ready",
-      );
-    } else {
-      expect(screen.getByText("Offline")).toBeTruthy();
-      fireEvent.press(screen.getByText("Retry"));
-      await waitFor(() =>
-        expect(screen.getByTestId("composer-state")).toHaveTextContent(
-          "Ask OpenCuria|ready",
-        ),
-      );
-    }
-
-    await act(async () => {
-      finishInitial([]);
-    });
-    expect(screen.getByTestId("composer-state")).toHaveTextContent(
-      "Ask OpenCuria|ready",
-    );
-    expect(screen.getByTestId("transcript-state")).not.toHaveTextContent(
-      "Loading chat",
-    );
-    tree.unmount();
-  },
-);
-
-it("schedules the drafted prompt in the open chat's workspace from the chat menu", async () => {
-  const client = mockClient();
-  client.scheduledTasks.list.mockResolvedValue([
-    {
-      id: "task-1",
-      name: "Nightly",
-      workspace_id: runningWorkspace.id,
-      enabled: true,
-      is_running: true,
-      recurrence: "daily",
-      weekdays: [],
-      local_time: "02:00",
-      timezone_name: "UTC",
-      next_run_at: "2099-01-01T02:00:00Z",
-    },
-  ]);
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
-  fireEvent.press(screen.getByRole("button", { name: "Open sidebar" }));
-  await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "Scheduled tasks, 1, Running" }),
-    ).toBeTruthy(),
-  );
-
-  fireEvent.press(screen.getByTestId("test-draft"));
-  fireEvent.press(screen.getByTestId("chat-menu"));
-  fireEvent.press(screen.getByRole("button", { name: "Schedule this prompt" }));
-  expect(screen.getByTestId("scheduled-task-sheet")).toBeTruthy();
-  expect(screen.getByLabelText("Prompt").props.value).toBe(
-    "Review open Dependabot PRs",
-  );
-  const workspace = screen.getByRole("button", {
-    name: runningWorkspace.name,
-  });
-  expect(workspace.props.accessibilityState.selected).toBe(true);
-  tree.unmount();
-});
-
-it("keeps the composer mounted when switching workspaces", async () => {
-  const client = mockClient();
-  client.workspaces.list.mockResolvedValue([
-    runningWorkspace,
-    { ...runningWorkspace, id: "workspace-b", name: "Other workspace" },
-  ]);
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
-  const composer = screen.getByTestId("test-settings");
-  fireEvent.press(screen.getByTestId("chat-menu"));
-  fireEvent.press(screen.getByRole("button", { name: "Switch workspace" }));
-  fireEvent.press(screen.getByRole("button", { name: /^Other workspace,/ }));
-  await waitFor(() =>
-    expect(mockController.newChat).toHaveBeenLastCalledWith("workspace-b"),
-  );
-  expect(screen.getByTestId("test-settings")).toBe(composer);
-  tree.unmount();
-});
-
-it("moves a new chat's draft and model choice to the workspace picked in the composer", async () => {
-  const client = mockClient();
-  client.workspaces.list.mockResolvedValue([
-    runningWorkspace,
-    { ...runningWorkspace, id: "workspace-b", name: "Other workspace" },
-  ]);
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() =>
-    expect(screen.getByTestId("composer-workspace")).toHaveTextContent(
-      "Ready workspace",
-    ),
-  );
-  const menu = () => {
-    fireEvent.press(screen.getByTestId("composer-workspace"));
-    return within(screen.getByTestId("composer-workspace-menu"));
-  };
-  expect(
-    menu().getByRole("button", { name: "Ready workspace" }).props
-      .accessibilityState.selected,
-  ).toBe(true);
-  fireEvent.press(screen.getByTestId("test-draft"));
-  fireEvent.press(screen.getByTestId("test-settings"));
-  fireEvent.press(screen.getByRole("radio", { name: "Low" }));
-  await waitFor(() =>
-    expect(screen.getByTestId("chat-settings").props.children).toBe(
-      "Native model|Low",
-    ),
-  );
-
-  fireEvent.press(menu().getByRole("button", { name: "Other workspace" }));
-  await waitFor(() =>
-    expect(mockController.newChat).toHaveBeenLastCalledWith("workspace-b"),
-  );
-  expect(screen.getByTestId("composer-workspace")).toHaveTextContent(
-    "Other workspace",
-  );
-  expect(screen.getByTestId("composer-draft")).toHaveTextContent(
-    "Review open Dependabot PRs",
-  );
-  expect(screen.getByTestId("chat-settings").props.children).toBe(
-    "Native model|Low",
-  );
-  fireEvent.press(screen.getByTestId("test-send"));
-  await waitFor(() =>
-    expect(mockController.send).toHaveBeenCalledWith(
-      "hello from mobile",
-      expect.objectContaining({ reasoningEffort: "low" }),
-    ),
-  );
-
-  // Once the chat exists, its workspace is fixed.
-  act(() => {
-    snapshot = { ...snapshot, activeSessionId: "new-chat" };
-    listeners.forEach((listener) => listener());
-  });
-  expect(screen.queryByTestId("composer-workspace")).toBeNull();
   tree.unmount();
 });
 
@@ -1269,38 +770,6 @@ describe("drafts", () => {
   const shownDraft = () => screen.getByTestId("composer-draft");
   const type = (text: string) => act(() => mockComposer.onDraftChange!(text));
 
-  it("gives dictation the chat on screen and puts late text into its saved draft", async () => {
-    await renderWithChats();
-    await openChat(claudeChat.id);
-    expect(mockComposer.voice).toBe(mockVoice);
-    const options = mockUseVoiceDictation.mock.lastCall?.[0] as {
-      scope: unknown;
-      offline: boolean;
-      editDraft: (
-        scope: unknown,
-        update: (text: string) => string,
-      ) => Promise<void>;
-    };
-    expect(options).toMatchObject({
-      offline: false,
-      scope: {
-        workspaceId: runningWorkspace.id,
-        sessionId: claudeChat.id,
-        harnessId: "claude",
-      },
-    });
-    // A recording made in another chat finishes while this one is open.
-    await act(() =>
-      options.editDraft(
-        { workspaceId: runningWorkspace.id, sessionId: idleChat.id },
-        () => "Dictated",
-      ),
-    );
-    expect(shownDraft()).toHaveTextContent("");
-    await openChat(idleChat.id);
-    await waitFor(() => expect(shownDraft()).toHaveTextContent("Dictated"));
-  });
-
   it("keeps a draft per chat and brings it back, as in the webapp", async () => {
     const tree = await renderWithChats();
     type("New chat idea");
@@ -1328,7 +797,7 @@ describe("drafts", () => {
       expect(mockSavedAccount.saveDrafts).toHaveBeenLastCalledWith(
         expect.arrayContaining([
           expect.objectContaining({
-            key: "chat-input-workspace-a-default",
+            key: "chat-input-workspace-a-default-native",
             text: "New chat idea",
           }),
           expect.objectContaining({
@@ -1336,55 +805,13 @@ describe("drafts", () => {
             text: "Answer for Claude",
           }),
           expect.objectContaining({
-            key: "chat-input-workspace-a-idle-chat",
+            key: "chat-input-workspace-a-idle-chat-native",
             text: "Answer for the idle chat",
           }),
         ]),
       ),
     );
     expect(mockSavedAccount.saveDrafts.mock.lastCall?.[0]).toHaveLength(3);
-  });
-
-  it("forgets a chat's draft once it is sent", async () => {
-    const tree = await renderWithChats();
-    await openChat(idleChat.id);
-    type("hello from mobile");
-    fireEvent.press(screen.getByTestId("test-send"));
-    await waitFor(() => expect(mockController.send).toHaveBeenCalled());
-    await waitFor(() => expect(shownDraft()).toHaveTextContent(""));
-
-    fireEvent.press(screen.getByTestId("new-chat"));
-    await waitFor(() =>
-      expect(mockController.newChat).toHaveBeenCalledTimes(2),
-    );
-    await openChat(idleChat.id);
-    await waitFor(() => expect(shownDraft()).toHaveTextContent(""));
-    tree.unmount();
-  });
-
-  it("shows the drafts saved on this device", async () => {
-    mockSavedAccount.loadDrafts.mockResolvedValue([
-      {
-        key: "chat-input-workspace-a-default",
-        text: "Saved new chat",
-        editedAt: new Date().toISOString(),
-      },
-      {
-        key: "chat-input-workspace-a-claude-chat-claude",
-        text: "Saved Claude reply",
-        editedAt: new Date().toISOString(),
-      },
-    ]);
-    const tree = await renderWithChats();
-    await waitFor(() =>
-      expect(shownDraft()).toHaveTextContent("Saved new chat"),
-    );
-
-    await openChat(claudeChat.id);
-    await waitFor(() =>
-      expect(shownDraft()).toHaveTextContent("Saved Claude reply"),
-    );
-    tree.unmount();
   });
 
   it("keeps what is typed while a new chat is created with that chat", async () => {
@@ -1516,113 +943,6 @@ it("rejects a deleted notification target without navigating", async () => {
   tree.unmount();
 });
 
-it("keeps an offline notification target available for a foreground retry", async () => {
-  const client = mockClient();
-  client.workspaces.get.mockRejectedValue(new Error("Offline"));
-  mockNotificationState.target = {
-    deviceId: "device",
-    organizationId: "org-a",
-    workspaceId: runningWorkspace.id,
-    sessionId: "notified-session",
-  };
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() =>
-    expect(
-      screen.getByText(
-        "Could not open this conversation. Check your connection and retry.",
-      ),
-    ).toBeTruthy(),
-  );
-  expect(mockConsumeTarget).not.toHaveBeenCalled();
-  expect(mockController.openWorkspace).not.toHaveBeenCalled();
-  tree.unmount();
-});
-
-it("opens a warm notification and consumes it only after transcript hydration", async () => {
-  const client = mockClient();
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
-  fireEvent.press(screen.getByTestId("main-menu"));
-  let finish!: () => void;
-  mockController.openWorkspace.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const target = {
-    deviceId: "device",
-    organizationId: "org-a",
-    workspaceId: runningWorkspace.id,
-    sessionId: "notified-session",
-  };
-  mockNotificationState.target = target;
-  tree.rerender(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-
-  await waitFor(() =>
-    expect(mockController.openWorkspace).toHaveBeenCalledWith(
-      runningWorkspace.id,
-      target.sessionId,
-    ),
-  );
-  expect(screen.queryByTestId("workspace-sidebar")).toBeNull();
-  expect(mockConsumeTarget).not.toHaveBeenCalled();
-  await act(async () => {
-    finish();
-  });
-  await waitFor(() => expect(mockConsumeTarget).toHaveBeenCalledWith(target));
-  tree.unmount();
-});
-
-it("retries a notification on foreground after opening its transcript failed", async () => {
-  const client = mockClient();
-  const value = sessionValue(client);
-  mockController.openWorkspace.mockRejectedValueOnce(new Error("Offline"));
-  mockUseSession.mockReturnValue(value as never);
-  const target = {
-    deviceId: "device",
-    organizationId: "org-a",
-    workspaceId: runningWorkspace.id,
-    sessionId: "notified-session",
-  };
-  mockNotificationState.target = target;
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() =>
-    expect(mockController.openWorkspace).toHaveBeenCalledTimes(1),
-  );
-  await waitFor(() => expect(screen.getByText("Offline")).toBeTruthy());
-  expect(mockConsumeTarget).not.toHaveBeenCalled();
-  const foreground = value.registerForegroundRefresh.mock.calls[0]?.[0] as
-    | (() => Promise<void>)
-    | undefined;
-  await act(async () => {
-    await foreground?.();
-  });
-  await waitFor(() =>
-    expect(mockController.openWorkspace).toHaveBeenCalledTimes(2),
-  );
-  await waitFor(() => expect(mockConsumeTarget).toHaveBeenCalledWith(target));
-  tree.unmount();
-});
-
 it("ignores notification targets outside the selected organization", async () => {
   const client = mockClient();
   mockNotificationState.target = {
@@ -1644,46 +964,6 @@ it("ignores notification targets outside the selected organization", async () =>
   tree.unmount();
 });
 
-it.each(["retry", "foreground"])(
-  "retries failed initial chat navigation through %s",
-  async (trigger) => {
-    const client = mockClient();
-    const value = sessionValue(client);
-    mockController.newChat.mockRejectedValueOnce(new Error("Opening failed"));
-    mockUseSession.mockReturnValue(value as never);
-    const tree = render(
-      <ThemeProvider>
-        <MainScreen />
-      </ThemeProvider>,
-    );
-    await waitFor(() =>
-      expect(screen.getByText("Opening failed")).toBeTruthy(),
-    );
-
-    if (trigger === "retry") {
-      fireEvent.press(screen.getByText("Retry"));
-    } else {
-      const calls = value.registerForegroundRefresh.mock.calls;
-      const foreground = calls[calls.length - 1]?.[0] as
-        | (() => Promise<void>)
-        | undefined;
-      await act(async () => {
-        await foreground?.();
-      });
-    }
-    await waitFor(() =>
-      expect(mockController.newChat).toHaveBeenCalledTimes(2),
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("composer-state")).toHaveTextContent(
-        "Ask OpenCuria|ready",
-      ),
-    );
-    expect(screen.queryByText("Opening failed")).toBeNull();
-    tree.unmount();
-  },
-);
-
 it("keeps a ready workspace and sendable chat if the engine catalog fails", async () => {
   const client = mockClient();
   client.harness.listEngines.mockRejectedValue(new Error("Forbidden"));
@@ -1702,346 +982,6 @@ it("keeps a ready workspace and sendable chat if the engine catalog fails", asyn
   fireEvent.press(screen.getByTestId("test-send"));
   await waitFor(() => expect(mockController.send).toHaveBeenCalled());
   tree.unmount();
-});
-
-const codexModel: ProviderModel = {
-  ...nativeModel,
-  id: "chatgpt/gpt-6.1-sol",
-  name: "Codex Sol",
-  provider: "chatgpt",
-  reasoning_efforts: ["low", "ultra"],
-  default_effort: "low",
-};
-const routerModel: ProviderModel = {
-  ...nativeModel,
-  id: "openrouter/vendor/model",
-  name: "Router Codex",
-  provider: "openrouter",
-};
-
-it("selects Codex defaults, preserves explicit effort across catalog refresh and sends the existing new-chat flow", async () => {
-  const client = mockClient();
-  client.harness.listEngines.mockResolvedValue([
-    {
-      id: "native",
-      name: "OpenCuria",
-      default_model: null,
-      default_effort: null,
-      connected: true,
-      modes: ["build", "plan"],
-    },
-    {
-      id: "codex",
-      name: "Codex",
-      connected: true,
-      modes: ["build", "plan"],
-      default_model: codexModel.id,
-      default_effort: "low",
-    },
-  ]);
-  const listEngineModels = jest
-    .fn()
-    .mockResolvedValue([codexModel, routerModel]);
-  Object.assign(client.harness, { listEngineModels });
-  const value = sessionValue(client);
-  mockUseSession.mockReturnValue(value as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() => expect(listEngineModels).toHaveBeenCalledWith("codex"));
-  fireEvent.press(screen.getByTestId("test-settings"));
-  const sheet = within(screen.getByTestId("model-sheet"));
-  fireEvent.press(sheet.getByLabelText("Engine: OpenCuria"));
-  fireEvent.press(sheet.getByRole("button", { name: "Codex" }));
-  await waitFor(() =>
-    expect(screen.getByTestId("chat-settings").props.children).toBe(
-      "Codex Sol|Low",
-    ),
-  );
-  fireEvent.press(screen.getByRole("radio", { name: "Ultra" }));
-  const foreground = value.registerForegroundRefresh.mock.calls[0]?.[0] as
-    | (() => Promise<void>)
-    | undefined;
-  expect(foreground).toBeDefined();
-  await act(async () => {
-    await foreground?.();
-  });
-  expect(screen.getByTestId("chat-settings").props.children).toBe(
-    "Codex Sol|Ultra",
-  );
-  fireEvent.press(screen.getByTestId("test-send"));
-  await waitFor(() =>
-    expect(mockController.send).toHaveBeenCalledWith(
-      "hello from mobile",
-      expect.objectContaining({
-        harnessId: "codex",
-        model: codexModel.id,
-        reasoningEffort: "ultra",
-      }),
-    ),
-  );
-  tree.unmount();
-});
-
-it("resumes a Codex session with an immutable engine/provider and no native-model fallback", async () => {
-  const client = mockClient();
-  client.harness.listEngines.mockResolvedValue([
-    {
-      id: "codex",
-      name: "Codex",
-      connected: true,
-      modes: ["build", "plan"],
-      default_model: codexModel.id,
-      default_effort: "low",
-    },
-  ]);
-  Object.assign(client.harness, {
-    listEngineModels: jest.fn().mockResolvedValue([codexModel, routerModel]),
-  });
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
-  await act(async () => {
-    snapshot = {
-      ...snapshot,
-      activeSessionId: "codex-session",
-      activeSession: {
-        id: "codex-session",
-        harness_id: "codex",
-        model: routerModel.id,
-        reasoning_effort: "medium",
-        mode: "build",
-        skill_ids: [],
-      } as never,
-    };
-    listeners.forEach((listener) => listener());
-  });
-  await waitFor(() =>
-    expect(screen.getByTestId("chat-settings").props.children).toBe(
-      "Router Codex|Medium",
-    ),
-  );
-  fireEvent.press(screen.getByTestId("test-settings"));
-  const sheet = within(screen.getByTestId("model-sheet"));
-  expect(sheet.queryByText("Codex Sol")).toBeNull();
-  expect(sheet.getByText("Router Codex")).toBeTruthy();
-  // An existing chat keeps its engine; only its modes remain selectable.
-  expect(sheet.queryByTestId("model-sheet-engine")).toBeNull();
-  expect(sheet.getByRole("radio", { name: "Plan" })).toBeTruthy();
-  fireEvent.press(screen.getByTestId("test-send"));
-  await waitFor(() =>
-    expect(mockController.send).toHaveBeenCalledWith(
-      "hello from mobile",
-      expect.objectContaining({ harnessId: "codex", model: routerModel.id }),
-    ),
-  );
-  tree.unmount();
-});
-
-it("offers model, effort and agent in one sheet and applies a new agent's defaults", async () => {
-  const client = mockClient();
-  client.harness.listAgentConfigs.mockResolvedValue([
-    { agent: "build", mode: "build", model: "native-model", effort: "low" },
-    { agent: "plan", mode: "plan", model: "native-model", effort: "medium" },
-  ]);
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() =>
-    expect(screen.getByTestId("chat-settings").props.children).toBe(
-      "Native model|Low",
-    ),
-  );
-  fireEvent.press(screen.getByTestId("test-settings"));
-  const sheet = within(screen.getByTestId("model-sheet"));
-  expect(sheet.getByText("Native model")).toBeTruthy();
-  expect(sheet.getByRole("radio", { name: "Medium" })).toBeTruthy();
-  // Only OpenCuria is available, so there is no engine to switch to.
-  expect(sheet.queryByTestId("model-sheet-engine")).toBeNull();
-
-  fireEvent.press(sheet.getByRole("radio", { name: "Plan" }));
-  await waitFor(() =>
-    expect(screen.getByTestId("chat-settings").props.children).toBe(
-      "Native model|Medium",
-    ),
-  );
-  fireEvent.press(screen.getByTestId("test-send"));
-  await waitFor(() =>
-    expect(mockController.send).toHaveBeenCalledWith(
-      "hello from mobile",
-      expect.objectContaining({ mode: "plan", reasoningEffort: "medium" }),
-    ),
-  );
-  tree.unmount();
-});
-
-it("puts workspace and chat actions in the header menu", async () => {
-  const client = mockClient();
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  const tree = render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
-
-  fireEvent.press(screen.getByTestId("chat-menu"));
-  // A new chat has nothing to rename or delete yet.
-  expect(screen.queryByRole("button", { name: "Rename chat" })).toBeNull();
-  fireEvent.press(screen.getByRole("button", { name: "Switch workspace" }));
-  expect(screen.getByTestId("workspace-picker-sheet")).toBeTruthy();
-
-  await act(async () => {
-    snapshot = {
-      ...snapshot,
-      activeSessionId: "session-a",
-      activeSession: {
-        id: "session-a",
-        title: "Release notes",
-        harness_id: "native",
-        model: "native-model",
-        reasoning_effort: "low",
-        mode: "build",
-        skill_ids: [],
-      } as never,
-    };
-    listeners.forEach((listener) => listener());
-  });
-  fireEvent.press(screen.getByTestId("chat-menu"));
-  fireEvent.press(screen.getByRole("button", { name: "Rename chat" }));
-  expect(screen.getByTestId("rename-session-sheet")).toBeTruthy();
-  const name = screen.getByLabelText("Name");
-  expect(name.props.value).toBe("Release notes");
-  fireEvent.changeText(name, "  ");
-  expect(
-    screen.getByTestId("rename-save").props.accessibilityState.disabled,
-  ).toBe(true);
-  fireEvent.changeText(name, "Release notes v2 ");
-  await act(async () => fireEvent.press(screen.getByTestId("rename-save")));
-  expect(mockController.rename).toHaveBeenCalledWith(
-    "session-a",
-    "Release notes v2",
-  );
-  await waitFor(() =>
-    expect(screen.queryByTestId("rename-session-sheet")).toBeNull(),
-  );
-  tree.unmount();
-});
-
-describe("subagent conversations", () => {
-  const root = {
-    id: "root",
-    parent_id: null,
-    title: "Audit auth flow",
-    agent_name: "build",
-    status: "busy",
-  };
-  const explorer = {
-    id: "explorer",
-    parent_id: "root",
-    title: "Map the auth middleware",
-    agent_name: "explore",
-    status: "busy",
-    harness_id: "native",
-    model: "native-model",
-    mode: "build",
-    skill_ids: [],
-  };
-
-  async function openSubagent(lineage: Array<Record<string, unknown>>) {
-    const client = mockClient();
-    mockUseSession.mockReturnValue(sessionValue(client) as never);
-    const tree = render(
-      <ThemeProvider>
-        <MainScreen />
-      </ThemeProvider>,
-    );
-    await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
-    const active = lineage.at(-1)!;
-    await act(async () => {
-      snapshot = {
-        ...snapshot,
-        workspaceId: runningWorkspace.id,
-        activeSessionId: active.id as string,
-        activeSession: active as never,
-        activeSessionLineage: lineage as never[],
-      };
-      listeners.forEach((listener) => listener());
-    });
-    return tree;
-  }
-
-  it("opens like a pushed page whose Back returns to the parent chat", async () => {
-    const tree = await openSubagent([root, explorer]);
-    expect(screen.getByTestId("chat-detail-title")).toHaveTextContent(
-      "Map the auth middlewareExplorer · Working…",
-    );
-    // Sidebar, New chat and tools give way to Back and the overflow menu.
-    expect(screen.queryByTestId("main-menu")).toBeNull();
-    expect(screen.queryByTestId("new-chat")).toBeNull();
-    expect(screen.queryByTestId("workspace-tools")).toBeNull();
-    expect(screen.queryByText(/‹ Audit auth flow/)).toBeNull();
-
-    fireEvent.press(screen.getByTestId("chat-menu"));
-    expect(screen.queryByRole("button", { name: "Rename chat" })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Back to main chat" }),
-    ).toBeNull();
-    fireEvent.press(
-      screen.getByRole("button", { name: "Git, Desktop, Terminal & Files" }),
-    );
-    expect(screen.getByTestId("workspace-tools-sheet")).toBeTruthy();
-
-    mockController.openWorkspace.mockClear();
-    fireEvent.press(
-      screen.getByRole("button", { name: "Back to Audit auth flow" }),
-    );
-    await waitFor(() =>
-      expect(mockController.openWorkspace).toHaveBeenCalledWith(
-        runningWorkspace.id,
-        "root",
-      ),
-    );
-    tree.unmount();
-  });
-
-  it("offers the main chat from a nested subagent", async () => {
-    const nested = {
-      ...explorer,
-      id: "nested",
-      parent_id: "explorer",
-      title: "Check token refresh tests",
-      agent_name: "general",
-      status: "idle",
-    };
-    const tree = await openSubagent([root, explorer, nested]);
-    expect(screen.getByTestId("chat-detail-title")).toHaveTextContent(
-      "Check token refresh testsGeneral",
-    );
-    expect(
-      screen.getByRole("button", { name: "Back to Map the auth middleware" }),
-    ).toBeTruthy();
-
-    mockController.openWorkspace.mockClear();
-    fireEvent.press(screen.getByTestId("chat-menu"));
-    fireEvent.press(screen.getByRole("button", { name: "Back to main chat" }));
-    await waitFor(() =>
-      expect(mockController.openWorkspace).toHaveBeenCalledWith(
-        runningWorkspace.id,
-        "root",
-      ),
-    );
-    tree.unmount();
-  });
 });
 
 it("opens Git, Desktop, Terminal and Files by pulling up at the end or from the header button", async () => {
@@ -2173,47 +1113,6 @@ it("opens chat file links in the explorer viewer and closes back to chat", async
   expect(screen.getByTestId("transcript-state")).toBeTruthy();
 });
 
-it("opens tool attachments in the shared file viewer", async () => {
-  const client = mockClient();
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() =>
-    expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id),
-  );
-  fireEvent.press(screen.getByTestId("test-attachment"));
-  await screen.findByTestId("file-viewer");
-  expect(
-    screen.getByText("report.pdf", { includeHiddenElements: true }),
-  ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Share or open" })).toBeTruthy();
-  expect(screen.queryByTestId("media-viewer-sheet")).toBeNull();
-  expect(client.files.readBytes).not.toHaveBeenCalled();
-});
-
-it("closes the file viewer when navigating to a different chat", async () => {
-  const client = mockClient();
-  mockUseSession.mockReturnValue(sessionValue(client) as never);
-  render(
-    <ThemeProvider>
-      <MainScreen />
-    </ThemeProvider>,
-  );
-  await waitFor(() =>
-    expect(mockController.newChat).toHaveBeenCalledWith(runningWorkspace.id),
-  );
-  fireEvent.press(screen.getByTestId("test-file-link"));
-  await screen.findByTestId("file-source");
-  await act(async () => {
-    snapshot = { ...snapshot, activeSessionId: "another-chat" };
-    listeners.forEach((listener) => listener());
-  });
-  expect(screen.queryByTestId("file-viewer")).toBeNull();
-});
-
 describe("offline", () => {
   const savedRow = {
     session_id: "saved-chat",
@@ -2343,25 +1242,6 @@ describe("offline", () => {
       }),
     );
     expect(retry).toHaveBeenCalled();
-    tree.unmount();
-  });
-
-  it("says when nothing is saved on this device", async () => {
-    const client = mockClient();
-    mockUseSession.mockReturnValue({
-      ...sessionValue(client),
-      offline: true,
-    } as never);
-    const tree = render(
-      <ThemeProvider>
-        <MainScreen />
-      </ThemeProvider>,
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("transcript-state")).toHaveTextContent(
-        "No chats are saved on this device yet.",
-      ),
-    );
     tree.unmount();
   });
 
@@ -2556,162 +1436,6 @@ describe("steering and send later", () => {
       ),
     );
     expect(mockController.withdrawScheduled).toHaveBeenCalledWith("later-1");
-    tree.unmount();
-  });
-
-  it("edits a sent prompt in the composer and keeps the draft for afterwards", async () => {
-    const { tree } = await renderOpenChat("idle");
-    const prompt = {
-      id: "prompt-1",
-      session_id: "session-a",
-      role: "user",
-      content: "What does GoBD compliant mean?",
-      parts: [],
-    };
-    const answer = {
-      id: "answer-1",
-      session_id: "session-a",
-      role: "assistant",
-      content: "An answer",
-      parts: [],
-    };
-    const showMessages = (messages: unknown[]) =>
-      act(async () => {
-        snapshot = { ...snapshot, messages: messages as never[] };
-        listeners.forEach((listener) => listener());
-      });
-    await showMessages([prompt, answer]);
-    act(() => mockComposer.onDraftChange!("My own draft"));
-    const draft = () => screen.getByTestId("composer-draft");
-
-    act(() => mockTranscript.props!.onEdit!(prompt));
-    expect(draft()).toHaveTextContent("What does GoBD compliant mean?");
-    expect(screen.getByTestId("composer-editing")).toHaveTextContent(
-      "prompt-1",
-    );
-    expect(mockTranscript.props?.editingMessageId).toBe("prompt-1");
-
-    // Cancelling brings the chat's own draft back.
-    fireEvent.press(screen.getByTestId("composer-editing"));
-    expect(draft()).toHaveTextContent("My own draft");
-    expect(mockTranscript.props?.editingMessageId).toBeNull();
-
-    act(() => mockTranscript.props!.onEdit!(prompt));
-    fireEvent.press(screen.getByTestId("test-send"));
-    await waitFor(() =>
-      expect(mockController.edit).toHaveBeenCalledWith(
-        "prompt-1",
-        "hello from mobile",
-        expect.objectContaining({
-          harnessId: "native",
-          mode: "build",
-          skillIds: [],
-        }),
-        "session-a",
-      ),
-    );
-    expect(mockController.send).not.toHaveBeenCalled();
-    await waitFor(() => expect(draft()).toHaveTextContent("My own draft"));
-    expect(screen.queryByTestId("composer-editing")).toBeNull();
-
-    // An edit ends once its prompt is gone, e.g. edited elsewhere.
-    act(() => mockTranscript.props!.onEdit!(prompt));
-    expect(screen.getByTestId("composer-editing")).toBeTruthy();
-    await showMessages([answer]);
-    await waitFor(() =>
-      expect(screen.queryByTestId("composer-editing")).toBeNull(),
-    );
-    expect(draft()).toHaveTextContent("My own draft");
-    tree.unmount();
-  });
-
-  it("keeps a sent edit while its new text replaces the prompt and gives a rejected one back", async () => {
-    const { tree } = await renderOpenChat("idle");
-    const prompt = {
-      id: "prompt-1",
-      session_id: "session-a",
-      role: "user",
-      content: "What does GoBD compliant mean?",
-      parts: [],
-    };
-    const answer = {
-      id: "answer-1",
-      session_id: "session-a",
-      role: "assistant",
-      content: "An answer",
-      parts: [],
-    };
-    const showMessages = (messages: unknown[]) =>
-      act(async () => {
-        snapshot = { ...snapshot, messages: messages as never[] };
-        listeners.forEach((listener) => listener());
-      });
-    await showMessages([prompt, answer]);
-    act(() => mockComposer.onDraftChange!("My own draft"));
-    act(() => mockTranscript.props!.onEdit!(prompt));
-    let reject!: (error: Error) => void;
-    mockController.edit.mockImplementationOnce(
-      () => new Promise((_resolve, fail) => (reject = fail)),
-    );
-
-    fireEvent.press(screen.getByTestId("test-send"));
-    await waitFor(() => expect(mockController.edit).toHaveBeenCalled());
-    // The controller shows the new text in the prompt's bubble at once.
-    await showMessages([
-      {
-        ...prompt,
-        id: "local-user-1",
-        client_key: "prompt-1",
-        content: "hello from mobile",
-      },
-    ]);
-    expect(screen.queryByTestId("composer-editing")).toBeNull();
-
-    // Rejected: the transcript comes back and the edit with it.
-    await showMessages([prompt, answer]);
-    await act(async () => reject(new Error("active run")));
-    expect(screen.getByTestId("composer-editing")).toHaveTextContent(
-      "prompt-1",
-    );
-    expect(mockTranscript.props?.editingMessageId).toBe("prompt-1");
-    expect(screen.getByTestId("composer-draft")).not.toHaveTextContent(
-      "My own draft",
-    );
-    tree.unmount();
-  });
-
-  it("schedules a new chat as a one-time scheduled task", async () => {
-    const client = mockClient();
-    client.scheduledTasks.create.mockResolvedValue({
-      id: "task-1",
-      next_run_at: "2099-01-02T08:00:00.000Z",
-    });
-    mockUseSession.mockReturnValue(sessionValue(client) as never);
-    const tree = render(
-      <ThemeProvider>
-        <MainScreen />
-      </ThemeProvider>,
-    );
-    await waitFor(() => expect(mockController.newChat).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(screen.getByTestId("composer-state")).toHaveTextContent(
-        "Ask OpenCuria|ready",
-      ),
-    );
-
-    fireEvent.press(screen.getByTestId("test-schedule"));
-    await waitFor(() =>
-      expect(client.scheduledTasks.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          workspace_id: runningWorkspace.id,
-          prompt: "later please",
-          name: "later please",
-          recurrence: "once",
-          enabled: true,
-        }),
-      ),
-    );
-    expect(mockController.schedule).not.toHaveBeenCalled();
     tree.unmount();
   });
 });

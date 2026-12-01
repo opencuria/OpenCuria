@@ -28,7 +28,7 @@ import {
   type ChatMediaResolver,
 } from "./useWorkspaceMedia";
 import type { PromptRun } from "./promptBlocks";
-import { shortFileName } from "./composerDisplay";
+import { shortFileName } from "./composer/composerDisplay";
 
 /** Type of the prompt text; chips are sized against it. */
 const PROMPT_FONT = 17;

@@ -6,12 +6,9 @@ import React, {
   useState,
 } from "react";
 import { Modal, Platform, View } from "react-native";
-import type {
-  AuthUser,
-  OpenCuriaClient,
-  Organization,
-  Workspace,
-} from "@opencuria/client";
+import type { AuthUser, Organization } from "@opencuria/client/types/account";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { useTheme } from "../ui/theme";
 import { ToastHost } from "../ui/ToastHost";
 import { isOrganizationAdmin } from "./profile";

@@ -10,9 +10,13 @@ import pytest
 from apps.licensing.models import WindowsLicensePolicy, WindowsWorkspaceLicense
 from apps.licensing.tests.factories import create, product_key, settle
 from apps.runners.enums import TaskType, WorkspaceStatus
-from apps.runners.models import LifecycleCommand, Task, Workspace
-from apps.runners.operations import OperationRepository
-from apps.runners.repositories import TaskRepository, WorkspaceRepository
+from apps.runners.models.workspaces import (
+    LifecycleCommand,
+    Task,
+    Workspace,
+)
+from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recreate import RecreateService
@@ -114,7 +118,7 @@ def test_heartbeat_observations_other_than_removal_keep_the_seat(runner, member,
     assert _held(workspace)
 
 
-def test_safety_net_frees_only_deleted_workspaces(runner, member, licenses):
+def test_safety_net_frees_only_deleted_workspaces(runner, member, licenses, admission):
     WindowsLicensePolicy.objects.create(
         organization=runner.organization, mode="unlicensed"
     )
@@ -131,8 +135,8 @@ def test_safety_net_frees_only_deleted_workspaces(runner, member, licenses):
     # A deletion recorded without releasing (e.g. before licensing existed).
     Workspace.objects.filter(pk=deleted.pk).update(status=WorkspaceStatus.DELETED)
 
-    assert licenses.release_deleted() == 1
-    assert licenses.release_deleted() == 0
+    assert admission.release_deleted() == 1
+    assert admission.release_deleted() == 0
 
     assert not _held(deleted)
     assert all(_held(workspace) for workspace in kept.values())

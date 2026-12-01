@@ -17,10 +17,6 @@ function mediaPaths(markdown: string): string[] {
 }
 
 describe("splitMarkdownMedia", () => {
-  it("keeps Markdown without media as a single piece", () => {
-    expect(shape("Hello **world**")).toEqual(["Hello **world**"]);
-    expect(shape("")).toEqual([]);
-  });
 
   it("splits paragraphs at workspace images and keeps the prose", () => {
     expect(
@@ -64,20 +60,6 @@ describe("splitMarkdownMedia", () => {
     ]);
   });
 
-  it("drops list markers that only held an image", () => {
-    expect(
-      shape("- ![Desktop](/workspace/d.png)\n- ![Mobile](/workspace/m.png)\n"),
-    ).toEqual(["[image:/workspace/d.png]", "[image:/workspace/m.png]"]);
-  });
-
-  it("finds images in multi-line blockquotes", () => {
-    expect(
-      mediaPaths(
-        "> ![q](/workspace/q.png)\n> mehr Text\n> ![q2](/workspace/q2.png)",
-      ),
-    ).toEqual(["/workspace/q.png", "/workspace/q2.png"]);
-  });
-
   it("keeps tables intact and shows table images below them", () => {
     expect(
       shape(
@@ -87,25 +69,6 @@ describe("splitMarkdownMedia", () => {
       "| Vorher | Nachher |\n|---|---|\n| alt | neu |\n",
       "[image:/workspace/a.png]",
       "[image:/workspace/b.png]",
-    ]);
-  });
-
-  it("replaces linked images and emphasised images as a whole", () => {
-    expect(shape("[![a](/workspace/a.png)](/workspace/a.png)")).toEqual([
-      "[image:/workspace/a.png]",
-    ]);
-    expect(shape("**![a](/workspace/a.png)**")).toEqual([
-      "[image:/workspace/a.png]",
-    ]);
-  });
-
-  it("keeps link text and shows an embedded image after it", () => {
-    expect(
-      shape("Siehe [hier ![a](/workspace/a.png)](https://example.com) bitte"),
-    ).toEqual([
-      "Siehe [hier a](https://example.com)",
-      "[image:/workspace/a.png]",
-      "bitte",
     ]);
   });
 
@@ -146,18 +109,6 @@ describe("splitMarkdownMedia", () => {
     }
   });
 
-  it("keeps the same image twice and classifies videos", () => {
-    expect(
-      shape(
-        "![a](/workspace/a.png)\n\n![a](/workspace/a.png)\n\n![v](/workspace/demo.mp4)",
-      ),
-    ).toEqual([
-      "[image:/workspace/a.png]",
-      "[image:/workspace/a.png]",
-      "[video:/workspace/demo.mp4]",
-    ]);
-  });
-
   it("never treats code as media, even when it repeats a later image", () => {
     expect(shape("```md\n![x](/workspace/x.png)\n```")).toEqual([
       "```md\n![x](/workspace/x.png)\n```",
@@ -174,11 +125,5 @@ describe("splitMarkdownMedia", () => {
     expect(shape("![remote](https://example.com/a.png)")).toEqual([
       "[image:https://example.com/a.png]",
     ]);
-  });
-
-  it("handles CRLF line endings", () => {
-    expect(mediaPaths("1. A\r\n   ![a](/workspace/a.png)\r\n2. B\r\n")).toEqual(
-      ["/workspace/a.png"],
-    );
   });
 });

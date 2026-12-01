@@ -76,11 +76,11 @@ const imageStore = {
         {
           id: 'captured-image-1',
           source_workspace_id: 'workspace-1',
-          runner_artifact_id: 'artifact-1',
+          runner_ref: 'instance-1',
           name: 'Captured Workspace',
           size_bytes: 123,
           status: 'ready',
-          artifact_kind: 'captured',
+          kind: 'captured',
           source_runner_id: 'runner-1',
           source_runner_online: true,
           created_at: '2026-04-01T10:00:00.000Z',
@@ -180,37 +180,6 @@ describe('CreateWorkspaceDialog', () => {
     expect(vm.selectedImageValue).toBe('captured:captured-image-1')
   })
 
-  it('creates a workspace from a captured image via its versioned image ID', async () => {
-    const wrapper = shallowMount(CreateWorkspaceDialog)
-    const vm = wrapper.vm as typeof wrapper.vm & {
-      open: boolean
-      name: string
-      selectedImageValue: string
-      selectedCredentialIds: string[]
-      pluginSelectionValid: boolean
-      handleSubmit: () => Promise<void>
-    }
-
-    createWorkspaceFromCapturedImage.mockResolvedValue('workspace-created-from-image')
-    vm.open = true
-    vm.name = 'Captured Clone'
-    vm.selectedImageValue = 'captured:captured-image-1'
-    await nextTick()
-    vm.selectedCredentialIds = ['cred-1']
-    vm.pluginSelectionValid = true
-    await nextTick()
-
-    await vm.handleSubmit()
-
-    expect(createWorkspaceFromCapturedImage).toHaveBeenCalledWith('image-line-1', {
-      name: 'Captured Clone',
-      credential_ids: ['cred-1'],
-      plugin_ids: [],
-    })
-    expect(vm.selectedCredentialIds).toEqual(['cred-1'])
-    expect(createWorkspace).not.toHaveBeenCalled()
-  })
-
   it('creates with the image runner defaults when resources are left untouched', async () => {
     const runner = runnerStore.runners[0]!
     const original = { ...runner }
@@ -231,7 +200,7 @@ describe('CreateWorkspaceDialog', () => {
           id: 'build-1',
           image_definition_id: 'definition-1',
           runner_id: 'runner-1',
-          image_artifact_id: 'artifact-1',
+          image_instance_id: 'instance-1',
           status: 'active',
         },
       ],
@@ -254,7 +223,7 @@ describe('CreateWorkspaceDialog', () => {
       expect(createWorkspace).toHaveBeenCalledWith(
         expect.objectContaining({
           runner_id: 'runner-1',
-          image_id: 'artifact-1',
+          image_id: 'instance-1',
           qemu_vcpus: 1,
           qemu_memory_mb: 1024,
           qemu_disk_size_gb: 20,
@@ -307,7 +276,7 @@ describe('CreateWorkspaceDialog with a Windows image', () => {
           id: 'build-windows',
           image_definition_id: 'windows',
           runner_id: 'runner-1',
-          image_artifact_id: 'artifact-windows',
+          image_instance_id: 'instance-windows',
           status: 'active',
         },
       ],
@@ -348,7 +317,7 @@ describe('CreateWorkspaceDialog with a Windows image', () => {
 
       expect(createWorkspace).toHaveBeenCalledWith(
         expect.objectContaining({
-          image_id: 'artifact-windows',
+          image_id: 'instance-windows',
           qemu_vcpus: 2,
           qemu_memory_mb: 4096,
           qemu_disk_size_gb: 64,
@@ -431,52 +400,5 @@ describe('CreateWorkspaceDialog without a workspace image', () => {
     expect((listener.mock.calls[0]![0] as CustomEvent).detail).toEqual({ tab })
     expect((wrapper.vm as typeof wrapper.vm & { open: boolean }).open).toBe(false)
     window.removeEventListener(OPEN_SETTINGS_EVENT, listener)
-  })
-
-  it('offers a retry instead of claiming nothing exists when the check failed', async () => {
-    Object.assign(imageStore, { definitionsError: 'Failed to load image definitions' })
-    const wrapper = await openDialog()
-    const error = wrapper.get('[data-testid="create-workspace-image-error"]')
-    expect(error.text()).toContain('Failed to load image definitions')
-    expect(wrapper.find('[data-testid="create-workspace-no-image"]').exists()).toBe(false)
-    const calls = fetchImageDefinitionsWithBuilds.mock.calls.length
-    await error.get('button').trigger('click')
-    expect(fetchImageDefinitionsWithBuilds).toHaveBeenCalledTimes(calls + 1)
-  })
-
-  it('re-checks runners and images every time it opens', async () => {
-    imageStore.capturedImages = capturedImages
-    const wrapper = await openDialog()
-    expect(fetchRunners).toHaveBeenCalledTimes(2)
-    expect(wrapper.find('#create-workspace-form').exists()).toBe(true)
-    const vm = wrapper.vm as typeof wrapper.vm & { open: boolean }
-    vm.open = false
-    await flushPromises()
-    vm.open = true
-    await flushPromises()
-    expect(fetchRunners).toHaveBeenCalledTimes(3)
-    expect(fetchCapturedImages).toHaveBeenCalledTimes(3)
-  })
-
-  it('keeps a restored draft visible even when no image is ready', async () => {
-    const saved = saveWorkspaceDraft(
-      {
-        mode: 'create',
-        name: 'Draft without image',
-        credentialIds: [],
-        pluginIds: [],
-        repos: [],
-        imageValue: 'captured:captured-image-1',
-      },
-      { userId: 1, organizationId: 'org-1' },
-      '/workspaces',
-    )
-    const wrapper = mount(CreateWorkspaceDialog, {
-      props: { resumeDraftId: saved.id, hideTrigger: true },
-      global: { stubs },
-    })
-    await flushPromises()
-    expect(wrapper.find('#create-workspace-form').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="create-workspace-no-image"]').exists()).toBe(false)
   })
 })

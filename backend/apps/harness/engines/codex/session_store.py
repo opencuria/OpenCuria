@@ -120,8 +120,7 @@ class CodexSessionStore:
         if entry["uuid"] != entry["generation"]:
             raise ValueError("Invalid Codex checkpoint generation")
         validate_snapshot(entry["snapshot"], home)
-        # Checkpoints stored before media stripping restore without image bytes.
-        return {**entry, "snapshot": strip_snapshot_media(entry["snapshot"])}
+        return entry
 
     async def save(
         self, external_id: str, generation: str, snapshot: dict[str, Any]
@@ -240,3 +239,29 @@ async def materialize_skills(
         hashlib.sha256(payload).hexdigest(),
     )
     await state_action(accessor, "skills", home)
+
+
+async def prepare_home(
+    accessor: WorkspaceAccessor,
+    home: str,
+    *,
+    store: CodexSessionStore | None,
+    external_id: str,
+    generation: Any,
+    skills: Any,
+) -> None:
+    """Restore the thread's checkpoint into *home* (or start fresh) with skills."""
+    if external_id:
+        if store is None:
+            raise CodexRecoveryError(
+                "Codex resume checkpoint unavailable; fork or start a new conversation"
+            )
+        checkpoint = await store.load(external_id, home)
+        if checkpoint["generation"] != generation:
+            raise CodexRecoveryError(
+                "Codex checkpoint generation mismatch; fork or start a new conversation"
+            )
+        await restore_snapshot(accessor, home, checkpoint["snapshot"])
+    else:
+        await state_action(accessor, "fresh", home)
+    await materialize_skills(accessor, home, skills)

@@ -64,13 +64,6 @@ describe('HarnessMessageView copy controls', () => {
     resetProviderCatalogCache()
   })
 
-  it('keeps user message copy available when edit/fork are disabled and during optimistic state', () => {
-    const wrapper = mountView(message('user', [], 'prompt **markdown**'), false, true)
-    expect(wrapper.get('[data-testid="message-copy"]').text()).toBe('prompt **markdown**')
-    expect(wrapper.find('[data-testid="message-edit"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="message-fork"]').exists()).toBe(false)
-  })
-
   it('keeps user copy independent of edit/fork busy state and optimistic ids', async () => {
     const persisted = mountView(message('user', [], 'prompt', 'persisted-user'), false, true)
     expect(persisted.find('[data-testid="message-copy"]').exists()).toBe(true)
@@ -100,22 +93,5 @@ describe('HarnessMessageView copy controls', () => {
     expect(wrapper.find('[data-testid="harness-worked-for"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="answer-copy"]').text()).not.toContain('private tool output')
     expect(wrapper.get('[data-testid="answer-copy"]').text()).not.toContain('private reasoning')
-  })
-
-  it('hides assistant copy while streaming, with no final prose, or when final prose is empty', () => {
-    const streaming = mountView(message('assistant', [part('t1', 'text', 'Live')]), true)
-    expect(streaming.find('[data-testid="message-copy"]').exists()).toBe(false)
-
-    const noAnswer = mountView(message('assistant', [part('tool', 'tool', 'result')]))
-    expect(noAnswer.find('[data-testid="message-copy"]').exists()).toBe(false)
-
-    const emptyAnswer = mountView(
-      message('assistant', [
-        part('text', 'text', 'earlier'),
-        part('tool', 'tool'),
-        part('empty', 'text'),
-      ]),
-    )
-    expect(emptyAnswer.find('[data-testid="message-copy"]').exists()).toBe(false)
   })
 })

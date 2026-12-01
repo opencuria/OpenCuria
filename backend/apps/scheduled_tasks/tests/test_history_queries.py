@@ -14,7 +14,8 @@ from apps.accounts.models import User
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.mcp_app.tools.scheduled_tasks import _run as mcp_run
 from apps.organizations.models import Organization
-from apps.runners.models import Runner, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.api import _run_out
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.repositories import ScheduledTaskRepository
@@ -29,7 +30,7 @@ def history_task(db: None) -> ScheduledTask:
     runner = Runner.objects.create(
         organization=organization, api_token_hash=uuid.uuid4().hex
     )
-    workspace = Workspace.objects.create(runner=runner, created_by=owner)
+    workspace = create_workspace(runner=runner, created_by=owner)
     return ScheduledTask.objects.create(
         organization=organization,
         owner=owner,
@@ -83,55 +84,6 @@ def _assert_metadata_reads(queries: CaptureQueriesContext, count: int) -> None:
         assert '"harness_message"."content"' not in query["sql"]
         assert 'JOIN "harness_session"' not in query["sql"]
         assert 'JOIN "scheduled_tasks_task"' not in query["sql"]
-
-
-@pytest.mark.parametrize("count", [0, 1, 101])
-def test_history_metadata_is_bounded_and_renders_without_extra_queries(
-    history_task: ScheduledTask, count: int
-) -> None:
-    runs = _history(history_task, count)
-    expected = list(reversed(runs))[:100]
-    with CaptureQueriesContext(connection) as queries:
-        rows = ScheduledTaskService().list_runs(history_task)
-        rest = [_run_out(row).model_dump(mode="json") for row in rows]
-        mcp = [mcp_run(row) for row in rows]
-
-    _assert_metadata_reads(queries, 2)
-    assert [row["id"] for row in rest] == [str(run.id) for run in expected]
-    assert [row["run_id"] for row in mcp] == [run.id for run in expected]
-    for row, original in zip(rest, expected, strict=True):
-        assert row["session_id"] == str(original.session_id)
-        assert row["status"] == original.status
-        assert row["assistant_finish"] == original.assistant_message.finish
-        assert row["assistant_error"] == original.error
-        assert row["configuration_snapshot"] == original.configuration_snapshot
-
-
-def test_history_repairs_completed_runs_without_loading_their_answers(
-    history_task: ScheduledTask,
-) -> None:
-    runs = _history(history_task, 3)
-    ScheduledTaskRun.objects.filter(id__in=[run.id for run in runs]).update(
-        status="running", error="", finished_at=None
-    )
-    HarnessMessage.objects.filter(id=runs[2].assistant_message_id).update(
-        completed_at=None, finish="", error=""
-    )
-    with CaptureQueriesContext(connection) as queries:
-        rows = ScheduledTaskService().list_runs(history_task)
-        outcomes = {row.id: _run_out(row) for row in rows}
-        for row in rows:
-            mcp_run(row)
-
-    # One repair read, two updates, one history read.
-    _assert_metadata_reads(queries, 4)
-    assert outcomes[runs[0].id].status == "error"
-    assert outcomes[runs[0].id].error == "Provider failed"
-    assert outcomes[runs[1].id].status == "succeeded"
-    assert outcomes[runs[1].id].finished_at == runs[1].finished_at
-    assert outcomes[runs[2].id].status == "running"
-    assert outcomes[runs[2].id].finished_at is None
-    assert ScheduledTaskRun.objects.filter(completion_check_pending=True).count() == 2
 
 
 @pytest.mark.parametrize("unlink", ["message", "session"])

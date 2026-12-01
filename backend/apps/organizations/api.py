@@ -9,12 +9,14 @@ from __future__ import annotations
 import uuid
 
 from django.http import HttpRequest
-from ninja import Router
+from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 
+from .models import Organization
 from .schemas import (
     OrganizationCreateIn,
     OrganizationOut,
@@ -29,6 +31,18 @@ def _get_service() -> OrganizationService:
     return OrganizationService()
 
 
+def _organization_out(org: Organization, role: str) -> OrganizationOut:
+    return OrganizationOut(
+        id=org.id,
+        name=org.name,
+        slug=org.slug,
+        role=role,
+        workspace_auto_stop_timeout_minutes=org.workspace_auto_stop_timeout_minutes,
+        image_versions_to_keep=org.image_versions_to_keep,
+        created_at=org.created_at,
+    )
+
+
 @org_router.post(
     "/",
     response={201: OrganizationOut, 403: dict, 409: dict},
@@ -37,7 +51,7 @@ def _get_service() -> OrganizationService:
 def create_organization(request: HttpRequest, payload: OrganizationCreateIn):
     """Create a new organization. The current user becomes admin."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_WRITE):
-        return 403, {"detail": "API key lacks permission: organizations:write", "code": "permission_denied"}
+        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE.value)
     service = _get_service()
     try:
         org = service.create_organization(
@@ -45,17 +59,9 @@ def create_organization(request: HttpRequest, payload: OrganizationCreateIn):
             user=request.user,
         )
     except ConflictError as e:
-        return 409, {"detail": e.message, "code": e.code}
+        return Status(409, {"detail": e.message, "code": e.code})
 
-    return 201, OrganizationOut(
-        id=org.id,
-        name=org.name,
-        slug=org.slug,
-        role="admin",
-        workspace_auto_stop_timeout_minutes=org.workspace_auto_stop_timeout_minutes,
-        image_versions_to_keep=org.image_versions_to_keep,
-        created_at=org.created_at,
-    )
+    return Status(201, _organization_out(org, "admin"))
 
 
 @org_router.get(
@@ -66,23 +72,15 @@ def create_organization(request: HttpRequest, payload: OrganizationCreateIn):
 def get_organization(request: HttpRequest, org_id: uuid.UUID):
     """Return an organization by ID. User must be a member."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_READ):
-        return 403, {"detail": "API key lacks permission: organizations:read", "code": "permission_denied"}
+        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_READ.value)
     service = _get_service()
     try:
         org = service.get_organization(org_id, request.user)
         role = service.get_user_role(request.user, org_id) or "member"
     except NotFoundError as e:
-        return 404, {"detail": e.message, "code": e.code}
+        return Status(404, {"detail": e.message, "code": e.code})
 
-    return 200, OrganizationOut(
-        id=org.id,
-        name=org.name,
-        slug=org.slug,
-        role=role,
-        workspace_auto_stop_timeout_minutes=org.workspace_auto_stop_timeout_minutes,
-        image_versions_to_keep=org.image_versions_to_keep,
-        created_at=org.created_at,
-    )
+    return Status(200, _organization_out(org, role))
 
 
 @org_router.patch(
@@ -97,10 +95,7 @@ def update_workspace_policy(
 ):
     """Update org-wide workspace inactivity settings."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_WRITE):
-        return 403, {
-            "detail": "API key lacks permission: organizations:write",
-            "code": "permission_denied",
-        }
+        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE.value)
 
     service = _get_service()
     try:
@@ -114,18 +109,10 @@ def update_workspace_policy(
         )
         role = service.get_user_role(request.user, org_id) or "member"
     except NotFoundError as e:
-        return 404, {"detail": e.message, "code": e.code}
+        return Status(404, {"detail": e.message, "code": e.code})
     except ValueError as e:
-        return 400, {"detail": str(e), "code": "validation_error"}
+        return Status(400, {"detail": str(e), "code": "validation_error"})
     except AuthenticationError as e:
-        return 403, {"detail": e.message, "code": e.code}
+        return Status(403, {"detail": e.message, "code": e.code})
 
-    return 200, OrganizationOut(
-        id=org.id,
-        name=org.name,
-        slug=org.slug,
-        role=role,
-        workspace_auto_stop_timeout_minutes=org.workspace_auto_stop_timeout_minutes,
-        image_versions_to_keep=org.image_versions_to_keep,
-        created_at=org.created_at,
-    )
+    return Status(200, _organization_out(org, role))

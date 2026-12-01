@@ -3,16 +3,63 @@
 Runners report scans over Socket.IO; REST exposes the admin views.
 """
 
+import json
+
 from asgiref.sync import sync_to_async
 
 from apps.organizations.services import OrganizationService
 from common.exceptions import NotFoundError
 from common.user_labels import private_workspace_name
 
-from ..inventory_repository import InventoryRepository
-from ..repositories import RunnerRepository
+from ..repositories.inventory import InventoryRepository
+from ..repositories.runners import RunnerRepository
 from .activity import ActivityService
 from .inventory_inspection import InventoryInspectionService
+
+#: Bounds of one runner scan; the shared database never stores larger reports.
+MAX_INVENTORY_RESOURCES = 10_000
+MAX_RESOURCE_REFERENCES = 256
+MAX_SCAN_NOTES = 100
+MAX_JSON_FIELD_BYTES = 64 * 1024
+
+
+def _bounded_json(value: object, *, max_items: int | None = None) -> bool:
+    """Return whether *value* is small enough to persist as a JSON field."""
+    if max_items is not None and (
+        not isinstance(value, list) or len(value) > max_items
+    ):
+        return False
+    try:
+        return len(json.dumps(value)) <= MAX_JSON_FIELD_BYTES
+    except (TypeError, ValueError):
+        return False
+
+
+def is_bounded_inventory(payload: object) -> bool:
+    """Return whether a runner scan stays within the persisted size bounds."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("runtimes"), list):
+        return False
+    for scan in payload["runtimes"]:
+        if not isinstance(scan, dict):
+            return False
+        resources = scan.get("resources")
+        if not isinstance(resources, list) or len(resources) > MAX_INVENTORY_RESOURCES:
+            return False
+        if not _bounded_json(scan.get("errors", []), max_items=MAX_SCAN_NOTES):
+            return False
+        if not _bounded_json(scan.get("filesystems", []), max_items=MAX_SCAN_NOTES):
+            return False
+        for item in resources:
+            if not isinstance(item, dict):
+                return False
+            for key in ("aliases", "dependencies"):
+                if not _bounded_json(
+                    item.get(key, []), max_items=MAX_RESOURCE_REFERENCES
+                ):
+                    return False
+            if not _bounded_json(item.get("metadata", {})):
+                return False
+    return True
 
 
 class StorageService:
@@ -20,7 +67,12 @@ class StorageService:
 
     @staticmethod
     def record_inventory(runner_id: str, session: str, scan: dict) -> bool:
-        """Persist a runner scan unless its session or sequence is obsolete."""
+        """Persist a bounded runner scan unless its session or sequence is obsolete.
+
+        Older scans of the runner are pruned in the same transaction.
+        """
+        if not is_bounded_inventory(scan):
+            return False
         return InventoryRepository.record(runner_id, session, scan)
 
     @staticmethod

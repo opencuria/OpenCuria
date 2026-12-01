@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Deletes an image, version, runner image or definition. By default the
+ * Deletes an image, version, runner build or definition. By default the
  * deletion waits until no workspace uses it; admins can force a reviewed,
  * permanent deletion of exactly the previewed images and workspaces.
  */
@@ -20,16 +20,16 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import * as api from '@/services/runnerStorage.api'
 import { sharedWorkspaceLabel } from '@opencuria/chat-core/imageVersions'
-import type { DeletionTarget, DeletionGraph, DeletionRequest } from '@opencuria/client/types'
+import {
+  DELETION_TARGET_LABELS,
+  REQUESTABLE_DELETION_PHASES,
+  activeDeletionRequest,
+  deletionPhaseLabel,
+} from '@opencuria/chat-core/deletionRequests'
+import type { DeletionTarget, DeletionGraph, DeletionRequest } from '@opencuria/client/types/runners'
 const props = defineProps<{ target: DeletionTarget | null; name?: string }>()
 const emit = defineEmits<{ close: []; requested: [request: DeletionRequest] }>()
 const isAdmin = () => useAuthStore().isAdmin
-const KIND_LABELS: Record<DeletionTarget['target_type'], string> = {
-  image: 'this version',
-  captured_image: 'this image',
-  assignment: 'this runner image',
-  definition: 'this image definition',
-}
 /** What a deferred deletion does; it never deletes workspaces. */
 const KIND_EFFECTS: Record<DeletionTarget['target_type'], string> = {
   image: 'It is deleted once no workspace uses it.',
@@ -37,38 +37,27 @@ const KIND_EFFECTS: Record<DeletionTarget['target_type'], string> = {
   assignment: 'It is removed from the runner once no workspace uses it.',
   definition: 'Its images are deleted from all runners once no workspace uses them.',
 }
-const PHASE_LABELS: Record<string, string> = {
-  intent: 'Deletion requested',
-  waiting_inventory: 'Waiting for the runner',
-  waiting_dependency: 'Waiting until unused',
-  executing: 'Deleting…',
-  reconfirmation_required: 'Needs your confirmation',
-  attention_required: 'Needs attention',
-  intervention: 'Needs attention',
-  completed: 'Deleted',
-  cancelled: 'Cancelled',
-  failed: 'Failed',
-}
-/** Phases in which asking again does something; otherwise a request is underway. */
-const REQUESTABLE_PHASES = new Set(['cancelled', 'failed', 'reconfirmation_required'])
 const graph = ref<DeletionGraph | null>(null),
   result = ref<DeletionRequest | null>(null)
 const error = ref(''),
   busy = ref(false),
   force = ref(false),
   approved = ref(false)
-/** Runner images are removed from a runner; everything else is deleted. */
+/** Runner builds are removed from a runner; everything else is deleted. */
 const verb = computed(() => (props.target?.target_type === 'assignment' ? 'Remove' : 'Delete'))
 const subject = computed(() =>
-  props.name ? props.name : props.target ? KIND_LABELS[props.target.target_type] : '',
+  props.name
+    ? props.name
+    : props.target
+      ? `this ${DELETION_TARGET_LABELS[props.target.target_type]}`
+      : '',
 )
-const canRequest = computed(() => !result.value || REQUESTABLE_PHASES.has(result.value.phase))
+const canRequest = computed(
+  () => !result.value || REQUESTABLE_DELETION_PHASES.has(result.value.phase),
+)
 const forceBlocked = computed(
   () => !approved.value || !graph.value || !!graph.value.blockers.length,
 )
-function phaseLabel(phase: string): string {
-  return PHASE_LABELS[phase] ?? phase.replace(/_/g, ' ')
-}
 let version = 0
 watch(
   () => props.target,
@@ -85,13 +74,7 @@ watch(
     try {
       const requests = await api.listDeletions()
       if (token !== version) return
-      result.value =
-        requests.find(
-          (r) =>
-            r.target_type === target.target_type &&
-            r.target_id === target.target_id &&
-            !['completed', 'cancelled'].includes(r.phase),
-        ) ?? null
+      result.value = activeDeletionRequest(requests, target)
       if (isAdmin()) {
         const preview = await api.previewDeletion(target)
         if (token === version) graph.value = preview
@@ -177,7 +160,7 @@ async function cancel() {
           class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3"
         >
           <div class="min-w-0 space-y-0.5">
-            <p class="text-sm font-medium">{{ phaseLabel(result.phase) }}</p>
+            <p class="text-sm font-medium">{{ deletionPhaseLabel(result.phase) }}</p>
             <p v-if="result.diagnostic" class="text-xs text-muted-foreground">
               {{ result.diagnostic }}
             </p>

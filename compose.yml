@@ -25,6 +25,13 @@ services:
     image: redis:7-alpine
     container_name: opencuria_redis
     restart: unless-stopped
+    # Runner commands carry credentials through Redis pub/sub: never without auth.
+    command:
+    - redis-server
+    - --requirepass
+    - ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
     volumes:
     - redisdata:/data
     networks:
@@ -48,20 +55,20 @@ services:
         condition: service_healthy
     environment: &backend_environment
       DJANGO_ENV: production
+      # New runners install the same version (runner registration response).
+      OPENCURIA_VERSION: ${OPENCURIA_TAG:-latest}
       EXECUTION_PROCESS_LOCK_PATH: /var/lib/opencuria/backend/process.lock
       MEDIA_ROOT: /var/lib/opencuria/backend/media
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
-      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
-      APNS_KEY_ID: ${APNS_KEY_ID:-}
-      APNS_PRIVATE_KEY_FILE: ${APNS_PRIVATE_KEY_FILE:-}
-      FCM_SERVICE_ACCOUNT_FILE: ${FCM_SERVICE_ACCOUNT_FILE:-}
+      # End-to-end encrypted push proxy for the mobile app; empty turns push off.
+      PUSH_PROXY_URL: ${PUSH_PROXY_URL-https://push.opencuria.dev}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
       DB_NAME: ${DB_NAME:-opencuria}
       DB_USER: ${DB_USER:-opencuria}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       DB_HOST: db
       DB_PORT: '5432'
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
       # Web app and API share one origin (PUBLIC_URL) behind the proxy.
       CSRF_TRUSTED_ORIGINS: ${PUBLIC_URL:?PUBLIC_URL is required}
       CORS_ALLOWED_ORIGINS: ${PUBLIC_URL}
@@ -70,12 +77,21 @@ services:
       MCP_OAUTH_FRONTEND_RETURN_URL: ${PUBLIC_URL}/?settings=credentials
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?CREDENTIAL_ENCRYPTION_KEY
         is required}
+      PROVIDER_PRIVATE_HOSTS: ${PROVIDER_PRIVATE_HOSTS:-}
+      # Optional Keycloak SSO and auth backend; empty values keep the defaults.
+      AUTH_BACKEND_CLASS: ${AUTH_BACKEND_CLASS:-}
+      SSO_ENABLED: ${SSO_ENABLED:-}
+      SSO_PROVIDER: ${SSO_PROVIDER:-}
+      SSO_KEYCLOAK_BASE_URL: ${SSO_KEYCLOAK_BASE_URL:-}
+      SSO_KEYCLOAK_REALM: ${SSO_KEYCLOAK_REALM:-}
+      SSO_KEYCLOAK_CLIENT_ID: ${SSO_KEYCLOAK_CLIENT_ID:-}
+      SSO_KEYCLOAK_CLIENT_SECRET: ${SSO_KEYCLOAK_CLIENT_SECRET:-}
+      SSO_KEYCLOAK_SCOPE: ${SSO_KEYCLOAK_SCOPE:-}
     volumes: &backend_volumes
     - backend-runtime:/var/lib/opencuria/backend
-    - ./secrets/push:/run/secrets:ro
     ports:
     - ${BACKEND_PORT:-127.0.0.1:8000}:8000
-    networks: &id002
+    networks: &backend_networks
     - opencuria-net
     healthcheck:
       test:
@@ -92,7 +108,7 @@ services:
     entrypoint: [python, manage.py, execute_harness]
     environment: *backend_environment
     volumes: *backend_volumes
-    networks: *id002
+    networks: *backend_networks
     depends_on:
       backend:
         condition: service_healthy
@@ -114,7 +130,7 @@ services:
     restart: unless-stopped
     environment: *backend_environment
     volumes: *backend_volumes
-    networks: *id002
+    networks: *backend_networks
     container_name: opencuria_recovery
     entrypoint:
     - python
@@ -144,6 +160,7 @@ services:
     - caddy-config:/config
     networks:
     - opencuria-net
+    - edge
 volumes:
   backend-runtime: null
   pgdata: null
@@ -152,4 +169,8 @@ volumes:
   caddy-config: null
 networks:
   opencuria-net:
+    driver: bridge
+  # Only the proxy and services it fronts on this host, such as a push proxy
+  # (push-proxy/compose.colocated.yml); they never reach the database.
+  edge:
     driver: bridge

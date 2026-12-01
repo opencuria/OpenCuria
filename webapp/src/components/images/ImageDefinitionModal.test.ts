@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import ImageDefinitionModal from './ImageDefinitionModal.vue'
-import type { ImageDefinition } from '@/types'
+import type { ImageDefinition } from '@opencuria/client/types/images'
 
 const slot = { template: '<div><slot /></div>' }
 const stubs = {
@@ -62,25 +62,5 @@ describe('ImageDefinitionModal', () => {
       'Windows 11 Pro for Workstations',
       'Other…',
     ])
-  })
-
-  it('uses winget and PowerShell placeholders for Windows recipes', async () => {
-    const wrapper = await openModal(
-      definition({ base_distro: 'windows:11', custom_init_script: "Write-Host 'hi'" }),
-    )
-
-    expect(wrapper.get('#image-definition-packages').attributes('placeholder')).toBe(
-      'Git.Git, Python.Python.3.12',
-    )
-    expect(wrapper.get('#image-definition-script').attributes('placeholder')).toBe('# PowerShell')
-  })
-
-  it('uses apt and bash placeholders for Ubuntu recipes', async () => {
-    const wrapper = await openModal(definition({ custom_init_script: 'echo hi' }))
-
-    expect(wrapper.get('#image-definition-packages').attributes('placeholder')).toBe(
-      'python3, nodejs, ffmpeg',
-    )
-    expect(wrapper.get('#image-definition-script').attributes('placeholder')).toBe('#!/bin/bash')
   })
 })

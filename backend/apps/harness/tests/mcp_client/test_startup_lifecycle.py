@@ -1,0 +1,205 @@
+"""Startup/teardown regressions using real AnyIO scopes and MCP sessions.
+
+Only the workspace byte-stream boundary is fake: open(), stdio pumps,
+ClientSession, initialization, discovery and runtime ownership are production code.
+All successful opens and their closes run in the same task, in strict LIFO order.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import anyio
+import pytest
+from mcp.client.session import ClientSession
+
+from apps.harness.mcp_client.discovery import McpServerHealthError
+from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.tests.mcp_client.support import (
+    FailingRelayAccessor,
+    ScriptedAccessor,
+    http_connection,
+    prepared_servers,
+    stdio_connection,
+)
+from apps.harness.tools.base import ToolRegistry
+
+
+async def setup(runtime: McpRuntime, accessor: ScriptedAccessor) -> None:
+    prepared = prepared_servers(*accessor.processes)
+    await runtime.setup(
+        accessor=accessor,
+        prepared=prepared,
+    )
+
+
+async def assert_no_residual_cancellation(*, live_pumps: int = 0) -> None:
+    # AnyIO cancellation is level-triggered: a leaked cancelled scope would
+    # cancel this checkpoint even if the original exception was caught.
+    await anyio.sleep(0)
+    task = asyncio.current_task()
+    assert task is not None
+    assert task.cancelling() == 0
+    assert (
+        sum(
+            task.get_name().startswith("mcp-stdio-pumps-")
+            for task in asyncio.all_tasks()
+            if not task.done()
+        )
+        == live_pumps
+    )
+
+
+@pytest.mark.parametrize("phase", ["transport", "initialize", "discovery"])
+async def test_startup_deadline_is_health_error(phase: str) -> None:
+    accessor = ScriptedAccessor({"bad": phase})
+    conn = stdio_connection("bad", 0.05)
+    with pytest.raises(McpServerHealthError, match="startup timed out") as error:
+        await conn.open(accessor)
+    assert isinstance(error.value.__cause__, TimeoutError)
+    assert accessor.processes["bad"].reached.is_set()
+    assert conn._stack is None
+    assert accessor.closed == ([] if phase == "transport" else ["bad"])
+    process = accessor.processes["bad"]
+    assert process.close_count == (0 if phase == "transport" else 1)
+    assert (process.eof_count > 0) == (phase != "transport")
+    await conn.aclose()
+    await conn.aclose()
+    await assert_no_residual_cancellation()
+
+
+@pytest.mark.parametrize("phase", ["transport", "initialize", "discovery"])
+async def test_runtime_skips_later_timeout_and_closes_healthy_lifo(phase: str) -> None:
+    accessor = ScriptedAccessor({"first": None, "second": None, "bad": phase})
+    runtime = McpRuntime()
+    try:
+        await setup(runtime, accessor)
+        assert [conn.server_slug for conn in runtime.connections] == ["first", "second"]
+        assert all(
+            isinstance(conn._session, ClientSession) for conn in runtime.connections
+        )
+        registry = ToolRegistry()
+        assert len(runtime.register_tools(registry)) == 2
+        assert len(registry.schemas()) == 2
+        assert len(runtime.skipped) == 1
+        assert runtime.skipped[0]["server"] == "bad"
+        assert "McpServerHealthError" in runtime.skipped[0]["error"]
+        assert "startup timed out" in runtime.skipped[0]["error"]
+        await assert_no_residual_cancellation(live_pumps=2)
+        # Earlier sessions must remain usable after the later deadline fires.
+        for conn in runtime.connections:
+            page = await conn._session.list_tools()
+            assert [tool.name for tool in page.tools] == ["echo"]
+    finally:
+        await runtime.aclose()
+    await runtime.aclose()
+    prefix = [] if phase == "transport" else ["bad"]
+    assert accessor.closed == prefix + ["second", "first"]
+    assert all(
+        accessor.processes[name].close_count == 1 for name in ("first", "second")
+    )
+    assert runtime.connections == []
+    await assert_no_residual_cancellation()
+
+
+@pytest.mark.parametrize("phase", ["transport", "initialize", "discovery"])
+async def test_cancelled_setup_closes_already_opened_connections(phase: str) -> None:
+    accessor = ScriptedAccessor({"first": None, "second": None, "bad": phase})
+    runtime = McpRuntime()
+
+    async def owner() -> None:
+        try:
+            await setup(runtime, accessor)
+        finally:
+            await runtime.aclose()
+
+    task = asyncio.create_task(owner())
+    await asyncio.wait_for(accessor.processes["bad"].reached.wait(), timeout=2)
+    assert [conn.server_slug for conn in runtime.connections] == ["first", "second"]
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    prefix = [] if phase == "transport" else ["bad"]
+    assert accessor.closed == prefix + ["second", "first"]
+    assert all(
+        accessor.processes[name].close_count == 1 for name in ("first", "second")
+    )
+    assert runtime.connections == []
+    assert runtime.skipped == []
+    assert task.cancelled()
+
+
+@pytest.mark.parametrize("cancel", [False, True], ids=["deadline", "task-cancel"])
+@pytest.mark.parametrize("transport", ["streamable_http", "sse"])
+async def test_http_startup_stall_closes_checkpointing_stream(
+    cancel: bool,
+    transport: str,
+) -> None:
+    """HTTP SDK/httpcore teardown already shields workspace TCP cleanup."""
+    from apps.harness.tests.mcp_client.support import FakeByteStream
+
+    class CheckpointStream(FakeByteStream):
+        async def send_eof(self) -> None:
+            await anyio.sleep(0)
+            await super().send_eof()
+
+        async def aclose(self) -> None:
+            await anyio.sleep(0)
+            await super().aclose()
+
+    class Accessor:
+        def __init__(self) -> None:
+            self.streams: list[CheckpointStream] = []
+            self.opened = asyncio.Event()
+
+        async def open_tcp(
+            self, host, port, tls=False, server_hostname=None, timeout=None
+        ) -> CheckpointStream:
+            stream = CheckpointStream([])
+            self.streams.append(stream)
+            self.opened.set()
+            return stream
+
+    accessor = Accessor()
+    conn = stdio_connection("http", 5 if cancel else 0.05)
+    conn.transport = transport
+    conn.url = "http://localhost:8123/mcp"
+    if cancel:
+        task = asyncio.create_task(conn.open(accessor))
+        await asyncio.wait_for(accessor.opened.wait(), timeout=2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert task.cancelled()
+    else:
+        with pytest.raises(McpServerHealthError, match="startup timed out"):
+            await conn.open(accessor)
+    assert accessor.streams
+    assert all(s.eof_sent and s.closed for s in accessor.streams)
+    assert conn._stack is None
+    await assert_no_residual_cancellation()
+
+
+async def test_sdk_child_failure_is_health_error_not_cancellation() -> None:
+    accessor = FailingRelayAccessor({})
+    conn = http_connection()
+    with pytest.raises(McpServerHealthError, match="startup failed") as error:
+        await conn.open(accessor)
+    assert isinstance(error.value.__cause__, OSError)
+    assert "workspace relay refused" in str(error.value.__cause__)
+    assert conn._stack is None
+    await assert_no_residual_cancellation()
+
+
+async def test_external_cancel_wins_over_concurrent_sdk_child_failure() -> None:
+    accessor = FailingRelayAccessor({}, hold=True)
+    conn = http_connection()
+    task = asyncio.create_task(conn.open(accessor))
+    await asyncio.wait_for(accessor.tcp_reached.wait(), timeout=2)
+    accessor.release.set()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert task.cancelled()
+    assert conn._stack is None
+    await assert_no_residual_cancellation()

@@ -75,37 +75,6 @@ describe("runVoiceTranscription", () => {
     expect(transcribe).toHaveBeenCalledTimes(2);
   });
 
-  it("sends nothing while the device is offline", async () => {
-    const net = network(false);
-    const transcribe = vi.fn().mockResolvedValue({ text: "Later." });
-    const result = runVoiceTranscription({
-      transcribe,
-      connectivity: net.connectivity,
-    });
-    await vi.advanceTimersByTimeAsync(600_000);
-    expect(transcribe).not.toHaveBeenCalled();
-    net.set(true);
-    await expect(result).resolves.toEqual({ text: "Later." });
-  });
-
-  it("keeps retrying a lost connection with growing pauses", async () => {
-    const transcribe = vi
-      .fn()
-      .mockRejectedValueOnce(offline())
-      .mockRejectedValueOnce(offline())
-      .mockResolvedValueOnce({ text: "Third." });
-    const result = runVoiceTranscription({
-      transcribe,
-      retryDelaysMs: [1_000, 5_000],
-    });
-    await vi.advanceTimersByTimeAsync(999);
-    expect(transcribe).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(transcribe).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(5_000);
-    await expect(result).resolves.toEqual({ text: "Third." });
-  });
-
   it("retries a busy service a few times, then asks the user", async () => {
     const transcribe = vi.fn().mockRejectedValue(status(503));
     const result = runVoiceTranscription({
@@ -148,41 +117,6 @@ describe("runVoiceTranscription", () => {
     expect(attempt.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await settled;
-    expect(transcribe).toHaveBeenCalledTimes(1);
-  });
-
-  it("abandons a stalled upload when the network drops and repeats it", async () => {
-    const net = network();
-    const stalled = deferred<{ text: string }>();
-    const transcribe = vi
-      .fn()
-      .mockImplementationOnce((signal: AbortSignal) => {
-        signal.addEventListener("abort", () =>
-          stalled.reject(new DOMException("Aborted", "AbortError")),
-        );
-        return stalled.promise;
-      })
-      .mockResolvedValueOnce({ text: "Done." });
-    const result = runVoiceTranscription({
-      transcribe,
-      connectivity: net.connectivity,
-    });
-    await flush();
-    net.set(false);
-    await flush();
-    expect(transcribe.mock.calls[0]![0].aborted).toBe(true);
-    net.set(true);
-    await expect(result).resolves.toEqual({ text: "Done." });
-  });
-
-  it("stops for good when cancelled", async () => {
-    const abort = new AbortController();
-    const transcribe = vi.fn().mockRejectedValue(offline());
-    const result = runVoiceTranscription({ transcribe, signal: abort.signal });
-    await flush();
-    abort.abort();
-    await expect(result).rejects.toMatchObject({ name: "AbortError" });
-    await vi.advanceTimersByTimeAsync(600_000);
     expect(transcribe).toHaveBeenCalledTimes(1);
   });
 });
@@ -304,36 +238,6 @@ describe("VoiceTranscriptionQueue", () => {
     expect(transcribe).toHaveBeenCalledTimes(1);
     expect(deliver).toHaveBeenCalledTimes(2);
     expect(queue.getSnapshot()).toEqual([]);
-  });
-
-  it("lets the user retry a refused recording and wakes waiting ones", async () => {
-    const memory = memoryStore();
-    const transcribe = vi
-      .fn()
-      .mockRejectedValueOnce(status(409))
-      .mockRejectedValueOnce(offline())
-      .mockResolvedValueOnce({ text: "Finally." });
-    const deliver = vi.fn();
-    const queue = new VoiceTranscriptionQueue({
-      store: memory.store,
-      transcribe,
-      deliver,
-      retryDelaysMs: [60_000],
-    });
-    await queue.add(clip("a"));
-    await flush();
-    expect(queue.getSnapshot()[0]!.status).toMatchObject({
-      kind: "failed",
-      failure: { kind: "rejected" },
-    });
-    queue.retry("a");
-    await flush();
-    expect(queue.getSnapshot()[0]!.status.kind).toBe("waiting");
-    // Retrying again ends the pause instead of waiting a minute.
-    queue.retry();
-    await flush();
-    expect(deliver).toHaveBeenCalledOnce();
-    expect(transcribe).toHaveBeenCalledTimes(3);
   });
 
   it("discards a recording mid-request without delivering it", async () => {

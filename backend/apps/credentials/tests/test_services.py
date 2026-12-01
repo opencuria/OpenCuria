@@ -6,7 +6,8 @@ import pytest
 from django.contrib.auth import get_user_model
 
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
-from apps.credentials.services import CredentialServiceSvc, CredentialSvc
+from apps.credentials.service_definitions import CredentialServiceSvc
+from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Organization
 from common.exceptions import ConflictError
 
@@ -125,7 +126,7 @@ def test_resolve_credentials_rejects_multiple_credentials_for_same_service() -> 
 
     with pytest.raises(
         ConflictError,
-        match="Only one credential per credential service can be attached to a workspace",
+        match="Only one credential per credential service",
     ):
         credential_svc.resolve_credentials(
             [personal_credential.id, org_credential.id],

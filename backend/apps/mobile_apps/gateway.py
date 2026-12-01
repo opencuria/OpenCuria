@@ -29,9 +29,9 @@ from .proxy import (
     Upstream,
     UpstreamError,
     forward_http,
-    forward_websocket,
     send_error,
 )
+from .websocket_proxy import forward_websocket
 
 log = structlog.get_logger(__name__)
 

@@ -93,13 +93,17 @@ final class AppSandbox {
 /**
  The autolinked Expo modules without the ones only OpenCuria itself may
  call: its local modules (`mobile/modules`, Swift modules `OpenCuria*`), the
- development client and the home screen widgets.
+ development client, the home screen widgets, its notifications (an app
+ would see and answer OpenCuria's) and expo-image (it loads any path for the
+ app and shares OpenCuria's image cache).
  `mobile/scripts/sync-app-runtime.mjs` keeps the same packages out of the
  runtime apps are built against, and `src/apps/appRuntimeHostModules.test.ts`
  checks that their native code matches these names.
  */
 final class SandboxModulesProvider: ModulesProvider {
-  private static let hostOnlySwiftModules: Set<String> = ["ExpoWidgets", "EXDevMenu", "EXDevLauncher"]
+  private static let hostOnlySwiftModules: Set<String> = [
+    "ExpoWidgets", "EXDevMenu", "EXDevLauncher", "ExpoNotifications", "ExpoImage",
+  ]
 
   private let base = AppContext.modulesProvider()
 

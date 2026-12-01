@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
 import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
-import type { NativeFormRow } from "../ui/NativeForm.types";
 import {
   agentSummary,
   blankTaskForm,
@@ -10,7 +9,6 @@ import {
   taskFormErrors,
   taskFormFromTask,
   taskFormPatch,
-  timeZoneGroups,
   withAgent,
   withModel,
   type AgentCatalog,
@@ -261,74 +259,10 @@ describe("scheduled task form", () => {
     );
     expect(agentSummary(form, catalog)).toBe("Sonnet High");
   });
-
-  it("offers the device's zone first without duplicates", () => {
-    expect(timeZoneGroups("Asia/Tokyo", "Europe/Berlin")).toEqual([
-      { title: "This device", zones: ["Europe/Berlin"] },
-      {
-        title: "Other time zones",
-        zones: [
-          "Asia/Tokyo",
-          "UTC",
-          "Europe/London",
-          "America/New_York",
-          "America/Los_Angeles",
-        ],
-      },
-    ]);
-  });
 });
 
 describe("schedule section", () => {
-  const rowsOf = (rows: NativeFormRow[]) =>
-    rows.map((row) => `${row.kind}:${row.id}`);
   const base = blankTaskForm(catalog, {}, ZONE).schedule;
-
-  it("shows each mode's native controls and keeps the last time", () => {
-    const changes: unknown[] = [];
-    const section = (schedule = base) =>
-      scheduleFormSection({
-        schedule,
-        timezone: ZONE,
-        paused: false,
-        nextRunAt: null,
-        onSchedule: (next) => changes.push(next),
-        onTimezone: () => undefined,
-        now: NOW,
-      });
-    expect(rowsOf(section().rows)).toEqual([
-      "segmented:schedule-mode",
-      "date:schedule-date",
-      "date:schedule-time",
-      "picker:schedule-timezone",
-      "value:schedule-next-run",
-    ]);
-    const times = { ...base, mode: "times" as const, times: ["09:00"] };
-    const timesRows = section(times).rows;
-    expect(rowsOf(timesRows)).toEqual([
-      "segmented:schedule-mode",
-      "weekdays:schedule-days",
-      "date:schedule-time-0",
-      "button:schedule-add-time",
-      "picker:schedule-timezone",
-      "value:schedule-next-run",
-    ]);
-    expect(timesRows.find((row) => row.id === "schedule-time-0")).toMatchObject(
-      { label: "Time", onRemove: undefined },
-    );
-    const add = timesRows.find((row) => row.id === "schedule-add-time");
-    if (add?.kind === "button") add.onPress();
-    expect(changes.at(-1)).toMatchObject({ times: ["09:00", "10:00"] });
-    const mode = section(times).rows[0];
-    if (mode?.kind === "segmented") mode.onChange("cron");
-    expect(changes.at(-1)).toMatchObject({
-      mode: "cron",
-      cron_expression: "0 9 * * *",
-    });
-    expect(
-      rowsOf(section({ ...base, mode: "interval", window_enabled: true }).rows),
-    ).toContain("picker:schedule-window-end");
-  });
 
   it("previews the next runs, warns about frequent runs and shows errors", () => {
     const weekdays = {

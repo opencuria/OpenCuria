@@ -8,11 +8,12 @@ from typing import Any
 
 import pytest
 
+from apps.licensing.admission import WindowsLicenseAdmission
 from apps.licensing.services import WindowsLicenseService
 from apps.licensing.tests.factories import make_user
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
-from apps.runners.models import Runner
+from apps.runners.models.runners import Runner
 from common.utils import hash_token
 
 # Async tests reach the ORM only through the production sync boundaries.
@@ -59,3 +60,8 @@ def runner(organization: Organization) -> Runner:
 @pytest.fixture
 def licenses() -> WindowsLicenseService:
     return WindowsLicenseService()
+
+
+@pytest.fixture
+def admission() -> WindowsLicenseAdmission:
+    return WindowsLicenseAdmission()

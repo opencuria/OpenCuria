@@ -1,11 +1,7 @@
-/** Pure naming, token, and file-tree helpers shared by chat upload clients. */
-
-import type { FileNode } from "./types";
+/** Pure naming and mention helpers shared by chat upload clients. */
 
 /** Workspace directory chat uploads are stored in (created on upload). */
 export const CHAT_UPLOAD_DIR = "/workspace/.opencuria/user-uploaded";
-
-let chatUploadFallbackCounter = 0;
 
 /** Sanitize browser filename input to the runner-compatible safe name. */
 export function sanitizeUploadFilename(name: string): string {
@@ -13,41 +9,6 @@ export function sanitizeUploadFilename(name: string): string {
   const safe = raw.replace(/[^a-zA-Z0-9._-]/g, "_");
   if (!safe || safe === "." || safe === "..") return "upload";
   return safe;
-}
-
-/** Resolve a unique name and add the result to `existing`. */
-export function resolveUniqueFilename(
-  existing: Set<string>,
-  name: string,
-): string {
-  if (!existing.has(name)) {
-    existing.add(name);
-    return name;
-  }
-  const dot = name.lastIndexOf(".");
-  const hasExtension = dot > 0;
-  const base = hasExtension ? name.slice(0, dot) : name;
-  const ext = hasExtension ? name.slice(dot) : "";
-  let counter = 1;
-  let candidate = `${base}_${counter}${ext}`;
-  while (existing.has(candidate)) {
-    counter += 1;
-    candidate = `${base}_${counter}${ext}`;
-  }
-  existing.add(candidate);
-  return candidate;
-}
-
-/** Non-colliding upload request id: crypto.randomUUID when available. */
-export function nextChatUploadRequestId(fileName: string): string {
-  try {
-    const uuid = globalThis.crypto?.randomUUID?.();
-    if (typeof uuid === "string" && uuid.length > 0) return `upload-${uuid}`;
-  } catch {
-    // Fall through to timestamp+counter fallback below.
-  }
-  chatUploadFallbackCounter += 1;
-  return `upload-${Date.now()}-${chatUploadFallbackCounter}-${fileName}`;
 }
 
 /** Single `@file:` mention token (without trailing space). */
@@ -69,37 +30,3 @@ export function hasUploadMention(prompt: string, path: string): boolean {
   return new RegExp(`(?:^|\\s)@file:${escaped}(?=\\s|$)`).test(prompt);
 }
 
-/** Full workspace path for an uploaded file name. */
-export function uploadTargetPath(filename: string): string {
-  return `${CHAT_UPLOAD_DIR}/${filename}`;
-}
-
-/** Find a node by exact workspace path anywhere in the explorer tree. */
-export function findWorkspaceTreeNode(
-  nodes: FileNode[],
-  targetPath: string,
-): FileNode | null {
-  for (const node of nodes) {
-    if (node.path === targetPath) return node;
-    if (node.children) {
-      const found = findWorkspaceTreeNode(node.children, targetPath);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-/** True when `targetPath` exists anywhere in the explorer tree. */
-export function hasTreePath(tree: FileNode[], targetPath: string): boolean {
-  return findWorkspaceTreeNode(tree, targetPath) !== null;
-}
-
-/** Collect known file/dir names inside the chat upload directory. */
-export function collectUploadDirFilenames(tree: FileNode[]): Set<string> {
-  const node = findWorkspaceTreeNode(tree, CHAT_UPLOAD_DIR);
-  const names = new Set<string>();
-  for (const child of node?.children ?? []) {
-    if (child.name) names.add(child.name);
-  }
-  return names;
-}

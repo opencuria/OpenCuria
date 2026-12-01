@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  describeDiskUsage,
-  diskUsagePercent,
-  isDiskUsageStale,
-  usageLevel,
-} from '@opencuria/chat-core/workspaceDisk'
+import { diskUsagePercent, isDiskUsageStale, usageLevel } from '@opencuria/chat-core/workspaceDisk'
 
 const GIB = 1024 ** 3
 
@@ -30,13 +25,6 @@ describe('workspaceDisk', () => {
     expect(usageLevel(90)).toBe('warning')
     expect(usageLevel(96.9)).toBe('warning')
     expect(usageLevel(97)).toBe('critical')
-  })
-
-  it('floors the shown percent so a value below the threshold never reads as 90 %', () => {
-    const view = describeDiskUsage(usage(8.99, 1.01))
-    expect(view.percent).toBe(89)
-    expect(view.level).toBe('ok')
-    expect(view.capacityBytes).toBe(10 * GIB)
   })
 
   it('treats observations older than five minutes as stale', () => {

@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.runners.services import RunnerService
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.repositories import ScheduledTaskRepository
 from apps.scheduled_tasks.services import ScheduledTaskService
@@ -189,7 +190,11 @@ def test_completion_before_link_rechecks_database_not_stale_returned_assistant(
             assert assistant.completed_at is None
             return assistant
 
-    asyncio.run(service._create_and_start_run(task, run, CompletedBeforeLinkHarness()))
+    asyncio.run(
+        ScheduledRunLauncher()._create_and_start_run(
+            task, run, CompletedBeforeLinkHarness()
+        )
+    )
     run.refresh_from_db()
     assert run.assistant_message_id == assistant.id
     assert run.status == "succeeded"
@@ -214,8 +219,8 @@ def test_eager_completion_defers_one_shot_auto_stop_and_retries_errors(
     )
     runner = RunnerService()
     runner.workspace_lifecycle.stop_workspace = stop
-    service = ScheduledTaskService(runner=runner)
-    service.complete_assistant_run(run.assistant_message_id)
+    service = ScheduledRunLauncher(runner=runner)
+    service.tasks.complete_assistant_run(run.assistant_message_id)
     run.refresh_from_db()
     assert run.status == "succeeded" and run.completion_check_pending
     stop.assert_not_called()
@@ -242,8 +247,8 @@ def test_pending_auto_stop_noop_is_consumed_not_replayed_later(completed_run):
     stop = AsyncMock()
     runner = RunnerService()
     runner.workspace_lifecycle.stop_workspace = stop
-    service = ScheduledTaskService(runner=runner)
-    service.list_runs(run.scheduled_task)
+    service = ScheduledRunLauncher(runner=runner)
+    service.tasks.list_runs(run.scheduled_task)
     asyncio.run(service.reconcile_runs())
     run.refresh_from_db()
     assert not run.completion_check_pending

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { useAuthStore } from '@/stores/auth'
 import * as authApi from '@/services/auth.api'
+import { AUTH_KEYS } from '@/lib/authStorage'
 import { connect as connectSocket } from '@/services/socket'
 
 const route = useRoute()
@@ -15,7 +16,7 @@ const error = ref('')
 onMounted(async () => {
   const code = typeof route.query.code === 'string' ? route.query.code : ''
   const state = typeof route.query.state === 'string' ? route.query.state : ''
-  const expectedState = sessionStorage.getItem('kern_sso_state')
+  const expectedState = sessionStorage.getItem(AUTH_KEYS.ssoState)
 
   if (!code || !state || !expectedState || state !== expectedState) {
     error.value = 'Invalid SSO callback parameters.'
@@ -23,7 +24,7 @@ onMounted(async () => {
     return
   }
 
-  sessionStorage.removeItem('kern_sso_state')
+  sessionStorage.removeItem(AUTH_KEYS.ssoState)
 
   let success = false
   try {

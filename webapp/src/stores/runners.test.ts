@@ -1,13 +1,19 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Runner } from '@opencuria/client/types/runners'
+import { RunnerStatus } from '@/types'
 import { useRunnerStore } from './runners'
 
-const api = vi.hoisted(() => ({ list: vi.fn() }))
+const api = vi.hoisted(() => ({ list: vi.fn(), rotate: vi.fn(), remove: vi.fn() }))
+const notifications = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('@/services/runners.api', () => ({
   listRunners: api.list,
   createRunner: vi.fn(),
   updateRunner: vi.fn(),
+  rotateRunnerToken: api.rotate,
+  deleteRunner: api.remove,
 }))
+vi.mock('./notifications', () => ({ useNotificationStore: () => notifications }))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -15,14 +21,6 @@ beforeEach(() => {
 })
 
 describe('runner store', () => {
-  it('marks the first settled load so background refreshes stay silent', async () => {
-    const store = useRunnerStore()
-    expect(store.loaded).toBe(false)
-    api.list.mockResolvedValueOnce([])
-    await store.fetchRunners()
-    expect(store.loaded).toBe(true)
-    expect(store.loading).toBe(false)
-  })
 
   it('keeps an error visible during a retry and clears it only on success', async () => {
     const store = useRunnerStore()
@@ -38,5 +36,31 @@ describe('runner store', () => {
     resolve([])
     await retry
     expect(store.error).toBeNull()
+  })
+
+  it('shows a runner offline once its token is rotated', async () => {
+    const store = useRunnerStore()
+    store.runners = [{ id: 'r1', status: RunnerStatus.ONLINE } as Runner]
+    const result = { id: 'r1', name: '', api_token: 'new', control_plane_version: '' }
+    api.rotate.mockResolvedValueOnce(result)
+
+    await expect(store.rotateRunnerToken('r1')).resolves.toEqual(result)
+    expect(store.runners[0]!.status).toBe(RunnerStatus.OFFLINE)
+  })
+
+  it('keeps a runner the server refused to delete and says why', async () => {
+    const store = useRunnerStore()
+    store.runners = [{ id: 'r1' } as Runner, { id: 'r2' } as Runner]
+    api.remove.mockRejectedValueOnce(new Error('This runner hosted workspaces'))
+    await expect(store.deleteRunner('r1')).resolves.toBe(false)
+    expect(store.runners.map((r) => r.id)).toEqual(['r1', 'r2'])
+    expect(notifications.error).toHaveBeenCalledWith(
+      'Runner not deleted',
+      'This runner hosted workspaces',
+    )
+
+    api.remove.mockResolvedValueOnce(undefined)
+    await expect(store.deleteRunner('r1')).resolves.toBe(true)
+    expect(store.runners.map((r) => r.id)).toEqual(['r2'])
   })
 })

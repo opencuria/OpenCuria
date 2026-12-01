@@ -10,15 +10,32 @@ from __future__ import annotations
 import abc
 import json
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
-from .inventory import RuntimeInventory
-from .managed_process import (
-    TOKEN_PROBE_CODE,
-    ProcessProfile,
-    managed_close_argv,
-    validate_guest_token,
-)
+from .agent_env import ProcessProfile
+from .managed_process import TOKEN_PROBE_CODE, managed_close_argv, validate_guest_token
+
+#: Output limits of guest commands (stdout and stderr together, bytes). Guest
+#: binaries are untrusted: every caller states how much output it can use, and
+#: more fails the command instead of growing runner memory.
+PROBE_OUTPUT_LIMIT = 64 * 1024
+COMMAND_OUTPUT_LIMIT = 1024 * 1024
+#: Desktop clipboard text read back from a guest.
+CLIPBOARD_OUTPUT_LIMIT = 2 * 1024 * 1024
+
+
+class CommandOutputLimitError(RuntimeError):
+    """A guest command wrote more output than its caller accepts."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"Command output exceeded {limit} bytes")
+        self.limit = limit
+
+
+def base64_output_limit(raw_bytes: int) -> int:
+    """Bytes ``base64`` prints for *raw_bytes* (76-column lines with newlines)."""
+    encoded = (raw_bytes + 2) // 3 * 4
+    return encoded + (encoded + 75) // 76
 
 
 @dataclass(frozen=True)
@@ -45,6 +62,10 @@ class RuntimeStatus:
     instance_id: str
     status: str  # normalised: "running", "exited", "created", "dead"
     name: str | None = None
+
+
+#: Instance id prefixes of the disposable guests that build and capture images.
+TEMPORARY_GUEST_PREFIXES = ("image-build-", "image-capture-")
 
 
 @dataclass(frozen=True)
@@ -98,16 +119,53 @@ class PtyHandle:
 
 
 @dataclass(frozen=True)
-class ImageArtifactInfo:
-    """Metadata for a captured workspace image artifact."""
+class ImageInstanceInfo:
+    """Metadata for an image instance captured from a workspace.
 
-    artifact_id: str
+    ``image_ref`` is the runner reference the control plane stores and later
+    passes back to delete the image or clone workspaces from it.
+    """
+
+    image_ref: str
     workspace_id: str
     name: str
     created_at: datetime
     size_bytes: int | None = None
     min_disk_size_gb: int | None = None
     virtual_size_bytes: int | None = None
+
+
+@dataclass
+class StorageResource:
+    """One observed storage object; null sizes never mean zero."""
+
+    resource_id: str
+    kind: str
+    managed: bool
+    aliases: list[str] = field(default_factory=list)
+    dependencies: list[str] = field(default_factory=list)
+    state: str = "unknown"
+    allocated_bytes: int | None = None
+    logical_bytes: int | None = None
+    virtual_bytes: int | None = None
+    shared_bytes: int | None = None
+    reclaimable_bytes: int | None = None
+    provenance: str = "inspection"
+    metadata: dict = field(default_factory=dict)
+
+
+@dataclass
+class RuntimeInventory:
+    """Observed physical storage graph of one runtime."""
+
+    complete: bool = False
+    collected_at: str = field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+    resources: list[StorageResource] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    filesystems: list[dict] = field(default_factory=list)
+    foreign_resource_count: int = 0
 
 
 class RuntimeBackend(abc.ABC):
@@ -199,10 +257,15 @@ class RuntimeBackend(abc.ABC):
         command: list[str],
         workdir: str | None = None,
         env: dict[str, str] | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str]:
         """Execute a command and wait for completion.
 
-        Returns (exit_code, combined_output).
+        Returns (exit_code, stdout followed by stderr). More than *max_output*
+        bytes of output close the command's channel and raise
+        :class:`CommandOutputLimitError`; so does cancelling the caller (without
+        the error), so a deadline around the call also ends the command.
         """
 
     async def exec_with_input(
@@ -211,8 +274,13 @@ class RuntimeBackend(abc.ABC):
         command: list[str],
         data: bytes,
         workdir: str | None = None,
+        *,
+        max_output: int,
     ) -> tuple[int, str, str]:
-        """Run a command with ``data`` on stdin (secrets never in argv)."""
+        """Run a command with ``data`` on stdin (secrets never in argv).
+
+        Output is bounded like :meth:`exec_command_wait`.
+        """
         raise NotImplementedError("Runtime does not support stdin execution")
 
     @abc.abstractmethod
@@ -240,7 +308,9 @@ class RuntimeBackend(abc.ABC):
     async def probe_managed_token(self, instance_id: str) -> dict[str, str]:
         """Read boot + PID1 starttime before a managed launch is committed."""
         code, output = await self.exec_command_wait(
-            instance_id, ["python3", "-c", TOKEN_PROBE_CODE],
+            instance_id,
+            ["python3", "-c", TOKEN_PROBE_CODE],
+            max_output=PROBE_OUTPUT_LIMIT,
         )
         if code != 0:
             raise RuntimeError("Managed guest token probe failed")
@@ -313,11 +383,15 @@ class RuntimeBackend(abc.ABC):
         )
 
     async def close_managed_process(
-        self, instance_id: str, control_path: str,
+        self,
+        instance_id: str,
+        control_path: str,
     ) -> bool:
         """Fence late starts and verify group termination; raise if unknown."""
         code, _ = await self.exec_command_wait(
-            instance_id, managed_close_argv(control_path),
+            instance_id,
+            managed_close_argv(control_path),
+            max_output=PROBE_OUTPUT_LIMIT,
         )
         if code != 0:
             raise RuntimeError("Managed stream termination unverified")
@@ -334,7 +408,7 @@ class RuntimeBackend(abc.ABC):
         """Terminate the tree and release transport resources.
 
         Managed handles return True only after confirmed fenced group closure,
-        or raise on unknown outcome. Legacy unmanaged runtimes may return None.
+        or raise on unknown outcome; unmanaged handles return None.
         """
         raise NotImplementedError(
             f"{self.__class__.__name__} does not support process_close"
@@ -379,44 +453,42 @@ class RuntimeBackend(abc.ABC):
         """Write raw bytes (stdin) to the PTY."""
 
     @abc.abstractmethod
-    async def pty_resize(
-        self, handle: PtyHandle, cols: int, rows: int
-    ) -> None:
+    async def pty_resize(self, handle: PtyHandle, cols: int, rows: int) -> None:
         """Resize the PTY window."""
 
     @abc.abstractmethod
     async def pty_close(self, handle: PtyHandle) -> None:
         """Close the PTY and release resources."""
 
-    # --- Image artifacts -----------------------------------------------------
+    # --- Image instances -----------------------------------------------------
 
-
-    async def create_image_artifact(
-        self, instance_id: str, artifact_name: str, *,
-        artifact_id: str | None = None, operation_id: str | None = None,
+    async def create_image_instance(
+        self,
+        instance_id: str,
+        name: str,
+        *,
+        image_instance_id: str | None = None,
+        operation_id: str | None = None,
         credential_clean: bool = False,
-    ) -> ImageArtifactInfo:
-        """Capture an image artifact for the workspace.
-
-        Returns an artifact identifier.
-        """
+    ) -> ImageInstanceInfo:
+        """Capture the workspace as the image instance ``image_instance_id``."""
         raise NotImplementedError(
-            f"{self.__class__.__name__} does not support image artifacts"
+            f"{self.__class__.__name__} does not support image instances"
         )
 
-    async def delete_image_artifact(self, artifact_id: str) -> None:
-        """Delete a previously created image artifact."""
+    async def delete_image_instance(self, image_ref: str) -> None:
+        """Delete a previously created image instance."""
         raise NotImplementedError(
-            f"{self.__class__.__name__} does not support image artifacts"
+            f"{self.__class__.__name__} does not support image instances"
         )
 
-    async def create_workspace_from_image_artifact(
-        self, artifact_id: str, config: WorkspaceConfig
+    async def create_workspace_from_image_instance(
+        self, image_ref: str, config: WorkspaceConfig
     ) -> str:
-        """Create a new workspace from an image artifact.
+        """Create a new workspace from an image instance.
 
         Returns the instance ID of the new workspace.
         """
         raise NotImplementedError(
-            f"{self.__class__.__name__} does not support image artifacts"
+            f"{self.__class__.__name__} does not support image instances"
         )

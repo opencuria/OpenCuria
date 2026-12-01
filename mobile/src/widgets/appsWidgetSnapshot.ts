@@ -38,8 +38,7 @@ export const MAX_WIDGET_APPS = 40;
 /** Last install, update or open: what "recently used" means here. */
 export function lastUsed(app: InstalledApp): string {
   const opened = app.openedAt ?? "";
-  const updated = app.updatedAt ?? app.installedAt;
-  return opened > updated ? opened : updated;
+  return opened > app.updatedAt ? opened : app.updatedAt;
 }
 
 /** The apps of `scope` most recently used first, as many as a widget needs. */
@@ -85,7 +84,7 @@ export function appsWidgetSnapshot(
       name: app.name,
       url: appLink(app.appId),
       ...(icons[app.appId] ? { icon: icons[app.appId] } : {}),
-      isNew: !app.openedAt || app.openedAt < (app.updatedAt ?? app.installedAt),
+      isNew: !app.openedAt || app.openedAt < app.updatedAt,
       order: order.get(app.appId) ?? 0,
     })),
   };

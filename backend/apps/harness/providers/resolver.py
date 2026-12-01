@@ -13,13 +13,15 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..model_catalog_service import (
+from ..provider_accounts.catalog import (
     get_cached_account_catalog,
     selected_catalog_connections,
 )
-from ..provider_accounts import ProviderAccountService
+from ..provider_accounts.service import ProviderAccountService
+from ..provider_accounts.validation import provider_private_hosts
 from .base import ChatOptions, Delta, LLMMessage, ProviderAdapter, ToolSchema
-from .bedrock import DEFAULT_REGION, BedrockAdapter, resolve_bedrock_model_id
+from .bedrock import BedrockAdapter
+from .bedrock_converse import DEFAULT_REGION, resolve_bedrock_model_id
 from .chatgpt import ChatGPTAdapter
 from .chatgpt_credentials import get_fresh_chatgpt_credentials
 from .model_ref import namespaced_model_id, parse_model_ref
@@ -134,8 +136,10 @@ class ProviderResolver:
     def resolve(self, model_ref: str) -> ResolvedModel:
         """Build or reuse an adapter for the provider implied by *model_ref*."""
         provider_id, bare_id = parse_model_ref(model_ref)
-        if not bare_id and not model_ref.strip():
+        if not model_ref.strip():
             raise ValueError("model reference must not be empty")
+        if not provider_id:
+            raise ValueError(f"Model '{model_ref.strip()}' has no provider prefix")
         connection = self._connection_by_provider.get(provider_id)
         if connection is None:
             raise ValueError(f"Provider '{provider_id}' is not connected")
@@ -156,11 +160,7 @@ class ProviderResolver:
         )
 
     def _catalog_entry(self, model_ref: str) -> ProviderModel | None:
-        namespaced = namespaced_model_id(model_ref)
-        if namespaced in self._catalog_by_id:
-            return self._catalog_by_id[namespaced]
-        stripped = (model_ref or "").strip()
-        return self._catalog_by_id.get(stripped)
+        return self._catalog_by_id.get(namespaced_model_id(model_ref))
 
     def _get_adapter(self, provider_id: str, connection: Any) -> ProviderAdapter:
         cached = self._adapters.get(provider_id)
@@ -180,7 +180,11 @@ class ProviderResolver:
         if provider_id == "openrouter":
             api_key = str(credentials.get("api_key", "") or "")
             base_url = str(config.get("base_url") or DEFAULT_BASE_URL)
-            return OpenRouterAdapter(api_key=api_key, base_url=base_url)
+            return OpenRouterAdapter(
+                api_key=api_key,
+                base_url=base_url,
+                private_hosts=provider_private_hosts(),
+            )
         elif provider_id == "chatgpt":
             return ChatGPTAdapter(
                 credentials=credentials,
@@ -200,7 +204,11 @@ class ProviderResolver:
                     "Provider 'openai-compatible' needs base_url in config"
                 )
             api_key = str(credentials.get("api_key", "") or "")
-            return OpenAICompatibleAdapter(base_url=base_url, api_key=api_key)
+            return OpenAICompatibleAdapter(
+                base_url=base_url,
+                api_key=api_key,
+                private_hosts=provider_private_hosts(),
+            )
         raise ValueError(f"Unknown provider: {provider_id!r}")
 
     def _chatgpt_credentials_callback(self, connection: Any) -> Callable:

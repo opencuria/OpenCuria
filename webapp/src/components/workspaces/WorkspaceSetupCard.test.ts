@@ -3,7 +3,6 @@ import { reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import WorkspaceSetupCard from './WorkspaceSetupCard.vue'
-import { OPEN_SETTINGS_EVENT, SETTINGS_CLOSED_EVENT } from '@/components/settings/settingsTabs'
 
 const authStore = reactive({ isAdmin: true })
 const runnerStore = reactive({
@@ -45,7 +44,7 @@ vi.mock('@/composables/usePolling', () => ({
 
 const ubuntu = { id: 'def-1', name: 'Ubuntu 24.04', is_active: true, status: 'active' }
 const readyBuild = {
-  'def-1': [{ id: 'b1', runner_id: 'runner-1', status: 'active', image_artifact_id: 'a1' }],
+  'def-1': [{ id: 'b1', runner_id: 'runner-1', status: 'active', image_instance_id: 'a1' }],
 }
 
 const mounted: Array<ReturnType<typeof mount>> = []
@@ -99,60 +98,6 @@ describe('WorkspaceSetupCard', () => {
     // The workspace can already be created; it is offered, but not as the next step.
     expect(wrapper.find('[data-testid="workspace-setup-action-workspace"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="workspace-setup-progress"]').text()).toBe('2 of 4')
-  })
-
-  it('offers the provider step while the image is still building', async () => {
-    runnerStore.runners = [{ id: 'runner-1', name: 'local-qemu', status: 'online' }]
-    const listener = vi.fn()
-    window.addEventListener(OPEN_SETTINGS_EVENT, listener)
-    const wrapper = mountCard()
-    await flushPromises()
-    expect(state(wrapper, 'image')).toBe('current')
-    expect(state(wrapper, 'provider')).toBe('upcoming')
-    // No workspace without an image, so its action waits.
-    expect(wrapper.find('[data-testid="workspace-setup-action-workspace"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="workspace-setup-action-provider"]').trigger('click')
-    expect((listener.mock.calls[0]![0] as CustomEvent).detail).toEqual({ tab: 'provider' })
-    window.removeEventListener(OPEN_SETTINGS_EVENT, listener)
-  })
-
-  it('marks the provider step done once models are listed and re-checks on changes', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-    expect(state(wrapper, 'provider')).not.toBe('done')
-    providerCatalog.models = [{ id: 'openrouter/model' }]
-    window.dispatchEvent(new Event('harness:engine-connection-changed'))
-    await flushPromises()
-    expect(state(wrapper, 'provider')).toBe('done')
-    expect(wrapper.text()).toContain('Models are ready for your agents.')
-  })
-
-  it('opens the matching settings tab and emits create from the last step', async () => {
-    const listener = vi.fn()
-    window.addEventListener(OPEN_SETTINGS_EVENT, listener)
-    const wrapper = mountCard()
-    await flushPromises()
-    await wrapper.get('[data-testid="workspace-setup-action-runner"]').trigger('click')
-    expect((listener.mock.calls[0]![0] as CustomEvent).detail).toEqual({ tab: 'runners' })
-    runnerStore.runners = [{ id: 'runner-1', name: 'local-qemu', status: 'online' }]
-    imageStore.runnerBuildsByDefinition = readyBuild
-    await flushPromises()
-    await wrapper.get('[data-testid="workspace-setup-action-workspace"]').trigger('click')
-    expect(wrapper.emitted('create')).toHaveLength(1)
-    window.removeEventListener(OPEN_SETTINGS_EVENT, listener)
-  })
-
-  it('re-checks right away when Settings closes and stops listening after unmount', async () => {
-    const wrapper = mountCard()
-    await flushPromises()
-    expect(runnerStore.fetchRunners).toHaveBeenCalledTimes(1)
-    window.dispatchEvent(new Event(SETTINGS_CLOSED_EVENT))
-    await flushPromises()
-    expect(runnerStore.fetchRunners).toHaveBeenCalledTimes(2)
-    mounted.splice(mounted.indexOf(wrapper), 1)
-    wrapper.unmount()
-    window.dispatchEvent(new Event(SETTINGS_CLOSED_EVENT))
-    expect(runnerStore.fetchRunners).toHaveBeenCalledTimes(2)
   })
 
   it('shows members only their own steps until an image is ready', async () => {

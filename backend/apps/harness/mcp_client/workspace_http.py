@@ -25,7 +25,7 @@ OAuth bearer token never use this bridge (see :mod:`.public_http`). The bridge:
 Response/SSE body bounds: the workspace byte stream itself is a bounded
 64 KiB-chunk queue (~4 MiB via ``STREAM_QUEUE_DEPTH``); an overflowing
 peer fails the stream closed instead of buffering unboundedly (see
-``RunnerWorkspaceAccessor._deliver_stream_output``). The ``MAX_*``
+``RunnerStreamMux.deliver_output``). The ``MAX_*``
 constants below additionally bound request/response framing parsed by
 this bridge.
 """
@@ -42,40 +42,21 @@ import httpcore
 import httpx
 
 from ..access.base import WorkspaceByteStream
+from ..access.runner_streams import validate_workspace_host
 
 logger = logging.getLogger(__name__)
 
 REQUIRED_SCHEMES = ("http", "https")
-#: Bound for the raw HTTP response head parsed by httpcore (status line
-#: + headers) and for one response/chunked frame handed to the MCP SDK.
-#: The underlying workspace byte stream is itself a bounded queue, so a
-#: peer flooding beyond these framing caps fails the stream instead of
-#: growing backend memory without limit.
-MAX_HEADER_BYTES = 64 * 1024
-MAX_CHUNK_BYTES = 16 * 1024 * 1024
 
-_HOST_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?")
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 
 
 def _validate_host(host: str) -> str:
     """Validate a DNS host / IP literal / localhost (fail-closed)."""
-    import ipaddress as _ip
-
-    cleaned = (host or "").strip()
-    if not cleaned or len(cleaned) > 255 or "\x00" in cleaned:
-        raise ValueError("MCP HTTP url has no valid host")
-    lowered = cleaned.lower()
-    if lowered in ("localhost", "127.0.0.1", "::1"):
-        return cleaned
     try:
-        _ip.ip_address(cleaned)
-        return cleaned
+        return validate_workspace_host(host)
     except ValueError:
-        pass
-    if not _HOST_RE.fullmatch(cleaned):
-        raise ValueError("MCP HTTP url has no valid host")
-    return cleaned
+        raise ValueError("MCP HTTP url has no valid host") from None
 
 
 class WorkspaceNetworkStream(httpcore.AsyncNetworkStream):
@@ -156,9 +137,10 @@ class WorkspaceNetworkStream(httpcore.AsyncNetworkStream):
     ) -> httpcore.AsyncNetworkStream:
         """Upgrade to TLS by reopening the relay with ``tls=True``.
 
-        Certificate verification and SNI terminate in the workspace
-        relay (see ``runner/src/service.py``); the backend never sees
-        plaintext or performs its own handshake. The plain relay is
+        Certificate verification and SNI terminate in the workspace relay
+        (see ``runner/src/services/sessions/streams/tcp_relay.py``); the
+        backend never sees plaintext or performs its own handshake. The
+        plain relay is
         half-closed + closed first so no stale bytes leak, then the
         TLS relay is opened with the validated SNI host. Calling
         ``start_tls`` twice raises a consistent error instead of

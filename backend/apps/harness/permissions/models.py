@@ -1,15 +1,9 @@
-"""Permission request flow: models, repositories, service.
+"""Persisted permission requests and ``always`` grants.
 
-``PermissionRequest`` intentionally avoids a foreign key to the future
-``HarnessSession`` model (M6). It stores ``session_id``/``workspace_id``
-as plain UUID/char fields plus ``organization_id`` for scoping, so M6
-can re-point the session reference to ``HarnessSession`` without touching
-the evaluator or the request lifecycle.
-
-``always`` approvals persist the approved pattern in
-``PermissionAllowlist`` (org + optional workspace scope). M6 may move
-this to org/workspace-level settings; the evaluator-facing lookup
-(``AllowlistRepository.patterns_for``) stays stable.
+``PermissionRequest`` stores ``session_id``/``workspace_id`` as plain UUIDs
+plus ``organization_id`` for scoping, so the permission lifecycle stays
+independent of the session tables. ``always`` approvals persist the approved
+pattern in ``PermissionAllowlist`` (org + optional workspace scope).
 """
 
 from __future__ import annotations
@@ -35,12 +29,7 @@ class PermissionRemember(models.TextChoices):
 
 
 class PermissionRequest(models.Model):
-    """A tool invocation waiting for (or resolved by) user approval.
-
-    M6 will replace ``session_id`` with an FK to ``HarnessSession``.
-    Until then the plain UUID keeps this model independent of the
-    runners app (no circular imports).
-    """
+    """A tool invocation waiting for (or resolved by) user approval."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization_id = models.UUIDField(
@@ -49,10 +38,10 @@ class PermissionRequest(models.Model):
     workspace_id = models.UUIDField(
         null=True,
         blank=True,
-        help_text="Workspace UUID (plain field until M6).",
+        help_text="Workspace UUID.",
     )
     session_id = models.UUIDField(
-        help_text="Harness session UUID (FK to HarnessSession in M6).",
+        help_text="Harness session UUID.",
     )
     message_id = models.UUIDField(null=True, blank=True)
     call_id = models.CharField(max_length=255, blank=True, default="")
@@ -90,11 +79,7 @@ class PermissionRequest(models.Model):
 
 
 class PermissionAllowlist(models.Model):
-    """Persisted ``always`` approvals: tool + pattern grants.
-
-    Minimal v1 store. M6 may relocate this to org/workspace settings;
-    the repository lookup keeps callers insulated.
-    """
+    """Persisted ``always`` approvals: tool + pattern grants."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization_id = models.UUIDField(

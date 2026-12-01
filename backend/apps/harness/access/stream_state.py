@@ -1,0 +1,145 @@
+"""Per-connection state and the byte-stream handle of runner streams."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import TYPE_CHECKING
+
+from common import stream_diagnostics
+
+from .base import (
+    WorkspaceByteStream,
+)
+
+if TYPE_CHECKING:
+    from .runner_streams import RunnerStreamMux
+
+#: Bounded per-stream queue depth (chunks of at most
+#: ``WorkspaceByteStream.MAX_CHUNK_SIZE`` each).
+STREAM_QUEUE_DEPTH = 64
+
+
+#: Queued chunks from which output ACKs wait for the consumer. The runner
+#: sends the next chunk only after an ACK, so a slow consumer (e.g. a phone
+#: downloading through the app gateway) slows the stream down instead of
+#: overflowing its queue.
+STREAM_PAUSE_DEPTH = STREAM_QUEUE_DEPTH // 2
+
+
+#: Queued bytes from which output ACKs wait for the consumer, and the most a
+#: stream may queue before it fails: large chunks must not let one slow
+#: consumer hold the depth limit times the chunk size in memory.
+STREAM_PAUSE_BYTES = 4 * 1024 * 1024
+
+
+STREAM_QUEUE_BYTES = 16 * 1024 * 1024
+
+
+#: Longest an output ACK waits for the consumer; below the runner's ACK
+#: timeout so a stalled consumer still ends in the queue-overflow path.
+STREAM_PACE_TIMEOUT = 10.0
+
+
+class StreamState:
+    """Bookkeeping for one open :class:`RunnerByteStream`."""
+
+    __slots__ = (
+        "connection_id",
+        "queue",
+        "closed",
+        "close_error",
+        "close_event",
+        "exit_code",
+        "stderr_buf",
+        "stderr_total",
+        "opened_at",
+        "stdout_bytes",
+        "managed",
+        "drained",
+        "queued_bytes",
+    )
+
+    def __init__(self, connection_id: str, queue: asyncio.Queue) -> None:
+        self.connection_id = connection_id
+        self.queue = queue
+        self.closed = False
+        self.close_error: str | None = None
+        self.close_event = asyncio.Event()
+        self.exit_code: int | None = None
+        # Set while the consumer keeps up (fewer than STREAM_PAUSE_DEPTH
+        # queued chunks) or the stream is closed; output ACKs wait for it.
+        self.drained = asyncio.Event()
+        self.drained.set()
+        # Bounded stderr capture (newest bytes win) for failure
+        # diagnosis. Only the sanitized excerpt ever reaches logs —
+        # see ``get_stream_stderr_excerpt``.
+        self.stderr_buf = bytearray()
+        self.stderr_total = 0
+        self.opened_at = 0.0
+        self.stdout_bytes = 0
+        self.managed = False
+        self.queued_bytes = 0
+
+    def append_stderr(self, data: bytes) -> None:
+        """Buffer bounded stderr bytes (newest win; unbounded total kept)."""
+        raw = bytes(data or b"")
+        if not raw:
+            return
+        self.stderr_total += len(raw)
+        self.stderr_buf.extend(raw)
+        overflow = len(self.stderr_buf) - stream_diagnostics.MAX_STDERR_BUFFER_BYTES
+        if overflow > 0:
+            del self.stderr_buf[:overflow]
+
+    def stderr_excerpt(self) -> str:
+        """Return the sanitized stderr excerpt (secret-free, bounded)."""
+        return stream_diagnostics.sanitize_stderr_excerpt(bytes(self.stderr_buf))
+
+    def update_drained(self) -> None:
+        """Track whether the consumer keeps up (call on the owning loop)."""
+        if self.closed or (
+            self.queue.qsize() < STREAM_PAUSE_DEPTH
+            and self.queued_bytes < STREAM_PAUSE_BYTES
+        ):
+            self.drained.set()
+        else:
+            self.drained.clear()
+
+
+class RunnerByteStream(WorkspaceByteStream):
+    """Runner-backed byte stream (one ``workspace:stream_*`` connection)."""
+
+    def __init__(
+        self,
+        mux: RunnerStreamMux,
+        workspace_id: str,
+        connection_id: str,
+    ) -> None:
+        super().__init__(workspace_id, connection_id)
+        self._mux = mux
+        self._closed_locally = False
+        self._close_lock = asyncio.Lock()
+
+    async def receive(self) -> bytes:
+        """Return the next stdout chunk; ``b""`` marks clean EOF."""
+        return await self._mux.receive(self.connection_id)
+
+    async def send(self, data: bytes) -> None:
+        """Write raw bytes to the stream stdin (bounded chunks)."""
+        await self._mux.send(self.connection_id, data)
+
+    async def send_eof(self) -> None:
+        """Half-close the stream stdin (graceful EOF)."""
+        await self._mux.send_eof(self.connection_id)
+
+    async def aclose(self) -> None:
+        """Close the stream (idempotent; remote close follows)."""
+        async with self._close_lock:
+            if self._closed_locally:
+                return
+            await self._mux.close(self.connection_id)
+            self._closed_locally = True
+
+    async def wait_closed(self) -> int | None:
+        """Wait for the remote close; return exit code when known."""
+        return await self._mux.wait_closed(self.connection_id)

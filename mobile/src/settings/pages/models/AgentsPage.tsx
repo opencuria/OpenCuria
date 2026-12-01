@@ -18,11 +18,8 @@ import {
   snapEffort,
   type ProviderModel,
 } from "@opencuria/chat-core/harnessModels";
-import type { ComputerUseConfig } from "@opencuria/client";
-import type {
-  NativeFormRow,
-  NativeFormSection,
-} from "../../../ui/NativeForm.types";
+import type { ComputerUseConfig } from "@opencuria/client/types/harness";
+import type { NativeFormRow, NativeFormSection } from "../../../ui/NativeForm.types";
 import { loadErrorState } from "../../../ui/formStates";
 import { useResource } from "../../resources";
 import { autosaveSection } from "../../sections";

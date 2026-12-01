@@ -44,13 +44,6 @@ class ExecutionProcessGuard:
             raise
         self._fd = descriptor
 
-    def release_failed_start(self) -> None:
-        """Release an unsuccessful startup before any native dispatch began."""
-        if self._fd is not None:
-            fcntl.flock(self._fd, fcntl.LOCK_UN)
-            os.close(self._fd)
-            self._fd = None
-
 
 def execution_process_lock_path() -> Path:
     """Share a lock with the data identity, without putting secrets in its name."""

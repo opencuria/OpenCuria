@@ -10,12 +10,18 @@ from __future__ import annotations
 import uuid
 
 from django.http import HttpRequest
-from ninja import Router
+from ninja import Router, Status
+from ninja.throttling import AnonRateThrottle
 
 from apps.accounts.api_auth import JWTAuth
 from apps.accounts.auth_backends import DjangoJWTBackend, get_auth_backend
 from apps.accounts.sso import KeycloakSsoService, get_sso_provider_config
-from common.exceptions import AuthenticationError, NotFoundError, ServiceError
+from common.exceptions import (
+    AuthenticationError,
+    NotFoundError,
+    ServiceError,
+    TooManyAttemptsError,
+)
 
 from .schemas import (
     APIKeyCreatedOut,
@@ -34,10 +40,24 @@ from .services import APIKeyService
 auth_router = Router(tags=["auth"])
 
 
+class CredentialRateThrottle(AnonRateThrottle):
+    """Limit one credential endpoint per client address.
+
+    ``NINJA_NUM_PROXIES`` decides which ``X-Forwarded-For`` entry is the client.
+    """
+
+    RATE = "10/m"
+
+    def __init__(self, endpoint: str) -> None:
+        self.scope = f"auth-{endpoint}"
+        super().__init__(self.RATE)
+
+
 @auth_router.post(
     "/login/",
-    response={200: TokenOut, 401: dict},
+    response={200: TokenOut, 401: dict, 429: dict},
     auth=None,
+    throttle=CredentialRateThrottle("login"),
     summary="Login with email and password",
 )
 def login(request: HttpRequest, payload: LoginIn):
@@ -49,13 +69,18 @@ def login(request: HttpRequest, payload: LoginIn):
             email=payload.email,
             password=payload.password,
         )
+    except TooManyAttemptsError as e:
+        return Status(429, {"detail": e.message, "code": e.code})
     except AuthenticationError as e:
-        return 401, {"detail": e.message, "code": e.code}
+        return Status(401, {"detail": e.message, "code": e.code})
 
     tokens = backend.generate_tokens(user)
-    return 200, TokenOut(
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
+    return Status(
+        200,
+        TokenOut(
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+        ),
     )
 
 
@@ -63,6 +88,7 @@ def login(request: HttpRequest, payload: LoginIn):
     "/refresh/",
     response={200: TokenOut, 401: dict},
     auth=None,
+    throttle=CredentialRateThrottle("refresh"),
     summary="Refresh access token",
 )
 def refresh(request: HttpRequest, payload: RefreshIn):
@@ -72,11 +98,14 @@ def refresh(request: HttpRequest, payload: RefreshIn):
     try:
         tokens = backend.refresh_tokens(payload.refresh_token)
     except AuthenticationError as e:
-        return 401, {"detail": e.message, "code": e.code}
+        return Status(401, {"detail": e.message, "code": e.code})
 
-    return 200, TokenOut(
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
+    return Status(
+        200,
+        TokenOut(
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+        ),
     )
 
 
@@ -97,7 +126,6 @@ def providers(request: HttpRequest):
             authorization_endpoint=provider.authorization_endpoint,
             client_id=provider.client_id,
             scope=provider.scope,
-            supports_pkce=provider.supports_pkce,
         )
     return AuthProvidersOut(password_enabled=True, sso=sso)
 
@@ -106,12 +134,13 @@ def providers(request: HttpRequest):
     "/sso/callback/",
     response={200: TokenOut, 401: dict, 403: dict},
     auth=None,
+    throttle=CredentialRateThrottle("sso-callback"),
     summary="Exchange SSO authorization code for opencuria tokens",
 )
 def sso_callback(request: HttpRequest, payload: SsoCallbackIn):
     """Validate external SSO login and issue local JWT tokens."""
     if get_sso_provider_config() is None:
-        return 403, {"detail": "SSO is not enabled.", "code": "sso_disabled"}
+        return Status(403, {"detail": "SSO is not enabled.", "code": "sso_disabled"})
 
     try:
         user = KeycloakSsoService().exchange_code_for_user(
@@ -119,12 +148,15 @@ def sso_callback(request: HttpRequest, payload: SsoCallbackIn):
             redirect_uri=payload.redirect_uri,
         )
     except AuthenticationError as e:
-        return 401, {"detail": e.message, "code": e.code}
+        return Status(401, {"detail": e.message, "code": e.code})
 
     tokens = DjangoJWTBackend().generate_tokens(user)
-    return 200, TokenOut(
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
+    return Status(
+        200,
+        TokenOut(
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+        ),
     )
 
 
@@ -178,18 +210,21 @@ def create_api_key(request: HttpRequest, payload: APIKeyCreateIn):
             permissions=payload.permissions,
         )
     except ServiceError as e:
-        return 400, {"detail": e.message, "code": e.code}
+        return Status(400, {"detail": e.message, "code": e.code})
 
-    return 201, APIKeyCreatedOut(
-        id=api_key.id,
-        name=api_key.name,
-        key_prefix=api_key.key_prefix,
-        is_active=api_key.is_active,
-        created_at=api_key.created_at,
-        last_used_at=api_key.last_used_at,
-        expires_at=api_key.expires_at,
-        permissions=api_key.permissions or [],
-        key=raw_token,
+    return Status(
+        201,
+        APIKeyCreatedOut(
+            id=api_key.id,
+            name=api_key.name,
+            key_prefix=api_key.key_prefix,
+            is_active=api_key.is_active,
+            created_at=api_key.created_at,
+            last_used_at=api_key.last_used_at,
+            expires_at=api_key.expires_at,
+            permissions=api_key.permissions or [],
+            key=raw_token,
+        ),
     )
 
 
@@ -208,19 +243,22 @@ def update_api_key(request: HttpRequest, key_id: uuid.UUID, payload: APIKeyUpdat
             user=request.user, key_id=key_id, permissions=payload.permissions
         )
     except NotFoundError:
-        return 404, {"detail": "API key not found.", "code": "not_found"}
+        return Status(404, {"detail": "API key not found.", "code": "not_found"})
     except ServiceError as e:
-        return 400, {"detail": e.message, "code": e.code}
+        return Status(400, {"detail": e.message, "code": e.code})
 
-    return 200, APIKeyOut(
-        id=api_key.id,
-        name=api_key.name,
-        key_prefix=api_key.key_prefix,
-        is_active=api_key.is_active,
-        created_at=api_key.created_at,
-        last_used_at=api_key.last_used_at,
-        expires_at=api_key.expires_at,
-        permissions=api_key.permissions or [],
+    return Status(
+        200,
+        APIKeyOut(
+            id=api_key.id,
+            name=api_key.name,
+            key_prefix=api_key.key_prefix,
+            is_active=api_key.is_active,
+            created_at=api_key.created_at,
+            last_used_at=api_key.last_used_at,
+            expires_at=api_key.expires_at,
+            permissions=api_key.permissions or [],
+        ),
     )
 
 
@@ -240,8 +278,8 @@ def delete_api_key(request: HttpRequest, key_id: uuid.UUID):
     try:
         APIKeyService().revoke(user=request.user, key_id=key_id)
     except NotFoundError:
-        return 404, {"detail": "API key not found.", "code": "not_found"}
-    return 204, None
+        return Status(404, {"detail": "API key not found.", "code": "not_found"})
+    return Status(204, None)
 
 
 @auth_router.get(
@@ -261,28 +299,43 @@ def list_api_key_permissions(request: HttpRequest):
         APIKeyPermission.WORKSPACES_STOP: "Stop running workspaces",
         APIKeyPermission.WORKSPACES_RESUME: "Resume stopped workspaces",
         APIKeyPermission.WORKSPACES_DELETE: "Delete workspaces",
-        APIKeyPermission.WORKSPACES_GIT_READ: "View git status, diffs and commit details",
-        APIKeyPermission.WORKSPACES_GIT_WRITE: "Run git operations (stage, commit, branches, merge, fetch/pull/push)",
+        APIKeyPermission.WORKSPACES_GIT_READ: (
+            "View git status, diffs and commit details"
+        ),
+        APIKeyPermission.WORKSPACES_GIT_WRITE: (
+            "Run git operations (stage, commit, branches, merge, fetch/pull/push)"
+        ),
         APIKeyPermission.TERMINAL_ACCESS: "Open interactive terminal sessions",
-        APIKeyPermission.WORKSPACES_PROCESSES_READ: "List and view background processes",
-        APIKeyPermission.WORKSPACES_PROCESSES_RUN: "Start and stop background processes",
+        APIKeyPermission.WORKSPACES_PROCESSES_READ: (
+            "List and view background processes"
+        ),
+        APIKeyPermission.WORKSPACES_PROCESSES_RUN: (
+            "Start and stop background processes"
+        ),
         APIKeyPermission.RUNNERS_READ: "List and view runners",
-        APIKeyPermission.RUNNERS_CREATE: "Register new runners",
+        APIKeyPermission.RUNNERS_WRITE: "Register runners and change their settings",
         APIKeyPermission.ORGANIZATIONS_READ: "List and view organizations",
         APIKeyPermission.ORGANIZATIONS_WRITE: "Create organizations",
         APIKeyPermission.CREDENTIALS_READ: "View credentials (metadata only)",
         APIKeyPermission.CREDENTIALS_WRITE: "Create, update, delete credentials",
-        APIKeyPermission.ORG_CREDENTIAL_SERVICES_READ: "List organization credential service activations",
-        APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE: "Activate and deactivate organization credential services",
-        APIKeyPermission.IMAGES_READ: "List and view image artifacts",
-        APIKeyPermission.IMAGES_CREATE: "Create image artifacts from workspaces",
-        APIKeyPermission.IMAGES_DELETE: "Delete image artifacts",
-        APIKeyPermission.IMAGES_CLONE: "Create workspaces from image artifacts",
+        APIKeyPermission.ORG_CREDENTIAL_SERVICES_READ: (
+            "List organization credential service activations"
+        ),
+        APIKeyPermission.ORG_CREDENTIAL_SERVICES_WRITE: (
+            "Activate and deactivate organization credential services"
+        ),
+        APIKeyPermission.IMAGES_READ: "List and view images",
+        APIKeyPermission.IMAGES_CREATE: "Capture images from workspaces",
+        APIKeyPermission.IMAGES_DELETE: "Delete images",
+        APIKeyPermission.IMAGES_CLONE: "Create workspaces from images",
         APIKeyPermission.IMAGE_DEFINITIONS_READ: "List image definitions",
-        APIKeyPermission.IMAGE_DEFINITIONS_WRITE: "Create, update and delete image definitions",
-        APIKeyPermission.IMAGE_DEFINITIONS_MANAGE_RUNNERS: "Assign, activate, deactivate and rebuild image definitions on runners",
-        APIKeyPermission.SKILLS_READ: "List and view skills",
-        APIKeyPermission.SKILLS_WRITE: "Create, update, delete skills",
+        APIKeyPermission.IMAGE_DEFINITIONS_WRITE: (
+            "Create, update and delete image definitions"
+        ),
+        APIKeyPermission.IMAGE_DEFINITIONS_MANAGE_RUNNERS: (
+            "Assign, activate, deactivate and rebuild image definitions on runners"
+        ),
+        APIKeyPermission.SKILLS_READ: "List the skills of usable plugins",
         APIKeyPermission.PLUGINS_READ: "List and view plugins",
         APIKeyPermission.PLUGINS_WRITE: (
             "Create, update, delete plugins and manage activations"

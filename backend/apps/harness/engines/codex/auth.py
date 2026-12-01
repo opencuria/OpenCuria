@@ -4,21 +4,20 @@ Codex runs inside the caller's workspace, so only the caller's own personal
 account qualifies (see ``provider_accounts``). No credential material belongs
 in engine_state, messages or task snapshots.
 Execution uses the shared database-leased ChatGPT credential service before
-login and for app-server refresh requests. ``persist_credentials`` only updates
-the captured account; it is not a refresh concurrency mechanism.
+login and for app-server refresh requests.
 """
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from asgiref.sync import sync_to_async
-
 from common.exceptions import AuthenticationError, NotFoundError
 
-from ...provider_accounts import ProviderAccountService
+from ...provider_accounts.service import ProviderAccountService
 from .catalog import codex_provider
 
 
@@ -49,11 +48,27 @@ class CodexAuthConfiguration:
             "chatgptAccountId": str(self.credentials["account_id"]),
         }
 
-    async def persist_credentials(self, credentials: dict[str, Any]) -> None:
-        """Persist a refresh against the captured account, with live binding checks."""
-        await sync_to_async(ProviderAccountService().update_credentials)(
-            self.connection_id, credentials
-        )
+
+async def refresh_codex_auth(
+    auth: CodexAuthConfiguration,
+    callback: Callable[[], Awaitable[CodexAuthConfiguration]] | None,
+    previous_account_id: Any,
+) -> CodexAuthConfiguration:
+    """Answer an app-server token refresh for exactly the bound ChatGPT account."""
+    if previous_account_id and previous_account_id != auth.credentials.get(
+        "account_id"
+    ):
+        raise RuntimeError("Codex authorization account mismatch")
+    callback = callback or getattr(auth, "refresh", None)
+    if auth.provider_id != "chatgpt" or callback is None:
+        raise RuntimeError("Codex authorization refresh unavailable; reconnect account")
+    fresh = await asyncio.wait_for(callback(), 9)
+    if (
+        fresh.provider_id != auth.provider_id
+        or fresh.connection_id != auth.connection_id
+    ):
+        raise RuntimeError("Codex authorization identity changed")
+    return fresh
 
 
 def resolve_codex_auth(

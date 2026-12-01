@@ -15,34 +15,38 @@ from apps.credentials.api import (
     credential_service_router,
     org_credential_service_router,
 )
-from apps.credentials.oauth_api import (
+from apps.credentials.oauth.api import (
     callback as mcp_oauth_callback,
 )
-from apps.credentials.oauth_api import credential_oauth_router, service_oauth_router
-from apps.harness.api import harness_router
-from apps.harness.commit_message_api import commit_message_router
+from apps.credentials.oauth.api import credential_oauth_router, service_oauth_router
+from apps.harness.api.conversations import conversation_router
+from apps.harness.api.scheduled_messages import scheduled_message_router
+from apps.harness.api.sessions import session_router
+from apps.harness.api.settings import settings_router
+from apps.harness.commit_messages.api import commit_message_router
 from apps.harness.engines.api import engines_router
-from apps.harness.provider_accounts_api import provider_accounts_router
-from apps.harness.voice_api import voice_router, voice_settings_router
+from apps.harness.provider_accounts.api import provider_accounts_router
+from apps.harness.voice.api import voice_router, voice_settings_router
 from apps.licensing.api import licensing_router
 from apps.mobile_apps.api import app_router
 from apps.notifications.api import notification_router
 from apps.organizations.api import org_router
 from apps.organizations.member_profile_api import member_profile_router
-from apps.plugins.api import plugin_router
-from apps.runners.api import (
+from apps.plugins.api import plugin_router, skill_router
+from apps.runners.api.git import git_router
+from apps.runners.api.image_definitions import image_definition_router
+from apps.runners.api.images import (
     captured_image_router,
-    git_router,
-    image_artifact_router,
-    image_definition_router,
-    runner_router,
-    workspace_image_artifact_router,
-    workspace_router,
+    image_instance_router,
+    workspace_image_instance_router,
 )
+from apps.runners.api.interactive_sessions import interactive_session_router
+from apps.runners.api.processes import process_router
+from apps.runners.api.runners import runner_router
+from apps.runners.api.workspaces import workspace_router
 from apps.scheduled_tasks.api import scheduled_task_router
-from apps.skills.api import skill_router
 from apps.workspace_files.api import workspace_file_router
-from common.exceptions import ServiceUnavailableError
+from common.exceptions import InvalidRequestError, ServiceUnavailableError
 
 api = NinjaAPI(
     title="opencuria API",
@@ -57,6 +61,14 @@ def service_unavailable(request, exc: ServiceUnavailableError):
     """Report an unreachable backend process as retryable on every endpoint."""
     return api.create_response(
         request, {"detail": exc.message, "code": exc.code}, status=503
+    )
+
+
+@api.exception_handler(InvalidRequestError)
+def invalid_request(request, exc: InvalidRequestError):
+    """Report missing or malformed request context as a client error."""
+    return api.create_response(
+        request, {"detail": exc.message, "code": exc.code}, status=400
     )
 
 
@@ -78,20 +90,25 @@ api.add_router("/organizations/", org_router)
 api.add_router("/licensing/", licensing_router)
 api.add_router("/runners/", runner_router)
 api.add_router("/workspaces/", workspace_router)
-api.add_router("/workspaces/", workspace_image_artifact_router)
+api.add_router("/workspaces/", interactive_session_router)
+api.add_router("/workspaces/", process_router)
+api.add_router("/workspaces/", workspace_image_instance_router)
 api.add_router("/workspaces/", git_router)
 api.add_router("/workspaces/", commit_message_router)
 api.add_router("/workspaces/", voice_router)
 api.add_router("/workspaces/", workspace_file_router)
 api.add_router("/voice/", voice_settings_router)
-api.add_router("/image-artifacts/", image_artifact_router)
+api.add_router("/image-instances/", image_instance_router)
 api.add_router("/captured-images/", captured_image_router)
 api.add_router("/credential-services/", credential_service_router)
 api.add_router("/credential-services/", service_oauth_router)
 api.add_router("/credentials/", credential_router)
 api.add_router("/credentials/", credential_oauth_router)
 api.add_router("/skills/", skill_router)
-api.add_router("/", harness_router)
+api.add_router("/", session_router)
+api.add_router("/", scheduled_message_router)
+api.add_router("/", conversation_router)
+api.add_router("/", settings_router)
 api.add_router("/", provider_accounts_router)
 api.add_router("/", engines_router)
 api.add_router("/", scheduled_task_router)

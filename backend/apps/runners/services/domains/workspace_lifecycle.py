@@ -1,9 +1,8 @@
-"""Admit and dispatch workspace provisioning and lifecycle operations."""
+"""Admit and dispatch lifecycle operations of existing workspaces."""
 
 from __future__ import annotations
 
 import logging
-import re
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -12,17 +11,14 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import generate_uuid
 
 from ...desktop import (
-    DEFAULT_DESKTOP_HEIGHT,
-    DEFAULT_DESKTOP_WIDTH,
     validate_desktop_geometry,
 )
 from ...enums import (
-    TaskStatus,
     TaskType,
     WorkspaceOperation,
     WorkspaceStatus,
@@ -32,36 +28,55 @@ from ...exceptions import (
     WorkspaceNotFoundError,
     WorkspaceStateError,
 )
-from ...provisioning import disk_size_for, provisioning_command, uses_artifact_clone
-from ...workspace_operation_repository import WorkspaceOperationRepository
+from ...provisioning import (
+    disk_size_for,
+)
 from ..qemu_resources import resolve_qemu_resources, validate_runner_qemu_limits
 from ..recreate import RecreateService
 from ..windows_activation import windows_activation_payload
 from ..workspace_capacity import WorkspaceCapacityService
-
-if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
-    from ...models import ImageInstance, Runner, Task, Workspace
-    from ...repositories import WorkspaceLaunchState
+from ..workspace_configuration import WorkspaceConfigurationService
 
 if TYPE_CHECKING:
-    from ...repositories import (
-        ImageInstanceRepository,
-        TaskRepository,
-        WorkspaceRepository,
+    from ...models.workspaces import (
+        Task,
+        Workspace,
     )
-    from ..domains.credential_sync import CredentialSyncService
-    from ..domains.process_manager import ProcessManagerService
+    from ...repositories.images import ImageInstanceRepository
+    from ...repositories.lifecycle import TaskRepository
+    from ...repositories.workspaces import WorkspaceLaunchState, WorkspaceRepository
     from ..infra.frontend_bus import FrontendBusService
     from ..infra.ownership import OwnershipService
-    from ..infra.session_store import SessionStoreService
     from ..infra.task_dispatch import TaskDispatchService
     from ..ports import HarnessGateway, RunnerTransport
+    from .credential_sync import CredentialSyncService
+    from .process_state import ProcessStateService
 
 logger = logging.getLogger(__name__)
 
 
+def task_workspace_operation(task_type: TaskType) -> WorkspaceOperation | None:
+    """Map a task type to a generic blocking workspace operation."""
+    return {
+        TaskType.CREATE_WORKSPACE: WorkspaceOperation.CREATING,
+        TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE: WorkspaceOperation.CREATING,
+        TaskType.UPDATE_WORKSPACE: WorkspaceOperation.RESTARTING,
+        TaskType.STOP_WORKSPACE: WorkspaceOperation.STOPPING,
+        TaskType.RESUME_WORKSPACE: WorkspaceOperation.STARTING,
+        TaskType.REMOVE_WORKSPACE: WorkspaceOperation.REMOVING,
+        TaskType.CREATE_IMAGE_INSTANCE: WorkspaceOperation.CAPTURING_IMAGE,
+    }.get(task_type)
+
+
+def workspace_operation_label(operation: str | None) -> str:
+    """Return a readable operation label for conflict messages."""
+    if not operation:
+        return "busy"
+    return operation.replace("_", " ")
+
+
 class WorkspaceLifecycleService:
-    """Workspace CRUD and lifecycle dispatch with explicitly supplied collaborators."""
+    """Settings, stop, resume, recreate and removal of existing workspaces."""
 
     def __init__(
         self,
@@ -73,9 +88,8 @@ class WorkspaceLifecycleService:
         frontend_bus: FrontendBusService,
         harness: Callable[[], HarnessGateway],
         ownership: OwnershipService,
-        process_manager: ProcessManagerService,
+        process_state: ProcessStateService,
         runner_transport: RunnerTransport,
-        session_store: SessionStoreService,
         task_dispatch: TaskDispatchService,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
@@ -86,9 +100,8 @@ class WorkspaceLifecycleService:
         self.frontend_bus = frontend_bus
         self.harness = harness
         self.ownership = ownership
-        self.process_manager = process_manager
+        self.process_state = process_state
         self.runner_transport = runner_transport
-        self.session_store = session_store
         self.task_dispatch = task_dispatch
 
     async def touch_workspace_activity(
@@ -108,250 +121,6 @@ class WorkspaceLifecycleService:
     ) -> WorkspaceLaunchState:
         """Return committed lifecycle facts for unattended launch decisions."""
         return self.workspaces.get_launch_state(workspace_id)
-
-    @staticmethod
-    def _derive_workspace_name(
-        name: str, repos: list[str], workspace_id: uuid.UUID
-    ) -> str:
-        """Return a non-empty workspace name from user input or sensible defaults."""
-        trimmed = name.strip()
-        if trimmed:
-            return trimmed
-
-        if repos:
-            last_segment = repos[0].rstrip("/").split("/")[-1]
-            cleaned = re.sub(r"\.git$", "", last_segment)
-            if cleaned:
-                return cleaned
-
-        return f"workspace-{str(workspace_id)[:8]}"
-
-    @staticmethod
-    def _task_workspace_operation(task_type: TaskType) -> WorkspaceOperation | None:
-        """Map a task type to a generic blocking workspace operation."""
-        return {
-            TaskType.CREATE_WORKSPACE: WorkspaceOperation.CREATING,
-            TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT: WorkspaceOperation.CREATING,
-            TaskType.UPDATE_WORKSPACE: WorkspaceOperation.RESTARTING,
-            TaskType.STOP_WORKSPACE: WorkspaceOperation.STOPPING,
-            TaskType.RESUME_WORKSPACE: WorkspaceOperation.STARTING,
-            TaskType.REMOVE_WORKSPACE: WorkspaceOperation.REMOVING,
-            TaskType.CREATE_IMAGE_ARTIFACT: WorkspaceOperation.CAPTURING_IMAGE,
-        }.get(task_type)
-
-    @staticmethod
-    def workspace_operation_label(operation: str | None) -> str:
-        """Return a readable operation label for conflict messages."""
-        if not operation:
-            return "busy"
-        return operation.replace("_", " ")
-
-    def _placement_for_image_instance(
-        self,
-        image: ImageInstance,
-        *,
-        user,
-        organization_id: uuid.UUID | None = None,
-        requested_runner_id: uuid.UUID | None = None,
-    ) -> Runner:
-        """Resolve the runner from the image, not origin_workspace.
-
-        ``origin_workspace`` is provenance only. Captured images stay
-        usable after the source workspace is deleted or pending deletion,
-        but only for the user who captured them: a capture holds that
-        user's workspace files.
-        """
-        if image.build_job_id is None and image.created_by_id != getattr(
-            user, "id", None
-        ):
-            raise NotFoundError("ImageArtifact", str(image.id))
-        selected_build_job = image.build_job
-        if selected_build_job is not None:
-            if (
-                selected_build_job.status != "active"
-                or selected_build_job.current_generation_id != image.id
-            ):
-                raise ConflictError("Selected image artifact is not active on runner")
-            origin_definition = selected_build_job.image_definition
-            if origin_definition is not None and (
-                not origin_definition.is_active
-                or origin_definition.status != origin_definition.Status.ACTIVE
-            ):
-                raise ConflictError(
-                    "Selected image definition is not available for new workspaces"
-                )
-            runner = selected_build_job.runner
-        else:
-            runner = image.runner
-
-        if runner is None:
-            raise ConflictError(
-                f"Image artifact '{image.id}' is missing runner placement"
-            )
-        if organization_id and runner.organization_id != organization_id:
-            raise NotFoundError("ImageArtifact", str(image.id))
-        if requested_runner_id is not None and requested_runner_id != runner.id:
-            raise ConflictError(
-                "Selected runner does not have the selected image artifact"
-            )
-        return runner
-
-    async def create_workspace(
-        self,
-        *,
-        name: str,
-        repos: list[str],
-        qemu_vcpus: int | None = None,
-        qemu_memory_mb: int | None = None,
-        qemu_disk_size_gb: int | None = None,
-        desktop_width: int | None = None,
-        desktop_height: int | None = None,
-        credential_ids: list[uuid.UUID] | None = None,
-        runner_id: uuid.UUID | None = None,
-        image_artifact_id: uuid.UUID | None = None,
-        user=None,
-        organization_id: uuid.UUID | None = None,
-        plugin_ids: list[uuid.UUID] | None = None,
-    ) -> tuple[Workspace, Task]:
-        """
-        Create a new workspace on a runner.
-
-        If runner_id is not specified, any online runner in the
-        organization is selected. ``credential_ids`` are resolved for
-        ``user`` before anything is persisted or dispatched.
-
-        Returns the created Workspace and Task records.
-        """
-        if image_artifact_id is None:
-            raise ConflictError("An image artifact is required")
-
-        resolved = (
-            await self.credential_sync.resolve_credential_selection(
-                credential_ids, user=user, organization_id=organization_id
-            )
-            if credential_ids is not None
-            else None
-        )
-
-        selected_image = await sync_to_async(self.image_instances.get_by_id)(
-            image_artifact_id
-        )
-        if selected_image is None:
-            raise NotFoundError("ImageArtifact", str(image_artifact_id))
-
-        if selected_image.status != "ready":
-            raise ConflictError(f"Image artifact '{image_artifact_id}' is not ready")
-
-        runner = self._placement_for_image_instance(
-            selected_image,
-            user=user,
-            organization_id=organization_id,
-            requested_runner_id=runner_id,
-        )
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
-
-        validate_runner_qemu_limits(runner)
-        resolved_qemu_vcpus: int | None = None
-        resolved_qemu_memory_mb: int | None = None
-        resolved_qemu_disk_size_gb: int | None = None
-        (
-            resolved_qemu_vcpus,
-            resolved_qemu_memory_mb,
-            resolved_qemu_disk_size_gb,
-        ) = resolve_qemu_resources(
-            runner=runner,
-            qemu_vcpus=qemu_vcpus,
-            qemu_memory_mb=qemu_memory_mb,
-            qemu_disk_size_gb=qemu_disk_size_gb,
-            guest_os=selected_image.guest_os,
-        )
-        await sync_to_async(WorkspaceCapacityService.ensure)(
-            runner.id,
-            vcpus=resolved_qemu_vcpus,
-            memory_mb=resolved_qemu_memory_mb,
-            disk_size_gb=resolved_qemu_disk_size_gb,
-        )
-        await sync_to_async(WindowsLicenseService().preflight)(
-            organization_id=runner.organization_id,
-            guest_os=selected_image.guest_os,
-            owner_id=getattr(user, "id", None),
-        )
-
-        resolved_desktop_width, resolved_desktop_height = validate_desktop_geometry(
-            DEFAULT_DESKTOP_WIDTH if desktop_width is None else desktop_width,
-            DEFAULT_DESKTOP_HEIGHT if desktop_height is None else desktop_height,
-        )
-
-        # Persist workspace, associations, plugin activations and task atomically.
-        workspace_id = generate_uuid()
-        workspace_name = self._derive_workspace_name(name, repos, workspace_id)
-        task_id = generate_uuid()
-        from ..workspace_configuration import WorkspaceConfigurationService
-
-        resolved_qemu_disk_size_gb = disk_size_for(
-            resolved_qemu_disk_size_gb, selected_image
-        )
-        command = provisioning_command(
-            workspace_id=workspace_id,
-            workspace_name=workspace_name,
-            image=selected_image,
-            repos=[] if uses_artifact_clone(selected_image) else repos,
-            qemu_vcpus=resolved_qemu_vcpus,
-            qemu_memory_mb=resolved_qemu_memory_mb,
-            qemu_disk_size_gb=resolved_qemu_disk_size_gb,
-        )
-        workspace_fields = {
-            "workspace_id": workspace_id,
-            "runner": runner,
-            "name": workspace_name,
-            "qemu_vcpus": resolved_qemu_vcpus,
-            "qemu_memory_mb": resolved_qemu_memory_mb,
-            "qemu_disk_size_gb": resolved_qemu_disk_size_gb,
-            "desktop_width": resolved_desktop_width,
-            "desktop_height": resolved_desktop_height,
-            "base_image_instance": selected_image,
-            "repos": command.payload.get("repos", []),
-            "created_by": user,
-        }
-        workspace, task = await sync_to_async(
-            WorkspaceConfigurationService().create, thread_sensitive=True
-        )(
-            workspace_fields=workspace_fields,
-            runner=runner,
-            user=user,
-            organization_id=organization_id,
-            credentials=list(resolved.credentials) if resolved is not None else [],
-            plugin_ids=list(plugin_ids or []),
-            task_id=task_id,
-            operation_payload=command.payload,
-            credentials_present=resolved is not None and resolved.has_material,
-            task_type=command.task_type,
-        )
-        # The owner's other clients list the new workspace right away.
-        self.frontend_bus.forward_workspace_status(workspace, task_id=str(task_id))
-        # Dispatch to runner — include workspace_id so the runner
-        # uses the same UUID the backend assigned.
-        await self.task_dispatch.dispatch_workspace_task(
-            runner=runner,
-            event=command.event,
-            task=task,
-            workspace=workspace,
-            operation=self._task_workspace_operation(command.task_type),
-            payload={
-                "task_id": str(task_id),
-                **command.payload,
-                **self.credential_sync.resolved_credentials_payload(resolved),
-                **await sync_to_async(windows_activation_payload)(workspace),
-            },
-        )
-        logger.info(
-            "Dispatched create_workspace to runner %s (workspace=%s, task=%s)",
-            runner.id,
-            workspace_id,
-            task_id,
-        )
-        return workspace, task
 
     async def update_workspace(
         self,
@@ -426,9 +195,9 @@ class WorkspaceLifecycleService:
             runner = workspace.runner
             validate_runner_qemu_limits(runner)
             current = (
-                workspace.qemu_vcpus or runner.qemu_default_vcpus,
-                workspace.qemu_memory_mb or runner.qemu_default_memory_mb,
-                workspace.qemu_disk_size_gb or runner.qemu_default_disk_size_gb,
+                workspace.qemu_vcpus,
+                workspace.qemu_memory_mb,
+                workspace.qemu_disk_size_gb,
             )
             qemu_values = resolve_qemu_resources(
                 runner=runner,
@@ -457,8 +226,6 @@ class WorkspaceLifecycleService:
                 workspace.desktop_height if desktop_height is None else desktop_height,
             )
 
-        from ..workspace_configuration import WorkspaceConfigurationService
-
         workspace = await sync_to_async(
             WorkspaceConfigurationService().update, thread_sensitive=True
         )(
@@ -474,7 +241,7 @@ class WorkspaceLifecycleService:
 
         # Side effects occur only after the final DB configuration is committed.
         if qemu_changed and workspace.status == WorkspaceStatus.RUNNING:
-            await sync_to_async(self.process_manager.mark_processes_killed)(
+            await sync_to_async(self.process_state.mark_processes_killed)(
                 str(workspace_id), reason="workspace_reconfigured"
             )
             task = workspace._lifecycle_task
@@ -484,7 +251,7 @@ class WorkspaceLifecycleService:
                 event="task:update_workspace",
                 task=task,
                 workspace=workspace,
-                operation=self._task_workspace_operation(TaskType.UPDATE_WORKSPACE),
+                operation=task_workspace_operation(TaskType.UPDATE_WORKSPACE),
                 payload={
                     "task_id": str(task_id),
                     "workspace_id": str(workspace_id),
@@ -602,7 +369,7 @@ class WorkspaceLifecycleService:
                 event="task:stop_workspace",
                 task=task,
                 workspace=workspace,
-                operation=self._task_workspace_operation(TaskType.STOP_WORKSPACE),
+                operation=task_workspace_operation(TaskType.STOP_WORKSPACE),
                 payload={
                     "task_id": str(task_id),
                     "workspace_id": str(workspace_id),
@@ -659,7 +426,7 @@ class WorkspaceLifecycleService:
             disk_size_gb=qemu_disk_size_gb,
             exclude_workspace_id=workspace.id,
         )
-        await sync_to_async(WindowsLicenseService().preflight_workspace)(workspace)
+        await sync_to_async(WindowsLicenseAdmission().preflight_workspace)(workspace)
 
         task_id = generate_uuid()
         workspace, task = await sync_to_async(WorkspaceCapacityService.resume)(
@@ -675,7 +442,7 @@ class WorkspaceLifecycleService:
             event="task:resume_workspace",
             task=task,
             workspace=workspace,
-            operation=self._task_workspace_operation(TaskType.RESUME_WORKSPACE),
+            operation=task_workspace_operation(TaskType.RESUME_WORKSPACE),
             payload={
                 "task_id": str(task_id),
                 "workspace_id": str(workspace_id),
@@ -735,7 +502,7 @@ class WorkspaceLifecycleService:
                 exclude_workspace_id=workspace.id,
             )
             # The recreate boots a workspace that is not running.
-            await sync_to_async(WindowsLicenseService().preflight_recreate)(workspace)
+            await sync_to_async(WindowsLicenseAdmission().preflight_recreate)(workspace)
 
         try:
             await sync_to_async(
@@ -755,11 +522,8 @@ class WorkspaceLifecycleService:
             has_busy_agent=self.harness().has_busy_session,
             requested_by=user,
             qemu_disk_size_gb=disk_size_gb,
-            # Unset sizes stay unset; set ones are raised to the guest minimum.
-            qemu_vcpus=vcpus if workspace.qemu_vcpus is not None else None,
-            qemu_memory_mb=(
-                memory_mb if workspace.qemu_memory_mb is not None else None
-            ),
+            qemu_vcpus=vcpus,
+            qemu_memory_mb=memory_mb,
         )
         await sync_to_async(self.frontend_bus.forward_workspace_operation)(
             str(workspace_id), workspace.active_operation
@@ -799,7 +563,7 @@ class WorkspaceLifecycleService:
         ):
             raise ConflictError(
                 f"Workspace '{workspace.id}' is currently "
-                f"{self.workspace_operation_label(workspace.active_operation)}"
+                f"{workspace_operation_label(workspace.active_operation)}"
             )
 
         runner = workspace.runner
@@ -820,7 +584,7 @@ class WorkspaceLifecycleService:
                     event="task:remove_workspace",
                     task=task,
                     workspace=workspace,
-                    operation=self._task_workspace_operation(TaskType.REMOVE_WORKSPACE),
+                    operation=task_workspace_operation(TaskType.REMOVE_WORKSPACE),
                     payload={
                         "task_id": str(task_id),
                         "workspace_id": str(workspace_id),
@@ -856,518 +620,3 @@ class WorkspaceLifecycleService:
         )
 
         return task
-
-    def handle_workspace_created(
-        self,
-        task_id: str,
-        workspace_id: str,
-        status: str,
-        credentials_present: bool | None = None,
-        runner_id: str | None = None,
-        windows_activation_result: dict | None = None,
-    ) -> None:
-        """Handle workspace:created event from a runner (create and clone)."""
-        task = self.tasks.get_by_id(uuid.UUID(task_id))
-        if task is None:
-            logger.warning("Received workspace:created for unknown task: %s", task_id)
-            return
-
-        if (
-            task.type
-            not in {"create_workspace", "create_workspace_from_image_artifact"}
-            or str(task.workspace_id) != workspace_id
-            or task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}
-            or (
-                task.workspace
-                and task.workspace.current_task_id
-                and task.workspace.current_task_id != task.id
-            )
-        ):
-            return
-
-        if not self.ownership.validate_task_runner(task, runner_id):
-            return
-
-        workspace = task.workspace
-        if workspace is None:
-            logger.warning("Task %s has no associated workspace", task_id)
-            return
-
-        self.workspaces.update_status(workspace, WorkspaceStatus.RUNNING)
-        self.workspaces.update_active_operation(workspace, None)
-        if credentials_present is not None:
-            self.workspaces.update_credentials_present(
-                workspace, bool(credentials_present)
-            )
-        if windows_activation_result is not None:
-            WindowsLicenseService().record_activation(
-                workspace.id, windows_activation_result
-            )
-        self.tasks.complete(task)
-        logger.info("Workspace created: %s", workspace_id)
-
-        self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
-        self.frontend_bus.forward_workspace_operation(workspace_id, None)
-
-    def handle_workspace_stopped(
-        self,
-        task_id: str,
-        workspace_id: str,
-        runner_id: str | None = None,
-        credentials_present: bool | None = None,
-    ) -> None:
-        """Handle workspace:stopped event from a runner."""
-        task = self.tasks.get_by_id(uuid.UUID(task_id))
-        if task is None:
-            logger.warning("Received workspace:stopped for unknown task: %s", task_id)
-            return
-
-        if (
-            task.type not in {"stop_workspace"}
-            or str(task.workspace_id) != workspace_id
-            or task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}
-            or (
-                task.workspace
-                and task.workspace.current_task_id
-                and task.workspace.current_task_id != task.id
-            )
-        ):
-            return
-
-        if not self.ownership.validate_task_runner(task, runner_id):
-            return
-
-        workspace = task.workspace
-        if workspace:
-            self.workspaces.update_status(workspace, WorkspaceStatus.STOPPED)
-            self.workspaces.update_active_operation(workspace, None)
-            if credentials_present is False:
-                self.workspaces.update_credentials_present(workspace, False)
-            self.credential_sync.pending_inject.discard(
-                (str(workspace.runner_id), str(workspace.id))
-            )
-            self.process_manager.mark_processes_killed(
-                str(workspace.id), reason="workspace_stopped"
-            )
-        self.session_store.cleanup_desktop_state(workspace_id)
-        self.tasks.complete(task)
-        logger.info("Workspace stopped: %s", workspace_id)
-
-        if workspace:
-            self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
-        self.frontend_bus.forward_workspace_operation(workspace_id, None)
-
-    def handle_workspace_resumed(
-        self,
-        task_id: str,
-        workspace_id: str,
-        runner_id: str | None = None,
-        credentials_present: bool | None = None,
-        windows_activation_result: dict | None = None,
-    ) -> None:
-        """Handle workspace:resumed event from a runner."""
-        task = self.tasks.get_by_id(uuid.UUID(task_id))
-        if task is None:
-            logger.warning("Received workspace:resumed for unknown task: %s", task_id)
-            return
-
-        if (
-            task.type not in {"resume_workspace"}
-            or str(task.workspace_id) != workspace_id
-            or task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}
-            or (
-                task.workspace
-                and task.workspace.current_task_id
-                and task.workspace.current_task_id != task.id
-            )
-        ):
-            return
-
-        if not self.ownership.validate_task_runner(task, runner_id):
-            return
-
-        workspace = task.workspace
-        if workspace:
-            self.workspaces.update_status(workspace, WorkspaceStatus.RUNNING)
-            self.workspaces.update_active_operation(workspace, None)
-            if credentials_present is not None:
-                self.workspaces.update_credentials_present(
-                    workspace, credentials_present
-                )
-            if windows_activation_result is not None:
-                WindowsLicenseService().record_activation(
-                    workspace.id, windows_activation_result
-                )
-        self.tasks.complete(task)
-        logger.info("Workspace resumed: %s", workspace_id)
-
-        if workspace:
-            self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
-        self.frontend_bus.forward_workspace_operation(workspace_id, None)
-
-    def handle_workspace_updated(
-        self, task_id: str, workspace_id: str, runner_id: str | None = None
-    ) -> None:
-        """Handle workspace:updated event from a runner."""
-        task = self.tasks.get_by_id(uuid.UUID(task_id))
-        if task is None:
-            logger.warning("Received workspace:updated for unknown task: %s", task_id)
-            return
-
-        if (
-            task.type not in {"update_workspace"}
-            or str(task.workspace_id) != workspace_id
-            or task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}
-            or (
-                task.workspace
-                and task.workspace.current_task_id
-                and task.workspace.current_task_id != task.id
-            )
-        ):
-            return
-
-        if not self.ownership.validate_task_runner(task, runner_id):
-            return
-
-        workspace = task.workspace
-        if workspace:
-            self.workspaces.update_active_operation(workspace, None)
-        self.tasks.complete(task)
-        logger.info("Workspace updated: %s", workspace_id)
-        self.frontend_bus.forward_workspace_operation(workspace_id, None)
-
-    def handle_workspace_rpc_error(
-        self,
-        task_id: str,
-        error: str,
-        runner_id: str | None = None,
-    ) -> None:
-        """Fail an RPC task; lifecycle errors require a bound operation result."""
-        from ...operations import LIFECYCLE_TYPES
-
-        task = self.tasks.get_by_id(uuid.UUID(task_id))
-        if task is None or task.type in LIFECYCLE_TYPES:
-            return
-        self.handle_workspace_error(task_id=task_id, error=error, runner_id=runner_id)
-
-    def handle_workspace_error(
-        self,
-        task_id: str,
-        error: str,
-        runner_id: str | None = None,
-        observed_status: str | None = None,
-        credentials_present: bool | None = None,
-    ) -> None:
-        """Handle workspace:error event from a runner."""
-        task = self.tasks.get_by_id(uuid.UUID(task_id))
-        if task is None:
-            logger.warning("Received workspace:error for unknown task: %s", task_id)
-            return
-
-        if task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}:
-            return
-        if (
-            task.workspace
-            and task.workspace.current_task_id
-            and task.workspace.current_task_id != task.id
-        ):
-            return
-        if not self.ownership.validate_task_runner(task, runner_id):
-            return
-
-        # If this was a workspace lifecycle creation task, mark workspace failed.
-        workspace = task.workspace
-        workspace_id = str(workspace.id) if workspace else None
-        if workspace:
-            self.workspaces.update_active_operation(workspace, None)
-            self.credential_sync.pending_inject.discard(
-                (str(workspace.runner_id), str(workspace.id))
-            )
-        recreating = WorkspaceOperationRepository.owns_recreate_child(task.id)
-        if workspace and task.type in {
-            TaskType.CREATE_WORKSPACE,
-            TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT,
-        }:
-            self.workspaces.update_status(workspace, WorkspaceStatus.FAILED)
-        elif workspace and task.type == TaskType.REMOVE_WORKSPACE and not recreating:
-            self.workspaces.mark_delete_failed(workspace.id, error=error)
-
-        if workspace and task.type in {
-            TaskType.RESUME_WORKSPACE,
-            TaskType.STOP_WORKSPACE,
-            TaskType.INJECT_CREDENTIALS,
-        }:
-            status = {
-                "running": WorkspaceStatus.RUNNING,
-                "exited": WorkspaceStatus.STOPPED,
-                "stopped": WorkspaceStatus.STOPPED,
-            }.get(observed_status)
-            if status is not None:
-                self.workspaces.update_status(workspace, status)
-            if isinstance(credentials_present, bool):
-                self.workspaces.update_credentials_present(
-                    workspace, credentials_present
-                )
-
-        self.tasks.fail(task, error)
-        logger.error("Workspace error (task=%s): %s", task_id, error)
-
-        if workspace_id:
-            if workspace and observed_status is not None:
-                self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
-            if workspace and task.type == TaskType.REMOVE_WORKSPACE and not recreating:
-                self.frontend_bus.forward_to_frontend(
-                    "workspace:status_changed",
-                    {
-                        "workspace_id": workspace_id,
-                        "status": WorkspaceStatus.DELETE_FAILED,
-                        "task_id": task_id,
-                    },
-                    workspace_id,
-                )
-            self.frontend_bus.forward_workspace_operation(workspace_id, None)
-            self.frontend_bus.forward_to_frontend(
-                "workspace:error",
-                {"workspace_id": workspace_id, "task_id": task_id, "error": error},
-                workspace_id,
-            )
-
-    def handle_workspace_removed(
-        self,
-        task_id: str,
-        workspace_id: str,
-        runner_id: str | None = None,
-        result: str = "deleted",
-        already_absent: bool = False,
-    ) -> None:
-        """Handle workspace:removed event from a runner."""
-        task = self.tasks.get_by_id(uuid.UUID(task_id))
-        if task is None:
-            logger.warning("Received workspace:removed for unknown task: %s", task_id)
-            return
-
-        if (
-            task.type not in {"remove_workspace"}
-            or str(task.workspace_id) != workspace_id
-            or task.status not in {TaskStatus.PENDING, TaskStatus.IN_PROGRESS}
-            or (
-                task.workspace
-                and task.workspace.current_task_id
-                and task.workspace.current_task_id != task.id
-            )
-        ):
-            return
-
-        if not self.ownership.validate_task_runner(task, runner_id):
-            return
-
-        recreating = WorkspaceOperationRepository.owns_recreate_child(task.id)
-        delete_result = result or ("already_absent" if already_absent else "deleted")
-        if delete_result not in {"deleted", "already_absent"}:
-            error = f"Workspace delete was not confirmed: {delete_result}"
-            if task.workspace and not recreating:
-                self.workspaces.mark_delete_failed(task.workspace.id, error=error)
-            self.tasks.fail(task, error)
-            logger.warning(
-                "Workspace delete failed confirmation: %s (%s)",
-                workspace_id,
-                delete_result,
-            )
-            return
-
-        workspace = task.workspace
-        if workspace:
-            if recreating:
-                RecreateService.removed(workspace)
-            else:
-                self.workspaces.mark_deleted(workspace.id)
-            self.process_manager.mark_processes_killed(
-                str(workspace.id), reason="workspace_removed"
-            )
-        self.session_store.cleanup_desktop_state(workspace_id)
-
-        self.tasks.complete(task)
-        logger.info(
-            "Workspace removed: %s (result=%s already_absent=%s recreating=%s)",
-            workspace_id,
-            delete_result,
-            already_absent,
-            recreating,
-        )
-
-        if recreating:
-            self.frontend_bus.forward_to_frontend(
-                "workspace:status_changed",
-                {
-                    "workspace_id": workspace_id,
-                    "status": WorkspaceStatus.CREATING,
-                    "task_id": task_id,
-                },
-                workspace_id,
-            )
-            self.frontend_bus.forward_workspace_operation(workspace_id, None)
-            return
-
-        self.frontend_bus.forward_to_frontend(
-            "workspace:status_changed",
-            {
-                "workspace_id": workspace_id,
-                "status": "deleted",
-                "task_id": task_id,
-            },
-            workspace_id,
-        )
-        self.frontend_bus.forward_workspace_operation(workspace_id, None)
-
-    async def create_workspace_from_image_artifact(
-        self,
-        image_artifact_id: uuid.UUID,
-        name: str = "",
-        credential_ids: list[uuid.UUID] | None = None,
-        user=None,
-        organization_id: uuid.UUID | None = None,
-        plugin_ids: list[uuid.UUID] | None = None,
-    ) -> tuple[Workspace, Task]:
-        """Create a workspace from an image artifact.
-
-        Credentials are explicitly selected by the caller (``credential_ids``,
-        resolved for ``user``) and persisted in the new workspace until a
-        controlled stop. Captured artifacts do not retain credential
-        associations.
-        """
-        resolved = (
-            await self.credential_sync.resolve_credential_selection(
-                credential_ids, user=user, organization_id=organization_id
-            )
-            if credential_ids is not None
-            else None
-        )
-        image = await sync_to_async(self.image_instances.get_by_id)(image_artifact_id)
-        if image is None:
-            raise ValueError(f"Image artifact '{image_artifact_id}' not found")
-
-        if image.status != "ready":
-            raise ConflictError(f"Image artifact '{image_artifact_id}' is not ready")
-
-        runner = self._placement_for_image_instance(
-            image,
-            user=user,
-            organization_id=organization_id,
-        )
-        source_workspace = image.origin_workspace
-        source_resources = (
-            getattr(source_workspace, "qemu_vcpus", None),
-            getattr(source_workspace, "qemu_memory_mb", None),
-            disk_size_for(getattr(source_workspace, "qemu_disk_size_gb", None), image),
-        )
-        desktop_width = (
-            source_workspace.desktop_width
-            if source_workspace is not None
-            else DEFAULT_DESKTOP_WIDTH
-        )
-        desktop_height = (
-            source_workspace.desktop_height
-            if source_workspace is not None
-            else DEFAULT_DESKTOP_HEIGHT
-        )
-
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
-
-        validate_runner_qemu_limits(runner)
-        (
-            qemu_vcpus,
-            qemu_memory_mb,
-            qemu_disk_size_gb,
-        ) = resolve_qemu_resources(
-            runner=runner,
-            qemu_vcpus=None,
-            qemu_memory_mb=None,
-            qemu_disk_size_gb=None,
-            current=source_resources,
-            guest_os=image.guest_os,
-        )
-        await sync_to_async(WorkspaceCapacityService.ensure)(
-            runner.id,
-            vcpus=qemu_vcpus,
-            memory_mb=qemu_memory_mb,
-            disk_size_gb=qemu_disk_size_gb,
-        )
-        await sync_to_async(WindowsLicenseService().preflight)(
-            organization_id=runner.organization_id,
-            guest_os=image.guest_os,
-            owner_id=getattr(user, "id", None),
-        )
-
-        workspace_id = generate_uuid()
-        workspace_name = self._derive_workspace_name(name, [], workspace_id)
-        if not name:
-            workspace_name = f"{workspace_name} (clone)"
-
-        task_id = generate_uuid()
-        from ..workspace_configuration import WorkspaceConfigurationService
-
-        workspace, task = await sync_to_async(
-            WorkspaceConfigurationService().create, thread_sensitive=True
-        )(
-            workspace_fields={
-                "workspace_id": workspace_id,
-                "runner": runner,
-                "name": workspace_name,
-                "qemu_vcpus": qemu_vcpus,
-                "qemu_memory_mb": qemu_memory_mb,
-                "qemu_disk_size_gb": qemu_disk_size_gb,
-                "desktop_width": desktop_width,
-                "desktop_height": desktop_height,
-                "base_image_instance": image,
-                "created_by": user,
-            },
-            runner=runner,
-            user=user,
-            organization_id=organization_id,
-            credentials=list(resolved.credentials) if resolved is not None else [],
-            plugin_ids=list(plugin_ids or []),
-            task_id=task_id,
-            credentials_present=resolved is not None and resolved.has_material,
-            task_type=TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT,
-            operation_payload={
-                "workspace_id": str(workspace_id),
-                "workspace_name": workspace_name,
-                "image_artifact_id": image.runner_ref,
-                "qemu_vcpus": qemu_vcpus,
-                "qemu_memory_mb": qemu_memory_mb,
-                "qemu_disk_size_gb": qemu_disk_size_gb,
-                "guest_os": image.guest_os,
-            },
-        )
-        # The owner's other clients list the new workspace right away.
-        self.frontend_bus.forward_workspace_status(workspace, task_id=str(task_id))
-
-        await self.task_dispatch.dispatch_workspace_task(
-            runner=runner,
-            event="task:create_workspace_from_image_artifact",
-            task=task,
-            workspace=workspace,
-            operation=self._task_workspace_operation(
-                TaskType.CREATE_WORKSPACE_FROM_IMAGE_ARTIFACT
-            ),
-            payload={
-                "task_id": str(task_id),
-                "workspace_id": str(workspace_id),
-                "image_artifact_id": image.runner_ref,
-                "qemu_vcpus": qemu_vcpus,
-                "qemu_memory_mb": qemu_memory_mb,
-                "qemu_disk_size_gb": qemu_disk_size_gb,
-                "guest_os": image.guest_os,
-                **self.credential_sync.resolved_credentials_payload(resolved),
-                **await sync_to_async(windows_activation_payload)(workspace),
-            },
-        )
-        logger.info(
-            "Dispatched create_workspace_from_image_artifact "
-            "(workspace=%s, artifact=%s, task=%s)",
-            workspace_id,
-            image_artifact_id,
-            task_id,
-        )
-        return workspace, task

@@ -1,0 +1,591 @@
+"""Desktop processes: Xvnc or QEMU display per workspace, geometry and state."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import structlog
+
+from ....models import DesktopSession, WorkspaceInfo
+from ....runtime.base import (
+    CLIPBOARD_OUTPUT_LIMIT,
+    COMMAND_OUTPUT_LIMIT,
+    PROBE_OUTPUT_LIMIT,
+    RuntimeBackend,
+)
+from ...capture_fence import CaptureFence
+from ...workspace_helpers import KeyedLockMap
+from .lease_store import DesktopLeaseStore
+
+logger = structlog.get_logger(__name__)
+
+
+DESKTOP_DISPLAY = ":1"
+DESKTOP_HOME = "/root"
+
+#: X11 clients require an authority file even when Xvnc disables authentication.
+DESKTOP_XAUTHORITY_PATH = "/root/.Xauthority"
+DEFAULT_DESKTOP_WIDTH = 1920
+DEFAULT_DESKTOP_HEIGHT = 1080
+MIN_DESKTOP_WIDTH = 800
+MAX_DESKTOP_WIDTH = 3840
+MIN_DESKTOP_HEIGHT = 600
+MAX_DESKTOP_HEIGHT = 2160
+_RUN_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+DESKTOP_STOP_COMMAND = (
+    Path(__file__).with_name("desktop_stop.sh").read_text(encoding="utf-8")
+)
+
+DESKTOP_SESSION_COMMAND = (
+    Path(__file__).with_name("desktop_session.sh").read_text(encoding="utf-8")
+)
+
+#: Exit 0 once the exact :1 Xvnc display is gone (bounded ~5 s after SIGTERM).
+DESKTOP_STOPPED_PROBE = (
+    'i=0; while [ "$i" -lt 20 ]; do '
+    "pgrep -f '^(/[^[:space:]]*/)?(X[v]nc|X[t]igervnc) :1([[:space:]]|$)' "
+    ">/dev/null || exit 0; i=$((i+1)); sleep 0.25; done; exit 1"
+)
+
+
+@dataclass(frozen=True)
+class WorkspaceEndedEvidence:
+    """Exact physical identity confirmed by a successful lifecycle operation."""
+
+    workspace_id: uuid.UUID
+    instance_id: str
+    operation: str
+
+
+class DesktopProcesses:
+    """Start, observe and stop the desktop process of each workspace."""
+
+    def __init__(
+        self,
+        runtime: RuntimeBackend | None = None,
+        get_cached: Callable[[uuid.UUID], WorkspaceInfo] | None = None,
+        get_runtime: Callable[[uuid.UUID], RuntimeBackend] | None = None,
+        lease_store: DesktopLeaseStore | None = None,
+        epoch: str | None = None,
+        close_owner_streams: Callable[[str], Awaitable[bool]] | None = None,
+    ) -> None:
+        self._lease_store = lease_store
+        self.epoch = epoch or str(uuid.uuid4())
+
+        async def unconfigured_streams(lease_id: str) -> bool:
+            return False
+
+        self.close_owner_streams = close_owner_streams or unconfigured_streams
+        self.capture_fence: CaptureFence | None = None
+        self._runtime = runtime
+        self._get_cached = get_cached
+        self._get_runtime = get_runtime
+        self._desktop_sessions: dict[uuid.UUID, DesktopSession] = {}
+        # Keep the last incarnation number after stop so generations remain
+        # monotonic for this runner epoch and can fence delayed stop events.
+        self._desktop_generations: dict[uuid.UUID, int] = {}
+        self._maintenance_locks: dict[uuid.UUID, asyncio.Lock] = {}
+        self._maintenance_offsets: dict[uuid.UUID, int] = {}
+        self._recording_waiters: dict[str, asyncio.Task] = {}
+        self._recording_handles: dict[str, tuple[Any, Any]] = {}
+        # Serialises concurrent viewer/computer-use lifecycle ops per
+        # workspace (same never-evict rationale as the background and
+        # git lock maps: dropping a lock object while a holder waits
+        # would hand the next caller a different lock). ``KeyedLockMap``
+        # supplies get-or-create.
+        self._desktop_lock_map: KeyedLockMap = KeyedLockMap()
+
+    @property
+    def lease_store(self) -> DesktopLeaseStore:
+        """Return durable ownership configured before runner requests are accepted."""
+        if self._lease_store is None:
+            raise RuntimeError("Desktop leases are not configured")
+        return self._lease_store
+
+    async def _desktop_lock(self, workspace_id: uuid.UUID) -> asyncio.Lock:
+        """Return the serialising lock for one workspace desktop lifecycle.
+
+        The entry is created once and retained for the lifetime of the
+        runner process (bounded by ever-seen workspaces; cleared on
+        restart). It is never dropped: dropping after release cannot
+        observe queued waiters via the public ``asyncio.Lock`` API —
+        ``release()`` only schedules the first waiter's wakeup, and the
+        waiter sets its locked state later — so a drop in that window
+        hands a third caller a different lock object while the woken
+        waiter still references the old one, silently breaking
+        serialisation. One small in-memory ``asyncio.Lock`` per workspace
+        is the accepted trade-off for correctness.
+
+        The map retains locks permanently to preserve serialization.
+        """
+        return await self._desktop_lock_map.get(workspace_id)
+
+    async def _qemu_display(self, workspace_id: uuid.UUID) -> Any | None:
+        """Return the runtime when QEMU serves this workspace's desktop.
+
+        Windows guests show QEMU's own display: there is no desktop process in
+        the guest to start, stop or probe, and the clipboard is served by an
+        agent in the guest's console session.
+        """
+        runtime = self._get_runtime(workspace_id)
+        kind = getattr(runtime, "desktop_kind", None)
+        if kind is None:
+            return None
+        info = self._get_cached(workspace_id)
+        return runtime if await kind(info.instance_id) == "qemu" else None
+
+    async def _probe_qemu_display(self, runtime: Any, workspace_id: uuid.UUID) -> bool:
+        """Whether QEMU's display of the guest completes an RFB handshake."""
+        info = self._get_cached(workspace_id)
+        try:
+            async with runtime.display_client(info.instance_id):
+                return True
+        except Exception:
+            return False
+
+    async def _is_desktop_session_live(self, workspace_id: uuid.UUID) -> bool:
+        """Return whether the cached desktop session still accepts connections."""
+        if (runtime := await self._qemu_display(workspace_id)) is not None:
+            return await self._probe_qemu_display(runtime, workspace_id)
+        info = self._get_cached(workspace_id)
+        runtime = self._get_runtime(workspace_id)
+        exit_code, _ = await runtime.exec_command_wait(
+            info.instance_id,
+            [
+                "sh",
+                "-lc",
+                (
+                    "if command -v python3 >/dev/null 2>&1; then "
+                    'python3 -c "import socket,sys; '
+                    "sock=socket.socket(); sock.settimeout(1); "
+                    "rc=sock.connect_ex(('127.0.0.1',6901)); sock.close(); "
+                    'sys.exit(0 if rc == 0 else 1)"; '
+                    "else "
+                    "pgrep -f '^(/usr/bin/)?Xvnc :1|^(/usr/bin/)?Xtigervnc :1' "
+                    ">/dev/null; "
+                    "fi"
+                ),
+            ],
+            env={"HOME": "/root", "DISPLAY": ":1"},
+            max_output=PROBE_OUTPUT_LIMIT,
+        )
+        return exit_code == 0
+
+    def _desktop_heartbeat_payload(
+        self,
+        workspace_id: uuid.UUID,
+        session: DesktopSession,
+    ) -> dict[str, Any]:
+        """Return heartbeat fields for a live desktop session."""
+        return {
+            "port": session.port,
+            "guest_ip": self.get_desktop_guest_ip(workspace_id),
+            "viewer": session.viewer_held,
+            "computer_use": bool(session.computeruse_run_ids),
+            "mcp": session.mcp_active,
+            "holder_count": session.holder_count,
+            "generation": session.generation,
+            "epoch": self.epoch,
+        }
+
+    @staticmethod
+    def _resolve_desktop_geometry(
+        width: int | None = None,
+        height: int | None = None,
+    ) -> tuple[int, int]:
+        """Return a sanitized even framebuffer size for Xvnc."""
+
+        def _coerce(value: int | None, default: int, minimum: int, maximum: int) -> int:
+            if value is None:
+                return default
+            try:
+                parsed = int(value)
+            except (TypeError, ValueError):
+                return default
+            if parsed % 2 != 0:
+                parsed -= 1
+            return max(minimum, min(maximum, parsed))
+
+        return (
+            _coerce(width, DEFAULT_DESKTOP_WIDTH, MIN_DESKTOP_WIDTH, MAX_DESKTOP_WIDTH),
+            _coerce(
+                height, DEFAULT_DESKTOP_HEIGHT, MIN_DESKTOP_HEIGHT, MAX_DESKTOP_HEIGHT
+            ),
+        )
+
+    @staticmethod
+    def _desktop_start_command(width: int, height: int) -> str:
+        """Return the shell used to start Xvnc at a fixed geometry.
+
+        The runner writes the managed session script on every start, so
+        images need no baked copy. Readiness requires X11, Kasm websocket port
+        6901, and accessibility activation on the session bus before XFCE
+        launches user applications.
+        Baked or user-edited xstartup files are retained for standalone VNC use.
+        """
+        geometry = f"{width}x{height}"
+        return (
+            "set -e\n"
+            "export DISPLAY=:1\n"
+            "export HOME=/root\n"
+            # Xvnc runs with ``-SecurityTypes None``, but python-Xlib
+            # unconditionally opens ``$XAUTHORITY``/``~/.Xauthority`` on
+            # connect — every X11 Python client (PyAutoGUI, mouseinfo,
+            # pyscreeze, OCR helpers, ...) requires the file to exist.
+            # Touch it at start so ``execute`` snippets never die with
+            # ``FileNotFoundError: ... '/root/.Xauthority'`` before even
+            # connecting (``_desktop_env`` additionally exports
+            # ``XAUTHORITY`` explicitly for the same reason).
+            "touch /root/.Xauthority\n"
+            "mkdir -p /root/.vnc\n"
+            "cat >/root/.vnc/opencuria-session <<'OPENCURIA_DESKTOP_SESSION'\n"
+            + DESKTOP_SESSION_COMMAND
+            + "OPENCURIA_DESKTOP_SESSION\n"
+            "chmod +x /root/.vnc/opencuria-session\n"
+            # Per-start marker: clearing it here guarantees the session runs
+            # again after every Xvnc (re)start. It must not persist across
+            # starts, otherwise a restarted Xvnc would show an empty desktop.
+            "rm -f /root/.vnc/.xstartup-started /root/.vnc/.accessibility-ready\n"
+            "rm -f /tmp/.X1-lock /tmp/.X11-unix/X1\n"
+            f"/usr/bin/Xvnc :1 -geometry {geometry} -depth 24 "
+            "-rfbport 5901 -SecurityTypes None -disableBasicAuth "
+            "-websocketPort 6901 -httpd /usr/share/kasmvnc/www "
+            "-PublicIP 127.0.0.1 "
+            "-interface 0.0.0.0 -AlwaysShared -AcceptKeyEvents "
+            "-AcceptPointerEvents -SendCutText -AcceptCutText "
+            "-AcceptSetDesktopSize=0 "
+            ">>/root/.vnc/server.log 2>&1 &\n"
+            "for _ in $(seq 1 120); do\n"
+            # The session launches exactly once as soon as the X11 socket
+            # exists (desktop does not wait for the 6901 websocket); the
+            # loop only returns once 6901 is additionally reachable, so
+            # ensure never reports a half-ready Xvnc.
+            "  if [ -e /tmp/.X11-unix/X1 ] "
+            "&& [ ! -f /root/.vnc/.xstartup-started ]; then\n"
+            "    touch /root/.vnc/.xstartup-started\n"
+            "    /root/.vnc/opencuria-session >>/root/.vnc/xstartup.log 2>&1 &\n"
+            "  fi\n"
+            "  if [ -e /tmp/.X11-unix/X1 ] "
+            "&& [ -f /root/.vnc/.accessibility-ready ] "
+            "&& (echo >/dev/tcp/127.0.0.1/6901) >/dev/null 2>&1; then\n"
+            '    echo "Desktop session started on :1 (ws port 6901)"\n'
+            "    exit 0\n"
+            "  fi\n"
+            "  sleep 0.25\n"
+            "done\n"
+            'echo "Desktop session failed to start" >&2\n'
+            "tail -n 50 /root/.vnc/server.log /root/.vnc/xstartup.log >&2 || true\n"
+            "exit 1\n"
+        )
+
+    def get_desktop_generation(self, workspace_id: uuid.UUID) -> int:
+        """Return the current or most recently stopped desktop generation."""
+        session = self._desktop_sessions.get(workspace_id)
+        return max(
+            session.generation if session is not None else 0,
+            self._desktop_generations.get(workspace_id, 0),
+        )
+
+    async def reconcile_heartbeat_session(
+        self,
+        workspace_id: uuid.UUID,
+        expected_session: DesktopSession | None,
+        *,
+        workspace_running: bool,
+        liveness_probe: Callable[[uuid.UUID], Awaitable[bool]] | None = None,
+    ) -> tuple[dict[str, Any] | None, bool, int]:
+        """Reconcile heartbeat liveness without racing desktop lifecycle work.
+
+        Probe outside the lifecycle lock first so a transient negative cannot
+        block a concurrent acquire. Then take the lock, verify the cached
+        session identity, and confirm a negative while acquires/releases are
+        excluded. Stop-state evidence also prunes only the exact session that
+        the registry observed. Probe errors are unknown and preserve tracking.
+        """
+        probe = liveness_probe or self._is_desktop_session_live
+
+        if not workspace_running:
+            lock = await self._desktop_lock(workspace_id)
+            async with lock:
+                current = self._desktop_sessions.get(workspace_id)
+                if current is not None and current is expected_session:
+                    self._desktop_sessions.pop(workspace_id, None)
+                current = self._desktop_sessions.get(workspace_id)
+                return (
+                    None,
+                    current is not None,
+                    self.get_desktop_generation(workspace_id),
+                )
+
+        initial_live: bool | None = None
+        if expected_session is not None:
+            try:
+                initial_live = await probe(workspace_id)
+            except Exception:
+                logger.exception(
+                    "desktop_session_health_check_failed",
+                    workspace_id=str(workspace_id),
+                )
+                lock = await self._desktop_lock(workspace_id)
+                async with lock:
+                    current = self._desktop_sessions.get(workspace_id)
+                    return (
+                        None,
+                        current is not None,
+                        self.get_desktop_generation(workspace_id),
+                    )
+
+        lock = await self._desktop_lock(workspace_id)
+        async with lock:
+            current = self._desktop_sessions.get(workspace_id)
+            if current is None:
+                return None, False, self.get_desktop_generation(workspace_id)
+
+            # The initial probe only describes the expected session. If a
+            # lifecycle operation installed a replacement while it ran, probe
+            # that replacement under the lock rather than applying stale
+            # evidence to it.
+            confirmed_live = initial_live if current is expected_session else None
+            try:
+                if confirmed_live is None:
+                    confirmed_live = await probe(workspace_id)
+                if confirmed_live:
+                    return (
+                        self._desktop_heartbeat_payload(workspace_id, current),
+                        True,
+                        self.get_desktop_generation(workspace_id),
+                    )
+
+                # A single negative remains provisional. This confirmation is
+                # serialized with acquire/release and applies to `current`.
+                if await probe(workspace_id):
+                    return (
+                        self._desktop_heartbeat_payload(workspace_id, current),
+                        True,
+                        self.get_desktop_generation(workspace_id),
+                    )
+            except Exception:
+                logger.exception(
+                    "desktop_session_health_check_failed",
+                    workspace_id=str(workspace_id),
+                )
+                return None, True, self.get_desktop_generation(workspace_id)
+
+            # The lock keeps this identity stable, but retain the explicit
+            # guard so future changes cannot let stale evidence prune a new
+            # cache entry.
+            if self._desktop_sessions.get(workspace_id) is not current:
+                replacement = self._desktop_sessions.get(workspace_id)
+                return (
+                    None,
+                    replacement is not None,
+                    self.get_desktop_generation(workspace_id),
+                )
+            self._desktop_sessions.pop(workspace_id, None)
+            return None, False, self.get_desktop_generation(workspace_id)
+
+    def get_desktop_state_payload(
+        self,
+        workspace_id: uuid.UUID,
+    ) -> dict[str, Any] | None:
+        """Return cache/network fields for desktop lifecycle announcements."""
+        session = self._desktop_sessions.get(workspace_id)
+        if session is None:
+            return None
+        return {
+            "workspace_id": str(workspace_id),
+            "port": session.port,
+            "guest_ip": self.get_desktop_guest_ip(workspace_id),
+            "viewer": session.viewer_held,
+            "computer_use": bool(session.computeruse_run_ids),
+            "generation": session.generation,
+            "epoch": self.epoch,
+            "mcp": session.mcp_active,
+            "holder_count": session.holder_count,
+        }
+
+    async def _ensure_desktop_process_locked(
+        self,
+        workspace_id: uuid.UUID,
+        *,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> DesktopSession:
+        """Ensure the desktop process while holding the workspace lock."""
+        existing = self._desktop_sessions.get(workspace_id)
+        preserved_viewer = existing.viewer_held if existing is not None else False
+        preserved_runs = (
+            set(existing.computeruse_run_ids) if existing is not None else set()
+        )
+        preserved_generation = max(
+            existing.generation if existing is not None else 0,
+            self._desktop_generations.get(workspace_id, 0),
+        )
+        if existing is not None:
+            if await self._is_desktop_session_live(workspace_id):
+                logger.info("desktop_already_running", workspace_id=str(workspace_id))
+                return existing
+            self._desktop_sessions.pop(workspace_id, None)
+            logger.warning(
+                "desktop_cached_session_stale",
+                workspace_id=str(workspace_id),
+            )
+
+        if await self._is_desktop_session_live(workspace_id):
+            if (display := await self._qemu_display(workspace_id)) is not None:
+                # QEMU's console is always there; a desktop start applies the
+                # workspace's desktop size inside the guest session.
+                await display.set_display_size(
+                    self._get_cached(workspace_id).instance_id,
+                    *self._resolve_desktop_geometry(width, height),
+                )
+            recovered = DesktopSession(
+                workspace_id=workspace_id,
+                instance_id=self._get_cached(workspace_id).instance_id,
+                viewer_held=preserved_viewer,
+                computeruse_run_ids=preserved_runs,
+                generation=preserved_generation + 1,
+            )
+            self._desktop_sessions[workspace_id] = recovered
+            self._desktop_generations[workspace_id] = recovered.generation
+            logger.info(
+                "desktop_session_recovered_on_start",
+                workspace_id=str(workspace_id),
+                generation=recovered.generation,
+            )
+            return recovered
+
+        info = self._get_cached(workspace_id)
+        runtime = self._get_runtime(workspace_id)
+        resolved_width, resolved_height = self._resolve_desktop_geometry(width, height)
+
+        log = logger.bind(workspace_id=str(workspace_id))
+        if await self._qemu_display(workspace_id) is not None:
+            # QEMU always shows the console; an unreachable display stays down.
+            raise RuntimeError("Failed to start desktop session: display unavailable")
+
+        # Use the runner-owned stop command: image-baked stop scripts may match
+        # arbitrary argv text and kill agent transports.
+        await runtime.exec_command_wait(
+            info.instance_id,
+            ["bash", "-lc", DESKTOP_STOP_COMMAND],
+            env={"HOME": "/root"},
+            max_output=COMMAND_OUTPUT_LIMIT,
+        )
+
+        start_command = self._desktop_start_command(resolved_width, resolved_height)
+        exit_code, output = await runtime.exec_command_wait(
+            info.instance_id,
+            ["bash", "-lc", start_command],
+            env={"HOME": "/root", "DISPLAY": ":1"},
+            max_output=COMMAND_OUTPUT_LIMIT,
+        )
+        if exit_code != 0:
+            log.error("desktop_start_failed", exit_code=exit_code, output=output)
+            raise RuntimeError(f"Failed to start desktop session: {output}")
+
+        session = DesktopSession(
+            workspace_id=workspace_id,
+            instance_id=info.instance_id,
+            viewer_held=preserved_viewer,
+            computeruse_run_ids=preserved_runs,
+            generation=preserved_generation + 1,
+        )
+        self._desktop_sessions[workspace_id] = session
+        self._desktop_generations[workspace_id] = session.generation
+        log.info("desktop_started", port=session.port, generation=session.generation)
+        return session
+
+    async def _stop_desktop_process(
+        self,
+        workspace_id: uuid.UUID,
+        *,
+        expected_session: DesktopSession,
+    ) -> None:
+        """Stop the observed Xvnc process and confirm exit before clearing state."""
+        log = logger.bind(workspace_id=str(workspace_id))
+        if self._desktop_sessions.get(workspace_id) is not expected_session:
+            log.warning("desktop_stop_skipped_session_replaced")
+            return
+        runtime = self._get_runtime(workspace_id)
+        info = self._get_cached(workspace_id)
+        if await self._qemu_display(workspace_id) is not None:
+            # The console belongs to the guest: ending the session only closes
+            # the viewer tunnels, it never stops anything inside Windows.
+            self._desktop_sessions.pop(workspace_id, None)
+            log.info("desktop_stopped")
+            return
+        exit_code, output = await runtime.exec_command_wait(
+            info.instance_id,
+            ["bash", "-lc", DESKTOP_STOP_COMMAND],
+            max_output=COMMAND_OUTPUT_LIMIT,
+        )
+        if exit_code != 0:
+            log.warning("desktop_stop_nonzero", exit_code=exit_code, output=output)
+        # Confirm exit separately before releasing desktop ownership.
+        exit_code, output = await runtime.exec_command_wait(
+            info.instance_id,
+            ["sh", "-lc", DESKTOP_STOPPED_PROBE],
+            max_output=PROBE_OUTPUT_LIMIT,
+        )
+        if exit_code != 0:
+            log.warning("desktop_stop_unconfirmed", exit_code=exit_code, output=output)
+            raise RuntimeError("Desktop stop was not confirmed")
+        self._desktop_sessions.pop(workspace_id, None)
+        log.info("desktop_stopped")
+
+    @staticmethod
+    def _desktop_env() -> dict[str, str]:
+        """Pin X11 commands to the runner's display, home, and authority file."""
+        return {
+            "HOME": DESKTOP_HOME,
+            "DISPLAY": DESKTOP_DISPLAY,
+            "XAUTHORITY": DESKTOP_XAUTHORITY_PATH,
+        }
+
+    @staticmethod
+    def _sanitize_run_id(run_id: str) -> str:
+        """Validate a computer-use recording run identifier."""
+        if not run_id or not _RUN_ID_RE.match(run_id):
+            raise ValueError(f"Invalid run_id: {run_id}")
+        return run_id
+
+    async def _exec_desktop_shell(
+        self,
+        workspace_id: uuid.UUID,
+        command: str,
+    ) -> tuple[int, str]:
+        """Execute a shell command inside the workspace desktop environment."""
+        info = self._get_cached(workspace_id)
+        runtime = self._get_runtime(workspace_id)
+        return await runtime.exec_command_wait(
+            info.instance_id,
+            ["sh", "-lc", command],
+            env=self._desktop_env(),
+            max_output=CLIPBOARD_OUTPUT_LIMIT,
+        )
+
+    async def _get_desktop_geometry(
+        self,
+        workspace_id: uuid.UUID,
+    ) -> tuple[int, int]:
+        """Return desktop width and height for recording."""
+        exit_code, output = await self._exec_desktop_shell(
+            workspace_id,
+            "xdotool getdisplaygeometry 2>/dev/null || echo '1920 1080'",
+        )
+        if exit_code == 0:
+            parts = output.strip().split()
+            if len(parts) >= 2:
+                try:
+                    return int(parts[0]), int(parts[1])
+                except ValueError:
+                    pass
+
+        return DEFAULT_DESKTOP_WIDTH, DEFAULT_DESKTOP_HEIGHT

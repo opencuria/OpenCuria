@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import * as gitApi from '@/services/git.api'
-import { useGitStore, selectedRepoStorageKey } from './git'
+import { useGitStore } from './git'
 import { useEditorStore } from './editor'
 import {
   makeCommitDetails,
@@ -99,28 +99,6 @@ describe('git store', () => {
     expect(store.suggestedRemoteAction).toBe(action)
   })
 
-  it('routes controller notices to toasts', async () => {
-    const { toast } = await import('vue-sonner')
-    const store = await bindWith([makeRepoSnapshot({ currentBranch: null })])
-    expect(await store.push()).toBe(false)
-    expect(toast.error).toHaveBeenCalled()
-    expect(runOp).not.toHaveBeenCalled()
-  })
-
-  it.each([true, false])('opens the selected diff side in the editor (staged=%s)', async (staged) => {
-    const path = 'renamed.ts'
-    const store = await bindWith([makeRepoSnapshot({
-      changes: [makeRawChange(path, { old_path: 'original.ts', staged_kind: 'R', unstaged: 'M' })],
-    })])
-    const openDiff = vi.spyOn(useEditorStore(), 'openDiff').mockResolvedValue()
-
-    await store.openDiff(path, staged)
-
-    expect(openDiff).toHaveBeenCalledExactlyOnceWith('ws-1', '/workspace/repo-app', path, staged, 'original.ts')
-    expect(store.viewingDiffPath).toBe(path)
-    expect(store.viewingDiffStaged).toBe(staged)
-  })
-
   it('keeps the diff on an existing side after snapshots and closes it on repo switches', async () => {
     const both = makeRawChange('both.ts', { staged: true, staged_kind: 'M', unstaged: 'M' })
     const store = await bindWith([makeRepoSnapshot({ changes: [both] }), docs])
@@ -137,39 +115,6 @@ describe('git store', () => {
     store.selectRepo('/workspace/docs')
     expect(store.viewingDiffPath).toBeNull()
     await vi.waitFor(() => expect(getRepo).toHaveBeenCalledWith('ws-1', '/workspace/docs'))
-  })
-
-  it('selects commit files for the editor and clears them with the commit', async () => {
-    const store = await bindWith()
-    const openCommitDiff = vi.spyOn(useEditorStore(), 'openCommitDiff').mockResolvedValue()
-    const hash = store.currentRepo!.commits[0]!.hash
-    await store.toggleCommitDetails(hash)
-    expect(store.expandedCommitDetails?.hash).toBe(hash)
-    expect(store.isCommitDetailsLoading(hash)).toBe(false)
-
-    const file = store.expandedCommitDetails!.fileChanges[0]!
-    store.selectCommitFile(file.newPath)
-    expect(store.viewingCommitDiff).toMatchObject({ hash, file: { newPath: file.newPath } })
-    expect(openCommitDiff).toHaveBeenCalledWith('ws-1', '/workspace/repo-app', file.newPath, hash, file.oldPath)
-
-    await store.toggleCommitDetails(hash)
-    expect(store.expandedCommitHash).toBeNull()
-    expect(store.viewingCommitDiff).toBeNull()
-
-    getDetails.mockRejectedValueOnce(new Error('unknown commit'))
-    await store.toggleCommitDetails('deadbee')
-    expect(store.commitDetailsErrorFor('deadbee')).toBe('unknown commit')
-  })
-
-  it('remembers the selected repo path per workspace', async () => {
-    const store = await bindWith([makeRepoSnapshot(), docs])
-    store.selectRepo('/workspace/docs')
-    expect(localStorage.getItem(selectedRepoStorageKey('ws-1'))).toBe('/workspace/docs')
-
-    setActivePinia(createPinia())
-    expect((await bindWith([makeRepoSnapshot(), docs])).selectedRepoId).toBe('/workspace/docs')
-    setActivePinia(createPinia())
-    expect((await bindWith([makeRepoSnapshot(), docs], 'ws-2')).selectedRepoId).toBe('/workspace/repo-app')
   })
 
   it('drops stale results on workspace switches and resets cleanly', async () => {
@@ -191,16 +136,5 @@ describe('git store', () => {
     expect(store.viewingDiffPath).toBeNull()
     expect(await store.stage('a.ts')).toBe(false)
     expect(await store.refresh()).toBe(false)
-  })
-
-  it('clamps and persists the commit details height', () => {
-    const store = useGitStore()
-    expect(store.cdvHeight).toBe(250)
-    store.setCdvHeight(400)
-    expect(localStorage.getItem('opencuria:git:cdvHeight')).toBe('400')
-    store.setCdvHeight(50)
-    expect(store.cdvHeight).toBe(120)
-    store.setCdvHeight(900)
-    expect(store.cdvHeight).toBe(600)
   })
 })

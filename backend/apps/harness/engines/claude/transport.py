@@ -72,7 +72,7 @@ class ClaudeWorkspaceTransport(_SdkTransport):
             )
         except asyncio.CancelledError:
             raise
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise TimeoutError("Claude process startup timed out") from exc
         self._ready = True
 

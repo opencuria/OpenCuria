@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import WorkspaceStatusPanel from './WorkspaceStatusPanel.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
-import { WorkspaceStatus, type RunnerSystemMetrics, type Workspace } from '@/types'
+import { WorkspaceStatus, type Workspace } from '@/types'
+import { type RunnerSystemMetrics } from '@opencuria/client/types/runners'
 
 vi.mock('@/services/runners.api', () => ({ getRunnerMetricsLatest: vi.fn() }))
-vi.mock('@/stores/runners', () => ({ useRunnerStore: () => ({ runnerById: () => undefined }) }))
 
 const GIB = 1024 ** 3
 const latest = vi.mocked(getRunnerMetricsLatest)
@@ -104,29 +104,6 @@ describe('WorkspaceStatusPanel', () => {
     expect(warning.text()).toContain('Disk almost full')
     await warning.get('[data-testid="workspace-status-increase-disk"]').trigger('click')
     expect(wrapper.emitted('increase-disk')).toHaveLength(1)
-  })
-
-  it('keeps the last storage reading of a stopped workspace without live metrics', async () => {
-    const observedAt = new Date(Date.now() - 2 * 3600_000).toISOString()
-    const wrapper = mountPanel(
-      makeWorkspace({
-        status: WorkspaceStatus.STOPPED,
-        disk_usage: {
-          used_bytes: GIB,
-          free_bytes: GIB,
-          total_bytes: 2 * GIB,
-          observed_at: observedAt,
-        },
-      }),
-    )
-    await flushPromises()
-
-    expect(wrapper.get('[data-testid="workspace-status-storage-free"]').text()).toBe('1.0 GiB free')
-    expect(wrapper.get('[data-testid="workspace-status-age"]').text()).toBe(
-      'Storage measured 2h ago',
-    )
-    expect(wrapper.find('[data-testid="workspace-status-memory"]').exists()).toBe(false)
-    expect(latest).not.toHaveBeenCalled()
   })
 
   it('ignores stale or failed live metrics and explains unmeasured storage', async () => {

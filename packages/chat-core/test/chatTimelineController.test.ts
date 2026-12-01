@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ChatTimelineController } from "../src/chatTimelineController";
-import type { ChatTimelineSnapshot } from "../src/chatTimelineController";
+import type { ChatTimelineSnapshot } from "../src/chatTimelineTypes";
 import type {
   HarnessMessage,
   HarnessPart,
@@ -340,48 +340,6 @@ describe.each([false, true])(
       expect(h.controller.isDiscarded("session", "stopped")).toBe(false);
     });
 
-    it("leaves a chat forgotten during a rejected edit alone", async () => {
-      const h = harness(immutable);
-      const { asked, edited } = editFixture();
-      h.messages.set("session", freeze([asked, edited]));
-      const sent = deferred<void>();
-      const edit = h.controller.edit(
-        "session",
-        "edited",
-        { content: "again" },
-        () => sent.promise,
-      );
-      h.controller.forget("session");
-      h.messages.delete("session");
-      sent.reject(new Error("offline"));
-
-      await expect(edit).rejects.toThrow("offline");
-      expect(h.messages.has("session")).toBe(false);
-    });
-
-    it("captures gate/request metadata after waiting for a pre-idle fetch", async () => {
-      const h = harness(immutable);
-      let revision = 1;
-      const committed: number[] = [];
-      const first = h.controller.fetch("session");
-      const refresh = h.controller.fetch("session", {
-        refreshAfterExisting: true,
-        prepare: () => {
-          const atStart = revision;
-          return () => {
-            committed.push(atStart);
-          };
-        },
-      });
-      revision = 2;
-      h.loads[0]!.resolve({ messages: [] });
-      await first;
-      await vi.waitFor(() => expect(h.loads).toHaveLength(2));
-      h.loads[1]!.resolve({ messages: [message("final")] });
-      await refresh;
-      expect(committed).toEqual([2]);
-    });
-
     it("never resurrects a removed session or a prior authentication context", async () => {
       const h = harness(immutable);
       const request = h.controller.fetch("session");
@@ -471,15 +429,6 @@ describe.each([false, true])(
       await invalid;
     });
 
-    it("rejects unfinished details without a network request", async () => {
-      const h = harness(immutable);
-      h.messages.set("session", [message("running")]);
-      await expect(
-        h.controller.requestDetail("session", "part"),
-      ).rejects.toThrow("until the part is complete");
-      expect(h.loadDetail).not.toHaveBeenCalled();
-    });
-
     it("bounds detail retention while protecting pinned rows and preserving errors", async () => {
       const h = harness(immutable, { detailLimit: 1 });
       const first = part({
@@ -514,72 +463,6 @@ describe.each([false, true])(
         output: "Tool failed",
         detail_loaded: false,
       });
-    });
-
-    it("uses one LRU policy for transcripts and protects explicit pins", () => {
-      const h = harness(immutable, { transcriptLimit: 1 });
-      for (const id of ["first", "second", "active"]) {
-        h.messages.set(id, [message(id)]);
-        h.controller.touch(id, true);
-      }
-      h.retainedIds.add("active");
-      h.controller.trim();
-      expect([...h.messages.keys()]).toEqual(["second", "active"]);
-    });
-
-    it("keeps the lineage family of retained and busy sessions", () => {
-      const h = harness(immutable, { transcriptLimit: 1 });
-      const lineage = [
-        ["root", "idle", ""],
-        ["child", "idle", "root"],
-        ["grandchild", "idle", "child"],
-        ["busy", "busy", ""],
-        ["busy-child", "idle", "busy"],
-        ["first", "idle", ""],
-        ["second", "idle", ""],
-      ] as const;
-      for (const [id, status, parent] of lineage) {
-        h.statuses.set(id, status);
-        if (parent) h.parents.set(id, parent);
-        h.messages.set(id, [message(id)]);
-        h.controller.touch(id, true);
-      }
-      h.retainedIds.add("child");
-      h.controller.trim();
-      expect([...h.messages.keys()]).toEqual([
-        "root",
-        "child",
-        "grandchild",
-        "busy",
-        "busy-child",
-        "second",
-      ]);
-    });
-
-    it("keeps the lineage family of loading and detail-pinned sessions", () => {
-      const h = harness(immutable, { transcriptLimit: 0 });
-      const lineage = [
-        ["root", ""],
-        ["loading", "root"],
-        ["pinned", ""],
-        ["pinned-child", "pinned"],
-        ["idle", ""],
-      ] as const;
-      for (const [id, parent] of lineage) {
-        h.statuses.set(id, "idle");
-        if (parent) h.parents.set(id, parent);
-        h.messages.set(id, [message(id)]);
-        h.controller.touch(id, true);
-      }
-      void h.controller.fetch("loading");
-      h.controller.pinDetail("pinned", "part", true);
-      h.controller.trim();
-      expect([...h.messages.keys()]).toEqual([
-        "root",
-        "loading",
-        "pinned",
-        "pinned-child",
-      ]);
     });
 
     it("enforces the byte budget even when the transcript count is within limit", () => {

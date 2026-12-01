@@ -16,7 +16,7 @@ import type {
   RunnerStorage,
   OperationInspection,
   OperationDisposition,
-} from '@opencuria/client/types'
+} from '@opencuria/client/types/runners'
 defineProps<{ operations: RunnerStorage['operations']; diagnostic?: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const inspection = ref<OperationInspection | null>(null),

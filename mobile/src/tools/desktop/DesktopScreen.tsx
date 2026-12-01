@@ -1,7 +1,13 @@
-import React, { forwardRef, useImperativeHandle, useRef } from "react";
+import React, {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+} from "react";
 import {
   Image,
   PixelRatio,
+  Platform,
   StyleSheet,
   View,
   type ViewStyle,
@@ -18,6 +24,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Path } from "react-native-svg";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import { clearSharedCookies } from "../../apps/appRuntime";
 import {
   screenCancel,
   screenDown,
@@ -25,7 +32,7 @@ import {
   screenMove,
   screenUp,
   type ScreenStep,
-} from "./desktopGestures";
+} from "./screenGestures";
 import {
   clamp,
   clampPan,
@@ -133,7 +140,9 @@ function cursorSize(cursor: DesktopCursorImage | null) {
  * pan and the pointer never wait for the page or re-lay it out. The page
  * itself takes no touches; two fingers zoom around their midpoint and pan,
  * one finger pans a zoomed view (with momentum) and a tap clicks at the
- * touched pixel.
+ * touched pixel. The viewer's `desktop_auth` cookie stays out of reach of
+ * installed apps: on iOS it lives in the WebView's own store (`incognito`),
+ * and the shared cookies are cleared when the screen closes.
  */
 export const DesktopScreen = forwardRef<
   DesktopScreenHandle,
@@ -164,6 +173,13 @@ export const DesktopScreen = forwardRef<
   useImperativeHandle(ref, () => ({
     inject: (script: string) => webViewRef.current?.injectJavaScript(script),
   }));
+  // Each viewer page signs in with a new ticket, so nothing needs the cookie later.
+  useEffect(
+    () => () => {
+      void clearSharedCookies().catch(() => undefined);
+    },
+    [],
+  );
   const { fb, zoom, panX, panY, pointerX, pointerY } = viewport;
   const machine = useSharedValue(screenIdle());
   const page = viewerPageSize(framebuffer, box, PixelRatio.get());
@@ -331,6 +347,8 @@ export const DesktopScreen = forwardRef<
               onContentProcessDidTerminate={onLoadError}
               javaScriptEnabled
               domStorageEnabled
+              // A data store of its own; Android has one store per process.
+              incognito={Platform.OS === "ios"}
               scrollEnabled={false}
               bounces={false}
               overScrollMode="never"

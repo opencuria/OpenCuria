@@ -61,7 +61,7 @@ Rules:
 - Keep every section, even when empty.
 - Use terse bullets, not prose paragraphs.
 - Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers when known.
-- Do not mention the summary process or that context was compacted."""
+- Do not mention the summary process or that context was compacted."""  # noqa: E501
 
 SUMMARY_UPDATE_INSTRUCTIONS = """The <prior-summary> summarizes everything that happened before the <conversation>. Construct a new summary that combines both. The <prior-summary> is discarded after this: anything you do not carry into the new summary is lost.
 
@@ -71,7 +71,7 @@ When combining:
 - Add new progress, decisions, constraints, and context from the conversation.
 - Move completed work from "Active" to "Completed".
 - If a blocker has been resolved, update the summary to reflect that while keeping any details still needed to continue the work.
-- Update "Objective" and "Next Move" to reflect the current work state."""
+- Update "Objective" and "Next Move" to reflect the current work state."""  # noqa: E501
 
 
 @dataclass(frozen=True)
@@ -257,8 +257,7 @@ def _build_prompt(
     """Build the compaction user prompt (OpenCode ``buildPrompt``)."""
     joined = "\n\n".join(context)
     conversation = (
-        "Here is the conversation so far:\n\n"
-        f"<conversation>\n{joined}\n</conversation>"
+        f"Here is the conversation so far:\n\n<conversation>\n{joined}\n</conversation>"
     )
     if not previous_summary:
         return "\n\n".join(
@@ -276,7 +275,9 @@ def _build_prompt(
         "Here is the summary of the conversation before the <conversation> "
         f"above:\n\n<prior-summary>\n{previous_summary}\n</prior-summary>"
     )
-    return "\n\n".join([conversation, prior, SUMMARY_UPDATE_INSTRUCTIONS, SUMMARY_TEMPLATE])
+    return "\n\n".join(
+        [conversation, prior, SUMMARY_UPDATE_INSTRUCTIONS, SUMMARY_TEMPLATE]
+    )
 
 
 def build_compaction_prompt(

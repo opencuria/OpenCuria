@@ -19,5 +19,5 @@ service directly, e.g. `get_runner_service().workspace_lifecycle.stop_workspace(
 | Process verification work from heartbeats | `HeartbeatReconcilerService` |
 | Terminal routes, desktop observations, epochs, tombstones | `InteractiveSessionState` |
 
-Test a service by constructing it with fakes, e.g. `ProcessManagerService` with a
-fake transport and a real `RpcRegistryService`; patch the owning service, not the root.
+Test a service by constructing it with fakes, e.g. `ProcessRpc` with a fake
+transport and a real `RpcRegistryService`; patch the owning service, not the root.

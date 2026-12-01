@@ -9,3 +9,8 @@ export const GIT_GRAPH_COLORS: string[] = [
   'var(--git-branch-7)',
   'var(--git-branch-8)',
 ]
+
+/** Colour of graph lane `colour`. */
+export function gitBranchColor(colour: number): string {
+  return GIT_GRAPH_COLORS[colour % GIT_GRAPH_COLORS.length] ?? 'var(--muted-foreground)'
+}

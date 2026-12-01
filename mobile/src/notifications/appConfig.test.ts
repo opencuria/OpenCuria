@@ -48,3 +48,30 @@ describe("home screen widget configuration", () => {
     ]);
   });
 });
+
+describe("iOS privacy strings", () => {
+  it("lets the share sheet save shared images to the photo library", () => {
+    const config = appConfig({ config: {} } as ConfigContext);
+    expect(config.ios?.infoPlist?.NSPhotoLibraryAddUsageDescription).toBeTruthy();
+  });
+});
+
+describe("push proxy configuration", () => {
+  it.each(["development", "production"])(
+    "builds the %s app for the public OpenCuria push proxy",
+    (variant) => {
+      vi.stubEnv("APP_VARIANT", variant);
+      const config = appConfig({ config: {} } as ConfigContext);
+      const group = `group.${config.ios?.bundleIdentifier}`;
+      expect(config.extra?.pushProxyUrl).toBe("https://push.opencuria.dev");
+      expect(config.plugins).toContainEqual([
+        "./plugins/withNotificationServiceExtension",
+        { groupIdentifier: group },
+      ]);
+      expect(config.plugins).toContainEqual([
+        "expo-widgets",
+        expect.objectContaining({ groupIdentifier: group }),
+      ]);
+    },
+  );
+});

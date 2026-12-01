@@ -17,15 +17,9 @@ import {
   type WorkspaceStatusTone,
 } from "@opencuria/chat-core/workspaceLifecycle";
 import { formatTimeAgo } from "@opencuria/chat-core/conversationGroups";
-import {
-  versionLabel,
-  workspaceRecreateOptions,
-} from "@opencuria/chat-core/imageVersions";
-import {
-  workspaceWindowsView,
-  type WindowsLicenseTone,
-} from "@opencuria/chat-core/windowsLicense";
-import type { Workspace } from "@opencuria/client";
+import { versionLabel, workspaceRecreateOptions } from "@opencuria/chat-core/imageVersions";
+import { workspaceWindowsView, type WindowsLicenseTone } from "@opencuria/chat-core/windowsLicense";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { NativeSymbol } from "../ui/controls.types";
 import type { NativeMenuAction } from "../ui/NativeMenu";
 import type { NativeFormStatus, NativeFormTone } from "../ui/NativeForm.types";
@@ -52,14 +46,6 @@ export interface WorkspaceState {
   operation: string | null;
 }
 
-export type WorkspaceActionId =
-  | "open"
-  | "details"
-  | "start"
-  | "stop"
-  | "capture"
-  | "reset"
-  | "remove";
 
 const GROUP_TITLES: Record<WorkspaceGroupId, string> = {
   running: "Running",
@@ -196,7 +182,7 @@ export function statusTextTone(tone: WorkspaceStatusTone): NativeFormTone {
   return "muted";
 }
 
-/** "name · v3", or the image name recorded for older workspaces. */
+/** "name · v3", or the image name when the workspace has no version. */
 export function workspaceImageLabel(workspace: Workspace): string | null {
   return (
     versionLabel(workspace.base_image) ?? workspace.base_image_name ?? null

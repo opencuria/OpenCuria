@@ -5,7 +5,8 @@ import {
   defaultCaptureTarget,
   nextImageVersion,
 } from "@opencuria/chat-core/imageVersions";
-import type { OpenCuriaClient, Workspace } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { NativeFormSection } from "../ui/NativeForm.types";
 import { NativeModal } from "../ui/primitives";
 import { showToast } from "../ui/toast";

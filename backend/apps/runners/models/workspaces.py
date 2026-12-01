@@ -1,0 +1,399 @@
+"""Workspaces, their tasks, background processes and durable lifecycle requests."""
+
+from __future__ import annotations
+
+import uuid
+
+from django.conf import settings
+from django.db import models
+from django.utils import timezone
+
+from ..enums import (
+    ProcessStatus,
+    TaskStatus,
+    TaskType,
+    WorkspaceOperation,
+    WorkspaceStatus,
+)
+from .runners import Runner
+
+
+class Workspace(models.Model):
+    """
+    A workspace managed by a runner — maps to a QEMU/KVM VM.
+
+    The backend is the source of truth for workspace state.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    runner = models.ForeignKey(
+        Runner,
+        on_delete=models.CASCADE,
+        related_name="workspaces",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=WorkspaceStatus.choices,
+        default=WorkspaceStatus.CREATING,
+    )
+    current_task = models.ForeignKey(
+        "runners.Task",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="current_for_workspaces",
+    )
+    active_operation = models.CharField(
+        max_length=32,
+        choices=WorkspaceOperation.choices,
+        null=True,
+        blank=True,
+    )
+    name = models.CharField(max_length=255, default="", blank=True)
+    qemu_vcpus = models.PositiveSmallIntegerField()
+    qemu_memory_mb = models.PositiveIntegerField()
+    qemu_disk_size_gb = models.PositiveIntegerField()
+    desktop_width = models.PositiveIntegerField(
+        default=1920,
+        help_text=(
+            "Fixed Xvnc framebuffer width in pixels. Applied the next "
+            "time the desktop starts."
+        ),
+    )
+    desktop_height = models.PositiveIntegerField(
+        default=1080,
+        help_text=(
+            "Fixed Xvnc framebuffer height in pixels. Applied the next "
+            "time the desktop starts."
+        ),
+    )
+    base_image_instance = models.ForeignKey(
+        "runners.ImageInstance",
+        on_delete=models.PROTECT,
+        related_name="dependent_workspaces",
+        help_text="The concrete runtime image this workspace was created from.",
+    )
+    pending_base_image_instance = models.ForeignKey(
+        "runners.ImageInstance",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="pending_workspaces",
+        help_text=(
+            "Target image version of an in-flight or failed recreate. It pins "
+            "the version until the workspace has been provisioned from it."
+        ),
+    )
+    repos = models.JSONField(
+        default=list,
+        db_default=models.Value([], output_field=models.JSONField()),
+        blank=True,
+        help_text="Repositories cloned on top of the base image when provisioning.",
+    )
+    credentials = models.ManyToManyField(
+        "credentials.Credential",
+        blank=True,
+        related_name="workspaces",
+        help_text=(
+            "Credentials currently attached to this workspace. These are used "
+            "when checking agent availability and when injecting env vars or "
+            "SSH keys into the workspace runtime."
+        ),
+    )
+    credentials_present = models.BooleanField(
+        default=False,
+        help_text=(
+            "True if credential material is currently on the workspace disk. "
+            "Set after a successful inject; cleared only after a controlled stop "
+            "removes the secrets. External stops leave this true."
+        ),
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="workspaces",
+    )
+    last_activity_at = models.DateTimeField(
+        default=timezone.now,
+        help_text="Timestamp of the most recent user- or session-driven activity.",
+    )
+    disk_used_bytes = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="Last observed bytes used on the workspace filesystem.",
+    )
+    disk_free_bytes = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="Last observed writable bytes on the workspace filesystem.",
+    )
+    disk_total_bytes = models.BigIntegerField(
+        null=True,
+        blank=True,
+        help_text="Last observed size of the workspace filesystem.",
+    )
+    disk_usage_observed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the workspace filesystem usage was last observed.",
+    )
+    delete_requested_at = models.DateTimeField(null=True, blank=True)
+    delete_started_at = models.DateTimeField(null=True, blank=True)
+    delete_confirmed_at = models.DateTimeField(null=True, blank=True)
+    delete_last_error = models.TextField(blank=True, default="")
+    delete_attempt_count = models.PositiveIntegerField(default=0)
+    lifecycle_error = models.TextField(
+        blank=True,
+        default="",
+        help_text=(
+            "Why the latest lifecycle operation failed. Kept after its fence is "
+            "released and cleared when the next lifecycle operation starts."
+        ),
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "runners_workspace"
+        ordering = ["-created_at"]
+
+    @property
+    def intervention_required(self) -> bool:
+        """A failed task retains its fence until automatic runner verification."""
+        return bool(self.current_task_id and self.current_task.status == "failed")
+
+    @property
+    def lifecycle_diagnostic(self) -> str:
+        """Explain a retained fence, otherwise the latest lifecycle failure."""
+        if self.intervention_required:
+            return self.current_task.error
+        return self.lifecycle_error
+
+    @property
+    def guest_os(self) -> str:
+        """Operating system of the guest, inherited from the workspace image."""
+        return self.base_image_instance.guest_os
+
+    def __str__(self) -> str:
+        return f"Workspace({self.name}, {self.status})"
+
+
+class Task(models.Model):
+    """
+    Correlates a backend command with a runner response.
+
+    Every operation dispatched to a runner (create workspace, lifecycle,
+    terminal, harness RPC, etc.) creates a Task record. The runner
+    references the task_id in its response events so the backend can
+    match results to requests.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    runner = models.ForeignKey(
+        Runner,
+        on_delete=models.CASCADE,
+        related_name="tasks",
+    )
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="tasks",
+    )
+    type = models.CharField(max_length=40, choices=TaskType.choices)
+    status = models.CharField(
+        max_length=20,
+        choices=TaskStatus.choices,
+        default=TaskStatus.PENDING,
+    )
+    error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "runners_task"
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"Task({str(self.id)[:8]}, {self.type}, {self.status})"
+
+
+class WorkspaceProcess(models.Model):
+    """
+    A backend-tracked background process running inside a workspace.
+
+    The process ``name`` is the identity of a persistent application
+    within its workspace (unique per workspace, case-sensitive). Starting
+    an existing name reuses the same row (stable id), bumps ``run_count``
+    and writes a fresh log file — earlier logs are kept. The backend is
+    the source of truth for process bookkeeping (status, exit code, pid,
+    log path, run count). The runner owns the actual OS process and
+    reports live state via ``harness:process_*`` RPC results and the
+    per-workspace ``processes`` heartbeat payload. Log content stays
+    decentralised as files inside the workspace
+    (``.opencuria/processes/<id>_r<run>.log``); agents read them via
+    file tools. Processes are
+    workspace-bound: stopping or removing the workspace kills them.
+    There is no auto-restart — every run is explicit (same name).
+
+    Temporary processes (``kind=TEMP``) are session-scoped: they run at
+    most until the owning harness run finishes. The harness cleanup hook
+    stops all running temp processes of the finished session; the rows
+    stay in the DB (finished, non-running). Temp names are unique per
+    ``(workspace, name, session_id)`` so parallel sessions never collide.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="processes",
+        help_text=(
+            "Workspace this process runs in. "
+            "Deleting the workspace deletes its processes."
+        ),
+    )
+    name = models.CharField(
+        max_length=255,
+        default="",
+        blank=False,
+        help_text=(
+            "Identity of this persistent application within its workspace. "
+            "Unique per workspace (case-sensitive); restarts reuse the row."
+        ),
+    )
+    run_count = models.PositiveIntegerField(
+        default=0,
+        help_text="Number of starts of this named application.",
+    )
+    kind = models.CharField(
+        max_length=20,
+        default="persistent",
+        help_text=(
+            "persistent: workspace-global app (name unique per workspace). "
+            "temp: session-scoped helper (name unique per workspace+session), "
+            "stopped automatically when the owning harness run finishes."
+        ),
+    )
+    command = models.TextField(
+        help_text="Shell command the process was started with.",
+    )
+    workdir = models.CharField(max_length=1024, default="/workspace")
+    pid = models.IntegerField(null=True, blank=True)
+    log_path = models.CharField(max_length=1024, blank=True, default="")
+    status = models.CharField(
+        max_length=20,
+        choices=ProcessStatus.choices,
+        default=ProcessStatus.RUNNING,
+    )
+    exit_code = models.IntegerField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="workspace_processes",
+    )
+    session_id = models.UUIDField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text=(
+            "Agent run (harness session) that owns this process. "
+            "Informational for persistent processes; required for temp "
+            "processes (scope of the temp name + cleanup hook target)."
+        ),
+    )
+    started_at = models.DateTimeField(auto_now_add=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "runners_workspace_process"
+        ordering = ["-started_at"]
+        indexes = [
+            models.Index(
+                fields=["workspace", "session_id", "status"],
+                name="process_ws_session_status_idx",
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "name"],
+                condition=models.Q(kind="persistent"),
+                name="uniq_workspace_process_name",
+            ),
+            models.UniqueConstraint(
+                fields=["workspace", "name", "session_id"],
+                condition=models.Q(kind="temp"),
+                name="uniq_workspace_temp_process_name",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"WorkspaceProcess({str(self.id)[:8]}, {self.status})"
+
+
+class LifecycleCommand(models.Model):
+    """One durable intent/outbox per Task, not a second execution state machine."""
+
+    task = models.OneToOneField(Task, primary_key=True, on_delete=models.CASCADE)
+    event = models.CharField(max_length=80, blank=True)
+    payload = models.JSONField(default=dict)
+    target = models.CharField(max_length=512, blank=True)
+    attempt = models.PositiveIntegerField(default=1)
+    deliveries = models.PositiveIntegerField(default=0)
+    phase = models.CharField(max_length=40, default="intent")
+    heartbeat_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    deadline_at = models.DateTimeField()
+    next_delivery_at = models.DateTimeField(default=timezone.now)
+    lease_until = models.DateTimeField(default=timezone.now)
+
+
+class CaptureRequest(models.Model):
+    """Durable QEMU stop/capture/resume orchestration, separate from Task execution."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(Workspace, on_delete=models.PROTECT)
+    image = models.OneToOneField("runners.ImageInstance", on_delete=models.PROTECT)
+    phase = models.CharField(max_length=32, default="stop")
+    prior_running = models.BooleanField(default=False)
+    resume_suppressed = models.BooleanField(default=False)
+    child = models.ForeignKey(Task, null=True, on_delete=models.PROTECT)
+    diagnostic = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class WorkspaceRecreateRequest(models.Model):
+    """Durable remove/create/stop orchestration that keeps the workspace identity.
+
+    Used for reset (same version), update (latest version) and the automatic
+    replacement after a capture. The target version lives on
+    ``Workspace.pending_base_image_instance`` until the old runtime is removed.
+    """
+
+    class Reason(models.TextChoices):
+        RESET = "reset", "Reset"
+        UPDATE = "update", "Update"
+        CAPTURE = "capture", "Capture"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.PROTECT, related_name="recreate_requests"
+    )
+    reason = models.CharField(max_length=16, choices=Reason.choices)
+    phase = models.CharField(max_length=16, default="remove")
+    final_running = models.BooleanField(default=True)
+    child = models.ForeignKey(Task, null=True, on_delete=models.PROTECT)
+    diagnostic = models.TextField(blank=True)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "runners_workspace_recreate_request"
+        ordering = ["-created_at"]

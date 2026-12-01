@@ -1,6 +1,6 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
 import { WorkspaceSetupGuide } from "./WorkspaceSetupGuide";
 
@@ -44,7 +44,7 @@ function mockClient({
                 {
                   runner_id: "runner-1",
                   status: "active",
-                  image_artifact_id: "artifact-1",
+                  image_instance_id: "instance-1",
                 },
               ]
             : [],

@@ -1,8 +1,8 @@
 import type React from "react";
-import { GitPanel } from "./git";
-import { DesktopPanel } from "./desktop";
-import { FilesPanel } from "./files";
-import { TerminalPanel } from "./terminal";
+import { GitPanel } from "./git/GitPanel";
+import { DesktopPanel } from "./desktop/DesktopPanel";
+import { FilesPanel } from "./files/FilesPanel";
+import { TerminalPanel } from "./terminal/TerminalPanel";
 import type { WorkspaceToolId, WorkspaceToolProps } from "./types";
 
 /** One panel per tools-sheet section. */

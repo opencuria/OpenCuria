@@ -6,7 +6,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -15,11 +15,13 @@ from django.db import connection, connections
 from apps.accounts.models import User
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessSession
-from apps.harness.repositories import HarnessSessionRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus, WorkspaceOperation, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
-from apps.runners.repositories import WorkspaceRepository
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
+from apps.runners.repositories.workspaces import WorkspaceRepository
+from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask
 from apps.scheduled_tasks.repositories import ScheduledTaskRepository
 
@@ -45,12 +47,12 @@ def schedule_graph(db: Any) -> tuple[Organization, User, Workspace]:
     )
     organization.workspace_auto_stop_timeout_minutes = 5
     organization.save(update_fields=["workspace_auto_stop_timeout_minutes"])
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=owner,
         name="Concurrency workspace",
         status=WorkspaceStatus.RUNNING,
-        last_activity_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        last_activity_at=datetime.now(UTC) - timedelta(hours=1),
     )
     return organization, owner, workspace
 
@@ -58,7 +60,7 @@ def schedule_graph(db: Any) -> tuple[Organization, User, Workspace]:
 def _create_schedule(
     organization: Organization, owner: User, workspace: Workspace
 ) -> ScheduledTask:
-    scheduled_for = datetime.now(timezone.utc) + timedelta(minutes=1)
+    scheduled_for = datetime.now(UTC) + timedelta(minutes=1)
     return ScheduledTask.objects.create(
         organization=organization,
         owner=owner,
@@ -178,7 +180,7 @@ def test_auto_stop_and_scheduled_admission_serialize_on_workspace(
     session = _create_root_session(workspace, organization)
     timeout = organization.workspace_auto_stop_timeout_minutes
     assert timeout == 5
-    idle_before = datetime.now(timezone.utc) - timedelta(minutes=timeout)
+    idle_before = datetime.now(UTC) - timedelta(minutes=timeout)
 
     (pid_stop, stop_claim), (pid_run, run_reserved) = _run_concurrently(
         (
@@ -225,7 +227,7 @@ def test_manual_reservation_is_allowed_after_scheduled_and_blocks_later_schedule
     assert manual_reserved is True
 
     # A fresh workspace isolates the reverse ordering: user activity wins admission.
-    manual_first_workspace = Workspace.objects.create(
+    manual_first_workspace = create_workspace(
         runner=workspace.runner,
         created_by=owner,
         name="Manual-first workspace",

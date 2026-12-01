@@ -27,16 +27,19 @@ import {
   type RealtimeOptions,
   type SocketFactory,
 } from "./realtime";
+import { RealtimeFileRequests } from "./realtimeFiles";
 import type {
   AgentActivitySnapshot,
   MobileDevice,
   MobileDeviceRegistration,
   PushCapabilities,
   AuthUser,
-  HarnessConversation,
+  TokenPair,
+} from "./types/account";
+import type { HarnessConversation } from "@opencuria/chat-core/harness";
+import type {
   ImageCaptureInput,
   ImageCaptureResult,
-  TokenPair,
   Workspace,
   WorkspaceCreateInput,
   WorkspaceCreateResult,
@@ -44,7 +47,7 @@ import type {
   WorkspaceTask,
   WorkspaceUpdateInput,
   WorkspaceUpdateResult,
-} from "./types";
+} from "./types/workspaces";
 
 export interface CreateClientOptions {
   apiBaseUrl: string;
@@ -77,8 +80,7 @@ export interface OpenCuriaClient {
     unregisterDevice(id: string, signal?: AbortSignal): Promise<void>;
     registerActivity(
       id: string,
-      activityId: string,
-      pushToken: string,
+      pushHandle: string,
       signal?: AbortSignal,
     ): Promise<void>;
     activity(id: string, signal?: AbortSignal): Promise<AgentActivitySnapshot>;
@@ -169,7 +171,8 @@ export interface OpenCuriaClient {
    * Workspace files: signed HTTP links (stream, download, blurred preview),
    * uploads and partial reads; listing and search over Socket.IO.
    */
-  files: Pick<RealtimeClient, "findFiles" | "listFiles"> & WorkspaceFilesApi;
+  files: Pick<RealtimeFileRequests, "findFiles" | "listFiles"> &
+    WorkspaceFilesApi;
 }
 
 function segment(value: string): string {
@@ -204,10 +207,12 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
     onContextChange: (callback) => api.onContextChange(callback),
     refreshAccessToken: () => api.refreshAccessToken(),
     socketFactory: options.socketFactory,
-    timeoutMs: options.fileTransferTimeoutMs,
-    createRequestId: options.createFileRequestId,
   };
   const realtime = new RealtimeClient(realtimeOptions);
+  const fileRequests = new RealtimeFileRequests(realtime.requestPort(), {
+    timeoutMs: options.fileTransferTimeoutMs,
+    createRequestId: options.createFileRequestId,
+  });
   const harness = createHarnessApi(() => api);
 
   return {
@@ -223,10 +228,10 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
         ),
       unregisterDevice: (id, signal) =>
         api.delete<void>(`/notifications/devices/${segment(id)}/`, signal),
-      registerActivity: (id, activityId, pushToken, signal) =>
+      registerActivity: (id, pushHandle, signal) =>
         api.put<void>(
           `/notifications/devices/${segment(id)}/activity/`,
-          { activity_id: activityId, push_token: pushToken },
+          { push_handle: pushHandle },
           signal,
         ),
       activity: (id, signal) =>
@@ -259,7 +264,7 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
         const { image_id: imageId, ...rest } = data;
         return api.post<WorkspaceCreateResult>(
           "/workspaces/",
-          { ...rest, image_artifact_id: imageId },
+          { ...rest, image_instance_id: imageId },
           signal,
         );
       },
@@ -294,7 +299,7 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
         ),
       captureImage: (workspaceId, data, signal) =>
         api.post<ImageCaptureResult>(
-          `/workspaces/${segment(workspaceId)}/image-artifacts/`,
+          `/workspaces/${segment(workspaceId)}/image-instances/`,
           data,
           signal,
         ),
@@ -337,8 +342,8 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
     voice: createVoiceApi(() => api),
     realtime,
     files: {
-      listFiles: realtime.listFiles.bind(realtime),
-      findFiles: realtime.findFiles.bind(realtime),
+      listFiles: fileRequests.listFiles.bind(fileRequests),
+      findFiles: fileRequests.findFiles.bind(fileRequests),
       ...createWorkspaceFilesApi(() => api, options.fetch),
     },
   };

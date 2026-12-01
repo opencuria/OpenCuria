@@ -18,9 +18,7 @@ from typing import Any
 import aiohttp
 
 NOVNC_VERSION = "1.7.0"
-_NOVNC_ARCHIVE = (
-    Path(__file__).resolve().parent / "assets" / "novnc-1.7.0.tar.gz"
-)
+_NOVNC_ARCHIVE = Path(__file__).resolve().parent / "assets" / "novnc-1.7.0.tar.gz"
 _NOVNC_SHA256 = "b1003a11b6e6e8d8f7f5e5586daae7f8ca651d8aee0aa155ff9ac841c48f52c6"
 _NOVNC_PREFIX = f"noVNC-{NOVNC_VERSION}/"
 _CHUNK = 64 * 1024
@@ -37,7 +35,7 @@ def _novnc_files() -> dict[str, bytes]:
         for member in archive.getmembers():
             if not member.isfile() or not member.name.startswith(_NOVNC_PREFIX):
                 continue
-            relative = member.name[len(_NOVNC_PREFIX):]
+            relative = member.name[len(_NOVNC_PREFIX) :]
             stream = archive.extractfile(member)
             if stream is not None:
                 files[relative] = stream.read()
@@ -69,7 +67,9 @@ class DisplayStream:
     stream is valid on both legs.
     """
 
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    def __init__(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
         self._reader = reader
         self._writer = writer
         self.close_code: int | None = None

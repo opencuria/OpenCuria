@@ -4,8 +4,10 @@ import type { HarnessMessage, HarnessPart } from '@opencuria/chat-core/harness'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 import {
   formatMessageHoverLine,
-  formatMessageUsage,
+  formatTokenCount,
+  resolveMessageContextTokens,
   resolveMessageUsage,
+  resolveSessionUsedTokens,
 } from '@opencuria/chat-core/harnessUsage'
 
 function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
@@ -75,23 +77,6 @@ describe('resolveMessageUsage', () => {
   })
 })
 
-describe('formatMessageUsage', () => {
-  it('formats cost and in/out tokens', () => {
-    expect(
-      formatMessageUsage({ cost: 0.0123, promptTokens: 1204, completionTokens: 318 }),
-    ).toBe('$0.0123 · 1,204 in · 318 out')
-  })
-
-  it('omits zero cost and returns null when empty', () => {
-    expect(
-      formatMessageUsage({ cost: 0, promptTokens: 12, completionTokens: 0 }),
-    ).toBe('12 in')
-    expect(
-      formatMessageUsage({ cost: 0, promptTokens: 0, completionTokens: 0 }),
-    ).toBeNull()
-  })
-})
-
 const catalog: ProviderModel[] = [
   {
     id: 'acme/think',
@@ -118,24 +103,158 @@ describe('formatMessageHoverLine', () => {
       ),
     ).toBe('Think · High · $0.0123 · 1,204 in · 318 out')
   })
+})
 
-  it('falls back to the model id and omits empty effort', () => {
-    expect(
-      formatMessageHoverLine(
-        makeMessage({
-          model: 'unknown/model',
-          cost: 0.01,
-          tokens: { prompt: 10, completion: 4, total: 14 },
-        }),
-        catalog,
-      ),
-    ).toBe('unknown/model · $0.0100 · 10 in · 4 out')
+describe('resolveMessageContextTokens', () => {
+  it('prefers the last step-finish part over message totals', () => {
+    const tokens = resolveMessageContextTokens(
+      makeMessage({
+        tokens: { prompt: 900, completion: 100 },
+        parts: [
+          makePart({
+            id: 's1',
+            meta: { tokens: { prompt_tokens: 40, completion_tokens: 10 } },
+          }),
+          makePart({
+            id: 's2',
+            meta: { tokens: { prompt: 30, completion: 5 } },
+          }),
+        ],
+      }),
+    )
+    expect(tokens).toEqual({ prompt: 30, completion: 5, used: 35 })
   })
 
-  it('shows Auto and model when usage is zero', () => {
-    expect(formatMessageHoverLine(makeMessage({}), catalog)).toBe('Auto')
+  it('uses the last compact timeline step, not accumulated message totals', () => {
+    const usage = resolveSessionUsedTokens([
+      makeMessage({
+        model: 'chatgpt/gpt-6.1-sol',
+        tokens: { prompt: 300_000, completion: 15_000, total: 315_000 },
+        parts: [
+          makePart({
+            id: 's1',
+            meta: {},
+            display: { step: 1, tokens: { prompt_tokens: 120_000, completion_tokens: 6_000 } },
+          }),
+          makePart({
+            id: 's2',
+            meta: {},
+            display: {
+              step: 2,
+              tokens: { prompt_tokens: 180_000, completion_tokens: 9_000, total_tokens: 189_000 },
+            },
+          }),
+        ],
+      }),
+    ])
+    expect(usage).toEqual({
+      used: 189_000,
+      promptTokens: 180_000,
+      completionTokens: 9_000,
+    })
+  })
+
+  it('ignores malformed or non-finite timeline usage without using accumulated totals', () => {
+    for (const tokens of [
+      undefined,
+      'invalid',
+      { prompt_tokens: NaN, completion_tokens: Infinity },
+    ]) {
+      const usage = resolveMessageContextTokens(
+        makeMessage({
+          tokens: { prompt: 900, completion: 100 },
+          parts: [makePart({ display: { tokens } })],
+        }),
+      )
+      expect(usage).toEqual({ prompt: 0, completion: 0, used: 0 })
+    }
+  })
+})
+
+describe('runtime context', () => {
+  it.each(['meta', 'display'] as const)(
+    'uses Codex runtime context from %s instead of cumulative tokens',
+    (source) => {
+      const usage = resolveSessionUsedTokens([
+        makeMessage({
+          tokens: { prompt: 300_000, completion: 15_000, total: 315_000 },
+          parts: [
+            makePart({
+              [source]: {
+                tokens: { prompt_tokens: 300_000, completion_tokens: 15_000 },
+                context: {
+                  prompt_tokens: 50_000,
+                  completion_tokens: 1500,
+                  total_tokens: 51_500,
+                  context_length: 258_400,
+                },
+              },
+            }),
+          ],
+        }),
+      ])
+      expect(usage).toEqual({
+        used: 51_500,
+        limit: 258_400,
+        promptTokens: 50_000,
+        completionTokens: 1500,
+      })
+    },
+  )
+
+  it('uses live context on the running step before an answer completes', () => {
     expect(
-      formatMessageHoverLine(makeMessage({ model: 'acme/think', reasoning_effort: 'low' }), catalog),
-    ).toBe('Think · Low')
+      resolveSessionUsedTokens([
+        makeMessage({
+          parts: [
+            makePart({
+              type: 'step-start',
+              state: 'running',
+              meta: {
+                context: {
+                  prompt_tokens: 50_000,
+                  completion_tokens: 1500,
+                  context_length: 258_400,
+                },
+              },
+            }),
+          ],
+        }),
+      ]),
+    ).toEqual({
+      used: 51_500,
+      promptTokens: 50_000,
+      completionTokens: 1500,
+      limit: 258_400,
+    })
+  })
+
+  it.each([null, 'invalid', { total_tokens: Infinity, context_length: NaN }])(
+    'keeps the existing token fallback for malformed context: %s',
+    (context) => {
+      expect(
+        resolveMessageContextTokens(
+          makeMessage({
+            parts: [
+              makePart({
+                meta: {
+                  context,
+                  tokens: { prompt_tokens: 40, completion_tokens: 10 },
+                },
+              }),
+            ],
+          }),
+        ),
+      ).toEqual({ prompt: 40, completion: 10, used: 50 })
+    },
+  )
+})
+
+describe('formatTokenCount', () => {
+  it('abbreviates thousands and millions', () => {
+    expect(formatTokenCount(950)).toBe('950')
+    expect(formatTokenCount(82_150)).toBe('82.2K')
+    expect(formatTokenCount(1_000_000)).toBe('1.0M')
+    expect(formatTokenCount(-5)).toBe('0')
   })
 })

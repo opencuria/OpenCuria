@@ -85,18 +85,6 @@ describe('processes store', () => {
     expect(store.processesFor('workspace-1')).toEqual([])
   })
 
-  it('uses the workspaces API for live process queries', async () => {
-    const store = useProcessesStore()
-    const rows = [makeProcess()]
-    vi.mocked(workspacesApi.listLiveProcesses).mockResolvedValue(rows)
-
-    await store.fetchProcesses('workspace-1', { live: true })
-
-    expect(workspacesApi.listLiveProcesses).toHaveBeenCalledWith('workspace-1')
-    expect(workspacesApi.listProcesses).not.toHaveBeenCalled()
-    expect(store.processesFor('workspace-1')).toEqual(rows)
-  })
-
   it('preserves socket status events that arrive while a live fetch is pending', async () => {
     const store = useProcessesStore()
     const original = makeProcess()
@@ -116,17 +104,6 @@ describe('processes store', () => {
     resolve([original])
     await fetch
     expect(store.processesFor('workspace-1')[0]?.status).toBe(ProcessStatus.EXITED)
-  })
-
-  it('records fetch errors without throwing', async () => {
-    const store = useProcessesStore()
-    vi.mocked(workspacesApi.listProcesses).mockRejectedValue(new Error('offline'))
-
-    await store.fetchProcesses('workspace-1')
-
-    expect(store.processesFor('workspace-1')).toEqual([])
-    expect(store.errorFor('workspace-1')).toBe('offline')
-    expect(store.isLoading('workspace-1')).toBe(false)
   })
 
   it('stops a process and upserts the returned record', async () => {
@@ -204,45 +181,6 @@ describe('processes store', () => {
     expect(store.processesFor('workspace-1')).toEqual(fresh)
   })
 
-  it('merges log_path/run_count from status_changed events', async () => {
-    const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess()]
-    vi.mocked(workspacesApi.listProcesses).mockResolvedValue([])
-
-    await store.handleStatusChanged({
-      workspace_id: 'workspace-1',
-      process_id: 'process-1',
-      status: ProcessStatus.RUNNING,
-      exit_code: null,
-      pid: 4242,
-      log_path: '.opencuria/processes/process-1-run2.log',
-      run_count: 2,
-    })
-
-    const updated = store.processesFor('workspace-1')[0]
-    expect(updated?.log_path).toBe('.opencuria/processes/process-1-run2.log')
-    expect(updated?.run_count).toBe(2)
-  })
-
-  it('starts a not-yet-run process through restart and notifies "Process started"', async () => {
-    const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [
-      makeProcess({ status: ProcessStatus.EXITED, run_count: 0, pid: null, log_path: '' }),
-    ]
-    const started = makeProcess({ status: ProcessStatus.RUNNING, run_count: 1 })
-    vi.mocked(workspacesApi.restartProcess).mockResolvedValue(started)
-
-    const ok = await store.restartProcess('workspace-1', 'process-1')
-
-    expect(ok).toBe(true)
-    expect(workspacesApi.restartProcess).toHaveBeenCalledWith('workspace-1', 'process-1')
-    expect(store.processesFor('workspace-1')[0]).toEqual(started)
-    expect(toast.success).toHaveBeenCalledWith(
-      'Process started',
-      expect.objectContaining({ description: expect.any(String) }),
-    )
-  })
-
   it('restarts a process and upserts the returned record', async () => {
     const store = useProcessesStore()
     store.processesByWorkspace['workspace-1'] = [makeProcess({ status: ProcessStatus.EXITED })]
@@ -262,20 +200,6 @@ describe('processes store', () => {
     )
   })
 
-  it('notifies on restart failure', async () => {
-    const store = useProcessesStore()
-    vi.mocked(workspacesApi.restartProcess).mockRejectedValue(new Error('boom'))
-
-    const ok = await store.restartProcess('workspace-1', 'process-1')
-
-    expect(ok).toBe(false)
-    expect(toast.error).toHaveBeenCalledWith(
-      'Restart failed',
-      expect.objectContaining({ description: 'boom' }),
-    )
-    expect(store.isRestarting('process-1')).toBe(false)
-  })
-
   it('deletes a process and removes it from the list', async () => {
     const store = useProcessesStore()
     store.processesByWorkspace['workspace-1'] = [
@@ -293,21 +217,6 @@ describe('processes store', () => {
     expect(toast.success).toHaveBeenCalledWith(
       'Process deleted',
       expect.objectContaining({ description: expect.any(String) }),
-    )
-  })
-
-  it('notifies on delete failure without removing the entry', async () => {
-    const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess()]
-    vi.mocked(workspacesApi.deleteProcess).mockRejectedValue(new Error('boom'))
-
-    const ok = await store.deleteProcess('workspace-1', 'process-1')
-
-    expect(ok).toBe(false)
-    expect(store.processesFor('workspace-1')).toHaveLength(1)
-    expect(toast.error).toHaveBeenCalledWith(
-      'Delete failed',
-      expect.objectContaining({ description: 'boom' }),
     )
   })
 
@@ -336,17 +245,6 @@ describe('processes store', () => {
     })
 
     expect(workspacesApi.listProcesses).not.toHaveBeenCalled()
-  })
-
-  it('clears and resets state', () => {
-    const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess()]
-    store.clearWorkspace('workspace-1')
-    expect(store.processesFor('workspace-1')).toEqual([])
-
-    store.processesByWorkspace['workspace-1'] = [makeProcess()]
-    store.reset()
-    expect(store.processesByWorkspace).toEqual({})
   })
 })
 

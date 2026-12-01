@@ -17,10 +17,15 @@ import SidePanelToggle from '@/components/chat/SidePanelToggle.vue'
 import CreateWorkspaceDialog from '@/components/workspaces/CreateWorkspaceDialog.vue'
 import WorkspacePicker from '@/components/workspaces/WorkspacePicker.vue'
 import WorkspaceSetupCard from '@/components/workspaces/WorkspaceSetupCard.vue'
-import { HOME_EXIT_MS, armComposerTransition, prefersReducedMotion } from '@/lib/composerTransition'
+import {
+  HOME_EXIT_MS,
+  armComposerTransition,
+  clearComposerTransition,
+  prefersReducedMotion,
+} from '@/lib/composerTransition'
 import { armPromptTransition } from '@/lib/promptTransition'
 import { buildComposerSheets } from '@opencuria/chat-core/composerSheets'
-import { getDroppedFiles, isFileDrag } from '@/lib/chatUpload'
+import { useChatDropZone, useMentionMirror } from '@/composables/composer/useComposerHost'
 import { scheduleNewChat } from '@/lib/scheduledChat'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
@@ -60,14 +65,19 @@ const homeChatInputRef = ref<{
   setPrompt: (text: string, options?: { append?: boolean; skillIds?: string[] }) => void
   uploadChatFiles: (files: File[] | FileList) => Promise<void>
 } | null>(null)
+const {
+  mentionActive,
+  mentionActiveIndex,
+  mentionCandidates,
+  handleMentionMirror,
+  handleMentionSelect,
+  handleMentionHover,
+} = useMentionMirror(homeChatInputRef)
 
 /**
  * Mention/slash mirror from the home input, rendered as the topmost
  * sheet — same component and look as the workspace chat panel.
  */
-const mentionActive = ref(false)
-const mentionActiveIndex = ref(0)
-const mentionCandidates = ref<MentionCandidate[]>([])
 
 const composerSheets = computed(() =>
   buildComposerSheets({
@@ -77,26 +87,6 @@ const composerSheets = computed(() =>
         : null,
   }),
 )
-
-function handleMentionMirror(
-  open: boolean,
-  query: string,
-  candidates: MentionCandidate[],
-  index: number,
-): void {
-  void query
-  mentionCandidates.value = open ? candidates : []
-  mentionActiveIndex.value = open ? index : 0
-  mentionActive.value = open && candidates.length > 0
-}
-
-function handleMentionSelect(candidate: MentionCandidate): void {
-  homeChatInputRef.value?.chooseMention(candidate)
-}
-
-function handleMentionHover(index: number): void {
-  mentionActiveIndex.value = index
-}
 
 /** Seed the explorer tree so `@` file search works like in the chat. */
 let releaseHomeWorkspace: (() => void) | null = null
@@ -118,58 +108,17 @@ function setupHomeFileSearch(workspaceId: string | null): void {
   }
 }
 
-/**
- * Home-composer drop zone: same behaviour as the workspace chat panel —
- * files dropped anywhere over the home column upload into
- * `/workspace/.opencuria/user-uploaded` and insert an `@file:` token.
- * Subtle composer highlight only (no overlay); ignored while no workspace
- * is ready for prompts.
- */
-const homeDragCounter = ref(0)
-const homeDragActive = ref(false)
-const homeUploadDragState = computed(() => ({
-  active: homeDragActive.value,
-  uploading: false,
-}))
-
-function resetHomeDrag(): void {
-  homeDragCounter.value = 0
-  homeDragActive.value = false
-}
-
-function onHomeDragEnter(event: DragEvent): void {
-  if (!canPrompt.value || !isFileDrag(event)) return
-  event.preventDefault()
-  homeDragCounter.value += 1
-  homeDragActive.value = true
-}
-
-function onHomeDragLeave(event: DragEvent): void {
-  if (!homeDragActive.value) return
-  event.preventDefault()
-  homeDragCounter.value -= 1
-  if (homeDragCounter.value <= 0) resetHomeDrag()
-}
-
-function onHomeDragOver(event: DragEvent): void {
-  if (!canPrompt.value || !isFileDrag(event)) return
-  event.preventDefault()
-}
-
-function onHomeDrop(event: DragEvent): void {
-  // Same dedup guard as the workspace chat panel: the composer card handles
-  // its own drops (stopPropagation + preventDefault), so a handled event
-  // reaching us must not upload a second time.
-  if (event.defaultPrevented) return
-  const wasActive = homeDragActive.value
-  resetHomeDrag()
-  if (!canPrompt.value) return
-  if (!wasActive && !isFileDrag(event)) return
-  event.preventDefault()
-  const files = getDroppedFiles(event)
-  if (files.length === 0) return
-  void homeChatInputRef.value?.uploadChatFiles(files)
-}
+/** Home-column drop zone, as in the workspace chat; ignored until a workspace is ready. */
+const {
+  uploadDragState: homeUploadDragState,
+  onDragEnter: onHomeDragEnter,
+  onDragLeave: onHomeDragLeave,
+  onDragOver: onHomeDragOver,
+  onDrop: onHomeDrop,
+} = useChatDropZone(
+  () => canPrompt.value,
+  (files) => void homeChatInputRef.value?.uploadChatFiles(files),
+)
 
 function isWorkspaceAvailable(workspace: {
   id: string
@@ -327,11 +276,17 @@ async function handleSend(
     // Seed the detail view so it renders immediately (no loading spinner);
     // the polling refresh merges fresh fields into it.
     workspaceStore.activeWorkspace = workspace
-    await router.push({
+    const failure = await router.push({
       name: 'workspace-detail',
       params: { id: workspace.id },
       query: { session: sessionId },
     })
+    if (failure) {
+      // An aborted or cancelled navigation never mounts the chat: drop the
+      // handoff so a later chat does not morph from this stale rect.
+      clearComposerTransition()
+      leaving.value = false
+    }
   } finally {
     sending.value = false
   }

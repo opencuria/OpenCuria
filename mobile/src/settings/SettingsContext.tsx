@@ -1,10 +1,7 @@
 import React, { createContext, useContext } from "react";
-import type {
-  AuthUser,
-  OpenCuriaClient,
-  Organization,
-  Workspace,
-} from "@opencuria/client";
+import type { AuthUser, Organization } from "@opencuria/client/types/account";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { ResourceStore } from "./resources";
 
 export interface SettingsChoiceOption {
@@ -28,7 +25,7 @@ export interface SettingsChoice {
   emptyText?: string;
 }
 
-/** Moves through the settings pages; routes are strings such as "skill:<id>". */
+/** Moves through the settings pages; routes are strings such as "plugin:<id>". */
 export interface SettingsNavigation {
   push: (route: string) => void;
   /** Goes back one page. */

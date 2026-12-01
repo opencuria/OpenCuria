@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
+import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notifications'
 import CreateApiKeyDialog from './CreateApiKeyDialog.vue'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const apiKeyStore = vi.hoisted(() => ({
   availablePermissions: [] as Array<{ group: string; value: string; description: string }>,
@@ -11,17 +13,6 @@ const apiKeyStore = vi.hoisted(() => ({
   createKey: vi.fn(),
 }))
 vi.mock('@/stores/apiKeys', () => ({ useApiKeyStore: () => apiKeyStore }))
-
-const dialogStubs = {
-  Dialog: { template: '<div><slot /></div>' },
-  DialogTrigger: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
-  DialogTitle: { template: '<div><slot /></div>' },
-  DialogDescription: { template: '<div><slot /></div>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
-}
 
 describe('CreateApiKeyDialog key copy', () => {
   beforeEach(() => {
@@ -52,5 +43,16 @@ describe('CreateApiKeyDialog key copy', () => {
     expect(writeText).toHaveBeenCalledWith('secret-api-key')
     expect(copy.attributes('aria-label')).toBe('Copied')
     expect(notificationInfo).not.toHaveBeenCalled()
+  })
+
+  it('names the organization header the REST API needs', async () => {
+    useAuthStore().activeOrganizationId = 'org-123'
+    const wrapper = mount(CreateApiKeyDialog, { global: { stubs: dialogStubs } })
+
+    await wrapper.find('#create-api-key-form').find('input').setValue('Integration')
+    await wrapper.find('#create-api-key-form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('X-Organization-Id: org-123')
   })
 })

@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { useAuthStore } from '@/stores/auth'
 import type { SsoProvider } from '@/types'
 import * as authApi from '@/services/auth.api'
+import { AUTH_KEYS } from '@/lib/authStorage'
 import { connect as connectSocket } from '@/services/socket'
 import OpenCuriaLogo from '@/components/branding/OpenCuriaLogo.vue'
 
@@ -26,17 +27,13 @@ async function handleLogin() {
     return
   }
 
-  const success = await authStore.login(email.value, password.value)
-  if (success) {
-    connectSocket()
-    if (!authStore.hasOrganizations) {
-      router.push('/create-organization')
-    } else {
-      router.push('/')
-    }
-  } else {
-    error.value = 'Invalid email or password.'
+  const failure = await authStore.login(email.value, password.value)
+  if (failure) {
+    error.value = failure
+    return
   }
+  connectSocket()
+  router.push(authStore.hasOrganizations ? '/' : '/create-organization')
 }
 
 async function loadProviders() {
@@ -62,7 +59,7 @@ function startSsoLogin() {
   }
 
   const state = buildRandomState()
-  sessionStorage.setItem('kern_sso_state', state)
+  sessionStorage.setItem(AUTH_KEYS.ssoState, state)
 
   const redirectUri = `${window.location.origin}/sso/callback`
   const query = new URLSearchParams({

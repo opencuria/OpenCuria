@@ -47,25 +47,3 @@ def default_tool_registry(guest: GuestPlatform = LINUX_GUEST) -> ToolRegistry:
     ):
         registry.register(tool)
     return registry
-
-
-__all__ = [
-    "BashTool",
-    "EditTool",
-    "GlobTool",
-    "GrepTool",
-    "ListTool",
-    "ProcessDeleteTool",
-    "ProcessGetTool",
-    "ProcessListTool",
-    "ProcessRestartTool",
-    "ProcessStartTool",
-    "ProcessStopTool",
-    "QuestionTool",
-    "ReadTool",
-    "TaskTool",
-    "TodoWriteTool",
-    "WebfetchTool",
-    "WriteTool",
-    "default_tool_registry",
-]

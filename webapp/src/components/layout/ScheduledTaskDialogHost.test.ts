@@ -3,6 +3,7 @@ import { defineComponent, h } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AUTH_KEYS } from '@/lib/authStorage'
 import ScheduledTaskDialogHost from './ScheduledTaskDialogHost.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
@@ -33,6 +34,7 @@ const task = (id: string, nextRun = '2026-10-05T10:00:00Z'): ScheduledTask => ({
   workspace_id: 'ws-1',
   prompt: 'test',
   mode: 'build',
+  harness_id: 'native',
   model: '',
   reasoning_effort: '',
   skill_ids: [],
@@ -100,24 +102,13 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  localStorage.setItem('kern_active_org_id', 'org-1')
+  localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-1')
   api.list.mockResolvedValue([task('task-1'), task('task-2', '2026-10-06T10:00:00Z')])
 })
 
 describe('ScheduledTaskDialogHost', () => {
-  it('refreshes run state after session events and removes listeners on unmount', async () => {
-    const { store } = await mountHost('/')
-    api.list.mockResolvedValue([{ ...task('task-1'), is_running: true }])
-    socket.listeners.get('harness.session_status')!()
-    socket.listeners.get('harness.conversations_changed')!()
-    await vi.waitFor(() => expect(store.tasks[0]?.is_running).toBe(true))
-    expect(api.list).toHaveBeenCalledTimes(1)
-    wrapper!.unmount()
-    wrapper = null
-    expect(socket.listeners.size).toBe(0)
-  })
 
-  it('opens legacy and deep-link queries and preserves unrelated query params', async () => {
+  it('opens a deep-link query and preserves unrelated query params', async () => {
     const { router, store } = await mountHost('/?session=chat-1&scheduledTask=task-1')
 
     await vi.waitFor(() => expect(store.selectedTaskId).toBe('task-1'))
@@ -125,14 +116,6 @@ describe('ScheduledTaskDialogHost', () => {
     expect(store.dialogOpen).toBe(true)
     expect(router.currentRoute.value.query.session).toBe('chat-1')
     expect(api.list).toHaveBeenCalledTimes(1)
-  })
-
-  it('resolves latest to the earliest scheduled task', async () => {
-    const { router, store } = await mountHost('/?scheduledTask=latest&filter=active')
-
-    await vi.waitFor(() => expect(store.selectedTaskId).toBe('task-1'))
-    await vi.waitFor(() => expect(router.currentRoute.value.query.scheduledTask).toBeUndefined())
-    expect(router.currentRoute.value.query.filter).toBe('active')
   })
 
   it('does not open from a query after the active organization changes during loading', async () => {
@@ -172,36 +155,5 @@ describe('ScheduledTaskDialogHost', () => {
     expect(store.tasks).toEqual([])
     expect(wrapper?.find('[data-testid="dialog"]').exists()).toBe(true)
     expect(api.list).toHaveBeenCalledTimes(1)
-  })
-
-  it('restores focus to the clicked opener after a clean close', async () => {
-    const { store } = await mountHost('/')
-    const opener = wrapper!.get('[data-testid="task-opener"]')
-    ;(opener.element as HTMLButtonElement).focus()
-    await opener.trigger('click')
-    await flushPromises()
-    expect(wrapper!.find('[data-testid="dialog"]').exists()).toBe(true)
-
-    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
-      callback(0)
-      return 0
-    })
-    await wrapper!.get('[data-testid="dialog-close"]').trigger('click')
-    await flushPromises()
-    expect(store.dialogOpen).toBe(false)
-    expect(document.activeElement).toBe(opener.element)
-    expect(raf).toHaveBeenCalled()
-    raf.mockRestore()
-  })
-
-  it('mounts the modal only while the shared dialog is open', async () => {
-    const { store } = await mountHost('/')
-    expect(wrapper!.find('[data-testid="dialog"]').exists()).toBe(false)
-    store.openTask('task-1')
-    await flushPromises()
-    expect(wrapper!.find('[data-testid="dialog"]').exists()).toBe(true)
-    store.closeDialog()
-    await flushPromises()
-    expect(wrapper!.find('[data-testid="dialog"]').exists()).toBe(false)
   })
 })

@@ -4,9 +4,8 @@ import type { HarnessMessage, HarnessPart } from "../src/harness";
 import {
   mergeBusyFetchedMessages,
   settleOpenStreamParts,
-  sortHarnessMessages,
   sortHarnessParts,
-} from "../src/harnessReducer";
+} from "../src/harnessSnapshots";
 
 function part(id: string, overrides: Partial<HarnessPart> = {}): HarnessPart {
   return {
@@ -202,23 +201,6 @@ describe("busy snapshot reconciliation", () => {
     ]);
     expect(merged[2]?.content).toBe("Thinking");
   });
-
-  it("keeps known rows when the snapshot carries no positions", () => {
-    const older = message([], {
-      id: "assistant-0",
-      content: "Older",
-      position: 0,
-    });
-    const merged = mergeBusyFetchedMessages(
-      [older],
-      [message([], { id: "assistant-1" })],
-    );
-
-    expect(merged.map((entry) => entry.id)).toEqual([
-      "assistant-0",
-      "assistant-1",
-    ]);
-  });
 });
 
 describe("timeline ordering and settlement", () => {
@@ -263,35 +245,6 @@ describe("timeline ordering and settlement", () => {
     expect(settled[0]!.parts[0]!.output).toBe("planning");
     expect(settled[0]!.parts[1]!.state).toBe("completed");
     expect(settled[0]!.parts[2]!.state).toBe("running");
-  });
-
-  it("sorts messages by position with creation-order fallback", () => {
-    const messages: HarnessMessage[] = [
-      {
-        id: "b",
-        session_id: "s",
-        role: "user",
-        content: "b",
-        parts: [],
-        position: 1,
-        created_at: "2026-03-29T10:00:01.000Z",
-      },
-      {
-        id: "a",
-        session_id: "s",
-        role: "user",
-        content: "a",
-        parts: [],
-        position: 0,
-        created_at: "2026-03-29T10:00:02.000Z",
-      },
-      { id: "local", session_id: "s", role: "user", content: "c", parts: [] },
-    ];
-    expect(sortHarnessMessages(messages).map((m) => m.id)).toEqual([
-      "a",
-      "b",
-      "local",
-    ]);
   });
 
   it("sorts parts by position while preserving live observed order", () => {

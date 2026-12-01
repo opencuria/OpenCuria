@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { errorMessage } from "../ui/formStates";
 
 export interface ResourceState<T> {
   data: T | undefined;
@@ -152,6 +153,3 @@ export function useResource<T>(
   return { ...state, reload, set };
 }
 
-export function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}

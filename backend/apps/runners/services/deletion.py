@@ -4,8 +4,9 @@ from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.user_labels import private_workspace_name
 
-from ..deletion_repository import DeletionRepository
-from ..image_lines import ImageLineRepository
+from ..repositories.deletion import DeletionRepository
+from ..repositories.deletion_graph import DeletionGraphRepository
+from ..repositories.image_lines import ImageLineRepository
 
 
 class DeletionService:
@@ -15,7 +16,7 @@ class DeletionService:
     def authorize(user, org_id, kind, target_id, force=False):
         orgs = OrganizationService()
         orgs.require_membership(user, org_id)
-        target, _, _ = DeletionRepository.target(org_id, kind, target_id)
+        target, _, _ = DeletionGraphRepository.target(org_id, kind, target_id)
         admin = orgs.get_user_role(user, org_id) in ["owner", "admin"]
         if force or kind not in {"image", "captured_image"}:
             orgs.require_admin(user, org_id)

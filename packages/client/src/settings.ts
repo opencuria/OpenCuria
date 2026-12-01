@@ -4,56 +4,66 @@ import type {
   ApiKeyCreateInput,
   ApiKeyCreated,
   ApiKeyPermission,
-  CapturedImage,
-  CapturedImageWorkspaceInput,
-  ChatGptOAuthStart,
-  ChatGptOAuthStartInput,
-  ChatGptOAuthStatus,
-  ComputerUseConfig,
   Credential,
   CredentialCreateInput,
   CredentialPublicKey,
-  CredentialService,
   CredentialServiceCreateInput,
   CredentialUpdateInput,
-  DeletionGraph,
-  DeletionRequest,
-  DeletionTarget,
+} from "./types/credentials";
+import type {
+  CapturedImage,
   ImageDefinition,
   ImageDefinitionInput,
-  OperationDisposition,
-  OperationInspection,
-  Organization,
-  Plugin,
-  PluginCreateIn,
-  PluginUpdateIn,
+  RunnerImageBuild,
+} from "./types/images";
+import type { CapturedImageWorkspaceInput, WorkspaceCreateResult } from "./types/workspaces";
+import type {
+  ChatGptOAuthStart,
+  ChatGptOAuthStartInput,
+  ComputerUseConfig,
+  SubagentConfig,
+} from "./types/harness";
+import type {
+  ChatGptOAuthStatus,
   ProviderAccount,
   ProviderAccountInput,
   ProviderAccountProvider,
+} from "@opencuria/chat-core/providerAccounts";
+import type {
+  CredentialService,
+  Plugin,
+  PluginCreateIn,
+  PluginUpdateIn,
+  SelectableSkill,
+} from "@opencuria/chat-core/plugins";
+import type {
+  DeletionGraph,
+  DeletionRequest,
+  DeletionTarget,
+  OperationDisposition,
+  OperationInspection,
   RunnerCreateInput,
   RunnerCreateResult,
-  RunnerImageBuild,
   Runner,
   RunnerStorage,
   RunnerSystemMetrics,
   RunnerUpdateInput,
+} from "./types/runners";
+import type { Organization, WorkspacePolicyInput } from "./types/account";
+import type {
   ScheduledTask,
   ScheduledTaskInput,
   ScheduledTaskPatch,
   ScheduledTaskRun,
-  Skill,
-  SkillCreateInput,
-  SkillUpdateInput,
-  SubagentConfig,
-  VoiceSettings,
+} from "@opencuria/chat-core/scheduledTasks";
+import type { VoiceSettings } from "./types/voice";
+import type {
   WindowsLicensing,
   WindowsLicensingInput,
   WindowsProductKey,
   WindowsProductKeyCreateInput,
   WindowsProductKeyUpdateInput,
-  WorkspaceCreateResult,
-  WorkspacePolicyInput,
-} from "./types";
+} from "./types/windowsLicensing";
 
 /**
  * Run now may wait for a stopped workspace to start; the server allows two
@@ -462,22 +472,22 @@ export function createRunnersApi(getApi: () => ApiClient) {
       input: RunnerUpdateInput,
       signal?: AbortSignal,
     ) => getApi().patch<Runner>(runner(runnerId), input, signal),
+    /** Revokes the current token and closes the runner's connection. */
+    rotateToken: (runnerId: string, signal?: AbortSignal) =>
+      getApi().post<RunnerCreateResult>(
+        `${runner(runnerId)}rotate-token/`,
+        undefined,
+        signal,
+      ),
+    /** Refused (409) once the runner hosted a workspace. */
+    remove: (runnerId: string, signal?: AbortSignal) =>
+      getApi().delete<void>(runner(runnerId), signal),
     /** Resolves `null` while the runner has not reported metrics yet. */
-    async latestMetrics(
-      runnerId: string,
-      signal?: AbortSignal,
-    ): Promise<RunnerSystemMetrics | null> {
-      try {
-        return await getApi().get<RunnerSystemMetrics>(
-          `${runner(runnerId)}metrics/latest/`,
-          signal,
-        );
-      } catch (error) {
-        if (error instanceof ApiRequestError && error.status === 404)
-          return null;
-        throw error;
-      }
-    },
+    latestMetrics: (runnerId: string, signal?: AbortSignal) =>
+      getApi().get<RunnerSystemMetrics | null>(
+        `${runner(runnerId)}metrics/latest/`,
+        signal,
+      ),
     metricsHistory: (runnerId: string, hours = 24, signal?: AbortSignal) =>
       getApi().get<RunnerSystemMetrics[]>(
         `${runner(runnerId)}metrics/history/?hours=${hours}`,
@@ -511,7 +521,7 @@ export function createRunnersApi(getApi: () => ApiClient) {
 
 /** Deferred or forced removal of images, builds and definitions. */
 export function createDeletionsApi(getApi: () => ApiClient) {
-  const base = "/image-artifacts/deletions/";
+  const base = "/image-instances/deletions/";
   return {
     list: (signal?: AbortSignal) =>
       getApi().get<DeletionRequest[]>(base, signal),
@@ -538,16 +548,10 @@ export function createDeletionsApi(getApi: () => ApiClient) {
   };
 }
 
-/** Personal and organization skills (organization skills need an admin). */
+/** Skills of the plugins the user can use; edit them in their plugin. */
 export function createSkillsApi(getApi: () => ApiClient) {
   return {
-    list: (signal?: AbortSignal) => getApi().get<Skill[]>("/skills/", signal),
-    create: (input: SkillCreateInput, signal?: AbortSignal) =>
-      getApi().post<Skill>("/skills/", input, signal),
-    update: (skillId: string, input: SkillUpdateInput, signal?: AbortSignal) =>
-      getApi().patch<Skill>(`/skills/${segment(skillId)}/`, input, signal),
-    delete: (skillId: string, signal?: AbortSignal) =>
-      getApi().delete<void>(`/skills/${segment(skillId)}/`, signal),
+    list: (signal?: AbortSignal) => getApi().get<SelectableSkill[]>("/skills/", signal),
   };
 }
 

@@ -1,6 +1,6 @@
 import { Directory, File, Paths } from "expo-file-system";
 import * as ImageManipulator from "expo-image-manipulator";
-import type { AppFileRequest } from "@opencuria/client";
+import type { AppFileRequest } from "@opencuria/client/types/apps";
 import type { AppInstaller } from "./appInstaller";
 import type { AppRow } from "./appPresentation";
 

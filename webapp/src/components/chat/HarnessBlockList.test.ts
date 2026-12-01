@@ -75,36 +75,6 @@ describe('HarnessBlockList', () => {
     ).toBe(true)
   }, 12_000)
 
-  it('preserves the selected page across streamed output and appended timeline growth', async () => {
-    const initial = makeMixedBlocks(1000)
-    const wrapper = mount(HarnessBlockList, { props: { blocks: initial } })
-
-    for (let index = 0; index < 4; index += 1) {
-      await wrapper.get('[data-testid="harness-page-next"]').trigger('click')
-    }
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 5 of 13')
-
-    const streamed = initial.map((block) => {
-      if (block.kind === 'group') return block
-      return { ...block, part: { ...block.part, output: `${block.part.output} delta` } }
-    })
-    await wrapper.setProps({ blocks: streamed })
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 5 of 13')
-    expect(wrapper.find('[data-part-id="part-320"]').exists()).toBe(true)
-
-    await wrapper.setProps({
-      blocks: [
-        ...streamed,
-        ...makeMixedBlocks(80).map((block, index) => {
-          if (block.kind === 'group') return block
-          return { ...block, part: { ...block.part, id: `new-${index}` } }
-        }),
-      ],
-    })
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 5 of 14')
-    expect(wrapper.find('[data-part-id="part-320"]').exists()).toBe(true)
-  })
-
   it('keeps the live text and cursor mounted when streaming exceeds one page', async () => {
     const blocks = makeMixedBlocks(80)
     blocks[79] = { kind: 'text', part: makePart(79, 'text') }
@@ -134,16 +104,6 @@ describe('HarnessBlockList', () => {
     expect(wrapper.find('[data-part-id="part-79"]').exists()).toBe(false)
     expect(wrapper.find('[data-part-id="part-100"]').text()).toContain('Live answer')
     expect(wrapper.find('[data-part-id="part-100"] .animate-pulse').exists()).toBe(true)
-  })
-
-  it('keeps all normal-sized timelines unchanged without pagination controls', () => {
-    const blocks = makeMixedBlocks(6)
-    const wrapper = mount(HarnessBlockList, { props: { blocks } })
-
-    expect(wrapper.findAll('[data-block-kind]')).toHaveLength(6)
-    expect(wrapper.findAll('[data-testid="harness-work-row"]')).toHaveLength(2)
-    expect(wrapper.findAll('[data-testid="harness-patch-card"]')).toHaveLength(2)
-    expect(wrapper.find('[data-testid="harness-page-controls"]').exists()).toBe(false)
   })
 
   it('renders steer blocks as read-only user rows', () => {

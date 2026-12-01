@@ -1,4 +1,4 @@
-import type { ApiKeyPermission } from "@opencuria/client";
+import type { ApiKeyPermission } from "@opencuria/client/types/credentials";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import {
   groupPermissions,

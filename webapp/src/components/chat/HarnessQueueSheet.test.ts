@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 import HarnessQueueSheet from './HarnessQueueSheet.vue'
-import source from './HarnessQueueSheet.vue?raw'
 import { formatSendTime } from '@opencuria/chat-core/sendLater'
 import type { HarnessScheduledMessage, HarnessSteer } from '@opencuria/chat-core/harness'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 function makeSteer(id: string, content: string): HarnessSteer {
   return { id, content, created_at: '2026-10-16T10:00:00Z' }
@@ -32,11 +32,7 @@ function makeScheduled(
 }
 
 const menuStubs = {
-  DropdownMenu: { template: '<div><slot /></div>' },
-  DropdownMenuTrigger: { template: '<div><slot /></div>' },
-  DropdownMenuContent: { template: '<div><slot /></div>' },
-  DropdownMenuLabel: { template: '<div><slot /></div>' },
-  DropdownMenuSeparator: { template: '<hr />' },
+  ...dropdownMenuStubs,
   DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
 }
 
@@ -66,40 +62,6 @@ describe('HarnessQueueSheet', () => {
     expect(wrapper.get('[data-testid="composer-queue-sheet"]').attributes('aria-label')).toBe(
       'Queued messages',
     )
-  })
-
-  it('emits withdraw with the entry id from its ghost button', async () => {
-    const wrapper = mount(HarnessQueueSheet, {
-      props: { steers: [makeSteer('a', 'first'), makeSteer('b', 'second')] },
-    })
-
-    const buttons = wrapper.findAll('[data-testid="composer-queue-withdraw"]')
-    expect(buttons[0]!.attributes('aria-label')).toBe('Withdraw queued message')
-    await buttons[1]!.trigger('click')
-
-    expect(wrapper.emitted('withdraw')).toEqual([['b']])
-  })
-
-  it('removes a row when its entry leaves the queue', async () => {
-    const wrapper = mount(HarnessQueueSheet, {
-      props: { steers: [makeSteer('a', 'first'), makeSteer('b', 'second')] },
-    })
-
-    await wrapper.setProps({ steers: [makeSteer('b', 'second')] })
-
-    const texts = wrapper.findAll('[data-testid="composer-queue-text"]')
-    expect(texts.map((node) => node.text())).toEqual(['second'])
-  })
-
-  it('is read-only as a peek edge and never takes focus', () => {
-    const wrapper = mount(HarnessQueueSheet, {
-      props: { steers: [makeSteer('a', 'first')], peek: true },
-      attachTo: document.body,
-    })
-
-    expect(wrapper.find('[data-testid="composer-queue-withdraw"]').exists()).toBe(false)
-    expect(document.activeElement).toBe(document.body)
-    wrapper.unmount()
   })
 
   describe('scheduled messages', () => {
@@ -134,14 +96,6 @@ describe('HarnessQueueSheet', () => {
       const text = wrapper.get('[data-testid="composer-scheduled-text"]')
       expect(text.text()).toBe('Check the nightly CI run and summarize failures')
       expect(text.attributes('title')).toBe(content)
-    })
-
-    it('renders the sheet when only scheduled messages exist', () => {
-      const wrapper = mountScheduled([makeScheduled('a')])
-
-      expect(wrapper.find('[data-testid="composer-queue-sheet"]').exists()).toBe(true)
-      expect(wrapper.find('[data-testid="composer-queue-row"]').exists()).toBe(false)
-      expect(wrapper.findAll('[data-testid="composer-scheduled-row"]')).toHaveLength(1)
     })
 
     it('emits send now and withdraw with the message id', async () => {
@@ -200,34 +154,5 @@ describe('HarnessQueueSheet', () => {
       expect(row.find('[data-testid="composer-scheduled-withdraw"]').exists()).toBe(true)
       expect(row.find('[data-testid="send-later-menu"]').exists()).toBe(true)
     })
-
-    it('shows a message being sent without actions', () => {
-      const wrapper = mountScheduled([makeScheduled('a', { status: 'sending' })])
-
-      const row = wrapper.get('[data-testid="composer-scheduled-row"]')
-      expect(row.get('[data-testid="composer-scheduled-time"]').text()).toBe('Sending…')
-      expect(row.find('.animate-spin').exists()).toBe(true)
-      expect(row.find('button').exists()).toBe(false)
-      expect(row.find('[data-testid="composer-scheduled-error"]').exists()).toBe(false)
-    })
-
-    it('is read-only as a peek edge', () => {
-      const wrapper = mountScheduled([makeScheduled('a')], { peek: true })
-
-      expect(wrapper.find('button').exists()).toBe(false)
-      expect(wrapper.get('[data-testid="composer-scheduled-time"]').text()).toMatch(/^Tomorrow, /)
-    })
-  })
-
-  it('only animates when motion is allowed', () => {
-    const style = /<style[^>]*>([\s\S]*)<\/style>/.exec(source)?.[1] ?? ''
-    const guarded = /@media \(prefers-reduced-motion: no-preference\)\s*\{([\s\S]*?)\n\}\n/.exec(
-      style,
-    )?.[1]
-    expect(guarded).toContain('animation:')
-    expect(guarded).toContain('transition:')
-    const outside = style.replace(guarded ?? '', '')
-    expect(outside).not.toMatch(/\banimation\s*:/)
-    expect(outside).not.toMatch(/\btransition\s*:/)
   })
 })

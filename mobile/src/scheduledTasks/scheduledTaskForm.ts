@@ -17,19 +17,21 @@ import {
 } from "@opencuria/chat-core/harnessModels";
 import {
   COMMON_TIME_ZONES,
-  defaultScheduleDraft,
   isScheduleEnded,
   isValidTimeZone,
-  onceScheduleError,
-  scheduleDraftFromTask,
-  schedulePayload,
   validateSchedule,
-  validateScheduleDraft,
-  type ScheduleDraft,
   type ScheduledTask,
   type ScheduledTaskInput,
   type ScheduledTaskPatch,
 } from "@opencuria/chat-core/scheduledTasks";
+import {
+  defaultScheduleDraft,
+  onceScheduleError,
+  scheduleDraftFromTask,
+  schedulePayload,
+  validateScheduleDraft,
+  type ScheduleDraft,
+} from "@opencuria/chat-core/scheduleDrafts";
 
 /** Engines, model catalogs and agent defaults shared with the chat composer. */
 export interface AgentCatalog {
@@ -120,7 +122,7 @@ export function taskFormFromTask(task: ScheduledTask): TaskForm {
     workspaceId: task.workspace_id,
     prompt: task.prompt,
     mode: task.mode,
-    harnessId: task.harness_id ?? "native",
+    harnessId: task.harness_id,
     model: task.model,
     effort: task.reasoning_effort,
     skillIds: [...task.skill_ids],

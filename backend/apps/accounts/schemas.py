@@ -50,7 +50,6 @@ class SsoProviderOut(Schema):
     authorization_endpoint: str | None = None
     client_id: str | None = None
     scope: str | None = None
-    supports_pkce: bool = True
 
 
 class AuthProvidersOut(Schema):
@@ -82,11 +81,18 @@ class UserOut(Schema):
 class APIKeyCreateIn(Schema):
     """Request schema for creating a new API key."""
 
-    name: str = Field(..., max_length=255, description="User-defined label for this key")
-    expires_at: datetime | None = Field(None, description="Optional expiry; None = never expires")
+    name: str = Field(
+        ..., max_length=255, description="User-defined label for this key"
+    )
+    expires_at: datetime | None = Field(
+        None, description="Optional expiry; None = never expires"
+    )
     permissions: list[str] = Field(
         default_factory=list,
-        description="Allowed permission strings. Empty means all currently available permissions.",
+        description=(
+            "Allowed permission strings. Empty means all currently available "
+            "permissions."
+        ),
     )
 
 
@@ -95,7 +101,10 @@ class APIKeyUpdateIn(Schema):
 
     permissions: list[str] = Field(
         default_factory=list,
-        description="Allowed permission strings. Empty means all currently available permissions.",
+        description=(
+            "Allowed permission strings. Empty means all currently available "
+            "permissions."
+        ),
     )
 
 
@@ -115,4 +124,6 @@ class APIKeyOut(Schema):
 class APIKeyCreatedOut(APIKeyOut):
     """Response schema returned once at key creation, includes the raw token."""
 
-    key: str = Field(..., description="Full token — shown only once, cannot be retrieved again")
+    key: str = Field(
+        ..., description="Full token — shown only once, cannot be retrieved again"
+    )

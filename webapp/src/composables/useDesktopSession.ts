@@ -17,8 +17,6 @@ import {
   retainDesktopViewer,
 } from './useDesktopSessionCoordinator'
 
-export const STOP_DESKTOP_POLL_TIMEOUT_MS = 5000
-export const STOP_DESKTOP_POLL_INTERVAL_MS = 250
 export interface DesktopSessionOptions {
   observer?: boolean
   sleep?: (ms: number) => Promise<void>

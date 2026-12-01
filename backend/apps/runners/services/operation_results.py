@@ -6,33 +6,36 @@ import inspect
 import uuid
 from typing import Any
 
-from ..operation_result_repository import OperationResultRepository
-from ..operations import INSPECTION_PHASES, LIFECYCLE_TYPES
+from ..repositories.lifecycle import (
+    INSPECTION_PHASES,
+    LIFECYCLE_TYPES,
+)
+from ..repositories.operation_results import OperationResultRepository
 from .runner_diagnostics import failure_message
 
 RESULT_METHODS = {
     "workspace:created": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_created",
-        {"create_workspace", "create_workspace_from_image_artifact"},
+        {"create_workspace", "create_workspace_from_image_instance"},
     ),
     "workspace:stopped": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_stopped",
         {"stop_workspace"},
     ),
     "workspace:resumed": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_resumed",
         {"resume_workspace"},
     ),
     "workspace:updated": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_updated",
         {"update_workspace"},
     ),
     "workspace:removed": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_removed",
         {"remove_workspace"},
     ),
@@ -42,9 +45,9 @@ RESULT_METHODS = {
         {"inject_credentials"},
     ),
     "workspace:error": (
-        "workspace_lifecycle",
+        "workspace_results",
         "handle_workspace_error",
-        LIFECYCLE_TYPES - {"build_image", "delete_image", "create_image_artifact"},
+        LIFECYCLE_TYPES - {"build_image", "delete_image", "create_image_instance"},
     ),
     "image:built": ("image_lifecycle", "handle_image_built", {"build_image"}),
     "image:build_failed": (
@@ -52,32 +55,32 @@ RESULT_METHODS = {
         "handle_image_build_failed",
         {"build_image"},
     ),
-    "image_artifact:created": (
+    "image_instance:created": (
         "image_lifecycle",
-        "handle_image_artifact_created",
-        {"create_image_artifact"},
+        "handle_image_instance_created",
+        {"create_image_instance"},
     ),
-    "image_artifact:failed": (
+    "image_instance:failed": (
         "image_lifecycle",
-        "handle_image_artifact_failed",
-        {"create_image_artifact"},
+        "handle_image_instance_failed",
+        {"create_image_instance"},
     ),
-    "image_artifact:deleted": (
+    "image_instance:deleted": (
         "image_lifecycle",
-        "handle_image_artifact_deleted",
+        "handle_image_instance_deleted",
         {"delete_image"},
     ),
-    "image_artifact:delete_failed": (
+    "image_instance:delete_failed": (
         "image_lifecycle",
-        "handle_image_artifact_delete_failed",
+        "handle_image_instance_delete_failed",
         {"delete_image"},
     ),
 }
 FAILURE_EVENTS = {
     "workspace:error",
     "image:build_failed",
-    "image_artifact:failed",
-    "image_artifact:delete_failed",
+    "image_instance:failed",
+    "image_instance:delete_failed",
 }
 TERMINAL_STATUSES = {"completed", "failed"}
 
@@ -163,11 +166,7 @@ def apply_result(service: Any, runner_id: str, event: str, data: dict) -> bool:
                 return True
         if state.workspace_id and state.current_task_id != state.task_id:
             return False
-        data = {
-            **data,
-            "artifact_id": data.get("image_artifact_id", ""),
-            "runner_ref": data.get("image_artifact_id", ""),
-        }
+        data = {**data, "runner_ref": data.get("image_ref", "")}
         result.mark_received()
         method = getattr(getattr(service, domain), method_name)
         kwargs = {

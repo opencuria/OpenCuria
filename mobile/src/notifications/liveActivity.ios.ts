@@ -1,5 +1,5 @@
 import { requireOptionalNativeModule } from "expo";
-import type { AgentActivitySnapshot } from "@opencuria/client";
+import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
 import type { LiveActivity } from "expo-widgets";
 import type { LiveActivities, LiveActivityHandle } from "./liveActivity";
 import { notificationLink } from "./target";
@@ -11,7 +11,7 @@ function wrap(
     id: instance.getId(),
     update: (snapshot) =>
       instance.update(snapshot, new Date(Date.now() + 10 * 60_000)),
-    end: (snapshot) => instance.end("immediate", snapshot, new Date()),
+    end: () => instance.end("immediate", undefined, new Date()),
     token: () => instance.getPushToken(),
     onToken: (listener) => {
       const subscription = instance.addPushTokenListener(({ pushToken }) => {

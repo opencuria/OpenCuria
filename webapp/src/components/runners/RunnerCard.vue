@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
-import type { Runner, RunnerSystemMetrics } from '@/types'
+import type { Runner, RunnerSystemMetrics } from '@opencuria/client/types/runners'
 import { RunnerStatus } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -9,7 +9,7 @@ import { formatRelativeTime } from '@/lib/utils'
 import { getRunnerMetricsLatest, getRunnerMetricsHistory } from '@/services/runners.api'
 import { useAuthStore } from '@/stores/auth'
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
-import Sparkline from '@/components/charts/Sparkline.vue'
+import SparklineChart from '@/components/charts/SparklineChart.vue'
 import SettingsRow from '@/components/settings/SettingsRow.vue'
 
 const props = defineProps<{
@@ -168,7 +168,7 @@ onUnmounted(() => {
           </span>
         </div>
         <div class="h-8 w-full text-primary/60">
-          <Sparkline :data="metricsHistory" :min="0" :max="100" :stroke-width="1.5" />
+          <SparklineChart :data="metricsHistory" :min="0" :max="100" :stroke-width="1.5" />
         </div>
       </div>
     </template>

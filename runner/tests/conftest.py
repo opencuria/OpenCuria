@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+
 from src.config import RunnerSettings
 
 
@@ -12,6 +14,30 @@ from src.config import RunnerSettings
 def isolated_runner_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep unit tests independent of the deployment's private dotenv file."""
     monkeypatch.setitem(RunnerSettings.model_config, "env_file", None)
+
+
+@pytest.fixture
+def git_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Keep scratch repositories independent of the host's Git configuration.
+
+    Leaked ``GIT_*`` variables or a global gitconfig would redirect scratch
+    repositories or override the commit identities the tests assert.
+    """
+    for key in list(os.environ):
+        if key.startswith("GIT_"):
+            monkeypatch.delenv(key)
+    home = str(tmp_path_factory.mktemp("git-home"))
+    for key, value in {
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+        "HOME": home,
+        "XDG_CONFIG_HOME": home,
+    }.items():
+        monkeypatch.setenv(key, value)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

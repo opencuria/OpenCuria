@@ -6,7 +6,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from apps.harness.access.runner_accessor import RunnerAccessorError
+from apps.harness.access.base import RunnerAccessorError
 from apps.mobile_apps.export import MAX_NOTES_CHARS, ExportError
 from apps.mobile_apps.runtime import app_runtime
 from apps.mobile_apps.services import AppService
@@ -58,15 +58,22 @@ def _platforms(sizes: dict[str, int]) -> list[str]:
         name and icon.
         Requirements: Expo SDK {_SDK}; start new projects with
         `npx create-expo-app@latest <dir> --template blank-typescript@sdk-{_SDK}`
-        and add dependencies with `npx expo install`. Only the native modules
-        Expo Go provides are available; custom native code and config plugins
-        do not run.
+        and add dependencies with `npx expo install`. Native modules: Expo
+        Go's, except expo-image, expo-sqlite, expo-notifications, expo-gl,
+        expo-print, expo-media-library, expo-contacts, expo-sms,
+        expo-mail-composer, expo-intent-launcher, expo-video-thumbnails, Skia
+        and react-native-view-shot; publishing warns about any other native
+        dependency. Custom native code and config plugins do not run.
         Backends: the app reaches a server in this workspace as
         `http://<process>.opencuria.local` (fetch, WebSocket, images), where
         <process> is the lowercase name of a process_start(for_user=true)
         process. OpenCuria starts the process and workspace on demand and
         uses the port it listens on (`:<port>` picks one); such requests
         need the phone online.
+        Feedback: the user can record themselves using the app while talking;
+        the chat then gets a timeline.md with timestamped speech, taps,
+        screenshots and the app's logs. Give interactive elements a testID so
+        it names what was tapped.
         Build first, in project_path:
         `npx expo export --platform android --platform ios`
     """,

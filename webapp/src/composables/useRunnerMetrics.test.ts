@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { RunnerSystemMetrics } from '@/types'
+import type { RunnerSystemMetrics } from '@opencuria/client/types/runners'
 import { getRunnerMetricsHistory, getRunnerMetricsLatest } from '@/services/runners.api'
 import { resourcePercent, sampleOutdated, useRunnerMetrics } from './useRunnerMetrics'
 
@@ -84,32 +84,6 @@ describe('runner metrics', () => {
     wrapper.unmount()
   })
 
-  it('keeps latest usable and cached history when history fails', async () => {
-    const { state, wrapper } = setup()
-    await flushPromises()
-    latest.mockResolvedValueOnce({ ...sample, cpu_usage_percent: 80 })
-    history.mockRejectedValueOnce(new Error('network'))
-    await state.load()
-    expect(state.metrics.value?.cpu_usage_percent).toBe(80)
-    expect(state.history.value).toEqual([sample])
-    expect(state.latestError.value).toBe('')
-    expect(state.error.value).toContain('CPU history')
-    wrapper.unmount()
-  })
-
-  it('publishes latest before slow history settles', async () => {
-    const slow = deferred<RunnerSystemMetrics[]>()
-    history.mockReturnValueOnce(slow.promise)
-    const { state, wrapper } = setup()
-    await flushPromises()
-    expect(state.metrics.value).toEqual(sample)
-    expect(state.loading.value).toBe(true)
-    slow.resolve([])
-    await flushPromises()
-    expect(state.loading.value).toBe(false)
-    wrapper.unmount()
-  })
-
   it('ignores out-of-order refresh responses', async () => {
     const slow = deferred<RunnerSystemMetrics>()
     latest.mockReturnValueOnce(slow.promise)
@@ -147,16 +121,6 @@ describe('runner metrics', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     document.dispatchEvent(new Event('visibilitychange'))
     expect(latest).toHaveBeenCalledTimes(1)
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('polls every 60 seconds and advances the freshness clock', async () => {
-    const { state, wrapper } = setup()
-    await flushPromises()
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(latest).toHaveBeenCalledTimes(2)
-    expect(state.now.value).toBe(Date.parse(sample.timestamp) + 60_000)
-    wrapper.unmount()
     expect(vi.getTimerCount()).toBe(0)
   })
 })

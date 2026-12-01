@@ -203,9 +203,7 @@ async def read_file_no_follow(
 
     try:
         raw = await asyncio.wait_for(
-            _read_stream(
-                accessor, root, normalized_path, limit, float(timeout)
-            ),
+            _read_stream(accessor, root, normalized_path, limit, float(timeout)),
             timeout=float(timeout),
         )
         result = json.loads(raw.decode("ascii"))
@@ -236,7 +234,7 @@ async def read_file_no_follow(
         )
     except asyncio.CancelledError:
         raise
-    except asyncio.TimeoutError:
+    except TimeoutError:
         raise SafeFileReadError("Safe file read timed out") from None
     except SafeFileReadError:
         raise

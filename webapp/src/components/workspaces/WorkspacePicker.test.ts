@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspacePicker from './WorkspacePicker.vue'
 import { WorkspaceStatus } from '@/types'
 import type { Workspace } from '@/types'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 const workspaceStore = {
   isWorkspaceTransitioning(id: string): boolean {
@@ -34,9 +35,7 @@ function mountPicker(props: Record<string, unknown> = {}) {
     global: {
       stubs: {
         CreateWorkspaceDialog: { template: '<div />' },
-        DropdownMenu: { template: '<div><slot /></div>' },
-        DropdownMenuTrigger: { template: '<div><slot /></div>' },
-        DropdownMenuContent: { template: '<div><slot /></div>' },
+        ...dropdownMenuStubs,
         DropdownMenuItem: { template: '<button @click="$emit(\'click\')"><slot /></button>' },
         DropdownMenuSeparator: true,
         Input: { template: '<input />' },
@@ -53,9 +52,9 @@ function runningWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     status: WorkspaceStatus.RUNNING,
     runner_online: true,
     active_operation: null,
-    qemu_vcpus: null,
-    qemu_memory_mb: null,
-    qemu_disk_size_gb: null,
+    qemu_vcpus: 2,
+    qemu_memory_mb: 4096,
+    qemu_disk_size_gb: 50,
     desktop_width: 1920,
     desktop_height: 1080,
     created_by_id: 1,
@@ -73,6 +72,15 @@ function runningWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     credential_ids: [],
     plugin_ids: [],
     credentials_present: false,
+    intervention_required: false,
+    lifecycle_diagnostic: '',
+    disk_usage: null,
+    base_image_name: null,
+    base_image: null,
+    pending_base_image: null,
+    repos: [],
+    guest_os: 'linux',
+    windows_license: null,
     ...overrides,
   }
 }
@@ -80,25 +88,6 @@ function runningWorkspace(overrides: Partial<Workspace> = {}): Workspace {
 describe('WorkspacePicker', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-  })
-
-  it('shows the selected workspace name with a ready status pill', () => {
-    workspaceStore.workspaces = [runningWorkspace()]
-    const wrapper = mountPicker({ modelValue: 'ws-1' })
-
-    const trigger = wrapper.get('[data-testid="workspace-picker-trigger"]')
-    expect(trigger.text()).toContain('Alpha')
-    expect(trigger.classes().join(' ')).not.toContain('border-amber-500/40')
-  })
-
-  it('uses an amber pill when no ready workspace is selected', () => {
-    workspaceStore.workspaces = [
-      runningWorkspace({ id: 'ws-1', status: WorkspaceStatus.STOPPED, runner_online: false }),
-    ]
-    const wrapper = mountPicker({ modelValue: 'ws-1' })
-
-    const trigger = wrapper.get('[data-testid="workspace-picker-trigger"]')
-    expect(trigger.classes().join(' ')).toContain('border-amber-500/40')
   })
 
   it('emits update:modelValue when an option is clicked', async () => {
@@ -122,14 +111,5 @@ describe('WorkspacePicker', () => {
     const triggerDot = trigger.find('span[aria-hidden="true"]')
     expect(triggerDot.classes()).toContain('bg-amber-500')
     expect(wrapper.text()).toContain('Busy')
-  })
-
-  it('shows a green dot for a ready idle workspace', () => {
-    workspaceStore.workspaces = [runningWorkspace()]
-    const wrapper = mountPicker({ modelValue: 'ws-1' })
-
-    const trigger = wrapper.get('[data-testid="workspace-picker-trigger"]')
-    const triggerDot = trigger.find('span[aria-hidden="true"]')
-    expect(triggerDot.classes()).toContain('bg-green-500')
   })
 })

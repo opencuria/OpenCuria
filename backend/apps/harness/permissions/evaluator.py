@@ -22,12 +22,8 @@ Matching rules:
   falls through to normal tool rules unless an explicit reserved-key
   rule is set (paths outside ``/workspace`` are allowed by default).
 
-Phase 3 decision (WIRE, not remove): ``HarnessRunner._decide`` and
-``_filtered_schemas`` forward ``mode`` to :meth:`evaluate`, so
-``mode_rules`` take effect wherever the runner is used. Production
-wiring currently passes ``mode_rules=None`` (no per-mode overrides),
-which is a documented no-op; the constructor signature stays stable
-so future per-mode rules need no signature change.
+Callers pass the run ``mode`` to :meth:`evaluate`; ``mode_rules`` slices
+apply only when configured.
 """
 
 from __future__ import annotations
@@ -48,14 +44,8 @@ DENY: Decision = "deny"
 
 VALID_DECISIONS = (ALLOW, ASK, DENY)
 
-#: Reserved permission keys with an ``ask`` default instead of ``allow``.
-ASK_BY_DEFAULT_KEYS = ("doom_loop",)
-
 #: No built-in secret-file ask rule; explicit global rules still apply.
 DEFAULT_GLOBAL_RULES: dict[str, Any] = {}
-
-# Tools whose action string is a workspace path (pattern-matched).
-PATH_SCOPED_KEYS = ("read", "edit", "glob", "grep", "list")
 
 
 @dataclass
@@ -149,14 +139,9 @@ def combine_decisions(*decisions: str) -> Decision:
 class PermissionEvaluator:
     """Evaluate tool permissions across global/agent/mode layers.
 
-    Phase 3 decision: mode layer is WIRED (not removed). Pass the
-    active run mode via ``mode`` (``"plan"``/``"build"``) so the
-    matching ``mode_rules`` slice applies. ``mode_rules=None`` (the
-    production default) is a documented no-op.
-
     Args:
         global_rules: Baseline org/workspace rules.
-        agent_rules: Per-agent overrides (M4 supplies definitions).
+        agent_rules: Per-agent overrides.
         mode_rules: Per-mode overrides keyed by mode name; pass the
             active mode via ``mode`` so only that slice applies.
     """

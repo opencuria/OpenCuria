@@ -1,10 +1,10 @@
 """
-Database models for the harness app.
+Database models for the harness app: agent settings and the persistent
+session, message and part store.
 
-Holds the org-wide LLM provider configuration (M1), the permission
-request flow (M3), and the persistent agent-harness session store
-(M6). M6 models are purely additive: nothing from earlier milestones
-is removed here (removal is M8 scope).
+Feature models (provider accounts, questions, todos, engine runs, provider
+turns, execution commands, scheduled messages) live in their feature packages
+and are imported at the end of this module so Django registers them.
 
 ``PermissionRequest.session_id`` stays a plain UUID field: pointing it
 at ``HarnessSession`` as an FK would create a hard model dependency
@@ -22,30 +22,6 @@ from django.db import models
 from django.utils import timezone
 
 from .constants import DEFAULT_MAX_DEPTH
-from .enums import ProviderType
-from .permissions.models import PermissionAllowlist, PermissionRequest
-
-__all__ = [
-    "AgentConfig",
-    "ComputerUseConfig",
-    "HarnessMessage",
-    "HarnessPart",
-    "HarnessRun",
-    "HarnessRunStatus",
-    "HarnessSession",
-    "HarnessTranscriptBatch",
-    "PermissionAllowlist",
-    "PermissionRequest",
-    "ProviderConfig",
-    "ProviderConnection",
-    "ProviderOAuthFlow",
-    "ProviderSelection",
-    "ProviderType",
-    "QuestionRequest",
-    "RecentModel",
-    "SubagentConfig",
-    "Todo",
-]
 
 
 class HarnessSessionStatus(models.TextChoices):
@@ -111,173 +87,6 @@ class AgentConfig(models.Model):
         return f"AgentConfig(org={self.organization_id}, {self.agent})"
 
 
-class ProviderConfig(models.Model):
-    """
-    Org-wide helper-model defaults for metadata and voice input.
-
-    Exactly one record per organization (OneToOne). Provider credentials
-    and per-provider settings live in ``ProviderConnection``; this record
-    holds helper-model choices and effort. Agent defaults live in ``AgentConfig``.
-    """
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.OneToOneField(
-        "organizations.Organization",
-        on_delete=models.CASCADE,
-        related_name="harness_provider_config",
-        help_text="Owning organization (exactly one config per org).",
-    )
-    small_model = models.CharField(
-        max_length=255,
-        default="",
-        blank=True,
-        help_text="Cheaper model for title/compaction tasks.",
-    )
-    small_effort = models.CharField(
-        max_length=50,
-        default="",
-        blank=True,
-        help_text="Default reasoning effort for small model.",
-    )
-    speech_model = models.CharField(
-        max_length=255,
-        default="",
-        blank=True,
-        help_text="Speech-to-text model; empty uses the speech default.",
-    )
-    voice_cleanup_model = models.CharField(
-        max_length=255,
-        default="",
-        blank=True,
-        help_text="Dictation cleanup model; empty inherits the small or Build model.",
-    )
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = "harness_provider_config"
-        ordering = ["-updated_at"]
-
-    def __str__(self) -> str:
-        """Return a short representation of the config."""
-        return f"ProviderConfig(org={self.organization_id})"
-
-
-class ProviderConnection(models.Model):
-    """A named provider account scoped to one user or an organization."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
-        "organizations.Organization",
-        on_delete=models.CASCADE,
-        related_name="provider_connections",
-        help_text="Organization context owning this account.",
-    )
-    user = models.ForeignKey(
-        "accounts.User",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="provider_connections",
-        help_text="Null for an organization-shared account.",
-    )
-    provider = models.CharField(
-        max_length=32,
-        choices=[*ProviderType.choices, ("claude-agent", "Claude Agent")],
-        help_text="Native provider identifier or the claude-agent harness provider.",
-    )
-    label = models.CharField(max_length=255, default="", blank=True)
-    credential = models.ForeignKey(
-        "credentials.Credential",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="provider_accounts",
-    )
-    config = models.JSONField(
-        default=dict,
-        blank=True,
-        help_text="Non-secret provider settings (including Claude auth_type).",
-    )
-    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = "harness_provider_connection"
-        ordering = ["provider", "created_at", "id"]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["organization", "provider", "label"],
-                condition=models.Q(user__isnull=True, deleted_at__isnull=True),
-                name="provider_account_org_label_uniq",
-            ),
-            models.UniqueConstraint(
-                fields=["organization", "user", "provider", "label"],
-                condition=models.Q(user__isnull=False, deleted_at__isnull=True),
-                name="provider_account_user_label_uniq",
-            ),
-        ]
-
-    @property
-    def auth_type(self) -> str:
-        """Return the non-secret Claude authorization method, if applicable."""
-        return str((self.config or {}).get("auth_type") or "")
-
-    @property
-    def scope(self) -> str:
-        """Return the account scope label."""
-        return "personal" if self.user_id is not None else "organization"
-
-    def __str__(self) -> str:
-        """Return a secret-free description of the provider account."""
-        return f"ProviderConnection(org={self.organization_id}, {self.provider})"
-
-
-class ProviderSelection(models.Model):
-    """Per-user, per-organization selection for one provider."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization = models.ForeignKey(
-        "organizations.Organization",
-        on_delete=models.CASCADE,
-        related_name="provider_selections",
-    )
-    user = models.ForeignKey(
-        "accounts.User",
-        on_delete=models.CASCADE,
-        related_name="provider_selections",
-    )
-    provider = models.CharField(
-        max_length=32,
-        choices=[*ProviderType.choices, ("claude-agent", "Claude Agent")],
-    )
-    account = models.ForeignKey(
-        ProviderConnection,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="selections",
-    )
-    # An absent row, an explicit empty choice, and a revoked choice differ.
-    is_revoked = models.BooleanField(default=False)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = "harness_provider_selection"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["organization", "user", "provider"],
-                name="provider_selection_org_user_provider_uniq",
-            ),
-        ]
-
-    def __str__(self) -> str:
-        """Return a secret-free selection description."""
-        return f"ProviderSelection(org={self.organization_id}, {self.provider})"
-
-
 class ComputerUseConfig(models.Model):
     """Org-wide desktop runtime settings; model selection stays in AgentConfig."""
 
@@ -332,7 +141,7 @@ class SubagentConfig(models.Model):
 class HarnessSession(models.Model):
     """One persistent agent conversation bound to a workspace.
 
-    Child sessions (subagents, M5) link to their parent via ``parent``.
+    Child sessions (subagents) link to their parent via ``parent``.
     The owning workspace is referenced by string FK (``runners.Workspace``)
     so the harness app never imports the runners models at module level.
     """
@@ -449,17 +258,6 @@ class HarnessMessageRole(models.TextChoices):
     ASSISTANT = "assistant", "Assistant"
 
 
-class HarnessRunStatus(models.TextChoices):
-    """Durable lifecycle states of one external-engine attempt."""
-
-    STARTING = "starting", "Starting"
-    RUNNING = "running", "Running"
-    CLOSING = "closing", "Closing"
-    COMPLETED = "completed", "Completed"
-    INTERRUPTED = "interrupted", "Interrupted"
-    ERROR = "error", "Error"
-
-
 class HarnessMessage(models.Model):
     """One user prompt or assistant answer inside a harness session.
 
@@ -533,78 +331,6 @@ class HarnessMessage(models.Model):
     def __str__(self) -> str:
         """Return a short representation of the message."""
         return f"HarnessMessage({self.role}, session={str(self.session_id)[:8]})"
-
-
-class HarnessRun(models.Model):
-    """Durable attempt ownership for an engine-backed assistant turn.
-
-    The owner token fences writes from a worker after its lease has been
-    superseded. Lease identity is metadata only; credentials and prompt data
-    must never be stored here.
-    """
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    session = models.ForeignKey(
-        HarnessSession,
-        on_delete=models.CASCADE,
-        related_name="runs",
-    )
-    assistant_message = models.OneToOneField(
-        HarnessMessage,
-        on_delete=models.CASCADE,
-        related_name="run_attempt",
-    )
-    organization_id = models.UUIDField(
-        help_text="Organization snapshot for durable attempt scoping."
-    )
-    initiated_by = models.ForeignKey(
-        "accounts.User",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="harness_runs",
-    )
-    harness_id = models.CharField(max_length=16, default="claude")
-    status = models.CharField(
-        max_length=16,
-        choices=HarnessRunStatus.choices,
-        default=HarnessRunStatus.STARTING,
-        db_index=True,
-    )
-    owner_token = models.UUIDField(default=uuid.uuid4, editable=False)
-    heartbeat_at = models.DateTimeField(default=timezone.now, db_index=True)
-    lease_id = models.UUIDField(null=True, blank=True)
-    lease_epoch = models.CharField(max_length=128, blank=True, default="")
-    external_session_id = models.CharField(max_length=64, blank=True, default="")
-    error = models.TextField(blank=True, default="")
-    created_at = models.DateTimeField(auto_now_add=True)
-    completed_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        db_table = "harness_run"
-        ordering = ["created_at"]
-        indexes = [
-            models.Index(
-                fields=["session", "status"], name="harness_run_session_status_idx"
-            ),
-        ]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["session"],
-                condition=models.Q(
-                    status__in=[
-                        HarnessRunStatus.STARTING,
-                        HarnessRunStatus.RUNNING,
-                        HarnessRunStatus.CLOSING,
-                    ]
-                ),
-                name="harness_run_one_live_per_session",
-            ),
-        ]
-
-    def __str__(self) -> str:
-        """Return an operationally useful but secret-free description."""
-        return f"HarnessRun({str(self.id)[:8]}, {self.status})"
 
 
 class HarnessPartType(models.TextChoices):
@@ -685,90 +411,6 @@ class HarnessPart(models.Model):
         return f"HarnessPart({self.type}, {self.state})"
 
 
-class QuestionRequestStatus(models.TextChoices):
-    """Lifecycle states of a harness question request."""
-
-    PENDING = "pending", "Pending"
-    ANSWERED = "answered", "Answered"
-    REJECTED = "rejected", "Rejected"
-    TIMED_OUT = "timed_out", "Timed out"
-
-
-class QuestionRequest(models.Model):
-    """A structured question waiting for (or resolved by) user answers."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    organization_id = models.UUIDField(
-        help_text="Owning organization (scoping, no FK to avoid cycles).",
-    )
-    workspace_id = models.UUIDField(null=True, blank=True)
-    session_id = models.UUIDField(help_text="Harness session UUID.")
-    message_id = models.UUIDField(null=True, blank=True)
-    call_id = models.CharField(max_length=255, blank=True, default="")
-    questions = models.JSONField(
-        default=list,
-        help_text="Structured question schema shown to the user.",
-    )
-    answers = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="User-provided answers (list aligned with questions).",
-    )
-    status = models.CharField(
-        max_length=16,
-        choices=QuestionRequestStatus.choices,
-        default=QuestionRequestStatus.PENDING,
-    )
-    created_at = models.DateTimeField(auto_now_add=True)
-    resolved_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        db_table = "harness_question_request"
-        ordering = ["-created_at"]
-
-    def __str__(self) -> str:
-        """Return a short representation of the question request."""
-        return f"QuestionRequest({self.status}, session={str(self.session_id)[:8]})"
-
-
-class TodoStatus(models.TextChoices):
-    """Lifecycle states of a session todo."""
-
-    PENDING = "pending", "Pending"
-    IN_PROGRESS = "in_progress", "In progress"
-    COMPLETED = "completed", "Completed"
-    CANCELLED = "cancelled", "Cancelled"
-
-
-class Todo(models.Model):
-    """One persistent todo entry of a harness session (M5/M6)."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    session = models.ForeignKey(
-        HarnessSession,
-        on_delete=models.CASCADE,
-        related_name="todos",
-    )
-    content = models.TextField()
-    status = models.CharField(
-        max_length=16,
-        choices=TodoStatus.choices,
-        default=TodoStatus.PENDING,
-    )
-    priority = models.CharField(max_length=16, blank=True, default="medium")
-    order = models.PositiveIntegerField(default=0)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = "harness_todo"
-        ordering = ["session", "order", "created_at"]
-
-    def __str__(self) -> str:
-        """Return a short representation of the todo."""
-        return f"Todo({self.status}, {self.content[:32]})"
-
-
 class RecentModel(models.Model):
     """
     Per-user recently used composer model and agent selection, org-scoped.
@@ -827,46 +469,25 @@ class RecentModel(models.Model):
         return f"RecentModel(org={self.organization_id}, {self.model})"
 
 
-class HarnessTranscriptBatch(models.Model):
-    """One encrypted, deduplicated engine transcript entry."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    session = models.ForeignKey(
-        HarnessSession,
-        on_delete=models.CASCADE,
-        related_name="transcript_batches",
-    )
-    external_session_id = models.CharField(max_length=64)
-    subpath = models.CharField(max_length=255, blank=True, default="")
-    digest = models.CharField(max_length=64)
-    payload_encrypted = models.TextField()
-    position = models.PositiveIntegerField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = "harness_transcript_batch"
-        ordering = ["position", "created_at", "id"]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["session", "external_session_id", "subpath", "digest"],
-                name="harness_transcript_digest_uniq",
-            ),
-            models.UniqueConstraint(
-                fields=["session", "external_session_id", "subpath", "position"],
-                name="harness_transcript_position_uniq",
-            ),
-        ]
-
-    def __str__(self) -> str:
-        """Return a secret-free transcript record description."""
-        return f"HarnessTranscriptBatch(session={self.session_id}, pos={self.position})"
-
-
-# Imported last to keep the turn sidecar separate from core/domain models.
-from .provider_oauth_models import ProviderOAuthFlow  # noqa: E402,F401
-from .provider_refresh_models import ProviderRefreshLease  # noqa: E402,F401
-from .provider_turn_models import ProviderTurn, ProviderTurnMutex  # noqa: E402,F401
-from .command_models import HarnessCommand  # noqa: E402,F401
-from .command_models import HarnessExecutionHeartbeat  # noqa: E402,F401
-from .command_models import HarnessSteeringSnapshot  # noqa: E402,F401
-from .scheduled_message_models import HarnessScheduledMessage  # noqa: E402,F401
+# Sidecar models of feature packages, imported last so Django registers them.
+from .engines.models import HarnessRun, HarnessTranscriptBatch  # noqa: E402,F401
+from .execution.command_models import (  # noqa: E402,F401
+    HarnessCommand,
+    HarnessExecutionHeartbeat,
+    HarnessSteeringSnapshot,
+)
+from .interactions.models import QuestionRequest  # noqa: E402,F401
+from .permissions.models import (  # noqa: E402,F401
+    PermissionAllowlist,
+    PermissionRequest,
+)
+from .provider_accounts.models import (  # noqa: E402,F401
+    ProviderConfig,
+    ProviderConnection,
+    ProviderOAuthFlow,
+    ProviderRefreshLease,
+    ProviderSelection,
+)
+from .provider_turns.models import ProviderTurn, ProviderTurnMutex  # noqa: E402,F401
+from .scheduled_messages.models import HarnessScheduledMessage  # noqa: E402,F401
+from .todos.models import Todo  # noqa: E402,F401

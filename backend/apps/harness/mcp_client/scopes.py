@@ -11,7 +11,7 @@ from typing import Any
 import anyio
 from pydantic import BaseModel
 
-from ..desktop_leases import cleanup_rpc
+from ..computer_use.desktop_leases import cleanup_rpc
 from ..tools.base import Tool, ToolContext, ToolError, ToolRegistry, ToolResult
 
 

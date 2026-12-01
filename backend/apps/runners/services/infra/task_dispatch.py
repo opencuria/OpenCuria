@@ -9,12 +9,18 @@ from asgiref.sync import sync_to_async
 from ...enums import WorkspaceOperation
 
 if TYPE_CHECKING:
-    from ...models import Runner, Task, Workspace
+    from ...models.runners import Runner
+    from ...models.workspaces import (
+        Task,
+        Workspace,
+    )
 
 if TYPE_CHECKING:
-    from ...repositories import TaskRepository, WorkspaceRepository
+    from ...repositories.lifecycle import TaskRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..infra.frontend_bus import FrontendBusService
     from ..ports import RunnerTransport
+
 
 class TaskDispatchService:
     """Workspace task dispatch helpers with explicitly supplied collaborators."""
@@ -32,21 +38,6 @@ class TaskDispatchService:
         self.workspaces = workspaces
         self.frontend_bus = frontend_bus
         self.runner_transport = runner_transport
-
-    async def _set_workspace_operation(
-        self,
-        workspace: Workspace,
-        operation: WorkspaceOperation | None,
-    ) -> Workspace:
-        """Persist and broadcast a workspace operation change."""
-        workspace = await sync_to_async(self.workspaces.update_active_operation)(
-            workspace,
-            operation,
-        )
-        self.frontend_bus.forward_workspace_operation(
-            str(workspace.id), workspace.active_operation
-        )
-        return workspace
 
     async def dispatch_workspace_task(
         self,

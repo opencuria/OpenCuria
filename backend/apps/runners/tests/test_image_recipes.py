@@ -13,7 +13,10 @@ from apps.runners.image_recipes import (
     render_init_script,
     validate_recipe,
 )
-from apps.runners.models import ImageDefinition, ImageInstance
+from apps.runners.models.images import (
+    ImageDefinition,
+    ImageInstance,
+)
 from apps.runners.services import RunnerService
 
 

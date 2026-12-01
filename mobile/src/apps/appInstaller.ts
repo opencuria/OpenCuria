@@ -1,4 +1,4 @@
-import type { AppFileRequest, AppManifest } from "@opencuria/client";
+import type { AppFileRequest, AppManifest } from "@opencuria/client/types/apps";
 import type { AppLaunchRequest } from "./appRuntime";
 import {
   joinUri,
@@ -24,10 +24,12 @@ export interface InstalledApp {
   publishedAt: string;
   installedAt: string;
   /** When the installed version was installed (the first install or an update). */
-  updatedAt?: string;
+  updatedAt: string;
   /** When the app was last opened on this device; missing until then. */
   openedAt?: string;
   hasIcon: boolean;
+  /** Workspace the app comes from; its chats show in the app companion. */
+  workspaceId?: string | null;
 }
 
 /** Progress of an install, in bytes of files still to download. */
@@ -38,11 +40,14 @@ export interface InstallProgress {
 
 export interface InstallOptions {
   scope: string;
+  /** Workspace the app comes from (`PublishedApp.workspace_id`). */
+  workspaceId?: string | null;
   /** Authenticated request for a file of this version. */
   fileRequest: (sha256: string) => AppFileRequest;
   onProgress?: (progress: InstallProgress) => void;
 }
 
+/** On-device format; shipped builds write version 2, so it stays at 2. */
 interface Registry {
   version: 2;
   apps: InstalledApp[];
@@ -83,17 +88,8 @@ function parseRegistry(text: string): Registry | null {
       version?: number;
       apps?: InstalledApp[];
     } | null;
-    if (!parsed || !Array.isArray(parsed.apps)) return null;
-    if (parsed.version === 2) return { version: 2, apps: parsed.apps };
-    // Version 1 did not track use; its apps count as opened, not as new.
-    return {
-      version: 2,
-      apps: parsed.apps.map((app) => ({
-        ...app,
-        updatedAt: app.updatedAt ?? app.installedAt,
-        openedAt: app.openedAt ?? app.installedAt,
-      })),
-    };
+    if (parsed?.version !== 2 || !Array.isArray(parsed.apps)) return null;
+    return { version: 2, apps: parsed.apps };
   } catch {
     return null;
   }
@@ -251,6 +247,11 @@ export class AppInstaller {
       ...(typeof background === "string" && background
         ? { backgroundColor: background }
         : {}),
+      companion: {
+        scope: app.scope,
+        workspaceId: app.workspaceId ?? null,
+        versionName: app.versionName,
+      },
     };
   }
 
@@ -338,6 +339,7 @@ export class AppInstaller {
       updatedAt: now,
       ...(previous?.openedAt ? { openedAt: previous.openedAt } : {}),
       hasIcon: Boolean(manifest.icon) && this.fs.exists(layout.icon),
+      workspaceId: options.workspaceId ?? previous?.workspaceId ?? null,
     };
     await this.saveRegistry({
       ...registry,

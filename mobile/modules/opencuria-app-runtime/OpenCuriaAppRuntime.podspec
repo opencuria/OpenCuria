@@ -13,8 +13,10 @@ Pod::Spec.new do |s|
   s.platforms = { :ios => '16.1' }
   s.source = { :path => '.' }
   s.source_files = 'ios/**/*.{h,mm,swift}'
+  # The inspector script installed apps run; shared with Android.
+  s.resources = ['inspector/app-inspector.js']
   s.swift_version = '5.9'
-  s.frameworks = 'UIKit', 'Security'
+  s.frameworks = 'UIKit', 'Security', 'WebKit'
   s.dependency 'ExpoModulesCore'
   s.dependency 'Expo'
   s.dependency 'React-RCTAppDelegate'
@@ -26,6 +28,8 @@ Pod::Spec.new do |s|
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20',
+    # ExpoModulesCore-Swift.h of a source-built ExpoModulesCore (as Expo.podspec).
+    'HEADER_SEARCH_PATHS' => '"${PODS_CONFIGURATION_BUILD_DIR}/ExpoModulesCore/Swift Compatibility Header"',
   }
   install_modules_dependencies(s)
 end

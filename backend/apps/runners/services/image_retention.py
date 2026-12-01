@@ -14,12 +14,18 @@ import structlog
 
 from common.exceptions import ConflictError, NotFoundError
 
-from ..deletion_repository import DeletionRepository
-from ..image_lines import ImageLine, ImageLineRepository
-from ..retention_repository import RetentionRepository
+from ..repositories.deletion import DeletionRepository
+from ..repositories.image_lines import (
+    ImageLine,
+    ImageLineRepository,
+    RetentionRepository,
+)
 
 if TYPE_CHECKING:
-    from ..models import CapturedImage, ImageInstance
+    from ..models.images import (
+        CapturedImage,
+        ImageInstance,
+    )
 
 logger = structlog.get_logger(__name__)
 

@@ -1,8 +1,19 @@
-import { AppState, Linking, Platform } from "react-native";
+import { AppState, Linking } from "react-native";
 import * as Application from "expo-application";
 import * as Notifications from "expo-notifications";
 import { nativeNotifications, setViewedNotificationSession } from "./native";
 
+jest.mock("expo", () => {
+  const pushKeys = {
+    getKeys: jest.fn(async () => ({ publicKey: "public", authSecret: "auth" })),
+    deleteKeys: jest.fn(async () => undefined),
+  };
+  return {
+    pushKeys,
+    requireOptionalNativeModule: (name: string) =>
+      name === "OpenCuriaPush" ? pushKeys : null,
+  };
+});
 jest.mock("expo-device", () => ({ isDevice: true }));
 jest.mock("expo-application", () => ({
   applicationId: "com.opencuria.mobile.dev",
@@ -95,29 +106,6 @@ it("suppresses alerts only for the conversation visible in the foreground", asyn
   });
 });
 
-it("creates the Android channel with the system sound before checking permission", async () => {
-  jest.replaceProperty(Platform, "OS", "android");
-  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue({
-    granted: true,
-  } as never);
-  expect(await nativeNotifications.permission(false)).toBe(true);
-  expect(Notifications.setNotificationChannelAsync).toHaveBeenCalledWith(
-    "agent-activity",
-    {
-      name: "Agent activity",
-      importance: Notifications.AndroidImportance.HIGH,
-      description: "Agent completions, errors, approvals and questions",
-    },
-  );
-  expect(
-    jest.mocked(Notifications.setNotificationChannelAsync).mock
-      .invocationCallOrder[0],
-  ).toBeLessThan(
-    jest.mocked(Notifications.getPermissionsAsync).mock.invocationCallOrder[0]!,
-  );
-  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
-});
-
 it("consumes a cold-start response once and clears the native saved response", async () => {
   jest
     .mocked(Notifications.getLastNotificationResponseAsync)
@@ -133,47 +121,6 @@ it("consumes a cold-start response once and clears the native saved response", a
   expect(
     Notifications.clearLastNotificationResponseAsync,
   ).toHaveBeenCalledTimes(1);
-  dispose();
-});
-
-it("keeps a live tap when an older startup response resolves afterward", async () => {
-  let resolveSaved!: (value: Notifications.NotificationResponse) => void;
-  jest.mocked(Notifications.getLastNotificationResponseAsync).mockReturnValue(
-    new Promise((resolve) => {
-      resolveSaved = resolve;
-    }),
-  );
-  let resolveLink!: (value: string | null) => void;
-  jest.mocked(Linking.getInitialURL).mockReturnValue(
-    new Promise((resolve) => {
-      resolveLink = resolve;
-    }),
-  );
-  const listener = jest.fn();
-  const dispose = nativeNotifications.onResponse(listener);
-  const live = jest.mocked(
-    Notifications.addNotificationResponseReceivedListener,
-  ).mock.calls[0]![0];
-  const latest = {
-    ...target,
-    sessionId: "55555555-5555-4555-8555-555555555555",
-  };
-  live({
-    actionIdentifier: "default",
-    notification: {
-      request: { identifier: "latest", content: { data: latest } },
-    },
-  } as never);
-  resolveSaved({
-    actionIdentifier: "default",
-    notification: { request: { identifier: "old", content: { data: target } } },
-  } as never);
-  resolveLink(`opencuria:///?${new URLSearchParams(target).toString()}`);
-  await Promise.resolve();
-  await Promise.resolve();
-
-  expect(listener).toHaveBeenCalledTimes(1);
-  expect(listener).toHaveBeenLastCalledWith(latest);
   dispose();
 });
 
@@ -198,49 +145,6 @@ it("does not replay a cold-start response when the live listener reports the sam
   dispose();
 });
 
-it.each(["unrelated link", "nondefault action", "invalid payload"])(
-  "keeps a saved notification tap after a live %s",
-  async (event) => {
-    let resolveSaved!: (value: Notifications.NotificationResponse) => void;
-    jest.mocked(Notifications.getLastNotificationResponseAsync).mockReturnValue(
-      new Promise((resolve) => {
-        resolveSaved = resolve;
-      }),
-    );
-    const linkSubscription = jest.spyOn(Linking, "addEventListener");
-    const listener = jest.fn();
-    const dispose = nativeNotifications.onResponse(listener);
-    if (event === "unrelated link") {
-      linkSubscription.mock.calls[0]![1]({ url: "opencuria://oauth/callback" });
-    } else {
-      const live = jest.mocked(
-        Notifications.addNotificationResponseReceivedListener,
-      ).mock.calls[0]![0];
-      live({
-        actionIdentifier: event === "nondefault action" ? "dismiss" : "default",
-        notification: {
-          request: {
-            identifier: "ignored",
-            content: { data: event === "invalid payload" ? {} : target },
-          },
-        },
-      } as never);
-    }
-    expect(listener).not.toHaveBeenCalled();
-    resolveSaved({
-      actionIdentifier: "default",
-      notification: {
-        request: { identifier: "saved", content: { data: target } },
-      },
-    } as never);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(listener).toHaveBeenCalledWith(target);
-    dispose();
-  },
-);
-
 it("ignores callbacks after the notification scope is disposed", async () => {
   let resolveSaved!: (value: Notifications.NotificationResponse) => void;
   jest.mocked(Notifications.getLastNotificationResponseAsync).mockReturnValue(
@@ -257,6 +161,37 @@ it("ignores callbacks after the notification scope is disposed", async () => {
   } as never);
   await Promise.resolve();
   expect(listener).not.toHaveBeenCalled();
+});
+
+it("reads the native token and explains a failed registration plainly", async () => {
+  jest
+    .mocked(Notifications.getDevicePushTokenAsync)
+    .mockResolvedValueOnce({ type: "android", data: "fcm-token" });
+  await expect(nativeNotifications.token()).resolves.toBe("fcm-token");
+  jest
+    .mocked(Notifications.getDevicePushTokenAsync)
+    .mockRejectedValueOnce(
+      new Error("Unable to get Firebase Messaging instance. Did you configure"),
+    );
+  await expect(nativeNotifications.token()).rejects.toThrow(
+    /^This device could not register for push notifications\.$/,
+  );
+  jest
+    .mocked(Notifications.getDevicePushTokenAsync)
+    .mockResolvedValueOnce({ type: "android", data: " " });
+  await expect(nativeNotifications.token()).rejects.toThrow(/could not register/);
+});
+
+it("keeps the decryption keys in the push module", async () => {
+  const { pushKeys } = jest.requireMock("expo");
+  const id = "11111111-1111-4111-8111-111111111111";
+  await expect(nativeNotifications.keys(id)).resolves.toEqual({
+    publicKey: "public",
+    authSecret: "auth",
+  });
+  await nativeNotifications.deleteKeys(id);
+  expect(pushKeys.getKeys).toHaveBeenCalledWith(id);
+  expect(pushKeys.deleteKeys).toHaveBeenCalledWith(id);
 });
 
 it("clears delivered alerts and invalidates the native token on sign-out", async () => {

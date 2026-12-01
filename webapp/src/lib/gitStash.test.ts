@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { insertStashCommits, isStashCommit, stashCommitNode } from '@opencuria/chat-core/gitStash'
+import { insertStashCommits, stashCommitNode } from '@opencuria/chat-core/gitStash'
 import type { GitCommit, GitStashInfo } from '@opencuria/chat-core/gitTypes'
 
 function makeCommit(hash: string, parents: string[] = []): GitCommit {
@@ -31,8 +31,6 @@ describe('stashCommitNode', () => {
     expect(node.hash).toBe('wip1')
     expect(node.parents).toEqual(['base'])
     expect(node.stash?.selector).toBe('stash@{0}')
-    expect(isStashCommit(node)).toBe(true)
-    expect(isStashCommit(makeCommit('base'))).toBe(false)
   })
 
   it('handles a missing base with no parents', () => {

@@ -12,11 +12,11 @@ from pydantic import BaseModel, Field
 
 from ..access.base import (
     HARNESS_WORKSPACE_ROOT,
+    RunnerAccessorError,
     sanitize_exec_workdir,
     validate_harness_env,
 )
 from ..access.guest import LINUX_GUEST, GuestPlatform, guest_of
-from ..access.runner_accessor import RunnerAccessorError
 from .base import Tool, ToolContext, ToolError, ToolResult
 
 
@@ -221,9 +221,7 @@ class ProcessListTool(Tool):
         """List background processes via the workspace accessor."""
         self.coerce_args(args)
         try:
-            records = await ctx.accessor.process_list(
-                session_id=ctx.session_id or None
-            )
+            records = await ctx.accessor.process_list(session_id=ctx.session_id or None)
         except (RunnerAccessorError, TimeoutError) as exc:
             raise ToolError(str(exc), tool=self.name) from exc
         except ValueError as exc:

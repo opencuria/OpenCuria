@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import abc
 import os
+import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -31,6 +32,10 @@ BLOCKED_ENV_PREFIXES = (
     "IFS",
     "ENV",
     "BASH_ENV",
+    # Git runs programs named by many GIT_* variables (GIT_SSH_COMMAND,
+    # GIT_EXTERNAL_DIFF, GIT_ASKPASS, GIT_EXEC_PATH, GIT_CONFIG_*, GIT_DIR
+    # with a crafted config, ...); only GIT_SAFE_ENV below passes.
+    "GIT_",
 )
 
 #: Exact env names denied even if a prefix rule is relaxed later.
@@ -42,7 +47,27 @@ BLOCKED_ENV_EXACT = {
     "PYTHONHOME",
     "HOME",
     "SHELL",
+    "GIT_SSH_COMMAND",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_ASKPASS",
+    "GIT_EXEC_PATH",
 }
+
+#: Git identity and prompt variables that never name a program or a path.
+GIT_SAFE_ENV = frozenset(
+    {
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_DATE",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "GIT_COMMITTER_DATE",
+        "GIT_TERMINAL_PROMPT",
+    }
+)
+
+#: Portable shell identifier; anything else could inject into ``export``.
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def validate_harness_env(env: dict[str, str] | None) -> dict[str, str]:
@@ -52,20 +77,31 @@ def validate_harness_env(env: dict[str, str] | None) -> dict[str, str]:
         env: Caller-provided extra environment (``None`` means empty).
 
     Raises:
-        ValueError: If a key matches :data:`BLOCKED_ENV_EXACT` or a
-            prefix in :data:`BLOCKED_ENV_PREFIXES` (case-insensitive).
+        ValueError: If a key is not a shell identifier, matches
+            :data:`BLOCKED_ENV_EXACT` or a prefix in
+            :data:`BLOCKED_ENV_PREFIXES` (case-insensitive, except
+            :data:`GIT_SAFE_ENV`), or a value is not a string or holds NUL.
     """
     if not env:
         return {}
-    for key in env:
-        upper = str(key).upper()
-        blocked = upper in BLOCKED_ENV_EXACT or any(
-            upper.startswith(prefix) for prefix in BLOCKED_ENV_PREFIXES
+    for key, value in env.items():
+        if not isinstance(key, str) or not _ENV_NAME.fullmatch(key):
+            raise ValueError(
+                f"env var name {key!r} is invalid: use letters, digits and "
+                "underscores, not starting with a digit"
+            )
+        if not isinstance(value, str) or "\x00" in value:
+            raise ValueError(f"env var '{key}' needs a string value without NUL")
+        upper = key.upper()
+        blocked = upper in BLOCKED_ENV_EXACT or (
+            upper not in GIT_SAFE_ENV
+            and any(upper.startswith(prefix) for prefix in BLOCKED_ENV_PREFIXES)
         )
         if blocked:
             raise ValueError(
                 f"env var '{key}' is blocked: it would override "
-                "shell/runtime search paths or home/shell resolution"
+                "shell/runtime search paths, home/shell resolution or the "
+                "programs git runs"
             )
     return dict(env)
 
@@ -93,6 +129,11 @@ def sanitize_harness_path(path: str, guest: GuestPlatform = LINUX_GUEST) -> str:
     return os.path.normpath(candidate)
 
 
+#: Characters a working directory may not contain: control characters and
+#: everything a shell treats specially inside or around quotes.
+_UNSAFE_WORKDIR = re.compile(r"[\x00-\x1f\x7f'\"`$\\]")
+
+
 def sanitize_exec_workdir(path: str, guest: GuestPlatform = LINUX_GUEST) -> str:
     """Normalize an exec working directory (not sandboxed to /workspace).
 
@@ -102,20 +143,21 @@ def sanitize_exec_workdir(path: str, guest: GuestPlatform = LINUX_GUEST) -> str:
     Guest-native spellings of workspace paths map to ``/workspace``.
 
     Raises:
-        ValueError: If the path is empty after normalize, not absolute,
-            contains a NUL/newline, or is a guest-native path outside the
-            workspace.
+        ValueError: If the path is not absolute after normalization,
+            contains control characters, quotes, backticks, ``$`` or
+            backslashes (after mapping guest-native spellings), or is a
+            guest-native path outside the workspace.
     """
     raw_input = path or ""
-    if "\x00" in raw_input or "\n" in raw_input:
-        raise ValueError(f"Invalid workdir: {path}")
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in raw_input):
+        raise ValueError(f"Invalid workdir: {path!r}")
     raw = guest.to_workspace_path(raw_input.strip() or HARNESS_WORKSPACE_ROOT)
     if raw is None:
-        raise ValueError(f"Invalid workdir: {path}")
+        raise ValueError(f"Invalid workdir: {path!r}")
     candidate = raw if os.path.isabs(raw) else f"{HARNESS_WORKSPACE_ROOT}/{raw}"
     normalized = os.path.normpath(candidate)
-    if not os.path.isabs(normalized):
-        raise ValueError(f"Invalid workdir: {path}")
+    if not os.path.isabs(normalized) or _UNSAFE_WORKDIR.search(normalized):
+        raise ValueError(f"Invalid workdir: {path!r}")
     return normalized
 
 
@@ -130,6 +172,10 @@ class ExecResult:
 
 class StreamClosedError(RuntimeError):
     """Raised when a workspace byte stream is closed or fails."""
+
+
+class RunnerAccessorError(RuntimeError):
+    """Raised when the runner reports a harness operation failure."""
 
 
 class WorkspaceByteStream(abc.ABC):
@@ -358,3 +404,72 @@ class WorkspaceAccessor(abc.ABC):
         raise NotImplementedError(
             f"{self.__class__.__name__} does not support open_tcp"
         )
+
+
+class MissingAccessor(WorkspaceAccessor):
+    """Fallback accessor that fails loudly when no accessor is wired."""
+
+    async def exec_wait(
+        self, command, workdir=HARNESS_WORKSPACE_ROOT, env=None, timeout=None
+    ):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def read_file(self, path, max_size=None):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def write_file(self, path, content, mode=0o644):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def list_dir(self, path):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def desktop_action(self, action, args=None, timeout=None):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def process_start(  # type: ignore[no-untyped-def]
+        self,
+        command,
+        workdir="/workspace",
+        env=None,
+        name="",
+        *,
+        session_id=None,
+        kind="persistent",
+    ):
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def process_list(self, *, session_id=None):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def process_get(self, process_id, *, session_id=None):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def process_stop(self, process_id, *, session_id=None):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def process_restart(self, process_id, *, session_id=None):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def process_delete(self, process_id):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def open_process(  # type: ignore[no-untyped-def]
+        self, command, workdir="/workspace", env=None, timeout=None, *, owner=None
+    ):
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")
+
+    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):  # type: ignore[no-untyped-def]
+        """Raise (no workspace connected)."""
+        raise RuntimeError("No workspace accessor configured")

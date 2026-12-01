@@ -99,6 +99,18 @@ async def test_apps_are_private_to_their_owner(world, monkeypatch):
     assert listed["apps"] == [] and listed["total"] == 0
 
 
-async def test_publish_requires_a_project_path(world):
-    error = await fails(world.ctx(), "app_publish")
-    assert "project_path" in error
+@pytest.mark.django_db
+def test_publish_description_names_only_modules_the_runtime_lacks():
+    """Agents pick modules from the description; it must match runtime.json."""
+    from apps.mcp_app.tools.apps import TOOLS
+    from apps.mobile_apps.runtime import app_runtime
+
+    description = next(spec for spec in TOOLS if spec.name == "app_publish").description
+    excluded = description.split("except ", 1)[1].split(";", 1)[0]
+    names = [name.strip() for name in excluded.replace(" and ", ", ").split(",")]
+
+    assert "expo-sqlite" in names and "expo-image" in names
+    packages = app_runtime().packages
+    assert [
+        name for name in names if name.startswith("expo-") and name in packages
+    ] == []

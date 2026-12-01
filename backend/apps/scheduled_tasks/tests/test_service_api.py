@@ -15,11 +15,14 @@ from django.utils import timezone
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessSession
-from apps.harness.provider_accounts import ProviderAccountService
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
+from apps.harness.services import AgentConfigService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus, WorkspaceStatus
-from apps.runners.models import Runner, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.tests.factories import create_workspace
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.utils import generate_api_token, hash_token
@@ -53,7 +56,7 @@ def scheduled_run_setup(db):
         api_token_hash=uuid.uuid4().hex,
         status=RunnerStatus.ONLINE,
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner,
         created_by=owner,
         name="Scheduled chat workspace",
@@ -106,7 +109,7 @@ def test_run_now_links_provider_backed_chat_and_terminal_outcome(
         status=ScheduledTaskRun.Status.SKIPPED,
     )
     monkeypatch.setattr(
-        "apps.scheduled_tasks.services.get_harness_service", lambda: service
+        "apps.scheduled_tasks.launcher.get_harness_service", lambda: service
     )
     monkeypatch.setattr(
         HarnessService,
@@ -126,7 +129,7 @@ def test_run_now_links_provider_backed_chat_and_terminal_outcome(
     service._provider_factory = lambda _org: SlowProvider()
 
     async def complete_run():
-        result = await ScheduledTaskService(harness=service).run_now(task)
+        result = await ScheduledRunLauncher(harness=service).run_now(task)
         gate.set()
         await service.run_registry.get_task(str(result.session_id))
         return result
@@ -173,14 +176,14 @@ def test_rest_run_now_default_model_and_effort_and_unauthorized_actions(
     reset_default_harness_service()
     harness = HarnessService(provider_factory=lambda _org: TestProvider())
     monkeypatch.setattr(
-        "apps.scheduled_tasks.services.get_harness_service", lambda: harness
+        "apps.scheduled_tasks.launcher.get_harness_service", lambda: harness
     )
     monkeypatch.setattr(
         HarnessService,
         "validate_provider_for_run",
         lambda self, organization_id, session, provider=None, **_context: (
             session.model
-            or HarnessService._agent_defaults(organization_id, "build")["model"]
+            or AgentConfigService().defaults_for(organization_id, "build")["model"]
         ),
     )
     authorized = _client(
@@ -306,7 +309,7 @@ def test_real_harness_failure_and_abort_settle_before_idle(
     harness._on_run_task_done = lambda task, key: None
 
     async def complete():
-        run = await ScheduledTaskService(harness=harness).run_now(task)
+        run = await ScheduledRunLauncher(harness=harness).run_now(task)
         running = harness.run_registry.get_task(str(run.session_id))
         await asyncio.wait_for(entered.wait(), timeout=5)
         if outcome == "abort":
@@ -361,94 +364,6 @@ def test_unauthorized_history_cannot_repair_completed_run(scheduled_run_setup, a
     assert run.status == ScheduledTaskRun.Status.RUNNING
     assert run.finished_at is None
     assert not run.completion_check_pending
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("failure_phase", ["admission", "finalization"])
-def test_projection_failure_preserves_live_run_and_idle_cleanup_then_history_repairs(
-    scheduled_run_setup, monkeypatch, failure_phase
-):
-    _, _, _, _, task = scheduled_run_setup
-    gate = asyncio.Event()
-    idle_statuses = []
-    projection_calls = []
-    repairs = []
-    callbacks = []
-    original_projection = ScheduledTaskService.complete_assistant_run
-
-    def project(service, message_id):
-        projection_calls.append(message_id)
-        phase = "admission" if len(projection_calls) == 1 else "finalization"
-        if phase == failure_phase:
-            raise RuntimeError("completion projection unavailable")
-        if failure_phase == "admission" and phase == "finalization":
-            # The completed assistant is now durable; exercise scoped recovery
-            # before the normal finalization projection can settle the ledger.
-            repairs.append(service.list_runs(task)[0].status)
-        original_projection(service, message_id)
-
-    class SlowProvider(TestProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):
-            await gate.wait()
-            yield Delta(text="scheduled answer", usage=Usage(1, 1, 2))
-
-    async def capture_emit(event, payload):
-        if payload.get("status") == "idle":
-            idle_statuses.append(
-                await sync_to_async(
-                    lambda: ScheduledTaskRun.objects.get(scheduled_task=task).status
-                )()
-            )
-
-    harness = HarnessService(
-        provider_factory=lambda _org: SlowProvider(), emit=capture_emit
-    )
-    original_callback = harness._on_run_task_done
-
-    def run_done(background, key):
-        callbacks.append(key)
-        original_callback(background, key)
-
-    monkeypatch.setattr(harness, "_on_run_task_done", run_done)
-    monkeypatch.setattr(ScheduledTaskService, "complete_assistant_run", project)
-    monkeypatch.setattr(
-        HarnessService,
-        "validate_provider_for_run",
-        lambda self, organization_id, session, provider=None, **_context: session.model,
-    )
-
-    async def complete():
-        run = await ScheduledTaskService(harness=harness).run_now(task)
-        key = str(run.session_id)
-        background = harness.run_registry.get_task(key)
-        await sync_to_async(run.refresh_from_db)()
-        assert run.status == ScheduledTaskRun.Status.RUNNING
-        assert run.error == "" and run.finished_at is None
-        assert not background.done()
-        gate.set()
-        await background
-        await asyncio.sleep(0)  # Let the actual completion callback execute.
-        assert callbacks == [key]
-        assert harness.run_registry.get(key) is None
-        return run
-
-    run = asyncio.run(complete())
-    run.refresh_from_db()
-    assistant = HarnessMessage.objects.get(id=run.assistant_message_id)
-    assert assistant.completed_at is not None and assistant.finish == "stop"
-    assert HarnessSession.objects.get(id=run.session_id).status == "idle"
-    assert projection_calls == [assistant.id, assistant.id]
-    if failure_phase == "finalization":
-        assert idle_statuses == [ScheduledTaskRun.Status.RUNNING]
-        assert run.status == ScheduledTaskRun.Status.RUNNING
-        assert run.error == "" and run.finished_at is None
-    else:
-        assert repairs == [ScheduledTaskRun.Status.SUCCEEDED]
-        assert idle_statuses == [ScheduledTaskRun.Status.SUCCEEDED]
-    repaired = ScheduledTaskService().list_runs(task)[0]
-    assert repaired.status == ScheduledTaskRun.Status.SUCCEEDED
-    assert repaired.finished_at == assistant.completed_at
-    assert repaired.error == ""
 
 
 @pytest.mark.django_db

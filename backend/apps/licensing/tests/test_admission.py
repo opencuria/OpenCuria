@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
-from importlib import import_module
 
 import pytest
-from django.apps import apps as django_apps
 from django.utils import timezone
 
 from apps.licensing.models import (
@@ -18,8 +16,12 @@ from apps.licensing.models import (
 from apps.licensing.tests.factories import create, image, product_key, settle, start
 from apps.runners.enums import WorkspaceStatus
 from apps.runners.guest_os import LINUX
-from apps.runners.models import Task, Workspace
+from apps.runners.models.workspaces import (
+    Task,
+    Workspace,
+)
 from apps.runners.services.recreate import RecreateService
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db
@@ -131,41 +133,6 @@ def test_running_cap_on_create(runner, member):
     assert _row(create(runner, member)).kind == "unlicensed"
 
 
-def test_existing_windows_workspaces_get_a_row_and_count_as_running(runner, member):
-    """The licensing migration covers workspaces created before licensing."""
-    migration = import_module(
-        "apps.licensing.migrations.0002_license_existing_windows_workspaces"
-    )
-    legacy = {
-        status: Workspace.objects.create(
-            runner=runner,
-            created_by=member,
-            name="Legacy",
-            status=status,
-            base_image_instance=image(runner, member),
-        )
-        for status in (WorkspaceStatus.RUNNING, WorkspaceStatus.DELETED)
-    }
-    linux = Workspace.objects.create(
-        runner=runner,
-        created_by=member,
-        name="Linux",
-        status=WorkspaceStatus.RUNNING,
-        base_image_instance=image(runner, member, LINUX),
-    )
-
-    migration.license_existing_windows_workspaces(django_apps, None)
-    migration.license_existing_windows_workspaces(django_apps, None)
-
-    assert _row(legacy[WorkspaceStatus.RUNNING]).kind == "unlicensed"
-    assert _row(legacy[WorkspaceStatus.DELETED]) is None
-    assert _row(linux) is None
-    _policy(runner.organization, mode="unlicensed", max_running=1)
-    with pytest.raises(ConflictError) as error:
-        create(runner, member)
-    assert error.value.code == "windows_running_limit"
-
-
 def test_device_seat_always_starts_after_a_mode_change(runner, admin, member, licenses):
     key = _key(licenses, runner.organization, admin, 1)
     workspace = settle(create(runner, member), WorkspaceStatus.STOPPED)
@@ -252,7 +219,7 @@ def test_workspace_without_a_row_is_admitted_like_a_create(
     runner, admin, member, licenses
 ):
     key = _key(licenses, runner.organization, admin, 1)
-    legacy = Workspace.objects.create(
+    legacy = create_workspace(
         runner=runner,
         created_by=member,
         name="Legacy",
@@ -265,13 +232,15 @@ def test_workspace_without_a_row_is_admitted_like_a_create(
     assert _row(legacy).product_key_id == key.id
 
 
-def test_recreate_keeps_the_license_of_the_workspace(runner, admin, member, licenses):
+def test_recreate_keeps_the_license_of_the_workspace(
+    runner, admin, member, licenses, admission
+):
     """A reset never re-decides the license, even if a start would be refused."""
     _policy(runner.organization, mode="per_user")
     _grant(licenses, runner.organization, admin, member)
     workspace = settle(create(runner, member), WorkspaceStatus.STOPPED)
     licenses.revoke_user(org_id=runner.organization.id, user=admin, user_id=member.id)
-    licenses.preflight_recreate(workspace)
+    admission.preflight_recreate(workspace)
 
     RecreateService.allocate(
         workspace.id,
@@ -283,7 +252,7 @@ def test_recreate_keeps_the_license_of_the_workspace(runner, admin, member, lice
 
 
 def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
-    runner, member, licenses
+    runner, member, licenses, admission
 ):
     _policy(runner.organization, mode="unlicensed")
     running = settle(create(runner, member), WorkspaceStatus.RUNNING)
@@ -291,7 +260,7 @@ def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
     _policy(runner.organization, max_running=1)
 
     for check in (
-        licenses.preflight_recreate,
+        admission.preflight_recreate,
         lambda ws: RecreateService.allocate(
             ws.id, ws.base_image_instance_id, has_busy_agent=lambda _: False
         ),
@@ -300,7 +269,7 @@ def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
             check(stopped)
         assert error.value.code == "windows_running_limit"
 
-    licenses.preflight_recreate(running)
+    admission.preflight_recreate(running)
     RecreateService.allocate(
         running.id, running.base_image_instance_id, has_busy_agent=lambda _: False
     )
@@ -311,27 +280,29 @@ def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
     assert error.value.code == "windows_running_limit"
 
 
-def test_preflight_rejects_without_writes(runner, member, licenses):
+def test_preflight_rejects_without_writes(runner, member, licenses, admission):
     with pytest.raises(ConflictError) as error:
-        licenses.preflight(
+        admission.preflight(
             organization_id=runner.organization_id,
             guest_os="windows",
             owner_id=member.id,
         )
     assert error.value.code == "windows_license_unavailable"
-    licenses.preflight(
+    admission.preflight(
         organization_id=runner.organization_id, guest_os="linux", owner_id=member.id
     )
     assert not WindowsLicensePolicy.objects.exists()
 
 
-def test_preflight_workspace_allows_a_held_device_seat(runner, admin, member, licenses):
+def test_preflight_workspace_allows_a_held_device_seat(
+    runner, admin, member, licenses, admission
+):
     _key(licenses, runner.organization, admin, 1)
     workspace = settle(create(runner, member), WorkspaceStatus.STOPPED)
     # The only seat is held by this workspace itself.
-    licenses.preflight_workspace(workspace)
+    admission.preflight_workspace(workspace)
     with pytest.raises(ConflictError):
-        licenses.preflight(
+        admission.preflight(
             organization_id=runner.organization_id,
             guest_os="windows",
             owner_id=member.id,

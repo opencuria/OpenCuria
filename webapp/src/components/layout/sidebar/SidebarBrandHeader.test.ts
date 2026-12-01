@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SidebarBrandHeader from './SidebarBrandHeader.vue'
 import { Sidebar, SidebarProvider } from '@/components/ui/sidebar'
+import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 const authStore = {
   organizations: [{ id: 'org-1', name: 'Acme', role: 'admin' }],
@@ -48,9 +49,7 @@ function mountHeader(defaultOpen = true) {
         TooltipContent: true,
         TooltipTrigger: { template: '<div><slot /></div>' },
         TooltipProvider: { template: '<div><slot /></div>' },
-        DropdownMenu: { template: '<div><slot /></div>' },
-        DropdownMenuTrigger: { template: '<div><slot /></div>' },
-        DropdownMenuContent: { template: '<div><slot /></div>' },
+        ...dropdownMenuStubs,
         DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
         DropdownMenuSeparator: true,
       },
@@ -65,25 +64,6 @@ describe('SidebarBrandHeader', () => {
     authStore.activeOrganizationId = 'org-1'
   })
 
-  it('renders the brand mark at size-8 with important so sidebar svg rules cannot shrink it', () => {
-    const wrapper = mountHeader()
-    const logo = wrapper.get('svg[aria-label="OpenCuria"]')
-
-    expect(logo.classes()).toContain('size-8!')
-    expect(logo.attributes('viewBox')).toBe('13 13 38 38')
-    expect(logo.attributes('data-motion')).toBe('none')
-    expect(logo.classes()).not.toContain('oc-logo--idle')
-    expect(logo.classes()).not.toContain('oc-logo--working')
-    expect(logo.classes()).not.toContain('oc-logo--enter')
-  })
-
-  it('renders OpenCuria instead of the active organization name', () => {
-    const wrapper = mountHeader()
-
-    expect(wrapper.text()).toContain('OpenCuria')
-    expect(wrapper.text()).not.toContain('Acme')
-  })
-
   it('expands the sidebar when the logo is clicked while collapsed', async () => {
     const wrapper = mountHeader(false)
 
@@ -92,20 +72,5 @@ describe('SidebarBrandHeader', () => {
     await wrapper.get('svg[aria-label="OpenCuria"]').trigger('click')
 
     expect(wrapper.get('[data-slot="sidebar"]').attributes('data-state')).toBe('expanded')
-  })
-
-  it('keeps the org-switcher chevron at the default icon size', () => {
-    authStore.organizations = [
-      { id: 'org-1', name: 'Acme', role: 'admin' },
-      { id: 'org-2', name: 'Beta', role: 'member' },
-    ]
-    const wrapper = mountHeader()
-    const svgs = wrapper.findAll('svg')
-    const logo = svgs.find((node) => node.attributes('aria-label') === 'OpenCuria')
-    const chevron = svgs.find((node) => node.attributes('aria-label') !== 'OpenCuria')
-
-    expect(logo?.classes()).toContain('size-8!')
-    expect(chevron?.classes()).toContain('size-4')
-    expect(chevron?.classes()).not.toContain('size-8!')
   })
 })

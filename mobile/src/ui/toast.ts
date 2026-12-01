@@ -94,11 +94,6 @@ export function dismissToast(id?: number): void {
   emit();
 }
 
-/** The visible toast, for tests and accessibility announcements. */
-export function currentToast(): Toast | null {
-  return current;
-}
-
 /**
  * Registers a toast host and returns the toast it should show: only the most
  * recently mounted host (the screen or sheet in front) shows it.

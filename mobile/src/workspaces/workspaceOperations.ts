@@ -8,7 +8,8 @@ import {
   recreateBlocker,
   workspaceRecreateOptions,
 } from "@opencuria/chat-core/imageVersions";
-import type { OpenCuriaClient, Workspace } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { showToast } from "../ui/toast";
 
 export function errorText(cause: unknown, fallback: string): string {

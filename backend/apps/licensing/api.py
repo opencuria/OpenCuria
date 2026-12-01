@@ -12,11 +12,11 @@ from dataclasses import asdict
 from typing import Any
 
 from django.http import HttpRequest
-from ninja import Router
+from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from common.api_errors import api_key_permission_denied
+from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.schemas import ErrorOut
 
@@ -34,22 +34,22 @@ licensing_router = Router(tags=["licensing"])
 _ERRORS = {400: ErrorOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut}
 
 
-def _handle(call: Callable[[], Any]) -> tuple[int, Any] | Any:
+def _handle(call: Callable[[], Any]) -> Any:
     """Run a service call and map its errors to ``{detail, code}`` responses."""
     try:
         return call()
     except LicensingValidationError as exc:
-        return 400, ErrorOut(detail=exc.message, code=exc.code)
+        return error_status(400, exc)
     except AuthenticationError as exc:
-        return 403, ErrorOut(detail=exc.message, code=exc.code)
+        return error_status(403, exc)
     except NotFoundError as exc:
-        return 404, ErrorOut(detail=exc.message, code=exc.code)
+        return error_status(404, exc)
     except ConflictError as exc:
-        return 409, ErrorOut(detail=exc.message, code=exc.code)
+        return error_status(409, exc)
 
 
-def _licensing(view: Any) -> tuple[int, WindowsLicensingOut]:
-    return 200, WindowsLicensingOut(**asdict(view))
+def _licensing(view: Any) -> Status[WindowsLicensingOut]:
+    return Status(200, WindowsLicensingOut(**asdict(view)))
 
 
 @licensing_router.get(
@@ -60,7 +60,7 @@ def _licensing(view: Any) -> tuple[int, WindowsLicensingOut]:
 def get_windows_licensing(request: HttpRequest, org_id: uuid.UUID):
     """Return the license model, product keys, licensed members and usage."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_READ):
-        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_READ)
+        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_READ.value)
     return _handle(
         lambda: _licensing(
             WindowsLicenseService().licensing(org_id=org_id, user=request.user)
@@ -78,7 +78,7 @@ def update_windows_licensing(
 ):
     """Change the license model, KMS host, user license seats or running cap."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_WRITE):
-        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE.value)
     return _handle(
         lambda: _licensing(
             WindowsLicenseService().update_policy(
@@ -100,9 +100,9 @@ def add_windows_product_key(
 ):
     """Add a Retail or MAK key; it is encrypted and never returned."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_WRITE):
-        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE.value)
     return _handle(
-        lambda: (
+        lambda: Status(
             201,
             WindowsProductKeyOut(
                 **asdict(
@@ -132,9 +132,9 @@ def update_windows_product_key(
 ):
     """Change a key's label or seats; seats cannot drop below used seats."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_WRITE):
-        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE.value)
     return _handle(
-        lambda: (
+        lambda: Status(
             200,
             WindowsProductKeyOut(
                 **asdict(
@@ -160,13 +160,13 @@ def delete_windows_product_key(
 ):
     """Delete a key that no workspace uses."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_WRITE):
-        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE.value)
 
-    def delete() -> tuple[int, None]:
+    def delete() -> Status[None]:
         WindowsLicenseService().delete_key(
             org_id=org_id, user=request.user, key_id=key_id
         )
-        return 204, None
+        return Status(204, None)
 
     return _handle(delete)
 
@@ -179,7 +179,7 @@ def delete_windows_product_key(
 def grant_windows_user_license(request: HttpRequest, org_id: uuid.UUID, user_id: int):
     """Grant a Windows user license to an active member."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_WRITE):
-        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE.value)
     return _handle(
         lambda: _licensing(
             WindowsLicenseService().grant_user(
@@ -197,7 +197,7 @@ def grant_windows_user_license(request: HttpRequest, org_id: uuid.UUID, user_id:
 def revoke_windows_user_license(request: HttpRequest, org_id: uuid.UUID, user_id: int):
     """Revoke a user license; running workspaces keep running."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_WRITE):
-        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE)
+        return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE.value)
     return _handle(
         lambda: _licensing(
             WindowsLicenseService().revoke_user(

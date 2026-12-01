@@ -4,24 +4,20 @@ from __future__ import annotations
 
 import pytest
 
-from common.process_ownership import ExecutionProcessGuard, execution_process_lock_path
+from common.process_ownership import execution_process_lock_path
 
 
-def test_live_process_keeps_lock_until_descriptor_closes(tmp_path):
-    path = tmp_path / "backend.execution.lock"
-    owner = ExecutionProcessGuard(path)
-    contender = ExecutionProcessGuard(path)
+def test_live_process_keeps_lock_until_descriptor_closes(execution_guards):
+    owner, contender = execution_guards(), execution_guards()
     owner.acquire()
-    try:
-        with pytest.raises(RuntimeError, match="Another live execution process"):
-            contender.acquire()
-        with pytest.raises(RuntimeError, match="already started"):
-            owner.acquire()
-    finally:
-        owner.release_failed_start()
+    with pytest.raises(RuntimeError, match="Another live execution process"):
+        contender.acquire()
+    with pytest.raises(RuntimeError, match="already started"):
+        owner.acquire()
+    execution_guards.exit(owner)
     contender.acquire()
-    contender.release_failed_start()
-    assert path.exists()  # Reusing the same inode prevents split ownership.
+    execution_guards.exit(contender)
+    assert owner.path.exists()  # Reusing the same inode prevents split ownership.
 
 
 def test_lock_identity_follows_sqlite_data_and_supports_shared_override(

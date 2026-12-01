@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from django.apps import AppConfig
+from django.db.models.signals import post_migrate
 
 
 class CredentialsConfig(AppConfig):
@@ -13,5 +14,7 @@ class CredentialsConfig(AppConfig):
     verbose_name = "Credentials"
 
     def ready(self) -> None:
-        """Seed service activations for organizations as they are created."""
-        from . import signals  # noqa: F401
+        """Seed the service catalog and activations for new organizations."""
+        from . import catalog, signals  # noqa: F401
+
+        post_migrate.connect(catalog.seed, sender=self)

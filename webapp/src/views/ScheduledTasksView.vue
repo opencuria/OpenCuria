@@ -4,7 +4,7 @@
 -->
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { useLocalStorage, useMediaQuery, useNow } from '@vueuse/core'
 import { CalendarClock, ChevronLeft, ChevronRight, Globe, Plus, RefreshCw } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -23,11 +23,11 @@ import ScheduleWeekGrid from '@/components/scheduled-tasks/ScheduleWeekGrid.vue'
 import { usePolling } from '@/composables/usePolling'
 import {
   COMMON_TIME_ZONES,
-  describeSchedule,
   isScheduleRunActive,
   isValidTimeZone,
   scheduleRunWorkspaceId,
 } from '@opencuria/chat-core/scheduledTasks'
+import { describeSchedule } from '@opencuria/chat-core/scheduleDrafts'
 import {
   addDays,
   browserTimeZone,
@@ -57,7 +57,6 @@ import { useWorkspaceStore } from '@/stores/workspaces'
 const ALL_WORKSPACES = 'all'
 const BROWSER_ZONE = 'browser'
 
-const route = useRoute()
 const router = useRouter()
 const taskStore = useScheduledTaskStore()
 const workspaceStore = useWorkspaceStore()
@@ -325,17 +324,7 @@ watch(scheduledWorkspaces, (workspaces) => {
     workspaceFilter.value = ALL_WORKSPACES
 })
 
-onMounted(async () => {
-  startRunsPolling()
-  // Legacy links (/scheduled-tasks?task=<id>) open that task's settings.
-  const legacyTask = route.query.task
-  if (typeof legacyTask !== 'string' || !legacyTask) return
-  await taskStore.refresh().catch(() => undefined)
-  taskStore.openTask(legacyTask)
-  const query = { ...route.query }
-  delete query.task
-  void router.replace({ path: route.path, query }).catch(() => undefined)
-})
+onMounted(startRunsPolling)
 </script>
 
 <template>

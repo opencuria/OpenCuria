@@ -15,10 +15,11 @@ from ...enums import WorkspaceStatus
 from ...exceptions import RunnerOfflineError, WorkspaceStateError
 
 if TYPE_CHECKING:
-    from ...models import Runner, Workspace
+    from ...models.runners import Runner
+    from ...models.workspaces import Workspace
 
 if TYPE_CHECKING:
-    from ...repositories import WorkspaceRepository
+    from ...repositories.workspaces import WorkspaceRepository
     from ..session_state import InteractiveSessionState
 
 logger = logging.getLogger(__name__)

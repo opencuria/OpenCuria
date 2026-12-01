@@ -2,10 +2,12 @@
  * Read state of harness sessions, shared by the web and native clients.
  *
  * A finished run marks its session unread. The client showing a session
- * clears that marker whenever it learns the session is unread: when it opens
- * the session, when the run finishes while it is shown, and when it
- * reconciles the shown session after a reconnect or a return to the
- * foreground. A deliberate manual-unread marker stays until the user clears it.
+ * clears that marker whenever it learns the session is unread while the user
+ * can see it (a visible tab, an app in the foreground): when it opens the
+ * session, when the run finishes while it is shown, and when it reconciles
+ * the shown session after a reconnect or a return to the foreground. A run
+ * that finishes in a hidden tab or a backgrounded app stays unread until the
+ * user looks. A deliberate manual-unread marker stays until the user clears it.
  */
 
 import type { HarnessSession } from "./harness";

@@ -2,8 +2,6 @@ export type WorkspaceFileKind = "image" | "video" | "text" | "binary";
 
 export const WORKSPACE_ROOT = "/workspace";
 
-const MARKDOWN_LINK_RE = /(!?)\[([^\]]*)\]\(([^)]+)\)/g;
-
 const REMOTE_DEST_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 
 const IMAGE_EXTENSIONS = new Set([
@@ -106,12 +104,6 @@ const TEXT_MIMES = new Set([
   "image/svg+xml",
 ]);
 
-export type WorkspacePathReference = {
-  path: string;
-  label: string;
-  isMediaMarkdown: boolean;
-};
-
 export function getWorkspaceFileExtension(nameOrPath: string): string {
   const filename = nameOrPath.split("/").pop() ?? nameOrPath;
   const dot = filename.lastIndexOf(".");
@@ -146,29 +138,6 @@ export function classifyWorkspaceFile(
   return "binary";
 }
 
-export function buildWorkspaceReferenceMarkdown(
-  filename: string,
-  path: string,
-  kind: WorkspaceFileKind,
-): string {
-  return kind === "image" || kind === "video"
-    ? `![${filename}](${path})`
-    : `[${filename}](${path})`;
-}
-
-/** Strip angle-bracket wrapping and an optional markdown title from a dest. */
-export function parseMarkdownLinkDest(raw: string): string {
-  let dest = raw.trim();
-  if (dest.startsWith("<")) {
-    const close = dest.indexOf(">");
-    if (close >= 0) return dest.slice(1, close).trim();
-    dest = dest.slice(1).trimStart();
-  }
-  const space = dest.search(/\s/);
-  if (space >= 0) return dest.slice(0, space);
-  return dest;
-}
-
 function posixNormalize(path: string): string {
   const absolute = path.startsWith("/");
   const out: string[] = [];
@@ -183,15 +152,6 @@ function posixNormalize(path: string): string {
   const joined = out.join("/");
   if (absolute) return `/${joined}`;
   return joined;
-}
-
-/**
- * Resolve a raw markdown image/link dest (`<…>`, title) to a sandboxed
- * `/workspace/...` path, decoding percent-escapes once like any URL.
- * Remote URLs and sandbox escapes return null.
- */
-export function resolveWorkspaceMediaPath(rawDest: string): string | null {
-  return resolveWorkspaceLinkPath(parseMarkdownLinkDest(rawDest));
 }
 
 /**
@@ -237,22 +197,3 @@ function resolveWorkspacePath(
   return normalized;
 }
 
-export function extractWorkspacePathReferences(
-  markdown: string,
-): WorkspacePathReference[] {
-  const refs: WorkspacePathReference[] = [];
-  MARKDOWN_LINK_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = MARKDOWN_LINK_RE.exec(markdown)) !== null) {
-    const path = resolveWorkspaceMediaPath(match[3] ?? "");
-    if (!path) continue;
-    refs.push({
-      path,
-      label: (match[2] ?? "").trim(),
-      isMediaMarkdown: match[1] === "!",
-    });
-  }
-
-  return refs;
-}

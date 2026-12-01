@@ -7,8 +7,14 @@ from dataclasses import dataclass
 
 from common.exceptions import ConflictError, NotFoundError
 
-from ..image_lines import ImageLine, ImageLineRepository
-from ..models import CapturedImage, ImageInstance
+from ..models.images import (
+    CapturedImage,
+    ImageInstance,
+)
+from ..repositories.image_lines import (
+    ImageLine,
+    ImageLineRepository,
+)
 from .image_retention import ImageRetentionService
 
 
@@ -36,7 +42,7 @@ class ImageVersionService:
         """Describe current/pending versions with latest reads shared per line."""
         images_by_id = {image.id: image for image in images}
         lines = self.lines.lines_for_images(list(images_by_id.values()))
-        latest = self.lines.latest_many(list({line for line in lines.values() if line}))
+        latest = self.lines.latest_many(list(set(lines.values())))
         return {
             image.id: self._version_ref(
                 image, lines[image.id], latest.get(lines[image.id])
@@ -47,15 +53,15 @@ class ImageVersionService:
     @staticmethod
     def _version_ref(
         image: ImageInstance,
-        line: ImageLine | None,
+        line: ImageLine,
         latest: ImageInstance | None,
     ) -> dict:
         """Present one version using the line's selected latest generation."""
         return {
             "id": image.id,
-            "line_kind": line.kind if line else None,
-            "line_id": line.id if line else None,
-            "name": line.name if line else image.name,
+            "line_kind": line.kind,
+            "line_id": line.id,
+            "name": line.name,
             "version": image.generation,
             "message": image.message,
             "status": image.status,
@@ -85,11 +91,7 @@ class ImageVersionService:
         lines: dict[ImageLine, list] = {line: [] for line in requested_lines or []}
         extras: dict[uuid.UUID, dict] = {}
         for image in images:
-            line = self.lines.line_of(image)
-            if line is None:
-                extras[image.id] = self._extra(image, None, {}, 0)
-            else:
-                lines.setdefault(line, []).append(image)
+            lines.setdefault(self.lines.line_of(image), []).append(image)
         usage = self.lines.pin_counts(i.id for i in images)
         keep_by_org = {
             org_id: ImageRetentionService.keep_for(org_id)
@@ -126,7 +128,7 @@ class ImageVersionService:
         )
 
     @staticmethod
-    def _extra(image, line, labels, workspace_count: int) -> dict:
+    def _extra(image, line: ImageLine, labels, workspace_count: int) -> dict:
         """Version facts; usage is a count because workspace names are private."""
         return {
             "version": image.generation,
@@ -135,7 +137,7 @@ class ImageVersionService:
             "retention": labels.get(image.id),
             "workspace_count": workspace_count,
             "captured_image_id": image.captured_image_id,
-            "line_kind": line.kind if line else None,
+            "line_kind": line.kind,
         }
 
     def definition_versions(self, build) -> list:

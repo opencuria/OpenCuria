@@ -7,7 +7,7 @@ import React, {
   useState,
 } from "react";
 import * as Linking from "expo-linking";
-import type { OpenCuriaClient } from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { parseAppLink, type AppLink } from "../apps/appLinks";
 import { appScope } from "../apps/appPresentation";
 import { closeOpenApp } from "../apps/appRuntime";

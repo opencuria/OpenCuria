@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 import structlog
 
+from ..access.base import MissingAccessor
+
 if TYPE_CHECKING:
     from .base import ToolContext, ToolResult
 
@@ -68,7 +70,7 @@ async def spill_full_output(ctx: ToolContext, full_output: str) -> str | None:
     """Write *full_output* to a workspace log file; return path or None.
 
     Returns None (without raising) when no accessor is wired (e.g. the
-    loud ``_MissingAccessor`` fallback) or when the write fails.
+    loud ``MissingAccessor`` fallback) or when the write fails.
     At most one spill file is created per call.
     """
     if not full_output:
@@ -76,7 +78,7 @@ async def spill_full_output(ctx: ToolContext, full_output: str) -> str | None:
     accessor = getattr(ctx, "accessor", None)
     if accessor is None:
         return None
-    if type(accessor).__name__ == "_MissingAccessor":
+    if isinstance(accessor, MissingAccessor):
         return None
     path = f"{SPILL_DIR}/{uuid.uuid4().hex}.log"
     try:

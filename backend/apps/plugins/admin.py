@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from django.contrib import admin
 
-from .bundled.computer_use import PLUGIN_ID as COMPUTER_USE_PLUGIN_ID
+from .catalog import BUILTIN_PLUGINS
 from .models import (
     OrgPluginActivation,
     Plugin,
@@ -18,9 +18,8 @@ from .models import (
     PluginSkill,
     WorkspacePluginActivation,
 )
-from .services import OPENCURIA_PLUGIN_ID
 
-BUILTIN_PLUGIN_IDS = {OPENCURIA_PLUGIN_ID, COMPUTER_USE_PLUGIN_ID}
+BUILTIN_PLUGIN_IDS = {seed.id for seed in BUILTIN_PLUGINS}
 
 
 class PluginSkillInline(admin.TabularInline):

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# OpenCuria installer: control plane (Docker Compose), QEMU runner (systemd) or both.
+# OpenCuria installer: control plane (Docker Compose), QEMU runner (systemd) or both;
+# with --proxy also the push proxy for the mobile app (Docker Compose).
 #
-#   curl -fsSL https://raw.githubusercontent.com/opencuria/OpenCuria/main/install.sh | sudo bash
+#   curl -fsSL https://opencuria.dev/install.sh | sudo bash
 #
+# opencuria.dev/install.sh redirects to this file on main (raw.githubusercontent.com).
 # On a host that already runs OpenCuria it offers to update or to uninstall it.
 # See --help for non-interactive use. Everything runs from main() so a truncated
 # download never executes half a script.
@@ -10,13 +12,19 @@
 set -Eeuo pipefail
 
 REPO="opencuria/OpenCuria"
-INSTALL_URL="https://raw.githubusercontent.com/${REPO}/main/install.sh"
+INSTALL_URL="https://opencuria.dev/install.sh"
 LOCAL_BACKEND_URL="http://127.0.0.1:8000"
 
 COMPOSE_PROJECT="opencuria"
-COMPOSE_LABEL="label=com.docker.compose.project=${COMPOSE_PROJECT}"
 DB_VOLUME="${COMPOSE_PROJECT}_pgdata"
-OPENCURIA_IMAGES=(ghcr.io/opencuria/backend ghcr.io/opencuria/webapp)
+OPENCURIA_IMAGES=(ghcr.io/opencuria/backend ghcr.io/opencuria/webapp
+  ghcr.io/opencuria/push-proxy)
+
+# The push proxy (push-proxy/compose.yml) is its own Compose project.
+PUSH_PROJECT="opencuria-push"
+PUSH_UID=10001 # the proxy container's user, reads the provider keys
+# Apps of the published OpenCuria app; a proxy only reaches apps whose keys it holds.
+PUSH_APP_IDS_DEFAULT="com.opencuria.mobile,com.opencuria.mobile.dev"
 
 RUNNER_SERVICE="opencuria-runner"
 RUNNER_UNIT="/etc/systemd/system/${RUNNER_SERVICE}.service"
@@ -31,7 +39,8 @@ LIBVIRT_NETWORK_CONF="/etc/libvirt/network.conf"
 LIBVIRT_PIN_COMMENT="# Set by the OpenCuria installer: works next to Docker."
 
 # What the installer creates inside the installation directory.
-INSTALL_ENTRIES=(.env .bootstrapped compose.yml Caddyfile secrets runner runner.new runner.old)
+INSTALL_ENTRIES=(.env .bootstrapped compose.yml Caddyfile secrets runner runner.new runner.old
+  push-proxy)
 # Runner settings that may move storage out of the default directories.
 RUNNER_PATH_KEYS=(RUNNER_QEMU_IMAGE_CACHE_DIR RUNNER_QEMU_DISK_DIR
   RUNNER_QEMU_SNAPSHOT_DIR RUNNER_STATE_DIR RUNNER_QEMU_SSH_KEY_PATH)
@@ -50,13 +59,24 @@ DIR_SET=0
 VERSION="latest"
 VERSION_SET=0
 ASSUME_YES=0
+INSECURE_HTTP=0 # --insecure-http: plain HTTP control plane or runner connection
+PROXY=0 # --proxy: also the push proxy (full, server) or only it (proxy)
+PROXY_DOMAIN=""
+APNS_KEY_FILE=""
+APNS_KEY_ID=""
+APNS_TEAM_ID=""
+FCM_KEY_FILE=""
+PUSH_APP_IDS=""
 
 # Run state
-MODE="" # components to install or update: full, server or runner
+MODE="" # components to install or update: full, server, runner or proxy
+WITH_PROXY=0 # the push proxy is installed or updated in this run
+PROXY_NEW=0  # ... and set up for the first time
 TTY=0
 SRC_DIR=""
 WORK_DIR=""
 PUBLIC_URL=""
+RUNNER_INSECURE=false # RUNNER_ALLOW_INSECURE_BACKEND of the runner
 CURRENT_STEP="Preparing"
 ROOT_SHARE_DIR=""
 DATABASE_RESET=0
@@ -68,6 +88,8 @@ SERVER_READY=0
 SERVER_FILES=0
 RUNNER_ENV=0
 RUNNER_FILES=0
+PROXY_ENV=0
+PROXY_FILES=0
 DOCKER_STATE="missing" # missing, down or up
 CP_CONTAINERS=()
 CP_RUNNING=0
@@ -75,6 +97,10 @@ CP_VOLUMES=()
 CP_NETWORKS=()
 CP_IMAGES=()
 CP_DATA=0
+PUSH_CONTAINERS=()
+PUSH_RUNNING=0
+PUSH_VOLUMES=()
+PUSH_NETWORKS=()
 LIBVIRT_STATE="missing" # missing, down or up
 VM_DOMAINS=()
 VM_RUNNING=0
@@ -94,28 +120,45 @@ Actions (asked interactively when omitted):
   server     Install the control plane only: backend, web app, PostgreSQL, Redis,
              HTTPS proxy
   runner     Install a runner only, connected to an existing control plane
+  proxy      Install the push proxy only (implies --proxy)
   update     Update what is installed; configuration and data are kept
   uninstall  Remove OpenCuria completely: workspaces, images, database, files
 
 On a host that already runs OpenCuria the installer offers update and uninstall;
-without a terminal it updates. Updates stay on the installed version (latest, dev
-or a commit) unless --version or --dev selects another.
+without a terminal it updates. Updates stay on the installed version (latest, dev,
+a release tag or a commit) unless --version or --dev selects another, and include
+the push proxy when it is installed.
 
 Options:
   --domain NAME          Public domain; HTTPS via Let's Encrypt (DNS must point
-                         here, ports 80/443 open). An IP address or no domain
-                         serves plain HTTP on port 80.
+                         here, ports 80/443 open). Required unless
+                         --insecure-http is given.
+  --insecure-http        Accept plain HTTP: a control plane on this host's IP
+                         address, or a runner connecting to an http:// URL.
+                         Passwords and tokens then cross the network unencrypted.
   --admin-email EMAIL    First admin account (new control planes)
   --admin-password PASS  Its password (default: generated and printed once)
   --url URL              Runner: control plane URL, e.g. https://opencuria.example.com
   --token TOKEN          Runner: token from Settings > Runners > Register Runner
   --dir PATH             Installation directory (default: /opt/opencuria)
-  --version VERSION      Image tag / commit to install (default: the installed
-                         version, else latest)
+  --version VERSION      latest, dev, a release tag (v1.0.0) or the short
+                         (7-character) SHA of a main or dev commit to install
+                         (default: the installed version, else latest)
   --dev                  Follow the development branch (same as --version dev)
   -y, --yes              Never prompt; fail when a required value is missing.
                          Required to uninstall without a terminal.
   -h, --help             Show this help
+
+Push proxy (relays end-to-end encrypted mobile push; needs the app's APNs/FCM keys):
+  --proxy                Also install the push proxy with full or server, or add it
+                         to an installed control plane with update
+  --proxy-domain NAME    Its own domain; HTTPS via Let's Encrypt (DNS must point here)
+  --apns-key FILE        iOS: APNs auth key (.p8) of the team that signs the app
+  --apns-key-id ID       Its key ID (default: from the name AuthKey_<ID>.p8)
+  --apns-team-id ID      The Apple team ID
+  --fcm-key FILE         Android: service account JSON of the app's Firebase project
+  --push-app-ids LIST    Bundle IDs / package names it serves, comma-separated
+                         (default: ${PUSH_APP_IDS_DEFAULT})
 EOF
 }
 
@@ -186,6 +229,22 @@ confirm() {
   [[ ! "${reply}" =~ ^[Nn] ]]
 }
 
+# allow_plain_http REASON: continue only with --insecure-http or an explicit
+# "yes" on the terminal; plain HTTP exposes passwords and tokens in transit.
+allow_plain_http() {
+  local reply=""
+  [[ "${INSECURE_HTTP}" -eq 0 ]] || return 0
+  if [[ "${TTY}" -eq 1 ]]; then
+    warn "$1: passwords and tokens would cross the network unencrypted."
+    read -r -p "Use plain HTTP anyway? [y/N]: " reply </dev/tty || true
+    if [[ "${reply}" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+      INSECURE_HTTP=1
+      return 0
+    fi
+  fi
+  die "$1. Use a domain for HTTPS (--domain) or an https:// URL (--url), or pass --insecure-http to accept plain HTTP."
+}
+
 # -- helpers ---------------------------------------------------------------
 
 random_string() { # random_string LENGTH, alphanumeric
@@ -227,6 +286,22 @@ lines_to() {
   done <<<"$2"
 }
 
+# require_env FILE KEY...: stop unless every KEY has a value in FILE.
+require_env() {
+  local file="$1" key
+  shift
+  for key in "$@"; do
+    [[ -n "$(env_value "${file}" "${key}")" ]] ||
+      die "${file} has no ${key}. Restore the file from your backup, or uninstall OpenCuria to start over."
+  done
+}
+
+bare_domain() { # bare_domain VALUE: VALUE without scheme and trailing slash
+  local domain="${1#http://}"
+  domain="${domain#https://}"
+  printf '%s' "${domain%/}"
+}
+
 json_escape() {
   local s="${1//\\/\\\\}"
   printf '%s' "${s//\"/\\\"}"
@@ -246,6 +321,10 @@ plural() { # plural COUNT WORD -> "1 VM", "2 VMs"
 
 compose() { (cd "${INSTALL_DIR}" && docker compose "$@"); }
 
+push_dir() { printf '%s/push-proxy' "${INSTALL_DIR}"; }
+
+push_compose() { (cd "$(push_dir)" && docker compose "$@"); }
+
 cleanup() { [[ -z "${WORK_DIR}" ]] || rm -rf "${WORK_DIR}"; }
 
 has_systemd() { command -v systemctl >/dev/null && [[ -d /run/systemd/system ]]; }
@@ -254,52 +333,47 @@ has_systemd() { command -v systemctl >/dev/null && [[ -d /run/systemd/system ]];
 
 docker_ready() { timeout 30 docker info >/dev/null 2>&1; }
 
-# start_docker ENABLE: start the daemon; with ENABLE=1 also at boot.
-start_docker() {
-  docker_ready && return 0
-  has_systemd || die "Docker is not running. Start it and run the installer again."
-  info "Starting Docker"
-  local out deadline=$((SECONDS + 90))
-  if [[ "$1" -eq 1 ]]; then
-    out="$(systemctl enable --now docker.service 2>&1)" ||
-      die "Docker is not running and could not be started: ${out}"
+# start_daemon NAME READY UNIT ENABLE: start UNIT (with ENABLE=1 also at boot)
+# unless READY already succeeds, then wait until it does.
+start_daemon() {
+  local name="$1" ready="$2" unit="$3" out deadline=$((SECONDS + 90))
+  "${ready}" && return 0
+  has_systemd || die "${name} is not running. Start it and run the installer again."
+  info "Starting ${name}"
+  if [[ "$4" -eq 1 ]]; then
+    out="$(systemctl enable --now "${unit}.service" 2>&1)" ||
+      die "${name} is not running and could not be started: ${out}"
   else
-    out="$(systemctl start docker.service 2>&1)" ||
-      die "Docker is not running and could not be started: ${out}"
+    out="$(systemctl start "${unit}.service" 2>&1)" ||
+      die "${name} is not running and could not be started: ${out}"
   fi
-  until docker_ready; do
+  until "${ready}"; do
     ((SECONDS < deadline)) ||
-      die "Docker did not become ready. Check: systemctl status docker; journalctl -u docker"
+      die "${name} did not become ready. Check: systemctl status ${unit}; journalctl -u ${unit}"
     sleep 2
   done
 }
+
+start_docker() { start_daemon Docker docker_ready docker "$1"; } # start_docker ENABLE
 
 virsh_() { timeout 120 virsh -q -c "${LIBVIRT_URI}" "$@"; }
 
 libvirt_ready() { timeout 30 virsh -q -c "${LIBVIRT_URI}" list --name >/dev/null 2>&1; }
 
+# Modular libvirt installs run virtqemud instead of libvirtd.
 start_libvirt() {
-  libvirt_ready && return 0
-  has_systemd || die "libvirt is not running. Start it and run the installer again."
-  info "Starting libvirt"
-  local unit=libvirtd out deadline=$((SECONDS + 90))
-  if ! systemctl cat libvirtd.service >/dev/null 2>&1 &&
+  local unit=libvirtd
+  if has_systemd && ! systemctl cat libvirtd.service >/dev/null 2>&1 &&
     systemctl cat virtqemud.service >/dev/null 2>&1; then
     unit=virtqemud
   fi
-  out="$(systemctl start "${unit}.service" 2>&1)" ||
-    die "libvirt is not running and could not be started: ${out}"
-  until libvirt_ready; do
-    ((SECONDS < deadline)) ||
-      die "libvirt did not become ready. Check: systemctl status ${unit}"
-    sleep 2
-  done
+  start_daemon libvirt libvirt_ready "${unit}" 0
 }
 
 # -- state detection -----------------------------------------------------------
 
-# A runner unit written by an earlier run names its directory; use it when no
-# --dir was passed and the default directory holds no installation.
+# The runner unit names the installation directory; use it when no --dir was
+# passed and the default directory holds no installation.
 resolve_install_dir() {
   [[ "${DIR_SET}" -eq 0 && -f "${RUNNER_UNIT}" ]] || return 0
   [[ ! -e "${INSTALL_DIR}/.env" && ! -d "${INSTALL_DIR}/runner" ]] || return 0
@@ -330,7 +404,7 @@ recover_runner_swap() {
 
 detect_files() {
   SERVER_ENV=0 SERVER_READY=0 SERVER_FILES=0 RUNNER_ENV=0 RUNNER_FILES=0
-  LEFTOVER_PATHS=()
+  PROXY_ENV=0 PROXY_FILES=0 LEFTOVER_PATHS=()
   if [[ -f "${INSTALL_DIR}/.env" ]]; then SERVER_ENV=1; fi
   if [[ -f "${INSTALL_DIR}/.bootstrapped" ]]; then SERVER_READY=1; fi
   if [[ -e "${INSTALL_DIR}/compose.yml" || -e "${INSTALL_DIR}/Caddyfile" ||
@@ -342,40 +416,55 @@ detect_files() {
     -d "${INSTALL_DIR}/runner.old" || -e "${RUNNER_UNIT}" || -L "${RUNNER_UNIT}" ]]; then
     RUNNER_FILES=1
   fi
+  if [[ -f "$(push_dir)/.env" ]]; then PROXY_ENV=1; fi
+  if [[ -d "$(push_dir)" ]]; then PROXY_FILES=1; fi
   local path
   for path in "${DATA_DIR}" "${STATE_DIR}" "${ROOT_SHARE_DIR}"; do
     if [[ -e "${path}" ]]; then LEFTOVER_PATHS+=("${path}"); fi
   done
 }
 
+# detect_project PROJECT CONTAINERS RUNNING VOLUMES NETWORKS [VOLUME...]: the
+# Docker resources of a Compose project into the named variables; the named
+# volumes count even when they lost their Compose labels.
+detect_project() {
+  local _dp_project="$1" _dp_label="label=com.docker.compose.project=$1" _dp_out
+  local _dp_running=() _dp_volume
+  local -n _dp_containers="$2" _dp_count="$3" _dp_volumes="$4" _dp_networks="$5"
+  shift 5
+  _dp_out="$(docker container ls -aq --filter "${_dp_label}")" ||
+    die "Could not list Docker containers."
+  lines_to _dp_containers "${_dp_out}"
+  _dp_out="$(docker container ls -q --filter "${_dp_label}" --filter status=running)" ||
+    die "Could not list Docker containers."
+  lines_to _dp_running "${_dp_out}"
+  _dp_count="${#_dp_running[@]}"
+  _dp_out="$(docker volume ls -q --filter "${_dp_label}")" || die "Could not list Docker volumes."
+  for _dp_volume in "$@"; do
+    if docker volume inspect "${_dp_project}_${_dp_volume}" >/dev/null 2>&1; then
+      _dp_out+=$'\n'"${_dp_project}_${_dp_volume}"
+    fi
+  done
+  lines_to _dp_volumes "${_dp_out}"
+  _dp_out="$(docker network ls -q --filter "${_dp_label}")" || die "Could not list Docker networks."
+  lines_to _dp_networks "${_dp_out}"
+}
+
 detect_docker() {
   DOCKER_STATE=missing CP_CONTAINERS=() CP_RUNNING=0 CP_VOLUMES=() CP_NETWORKS=() CP_IMAGES=()
-  CP_DATA=0
+  CP_DATA=0 PUSH_CONTAINERS=() PUSH_RUNNING=0 PUSH_VOLUMES=() PUSH_NETWORKS=()
   command -v docker >/dev/null || return 0
   DOCKER_STATE=down
   docker_ready || return 0
   DOCKER_STATE=up
-  local out running=() volume
-  out="$(docker container ls -aq --filter "${COMPOSE_LABEL}")" ||
-    die "Could not list Docker containers."
-  lines_to CP_CONTAINERS "${out}"
-  out="$(docker container ls -q --filter "${COMPOSE_LABEL}" --filter status=running)" ||
-    die "Could not list Docker containers."
-  lines_to running "${out}"
-  CP_RUNNING="${#running[@]}"
-  out="$(docker volume ls -q --filter "${COMPOSE_LABEL}")" || die "Could not list Docker volumes."
-  # Also by name: a volume without compose labels still holds the data.
-  for volume in pgdata redisdata backend-runtime caddy-data caddy-config; do
-    if docker volume inspect "${COMPOSE_PROJECT}_${volume}" >/dev/null 2>&1; then
-      out+=$'\n'"${COMPOSE_PROJECT}_${volume}"
-    fi
-  done
-  lines_to CP_VOLUMES "${out}"
+  detect_project "${COMPOSE_PROJECT}" CP_CONTAINERS CP_RUNNING CP_VOLUMES CP_NETWORKS \
+    pgdata redisdata backend-runtime caddy-data caddy-config
   if [[ " ${CP_VOLUMES[*]-} " == *" ${DB_VOLUME} "* ]]; then CP_DATA=1; fi
-  out="$(docker network ls -q --filter "${COMPOSE_LABEL}")" || die "Could not list Docker networks."
-  lines_to CP_NETWORKS "${out}"
-  out="$(docker image ls -q --filter "reference=${OPENCURIA_IMAGES[0]}" \
-    --filter "reference=${OPENCURIA_IMAGES[1]}")" || die "Could not list Docker images."
+  detect_project "${PUSH_PROJECT}" PUSH_CONTAINERS PUSH_RUNNING PUSH_VOLUMES PUSH_NETWORKS \
+    caddy-data caddy-config
+  local filters=() image out
+  for image in "${OPENCURIA_IMAGES[@]}"; do filters+=(--filter "reference=${image}"); done
+  out="$(docker image ls -q "${filters[@]}")" || die "Could not list Docker images."
   lines_to CP_IMAGES "${out}"
 }
 
@@ -402,20 +491,40 @@ server_installed() {
 
 runner_installed() { [[ "${RUNNER_ENV}" -eq 1 || "${RUNNER_FILES}" -eq 1 ]]; }
 
+proxy_installed() {
+  [[ "${PROXY_ENV}" -eq 1 || "${PROXY_FILES}" -eq 1 || "${#PUSH_CONTAINERS[@]}" -gt 0 ||
+    "${#PUSH_VOLUMES[@]}" -gt 0 ]]
+}
+
+with_server() { [[ "${MODE}" == full || "${MODE}" == server ]]; }
+with_runner() { [[ "${MODE}" == full || "${MODE}" == runner ]]; }
+
+# Next to a control plane, its Caddy (or the admin's reverse proxy) owns ports
+# 80/443 and serves the push proxy's domain; alone, the push proxy runs a Caddy.
+proxy_colocated() { with_server || server_installed; }
+
+# Whether the control plane runs the bundled Caddy (profile proxy); a new one does.
+server_caddy() {
+  [[ -f "${INSTALL_DIR}/.env" ]] || { with_server; return; }
+  [[ ",$(env_value "${INSTALL_DIR}/.env" COMPOSE_PROFILES)," == *,proxy,* ]]
+}
+
+proxy_behind_server_caddy() { proxy_colocated && server_caddy; }
+
 # Workspace VMs, networks or storage without an installed runner.
 has_leftovers() {
   [[ "${#VM_DOMAINS[@]}" -gt 0 || "${#VM_NETWORKS[@]}" -gt 0 || "${#LEFTOVER_PATHS[@]}" -gt 0 ]]
 }
 
-server_status() {
+containers_status() { # containers_status RUNNING TOTAL
   case "${DOCKER_STATE}" in
     missing) printf 'Docker is not installed' ;;
     down) printf 'Docker is not running' ;;
     up)
-      if [[ "${#CP_CONTAINERS[@]}" -eq 0 ]]; then
+      if [[ "$2" -eq 0 ]]; then
         printf 'no containers'
       else
-        printf '%s of %s running' "${CP_RUNNING}" "$(plural "${#CP_CONTAINERS[@]}" container)"
+        printf '%s of %s running' "$1" "$(plural "$2" container)"
       fi
       ;;
   esac
@@ -437,7 +546,12 @@ show_installation() {
   printf '\nOpenCuria is installed on this host:\n' >&2
   if server_installed; then
     url="$(env_value "${INSTALL_DIR}/.env" PUBLIC_URL)"
-    info "Control plane  ${url:-${INSTALL_DIR}} ($(server_status))"
+    info "Control plane  ${url:-${INSTALL_DIR}} ($(containers_status "${CP_RUNNING}" "${#CP_CONTAINERS[@]}"))"
+  fi
+  if proxy_installed; then
+    url="$(env_value "$(push_dir)/.env" PUSH_PROXY_DOMAIN)"
+    url="${url:+https://${url}}"
+    info "Push proxy     ${url:-$(push_dir)} ($(containers_status "${PUSH_RUNNING}" "${#PUSH_CONTAINERS[@]}"))"
   fi
   if runner_installed; then
     url="$(env_value "${INSTALL_DIR}/runner/.env" RUNNER_BACKEND_URL)"
@@ -459,7 +573,7 @@ show_installation() {
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      full | server | runner | update | uninstall)
+      full | server | runner | proxy | update | uninstall)
         [[ -z "${ACTION}" ]] || die "Pass only one action, not both ${ACTION} and $1."
         ACTION="$1"
         ;;
@@ -471,13 +585,28 @@ parse_args() {
       --dir) INSTALL_DIR="${2?--dir needs a value}" DIR_SET=1; shift ;;
       --version) VERSION="${2?--version needs a value}" VERSION_SET=1; shift ;;
       --dev) VERSION=dev VERSION_SET=1 ;;
+      --insecure-http) INSECURE_HTTP=1 ;;
+      --proxy) PROXY=1 ;;
+      # The push proxy's settings imply --proxy.
+      --proxy-domain) PROXY_DOMAIN="${2?--proxy-domain needs a value}" PROXY=1; shift ;;
+      --apns-key) APNS_KEY_FILE="${2?--apns-key needs a value}" PROXY=1; shift ;;
+      --apns-key-id) APNS_KEY_ID="${2?--apns-key-id needs a value}" PROXY=1; shift ;;
+      --apns-team-id) APNS_TEAM_ID="${2?--apns-team-id needs a value}" PROXY=1; shift ;;
+      --fcm-key) FCM_KEY_FILE="${2?--fcm-key needs a value}" PROXY=1; shift ;;
+      --push-app-ids) PUSH_APP_IDS="${2?--push-app-ids needs a value}" PROXY=1; shift ;;
       -y | --yes) ASSUME_YES=1 ;;
       -h | --help) usage; exit 0 ;;
       *) die "Unknown argument: $1 (see --help)" ;;
     esac
     shift
   done
+  if [[ "${ACTION}" == proxy ]]; then PROXY=1; fi
+  if [[ "${PROXY}" -eq 1 && ( "${ACTION}" == runner || "${ACTION}" == uninstall ) ]]; then
+    die "--proxy adds the push proxy to full, server or update; the proxy action installs it on its own."
+  fi
   [[ "${VERSION}" =~ ^[A-Za-z0-9._-]+$ ]] || die "Invalid --version: ${VERSION}"
+  # CI tags commit images with the short SHA.
+  if [[ "${VERSION}" =~ ^[0-9a-f]{40}$ ]]; then VERSION="${VERSION:0:7}"; fi
   while [[ "${INSTALL_DIR}" == */ ]]; do INSTALL_DIR="${INSTALL_DIR%/}"; done
   # At least two path components: uninstall deletes the installer's files there.
   [[ "${INSTALL_DIR}" =~ ^/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+$ && "${INSTALL_DIR}" != *..* ]] ||
@@ -491,6 +620,8 @@ resolve_version() {
   INSTALLED_VERSION="$(env_value "${INSTALL_DIR}/.env" OPENCURIA_TAG)"
   [[ -n "${INSTALLED_VERSION}" ]] ||
     INSTALLED_VERSION="$(env_value "${INSTALL_DIR}/runner/.env" OPENCURIA_TAG)"
+  [[ -n "${INSTALLED_VERSION}" ]] ||
+    INSTALLED_VERSION="$(env_value "$(push_dir)/.env" PUSH_PROXY_TAG)"
   [[ "${INSTALLED_VERSION}" =~ ^[A-Za-z0-9._-]+$ ]] || INSTALLED_VERSION=""
   if [[ "${VERSION_SET}" -eq 0 && -n "${INSTALLED_VERSION}" ]]; then
     VERSION="${INSTALLED_VERSION}"
@@ -502,7 +633,7 @@ choose_action() {
   if [[ -n "${ACTION}" ]]; then
     return 0
   fi
-  if server_installed || runner_installed; then
+  if server_installed || runner_installed || proxy_installed; then
     if [[ "${TTY}" -eq 0 ]]; then
       ACTION=update
       info "OpenCuria is installed; updating it (pass uninstall to remove it)."
@@ -514,6 +645,9 @@ choose_action() {
       latest) target="the latest version" ;;
       dev) target="the latest dev build" ;;
     esac
+    if [[ "${PROXY}" -eq 1 ]] && server_installed && ! proxy_installed; then
+      target+=" and add the push proxy"
+    fi
     cat >/dev/tty <<EOF
 
 What do you want to do?
@@ -534,7 +668,18 @@ EOF
   if has_leftovers; then
     warn "Found remains of an earlier installation (workspace VMs or runner data). To remove them first: curl -fsSL ${INSTALL_URL} | sudo bash -s -- uninstall"
   fi
-  cat >/dev/tty <<'EOF'
+  if [[ "${PROXY}" -eq 1 ]]; then
+    cat >/dev/tty <<'EOF'
+
+What should this host run?
+  1) Everything: control plane, push proxy and a runner, wired together
+  2) Control plane and push proxy: backend, web app, database, HTTPS proxy, push proxy
+  3) Runner only: connect this host to an existing control plane
+  4) Push proxy only: relay mobile push for OpenCuria servers
+
+EOF
+  else
+    cat >/dev/tty <<'EOF'
 
 What should this host run?
   1) Everything: control plane and a runner, wired together
@@ -542,11 +687,13 @@ What should this host run?
   3) Runner only: connect this host to an existing control plane
 
 EOF
+  fi
   ask choice "Choice" 1
   case "${choice}" in
     1) ACTION=full ;;
     2) ACTION=server ;;
-    3) ACTION=runner ;;
+    3) ACTION=runner PROXY=0 ;;
+    4) [[ "${PROXY}" -eq 1 ]] || die "Invalid choice: ${choice}"; ACTION=proxy ;;
     *) die "Invalid choice: ${choice}" ;;
   esac
 }
@@ -554,11 +701,11 @@ EOF
 # -- questions -------------------------------------------------------------------
 
 validate_server_env() {
-  local env_file="${INSTALL_DIR}/.env" key
-  for key in PUBLIC_URL DJANGO_SECRET_KEY DB_PASSWORD CREDENTIAL_ENCRYPTION_KEY; do
-    [[ -n "$(env_value "${env_file}" "${key}")" ]] ||
-      die "${env_file} has no ${key}. Restore the file from your backup, or uninstall OpenCuria to start over."
-  done
+  local env_file="${INSTALL_DIR}/.env"
+  # Every 1.0 control plane has a Redis password.
+  [[ -n "$(env_value "${env_file}" REDIS_PASSWORD)" ]] ||
+    die "This control plane predates OpenCuria 1.0 and cannot be updated: uninstall it (curl -fsSL ${INSTALL_URL} | sudo bash -s -- uninstall) and install fresh."
+  require_env "${env_file}" PUBLIC_URL DJANGO_SECRET_KEY DB_PASSWORD CREDENTIAL_ENCRYPTION_KEY
 }
 
 collect_server_settings() {
@@ -578,14 +725,18 @@ collect_server_settings() {
       die "Found the control plane database (Docker volume ${DB_VOLUME}) but not ${INSTALL_DIR}/.env, which holds its password and encryption key. Restore .env from your backup, or uninstall OpenCuria to start over."
     fi
     if [[ "${DOMAIN_SET}" -eq 0 ]]; then
-      ask DOMAIN "Domain pointing to this host (empty: plain HTTP on $(detect_ip))"
+      ask DOMAIN "Domain pointing to this host, for HTTPS"
     fi
-    DOMAIN="${DOMAIN#http://}"
-    DOMAIN="${DOMAIN#https://}"
-    DOMAIN="${DOMAIN%/}"
-    [[ -n "${DOMAIN}" ]] || DOMAIN="$(detect_ip)"
+    DOMAIN="$(bare_domain "${DOMAIN}")"
+    if [[ -z "${DOMAIN}" ]]; then
+      allow_plain_http "No domain: the control plane would serve plain HTTP on $(detect_ip)"
+      DOMAIN="$(detect_ip)"
+    fi
     [[ "${DOMAIN}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] ||
       die "Invalid domain: ${DOMAIN}"
+    if [[ "$(public_url_for "${DOMAIN}")" == http://* ]]; then
+      allow_plain_http "${DOMAIN} gets no HTTPS certificate: the control plane would serve plain HTTP"
+    fi
   fi
 
   if [[ "${SERVER_READY}" -eq 0 ]]; then
@@ -626,6 +777,16 @@ collect_runner_settings() {
   BACKEND_URL="${BACKEND_URL%/}"
   [[ "${BACKEND_URL}" =~ ^(https?|wss?)://[A-Za-z0-9.:_-]+$ ]] ||
     die "Invalid control plane URL: '${BACKEND_URL}' (use https://host[:port], --url)."
+  RUNNER_INSECURE=false
+  if [[ "${BACKEND_URL}" =~ ^(http|ws):// ]] && ! loopback_url "${BACKEND_URL}"; then
+    # An update keeps the plain HTTP connection accepted at installation.
+    if [[ "${keep}" -eq 1 && "${BACKEND_URL}" == "${current_url}" &&
+      "$(env_value "${env_file}" RUNNER_ALLOW_INSECURE_BACKEND)" == true ]]; then
+      INSECURE_HTTP=1
+    fi
+    allow_plain_http "The runner would send its token unencrypted to ${BACKEND_URL}"
+    RUNNER_INSECURE=true
+  fi
 
   if [[ -z "${RUNNER_TOKEN}" ]]; then
     # The local runner of a full installation keeps its token.
@@ -647,6 +808,95 @@ collect_runner_settings() {
   [[ "${RUNNER_TOKEN}" =~ ^[A-Za-z0-9_-]{16,}$ ]] || die "This does not look like a runner token."
 }
 
+# Apps reach the push proxy over HTTPS only: a domain name, never an IP address.
+valid_proxy_domain() {
+  [[ "$1" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ &&
+    ! "$1" =~ ^[0-9.]+$ ]]
+}
+
+push_platforms() { # "iOS", "Android" or "iOS and Android"
+  local platforms=()
+  if [[ -n "${APNS_KEY_FILE}" ]]; then platforms+=(iOS); fi
+  if [[ -n "${FCM_KEY_FILE}" ]]; then platforms+=(Android); fi
+  printf '%s' "${platforms[0]}${platforms[1]:+ and ${platforms[1]}}"
+}
+
+validate_proxy_env() {
+  local dir
+  dir="$(push_dir)"
+  require_env "${dir}/.env" PUSH_PROXY_DOMAIN
+  [[ -s "${dir}/secrets/handle_keys" ]] ||
+    die "${dir}/secrets/handle_keys is missing. Restore it from your backup, or uninstall OpenCuria to start over."
+}
+
+collect_proxy_settings() {
+  if [[ "${PROXY_ENV}" -eq 1 ]]; then
+    validate_proxy_env
+    if [[ -n "${PROXY_DOMAIN}${APNS_KEY_FILE}${APNS_KEY_ID}${APNS_TEAM_ID}${FCM_KEY_FILE}${PUSH_APP_IDS}" ]]; then
+      warn "Push proxy options are ignored for an existing push proxy; its settings in $(push_dir)/.env stay."
+    fi
+    PROXY_DOMAIN="$(env_value "$(push_dir)/.env" PUSH_PROXY_DOMAIN)"
+    return 0
+  fi
+  PROXY_NEW=1
+
+  if [[ -z "${PROXY_DOMAIN}" ]]; then
+    ask PROXY_DOMAIN "Push proxy domain pointing to this host (e.g. push.example.com)"
+  fi
+  PROXY_DOMAIN="$(bare_domain "${PROXY_DOMAIN,,}")"
+  valid_proxy_domain "${PROXY_DOMAIN}" ||
+    die "The push proxy needs its own domain name (--proxy-domain); apps reach it over HTTPS only."
+  local server_host="${DOMAIN}"
+  if [[ "${SERVER_ENV}" -eq 1 ]]; then
+    server_host="$(env_value "${INSTALL_DIR}/.env" PUBLIC_URL)"
+    server_host="${server_host#*://}"
+    server_host="${server_host%%[:/]*}"
+  fi
+  if proxy_colocated && [[ "${PROXY_DOMAIN}" == "${server_host,,}" ]]; then
+    die "The push proxy needs its own domain, not the control plane's (${server_host})."
+  fi
+
+  # Interactively, ask for both platforms unless a key was passed on the command line.
+  local ask_keys=0 key_id=""
+  if [[ -z "${APNS_KEY_FILE}${FCM_KEY_FILE}" ]]; then ask_keys=1; fi
+  if [[ "${ask_keys}" -eq 1 ]]; then
+    info "The push proxy holds the push keys of the app it serves (iOS, Android or both)."
+    ask APNS_KEY_FILE "APNs auth key file, AuthKey_<ID>.p8 (empty: no iOS)"
+  fi
+  if [[ -n "${APNS_KEY_FILE}" ]]; then
+    [[ -f "${APNS_KEY_FILE}" && -r "${APNS_KEY_FILE}" ]] || die "APNs key not found: ${APNS_KEY_FILE}"
+    grep -q -- '-----BEGIN PRIVATE KEY-----' "${APNS_KEY_FILE}" ||
+      die "${APNS_KEY_FILE} is not an APNs auth key (.p8)."
+    if [[ "${APNS_KEY_FILE##*/}" =~ ^AuthKey_([A-Z0-9]{10})\.p8$ ]]; then
+      key_id="${BASH_REMATCH[1]}"
+    fi
+    [[ -n "${APNS_KEY_ID}" ]] || ask APNS_KEY_ID "APNs key ID" "${key_id}"
+    [[ -n "${APNS_TEAM_ID}" ]] || ask APNS_TEAM_ID "Apple team ID"
+    [[ "${APNS_KEY_ID}" =~ ^[A-Z0-9]{10}$ ]] ||
+      die "A valid APNs key ID (10 characters) is required (--apns-key-id)."
+    [[ "${APNS_TEAM_ID}" =~ ^[A-Z0-9]{10}$ ]] ||
+      die "A valid Apple team ID (10 characters) is required (--apns-team-id)."
+  fi
+  if [[ "${ask_keys}" -eq 1 ]]; then
+    ask FCM_KEY_FILE "Firebase service account file, .json (empty: no Android)"
+  fi
+  if [[ -n "${FCM_KEY_FILE}" ]]; then
+    [[ -f "${FCM_KEY_FILE}" && -r "${FCM_KEY_FILE}" ]] ||
+      die "Firebase service account not found: ${FCM_KEY_FILE}"
+    { grep -q '"private_key"' "${FCM_KEY_FILE}" && grep -q '"client_email"' "${FCM_KEY_FILE}"; } ||
+      die "${FCM_KEY_FILE} is not a Firebase service account (JSON with client_email and private_key)."
+  fi
+  [[ -n "${APNS_KEY_FILE}${FCM_KEY_FILE}" ]] ||
+    die "The push proxy needs an APNs key (--apns-key) and/or a Firebase service account (--fcm-key)."
+
+  if [[ -z "${PUSH_APP_IDS}" ]]; then
+    ask PUSH_APP_IDS "App IDs it serves (bundle IDs / package names)" "${PUSH_APP_IDS_DEFAULT}"
+  fi
+  PUSH_APP_IDS="${PUSH_APP_IDS// /}"
+  [[ "${PUSH_APP_IDS}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$ ]] ||
+    die "Invalid app IDs: ${PUSH_APP_IDS} (comma-separated bundle IDs / package names, --push-app-ids)."
+}
+
 check_runner_host() {
   [[ "$(uname -m)" == "x86_64" ]] || die "The runner needs an x86_64 host."
   [[ -e /dev/kvm ]] ||
@@ -656,13 +906,15 @@ check_runner_host() {
 }
 
 check_ports_free() {
-  # Our own proxy may hold the ports of an earlier, unfinished installation.
-  [[ "${SERVER_ENV}" -eq 0 && "${#CP_CONTAINERS[@]}" -eq 0 ]] || return 0
+  # Our own proxies may hold the ports of an earlier, unfinished installation.
+  [[ "${SERVER_ENV}" -eq 0 && "${#CP_CONTAINERS[@]}" -eq 0 && "${PROXY_ENV}" -eq 0 &&
+    "${#PUSH_CONTAINERS[@]}" -eq 0 ]] || return 0
   command -v ss >/dev/null || return 0
-  local port
+  local port hint="run the control plane behind your own reverse proxy (README)"
+  with_server || hint="run the push proxy behind your own reverse proxy (push-proxy/README.md)"
   for port in 80 443; do
     if ss -Hltn "( sport = :${port} )" | grep -q .; then
-      die "Port ${port} is already in use. Free it, or run the control plane behind your own reverse proxy (README)."
+      die "Port ${port} is already in use. Free it, or ${hint}."
     fi
   done
 }
@@ -671,6 +923,13 @@ check_backend_reachable() {
   local url="${BACKEND_URL/#ws/http}/api/v1/health/" # ws(s):// speaks http(s) too
   curl -fsS --max-time 15 -o /dev/null "${url}" ||
     die "Cannot reach the control plane at ${url} from this host."
+}
+
+# loopback_url URL: whether URL points at this host (localhost or 127.0.0.0/8).
+loopback_url() {
+  local host="${1#*://}"
+  host="${host%%:*}"
+  [[ "${host}" == localhost || "${host}" =~ ^127\.[0-9.]+$ ]]
 }
 
 public_url_for() {
@@ -686,7 +945,7 @@ summarize_plan() {
   if [[ "${ACTION}" == update ]]; then
     info "Update to ${VERSION}; configuration and data are kept"
   fi
-  if [[ "${MODE}" != runner ]]; then
+  if with_server; then
     if [[ "${SERVER_ENV}" -eq 1 ]]; then
       info "Control plane in ${INSTALL_DIR}: images ${VERSION}, $(env_value "${INSTALL_DIR}/.env" PUBLIC_URL)"
     else
@@ -694,16 +953,26 @@ summarize_plan() {
     fi
     [[ "${SERVER_READY}" -eq 1 ]] || info "Admin: ${ADMIN_EMAIL}"
   fi
-  if [[ "${MODE}" != server ]]; then
+  if [[ "${WITH_PROXY}" -eq 1 ]]; then
+    if [[ "${PROXY_NEW}" -eq 1 ]]; then
+      info "Push proxy in $(push_dir): https://${PROXY_DOMAIN}, for $(push_platforms) apps ${PUSH_APP_IDS}"
+      if proxy_behind_server_caddy; then
+        info "The control plane serves the push proxy's domain and sends mobile push through it"
+      fi
+    else
+      info "Push proxy in $(push_dir): image ${VERSION}, https://${PROXY_DOMAIN}"
+    fi
+  fi
+  if with_runner; then
     info "Runner in ${INSTALL_DIR}/runner: connects to ${BACKEND_URL}"
   fi
   if [[ "${DATABASE_RESET}" -eq 1 ]]; then
     warn "The database volume ${DB_VOLUME} is missing: a new, empty database is created."
   fi
   if [[ "${INSTALLED_VERSION}" == dev && "${VERSION}" != dev ]]; then
-    warn "Leaving dev for ${VERSION}: the database keeps the migrations dev applied. Downgrades are not supported; if ${VERSION} lacks them, the control plane may not start."
+    warn "Leaving dev for ${VERSION}: downgrades are not supported; if dev migrated the database further, the control plane refuses to start."
   fi
-  if [[ "${MODE}" != server && "${RUNNER_FILES}" -eq 1 ]]; then
+  if with_runner && [[ "${RUNNER_FILES}" -eq 1 ]]; then
     warn "Updating restarts the runner; running agent commands are interrupted."
   fi
   confirm "Continue?" || die "Aborted; nothing was changed."
@@ -711,16 +980,17 @@ summarize_plan() {
 
 # -- source ----------------------------------------------------------------------
 
+source_tree() { [[ -f "$1/install.sh" && -f "$1/compose.yml" && -d "$1/runner" ]]; }
+
 fetch_source() {
   local ref="${VERSION}"
   [[ "${ref}" != "latest" ]] || ref="main"
-  local url="${OPENCURIA_SOURCE_URL:-https://github.com/${REPO}/archive/${ref}.tar.gz}"
+  local url="https://github.com/${REPO}/archive/${ref}.tar.gz"
   WORK_DIR="$(mktemp -d)"
   info "Downloading ${url}"
   curl -fsSL "${url}" | tar -xz -C "${WORK_DIR}" --strip-components=1 ||
     die "Could not download OpenCuria ${ref} from ${url}."
-  [[ -f "${WORK_DIR}/compose.yml" && -d "${WORK_DIR}/runner" ]] ||
-    die "The download from ${url} is not an OpenCuria source archive."
+  source_tree "${WORK_DIR}" || die "The download from ${url} is not an OpenCuria source archive."
   SRC_DIR="${WORK_DIR}"
 }
 
@@ -731,14 +1001,22 @@ run_versioned_installer() {
   local args=() status=0
   step "Fetching OpenCuria ${VERSION}"
   fetch_source
-  [[ -f "${SRC_DIR}/install.sh" ]] || return 0
-  # Older installers know --version but not --dev.
   args=("${ACTION}" --dir "${INSTALL_DIR}" --version "${VERSION}")
   if [[ "${DOMAIN_SET}" -eq 1 ]]; then args+=(--domain "${DOMAIN}"); fi
   if [[ -n "${ADMIN_EMAIL}" ]]; then args+=(--admin-email "${ADMIN_EMAIL}"); fi
   if [[ -n "${ADMIN_PASSWORD}" ]]; then args+=(--admin-password "${ADMIN_PASSWORD}"); fi
   if [[ -n "${BACKEND_URL}" ]]; then args+=(--url "${BACKEND_URL}"); fi
   if [[ -n "${RUNNER_TOKEN}" ]]; then args+=(--token "${RUNNER_TOKEN}"); fi
+  if [[ "${INSECURE_HTTP}" -eq 1 ]]; then args+=(--insecure-http); fi
+  if [[ "${PROXY}" -eq 1 ]]; then
+    args+=(--proxy)
+    if [[ -n "${PROXY_DOMAIN}" ]]; then args+=(--proxy-domain "${PROXY_DOMAIN}"); fi
+    if [[ -n "${APNS_KEY_FILE}" ]]; then args+=(--apns-key "${APNS_KEY_FILE}"); fi
+    if [[ -n "${APNS_KEY_ID}" ]]; then args+=(--apns-key-id "${APNS_KEY_ID}"); fi
+    if [[ -n "${APNS_TEAM_ID}" ]]; then args+=(--apns-team-id "${APNS_TEAM_ID}"); fi
+    if [[ -n "${FCM_KEY_FILE}" ]]; then args+=(--fcm-key "${FCM_KEY_FILE}"); fi
+    if [[ -n "${PUSH_APP_IDS}" ]]; then args+=(--push-app-ids "${PUSH_APP_IDS}"); fi
+  fi
   if [[ "${ASSUME_YES}" -eq 1 ]]; then args+=(--yes); fi
   # Ctrl-C reaches both shells; the versioned installer reports it.
   trap : INT TERM
@@ -750,8 +1028,7 @@ run_versioned_installer() {
 use_installer_source() {
   local dir="${OPENCURIA_INSTALLER_SOURCE:-}"
   [[ -n "${dir}" ]] || return 0
-  [[ -f "${dir}/compose.yml" && -d "${dir}/runner" ]] ||
-    die "OPENCURIA_INSTALLER_SOURCE=${dir} is not an OpenCuria source tree."
+  source_tree "${dir}" || die "OPENCURIA_INSTALLER_SOURCE=${dir} is not an OpenCuria source tree."
   SRC_DIR="${dir}"
 }
 
@@ -770,6 +1047,16 @@ ensure_docker() {
   start_docker 1
 }
 
+# The end-to-end encrypted push proxy the control plane sends mobile push through:
+# the one on this host, else the proxy of the published app. Empty turns push off.
+push_proxy_url() {
+  if [[ "${WITH_PROXY}" -eq 1 ]]; then
+    printf 'https://%s' "${PROXY_DOMAIN}"
+  else
+    printf 'https://push.opencuria.dev'
+  fi
+}
+
 write_server_env() {
   local env_file="${INSTALL_DIR}/.env"
   install -m 600 /dev/null "${env_file}"
@@ -782,20 +1069,61 @@ PUBLIC_URL=$(public_url_for "${DOMAIN}")
 DJANGO_ALLOWED_HOSTS=${DOMAIN},127.0.0.1
 DJANGO_SECRET_KEY=$(random_string 64)
 DB_PASSWORD=$(random_string 32)
+REDIS_PASSWORD=$(random_string 32)
 CREDENTIAL_ENCRYPTION_KEY=$(fernet_key)
+PUSH_PROXY_URL=$(push_proxy_url)
 EOF
+}
+
+# The bundled Caddy's configuration. With a push proxy on this host it also serves
+# the proxy's domain (site from push-proxy/Caddyfile). The file is rewritten in
+# place: the running container bind-mounts this inode and reloads its content.
+write_caddyfile() {
+  local caddyfile="${INSTALL_DIR}/Caddyfile" tmp
+  tmp="$(mktemp)"
+  cat "${SRC_DIR}/Caddyfile" >"${tmp}"
+  if [[ "${WITH_PROXY}" -eq 1 ]]; then
+    {
+      printf '\n# Push proxy on this host (%s), added by install.sh.\n' "$(push_dir)"
+      sed -e '/^#/d' -e "s/{\\\$PUSH_PROXY_DOMAIN}/${PROXY_DOMAIN}/" "${SRC_DIR}/push-proxy/Caddyfile"
+    } >>"${tmp}"
+    grep -qxF "${PROXY_DOMAIN} {" "${tmp}" ||
+      die "Could not add the push proxy's site to ${caddyfile}."
+  fi
+  if [[ -f "${caddyfile}" && ! -L "${caddyfile}" ]]; then
+    cat "${tmp}" >"${caddyfile}"
+    chmod 644 "${caddyfile}"
+  else
+    rm -rf "${caddyfile}"
+    install -m 644 "${tmp}" "${caddyfile}"
+  fi
+  rm -f "${tmp}"
+}
+
+# Caddy reads its configuration at start; apply a changed Caddyfile without a restart.
+reload_caddy() {
+  server_caddy || return 0
+  local out
+  if ! out="$(compose exec -T proxy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1)"; then
+    printf '%s\n' "${out}" | tail -n 5 >&2
+    die "The HTTPS proxy rejected ${INSTALL_DIR}/Caddyfile (see above). Inspect: cd ${INSTALL_DIR} && docker compose logs proxy"
+  fi
 }
 
 install_control_plane() {
   step "Setting up the control plane in ${INSTALL_DIR}"
   install -d -m 755 "${INSTALL_DIR}"
-  install -d -m 700 "${INSTALL_DIR}/secrets" "${INSTALL_DIR}/secrets/push"
   install -m 644 "${SRC_DIR}/compose.yml" "${INSTALL_DIR}/compose.yml"
-  install -m 644 "${SRC_DIR}/Caddyfile" "${INSTALL_DIR}/Caddyfile"
+  local caddyfile_before=""
+  caddyfile_before="$(cat "${INSTALL_DIR}/Caddyfile" 2>/dev/null)" || true
+  write_caddyfile
   if [[ "${SERVER_ENV}" -eq 0 ]]; then
     write_server_env
   else
     set_env_value "${INSTALL_DIR}/.env" OPENCURIA_TAG "${VERSION}"
+    if [[ "${PROXY_NEW}" -eq 1 ]]; then
+      set_env_value "${INSTALL_DIR}/.env" PUSH_PROXY_URL "$(push_proxy_url)"
+    fi
   fi
   # Only a finished bootstrap marks the control plane as ready.
   [[ "${SERVER_READY}" -eq 1 ]] || rm -f "${INSTALL_DIR}/.bootstrapped"
@@ -806,6 +1134,9 @@ install_control_plane() {
   step "Starting services"
   compose up -d --remove-orphans --wait --wait-timeout 600 ||
     die "Services did not become healthy. Inspect: cd ${INSTALL_DIR} && docker compose ps && docker compose logs"
+  if [[ -n "${caddyfile_before}" && "${caddyfile_before}" != "$(cat "${INSTALL_DIR}/Caddyfile")" ]]; then
+    reload_caddy
+  fi
 
   if [[ "${SERVER_READY}" -eq 0 ]]; then
     bootstrap_control_plane
@@ -816,7 +1147,7 @@ install_control_plane() {
 bootstrap_control_plane() {
   step "Creating the admin account"
   local args=(--admin-email "${ADMIN_EMAIL}")
-  if [[ "${MODE}" != server && "${BACKEND_URL}" == "${LOCAL_BACKEND_URL}" ]]; then
+  if with_runner && [[ "${BACKEND_URL}" == "${LOCAL_BACKEND_URL}" ]]; then
     args+=(--runner-name "$(hostname -s)")
   else
     args+=(--no-runner)
@@ -833,6 +1164,105 @@ bootstrap_control_plane() {
       "${LOCAL_BACKEND_URL}/api/v1/auth/login/" ||
     die "The admin account was created but logging in with it failed."
   printf '%s\n' "${ADMIN_EMAIL}" >"${INSTALL_DIR}/.bootstrapped"
+}
+
+# -- push proxy ------------------------------------------------------------------
+
+handle_key() { head -c 64 /dev/urandom | base64 | tr -d '\n'; } # AES-256-SIV
+
+# The handle key and the provider keys go to secrets/ (secure_proxy_secrets);
+# .env holds no secret.
+write_proxy_env() {
+  local dir env_file secrets
+  dir="$(push_dir)"
+  env_file="${dir}/.env"
+  secrets="${dir}/secrets"
+  install -m 600 /dev/null "${secrets}/handle_keys"
+  handle_key >"${secrets}/handle_keys"
+  if [[ -n "${APNS_KEY_FILE}" ]]; then install -m 600 "${APNS_KEY_FILE}" "${secrets}/apns.p8"; fi
+  if [[ -n "${FCM_KEY_FILE}" ]]; then install -m 600 "${FCM_KEY_FILE}" "${secrets}/firebase.json"; fi
+  install -m 600 /dev/null "${env_file}"
+  {
+    cat <<EOF
+# Written by install.sh; compose.yml shows how each value is used. Back up this
+# file and secrets/: without secrets/handle_keys every device has to register again.
+PUSH_PROXY_TAG=${VERSION}
+PUSH_PROXY_DOMAIN=${PROXY_DOMAIN}
+EOF
+    if [[ -n "${APNS_KEY_FILE}" ]]; then
+      printf 'APNS_TEAM_ID=%s\nAPNS_KEY_ID=%s\nAPNS_PRIVATE_KEY_FILE=/run/secrets/apns.p8\nAPNS_APP_IDS=%s\n' \
+        "${APNS_TEAM_ID}" "${APNS_KEY_ID}" "${PUSH_APP_IDS}"
+    fi
+    if [[ -n "${FCM_KEY_FILE}" ]]; then
+      printf 'FCM_SERVICE_ACCOUNT_FILE=/run/secrets/firebase.json\nFCM_APP_IDS=%s\n' "${PUSH_APP_IDS}"
+    fi
+  } >"${env_file}"
+}
+
+# Only the container's user reads the keys; also repairs keys copied in by hand.
+secure_proxy_secrets() {
+  local secrets
+  secrets="$(push_dir)/secrets"
+  chown -hR "${PUSH_UID}:${PUSH_UID}" "${secrets}"
+  chmod 700 "${secrets}"
+  find "${secrets}" -type f -exec chmod 600 {} +
+}
+
+# apply_proxy_layout: which Compose files and profiles the push proxy runs with.
+apply_proxy_layout() {
+  local env_file
+  env_file="$(push_dir)/.env"
+  if proxy_behind_server_caddy; then
+    set_env_value "${env_file}" COMPOSE_FILE compose.yml:compose.colocated.yml
+    set_env_value "${env_file}" COMPOSE_PROFILES ""
+    set_env_value "${env_file}" CONTROL_PLANE_NETWORK "${COMPOSE_PROJECT}_edge"
+    return 0
+  fi
+  set_env_value "${env_file}" COMPOSE_FILE compose.yml
+  if proxy_colocated; then
+    # The admin's reverse proxy holds ports 80/443 and forwards to 127.0.0.1:8090.
+    set_env_value "${env_file}" COMPOSE_PROFILES ""
+  else
+    set_env_value "${env_file}" COMPOSE_PROFILES tls
+  fi
+}
+
+# A control plane's Caddy takes over ports 80/443 from a push proxy installed on
+# its own before.
+release_proxy_ports() {
+  [[ "${WITH_PROXY}" -eq 1 && "${PROXY_ENV}" -eq 1 ]] && proxy_behind_server_caddy || return 0
+  [[ ",$(env_value "$(push_dir)/.env" COMPOSE_PROFILES)," == *,tls,* ]] || return 0
+  step "Handing ports 80/443 of the push proxy to the control plane"
+  push_compose --profile tls rm -fs caddy ||
+    die "Could not stop the push proxy's HTTPS proxy. Inspect: cd $(push_dir) && docker compose ps"
+}
+
+install_push_proxy() {
+  local dir env_file behind=0 wanted=0
+  dir="$(push_dir)"
+  env_file="${dir}/.env"
+  step "Setting up the push proxy in ${dir}"
+  install -d -m 755 "${dir}"
+  install -m 644 "${SRC_DIR}/push-proxy/compose.yml" "${SRC_DIR}/push-proxy/compose.colocated.yml" \
+    "${SRC_DIR}/push-proxy/Caddyfile" "${dir}/"
+  install -d -m 700 "${dir}/secrets"
+  if [[ "${PROXY_NEW}" -eq 1 ]]; then write_proxy_env; fi
+  secure_proxy_secrets
+  set_env_value "${env_file}" PUSH_PROXY_TAG "${VERSION}"
+  # An installed proxy keeps its layout, including changes made to it, until it
+  # moves behind or away from a control plane's Caddy.
+  if [[ "$(env_value "${env_file}" COMPOSE_FILE)" == *compose.colocated.yml* ]]; then behind=1; fi
+  if proxy_behind_server_caddy; then wanted=1; fi
+  if [[ "${PROXY_NEW}" -eq 1 || "${behind}" -ne "${wanted}" ]]; then apply_proxy_layout; fi
+
+  step "Pulling the push proxy image"
+  push_compose pull ||
+    die "Could not pull the push proxy image (${VERSION}). Check access to ghcr.io and the version."
+  step "Starting the push proxy"
+  if ! push_compose up -d --remove-orphans --wait --wait-timeout 300; then
+    push_compose logs --no-color --tail 20 push-proxy >&2 || true
+    die "The push proxy did not become healthy (log above). Check ${env_file} and the keys in ${dir}/secrets, then run the installer again."
+  fi
 }
 
 # -- runner ----------------------------------------------------------------------
@@ -877,7 +1307,7 @@ install_runner() {
   apt_get update -qq || die "apt-get update failed (see the output above)."
   apt_get install -y -qq \
     qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients genisoimage \
-    ovmf swtpm-tools iptables openssh-client build-essential pkg-config \
+    ovmf swtpm-tools iptables nftables openssh-client build-essential pkg-config \
     libvirt-dev python3-dev python3-venv >/dev/null ||
     die "Installing the QEMU/KVM packages failed (see the output above)."
   python_ok="$(python3 -c 'import sys; print(int(sys.version_info >= (3, 10)))')"
@@ -889,7 +1319,7 @@ install_runner() {
   systemctl enable --now libvirtd >/dev/null 2>&1 ||
     die "Could not start libvirtd. Check: systemctl status libvirtd"
   # Workspace storage holds tenant data. QEMU only needs to traverse it; the
-  # runner keeps the files owner-only and tightens older ones on start.
+  # runner keeps the files in it owner-only.
   install -d -m 711 "${DATA_DIR}" "${DATA_DIR}"/{images,base-images,disks,snapshots}
 
   step "Installing the runner in ${dir}"
@@ -919,6 +1349,7 @@ install_runner() {
 
   chmod 600 "${dir}/.env"
   set_env_value "${dir}/.env" RUNNER_BACKEND_URL "${BACKEND_URL}"
+  set_env_value "${dir}/.env" RUNNER_ALLOW_INSECURE_BACKEND "${RUNNER_INSECURE}"
   set_env_value "${dir}/.env" RUNNER_API_TOKEN "${RUNNER_TOKEN}"
   set_env_value "${dir}/.env" OPENCURIA_TAG "${VERSION}" # the installer's, not the runner's
 
@@ -985,6 +1416,9 @@ uninstall_plan() {
   if [[ "${#CP_CONTAINERS[@]}" -gt 0 || "${#CP_VOLUMES[@]}" -gt 0 ]]; then
     info "Control plane: $(plural "${#CP_CONTAINERS[@]}" container), $(plural "${#CP_VOLUMES[@]}" volume) (database, files, certificates)"
   fi
+  if [[ "${#PUSH_CONTAINERS[@]}" -gt 0 || "${#PUSH_VOLUMES[@]}" -gt 0 ]]; then
+    info "Push proxy: $(plural "${#PUSH_CONTAINERS[@]}" container), $(plural "${#PUSH_VOLUMES[@]}" volume)"
+  fi
   if [[ "${#CP_IMAGES[@]}" -gt 0 ]]; then
     info "Docker images: $(plural "${#CP_IMAGES[@]}" image) of ghcr.io/opencuria"
   fi
@@ -1046,26 +1480,36 @@ stop_runner() {
   done
 }
 
+# The control plane and the push proxy: containers first, they use the networks.
 remove_control_plane() {
   [[ "${DOCKER_STATE}" == up ]] || return 0
-  [[ "${#CP_CONTAINERS[@]}" -gt 0 || "${#CP_VOLUMES[@]}" -gt 0 ||
-    "${#CP_NETWORKS[@]}" -gt 0 || "${#CP_IMAGES[@]}" -gt 0 ]] || return 0
-  step "Removing the control plane"
+  local containers=("${CP_CONTAINERS[@]}" "${PUSH_CONTAINERS[@]}")
+  local volumes=("${CP_VOLUMES[@]}" "${PUSH_VOLUMES[@]}")
+  local networks=("${PUSH_NETWORKS[@]}" "${CP_NETWORKS[@]}")
+  [[ "${#containers[@]}" -gt 0 || "${#volumes[@]}" -gt 0 ||
+    "${#networks[@]}" -gt 0 || "${#CP_IMAGES[@]}" -gt 0 ]] || return 0
+  if [[ "${#PUSH_CONTAINERS[@]}" -eq 0 && "${#PUSH_VOLUMES[@]}" -eq 0 ]]; then
+    step "Removing the control plane"
+  elif [[ "${#CP_CONTAINERS[@]}" -eq 0 && "${#CP_VOLUMES[@]}" -eq 0 ]]; then
+    step "Removing the push proxy"
+  else
+    step "Removing the control plane and the push proxy"
+  fi
   local out images=() image
-  if [[ "${#CP_CONTAINERS[@]}" -gt 0 ]]; then
-    out="$(docker container inspect --format '{{.Config.Image}}' "${CP_CONTAINERS[@]}" 2>/dev/null)" ||
+  if [[ "${#containers[@]}" -gt 0 ]]; then
+    out="$(docker container inspect --format '{{.Config.Image}}' "${containers[@]}" 2>/dev/null)" ||
       out=""
     lines_to images "${out}"
-    out="$(docker container rm -f "${CP_CONTAINERS[@]}" 2>&1)" ||
-      die "Could not remove the control plane containers: ${out}"
+    out="$(docker container rm -f "${containers[@]}" 2>&1)" ||
+      die "Could not remove the containers: ${out}"
   fi
-  if [[ "${#CP_VOLUMES[@]}" -gt 0 ]]; then
-    out="$(docker volume rm -f "${CP_VOLUMES[@]}" 2>&1)" ||
-      die "Could not remove the control plane volumes: ${out}"
+  if [[ "${#volumes[@]}" -gt 0 ]]; then
+    out="$(docker volume rm -f "${volumes[@]}" 2>&1)" ||
+      die "Could not remove the volumes: ${out}"
   fi
-  if [[ "${#CP_NETWORKS[@]}" -gt 0 ]]; then
-    out="$(docker network rm "${CP_NETWORKS[@]}" 2>&1)" ||
-      die "Could not remove the control plane network: ${out}"
+  if [[ "${#networks[@]}" -gt 0 ]]; then
+    out="$(docker network rm "${networks[@]}" 2>&1)" ||
+      die "Could not remove the networks: ${out}"
   fi
   # OpenCuria images in every tag; third-party images unless something else uses them.
   if [[ "${#CP_IMAGES[@]}" -gt 0 ]]; then
@@ -1079,8 +1523,9 @@ remove_control_plane() {
 
   detect_docker
   [[ "${DOCKER_STATE}" == up ]] || die "Docker stopped responding while removing the control plane."
-  [[ "${#CP_CONTAINERS[@]}" -eq 0 && "${#CP_VOLUMES[@]}" -eq 0 ]] ||
-    die "Still present after removal: ${CP_CONTAINERS[*]-} ${CP_VOLUMES[*]-}"
+  [[ "${#CP_CONTAINERS[@]}" -eq 0 && "${#CP_VOLUMES[@]}" -eq 0 &&
+    "${#PUSH_CONTAINERS[@]}" -eq 0 && "${#PUSH_VOLUMES[@]}" -eq 0 ]] ||
+    die "Still present after removal: ${CP_CONTAINERS[*]-} ${CP_VOLUMES[*]-} ${PUSH_CONTAINERS[*]-} ${PUSH_VOLUMES[*]-}"
   info "Removed"
 }
 
@@ -1167,6 +1612,7 @@ verify_uninstalled() {
   [[ "${DOCKER_STATE}" != up ]] || detect_docker
   [[ "${LIBVIRT_STATE}" != up ]] || detect_libvirt
   if server_installed; then left+=("control plane"); fi
+  if proxy_installed; then left+=("push proxy"); fi
   if runner_installed; then left+=("runner"); fi
   if has_leftovers; then left+=("workspace VMs or runner data"); fi
   [[ "${#left[@]}" -eq 0 ]] ||
@@ -1176,7 +1622,7 @@ verify_uninstalled() {
 uninstall() {
   # Docker and libvirt must run to see and remove containers and VMs. Start
   # them only where traces of OpenCuria point to something to remove.
-  if [[ "${DOCKER_STATE}" == down ]] && server_installed; then
+  if [[ "${DOCKER_STATE}" == down ]] && { server_installed || proxy_installed; }; then
     start_docker 0
     detect_docker
   fi
@@ -1184,7 +1630,7 @@ uninstall() {
     start_libvirt
     detect_libvirt
   fi
-  if ! server_installed && ! runner_installed && ! has_leftovers &&
+  if ! server_installed && ! runner_installed && ! proxy_installed && ! has_leftovers &&
     [[ "${#CP_IMAGES[@]}" -eq 0 ]]; then
     info "OpenCuria is not installed on this host (${INSTALL_DIR}); nothing to remove."
     return 0
@@ -1192,8 +1638,8 @@ uninstall() {
 
   uninstall_plan
   confirm_uninstall
-  local had_server=0
-  if server_installed; then had_server=1; fi
+  local runner_only=0
+  if runner_installed && ! server_installed; then runner_only=1; fi
   stop_runner
   remove_control_plane
   remove_workspaces
@@ -1201,7 +1647,7 @@ uninstall() {
   verify_uninstalled
 
   printf '\n%sOpenCuria has been removed from this host.%s\n' "${C_GREEN}${C_BOLD}" "${C_RESET}"
-  if [[ "${had_server}" -eq 0 ]]; then
+  if [[ "${runner_only}" -eq 1 ]]; then
     printf '  - The control plane still lists this runner: delete it under Settings > Runners.\n'
   fi
   printf '  - Docker, QEMU and libvirt stay installed; remove them with apt if unused.\n'
@@ -1211,7 +1657,7 @@ uninstall() {
 
 install_or_update() {
   case "${ACTION}" in
-    full | server | runner) MODE="${ACTION}" ;;
+    full | server | runner | proxy) MODE="${ACTION}" ;;
     update)
       if server_installed && runner_installed; then
         MODE=full
@@ -1219,23 +1665,36 @@ install_or_update() {
         MODE=server
       elif runner_installed; then
         MODE=runner
+      elif proxy_installed; then
+        MODE=proxy
       else
         die "OpenCuria is not installed on this host (${INSTALL_DIR}); nothing to update. Install it with: curl -fsSL ${INSTALL_URL} | sudo bash"
       fi
       ;;
   esac
+  # The control plane's Caddy serves a push proxy next to it: both change together.
+  if [[ "${MODE}" == proxy ]] && server_installed; then
+    if runner_installed; then MODE=full; else MODE=server; fi
+    info "The control plane on this host serves the push proxy; updating it as well."
+  fi
+  # An installed push proxy is always updated along.
+  if [[ "${PROXY}" -eq 1 || "${MODE}" == proxy ]] || proxy_installed; then WITH_PROXY=1; fi
+  if [[ "${WITH_PROXY}" -eq 1 && "${MODE}" == runner ]] && ! proxy_installed; then
+    die "This host runs a runner only; --proxy adds the push proxy to a control plane. Install it on its own with the proxy action."
+  fi
 
-  if [[ "${MODE}" != server ]]; then check_runner_host; fi
-  if [[ "${MODE}" != runner ]]; then
-    # The database volume is only visible while Docker runs.
-    if [[ "${DOCKER_STATE}" == down ]]; then
-      start_docker 1
-      detect_docker
-    fi
-    collect_server_settings
+  if with_runner; then check_runner_host; fi
+  # Volumes and containers are only visible while Docker runs.
+  if [[ "${DOCKER_STATE}" == down ]] && { with_server || [[ "${WITH_PROXY}" -eq 1 ]]; }; then
+    start_docker 1
+    detect_docker
+  fi
+  if with_server; then collect_server_settings; fi
+  if [[ "${WITH_PROXY}" -eq 1 ]]; then collect_proxy_settings; fi
+  if with_server || { [[ "${WITH_PROXY}" -eq 1 ]] && ! proxy_colocated; }; then
     check_ports_free
   fi
-  if [[ "${MODE}" != server ]]; then collect_runner_settings; fi
+  if with_runner; then collect_runner_settings; fi
   if [[ "${MODE}" == runner ]]; then check_backend_reachable; fi
   summarize_plan
 
@@ -1244,11 +1703,16 @@ install_or_update() {
     fetch_source
   fi
 
-  if [[ "${MODE}" != runner ]]; then
+  if with_server; then
     ensure_docker
+    release_proxy_ports
     install_control_plane
   fi
-  if [[ "${MODE}" != server ]]; then install_runner; fi
+  if [[ "${WITH_PROXY}" -eq 1 ]]; then
+    ensure_docker
+    install_push_proxy
+  fi
+  if with_runner; then install_runner; fi
   print_summary
 }
 
@@ -1258,7 +1722,7 @@ print_summary() {
   else
     printf '\n%sOpenCuria is ready.%s\n\n' "${C_GREEN}${C_BOLD}" "${C_RESET}"
   fi
-  if [[ "${MODE}" != "runner" ]]; then
+  if with_server; then
     printf '  Web app:   %s\n' "${PUBLIC_URL}"
     if [[ -n "${ADMIN_EMAIL}" ]]; then
       printf '  Admin:     %s\n' "${ADMIN_EMAIL}"
@@ -1268,20 +1732,33 @@ print_summary() {
     fi
     printf '  Files:     %s (docker compose ps|logs there)\n' "${INSTALL_DIR}"
   fi
-  if [[ "${MODE}" != "server" ]]; then
+  if [[ "${WITH_PROXY}" -eq 1 ]]; then
+    printf '  Push proxy: https://%s (docker compose ps|logs in %s)\n' "${PROXY_DOMAIN}" "$(push_dir)"
+  fi
+  if with_runner; then
     printf '  Runner:    systemctl status %s; journalctl -u %s -f\n' \
       "${RUNNER_SERVICE}" "${RUNNER_SERVICE}"
   fi
   printf '\nNext steps:\n'
-  if [[ "${MODE}" == "server" && "${ACTION}" != update ]]; then
+  if [[ "${MODE}" == server && "${ACTION}" != update ]]; then
     printf '  - Add a runner: Settings > Runners > Register Runner shows the command\n'
     printf '    to run on a Linux host with KVM.\n'
   fi
-  if [[ "${MODE}" != "runner" && "${PUBLIC_URL}" == https://* ]]; then
+  if with_server && [[ "${PUBLIC_URL}" == https://* ]]; then
     printf '  - HTTPS needs DNS for %s pointing here and ports 80/443 reachable.\n' \
       "${PUBLIC_URL#https://}"
   fi
-  if [[ "${ACTION}" != update ]]; then
+  if [[ "${PROXY_NEW}" -eq 1 ]]; then
+    printf '  - The push proxy needs DNS for %s pointing here and ports 80/443 reachable.\n' \
+      "${PROXY_DOMAIN}"
+    printf '  - Apps use it when built with PUSH_PROXY_URL=https://%s (push-proxy/README.md);\n' \
+      "${PROXY_DOMAIN}"
+    printf '    other servers send through it with that value in their .env.\n'
+    if proxy_colocated && ! server_caddy; then
+      printf '  - Your reverse proxy must forward https://%s to 127.0.0.1:8090.\n' "${PROXY_DOMAIN}"
+    fi
+  fi
+  if [[ "${ACTION}" != update && "${MODE}" != proxy ]]; then
     printf '  - Build an image under Settings > Image Definitions and connect a model\n'
     printf '    provider under Settings > Provider & Models; the home screen guides you.\n'
   fi
@@ -1311,7 +1788,6 @@ main() {
   project="$(env_value "${INSTALL_DIR}/.env" COMPOSE_PROJECT_NAME)"
   if [[ "${project}" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
     COMPOSE_PROJECT="${project}"
-    COMPOSE_LABEL="label=com.docker.compose.project=${COMPOSE_PROJECT}"
     DB_VOLUME="${COMPOSE_PROJECT}_pgdata"
   fi
   detect_files

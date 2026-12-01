@@ -12,19 +12,19 @@ from collections.abc import Callable
 import structlog
 
 from apps.credentials.services import CredentialSvc
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from common.exceptions import ConflictError, NotFoundError
 
-from ..capture_repository import CaptureRepository
-from ..models import (
-    CapturedImage,
+from ..models.images import CapturedImage
+from ..models.workspaces import (
     CaptureRequest,
     Task,
     Workspace,
     WorkspaceRecreateRequest,
 )
 from ..provisioning import disk_size_for
-from ..workspace_operation_repository import WorkspaceOperationRepository
+from ..repositories.capture import CaptureRepository
+from ..repositories.workspace_operations import WorkspaceOperationRepository
 from .recreate import RecreateService
 from .workspace_capacity import WorkspaceCapacityService
 
@@ -84,9 +84,7 @@ class CaptureService:
                     "Stopped guest still has credentials on disk or no scrub proof; "
                     "controlled resume and stop required"
                 )
-            if ws.base_image_instance_id and CaptureRepository.image_unavailable(
-                ws.base_image_instance_id
-            ):
+            if CaptureRepository.image_unavailable(ws.base_image_instance_id):
                 raise ConflictError("Source image is retired or unavailable")
             WorkspaceCapacityService.ensure(
                 ws.runner_id,
@@ -146,7 +144,7 @@ class CaptureService:
         """Allocate the next workflow-selected child inside the current lock."""
         kind = {
             "stop": "stop_workspace",
-            "capture": "create_image_artifact",
+            "capture": "create_image_instance",
             "resume": "resume_workspace",
         }[phase]
         return CaptureRepository.create_child(request, ws, phase, kind)
@@ -189,9 +187,7 @@ class CaptureService:
                         "Controlled stop did not confirm injected credential scrub"
                     )
                     CaptureRepository.fail_image(request.image_id)
-                elif ws.base_image_instance_id and CaptureRepository.image_unavailable(
-                    ws.base_image_instance_id
-                ):
+                elif CaptureRepository.image_unavailable(ws.base_image_instance_id):
                     request.phase = "failed"
                     request.diagnostic = "Source retired before capture command release"
                     CaptureRepository.fail_image(request.image_id)
@@ -201,7 +197,7 @@ class CaptureService:
                         and ws.status == "stopped"
                     ):
                         try:
-                            WindowsLicenseService().admit(ws)
+                            WindowsLicenseAdmission().admit(ws)
                         except ConflictError as exc:
                             request.diagnostic += f"; workspace remains stopped: {exc}"
                         else:
@@ -236,7 +232,7 @@ class CaptureService:
                             disk_size_gb=ws.qemu_disk_size_gb,
                             exclude_workspace_id=ws.id,
                         )
-                        WindowsLicenseService().admit(ws)
+                        WindowsLicenseAdmission().admit(ws)
                     except ConflictError as exc:
                         request.diagnostic += f"; workspace remains stopped: {exc}"
                     else:
@@ -305,7 +301,7 @@ class CaptureService:
             )
         try:
             # The replacement boots the stopped source again (running cap).
-            WindowsLicenseService().admit_recreate(ws)
+            WindowsLicenseAdmission().admit_recreate(ws)
         except ConflictError as exc:
             return (
                 f"Image saved as v{image.generation}, but the workspace cannot "

@@ -2,44 +2,28 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 import uuid
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
-from types import SimpleNamespace
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.harness.conversation_service import ConversationService
 from apps.harness.harness_service import HarnessService, get_harness_service
-from apps.harness.run_settings_service import RunSettingsService
-from apps.runners.enums import WorkspaceOperation, WorkspaceStatus
-from apps.runners.services import get_runner_service
-from apps.skills.services import SkillService
-from common.exceptions import ConflictError, NotFoundError
+from apps.harness.runs.settings import RunSettingsService
+from apps.harness.sessions.conversations import ConversationService
+from apps.plugins.skills import PluginSkillService
+from common.exceptions import NotFoundError
 
 from .models import ScheduledTask, ScheduledTaskRun
-from .recovery import ScheduledTaskRecoveryService
 from .recurrence import next_occurrence, normalize_cron_expression, valid_timezone
 from .repositories import ScheduledTaskRepository
 
 if TYPE_CHECKING:
-    from .messages import ScheduledMessageDispatcher
+    pass
 
 log = structlog.get_logger(__name__)
-
-
-@dataclass(frozen=True)
-class WorkspaceSkip:
-    """Why unattended work could not start in its workspace."""
-
-    reason: str
-    error: str
 
 
 class ScheduledTaskService:
@@ -49,23 +33,18 @@ class ScheduledTaskService:
         self,
         repository: type[ScheduledTaskRepository] | None = None,
         harness: HarnessService | None = None,
-        runner: Any | None = None,
-        skills: SkillService | None = None,
+        skills: PluginSkillService | None = None,
         conversations: ConversationService | None = None,
         run_settings: RunSettingsService | None = None,
     ) -> None:
         self.repository = repository or ScheduledTaskRepository
         self.harness = harness
-        self.runner = runner
-        self.skills = skills or SkillService()
+        self.skills = skills or PluginSkillService()
         self.conversations = conversations or ConversationService()
         self.run_settings = run_settings or RunSettingsService(harness=self._harness)
 
     def _harness(self) -> HarnessService:
         return self.harness or get_harness_service()
-
-    def _runner(self) -> Any:
-        return self.runner or get_runner_service()
 
     def list(self, *, organization_id: uuid.UUID, owner_id: int) -> list[ScheduledTask]:
         return self.repository.list_for_owner(
@@ -268,7 +247,9 @@ class ScheduledTaskService:
                 )
         validate_engine = (
             workspace_changed
-            or bool({"mode", "model", "reasoning_effort", "harness_id"} & changes.keys())
+            or bool(
+                {"mode", "model", "reasoning_effort", "harness_id"} & changes.keys()
+            )
             or ("skill_ids" in changes and combined["harness_id"] != "native")
         )
         if validate_engine:
@@ -277,7 +258,9 @@ class ScheduledTaskService:
                 owner_id=task.owner_id,
                 workspace_id=target_workspace_id,
                 mode=combined.get("mode", task.mode),
-                harness_id=combined.get("harness_id", getattr(task, "harness_id", "native")),
+                harness_id=combined.get(
+                    "harness_id", getattr(task, "harness_id", "native")
+                ),
                 model=combined.get("model", task.model) or "",
                 reasoning_effort=(
                     combined.get("reasoning_effort", task.reasoning_effort) or ""
@@ -312,10 +295,10 @@ class ScheduledTaskService:
     def list_runs(self, task: ScheduledTask) -> list[ScheduledTaskRun]:
         """Repair completed history for this owned task before returning it."""
         for run in self.repository.active_runs(task_id=task.id):
-            self._finish_completed_run(run)
+            self.finish_completed_run(run)
         return self.repository.list_runs(task)
 
-    def _finish_completed_run(self, run: ScheduledTaskRun) -> bool:
+    def finish_completed_run(self, run: ScheduledTaskRun) -> bool:
         """Project the exact assistant outcome without overwriting terminal runs."""
         message = run.assistant_message
         if message is None or message.completed_at is None:
@@ -335,7 +318,7 @@ class ScheduledTaskService:
     def complete_assistant_run(self, message_id: uuid.UUID) -> None:
         """Settle linked task runs directly when their harness assistant finishes."""
         for run in self.repository.active_runs(message_id=message_id):
-            self._finish_completed_run(run)
+            self.finish_completed_run(run)
 
     @staticmethod
     def _validate_skill_ids(value: Any) -> list[str]:
@@ -352,515 +335,6 @@ class ScheduledTaskService:
             except ValueError as exc:
                 raise ValueError(f"Invalid skill_id: {skill_id}") from exc
         return normalized
-
-    async def run_now(self, task: ScheduledTask) -> ScheduledTaskRun:
-        create_run = getattr(
-            self.repository, "create_manual_run", self.repository.create_run
-        )
-        run = await sync_to_async(create_run)(task, timezone.now())
-        if run.status == ScheduledTaskRun.Status.SKIPPED:
-            return run
-        try:
-            return await self._launch(
-                task, scheduled_for=run.scheduled_for, manual=True, ledger=run
-            )
-        except asyncio.CancelledError:
-            await self._interrupt_if_claimed(run)
-            raise
-        except ConflictError as exc:
-            return await self._skip_admission_conflict(task, run, exc)
-        except Exception as exc:
-            log.exception("scheduled_task_manual_run_failed", task_id=str(task.id))
-            return await sync_to_async(self.repository.update_run)(
-                run,
-                status=ScheduledTaskRun.Status.ERROR,
-                finished_at=timezone.now(),
-                error=str(exc),
-            )
-
-    @staticmethod
-    def _next_for(task: ScheduledTask, *, after: datetime) -> datetime | None:
-        """Occurrence following a due one; ``None`` ends a one-time task."""
-        if task.recurrence == ScheduledTask.Recurrence.ONCE:
-            return None
-        return next_occurrence(
-            after=after,
-            local_time=task.local_time,
-            timezone_name=task.timezone_name,
-            recurrence=task.recurrence,
-            weekdays=task.weekdays,
-            cron_expression=getattr(task, "cron_expression", ""),
-        )
-
-    async def dispatch_due(
-        self,
-        *,
-        now: datetime | None = None,
-        grace_seconds: int = 60,
-        on_claim=None,
-    ) -> None:
-        """Dispatch occurrences, skipping stale due occurrences without replay."""
-        current = now or timezone.now()
-        due = await sync_to_async(self.repository.due)(current)
-        for task in due:
-            scheduled_for = task.next_run_at
-            following = self._next_for(task, after=scheduled_for)
-            if current - scheduled_for > timedelta(seconds=grace_seconds):
-                following = self._next_for(task, after=current)
-                await sync_to_async(self.repository.mark_missed)(
-                    task, scheduled_for=scheduled_for, next_run_at=following
-                )
-                continue
-            claim = await sync_to_async(self.repository.claim)(
-                task, scheduled_for=scheduled_for, next_run_at=following
-            )
-            if claim is None:
-                continue
-            if claim.status == ScheduledTaskRun.Status.SKIPPED:
-                continue
-            if on_claim is not None:
-                on_claim(task, scheduled_for, claim)
-                continue
-            await self._dispatch_claimed(task, scheduled_for, ledger=claim)
-
-    async def _dispatch_claimed(
-        self,
-        task: ScheduledTask,
-        scheduled_for: datetime,
-        *,
-        ledger: ScheduledTaskRun | None = None,
-    ) -> None:
-        claim = ledger
-        if claim is None:
-            claim = await sync_to_async(
-                lambda: self.repository.runs_for_occurrence(task.id, scheduled_for)
-            )()
-        try:
-            await self._launch(task, scheduled_for=scheduled_for, ledger=claim)
-        except asyncio.CancelledError:
-            await self._interrupt_if_claimed(claim)
-            raise
-        except ConflictError as exc:
-            await self._skip_admission_conflict(task, claim, exc)
-        except Exception as exc:
-            log.exception("scheduled_task_dispatch_failed", task_id=str(task.id))
-            await sync_to_async(self.repository.update_run)(
-                claim,
-                status=ScheduledTaskRun.Status.ERROR,
-                finished_at=timezone.now(),
-                error=str(exc),
-            )
-
-    async def _cleanup_unstarted_session(
-        self,
-        service: HarnessService,
-        session: Any,
-        run: ScheduledTaskRun,
-        task: ScheduledTask,
-    ) -> None:
-        """Delete an empty scheduled chat when admission failed before a run."""
-        try:
-            deleted = await sync_to_async(self.conversations.discard_unstarted)(
-                session.id,
-                workspace_id=task.workspace_id,
-                organization_id=task.organization_id,
-                release=lambda: self.repository.release_unstarted_claim(
-                    run.id, session.id, task_id=task.id
-                ),
-            )
-            if deleted:
-                run.session = None
-                await service.conversation_events.emit(task.workspace_id)
-        except Exception:
-            log.exception(
-                "scheduled_task_unstarted_session_cleanup_failed",
-                task_id=str(task.id),
-                run_id=str(run.id),
-            )
-
-    async def _interrupt_if_claimed(self, run: ScheduledTaskRun) -> None:
-        """Close a cancelled launch claim without making it eligible for retry."""
-        if run is None or run.status != ScheduledTaskRun.Status.CLAIMED:
-            return
-        await asyncio.shield(
-            sync_to_async(self.repository.update_run)(
-                run,
-                status=ScheduledTaskRun.Status.INTERRUPTED,
-                reason="scheduler_stopped",
-                finished_at=timezone.now(),
-                error="Launch interrupted before the assistant run started",
-            )
-        )
-
-    async def skip_due_on_startup(self, *, now: datetime | None = None) -> None:
-        """Advance overdue schedules at boot without replaying downtime work."""
-        current = now or timezone.now()
-        due = await sync_to_async(self.repository.due)(current)
-        for task in due:
-            next_at = self._next_for(task, after=current)
-            await sync_to_async(self.repository.mark_missed)(
-                task, scheduled_for=task.next_run_at, next_run_at=next_at
-            )
-
-    async def reconcile_runs(self) -> None:
-        """Project assistant completion onto history and apply idle auto-stop."""
-        rows = await sync_to_async(self.repository.active_runs)()
-        for run in rows:
-            await sync_to_async(self._finish_completed_run)(run)
-        pending = await sync_to_async(self.repository.pending_completion_checks)()
-        for run in pending:
-            workspace_id = (
-                run.scheduled_task.workspace_id
-                if run.scheduled_task is not None
-                else run.session.workspace_id if run.session is not None else None
-            )
-            if workspace_id is not None:
-                await self._maybe_stop_workspace(workspace_id)
-            await sync_to_async(self.repository.clear_completion_check)(run.id)
-
-    async def prepare_workspace(
-        self,
-        *,
-        workspace_id: uuid.UUID,
-        owner_id: int,
-        organization_id: uuid.UUID,
-    ) -> WorkspaceSkip | None:
-        """Resume the owner's workspace for unattended work.
-
-        Returns why the work cannot start, or ``None`` once the workspace runs
-        cleanly. A resume refused by lifecycle admission raises
-        ``ConflictError``; :meth:`classify_workspace_conflict` explains it.
-        """
-        (
-            status,
-            active_operation,
-            runner_status,
-            owner_is_active,
-            current_task_id,
-        ) = await sync_to_async(
-            self._runner().workspace_lifecycle.get_workspace_launch_state
-        )(workspace_id)
-        owned = await sync_to_async(
-            self._runner().workspace_access.is_active_workspace_owner
-        )(
-            owner_id,
-            workspace_id,
-            organization_id=organization_id,
-        )
-        if status is None or not owned or not owner_is_active:
-            return WorkspaceSkip(
-                "workspace_unavailable", "Workspace is no longer available"
-            )
-        if current_task_id and not active_operation:
-            return WorkspaceSkip(
-                "workspace_lifecycle_unresolved",
-                "Workspace lifecycle outcome unresolved; intervention required",
-            )
-        if status == WorkspaceStatus.RUNNING:
-            if runner_status != "online" or active_operation:
-                return WorkspaceSkip(
-                    "workspace_operation_active",
-                    "Workspace runner is offline or a lifecycle operation is active",
-                )
-        elif status == WorkspaceStatus.STOPPED:
-            if active_operation == WorkspaceOperation.STARTING:
-                if not await self._wait_for_workspace_running(workspace_id):
-                    return WorkspaceSkip(
-                        "workspace_resume_failed",
-                        "Workspace did not finish resuming before timeout",
-                    )
-            elif active_operation or runner_status != "online":
-                return WorkspaceSkip(
-                    "workspace_resume_failed",
-                    "Workspace operation is active or its runner is offline",
-                )
-            else:
-                try:
-                    await self._runner().workspace_lifecycle.resume_workspace(
-                        workspace_id
-                    )
-                    if not await self._wait_for_workspace_running(workspace_id):
-                        return WorkspaceSkip(
-                            "workspace_resume_failed",
-                            "Workspace did not finish resuming before timeout",
-                        )
-                except ConflictError:
-                    raise
-                except Exception as exc:
-                    return WorkspaceSkip("workspace_resume_failed", str(exc))
-        elif status == "resuming":
-            if runner_status != "online" or active_operation not in {
-                None,
-                WorkspaceOperation.STARTING,
-            }:
-                return WorkspaceSkip(
-                    "workspace_resume_failed",
-                    "Workspace runner is offline or another operation is active",
-                )
-            if not await self._wait_for_workspace_running(workspace_id):
-                return WorkspaceSkip(
-                    "workspace_resume_failed",
-                    "Workspace did not finish resuming before timeout",
-                )
-        elif status != WorkspaceStatus.RUNNING:
-            return WorkspaceSkip("workspace_not_running", f"Workspace is {status}")
-        (
-            status,
-            active_operation,
-            runner_status,
-            owner_is_active,
-            current_task_id,
-        ) = await sync_to_async(
-            self._runner().workspace_lifecycle.get_workspace_launch_state
-        )(workspace_id)
-        owned = await sync_to_async(
-            self._runner().workspace_access.is_active_workspace_owner
-        )(
-            owner_id,
-            workspace_id,
-            organization_id=organization_id,
-        )
-        if not owner_is_active or not owned:
-            return WorkspaceSkip(
-                "workspace_unavailable", "Workspace is no longer available"
-            )
-        if current_task_id and not active_operation:
-            return WorkspaceSkip(
-                "workspace_lifecycle_unresolved",
-                "Workspace lifecycle outcome unresolved; intervention required",
-            )
-        if (
-            status != WorkspaceStatus.RUNNING
-            or runner_status != "online"
-            or active_operation
-        ):
-            return WorkspaceSkip(
-                "workspace_operation_active",
-                "Workspace is not running cleanly or a lifecycle operation is active",
-            )
-        return None
-
-    async def _launch(
-        self,
-        task: ScheduledTask,
-        *,
-        scheduled_for: datetime,
-        manual: bool = False,
-        ledger: ScheduledTaskRun | None = None,
-    ) -> ScheduledTaskRun:
-        run = ledger or await sync_to_async(self.repository.create_run)(
-            task, scheduled_for
-        )
-        task = self._task_for_run(task, run)
-        try:
-            skip = await self.prepare_workspace(
-                workspace_id=task.workspace_id,
-                owner_id=task.owner_id,
-                organization_id=task.organization_id,
-            )
-        except ConflictError as exc:
-            return await self._skip_admission_conflict(task, run, exc)
-        if skip is not None:
-            return await self._skip(run, skip.reason, skip.error)
-        launch = asyncio.create_task(
-            self._create_and_start_run(task, run, self._harness())
-        )
-        try:
-            return await asyncio.shield(launch)
-        except asyncio.CancelledError:
-            # Let the indivisible admission step finish: either the claim is
-            # associated with the already-running assistant, or its new empty
-            # session is deleted. Never leave an untracked launch behind.
-            try:
-                await asyncio.shield(launch)
-            except Exception:
-                log.exception(
-                    "scheduled_task_launch_cancelled_during_admission",
-                    task_id=str(task.id),
-                    run_id=str(run.id),
-                )
-            raise
-
-    @staticmethod
-    def _task_for_run(task: ScheduledTask, run: ScheduledTaskRun) -> Any:
-        """Use the durable run snapshot, falling back for legacy ledger rows."""
-        snapshot = getattr(run, "configuration_snapshot", None) or {}
-        if not snapshot:
-            return task
-        values = {
-            "id": task.id,
-            "workspace_id": uuid.UUID(
-                snapshot.get("workspace_id", str(task.workspace_id))
-            ),
-            "organization_id": uuid.UUID(
-                snapshot.get("organization_id", str(task.organization_id))
-            ),
-            "owner_id": snapshot.get("owner_id", task.owner_id),
-            "prompt": snapshot.get("prompt", task.prompt),
-            "name": snapshot.get("name", task.name),
-            "mode": snapshot.get("mode", task.mode),
-            "model": snapshot.get("model", task.model),
-            "reasoning_effort": snapshot.get(
-                "reasoning_effort", task.reasoning_effort
-            ),
-            "harness_id": snapshot.get("harness_id", getattr(task, "harness_id", "native")),
-            "skill_ids": snapshot.get("skill_ids", list(task.skill_ids or [])),
-        }
-        return SimpleNamespace(**values)
-
-    async def _create_and_start_run(
-        self, task: ScheduledTask, run: ScheduledTaskRun, service: HarnessService
-    ) -> ScheduledTaskRun:
-        """Create, persist, and admit a chat before exposing cancellation."""
-        harness_id = getattr(task, "harness_id", "native")
-        number = await sync_to_async(self.repository.run_number)(run)
-        suffix = f" #{number}"
-        session_values = {
-            "workspace_id": task.workspace_id,
-            "organization_id": task.organization_id,
-            "prompt": task.prompt,
-            "title": f"{task.name[:255 - len(suffix)]}{suffix}",
-            "mode": task.mode,
-            "model": task.model or "",
-            "reasoning_effort": task.reasoning_effort or "",
-            "skill_ids": list(task.skill_ids or []),
-            "user_id": task.owner_id,
-        }
-        # Native remains the backwards-compatible create_session default; the
-        # non-default selector is forwarded explicitly to engines supporting it.
-        if harness_id != "native":
-            session_values["harness_id"] = harness_id
-        session = await sync_to_async(service.create_session)(**session_values)
-        run = await sync_to_async(self.repository.update_run)(run, session=session)
-        try:
-            assistant = await service.start_run(
-                session,
-                task.prompt,
-                organization_id=task.organization_id,
-                workspace_id=str(task.workspace_id),
-                user_id=task.owner_id,
-                skill_ids=list(task.skill_ids or []),
-                scheduled=True,
-            )
-        except BaseException:
-            if run.status == ScheduledTaskRun.Status.CLAIMED:
-                await self._cleanup_unstarted_session(service, session, run, task)
-            raise
-        run = await sync_to_async(self.repository.update_run)(
-            run,
-            session=session,
-            assistant_message=assistant,
-            status=ScheduledTaskRun.Status.RUNNING,
-            started_at=timezone.now(),
-        )
-        # The background assistant can finish before its ledger link is saved.
-        # Re-read persisted completion instead of trusting start_run's instance.
-        try:
-            await sync_to_async(self.complete_assistant_run)(assistant.id)
-        except Exception:
-            log.exception(
-                "scheduled_task_completion_failed", run_id=str(run.id)
-            )
-        try:
-            await self._runner().workspace_lifecycle.touch_workspace_activity(
-                task.workspace_id
-            )
-        except Exception:
-            log.exception(
-                "scheduled_task_workspace_activity_touch_failed",
-                task_id=str(task.id),
-                run_id=str(run.id),
-            )
-        return run
-
-    async def _wait_for_workspace_running(
-        self, workspace_id: uuid.UUID, *, timeout_seconds: int = 120
-    ) -> bool:
-        """Wait for the runner lifecycle event to confirm workspace resume.
-
-        Heartbeats mirror the runtime and may report ``running`` while the
-        resume operation still owns the workspace, so status alone is not
-        the confirmation.
-        """
-        deadline = asyncio.get_running_loop().time() + timeout_seconds
-        while asyncio.get_running_loop().time() < deadline:
-            status, active_operation, *_ = await sync_to_async(
-                self._runner().workspace_lifecycle.get_workspace_launch_state
-            )(workspace_id)
-            if (
-                status == WorkspaceStatus.RUNNING
-                and active_operation != WorkspaceOperation.STARTING
-            ):
-                return True
-            if status not in {
-                WorkspaceStatus.RUNNING,
-                WorkspaceStatus.CREATING,
-                WorkspaceStatus.STOPPED,
-                "resuming",
-            }:
-                return False
-            await asyncio.sleep(1)
-        return False
-
-    async def _skip_admission_conflict(
-        self, task: ScheduledTask, run: ScheduledTaskRun, exc: ConflictError
-    ) -> ScheduledTaskRun:
-        """Skip a run whose admission lost a race (see the classification)."""
-        task = self._task_for_run(task, run)
-        skip = await self.classify_workspace_conflict(task.workspace_id, exc)
-        return await self._skip(run, skip.reason, skip.error)
-
-    async def classify_workspace_conflict(
-        self, workspace_id: uuid.UUID, exc: ConflictError
-    ) -> WorkspaceSkip:
-        """Classify admission races from persisted lifecycle state, not error text."""
-        (
-            status,
-            operation,
-            runner_status,
-            owner_active,
-            current_task_id,
-        ) = await sync_to_async(
-            self._runner().workspace_lifecycle.get_workspace_launch_state
-        )(workspace_id)
-        if status is None or not owner_active:
-            reason = "workspace_unavailable"
-        elif current_task_id and not operation:
-            reason = "workspace_lifecycle_unresolved"
-        elif operation or runner_status != "online":
-            reason = "workspace_operation_active"
-        elif status != WorkspaceStatus.RUNNING:
-            reason = "workspace_not_running" if status else "workspace_unavailable"
-        else:
-            reason = "other_chat_active"
-        return WorkspaceSkip(reason, str(exc))
-
-    async def _skip(
-        self, run: ScheduledTaskRun, reason: str, error: str
-    ) -> ScheduledTaskRun:
-        return await sync_to_async(self.repository.update_run)(
-            run,
-            status=ScheduledTaskRun.Status.SKIPPED,
-            reason=reason,
-            error=error,
-            finished_at=timezone.now(),
-        )
-
-    async def _maybe_stop_workspace(self, workspace_id: uuid.UUID) -> None:
-        """Apply the runner's inactivity auto-stop policy after a scheduled run."""
-        # The runner never stops a workspace with a busy chat or operation.
-        try:
-            await self._runner().heartbeat_reconciler.auto_stop_if_inactive(
-                workspace_id
-            )
-        except ConflictError as exc:
-            # A chat or lifecycle operation may have won admission since
-            # the policy read. Treat this as a normal no-op.
-            log.info(
-                "scheduled_task_auto_stop_skipped",
-                workspace_id=str(workspace_id),
-                reason=str(exc),
-            )
 
     @staticmethod
     def _validate_schedule(values: dict[str, Any]) -> dict[str, Any]:
@@ -881,7 +355,9 @@ class ScheduledTaskService:
             raw_weekdays = []
         if not isinstance(raw_weekdays, (list, tuple)):
             raise ValueError("weekdays must be a list of integers")
-        if any(isinstance(day, bool) or not isinstance(day, int) for day in raw_weekdays):
+        if any(
+            isinstance(day, bool) or not isinstance(day, int) for day in raw_weekdays
+        ):
             raise ValueError("weekdays must contain integers from 0 (Mon) to 6 (Sun)")
         weekdays = list(raw_weekdays)
         cron = ""
@@ -938,164 +414,3 @@ class ScheduledTaskService:
             except ValueError:
                 pass
         raise ValueError("run_date must be a YYYY-MM-DD date for once recurrence")
-
-
-class ScheduledTaskScheduler:
-    """Single asyncio-loop scheduler started only by the execution worker."""
-
-    def __init__(
-        self,
-        service: ScheduledTaskService | None = None,
-        *,
-        interval: float = 5.0,
-        recovery: ScheduledTaskRecoveryService | None = None,
-        messages: ScheduledMessageDispatcher | None = None,
-    ) -> None:
-        self.service = service or ScheduledTaskService()
-        self.recovery = recovery or ScheduledTaskRecoveryService(
-            repository=self.service.repository
-        )
-        if messages is None:
-            from .messages import ScheduledMessageDispatcher
-
-            messages = ScheduledMessageDispatcher(self.service)
-        self.messages = messages
-        self.interval = interval
-        self._task: asyncio.Task[None] | None = None
-        self._lease_task: asyncio.Task[None] | None = None
-        self._launch_tasks: set[asyncio.Task[None]] = set()
-        self._lease = None
-        self._started = False
-
-    async def start(
-        self, *, before_dispatch: Callable[[], Awaitable[None]] | None = None
-    ) -> None:
-        """Acquire process ownership before recovery and start one scheduler."""
-        if self._started:
-            return
-        from .lease import ScheduledTaskLease
-
-        lease = ScheduledTaskLease()
-        if not await lease.acquire():
-            await lease.release()
-            raise RuntimeError(
-                "Another backend process owns the scheduled-task scheduler; "
-                "run exactly one execution worker"
-            )
-        self._lease = lease
-        try:
-            await sync_to_async(self.recovery.recover_backend_restart)()
-            await self.service.skip_due_on_startup()
-            if before_dispatch is not None:
-                await before_dispatch()
-        except BaseException:
-            try:
-                await asyncio.shield(lease.release())
-            finally:
-                self._lease = None
-            raise
-        self._started = True
-        self._lease_task = asyncio.create_task(
-            self._renew_lease(), name="scheduled-task-lease-renewal"
-        )
-        self._task = asyncio.create_task(self._run(), name="scheduled-task-scheduler")
-
-    async def stop(self) -> None:
-        """Stop supervised work and release ownership even on teardown errors."""
-        for task in (self._task, self._lease_task):
-            if task is not None:
-                task.cancel()
-        try:
-            pending = [task for task in (self._task, self._lease_task) if task]
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-            for launch in self._launch_tasks:
-                launch.cancel()
-            if self._launch_tasks:
-                await asyncio.gather(*self._launch_tasks, return_exceptions=True)
-        finally:
-            if self._lease is not None:
-                await asyncio.shield(self._lease.release())
-            self._lease = None
-            self._task = None
-            self._lease_task = None
-            self._started = False
-
-    async def _renew_lease(self) -> None:
-        while True:
-            await asyncio.sleep(15)
-            try:
-                held = self._lease is not None and await self._lease.renew()
-            except Exception:
-                log.exception("scheduled_task_lease_renewal_failed")
-                held = False
-            if not held:
-                log.critical("scheduled_task_lease_lost")
-                stopping = list(self._launch_tasks)
-                if self._task is not None:
-                    self._task.cancel()
-                    stopping.append(self._task)
-                for launch in stopping:
-                    launch.cancel()
-                if stopping:
-                    await asyncio.gather(*stopping, return_exceptions=True)
-                if self._lease is not None:
-                    await asyncio.shield(self._lease.release())
-                self._lease = None
-                self._task = None
-                self._lease_task = None
-                self._started = False
-                return
-
-    def _supervise_launch(
-        self,
-        task: ScheduledTask,
-        scheduled_for: datetime,
-        ledger: ScheduledTaskRun,
-    ) -> None:
-        if len(self._launch_tasks) >= 10:
-            launch = asyncio.create_task(
-                sync_to_async(self.service.repository.update_run)(
-                    ledger,
-                    status=ScheduledTaskRun.Status.SKIPPED,
-                    reason="scheduler_at_capacity",
-                    finished_at=timezone.now(),
-                    error="Too many scheduled launches are already in progress",
-                ),
-                name=f"scheduled-task-capacity-skip-{task.id}",
-            )
-            self._launch_tasks.add(launch)
-            launch.add_done_callback(self._launch_tasks.discard)
-            return
-        launch = asyncio.create_task(
-            self.service._dispatch_claimed(task, scheduled_for, ledger=ledger),
-            name=f"scheduled-task-launch-{task.id}",
-        )
-        self._launch_tasks.add(launch)
-        launch.add_done_callback(self._launch_tasks.discard)
-
-    def _supervise_message(self, message: Any) -> None:
-        """Deliver a fenced chat message without blocking the scheduler loop."""
-        launch = asyncio.create_task(
-            self.messages.deliver(message),
-            name=f"scheduled-message-delivery-{message.id}",
-        )
-        self._launch_tasks.add(launch)
-        launch.add_done_callback(self._launch_tasks.discard)
-
-    async def _run(self) -> None:
-        while True:
-            try:
-                await self.service.reconcile_runs()
-                await self.service.dispatch_due(on_claim=self._supervise_launch)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                log.exception("scheduled_task_scheduler_iteration_failed")
-            try:
-                await self.messages.dispatch_due(on_claim=self._supervise_message)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                log.exception("scheduled_message_scheduler_iteration_failed")
-            await asyncio.sleep(self.interval)

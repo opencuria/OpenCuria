@@ -16,16 +16,17 @@ import re
 import tarfile
 import uuid
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import structlog
 
 from ..models import WorkspaceInfo
+from ..runtime.base import COMMAND_OUTPUT_LIMIT
+from ..runtime.qemu.windows_media import ASSETS
 
 logger = structlog.get_logger(__name__)
 
-_SCRIPT = Path(__file__).resolve().parent.parent / "runtime" / "windows" / "activate.ps1"
+_SCRIPT = ASSETS / "activate.ps1"
 _REMOTE_DIR = "/tmp"
 _KEY = re.compile(r"[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}")
 _HOST = re.compile(r"[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?")
@@ -59,11 +60,15 @@ class WindowsActivationService:
 
     capture_fence = None
 
-    def __init__(self, get_cached: Callable[[uuid.UUID], WorkspaceInfo], get_runtime) -> None:
+    def __init__(
+        self, get_cached: Callable[[uuid.UUID], WorkspaceInfo], get_runtime
+    ) -> None:
         self._get_cached = get_cached
         self._get_runtime = get_runtime
 
-    async def activate(self, workspace_id: uuid.UUID, config: Any) -> dict[str, str] | None:
+    async def activate(
+        self, workspace_id: uuid.UUID, config: Any
+    ) -> dict[str, str] | None:
         """Activate a Windows workspace; ``None`` when no license was requested."""
         if config is None:
             return None
@@ -74,7 +79,9 @@ class WindowsActivationService:
             log.warning("windows_activation_rejected")
             return {"status": "failed", "code": "invalid_request"}
         try:
-            result = await asyncio.wait_for(self._run(workspace_id, request), ACTIVATION_TIMEOUT)
+            result = await asyncio.wait_for(
+                self._run(workspace_id, request), ACTIVATION_TIMEOUT
+            )
         except asyncio.TimeoutError:
             result = {"status": "failed", "code": "timeout"}
         except Exception:
@@ -83,7 +90,9 @@ class WindowsActivationService:
         log.info("windows_activation", status=result["status"], code=result["code"])
         return result
 
-    async def _run(self, workspace_id: uuid.UUID, request: dict[str, str]) -> dict[str, str]:
+    async def _run(
+        self, workspace_id: uuid.UUID, request: dict[str, str]
+    ) -> dict[str, str]:
         info = self._get_cached(workspace_id)
         runtime = self._get_runtime(workspace_id)
         name = f"opencuria-activate-{uuid.uuid4().hex}.ps1"
@@ -104,6 +113,7 @@ class WindowsActivationService:
             info.instance_id,
             ["sh", "-c", command],
             json.dumps(request).encode(),
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         return _parse_result(code, stdout)
 

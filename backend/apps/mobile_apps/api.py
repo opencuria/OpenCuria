@@ -13,11 +13,12 @@ from collections.abc import AsyncIterator
 
 from django.core.files import File
 from django.http import HttpRequest, StreamingHttpResponse
-from ninja import Router
+from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
+from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
@@ -59,13 +60,6 @@ async def _file_chunks(handle: File) -> AsyncIterator[bytes]:
 
 def _service() -> AppService:
     return AppService()
-
-
-def _denied(permission: APIKeyPermission) -> tuple[int, ErrorOut]:
-    return 403, ErrorOut(
-        detail=f"API key lacks permission: {permission.value}",
-        code="permission_denied",
-    )
 
 
 def _scope(request: HttpRequest) -> uuid.UUID:
@@ -129,13 +123,13 @@ def _manifest_out(manifest: AppManifest) -> AppManifestOut:
 def list_apps(request: HttpRequest):
     """Apps agents published to the signed-in user, newest activity first."""
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return _denied(APIKeyPermission.HARNESS_READ)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     try:
         org_id = _scope(request)
     except NotFoundError as exc:
-        return 404, ErrorOut(detail=exc.message, code=exc.code)
+        return error_status(404, exc)
     listings = _service().list_apps(organization_id=org_id, owner_id=request.user.id)
-    return 200, [AppOut(**_app_fields(listing)) for listing in listings]
+    return Status(200, [AppOut(**_app_fields(listing)) for listing in listings])
 
 
 @app_router.get(
@@ -144,17 +138,20 @@ def list_apps(request: HttpRequest):
 def get_app(request: HttpRequest, app_id: uuid.UUID):
     """One app with its retained versions."""
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return _denied(APIKeyPermission.HARNESS_READ)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     try:
         org_id = _scope(request)
         listing = _service().app_detail(
             app_id, organization_id=org_id, owner_id=request.user.id
         )
     except NotFoundError as exc:
-        return 404, ErrorOut(detail=exc.message, code=exc.code)
-    return 200, AppDetailOut(
-        **_app_fields(listing),
-        versions=[_version_out(listing, version) for version in listing.versions],
+        return error_status(404, exc)
+    return Status(
+        200,
+        AppDetailOut(
+            **_app_fields(listing),
+            versions=[_version_out(listing, version) for version in listing.versions],
+        ),
     )
 
 
@@ -162,13 +159,13 @@ def get_app(request: HttpRequest, app_id: uuid.UUID):
 def delete_app(request: HttpRequest, app_id: uuid.UUID):
     """Delete an app from the server; installed copies stay on devices."""
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return _denied(APIKeyPermission.HARNESS_RUN)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
     try:
         org_id = _scope(request)
         _service().delete_app(app_id, organization_id=org_id, owner_id=request.user.id)
     except NotFoundError as exc:
-        return 404, ErrorOut(detail=exc.message, code=exc.code)
-    return 204, None
+        return error_status(404, exc)
+    return Status(204, None)
 
 
 @app_router.post(
@@ -184,21 +181,24 @@ def create_gateway_session(request: HttpRequest, app_id: uuid.UUID):
     """
     permission = APIKeyPermission.WORKSPACES_PROCESSES_RUN
     if not check_api_key_permission(request, permission):
-        return _denied(permission)
+        return api_key_permission_denied(permission.value)
     try:
         org_id = _scope(request)
         session = get_app_backend_service().issue_session(
             app_id, organization_id=org_id, owner_id=request.user.id
         )
     except NotFoundError as exc:
-        return 404, ErrorOut(detail=exc.message, code=exc.code)
+        return error_status(404, exc)
     except ConflictError as exc:
-        return 409, ErrorOut(detail=exc.message, code=exc.code)
-    return 200, AppGatewaySessionOut(
-        path=session.path,
-        token=session.token,
-        expires_at=session.expires_at,
-        domain=BACKEND_DOMAIN,
+        return error_status(409, exc)
+    return Status(
+        200,
+        AppGatewaySessionOut(
+            path=session.path,
+            token=session.token,
+            expires_at=session.expires_at,
+            domain=BACKEND_DOMAIN,
+        ),
     )
 
 
@@ -211,7 +211,7 @@ def get_manifest(
 ):
     """Install manifest of a version for ``platform`` (``android`` or ``ios``)."""
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return _denied(APIKeyPermission.HARNESS_READ)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     try:
         org_id = _scope(request)
         manifest = _service().manifest(
@@ -222,10 +222,10 @@ def get_manifest(
             owner_id=request.user.id,
         )
     except NotFoundError as exc:
-        return 404, ErrorOut(detail=exc.message, code=exc.code)
+        return error_status(404, exc)
     except ValueError as exc:
-        return 400, ErrorOut(detail=str(exc), code="validation_error")
-    return 200, _manifest_out(manifest)
+        return Status(400, ErrorOut(detail=str(exc), code="validation_error"))
+    return Status(200, _manifest_out(manifest))
 
 
 @app_router.get(
@@ -237,7 +237,7 @@ def download_file(
 ):
     """Download a bundle, asset or icon of a version by its SHA-256."""
     if not check_api_key_permission(request, APIKeyPermission.HARNESS_READ):
-        return _denied(APIKeyPermission.HARNESS_READ)
+        return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     try:
         org_id = _scope(request)
         blob = _service().open_file(
@@ -249,9 +249,9 @@ def download_file(
         )
         handle = blob.file.open("rb")
     except NotFoundError as exc:
-        return 404, ErrorOut(detail=exc.message, code=exc.code)
+        return error_status(404, exc)
     except FileNotFoundError:
-        return 404, ErrorOut(detail="App file not found", code="not_found")
+        return Status(404, ErrorOut(detail="App file not found", code="not_found"))
     response = StreamingHttpResponse(
         _file_chunks(handle), content_type="application/octet-stream"
     )

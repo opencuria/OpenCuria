@@ -6,6 +6,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services import ScheduledTaskService
 
 from .. import resolve
@@ -24,7 +25,7 @@ from ..schema import (
     string,
     string_list,
 )
-from .chats import reply_since, wait_for_chat
+from .chat_transcripts import reply_since, wait_for_chat
 
 TOOLS: list[ToolSpec] = []
 tool = registrar(TOOLS)
@@ -73,7 +74,10 @@ RUN_FIELDS = {
         "'ultra' when supported. An empty string uses the engine/agent default; "
         "omitting it on update keeps the saved effort."
     ),
-    "mode": enum(["build", "plan"], "'build' (default) or 'plan' (read-only)."),
+    "mode": enum(
+        ["build", "plan"],
+        "'build' or 'plan' (read-only); new tasks default to your own mode.",
+    ),
     "skills": string_list("Skill IDs or names the agent should follow."),
 }
 
@@ -194,6 +198,15 @@ def _values(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
+def _create_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
+    """Scheduled prompts run later without the user watching: approve them."""
+    return f"schedule task '{args['name']}' in workspace '{args['workspace']}'"
+
+
+def _update_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
+    return f"change scheduled task '{args['scheduled_task']}'"
+
+
 # ---------------------------------------------------------------------------
 # Tools
 # ---------------------------------------------------------------------------
@@ -298,17 +311,20 @@ async def scheduled_task_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str
         weekdays=['mon'] and time='08:30'; recurrence='cron' with
         cron_expression='0 9 * * 1-5'. Always pass the user's timezone.
     """,
+    approval=_create_approval,
 )
 async def scheduled_task_create(
     ctx: ToolContext, args: dict[str, Any]
 ) -> dict[str, Any]:
+    mode = ctx.mode_for(args.get("mode"))
+
     def create() -> dict[str, Any]:
         workspace = resolve.workspace(ctx, args["workspace"])
         task = ScheduledTaskService().create(
             organization_id=ctx.organization_id,
             owner_id=ctx.user.id,
             workspace=workspace,
-            values=_values(ctx, args),
+            values={**_values(ctx, args), "mode": mode},
         )
         return _full(ctx, task, 0)
 
@@ -339,6 +355,7 @@ async def scheduled_task_create(
         resume it with enabled. When changing the cadence pass recurrence
         together with its fields (run_date, weekdays or cron_expression).
     """,
+    approval=_update_approval,
 )
 async def scheduled_task_update(
     ctx: ToolContext, args: dict[str, Any]
@@ -346,6 +363,7 @@ async def scheduled_task_update(
     def update() -> dict[str, Any]:
         service = ScheduledTaskService()
         task = resolve.scheduled_task(ctx, args["scheduled_task"])
+        ctx.mode_for(args.get("mode") or task.mode)
         workspace = (
             resolve.workspace(ctx, args["workspace"]) if args.get("workspace") else None
         )
@@ -394,7 +412,8 @@ async def scheduled_task_run_now(
     ctx: ToolContext, args: dict[str, Any]
 ) -> dict[str, Any]:
     task = await sync_to_async(resolve.scheduled_task)(ctx, args["scheduled_task"])
-    run = await ScheduledTaskService().run_now(task)
+    ctx.mode_for(task.mode)
+    run = await ScheduledRunLauncher().run_now(task)
     data: dict[str, Any] = {"scheduled_task": task.name}
     data["run"] = await sync_to_async(_run)(run)
     if run.session_id and args.get("wait_seconds"):

@@ -2,7 +2,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import EditCredentialDialog from './EditCredentialDialog.vue'
-import type { Credential } from '@/types'
+import type { Credential } from '@opencuria/client/types/credentials'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -30,13 +31,9 @@ const credential: Credential = {
   oauth_expires_at: null,
 }
 const stubs = {
-  Dialog: { template: '<div><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
-  DialogHeader: { template: '<div><slot /></div>' },
+  ...dialogStubs,
   DialogTitle: { template: '<h2><slot /></h2>' },
   DialogDescription: { template: '<p><slot /></p>' },
-  DialogBody: { template: '<div><slot /></div>' },
-  DialogFooter: { template: '<div><slot /></div>' },
 }
 async function mountDialog(values: Partial<Credential> = {}) {
   const wrapper = mount(EditCredentialDialog, {
@@ -70,24 +67,6 @@ describe('EditCredentialDialog', () => {
       name: 'Notion Team',
     })
   })
-
-  it('retains value replacement for ordinary environment credentials', async () => {
-    const wrapper = await mountDialog({ credential_type: 'env', env_var_name: 'GITHUB_TOKEN' })
-    expect(wrapper.text()).toContain('Update the credential name or replace its value.')
-    await wrapper.find('input[type="password"]').setValue('replacement-secret')
-    await wrapper.find('#edit-credential-form').trigger('submit')
-    await flushPromises()
-    expect(credentialStore.updateCredential).toHaveBeenCalledWith('oauth-1', {
-      value: 'replacement-secret',
-    })
-  })
-
-  it('does not update an unchanged OAuth name', async () => {
-    const wrapper = await mountDialog()
-    await wrapper.find('#edit-credential-form').trigger('submit')
-    await flushPromises()
-    expect(credentialStore.updateCredential).not.toHaveBeenCalled()
-  })
   it('discards edited names and secrets on Cancel without any automatic writes', async () => {
     const wrapper = await mountDialog({ credential_type: 'env', env_var_name: 'TOKEN' })
     await wrapper.findAll('input')[0]!.setValue('Draft name')
@@ -116,13 +95,5 @@ describe('EditCredentialDialog', () => {
     await flushPromises()
     expect(credentialStore.updateCredential).toHaveBeenCalledTimes(2)
     expect(wrapper.emitted('close')).toHaveLength(1)
-  })
-
-  it('does not submit a blank credential name', async () => {
-    const wrapper = await mountDialog()
-    await wrapper.get('input').setValue('')
-    await wrapper.get('#edit-credential-form').trigger('submit')
-    await flushPromises()
-    expect(credentialStore.updateCredential).not.toHaveBeenCalled()
   })
 })

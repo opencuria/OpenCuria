@@ -9,8 +9,8 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ...models import Runner
-    from ...repositories import WorkspaceRepository
+    from ...models.runners import Runner
+    from ...repositories.workspaces import WorkspaceRepository
     from ..infra.ownership import OwnershipService
     from ..ports import HarnessGateway, RunnerTransport
 
@@ -56,11 +56,6 @@ class StreamTransportService:
             "workspace:stream_closed",
         }
     )
-
-    @classmethod
-    def _is_stream_event(cls, event: str) -> bool:
-        """Return True for runner->backend stream events."""
-        return event in cls._STREAM_RESULT_EVENTS
 
     def _validate_stream_payload(
         self, event: str, data: dict

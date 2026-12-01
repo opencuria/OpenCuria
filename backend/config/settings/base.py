@@ -10,26 +10,29 @@ import os
 from pathlib import Path
 
 from corsheaders.defaults import default_headers
-from dotenv import load_dotenv
-
-# Load .env file
-load_dotenv()
 
 # Build paths: BASE_DIR = backend/
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "insecure-dev-key-change-in-production")
-MCP_OAUTH_CALLBACK_URL = os.getenv("MCP_OAUTH_CALLBACK_URL", "").strip()
-MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv(
-    "MCP_OAUTH_FRONTEND_RETURN_URL", ""
-).strip()
+# install.sh tag of this deployment (compose.yml); new runners install the same.
+# Only authenticated admins see it. Empty for source checkouts.
+OPENCURIA_VERSION = os.getenv("OPENCURIA_VERSION", "").strip()
 
-# Hosting-owned push key files, validated and loaded at startup.
-# Leave all APNs values or the FCM path empty to disable that provider.
-APNS_TEAM_ID = os.getenv("APNS_TEAM_ID", "").strip()
-APNS_KEY_ID = os.getenv("APNS_KEY_ID", "").strip()
-APNS_PRIVATE_KEY_FILE = os.getenv("APNS_PRIVATE_KEY_FILE", "").strip()
-FCM_SERVICE_ACCOUNT_FILE = os.getenv("FCM_SERVICE_ACCOUNT_FILE", "").strip()
+# SECRET_KEY and CREDENTIAL_ENCRYPTION_KEY are set per environment.
+MCP_OAUTH_CALLBACK_URL = os.getenv("MCP_OAUTH_CALLBACK_URL", "").strip()
+MCP_OAUTH_FRONTEND_RETURN_URL = os.getenv("MCP_OAUTH_FRONTEND_RETURN_URL", "").strip()
+
+# Host names (or IP literals) of self-hosted model servers on private networks
+# that provider base URLs may use; every other provider host must be public.
+PROVIDER_PRIVATE_HOSTS = [
+    host.strip().lower()
+    for host in os.getenv("PROVIDER_PRIVATE_HOSTS", "").split(",")
+    if host.strip()
+]
+
+# Mobile push goes only through this end-to-end encrypted push proxy; it must
+# match the proxy built into the mobile app. Empty turns mobile push off.
+PUSH_PROXY_URL = os.getenv("PUSH_PROXY_URL", "https://push.opencuria.dev").strip()
 
 DEBUG = False
 
@@ -61,7 +64,6 @@ INSTALLED_APPS = [
     "apps.scheduled_tasks",
     "apps.notifications",
     "apps.plugins",
-    "apps.skills",
     "apps.mcp_app",
     "apps.mobile_apps",
     "apps.workspace_files",
@@ -100,10 +102,6 @@ TEMPLATES = [
     },
 ]
 
-WSGI_APPLICATION = "config.wsgi.application"
-ASGI_APPLICATION = "config.asgi.application"
-
-
 # --- Database ---
 # Overridden per environment
 
@@ -120,26 +118,35 @@ DATABASES = {
 AUTH_USER_MODEL = "accounts.User"
 
 # JWT settings (used by DjangoJWTBackend, ignored by KeycloakBackend)
-JWT_ACCESS_TOKEN_LIFETIME_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_LIFETIME_MINUTES", "1440"))
-JWT_REFRESH_TOKEN_LIFETIME_DAYS = int(os.getenv("JWT_REFRESH_TOKEN_LIFETIME_DAYS", "30"))
-
-# Pluggable auth backend — swap to KeycloakBackend class path to use Keycloak
-AUTH_BACKEND_CLASS = os.getenv(
-    "AUTH_BACKEND_CLASS",
-    "apps.accounts.auth_backends.DjangoJWTBackend",
+JWT_ACCESS_TOKEN_LIFETIME_MINUTES = int(
+    os.getenv("JWT_ACCESS_TOKEN_LIFETIME_MINUTES", "1440")
+)
+JWT_REFRESH_TOKEN_LIFETIME_DAYS = int(
+    os.getenv("JWT_REFRESH_TOKEN_LIFETIME_DAYS", "30")
 )
 
-# Optional external SSO (paid feature)
+# Pluggable auth backend (an AuthBackend subclass path). Compose passes every
+# variable below, so an empty value means the default.
+AUTH_BACKEND_CLASS = (
+    os.getenv("AUTH_BACKEND_CLASS", "").strip()
+    or "apps.accounts.auth_backends.DjangoJWTBackend"
+)
+
+# Optional external SSO (Keycloak-compatible OIDC)
 SSO_ENABLED = os.getenv("SSO_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 SSO_PROVIDER = os.getenv("SSO_PROVIDER", "keycloak").strip().lower() or "keycloak"
 SSO_KEYCLOAK_BASE_URL = os.getenv("SSO_KEYCLOAK_BASE_URL", "").strip().rstrip("/")
 SSO_KEYCLOAK_REALM = os.getenv("SSO_KEYCLOAK_REALM", "").strip()
 SSO_KEYCLOAK_CLIENT_ID = os.getenv("SSO_KEYCLOAK_CLIENT_ID", "").strip()
 SSO_KEYCLOAK_CLIENT_SECRET = os.getenv("SSO_KEYCLOAK_CLIENT_SECRET", "").strip()
-SSO_KEYCLOAK_SCOPE = os.getenv("SSO_KEYCLOAK_SCOPE", "openid email profile").strip()
+SSO_KEYCLOAK_SCOPE = (
+    os.getenv("SSO_KEYCLOAK_SCOPE", "").strip() or "openid email profile"
+)
 
 AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"  # noqa: E501
+    },
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
@@ -190,6 +197,14 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Socket.IO CORS — default allows all in dev, restricted in production.py
 SIO_CORS_ALLOWED_ORIGINS = "*"
 
+# Mark the desktop viewer cookie Secure (production: the public URL is https).
+DESKTOP_COOKIE_SECURE = False
+
+# A chat's Computer Use REPL and desktop reservation close after this idle time.
+COMPUTER_USE_SESSION_IDLE_SECONDS = float(
+    os.getenv("COMPUTER_USE_SESSION_IDLE_SECONDS", "900")
+)
+
 
 # --- Logging (structlog) ---
 
@@ -213,7 +228,7 @@ LOGGING = {
         "level": os.getenv("DJANGO_LOG_LEVEL", "INFO"),
     },
     "loggers": {
-        # APNs destinations contain private device tokens in their URL paths.
+        # Keep HTTP client internals (URLs, headers) out of the logs.
         "httpx": {"handlers": ["console"], "level": "WARNING", "propagate": False},
         "httpcore": {"handlers": ["console"], "level": "WARNING", "propagate": False},
         "hpack": {"handlers": ["console"], "level": "WARNING", "propagate": False},

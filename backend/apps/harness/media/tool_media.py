@@ -19,8 +19,8 @@ from typing import Any
 import structlog
 
 from ..access.base import HARNESS_WORKSPACE_ROOT, WorkspaceAccessor
-from ..image_processing import image_path_notice
 from .formats import DATA_URL_RE
+from .image_preview import image_path_notice
 
 log = structlog.get_logger(__name__)
 

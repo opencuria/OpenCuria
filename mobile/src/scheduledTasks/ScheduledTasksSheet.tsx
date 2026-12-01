@@ -1,11 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { Platform } from "react-native";
-import type {
-  OpenCuriaClient,
-  ScheduledTask,
-  Skill,
-  Workspace,
-} from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
+import type { SelectableSkill } from "@opencuria/chat-core/plugins";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { errorRows, loadErrorState } from "../ui/formStates";
 import type {
   NativeFormEmptyState,
@@ -51,7 +49,7 @@ export interface ScheduledTasksSheetProps {
   client: OpenCuriaClient;
   schedules: ScheduledTasksState;
   workspaces: Workspace[];
-  skills: Skill[];
+  skills: SelectableSkill[];
   catalog: AgentCatalog;
   /** Workspace a new task starts in, e.g. the open chat's. */
   defaultWorkspaceId: string | null;

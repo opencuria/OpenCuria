@@ -7,17 +7,17 @@ decides and the runner executes. Installation: [install](../README.md#install).
 ## Requirements
 
 - Linux with KVM, QEMU 5.1+ and libvirt 6.9+ (free page reporting returns unused
-  guest RAM to the host).
+  guest RAM to the host) with its nwfilter driver and `ebtables`, plus `nft`
+  (Debian/Ubuntu: `libvirt-daemon-system`, `iptables`, `nftables`).
 - Image definitions use an `ubuntu:<version>` base; the cloud image is downloaded
   into `RUNNER_QEMU_IMAGE_CACHE_DIR` on first use.
 - Custom workspace images need Git 2.31+.
 - Windows 11 images (`windows:11[-edition]`) additionally need OVMF Secure Boot
   firmware and swtpm (`apt install ovmf swtpm-tools`) and a Windows 11 ISO set in
-  `RUNNER_WINDOWS_ISO`. Microsoft offers no cloud image: the runner installs each
-  edition once, unattended, with pinned virtio-win, OpenSSH and MSYS2 components
-  (`src/runtime/windows_media.py`), and caches the installed base under
-  `RUNNER_QEMU_IMAGE_CACHE_DIR/windows/`. A base install takes 30–60 minutes and
-  needs internet access; later builds reuse it.
+  `RUNNER_WINDOWS_ISO`. The runner installs each edition once, unattended, with
+  pinned components (`src/runtime/qemu/windows_media.py`) and caches the base under
+  `RUNNER_QEMU_IMAGE_CACHE_DIR/windows/`; this takes 30–60 minutes and needs
+  internet access.
 
 ## Configuration
 
@@ -26,14 +26,32 @@ in `src/config.py`.
 
 | Setting | Purpose |
 | --- | --- |
-| `RUNNER_API_TOKEN`, `RUNNER_BACKEND_URL` | Backend connection |
+| `RUNNER_API_TOKEN`, `RUNNER_BACKEND_URL` | Backend connection: `https://`/`wss://`; plain `http://`/`ws://` only to loopback or with `RUNNER_ALLOW_INSECURE_BACKEND=true` |
+| `RUNNER_WORKSPACE_ALLOWED_CIDRS` | Comma-separated IPv4 networks guests may reach besides the internet (empty by default) |
 | `RUNNER_STATE_DIR` | Lifecycle journal; the systemd unit uses `/var/lib/opencuria-runner` |
 | `RUNNER_QEMU_IMAGE_CACHE_DIR`, `_DISK_DIR`, `_SNAPSHOT_DIR` | Storage; built images go to `/var/lib/opencuria/base-images` |
-| `RUNNER_QEMU_VCPUS`, `_MEMORY_MB`, `_DISK_SIZE_GB` | Default workspace resources |
+| `RUNNER_QEMU_VCPUS`, `_MEMORY_MB`, `_DISK_SIZE_GB` | Fallback guest resources and the image build disk size; workspace sizes come from the runner's limits in Settings > Runners |
 | `RUNNER_QEMU_BUILD_*` | Image build guests: resources, concurrency, queue and script timeouts |
 | `RUNNER_WINDOWS_ISO`, `_ISO_SHA256` | Windows 11 installation ISO (local path or http(s) URL) and optional checksum |
 | `RUNNER_QEMU_WINDOWS_INSTALL_TIMEOUT`, `RUNNER_QEMU_GENERALIZE_TIMEOUT` | Windows base installation and sysprep limits |
 | `RUNNER_TERMINAL_*` | Terminal lease, idle timeout and per-workspace limit |
+
+## Workspace network
+
+Every guest NIC uses the libvirt nwfilter `opencuria-workspace` (defined by the
+runner on start, based on `clean-traffic`): guests reach the internet, DNS and
+DHCP on their gateway, and answer the runner's SSH and desktop connections. Traffic
+to this host's addresses, private (10/8, 172.16/12, 192.168/16), shared
+(100.64/10), link-local (169.254/16, cloud metadata), loopback, multicast and
+reserved IPv4 space is dropped, as is IPv6. Add LAN services guests need (package
+mirrors, Git servers, KMS hosts) to `RUNNER_WORKSPACE_ALLOWED_CIDRS`; allowed networks
+never open this host's addresses or the workspace pool `10.100.0.0/16`. The bridge
+rules are stateless, so the runner also owns the nftables table
+`inet opencuria_guest_input`: it drops everything guest bridges (`ocws-*`) send to
+this host except replies to the runner's connections, DNS and DHCP. The runner
+asserts it on start, for every new guest network and every workspace start, and
+starts no guest without it. Still block instance credentials (cloud metadata) for
+the runner host at the provider where possible.
 
 ## Operations
 
@@ -41,20 +59,28 @@ in `src/config.py`.
   commands; issued commands and agent runs are never replayed.
 - Keep `RUNNER_STATE_DIR` together with disks and snapshots across upgrades. Never
   share it between runners or delete it to resolve a failed operation.
-- Images count as ready only with a verified `.manifest.json`; cloning checks size
-  and SHA-256 first.
+- Images count as ready only with a verified `.manifest.json`; every new
+  workspace or clone on a published image checks its size and SHA-256 first. A
+  publication's digest covers the bytes read back from storage after the flush.
 - Disks, images and seed media hold tenant data. Storage directories are `0711`
-  and files `0600`, also those of older runners (fixed on start). libvirt hands
-  images to the QEMU user while a VM runs, so the runner must run as root, as the
-  installed unit does (`UMask=0077`).
+  and files `0600` (enforced on start); published images and the cloud image
+  cache are `0400`. libvirt hands images to the QEMU user while a VM runs (it
+  can read but never write a backing image), so the runner must run as root, as
+  the installed unit does (`UMask=0077`).
 
 ## Code map
 
-- `src/operation_executor.py`: admission, recovery and replay of lifecycle commands;
-  `src/journal.py` only stores records.
-- `src/runtime/`: QEMU runtime, pinned runtime artifacts (`artifact_manifest.json`:
-  Codex app-server, Computer Use from [`packages/computer-use`](../packages/computer-use/))
-  and `diagnostics.py`. Failures publish a stable `diagnostic_code`, never exception text.
-- `src/interfaces/`: Socket.IO transport.
+- `src/operations/`: admission, recovery and replay of lifecycle commands
+  (`executor.py`); `journal.py` only stores records.
+- `src/runtime/`: runtime contract (`base.py`), the QEMU runtime (`qemu/`) and
+  pinned runtime artifacts (`artifact_manifest.json`, `artifacts/`: Codex
+  app-server, Computer Use from [`packages/computer-use`](../packages/computer-use/)).
+  Failures publish a stable `diagnostic_code` (`diagnostics.py`), never exception
+  text.
+- `src/services/`: workspace services composed by `src/service.py`: lifecycle,
+  files, Git (`git/`), terminals, streams, background processes and desktops
+  (`sessions/`).
+- `src/interfaces/`: Socket.IO transport (`websocket/`: connection plus one
+  handler module per domain), desktop proxy and file transfers.
 
-The import graph must stay acyclic (`tests/test_module_dependencies.py`).
+The import graph must stay acyclic (`tests/test_architecture.py`).

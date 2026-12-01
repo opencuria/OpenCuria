@@ -13,9 +13,8 @@ import {
   Server,
   TriangleAlert,
 } from '@lucide/vue'
-import type { Runner, RunnerSystemMetrics } from '@/types'
+import type { Runner, RunnerSystemMetrics, DeletionTarget, RunnerStorageGeneration } from '@opencuria/client/types/runners'
 import { RunnerStatus } from '@/types'
-import type { DeletionTarget, RunnerStorageGeneration } from '@opencuria/client/types'
 import { useAuthStore } from '@/stores/auth'
 import { useRunnerStorage } from '@/composables/useRunnerStorage'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
@@ -44,6 +43,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import DetailHeader from '@/components/common/DetailHeader.vue'
 import ImageDeletionDialog from '@/components/images/ImageDeletionDialog.vue'
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
+import RunnerAdminActions from './RunnerAdminActions.vue'
 import RunnerResourceOverview from './RunnerResourceOverview.vue'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import RunnerStorageDonut from './RunnerStorageDonut.vue'
@@ -149,7 +149,6 @@ const inventoryProblems = computed(
 )
 const activityGroups = computed(() => runnerActivityGroups(data.value?.activities))
 const activityProblems = computed(() => activityGroups.value.attention.length)
-const activityUnavailable = computed(() => !!data.value && !data.value.activities)
 const activeActivities = computed(() => activityProblems.value + activityGroups.value.active.length)
 /** Versions of one image stay together, newest first. */
 function byVersionLine(images: RunnerStorageGeneration[]): RunnerStorageGeneration[] {
@@ -292,6 +291,7 @@ async function rebuild(definition: string) {
             refreshPending ? 'Scan queued' : 'Refresh inventory'
           }}</Button
         >
+        <RunnerAdminActions v-if="auth.isAdmin" :runner="runner" @deleted="emit('back')" />
       </template>
     </DetailHeader>
     <div
@@ -337,7 +337,7 @@ async function rebuild(definition: string) {
           @sample="freshMetrics = $event"
         />
         <div
-          v-if="inventoryProblems || activityProblems || activityUnavailable"
+          v-if="inventoryProblems || activityProblems"
           class="flex flex-wrap gap-2"
           aria-label="Runner attention"
         >
@@ -350,15 +350,13 @@ async function rebuild(definition: string) {
             ><TriangleAlert />Inventory diagnostics · {{ inventoryProblems }}</Button
           >
           <Button
-            v-if="activityProblems || activityUnavailable"
+            v-if="activityProblems"
             variant="outline"
             size="sm"
             class="border-warning/30 text-warning"
             @click="tab = 'activities'"
             ><TriangleAlert />{{
-              activityUnavailable
-                ? 'Activity status unavailable'
-                : `${activityProblems} ${activityProblems === 1 ? 'activity needs' : 'activities need'} attention`
+              `${activityProblems} ${activityProblems === 1 ? 'activity needs' : 'activities need'} attention`
             }}</Button
           >
         </div>
@@ -512,8 +510,8 @@ async function rebuild(definition: string) {
                   {{
                     image.origin_type === 'workspace_capture'
                       ? image.owner_label || 'Capture'
-                      : image.definition_name || 'Legacy definition'
-                  }}<template v-if="image.generation == null"> · Legacy</template></span
+                      : image.definition_name || 'Unknown definition'
+                  }}</span
                 ><span
                   v-if="image.message"
                   class="mt-0.5 block truncate text-xs text-muted-foreground"

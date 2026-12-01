@@ -4,6 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import {
   DEFAULT_OPENROUTER_BASE_URL,
   providerAccountForm,
+  providerAccountKeyRequired,
   providerAccountPayload,
   providerAccountShareable,
   sharedAccountNote,
@@ -18,7 +19,8 @@ import type {
   NativeFormSection,
 } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
-import { errorMessage, useResource } from "../../resources";
+import { useResource } from "../../resources";
+import { errorMessage } from "../../../ui/formStates";
 import { loadFailure } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
@@ -198,11 +200,15 @@ function credentialRows(
 /** Footer of the credential section. */
 function credentialFooter(
   provider: ProviderAccountInfo["id"],
+  form: ProviderAccountForm,
+  account: ProviderAccount | null,
 ): string | undefined {
   switch (provider) {
     case "openrouter":
     case "openai-compatible":
-      return "Leave the API key blank to keep the saved key.";
+      return providerAccountKeyRequired(provider, form, account)
+        ? "Enter the API key again to use it with the new base URL."
+        : "Leave the API key blank to keep the saved key.";
     case "claude-agent":
       return "Token usage follows Anthropic's terms.";
     default:
@@ -367,7 +373,6 @@ export function ProviderAccountPage({
     setForm((current) => (current ? { ...current, ...next } : current));
   const chatgpt = provider.id === "chatgpt";
   const manageable = !account || account.can_manage;
-  // Older shared accounts of non-shareable providers keep the Unshare button.
   const shareable = isAdmin && providerAccountShareable(provider.id);
 
   const sections: NativeFormSection[] = form
@@ -477,7 +482,7 @@ export function ProviderAccountPage({
               {
                 id: "credentials",
                 title: "Credentials",
-                footer: credentialFooter(provider.id),
+                footer: credentialFooter(provider.id, form, account),
                 rows: credentialRows(provider.id, form, account, edit),
               },
             ]),

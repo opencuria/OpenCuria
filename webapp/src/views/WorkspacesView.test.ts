@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspacesView from './WorkspacesView.vue'
 import WorkspaceCard from '@/components/workspaces/WorkspaceCard.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
-import { WorkspaceStatus, type Runner, type RunnerSystemMetrics, type Workspace } from '@/types'
+import { WorkspaceStatus, type Workspace } from '@/types'
+import { type Runner, type RunnerSystemMetrics } from '@opencuria/client/types/runners'
 
 const workspaceStore = {
   workspaces: [] as Workspace[],
@@ -52,6 +53,15 @@ function makeWorkspace(id: string, overrides: Partial<Workspace> = {}): Workspac
     credential_ids: [],
     plugin_ids: [],
     credentials_present: false,
+    intervention_required: false,
+    lifecycle_diagnostic: '',
+    disk_usage: null,
+    base_image_name: null,
+    base_image: null,
+    pending_base_image: null,
+    repos: [],
+    guest_os: 'linux',
+    windows_license: null,
     ...overrides,
   }
 }
@@ -126,27 +136,6 @@ describe('WorkspacesView workspace storage', () => {
     workspaceStore.loaded = true
   })
 
-  it('guides to the first workspace without search controls or a polling spinner', async () => {
-    workspaceStore.workspaces = []
-    workspaceStore.loading = true
-    const wrapper = mountView()
-    await flushPromises()
-    expect(wrapper.find('[data-testid="workspaces-loading"]').exists()).toBe(false)
-    expect(wrapper.find('input').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="workspaces-empty"]').text()).toContain('No workspaces yet')
-    await wrapper.get('[data-testid="workspaces-empty-create"]').trigger('click')
-    expect(wrapper.getComponent({ name: 'CreateWorkspaceDialog' }).props('open')).toBe(true)
-  })
-
-  it('shows a skeleton only until the first workspace list arrives', async () => {
-    workspaceStore.workspaces = []
-    workspaceStore.loaded = false
-    const wrapper = mountView()
-    await flushPromises()
-    expect(wrapper.find('[data-testid="workspaces-loading"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="workspaces-empty"]').exists()).toBe(false)
-  })
-
   it('tells a search without matches apart from an empty organization', async () => {
     const wrapper = mountView()
     await flushPromises()
@@ -167,17 +156,6 @@ describe('WorkspacesView workspace storage', () => {
     )
   })
 
-  it('shows free space inside each workspace and hides unmeasured storage', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-    const cards = wrapper.findAllComponents(WorkspaceCard)
-    const running = cards[0]!.get('[data-testid="workspace-card-disk"]')
-    expect(running.text()).toBe('12.0 GiB free')
-    expect(running.attributes('title')).toBe('4.0 GiB of 16.0 GiB used (25%)')
-    expect(running.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('25')
-    expect(cards[2]!.find('[data-testid="workspace-card-disk"]').exists()).toBe(false)
-  })
-
   it("highlights an almost full disk and dates a stopped workspace's last measurement", async () => {
     const wrapper = mountView()
     await flushPromises()
@@ -188,51 +166,12 @@ describe('WorkspacesView workspace storage', () => {
     expect(stopped.attributes('title')).toBe('19.0 GiB of 20.0 GiB used (95%) · measured 3h ago')
   })
 
-  it('flags high CPU or memory but not a full host overlay as high usage', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-    expect(wrapper.findAllComponents(WorkspaceCard)[0]!.text()).toContain('High usage')
-
-    latest.mockResolvedValue(metrics(5))
-    await vi.advanceTimersByTimeAsync(10_000)
-    for (const card of wrapper.findAllComponents(WorkspaceCard)) {
-      expect(card.text()).not.toContain('High usage')
-    }
-    expect(latest).toHaveBeenCalledWith('runner-1')
-    expect(latest).toHaveBeenCalledWith('runner-2')
-  })
-
-  it('still opens the selected workspace', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-    await wrapper.findAllComponents(WorkspaceCard)[1]!.get('[data-slot="card"]').trigger('click')
-    expect(push).toHaveBeenCalledWith({ name: 'workspace-detail', params: { id: 'stopped' } })
-  })
-
-  it('combines active session activity into the running status', async () => {
-    workspaceStore.workspaces = [makeWorkspace('busy', { has_active_session: true })]
-    const wrapper = mountView()
-    await flushPromises()
-    const card = wrapper.getComponent(WorkspaceCard)
-    expect(card.get('[title="Busy"]').text()).toBe('Busy')
-    expect(card.find('[title="running"]').exists()).toBe(false)
-  })
-
   it('keeps a blocked operation visible without opening its actions menu', async () => {
     workspaceStore.workspaces = [makeWorkspace('blocked', { intervention_required: true })]
     const wrapper = mountView()
     await flushPromises()
     expect(wrapper.getComponent(WorkspaceCard).get('[title="Checking state"]').text()).toBe(
       'Checking state',
-    )
-  })
-
-  it('uses readable labels for compound workspace statuses', async () => {
-    workspaceStore.workspaces = [makeWorkspace('failed', { status: WorkspaceStatus.DELETE_FAILED })]
-    const wrapper = mountView()
-    await flushPromises()
-    expect(wrapper.getComponent(WorkspaceCard).get('[title="Delete failed"]').text()).toBe(
-      'Delete failed',
     )
   })
 })

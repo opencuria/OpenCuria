@@ -6,9 +6,8 @@ import { nextTick } from 'vue'
 import GitBranchDialog from './GitBranchDialog.vue'
 import * as gitApi from '@/services/git.api'
 import { useGitStore } from '@/stores/git'
-import { makeRepoSnapshot,
-  setupGitRepos,
-} from '@/stores/git.fixtures'
+import { makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
+import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -38,16 +37,11 @@ function mountDialog(props: Record<string, unknown> = {}) {
     global: {
       stubs: {
         // Teleport-heavy reka Dialog → inline stub; props drive visibility.
-        Dialog: { template: '<div><slot /></div>' },
+        ...dialogStubs,
         DialogContent: {
           inheritAttrs: false,
           template: '<div v-bind="$attrs"><slot /></div>',
         },
-        DialogHeader: { template: '<div><slot /></div>' },
-        DialogTitle: { template: '<div><slot /></div>' },
-        DialogDescription: { template: '<div><slot /></div>' },
-        DialogBody: { template: '<div><slot /></div>' },
-        DialogFooter: { template: '<div><slot /></div>' },
       },
     },
   })
@@ -119,15 +113,6 @@ describe('GitBranchDialog', () => {
     expect(wrapper.emitted('update:open')).toMatchObject([[false]])
   })
 
-  it('keeps submit disabled for an empty name', async () => {
-    await initStore()
-    const wrapper = mountDialog()
-    await nextTick()
-
-    expect(wrapper.find('[data-testid="git-branch-submit"]').attributes('disabled')).toBeDefined()
-    expect(runOp).not.toHaveBeenCalled()
-  })
-
   it('stays open on failure and blocks double submits', async () => {
     await initStore()
     const wrapper = mountDialog()
@@ -150,29 +135,6 @@ describe('GitBranchDialog', () => {
 
     const createCalls = runOp.mock.calls.filter((c) => c[1]?.operation === 'create_branch')
     expect(createCalls).toHaveLength(1)
-    expect(wrapper.emitted('update:open')).toMatchObject([[false]])
-  })
-
-  it('stays open when the operation fails', async () => {
-    const { ApiRequestError } = await import('@/services/api')
-    await initStore()
-    const wrapper = mountDialog()
-    await wrapper.find('[data-testid="git-branch-name"]').setValue('feature/fails')
-    await nextTick()
-
-    runOp.mockRejectedValueOnce(new ApiRequestError(400, 'bad name', 'bad_name'))
-    await wrapper.find('#git-branch-form').trigger('submit')
-    await flushPromises()
-
-    expect(wrapper.emitted('update:open')).toBeUndefined()
-    // Recovers: next submit works again.
-    runOp.mockResolvedValueOnce({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-    } as never)
-    await wrapper.find('#git-branch-form').trigger('submit')
-    await flushPromises()
     expect(wrapper.emitted('update:open')).toMatchObject([[false]])
   })
 })

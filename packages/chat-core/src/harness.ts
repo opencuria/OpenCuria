@@ -130,8 +130,8 @@ export interface HarnessSession {
   id: string;
   workspace_id: string;
   parent_id?: string | null;
-  /** Fixed execution engine for the session; legacy sessions default to native. */
-  harness_id?: HarnessId;
+  /** Fixed execution engine for the session. */
+  harness_id: HarnessId;
   connection_id?: string | null;
   title: string;
   /** Brief recap of the user's conversation goal (empty while busy). */
@@ -176,7 +176,7 @@ export interface HarnessPermissionRequest {
   agent_name?: string;
 }
 
-/** Permission resolution choice (M6 `HarnessPermissionResolveIn`). */
+/** Permission resolution choice (`HarnessPermissionResolveIn`). */
 export type HarnessPermissionResponse = "once" | "always" | "reject";
 
 export interface HarnessQuestionOption {
@@ -203,7 +203,7 @@ export interface HarnessQuestionRequest {
   agent_name?: string;
 }
 
-// --- REST payloads (M6 `backend/apps/harness/api.py`) ----------------------
+// --- REST payloads -----------------------------------------------------------
 
 export interface HarnessSessionCreateIn {
   prompt: string;
@@ -254,11 +254,6 @@ export interface HarnessMessageEditIn {
   model?: string;
   reasoning_effort?: string;
   skill_ids?: string[];
-}
-
-export interface HarnessPartsOut {
-  session: HarnessSession;
-  messages: HarnessMessage[];
 }
 
 /**
@@ -313,7 +308,7 @@ export interface HarnessConversation {
   last_message_at: string;
 }
 
-// --- Socket event payloads (M6 `HarnessService` emit shapes) ----------------
+// --- Socket event payloads ---------------------------------------------------
 
 /** Delta map inside `harness.part_updated` (exactly one key per emit). */
 export interface HarnessPartDelta {

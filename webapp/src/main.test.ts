@@ -1,5 +1,6 @@
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
+import { AUTH_KEYS } from '@/lib/authStorage'
 
 vi.mock('@/App.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { render: () => null } }))
@@ -17,7 +18,7 @@ it('restores an existing login through the configured backend after a reload', a
   vi.resetModules()
   document.body.innerHTML = '<div id="app"></div>'
   localStorage.setItem(
-    'kern_access_token',
+    AUTH_KEYS.accessToken,
     `header.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }))}.signature`,
   )
   let resolveConfig!: (value: Response) => void
@@ -60,6 +61,6 @@ it('restores an existing login through the configured backend after a reload', a
       '/config.json',
       'https://configured-backend.example/api/v1/auth/me/',
     ])
-    expect(localStorage.getItem('kern_active_org_id')).toBe('org-1')
+    expect(localStorage.getItem(AUTH_KEYS.activeOrganization)).toBe('org-1')
   })
 })

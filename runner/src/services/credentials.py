@@ -13,7 +13,7 @@ from typing import Any
 
 import structlog
 
-from ..runtime.base import RuntimeBackend
+from ..runtime.base import COMMAND_OUTPUT_LIMIT, RuntimeBackend
 from .files import build_tar_entries as _build_tar_entries_impl
 from .workspace_helpers import credential_path_helpers as _credential_path_helpers
 
@@ -25,7 +25,7 @@ WORKSPACE_CREDENTIAL_ENV_FILE = "/root/.opencuria-env.sh"
 WORKSPACE_CREDENTIAL_PROFILE_D = "/etc/profile.d/opencuria-env.sh"
 WORKSPACE_CREDENTIAL_BASHRC = "/root/.bashrc"
 WORKSPACE_CREDENTIAL_BASHRC_LINE = (
-    "test -f /root/.opencuria-env.sh && . /root/.opencuria-env.sh"
+    f"test -f {WORKSPACE_CREDENTIAL_ENV_FILE} && . {WORKSPACE_CREDENTIAL_ENV_FILE}"
 )
 WORKSPACE_CREDENTIAL_ENVIRONMENT = "/etc/environment"
 WORKSPACE_CREDENTIAL_ENVIRONMENT_START = "# OPENCURIA_CREDENTIALS_START"
@@ -101,6 +101,7 @@ class CredentialManager:
             instance_id,
             command=["sh", "-lc", cleanup_script],
             workdir="/root",
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(f"Failed to remove workspace credentials: {output}")
@@ -158,7 +159,8 @@ class CredentialManager:
             "#!/bin/sh",
             "set -eu",
             *helper_lines,
-            f"mkdir -p {shlex.quote(WORKSPACE_CREDENTIAL_DIR)} /root/.ssh /etc/profile.d",
+            f"mkdir -p {shlex.quote(WORKSPACE_CREDENTIAL_DIR)} "
+            "/root/.ssh /etc/profile.d",
             f"install -m 600 {shlex.quote(staging_dir + '/env.sh')} "
             f"{shlex.quote(WORKSPACE_CREDENTIAL_ENV_FILE)}",
             f"install -m 644 {shlex.quote(staging_dir + '/profile.d.sh')} "
@@ -254,7 +256,8 @@ class CredentialManager:
             )
             install_lines.extend(
                 [
-                    f"install -m 600 {shlex.quote(ssh_dir + '/config')} /root/.ssh/config",
+                    f"install -m 600 {shlex.quote(ssh_dir + '/config')} "
+                    "/root/.ssh/config",
                     f"install -m 600 {shlex.quote(ssh_dir + '/known_hosts')} "
                     "/root/.ssh/known_hosts",
                 ]
@@ -277,6 +280,7 @@ class CredentialManager:
                 f"{staging_dir}/ssh",
             ],
             workdir="/root",
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(
@@ -289,6 +293,7 @@ class CredentialManager:
             instance_id,
             command=["sh", "-lc", f". {shlex.quote(install_path)}"],
             workdir="/root",
+            max_output=COMMAND_OUTPUT_LIMIT,
         )
         if exit_code != 0:
             raise RuntimeError(f"Failed to inject workspace credentials: {output}")

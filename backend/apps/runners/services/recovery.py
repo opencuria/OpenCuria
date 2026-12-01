@@ -6,10 +6,10 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 
-from ..deletion_repository import DeletionRepository
-from ..operations import OperationRepository
+from ..repositories.deletion_progress import DeletionProgressRepository
+from ..repositories.lifecycle import OperationRepository
 from .capture import CaptureService
 from .image_retention import ImageRetentionService
 from .recreate import RecreateService
@@ -18,7 +18,7 @@ from .windows_activation import windows_activation_payload
 #: Deliveries that boot a workspace and carry its Windows activation input.
 BOOT_EVENTS = {
     "task:create_workspace",
-    "task:create_workspace_from_image_artifact",
+    "task:create_workspace_from_image_instance",
     "task:resume_workspace",
 }
 
@@ -43,7 +43,7 @@ class RecoveryService:
                 logger.exception("lifecycle_recovery_stage_failed", stage=name)
                 return []
 
-        await stage("deletion", DeletionRepository.tick)
+        await stage("deletion", DeletionProgressRepository.tick)
         finished = await stage("capture", CaptureService.tick)
         finished += await stage("recreate", RecreateService.tick)
         if finished:
@@ -75,8 +75,8 @@ class RecoveryService:
                     failures.append(("notification", error))
                     logger.exception("lifecycle_recovery_notification_failed")
         await stage("retention", ImageRetentionService.tick)
-        await stage("windows_licenses", WindowsLicenseService().release_deleted)
-        from ..inventory_repository import InventoryRepository
+        await stage("windows_licenses", WindowsLicenseAdmission().release_deleted)
+        from ..repositories.inventory import InventoryRepository
 
         refreshes = await stage("inventory", InventoryRepository.refresh_candidates)
         for refresh in refreshes:
@@ -101,11 +101,11 @@ class RecoveryService:
         commands = await stage(
             "commands",
             OperationRepository.candidates,
-            delivery_allowed=DeletionRepository.delivery_allowed,
+            delivery_allowed=DeletionProgressRepository.delivery_allowed,
         )
         for command in commands:
             try:
-                if not await sync_to_async(DeletionRepository.delivery_allowed)(
+                if not await sync_to_async(DeletionProgressRepository.delivery_allowed)(
                     command.task_id
                 ):
                     continue

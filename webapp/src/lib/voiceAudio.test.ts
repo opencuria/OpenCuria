@@ -36,18 +36,6 @@ describe('microphone audio monitor', () => {
     expect(analyser.disconnect).toHaveBeenCalledOnce()
   })
 
-  it('retains quiet audio rather than applying aggressive speech classification', () => {
-    const { monitor } = audioFixture(0.00002)
-    expect(monitor.sample()).toBeGreaterThan(0)
-    expect(monitor.hasSignal()).toBe(true)
-  })
-
-  it('does not claim silence when a browser suspends its audio context', () => {
-    const { monitor } = audioFixture(0, 'suspended')
-    monitor.sample()
-    expect(monitor.hasSignal()).toBeNull()
-  })
-
   it('opts out on browsers without Web Audio instead of blocking dictation', () => {
     vi.stubGlobal('AudioContext', undefined)
     expect(monitorVoiceAudio({} as MediaStream)).toBeNull()

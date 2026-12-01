@@ -43,7 +43,6 @@ const router = createRouter({
           meta: { title: 'Workspaces' },
         },
         {
-          // `?task=<id>` (legacy links) opens that task's settings on the page.
           path: 'scheduled-tasks',
           name: 'scheduled-tasks',
           component: () => import('@/views/ScheduledTasksView.vue'),

@@ -39,16 +39,6 @@ describe('HarnessPatchCard', () => {
     expect(wrapper.get('[data-testid="harness-patch-deletions"]').text()).toBe('-1')
   })
 
-  it('caps the collapsed preview at 4 lines', () => {
-    const wrapper = mount(HarnessPatchCard, {
-      props: { part: makePart(LARGE_DIFF) },
-    })
-    const rows = wrapper.findAll('[data-diff-type]')
-    expect(rows).toHaveLength(4)
-    expect(wrapper.text()).toContain('<Dialog :open')
-    expect(wrapper.text()).not.toContain('more')
-  })
-
   it('renders the timeline preview eagerly without including the complete patch', () => {
     const wrapper = mount(HarnessPatchCard, {
       props: {

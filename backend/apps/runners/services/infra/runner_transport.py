@@ -10,13 +10,17 @@ from typing import TYPE_CHECKING, Any
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from ...exceptions import RunnerOfflineError
-from ...operations import LIFECYCLE_TYPES, SECRET_PAYLOAD_KEYS, OperationRepository
+from ...repositories.lifecycle import (
+    LIFECYCLE_TYPES,
+    SECRET_PAYLOAD_KEYS,
+    OperationRepository,
+)
 
 if TYPE_CHECKING:
-    from ...models import Runner
+    from ...models.runners import Runner
 
 if TYPE_CHECKING:
-    from ...repositories import RunnerRepository
+    from ...repositories.runners import RunnerRepository
     from ..infra.ownership import OwnershipService
     from ..ports import HarnessGateway
 
@@ -42,6 +46,11 @@ class RunnerTransportService:
         self.validate_file_chunk = validate_file_chunk
         self.sio = sio_server
 
+    async def disconnect(self, sid: str) -> None:
+        """Close a runner session on whichever backend process holds it."""
+        if sid:
+            await self.sio.disconnect(sid)
+
     async def emit_to_runner(
         self,
         runner: Runner,
@@ -50,7 +59,7 @@ class RunnerTransportService:
     ) -> None:
         """Send a Socket.IO event to a specific runner by its SID."""
         lifecycle_type = event.removeprefix("task:")
-        if lifecycle_type == "delete_image_artifact":
+        if lifecycle_type == "delete_image_instance":
             lifecycle_type = "delete_image"
         if lifecycle_type in LIFECYCLE_TYPES:
             sid, data = await self._prepare_lifecycle_delivery(runner, event, data)

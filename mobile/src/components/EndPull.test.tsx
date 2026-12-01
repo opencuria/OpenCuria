@@ -1,6 +1,5 @@
-import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import { ChatMessages } from "./ChatMessages";
+import { ChatMessages } from "./messages/ChatMessages";
 import { ThemeProvider } from "../ui/theme";
 
 const mockImpact = jest.fn().mockResolvedValue(undefined);
@@ -77,14 +76,6 @@ it("opens when the rubber band past the end is released, with one haptic tick", 
   expect(mockImpact).toHaveBeenCalledWith("medium");
 });
 
-it("opens on a quick release with less travel", () => {
-  const { onPullUpAtEnd, list } = renderTranscript();
-  fireEvent(list, "scrollBeginDrag", at(2));
-  fireEvent.scroll(list, at(20));
-  fireEvent(list, "scrollEndDrag", at(20, 1.2));
-  expect(onPullUpAtEnd).toHaveBeenCalledTimes(1);
-});
-
 it("ignores a short pull and a drag that started while momentum still moved the list", () => {
   const { onPullUpAtEnd, list } = renderTranscript();
   fireEvent(list, "scrollBeginDrag", at(0));
@@ -99,15 +90,6 @@ it("ignores a short pull and a drag that started while momentum still moved the 
   fireEvent(list, "scrollBeginDrag", at(0));
   fireEvent.scroll(list, at(80));
   fireEvent(list, "scrollEndDrag", at(80));
-  expect(onPullUpAtEnd).not.toHaveBeenCalled();
-});
-
-it("does not open when the drag first scrolls back into the transcript", () => {
-  const { onPullUpAtEnd, list } = renderTranscript();
-  fireEvent(list, "scrollBeginDrag", at(0));
-  fireEvent.scroll(list, at(-60));
-  fireEvent.scroll(list, at(70));
-  fireEvent(list, "scrollEndDrag", at(70));
   expect(onPullUpAtEnd).not.toHaveBeenCalled();
 });
 

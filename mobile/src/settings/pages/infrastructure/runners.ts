@@ -2,7 +2,7 @@ import type {
   Runner,
   RunnerSystemMetrics,
   RunnerUpdateInput,
-} from "@opencuria/client";
+} from "@opencuria/client/types/runners";
 import type { NativeFormTone } from "../../../ui/NativeForm.types";
 import { formatRelative } from "../../format";
 
@@ -191,7 +191,7 @@ export function hostCapacity(
   runner: Runner,
   metrics: RunnerSystemMetrics | null | undefined,
 ): number | null {
-  if (resource === "vcpus") return runner.qemu_max_vcpus ?? null;
+  if (resource === "vcpus") return runner.qemu_max_vcpus;
   if (!metrics) return null;
   return resource === "memory"
     ? Math.floor(metrics.ram_total_bytes / 1024 ** 2)

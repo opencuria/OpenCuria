@@ -17,7 +17,7 @@ from typing import Any
 import structlog
 
 from ..models import DesktopSession, WorkspaceInfo
-from ..runtime.base import RuntimeBackend
+from ..runtime.base import TEMPORARY_GUEST_PREFIXES, RuntimeBackend
 from ..runtime.diagnostics import WORKSPACE_EXISTS, OperationRejectedError
 
 logger = structlog.get_logger(__name__)
@@ -164,6 +164,8 @@ class WorkspaceRegistry:
             # Collect first: a failed/incomplete enumeration must not delete cache.
             runtime = self._runtime
             for info in await runtime.list_workspaces():
+                if info.workspace_id.startswith(TEMPORARY_GUEST_PREFIXES):
+                    continue  # Image build and capture guests are no workspaces.
                 try:
                     ws_id = uuid.UUID(info.workspace_id)
                 except ValueError:

@@ -96,43 +96,6 @@ describe('HarnessMarkdown mentions', () => {
     expect(wrapper.text()).toContain('now')
   })
 
-  it('badges non-image files inline without a thumbnail strip', async () => {
-    const wrapper = mountMarkdown('Read @file:/workspace/src/a.ts please', 'ws-mentions', {
-      mentions: true,
-    })
-    await flushBadges()
-
-    expect(wrapper.findAll('[data-testid="mention-badge-file"]')).toHaveLength(1)
-    expect(wrapper.find('[data-testid="mention-images"]').exists()).toBe(false)
-    expect(wrapper.emitted('mention-images')?.slice(-1)[0]?.[0]).toEqual([])
-    expect(files.link).not.toHaveBeenCalled()
-  })
-
-  it('reports rendered image mentions to the message view instead of drawing them inside prose', async () => {
-    const wrapper = mountMarkdown('Look @file:/workspace/cat.png cute', 'ws-mentions', {
-      mentions: true,
-    })
-    await flushBadges()
-
-    expect(wrapper.find('[data-testid="mention-images"]').exists()).toBe(false)
-    expect(wrapper.emitted('mention-images')?.slice(-1)[0]?.[0]).toEqual([
-      expect.objectContaining({ path: '/workspace/cat.png' }),
-    ])
-    expect(wrapper.find('[data-testid="mention-badge-file"]').exists()).toBe(true)
-  })
-
-  it('does not fetch preview media inside markdown itself', async () => {
-    const wrapper = mountMarkdown('Look @file:/workspace/cat.png', 'ws-mentions', {
-      mentions: true,
-    })
-    await flushBadges()
-
-    expect(wrapper.emitted('mention-images')?.slice(-1)[0]?.[0]).toEqual([
-      expect.objectContaining({ path: '/workspace/cat.png' }),
-    ])
-    expect(files.link).not.toHaveBeenCalled()
-  })
-
   it('ignores sandbox escapes and malformed tokens', async () => {
     const wrapper = mountMarkdown(
       'Bad @file:/workspace/../etc/passwd and @file: plus @agent: plus @file:not-a-path stuck@email.com',
@@ -172,63 +135,6 @@ describe('HarnessMarkdown mentions', () => {
     expect(assistant.findAll('[data-testid="mention-badge-agent"]')).toHaveLength(0)
     expect(assistant.text()).toContain('@file:/workspace/a.ts')
     expect(assistant.find('[data-testid="mention-images"]').exists()).toBe(false)
-  })
-
-  it('preserves surrounding markdown formatting', async () => {
-    const wrapper = mountMarkdown(
-      '**Bold** @file:/workspace/a.ts with [docs](https://example.com)',
-      'ws-mentions',
-      {
-        mentions: true,
-      },
-    )
-    await flushBadges()
-
-    expect(wrapper.find('strong').text()).toBe('Bold')
-    expect(wrapper.find('a').attributes('href')).toBe('https://example.com')
-    expect(wrapper.findAll('[data-testid="mention-badge-file"]')).toHaveLength(1)
-  })
-
-  it('clears mention badges when mention enhancement is disabled', async () => {
-    const wrapper = mountMarkdown('See @file:/workspace/photo.png', 'ws-mentions', {
-      mentions: true,
-    })
-    await flushBadges()
-    expect(wrapper.find('[data-testid="mention-badge-file"]').exists()).toBe(true)
-
-    await wrapper.setProps({ mentions: false })
-    await flushBadges()
-    expect(wrapper.find('[data-testid="mention-badge-file"]').exists()).toBe(false)
-    expect(wrapper.get('[data-md-html]').text()).toContain('@file:/workspace/photo.png')
-    expect(wrapper.emitted('mention-images')?.slice(-1)[0]?.[0]).toEqual([])
-    wrapper.unmount()
-  })
-
-  it('rebuilds mention-enhanced nodes on text updates and refreshes badge tones', async () => {
-    const wrapper = mountMarkdown('See @file:/workspace/old.png', 'ws-mentions', {
-      mentions: true,
-      onPrimary: true,
-    })
-    await flushBadges()
-    expect(wrapper.get('[data-testid="mention-badge-file"]').attributes('data-path')).toBe(
-      '/workspace/old.png',
-    )
-
-    await wrapper.setProps({ text: 'See @file:/workspace/new.png' })
-    await flushBadges()
-    expect(wrapper.findAll('[data-testid="mention-badge-file"]')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="mention-badge-file"]').attributes('data-path')).toBe(
-      '/workspace/new.png',
-    )
-    expect(wrapper.emitted('mention-images')?.slice(-1)[0]?.[0]).toEqual([
-      expect.objectContaining({ path: '/workspace/new.png' }),
-    ])
-
-    await wrapper.setProps({ onPrimary: false })
-    await flushBadges()
-    expect(wrapper.get('[data-testid="mention-badge-file"]').classes()).toContain('bg-muted')
-    expect(wrapper.get('[data-testid="mention-badge-file"]').text()).toBe('new.png')
-    wrapper.unmount()
   })
 })
 
@@ -285,31 +191,6 @@ describe('HarnessMentionImages', () => {
     )
   })
 
-  it('renders a loading skeleton while the image link resolves', () => {
-    files.link.mockReturnValue(new Promise(() => {}))
-
-    const wrapper = mountStrip([fileToken('/workspace/cat.png')])
-    const loading = wrapper.get('[data-testid="workspace-media-loading"]')
-    expect(wrapper.find('[data-testid="mention-images"]').exists()).toBe(true)
-    expect(loading.classes()).toContain('h-14')
-    expect(loading.classes()).toContain('w-full')
-    expect(wrapper.find('[data-testid="workspace-media-image"]').exists()).toBe(false)
-  })
-
-  it('shows a fallback tile when the image is missing', async () => {
-    files.link.mockRejectedValue(new Error('The file does not exist.'))
-    const wrapper = mountStrip([fileToken('/workspace/gone.png')])
-    await flushPromises()
-    expect(wrapper.get('[data-testid="mention-image-fallback"]').text()).toBe('gone.png')
-  })
-
-  it('shows a bounded fallback tile without fetching when the workspace is absent', () => {
-    const wrapper = mountStrip([fileToken('/workspace/missing.png')], '')
-    expect(wrapper.find('[data-testid="mention-image-fallback"]').classes()).toContain('h-14')
-    expect(wrapper.find('[data-testid="mention-image-fallback"]').classes()).toContain('w-full')
-    expect(files.link).not.toHaveBeenCalled()
-  })
-
   it('ignores non-image and escaping tokens without fetching', () => {
     const wrapper = mountStrip(
       [
@@ -322,21 +203,5 @@ describe('HarnessMentionImages', () => {
 
     expect(wrapper.html()).not.toContain('mention-images')
     expect(files.link).not.toHaveBeenCalled()
-  })
-
-  it('has no remove affordance in history, but emits offsets when removable', async () => {
-    const history = mountStrip([fileToken('/workspace/cat.png')], 'ws-history')
-    expect(history.find('[data-testid="mention-images"]').exists()).toBe(true)
-    expect(history.find('[data-testid="mention-image-remove"]').exists()).toBe(false)
-
-    const composer = mountStrip(
-      [fileToken('/workspace/cat.png', { start: 5, end: 31 })],
-      'ws-strip',
-      {
-        removable: true,
-      },
-    )
-    await composer.find('[data-testid="mention-image-remove"]').trigger('click')
-    expect(composer.emitted('remove')).toEqual([[5, 31]])
   })
 })

@@ -7,27 +7,30 @@ import math
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.skills.services import SkillService
+from apps.plugins.skills import PluginSkillService
 from common.exceptions import ConflictError
 
-from ..models import HarnessRunStatus, HarnessSessionStatus
+from ..mcp_client.reload import PluginReloader
+from ..models import HarnessSessionStatus
 from ..providers.base import LLMMessage
-from ..run_timeline import tail_remainder
+from ..runs.timeline import tail_remainder
 from .base import RunOptions
+from .models import HarnessRunStatus
 
 if TYPE_CHECKING:
     from ..models import HarnessMessage, HarnessSession
 
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
 
-from ..interaction_service import InteractionService
+from ..interactions.service import InteractionService
 from ..permissions.service import PermissionService
-from ..repositories import HarnessMessageRepository
+from ..sessions.message_repository import HarnessMessageRepository
 
 log = structlog.get_logger("apps.harness.harness_service")
 
@@ -95,6 +98,7 @@ async def execute_external_run(
     key = str(session.id)
     ownership = context.get("ownership")
     mcp_runtime = None
+    plugin_reloader: PluginReloader | None = None
     accessor = None
     engine = None
     runtime = None
@@ -157,6 +161,7 @@ async def execute_external_run(
                 session_id=key,
                 turn_id=str(assistant.id),
                 runtime_options=computer_options,
+                mode=session.mode,
             )
             mcp_runtime.register_tools(tools)
             accessor = await mcp_runtime.execution_accessor(accessor)
@@ -168,6 +173,25 @@ async def execute_external_run(
                     session_id=key,
                     skipped=mcp_runtime.skipped,
                 )
+            if engine_id == "claude":
+                # Codex threads keep the dynamic tools they started with.
+                plugin_reloader = PluginReloader(
+                    fingerprint=partial(
+                        ports.plugin_runtime.fingerprint, session.workspace_id
+                    ),
+                    prepare=partial(
+                        ports.plugin_runtime.prepare,
+                        session.workspace_id,
+                        organization_id,
+                    ),
+                    runtime=mcp_runtime,
+                    registry=tools,
+                    accessor=accessor,
+                    session_id=key,
+                    turn_id=str(assistant.id),
+                    runtime_options=computer_options,
+                )
+                await plugin_reloader.prime()
         runtime = await prepare_external_runtime(
             register_provider_use=ports.register_provider_use,
             resolve_engine_auth=ports.resolve_engine_auth,
@@ -189,7 +213,7 @@ async def execute_external_run(
             workspace_id=str(session.workspace_id),
             organization_id=str(organization_id),
             current_user_message_id=str(context.get("user_message_id", "")),
-            skills=SkillService.merge_bodies(
+            skills=PluginSkillService.merge_bodies(
                 context.get("skill_bodies", []),
                 mcp_snapshot.snapshot.plugin_skills if mcp_snapshot else [],
             ),
@@ -200,6 +224,9 @@ async def execute_external_run(
                 session, assistant, **kw
             ),
             steering=context.get("steering"),
+            refresh_plugins=(
+                plugin_reloader.check if plugin_reloader is not None else None
+            ),
             run_subagent=lambda args, ctx, subtask_id: ports.run_subagent_tool(
                 parent=session,
                 args=args,
@@ -418,6 +445,8 @@ async def execute_external_run(
                             mcp_runtime, session, assistant
                         )
                     finally:
+                        if plugin_reloader is not None:
+                            await plugin_reloader.aclose()
                         await mcp_runtime.aclose()
                 except asyncio.CancelledError:
                     current = asyncio.current_task()

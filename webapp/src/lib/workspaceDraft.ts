@@ -18,7 +18,6 @@ export interface WorkspaceDraftFields {
   desktopWidth?: number
   desktopHeight?: number
   imageValue?: string
-  imageArtifactId?: string
 }
 
 export interface WorkspaceDraft {
@@ -58,7 +57,6 @@ const FIELD_KEYS = new Set([
   'desktopWidth',
   'desktopHeight',
   'imageValue',
-  'imageArtifactId',
 ])
 const NUMBER_FIELDS = [
   'qemuVcpus',
@@ -113,7 +111,6 @@ function isWorkspaceDraftFields(value: unknown): value is WorkspaceDraftFields {
       !/^(captured|definition):[\w-]+$/.test(value.imageValue))
   )
     return false
-  if (value.imageArtifactId !== undefined && typeof value.imageArtifactId !== 'string') return false
   for (const key of NUMBER_FIELDS) {
     const number = value[key]
     if (number !== undefined && (typeof number !== 'number' || !Number.isFinite(number)))

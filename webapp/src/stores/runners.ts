@@ -8,7 +8,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
-import type { Runner, RunnerCreateResult, RunnerUpdateInput } from '@/types'
+import type { Runner, RunnerCreateResult, RunnerUpdateInput } from '@opencuria/client/types/runners'
 import { RunnerStatus } from '@/types'
 import * as runnersApi from '@/services/runners.api'
 import { useNotificationStore } from './notifications'
@@ -80,6 +80,33 @@ export const useRunnerStore = defineStore('runners', () => {
     }
   }
 
+  /** Replace the runner's token; the old one and its connection end now. */
+  async function rotateRunnerToken(id: string): Promise<RunnerCreateResult | null> {
+    const notifications = useNotificationStore()
+    try {
+      const result = await runnersApi.rotateRunnerToken(id)
+      updateRunnerStatus(id, RunnerStatus.OFFLINE)
+      return result
+    } catch (e: unknown) {
+      notifications.error('Token not rotated', e instanceof Error ? e.message : 'Please try again.')
+      return null
+    }
+  }
+
+  /** Delete a runner that never hosted a workspace; the server refuses others. */
+  async function deleteRunner(id: string): Promise<boolean> {
+    const notifications = useNotificationStore()
+    try {
+      await runnersApi.deleteRunner(id)
+      runners.value = runners.value.filter((r) => r.id !== id)
+      notifications.success('Runner deleted', 'Its token no longer works.')
+      return true
+    } catch (e: unknown) {
+      notifications.error('Runner not deleted', e instanceof Error ? e.message : 'Please try again.')
+      return false
+    }
+  }
+
   // --- Socket.IO integration ---
 
   function updateRunnerStatus(runnerId: string, status: RunnerStatus): void {
@@ -103,6 +130,8 @@ export const useRunnerStore = defineStore('runners', () => {
     fetchRunners,
     createRunner,
     updateRunner,
+    rotateRunnerToken,
+    deleteRunner,
     updateRunnerStatus,
   }
 })

@@ -11,9 +11,9 @@ from django.dispatch import receiver
 
 from apps.organizations.models import Membership
 
-from .provider_account_events import notify_account_revoked
-from .provider_account_repository import ProviderAccountRepository
-from .provider_turn_repository import ProviderTurnRepository
+from .provider_accounts.events import notify_account_revoked
+from .provider_accounts.repositories import ProviderAccountRepository
+from .provider_turns.repositories import ProviderTurnRepository
 
 
 @receiver(pre_delete, sender=get_user_model())

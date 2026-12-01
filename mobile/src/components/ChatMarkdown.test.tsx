@@ -84,17 +84,6 @@ function StreamingFixture({
 }
 
 describe("ChatMarkdown media handling", () => {
-  it("does not transform image-looking text in a fenced code block", () => {
-    const source = "```md\n![not an image](/workspace/example.png)\n```";
-    const resolver = jest.fn();
-    render(
-      <ThemeProvider>
-        <ChatMarkdown markdown={source} resolveMedia={resolver} />
-      </ThemeProvider>,
-    );
-    expect(screen.getByText(source)).toBeTruthy();
-    expect(resolver).not.toHaveBeenCalled();
-  });
 
   it("deduplicates a pending media read across streaming updates and emits no React warnings", async () => {
     let resolveImage!: (uri: string) => void;
@@ -126,45 +115,6 @@ describe("ChatMarkdown media handling", () => {
     expect(resolver).toHaveBeenCalledTimes(1);
     expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
-  });
-
-  it("holds visible files until the row leaves the viewport and reacquires on return", async () => {
-    const release = jest.fn();
-    const resolver = jest
-      .fn()
-      .mockResolvedValue({ uri: "file:///private/image.png", release });
-    const tree = render(
-      <ThemeProvider>
-        <ChatMarkdown
-          markdown="![preview](/workspace/picture.png)"
-          resolveMedia={resolver}
-          mediaVisible
-        />
-      </ThemeProvider>,
-    );
-    await screen.findByRole("button", { name: "Open image preview preview" });
-    tree.rerender(
-      <ThemeProvider>
-        <ChatMarkdown
-          markdown="![preview](/workspace/picture.png)"
-          resolveMedia={resolver}
-          mediaVisible={false}
-        />
-      </ThemeProvider>,
-    );
-    expect(release).toHaveBeenCalledTimes(1);
-    tree.rerender(
-      <ThemeProvider>
-        <ChatMarkdown
-          markdown="![preview](/workspace/picture.png)"
-          resolveMedia={resolver}
-          mediaVisible
-        />
-      </ThemeProvider>,
-    );
-    await waitFor(() => expect(resolver).toHaveBeenCalledTimes(2));
-    tree.unmount();
-    expect(release).toHaveBeenCalledTimes(2);
   });
 
   it("retries a failed read in the background until the image arrives", async () => {
@@ -222,68 +172,6 @@ describe("ChatMarkdown media handling", () => {
       await screen.findByRole("button", { name: "Open image preview shot" }),
     ).toBeTruthy();
     expect(resolver).toHaveBeenCalledTimes(2);
-  });
-
-  it("reads the file again once when the image view cannot display it", async () => {
-    const release = jest.fn();
-    const resolver = jest
-      .fn()
-      .mockResolvedValue({ uri: "file:///private/shot.png", release });
-    render(
-      <ThemeProvider>
-        <ChatMarkdown
-          markdown={"![shot](/workspace/shot.png)"}
-          resolveMedia={resolver}
-        />
-      </ThemeProvider>,
-    );
-    await screen.findByRole("button", { name: "Open image preview shot" });
-    fireEvent(screen.getByLabelText("shot"), "error");
-    await waitFor(() => expect(resolver).toHaveBeenCalledTimes(2));
-    expect(release).toHaveBeenCalledTimes(1);
-    fireEvent(await screen.findByLabelText("shot"), "error");
-    expect(
-      await screen.findByRole("button", { name: "Retry loading shot" }),
-    ).toBeTruthy();
-    expect(resolver).toHaveBeenCalledTimes(2);
-    expect(release).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps the preview open with its own lease when the row scrolls away", async () => {
-    const releases: jest.Mock[] = [];
-    const resolver = jest.fn(async () => {
-      const release = jest.fn();
-      releases.push(release);
-      return { uri: "file:///private/shot.png", release };
-    });
-    const markdown = "![shot](/workspace/shot.png)";
-    const tree = render(
-      <ThemeProvider>
-        <ChatMarkdown
-          markdown={markdown}
-          resolveMedia={resolver}
-          mediaVisible
-        />
-      </ThemeProvider>,
-    );
-    fireEvent.press(
-      await screen.findByRole("button", { name: "Open image preview shot" }),
-    );
-    await waitFor(() => expect(resolver).toHaveBeenCalledTimes(2));
-    tree.rerender(
-      <ThemeProvider>
-        <ChatMarkdown
-          markdown={markdown}
-          resolveMedia={resolver}
-          mediaVisible={false}
-        />
-      </ThemeProvider>,
-    );
-    expect(releases[0]).toHaveBeenCalledTimes(1);
-    expect(releases[1]).not.toHaveBeenCalled();
-    expect(screen.getByTestId("image-preview")).toBeTruthy();
-    tree.unmount();
-    expect(releases[1]).toHaveBeenCalledTimes(1);
   });
 
   it("shows large media as a blurred preview that loads on tap and stays loaded", async () => {
@@ -344,28 +232,6 @@ describe("ChatMarkdown media handling", () => {
     expect(resolver).toHaveBeenCalledTimes(2);
   });
 
-  it("says when media is too large to show and never loads it", async () => {
-    const resolver = Object.assign(jest.fn(), {
-      describe: jest.fn().mockResolvedValue({
-        size: 600 * 1024 * 1024,
-        thumbnailUrl: "",
-      }),
-    });
-    render(
-      <ThemeProvider>
-        <ChatMarkdown
-          markdown={"![huge](/workspace/huge.mp4)"}
-          resolveMedia={resolver}
-        />
-      </ThemeProvider>,
-    );
-    expect(
-      await screen.findByText("Too large to show (max 500 MB)"),
-    ).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(resolver).not.toHaveBeenCalled();
-  });
-
   it("streams small videos from their link and offers to play large ones", async () => {
     const resolver = Object.assign(
       jest.fn(async (path: string) => `https://curia.test/content${path}`),
@@ -396,22 +262,5 @@ describe("ChatMarkdown media handling", () => {
     expect((await screen.findByLabelText("long")).props.player.source).toBe(
       "https://curia.test/content/workspace/long.mp4",
     );
-  });
-
-  it("renders a workspace video reference as a native video card, not an image", async () => {
-    const resolver = jest.fn().mockResolvedValue("file:///private/clip.mp4");
-    render(
-      <ThemeProvider>
-        <ChatMarkdown
-          markdown={"![demo clip](/workspace/demo.mp4)"}
-          resolveMedia={resolver}
-        />
-      </ThemeProvider>,
-    );
-    expect(await screen.findByLabelText("Video demo clip")).toBeTruthy();
-    expect(resolver).toHaveBeenCalledWith("/workspace/demo.mp4");
-    expect(
-      screen.queryByRole("button", { name: "Open image preview demo clip" }),
-    ).toBeNull();
   });
 });

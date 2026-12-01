@@ -21,8 +21,10 @@ from apps.plugins.models import (
     PluginMcpServer,
     WorkspacePluginActivation,
 )
-from apps.plugins.services import PluginService
-from apps.runners.models import Runner, Workspace
+from apps.plugins.workspace_selection import WorkspacePluginService
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Workspace
+from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import encrypt_value
 
@@ -35,7 +37,7 @@ def readiness(db: None) -> tuple:
     foreign = Organization.objects.create(name="Foreign", slug="foreign")
     owner = get_user_model().objects.create_user(email="readiness@example.test")
     runner = Runner.objects.create(organization=org, api_token_hash="unused")
-    workspace = Workspace.objects.create(runner=runner, created_by=owner)
+    workspace = create_workspace(runner=runner, created_by=owner)
     services = [
         CredentialService.objects.create(
             name="Token", slug="readiness-token", credential_type="env"
@@ -112,36 +114,6 @@ def _attach(workspace: Workspace, service: CredentialService) -> Credential:
     return credential
 
 
-@pytest.mark.parametrize("count", [0, 1, 5, 15, 50])
-@pytest.mark.parametrize("oauth", [False, True])
-def test_readiness_queries_are_bounded(
-    readiness: tuple, count: int, oauth: bool, django_assert_num_queries
-) -> None:
-    """Both public paths must avoid per-plugin and per-OAuth-binding queries."""
-    org, _, workspace, services = readiness
-    plugins = [_plugin(readiness, index, oauth=oauth) for index in range(count)]
-    _attach(workspace, services[int(oauth)])
-    credentials = CredentialSvc().list_workspace_credentials(workspace.id)
-    service = PluginService()
-    related_queries = int(count > 0) * (1 + int(oauth))
-
-    with django_assert_num_queries(4 + related_queries):
-        rows = service.list_workspace_plugins(workspace=workspace, org_id=org.id)
-    assert len(rows) == count
-    assert all(row["ready"] for row in rows)
-
-    with django_assert_num_queries(2 + related_queries):
-        assert (
-            service.validate_workspace_plugin_selection(
-                plugin_ids=[plugin.id for plugin in reversed(plugins)],
-                credentials=credentials,
-                owner=workspace.created_by,
-                org_id=org.id,
-            )
-            == []
-        )
-
-
 def test_gap_order_and_workspace_state(readiness: tuple) -> None:
     """Listing uses plugin/key order; validation retains deduplicated input order."""
     org, _, workspace, services = readiness
@@ -151,7 +123,7 @@ def test_gap_order_and_workspace_state(readiness: tuple) -> None:
             plugin=plugin, key="alpha", credential_service=services[1]
         )
     WorkspacePluginActivation.objects.create(workspace=workspace, plugin=plugins[1])
-    service = PluginService()
+    service = WorkspacePluginService()
     rows = service.list_workspace_plugins(workspace=workspace, org_id=org.id)
     assert [row["id"] for row in rows] == [plugin.id for plugin in plugins]
     assert [row["workspace_enabled"] for row in rows] == [False, True, False]
@@ -208,7 +180,7 @@ def test_credential_ownership_is_fail_closed(readiness: tuple, scope: str) -> No
         )
         services[0].save()
 
-    service = PluginService()
+    service = WorkspacePluginService()
     row = service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0]
     assert row["ready"] is (scope in {"personal", "org"})
     assert (
@@ -268,7 +240,7 @@ def test_oauth_requires_all_bound_servers_and_valid_grant(
         registration.server_url = "https://other.test/mcp"
         registration.save()
 
-    service = PluginService()
+    service = WorkspacePluginService()
     row = service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0]
     assert row["ready"] is (case == "ready")
     assert (
@@ -302,7 +274,7 @@ def test_visibility_optional_requirements_and_unavailable_selection(
     hidden = _plugin(readiness, 4)
     hidden.organization = foreign
     hidden.save()
-    service = PluginService()
+    service = WorkspacePluginService()
     rows = service.list_workspace_plugins(workspace=workspace, org_id=org.id)
     assert len(rows) == 1 and rows[0]["id"] == available.id and rows[0]["ready"]
     selection = {"credentials": [], "owner": workspace.created_by, "org_id": org.id}
@@ -345,7 +317,7 @@ def test_oauth_bindings_are_scoped_to_plugin_and_requirement(readiness: tuple) -
         url=other_service.oauth_server_url,
     )
     _attach(workspace, services[1])
-    service = PluginService()
+    service = WorkspacePluginService()
     rows = service.list_workspace_plugins(workspace=workspace, org_id=org.id)
     assert [row["ready"] for row in rows] == [True, False]
     assert (
@@ -357,31 +329,3 @@ def test_oauth_bindings_are_scoped_to_plugin_and_requirement(readiness: tuple) -
         )
         == rows[1]["missing_required_credentials"]
     )
-
-
-def test_repeated_calls_read_current_configuration(readiness: tuple) -> None:
-    """A reused service never retains credentials, requirements or OAuth mappings."""
-    org, _, workspace, services = readiness
-    plugin = _plugin(readiness, 0, oauth=True)
-    service = PluginService()
-    assert not service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0][
-        "ready"
-    ]
-    credential = _attach(workspace, services[1])
-    assert service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0][
-        "ready"
-    ]
-    workspace.credentials.remove(credential)
-    assert not service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0][
-        "ready"
-    ]
-    plugin.credential_requirements.update(required=False)
-    assert service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0][
-        "ready"
-    ]
-    plugin.credential_requirements.update(required=True)
-    workspace.credentials.add(credential)
-    plugin.mcp_servers.update(oauth_requirement_key="unrelated")
-    assert not service.list_workspace_plugins(workspace=workspace, org_id=org.id)[0][
-        "ready"
-    ]

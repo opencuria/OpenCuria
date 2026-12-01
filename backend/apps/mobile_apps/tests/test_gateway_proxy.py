@@ -23,17 +23,14 @@ from wsproto.events import (
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.mobile_apps.gateway_protocol import BackendAddress
 from apps.mobile_apps.proxy import (
-    _MAX_CHUNK,
+    MAX_CHUNK,
     Upstream,
     UpstreamError,
-    _UpstreamSocket,
     forward_http,
-    forward_websocket,
-    rewrite_location,
-    rewrite_set_cookie,
     send_error,
     upstream_headers,
 )
+from apps.mobile_apps.websocket_proxy import _UpstreamSocket, forward_websocket
 
 from .conftest import SocketStream
 
@@ -289,7 +286,7 @@ async def test_websocket_frames_never_interleave():
     socket.ws.receive_data(process.send(AcceptConnection()))
     list(socket.ws.events())
     stream.data.clear()
-    big = "x" * (3 * _MAX_CHUNK)
+    big = "x" * (3 * MAX_CHUNK)
 
     # A large message from the app while the process's ping is answered.
     await asyncio.gather(
@@ -341,32 +338,6 @@ def test_upstream_headers_frame_chunked_bodies():
     assert (b"transfer-encoding", b"chunked") in headers
     assert (b"x-forwarded-host", b"api.opencuria.local:8080") in headers
     assert all(name != b"x-forwarded-for" for name, _ in headers)
-
-
-@pytest.mark.parametrize(
-    ("location", "expected"),
-    [
-        ("/login?next=/", f"{APP}/api/80/login?next=/"),
-        ("http://localhost:3000/a", f"{APP}/api/80/a"),
-        ("http://127.0.0.1:9000/a#top", f"{APP}/api/9000/a#top"),
-        ("http://files.opencuria.local/x", f"{APP}/files/80/x"),
-        ("http://files.opencuria.local:8081/x", f"{APP}/files/8081/x"),
-        ("https://github.com/login", "https://github.com/login"),
-        ("relative/path", "relative/path"),
-        ("//localhost:3000/b", f"{APP}/api/80/b"),
-    ],
-)
-def test_redirect_targets_map_into_the_gateway(location, expected):
-    assert rewrite_location(location, upstream_for(3000)) == expected
-
-
-def test_cookies_lose_their_domain_and_gain_the_backend_path():
-    upstream = upstream_for(3000)
-    assert (
-        rewrite_set_cookie("a=1; Path=/api; Domain=.example.com; Secure", upstream)
-        == f"a=1; Secure; Path={APP}/api/80/api"
-    )
-    assert rewrite_set_cookie("b=2", upstream) == f"b=2; Path={APP}/api/80/"
 
 
 async def test_errors_are_json_with_retry_hints_and_websocket_denials():

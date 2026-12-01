@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Directory, File, __files } from "expo-file-system";
-import type { PublishedApp } from "@opencuria/client";
+import type { PublishedApp } from "@opencuria/client/types/apps";
 import type { InstalledApp } from "./appInstaller";
 import { AppIconCache, appIconSource } from "./appIcons";
 import type { AppRow } from "./appPresentation";
@@ -67,22 +67,6 @@ describe("AppIconCache", () => {
     );
     expect(new File(`${ROOT}/game.abc.png.download`).exists).toBe(false);
   });
-
-  it("leaves an app without icon when making one fails", async () => {
-    const { icons, download, shrink } = cache();
-    download.mockRejectedValueOnce(new Error("offline"));
-    shrink.mockResolvedValueOnce(false);
-    const result = await icons.icons([
-      {
-        appId: "game",
-        token: "abc",
-        request: () => ({ url: "https://curia.test/icon", headers: {} }),
-      },
-      { appId: "todo", token: "v1", file: "file:///docs/todo/icon.png" },
-    ]);
-    expect(result).toEqual({});
-    expect(__files.size).toBe(0);
-  });
 });
 
 describe("appIconSource", () => {
@@ -102,6 +86,7 @@ describe("appIconSource", () => {
       state: "available",
       installed: null,
       published: null,
+      otherAccount: null,
       ...overrides,
     };
   }

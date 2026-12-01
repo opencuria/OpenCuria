@@ -1,0 +1,155 @@
+"""Tests for harness tool ABC and registry."""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import BaseModel, Field
+
+from apps.harness.tools.base import (
+    Tool,
+    ToolContext,
+    ToolRegistry,
+    ToolResult,
+)
+
+
+class _Args(BaseModel):
+    """Args for the dummy tool."""
+
+    text: str = Field(default="hi")
+
+
+class _DummyTool(Tool):
+    """Minimal tool for registry tests."""
+
+    name = "dummy"
+    description = "Dummy tool."
+    args_schema: type[BaseModel] = _Args
+    permission_key = "dummy"
+
+    def title(self, args: BaseModel) -> str:
+        """Return a static title."""
+        return "Dummy"
+
+    async def execute(self, args: BaseModel, ctx: ToolContext) -> ToolResult:
+        """Echo the text argument."""
+        assert isinstance(args, _Args)
+        return ToolResult(output=args.text)
+
+
+def _ctx(accessor) -> ToolContext:
+    return ToolContext(session_id="sess-1", workspace_id="ws-1", accessor=accessor)
+
+
+def test_registry_register_get_list_names(fake_accessor) -> None:
+    """Tools register, resolve, list and report names."""
+    registry = ToolRegistry()
+    tool = _DummyTool()
+    registry.register(tool)
+    assert registry.get("dummy") is tool
+    assert registry.get("DUMMY") is tool
+    assert registry.names() == ["dummy"]
+    assert registry.list() == [tool]
+    assert "dummy" in registry
+    assert "nope" not in registry
+    assert 123 not in registry  # type: ignore[operator]
+
+
+def test_registry_rejects_empty_and_duplicate_names() -> None:
+    """Empty names and duplicates are rejected."""
+    registry = ToolRegistry()
+    nameless = _DummyTool()
+    nameless.name = "  "
+    with pytest.raises(ValueError, match="non-empty name"):
+        registry.register(nameless)
+    registry.register(_DummyTool())
+    with pytest.raises(ValueError, match="already registered"):
+        registry.register(_DummyTool())
+
+
+async def test_registry_execute_validates_and_runs(fake_accessor) -> None:
+    """execute() validates dict args and returns the tool result."""
+    registry = ToolRegistry()
+    registry.register(_DummyTool())
+    result = await registry.execute("dummy", {"text": "hello"}, _ctx(fake_accessor))
+    assert result.output == "hello"
+
+
+async def test_registry_bash_tail_spills_full_output(fake_accessor) -> None:
+    """Bash (tail) spills the full output and hints at the spill path."""
+    big = "\n".join(f"line-{i}" for i in range(2100))
+
+    class _Bashish(_DummyTool):
+        name = "bashish"
+        truncate_direction = "tail"
+
+        async def execute(self, args, ctx):  # type: ignore[no-untyped-def]
+            return ToolResult(output=big)
+
+    registry = ToolRegistry()
+    registry.register(_Bashish())
+    result = await registry.execute("bashish", {}, _ctx(fake_accessor))
+    assert result.truncated is True
+    assert result.output.startswith("...")
+    assert "Full output: /workspace/.opencuria/tool-output/" in result.output
+    assert result.metadata["output_path"].startswith(
+        "/workspace/.opencuria/tool-output/"
+    )
+    assert result.metadata["output_path"].endswith(".log")
+    assert fake_accessor.files[result.metadata["output_path"]].decode() == big
+
+
+async def test_registry_head_default_spills_with_suffix_hint(fake_accessor) -> None:
+    """Head tools spill with a suffix hint and truncated metadata."""
+    from apps.harness.tools.truncate import MAX_BYTES as _MAX_BYTES
+
+    big = "y" * (_MAX_BYTES + 100)
+
+    class _Headish(_DummyTool):
+        name = "headish"
+
+        async def execute(self, args, ctx):  # type: ignore[no-untyped-def]
+            return ToolResult(output=big)
+
+    registry = ToolRegistry()
+    registry.register(_Headish())
+    result = await registry.execute("headish", {}, _ctx(fake_accessor))
+    assert result.truncated is True
+    assert "\n\nFull output: /workspace/.opencuria/tool-output/" in result.output
+    assert result.metadata["truncated"] is True
+    assert ".log" in result.metadata["output_path"]
+
+
+async def test_registry_spill_failure_does_not_break_tool(fake_accessor) -> None:
+    """Write failures during spill are swallowed; the preview survives."""
+    big = "q" * 60000
+
+    class _FailSpill(_DummyTool):
+        name = "failspill"
+
+        async def execute(self, args, ctx):  # type: ignore[no-untyped-def]
+            return ToolResult(output=big)
+
+    class _BrokenAccessor:
+        async def write_file(self, path, content, mode=0o644):  # type: ignore[no-untyped-def]
+            raise RuntimeError("disk gone")
+
+    from apps.harness.tools.base import ToolContext
+
+    registry = ToolRegistry()
+    registry.register(_FailSpill())
+    ctx = ToolContext(session_id="s", workspace_id="w", accessor=_BrokenAccessor())  # type: ignore[arg-type]
+    result = await registry.execute("failspill", {}, ctx)
+    assert result.truncated is True
+    assert "Full output:" not in result.output
+    assert "output_path" not in result.metadata
+
+
+async def test_registry_no_spill_when_not_truncated(fake_accessor) -> None:
+    """Small outputs never touch the accessor's write path."""
+    registry = ToolRegistry()
+    registry.register(_DummyTool())
+    before = dict(fake_accessor.files)
+    result = await registry.execute("dummy", {"text": "hi"}, _ctx(fake_accessor))
+    assert result.truncated is False
+    assert fake_accessor.files == before

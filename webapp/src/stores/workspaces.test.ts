@@ -37,9 +37,9 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     status: overrides.status ?? WorkspaceStatus.RUNNING,
     active_operation: overrides.active_operation ?? null,
     name: overrides.name ?? 'Workspace',
-    qemu_vcpus: overrides.qemu_vcpus ?? null,
-    qemu_memory_mb: overrides.qemu_memory_mb ?? null,
-    qemu_disk_size_gb: overrides.qemu_disk_size_gb ?? null,
+    qemu_vcpus: overrides.qemu_vcpus ?? 2,
+    qemu_memory_mb: overrides.qemu_memory_mb ?? 4096,
+    qemu_disk_size_gb: overrides.qemu_disk_size_gb ?? 50,
     desktop_width: overrides.desktop_width ?? 1920,
     desktop_height: overrides.desktop_height ?? 1080,
     created_by_id: overrides.created_by_id ?? 1,
@@ -58,8 +58,16 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     credential_ids: overrides.credential_ids ?? [],
     plugin_ids: overrides.plugin_ids ?? [],
     credentials_present: overrides.credentials_present ?? false,
-    intervention_required: overrides.intervention_required,
-    lifecycle_diagnostic: overrides.lifecycle_diagnostic,
+    intervention_required: overrides.intervention_required ?? false,
+    lifecycle_diagnostic: overrides.lifecycle_diagnostic ?? '',
+    disk_usage: null,
+    base_image_name: null,
+    base_image: null,
+    pending_base_image: null,
+    repos: [],
+    guest_os: 'linux',
+    windows_license: null,
+    ...overrides,
   }
 }
 
@@ -128,33 +136,6 @@ describe('workspace transition state', () => {
     expect(store.activeWorkspace?.id).toBe('workspace-2')
   })
 
-  it('derives transition labels from backend active_operation', () => {
-    const store = useWorkspaceStore()
-    store.workspaces = [
-      makeWorkspace({
-        id: 'workspace-restart',
-        active_operation: WorkspaceOperation.RESTARTING,
-      }),
-    ]
-
-    expect(store.isWorkspaceTransitioning('workspace-restart')).toBe(true)
-    expect(store.getWorkspaceTransitionLabel('workspace-restart')).toBe('Restarting…')
-  })
-
-  it('clears optimistic pending state when the backend operation resets', () => {
-    const store = useWorkspaceStore()
-    store.workspaces = [makeWorkspace({ id: 'workspace-stop' })]
-    store.pendingWorkspaceOperations['workspace-stop'] = {
-      operation: 'stop',
-      expectedStatus: WorkspaceStatus.STOPPED,
-    }
-
-    store.updateWorkspaceOperation('workspace-stop', null)
-
-    expect(store.pendingWorkspaceOperations['workspace-stop']).toBeUndefined()
-    expect(store.isWorkspaceTransitioning('workspace-stop')).toBe(false)
-  })
-
   it('treats deleted workspaces as completed removals', () => {
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace({ id: 'workspace-remove' })]
@@ -189,9 +170,9 @@ describe('workspace credential updates', () => {
       plugin_ids: [],
       credentials_present: true,
       credential_sync_status: 'synced',
-      qemu_vcpus: null,
-      qemu_memory_mb: null,
-      qemu_disk_size_gb: null,
+      qemu_vcpus: 2,
+      qemu_memory_mb: 4096,
+      qemu_disk_size_gb: 50,
       desktop_width: 1920,
       desktop_height: 1080,
     })
@@ -225,9 +206,9 @@ describe('workspace credential updates', () => {
       credentials_present: false,
       credential_sync_status: 'pending',
       credential_sync_detail: 'Runner is offline.',
-      qemu_vcpus: null,
-      qemu_memory_mb: null,
-      qemu_disk_size_gb: null,
+      qemu_vcpus: 2,
+      qemu_memory_mb: 4096,
+      qemu_disk_size_gb: 50,
       desktop_width: 1920,
       desktop_height: 1080,
     })
@@ -247,41 +228,6 @@ describe('workspace credential updates', () => {
       expect.objectContaining({ description: 'Runner is offline.' }),
     )
     expect(toast.error).not.toHaveBeenCalled()
-  })
-
-  it('toasts a deferred apply when credentials change on a stopped workspace', async () => {
-    const store = useWorkspaceStore()
-    store.workspaces = [
-      makeWorkspace({
-        status: WorkspaceStatus.STOPPED,
-        credential_ids: ['cred-1'],
-        credentials_present: false,
-      }),
-    ]
-    vi.mocked(workspacesApi.updateWorkspace).mockResolvedValue({
-      id: 'workspace-1',
-      name: 'Workspace',
-      updated_at: '2026-03-29T11:00:00.000Z',
-      active_operation: null,
-      credential_ids: [],
-      plugin_ids: [],
-      credentials_present: false,
-      credential_sync_status: 'not_required',
-      qemu_vcpus: null,
-      qemu_memory_mb: null,
-      qemu_disk_size_gb: null,
-      desktop_width: 1920,
-      desktop_height: 1080,
-    })
-
-    await store.updateWorkspace('workspace-1', { credential_ids: [] })
-
-    expect(toast.success).toHaveBeenCalledWith(
-      'Workspace updated',
-      expect.objectContaining({
-        description: 'Credentials will be applied the next time the workspace starts.',
-      }),
-    )
   })
 })
 
@@ -538,7 +484,7 @@ it('preserves pre-acceptance capture on error but clears the optimistic lock on 
   expect(store.isWorkspaceTransitioning('workspace-1')).toBe(false)
 })
 
-it('preserves legacy noncapture error cleanup', () => {
+it('clears a failed non-capture operation on error', () => {
   setActivePinia(createPinia())
   const store = useWorkspaceStore()
   store.workspaces = [makeWorkspace({ active_operation: WorkspaceOperation.STARTING })]

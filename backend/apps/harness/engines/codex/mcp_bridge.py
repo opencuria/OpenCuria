@@ -227,3 +227,79 @@ class ManagedMcpBridge:
                 await asyncio.wait_for(self.stream.wait_closed(), 3)
             finally:
                 await asyncio.wait_for(self.stream.aclose(), 10)
+
+
+class ManagedMcpCalls:
+    """Attribute native MCP calls to the Codex thread, turn and tool that made them.
+
+    Provider call IDs may repeat across threads, so a call is keyed by its
+    native thread, turn and call ID. A child thread's call is dispatched only
+    after the root sink admitted that child (its scope is ready).
+    """
+
+    MAX_CONTEXTS = 4096
+
+    def __init__(self) -> None:
+        self.contexts: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self.used: set[tuple[str, str, str]] = set()
+        self.scopes_ready: set[str] = set()
+        self.changed = asyncio.Event()
+
+    def reset(self) -> None:
+        """Forget every call and scope of the previous turn."""
+        self.contexts.clear()
+        self.used.clear()
+        self.scopes_ready.clear()
+
+    def observe(self, params: dict[str, Any], call_id: str, tool_name: str) -> None:
+        """Record a started native call of the registered *tool_name*."""
+        if len(self.contexts) >= self.MAX_CONTEXTS:
+            raise ValueError("Managed MCP call context limit reached")
+        self.contexts[(params.get("threadId"), params.get("turnId"), call_id)] = {
+            "threadId": params.get("threadId"),
+            "turnId": params.get("turnId"),
+            "tool": tool_name,
+        }
+        self.changed.set()
+
+    def scope_started(self, scope: str) -> None:
+        """Mark a child scope (``thread`` or ``thread:turn``) as admitted."""
+        self.scopes_ready.add(scope)
+        self.changed.set()
+
+    def scope_finished(self, thread: str, turn_id: str) -> None:
+        """Close a finished child's scopes."""
+        self.scopes_ready.discard(thread)
+        self.scopes_ready.discard(f"{thread}:{turn_id}")
+
+    async def claim(
+        self, params: dict[str, Any], root_thread: Callable[[], str]
+    ) -> dict[str, Any]:
+        """Return the observed context of a relayed call exactly once."""
+        source = tuple(
+            params.get(key)
+            for key in ("sourceThreadId", "sourceTurnId", "sourceCallId")
+        )
+        if any(
+            not isinstance(value, str) or not value or len(value) > 256
+            for value in source
+        ):
+            raise RuntimeError("Managed MCP request lacks native call identity")
+        async with asyncio.timeout(5):
+            while True:
+                context = self.contexts.get(source)
+                if context is not None and (
+                    source[0] == root_thread()
+                    or source[0] in self.scopes_ready
+                    or f"{source[0]}:{source[1]}" in self.scopes_ready
+                ):
+                    break
+                self.changed.clear()
+                await self.changed.wait()
+        context = self.contexts[source]
+        if source in self.used:
+            raise RuntimeError("Managed MCP call was already dispatched")
+        if params.get("tool") != context["tool"]:
+            raise RuntimeError("Managed MCP call identity does not match its tool")
+        self.used.add(source)
+        return context

@@ -1,0 +1,121 @@
+"""Build the user input stream (prompt, image history, steers) for the CLI."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import structlog
+
+from ...media.context import build_user_content
+from ...providers.base import LLMMessage
+
+log = structlog.get_logger(__name__)
+
+
+class ClaudePromptInput:
+    """User prompt and steering input of :class:`ClaudeEngine`."""
+
+    async def _input_stream(
+        self, prompt: str, steering: Any
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield the user prompt, then steers typed while the turn runs."""
+        user_content = await self._prompt_with_history(prompt)
+        yield {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": user_content,
+            },
+            "parent_tool_use_id": None,
+            "session_id": "default",
+            "origin": {"kind": "human"},
+        }
+        # Messages typed while the turn runs reach the CLI as they
+        # arrive. ``priority: next`` makes it fold them into the running
+        # turn after the current tool; the default (``later``) would
+        # hold them back until the turn is over.
+        while steering is not None:
+            entry = await steering.next()
+            if entry is None:
+                return
+            yield {
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": await self._steer_content(entry.content),
+                },
+                "parent_tool_use_id": None,
+                "session_id": "default",
+                "priority": "next",
+                "origin": {"kind": "human"},
+            }
+
+    async def _prompt_with_history(self, prompt: str) -> str | list[dict[str, Any]]:
+        """Hydrate current prompt and non-resumed history into Claude blocks."""
+        options = self._options
+        content = await build_user_content(
+            prompt,
+            accessor=self.accessor,
+            history=options.history if options is not None else None,
+            include_history=not bool(self.external_session_id),
+            authorize_read=(
+                options.authorize_file_read
+                if options is not None and options.authorize_file_read is not None
+                else self._authorize_media_read
+            ),
+        )
+        self._image_history = [
+            *(options.history if options is not None else []),
+            LLMMessage(role="user", content=prompt),
+        ]
+        return content
+
+    async def _steer_content(self, text: str) -> str | list[dict[str, Any]]:
+        """Hydrate a steered message like the prompt, without replaying history.
+
+        A message that cannot be hydrated (e.g. an unreadable attachment) still
+        reaches the agent as plain text: a failing input stream would otherwise
+        end the CLI's stdin early.
+        """
+        options = self._options
+        try:
+            content = await build_user_content(
+                text,
+                accessor=self.accessor,
+                history=self._image_history,
+                include_history=False,
+                authorize_read=(
+                    options.authorize_file_read
+                    if options is not None and options.authorize_file_read is not None
+                    else self._authorize_media_read
+                ),
+            )
+        except Exception:
+            log.warning("claude_steer_hydration_failed")
+            content = text
+        self._image_history.append(LLMMessage(role="user", content=text))
+        return content
+
+    async def _authorize_media_read(self, path: str) -> bool:
+        """Apply the native Read policy to explicit user attachments as well."""
+        if self._bridge is None or self._options is None:
+            return False
+        decision, tool, action, title = self._bridge.decide(
+            "Read", {"file_path": path}, depth=self._options.depth
+        )
+        if decision == "deny":
+            return False
+        if decision == "allow":
+            return True
+        if self._options.on_permission is None:
+            return False
+        response = await self._options.on_permission(
+            tool=tool,
+            action=action,
+            title=title,
+            call_id=f"media-{uuid.uuid4()}",
+            key="permission_read",
+        )
+        return response in {"once", "always", "allow", "approved", "yes"}

@@ -7,12 +7,12 @@ from datetime import timedelta
 import jwt
 import pytest
 from django.conf import settings
-from django.contrib.auth.hashers import PBKDF2PasswordHasher
-from django.test import Client, override_settings
+from django.test import Client
 from django.utils import timezone
 
-from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.accounts.auth_backends import DjangoJWTBackend, jwt_signing_key
 from apps.accounts.models import User
+from apps.accounts.repositories import UserRepository
 from common.exceptions import AuthenticationError
 
 pytestmark = pytest.mark.django_db
@@ -36,11 +36,9 @@ def test_login_refresh_and_authenticated_profile(client: Client, user: User) -> 
     assert response.status_code == 200
     tokens = response.json()
     assert set(tokens) == {"access_token", "refresh_token"}
-    access = jwt.decode(
-        tokens["access_token"], settings.SECRET_KEY, algorithms=["HS256"]
-    )
+    access = jwt.decode(tokens["access_token"], jwt_signing_key(), algorithms=["HS256"])
     refresh = jwt.decode(
-        tokens["refresh_token"], settings.SECRET_KEY, algorithms=["HS256"]
+        tokens["refresh_token"], jwt_signing_key(), algorithms=["HS256"]
     )
     assert access["sub"] == refresh["sub"] == str(user.id)
     assert access["type"] == "access"
@@ -112,33 +110,13 @@ def test_login_rejections(client: Client, user: User, case: str, detail: str) ->
     assert response.json() == {"detail": detail, "code": "authentication_error"}
 
 
-@override_settings(
-    PASSWORD_HASHERS=[
-        "django.contrib.auth.hashers.MD5PasswordHasher",
-        "django.contrib.auth.hashers.PBKDF2PasswordHasher",
-    ]
-)
-def test_login_persists_django_password_hash_upgrade(user: User) -> None:
-    user.password = PBKDF2PasswordHasher().encode(
-        "correct-password", salt="legacy-salt", iterations=1
-    )
-    user.save(update_fields=["password"])
-    legacy_hash = user.password
-
-    assert DjangoJWTBackend().authenticate(user.email, "correct-password") == user
-
-    user.refresh_from_db()
-    assert user.password != legacy_hash
-    assert user.password.startswith("md5$")  # The preferred hasher in tests.
-    assert user.check_password("correct-password")
-
-
 @pytest.mark.parametrize("token_type", ["access", "refresh"])
 @pytest.mark.parametrize(
     ("case", "detail"),
     [
         ("expired", "{label} token has expired"),
         ("bad-signature", "Invalid {token_type} token"),
+        ("raw-secret-key", "Invalid {token_type} token"),
         ("malformed", "Invalid {token_type} token"),
         ("wrong-type", "Invalid token type"),
         ("missing-subject", "Invalid token payload"),
@@ -155,11 +133,13 @@ def test_token_rejections(
         "type": token_type,
         "exp": timezone.now() + timedelta(minutes=5),
     }
-    secret = settings.SECRET_KEY
+    secret = jwt_signing_key()
     if case == "expired":
         payload["exp"] = timezone.now() - timedelta(seconds=1)
     elif case == "bad-signature":
-        secret = "different-signing-secret-for-tests"
+        secret = b"different-signing-secret-for-tests"
+    elif case == "raw-secret-key":
+        secret = settings.SECRET_KEY.encode()
     elif case == "wrong-type":
         payload["type"] = "refresh" if token_type == "access" else "access"
     elif case == "missing-subject":
@@ -198,3 +178,26 @@ def test_token_rejections(
             "code": "authentication_error",
         }
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize("token_type", ["access", "refresh"])
+def test_a_password_change_ends_existing_sessions(user: User, token_type: str) -> None:
+    """Stolen tokens die with the password, whichever tool changed it."""
+    backend = DjangoJWTBackend()
+    tokens = backend.generate_tokens(user)
+    token = getattr(tokens, f"{token_type}_token")
+    validate = (
+        backend.validate_access_token
+        if token_type == "access"
+        else backend.refresh_tokens
+    )
+    validate(token)
+
+    user.set_password("a-new-password")
+    user.save(update_fields=["password"])
+
+    with pytest.raises(AuthenticationError) as error:
+        validate(token)
+    assert error.value.message == "Session ended. Please sign in again."
+    fresh = backend.generate_tokens(UserRepository.get_by_id(user.id))
+    assert backend.validate_access_token(fresh.access_token) == user

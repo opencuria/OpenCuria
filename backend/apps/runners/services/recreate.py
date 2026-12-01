@@ -11,15 +11,20 @@ from collections.abc import Callable
 
 import structlog
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from common.exceptions import ConflictError, NotFoundError
 
 from ..enums import TaskType, WorkspaceStatus
-from ..image_lines import ImageLineRepository
-from ..models import ImageInstance, Task, Workspace, WorkspaceRecreateRequest
+from ..models.images import ImageInstance
+from ..models.workspaces import (
+    Task,
+    Workspace,
+    WorkspaceRecreateRequest,
+)
 from ..provisioning import disk_size_for, provisioning_command
-from ..recreate_repository import RecreateRepository
-from ..workspace_operation_repository import (
+from ..repositories.image_lines import ImageLineRepository
+from ..repositories.recreate import RecreateRepository
+from ..repositories.workspace_operations import (
     REQUEST_TERMINAL_PHASES,
     WorkspaceOperationRepository,
 )
@@ -143,7 +148,7 @@ class RecreateService:
         own = {ws.base_image_instance_id, ws.pending_base_image_instance_id} - {None}
         if image.id not in own:
             source_line = RecreateRepository.source_line(ws)
-            if source_line is None or source_line != ImageLineRepository.line_of(image):
+            if source_line != ImageLineRepository.line_of(image):
                 raise ConflictError(
                     "A workspace can only move to the latest version of its image"
                 )
@@ -182,7 +187,7 @@ class RecreateService:
         )
         # Same identity: the workspace keeps its license (the guest OS of an
         # image line never changes).
-        WindowsLicenseService().admit_recreate(ws)
+        WindowsLicenseAdmission().admit_recreate(ws)
         ws.qemu_disk_size_gb = disk_size_gb
         ws.pending_base_image_instance = target
         RecreateRepository.save_workspace(

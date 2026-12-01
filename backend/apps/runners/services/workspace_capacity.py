@@ -5,17 +5,23 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.admission import WindowsLicenseAdmission
 from common.exceptions import ConflictError
 
 from ..enums import TaskType, WorkspaceStatus
 from ..exceptions import RunnerOfflineError, WorkspaceStateError
-from ..repositories import RunnerRepository, TaskRepository, WorkspaceRepository
-from ..workspace_configuration_repository import WorkspaceConfigurationRepository
+from ..repositories.capacity import WorkspaceCapacityRepository
+from ..repositories.lifecycle import TaskRepository
+from ..repositories.runners import RunnerRepository
+from ..repositories.workspace_configuration import WorkspaceConfigurationRepository
+from ..repositories.workspaces import WorkspaceRepository
 from .qemu_resources import resolve_qemu_resources
 
 if TYPE_CHECKING:
-    from ..models import Runner, Task, Workspace
+    from ..models.workspaces import (
+        Task,
+        Workspace,
+    )
 
 
 class WorkspaceCapacityService:
@@ -24,11 +30,10 @@ class WorkspaceCapacityService:
     @staticmethod
     def previous_resources(workspace: Workspace) -> dict[str, int]:
         """Keep pre-update sizing until the runner confirms a new configuration."""
-        command = WorkspaceRepository.last_resource_command(workspace.id)
+        command = WorkspaceCapacityRepository.last_resource_command(workspace.id)
         return {
             name: WorkspaceCapacityService._reserved_value(
                 workspace,
-                workspace.runner,
                 name,
                 command.get("payload", {}),
                 command.get("task__status"),
@@ -39,7 +44,6 @@ class WorkspaceCapacityService:
     @staticmethod
     def _reserved_value(
         workspace: Workspace,
-        runner: Runner,
         name: str,
         payload: dict,
         status: str | None,
@@ -49,9 +53,7 @@ class WorkspaceCapacityService:
             payload.get("_previous_qemu_resources", {}) if status != "completed" else {}
         )
         return max(
-            getattr(workspace, f"qemu_{name}")
-            or payload.get(f"qemu_{name}")
-            or getattr(runner, f"qemu_default_{name}"),
+            getattr(workspace, f"qemu_{name}"),
             previous.get(name, 0),
             (payload.get("qemu_disk_size_gb") or 0) if name == "disk_size_gb" else 0,
         )
@@ -94,13 +96,12 @@ class WorkspaceCapacityService:
             limit = getattr(runner, f"qemu_max_active_{name}")
             if limit is None:
                 continue
-            workspaces = WorkspaceRepository.list_reserved_qemu_by_runner(
+            workspaces = WorkspaceCapacityRepository.list_reserved_qemu_by_runner(
                 runner_id, include_retained_disk=name == "disk_size_gb"
             )
             total = requested + sum(
                 WorkspaceCapacityService._reserved_value(
                     workspace,
-                    runner,
                     name,
                     workspace.capacity_payload or {},
                     workspace.capacity_status,
@@ -143,7 +144,7 @@ class WorkspaceCapacityService:
                 disk_size_gb=disk_size_gb,
                 exclude_workspace_id=workspace.id,
             )
-            WindowsLicenseService().admit(workspace)
+            WindowsLicenseAdmission().admit(workspace)
             workspace = WorkspaceRepository.update_qemu_resources(
                 workspace,
                 qemu_vcpus=vcpus,

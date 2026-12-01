@@ -14,18 +14,15 @@ Truncation limits (documented here so callers can reason about them):
 - ``MAX_CONTEXT_TOTAL_CHARS`` (64 KiB): total inlined context budget;
   the walk stops once the budget is exhausted.
 
-Skills/references hook: :func:`compose_system_prompt` accepts
-``skills`` and ``references`` lists (default empty). They are an
-explicit extension point for M5/M7 (skill loading, ``@file`` mentions);
-today they are only rendered as a section when non-empty. No loading
-logic lives here on purpose.
+Selected skills are rendered as a section only when non-empty; no loading
+logic lives here.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -152,8 +149,8 @@ async def compose_system_prompt(
     cwd: str = HARNESS_WORKSPACE_ROOT,
     now: datetime | None = None,
     skills: list[str] | None = None,
-    references: list[str] | None = None,
     native_tool_contracts: bool = False,
+    skill_catalog: list[tuple[str, str]] | None = None,
 ) -> ComposedPrompt:
     """Compose the full system prompt for an agent run.
 
@@ -167,8 +164,10 @@ async def compose_system_prompt(
             environment text.
         cwd: Working directory the walk-up starts from.
         now: Timestamp for the environment section (defaults to UTC).
-        skills: Extension point (M5/M7): skill names/blobs to append.
-        references: Extension point (M5/M7): ``@file``-style references.
+        skills: SKILL.md documents the user selected; appended in full.
+        skill_catalog: ``(name, description)`` of the loadable plugin
+            skills; only these lines enter the prompt (progressive
+            disclosure through the ``skill`` tool).
         native_tool_contracts: The CLI owns native tool names and descriptions.
 
     Returns:
@@ -176,7 +175,7 @@ async def compose_system_prompt(
     """
     if mode not in ("plan", "build"):
         raise ValueError(f"Invalid mode '{mode}'; expected plan|build")
-    moment = now or datetime.now(timezone.utc)
+    moment = now or datetime.now(UTC)
     agent_prompt = agent.system_prompt.strip()
     if native_tool_contracts:
         # Adapt names only; never replace the CLI's native tool contracts.
@@ -268,15 +267,31 @@ async def compose_system_prompt(
         sections.append("\n".join(sub_lines))
 
     skills = skills or []
-    references = references or []
+    if skill_catalog:
+        sections.append(render_skill_catalog(skill_catalog))
     if skills:
-        sections.append("# Skills\n" + "\n".join(f"- {skill}" for skill in skills))
-    if references:
-        sections.append("# References\n" + "\n".join(f"- {ref}" for ref in references))
+        sections.append(
+            "# Selected skills\nThe user selected these skills for this chat; "
+            "follow them.\n\n" + "\n\n".join(skill.strip() for skill in skills)
+        )
 
     return ComposedPrompt(
         system="\n\n".join(sections), sources=sources, truncated=truncated
     )
+
+
+def render_skill_catalog(catalog: list[tuple[str, str]]) -> str:
+    """Render the loadable skills: names and descriptions only."""
+    lines = [
+        "# Skills",
+        "Skills hold specialized instructions for specific tasks. When a task "
+        "matches a skill's description, load it with the skill tool before you "
+        "start.",
+        "<available_skills>",
+        *[f"- {name}: {description}" for name, description in catalog],
+        "</available_skills>",
+    ]
+    return "\n".join(lines)
 
 
 def describe_tools_for_prompt(tools: list[ToolSchema] | None) -> list[str]:

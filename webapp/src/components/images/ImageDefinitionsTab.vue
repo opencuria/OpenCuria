@@ -43,13 +43,12 @@ import { listRunners } from '@/services/runners.api'
 import * as workspacesApi from '@/services/workspaces.api'
 import { useAuthStore } from '@/stores/auth'
 import type {
-  ImageArtifact,
+  ImageInstance,
   ImageDefinition,
   ImageDefinitionInput,
-  Runner,
   RunnerImageBuild,
-} from '@/types'
-import type { DeletionTarget } from '@opencuria/client/types'
+} from '@opencuria/client/types/images'
+import type { Runner, DeletionTarget } from '@opencuria/client/types/runners'
 import ImageDefinitionModal from './ImageDefinitionModal.vue'
 import ImageDeletionDialog from './ImageDeletionDialog.vue'
 import ImageRunnerBuildRow from './ImageRunnerBuildRow.vue'
@@ -245,7 +244,7 @@ function requestDelete(definition: ImageDefinition): void {
   }
 }
 
-function requestDeleteVersion(definition: ImageDefinition, version: ImageArtifact): void {
+function requestDeleteVersion(definition: ImageDefinition, version: ImageInstance): void {
   deletion.value = {
     target: { target_type: 'image', target_id: version.id },
     name: version.version ? `${definition.name} · v${version.version}` : definition.name,

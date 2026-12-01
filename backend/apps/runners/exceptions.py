@@ -70,28 +70,5 @@ class WorkspaceStateError(ConflictError):
     pass
 
 
-class SessionNotFoundError(NotFoundError):
-    """Raised when a session is not found."""
-
-    def __init__(self, identifier: str) -> None:
-        super().__init__(resource="Session", identifier=identifier)
-
-
-class TaskNotFoundError(NotFoundError):
-    """Raised when a task is not found."""
-
-    def __init__(self, identifier: str) -> None:
-        super().__init__(resource="Task", identifier=identifier)
-
-
-class NoAvailableRunnerError(ConflictError):
-    """Raised when no online runner supports the requested agent type."""
-
-    def __init__(self, agent_type: str) -> None:
-        super().__init__(
-            message=f"No online runner available for agent type '{agent_type}'"
-        )
-
-
 class HarnessActionError(RuntimeError):
     """Raised by the harness gateway when a runner-side action fails."""

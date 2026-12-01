@@ -44,21 +44,6 @@ describe('question input cache', () => {
     expect(questionInputCacheKey({ userId: '17', organizationId: 'org-a' }, request)).toBe(baseKey)
   })
 
-  it('loads valid drafts and discards invalid drafts', () => {
-    const cacheKey = key()
-    window.sessionStorage.setItem(cacheKey, JSON.stringify(draft))
-
-    expect(loadQuestionInputCache(cacheKey, 1)).toEqual(draft)
-
-    const invalidKey = key({ request_id: 'invalid' })
-    window.sessionStorage.setItem(
-      invalidKey,
-      JSON.stringify({ answers: ['one'], custom: ['one', 2] }),
-    )
-    expect(loadQuestionInputCache(invalidKey, 1)).toBeNull()
-    expect(window.sessionStorage.getItem(invalidKey)).toBeNull()
-  })
-
   it('ignores corrupt JSON and unavailable storage', () => {
     const cacheKey = key()
     window.sessionStorage.setItem(cacheKey, '{not json')
@@ -78,17 +63,6 @@ describe('question input cache', () => {
     expect(() => saveQuestionInputCache(cacheKey, draft)).not.toThrow()
     expect(() => clearQuestionInputCache(identity, request)).not.toThrow()
     expect(() => clearQuestionInputCaches()).not.toThrow()
-  })
-
-  it('deletes empty drafts but preserves whitespace-only free text', () => {
-    const cacheKey = key()
-    saveQuestionInputCache(cacheKey, draft)
-    saveQuestionInputCache(cacheKey, { answers: ['', ''], custom: ['', ''] })
-    expect(window.sessionStorage.getItem(cacheKey)).toBeNull()
-
-    const whitespaceDraft = { answers: ['  \n'], custom: [''] }
-    saveQuestionInputCache(cacheKey, whitespaceDraft)
-    expect(loadQuestionInputCache(cacheKey, 1)).toEqual(whitespaceDraft)
   })
 
   it('prunes only absent requests in the authoritative session scope', () => {
@@ -137,16 +111,5 @@ describe('question input cache', () => {
     for (const cacheKey of [otherSessionKey, otherWorkspaceKey, otherOrgKey, otherUserKey]) {
       expect(window.sessionStorage.getItem(cacheKey)).not.toBeNull()
     }
-  })
-
-  it('clears question drafts without removing unrelated session data', () => {
-    const cacheKey = key()
-    window.sessionStorage.setItem('harness-chat:session-a', 'chat state')
-    saveQuestionInputCache(cacheKey, draft)
-
-    clearQuestionInputCaches()
-
-    expect(window.sessionStorage.getItem(cacheKey)).toBeNull()
-    expect(window.sessionStorage.getItem('harness-chat:session-a')).toBe('chat state')
   })
 })

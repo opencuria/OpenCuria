@@ -1,0 +1,225 @@
+"""Scripted MCP server processes, workspace streams and prepared plugin runtimes."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+
+import anyio
+
+from apps.harness.mcp_client.connection import McpServerConnection
+from apps.plugins.runtime_snapshot import (
+    EffectivePluginSnapshot,
+    PluginMcpServerSnapshot,
+    PreparedPluginRuntime,
+    WorkspacePluginSnapshot,
+)
+
+
+class ScriptedProcess:
+    """JSON-RPC peer that can stop replying at an exact startup phase."""
+
+    def __init__(self, name: str, stall: str | None, closed: list[str]) -> None:
+        self.name = name
+        self.stall = stall
+        self.closed = closed
+        self.replies: asyncio.Queue[bytes] = asyncio.Queue()
+        self.reached = asyncio.Event()
+        self.methods: list[str] = []
+        self.close_count = 0
+        self.eof_count = 0
+
+    async def receive(self) -> bytes:
+        return await self.replies.get()
+
+    async def send(self, data: bytes) -> None:
+        request = json.loads(data)
+        method = request["method"]
+        self.methods.append(method)
+        phase = {"initialize": "initialize", "tools/list": "discovery"}.get(method)
+        if phase == self.stall:
+            self.reached.set()
+            return
+        if "id" not in request:
+            return
+        if method == "initialize":
+            result = {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": self.name, "version": "1"},
+            }
+        else:
+            assert method == "tools/list"
+            result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
+        await self.replies.put(
+            json.dumps(
+                {"jsonrpc": "2.0", "id": request["id"], "result": result}
+            ).encode()
+            + b"\n"
+        )
+
+    async def send_eof(self) -> None:
+        await anyio.sleep(0)
+        self.eof_count += 1
+
+    async def aclose(self) -> None:
+        await anyio.sleep(0)
+        self.close_count += 1
+        self.closed.append(self.name)
+
+
+class ScriptedAccessor:
+    def __init__(self, stalls: dict[str, str | None]) -> None:
+        self.closed: list[str] = []
+        self.processes = {
+            name: ScriptedProcess(name, stall, self.closed)
+            for name, stall in stalls.items()
+        }
+
+    async def desktop_action(self, action: str, args: dict) -> dict:
+        """Supply the workspace binding required by an engine execution accessor."""
+        assert action == "binding"
+        return {"ok": True, "display": ":99", "xauthority": "/tmp/test.xauth"}
+
+    async def open_process(
+        self, command, workdir="/workspace", env=None, timeout=None
+    ) -> ScriptedProcess:
+        process = self.processes[command[0]]
+        if process.stall == "transport":
+            process.reached.set()
+            await anyio.sleep_forever()
+        return process
+
+
+def prepared_servers(*names: str) -> PreparedPluginRuntime:
+    plugin = EffectivePluginSnapshot(
+        id=uuid.uuid4(),
+        name="Plug",
+        slug="plug",
+        description="",
+        organization_id=None,
+        is_global=True,
+        mcp_servers=tuple(
+            PluginMcpServerSnapshot(
+                id=uuid.uuid4(),
+                name=name,
+                slug=name,
+                transport="stdio",
+                command=name,
+                startup_timeout_seconds=0.05 if name == "bad" else 5,
+                request_timeout_seconds=10,
+            )
+            for name in names
+        ),
+    )
+    return PreparedPluginRuntime(
+        snapshot=WorkspacePluginSnapshot(
+            workspace_id=uuid.uuid4(), organization_id=uuid.uuid4(), plugins=(plugin,)
+        ),
+        plaintexts={plugin.id: {}},
+    )
+
+
+class FailingRelayAccessor(ScriptedAccessor):
+    """Stdio peers work; every workspace TCP relay open fails.
+
+    The failure surfaces inside the SDK's per-request task, which cancels
+    the host task through the SDK task group, as for a production POST.
+    """
+
+    def __init__(self, stalls: dict[str, str | None], *, hold: bool = False):
+        super().__init__(stalls)
+        self.hold = hold
+        self.tcp_reached = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):
+        self.tcp_reached.set()
+        if self.hold:
+            await self.release.wait()
+        raise OSError("workspace relay refused")
+
+
+def http_connection(name: str = "web") -> McpServerConnection:
+    conn = stdio_connection(name, 5)
+    conn.transport = "streamable_http"
+    conn.url = "http://localhost:8123/mcp"
+    return conn
+
+
+def prepared_with_http(*stdio: str, http: str = "web") -> PreparedPluginRuntime:
+    prepared = prepared_servers(*stdio)
+    plugin = prepared.snapshot.plugins[0]
+    server = PluginMcpServerSnapshot(
+        id=uuid.uuid4(),
+        name=http,
+        slug=http,
+        transport="streamable_http",
+        command="",
+        url="http://localhost:8123/mcp",
+        startup_timeout_seconds=5,
+        request_timeout_seconds=10,
+    )
+    plugin = EffectivePluginSnapshot(
+        id=plugin.id,
+        name=plugin.name,
+        slug=plugin.slug,
+        description="",
+        organization_id=None,
+        is_global=True,
+        mcp_servers=(server, *plugin.mcp_servers),
+    )
+    return PreparedPluginRuntime(
+        snapshot=WorkspacePluginSnapshot(
+            workspace_id=prepared.snapshot.workspace_id,
+            organization_id=prepared.snapshot.organization_id,
+            plugins=(plugin,),
+        ),
+        plaintexts={plugin.id: {}},
+    )
+
+
+class FakeByteStream:
+    """In-memory TCP byte stream double."""
+
+    def __init__(self, script: list[bytes]) -> None:
+        self._script = list(script)
+        self.sent = bytearray()
+        self.eof_sent = False
+        self.closed = False
+
+    async def receive(self) -> bytes:
+        if self._script:
+            await asyncio.sleep(0.005)
+            return self._script.pop(0)
+        await asyncio.sleep(3600)
+        return b""
+
+    async def send(self, data: bytes) -> None:
+        self.sent.extend(bytes(data))
+
+    async def send_eof(self) -> None:
+        self.eof_sent = True
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+    async def wait_closed(self):  # pragma: no cover - unused
+        return None
+
+
+def stdio_connection(name: str, timeout: float) -> McpServerConnection:
+    return McpServerConnection(
+        plugin_id=uuid.uuid4(),
+        plugin_slug="plug",
+        plugin_name="Plug",
+        server_id=uuid.uuid4(),
+        server_slug=name,
+        server_name=name,
+        transport="stdio",
+        command=[name],
+        cwd="/workspace",
+        startup_timeout_seconds=timeout,
+        request_timeout_seconds=10,
+    )

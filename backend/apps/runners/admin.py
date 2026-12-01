@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from django.contrib import admin
 
-from .models import (
+from .models.images import (
+    ImageBuildJob,
     ImageDefinition,
     ImageInstance,
+)
+from .models.runners import (
     Runner,
-    ImageBuildJob,
     RunnerSystemMetrics,
+)
+from .models.workspaces import (
     Task,
     Workspace,
     WorkspaceProcess,
@@ -33,9 +37,17 @@ class TaskAdmin(admin.ModelAdmin):
     list_display = ["id", "runner", "type", "status", "created_at", "completed_at"]
     list_filter = ["type", "status"]
     readonly_fields = ["id", "created_at"]
+
+
 @admin.register(RunnerSystemMetrics)
 class RunnerSystemMetricsAdmin(admin.ModelAdmin):
-    list_display = ["runner", "timestamp", "cpu_usage_percent", "ram_used_bytes", "disk_used_bytes"]
+    list_display = [
+        "runner",
+        "timestamp",
+        "cpu_usage_percent",
+        "ram_used_bytes",
+        "disk_used_bytes",
+    ]
     list_filter = ["runner", "timestamp"]
     search_fields = ["runner__name"]
     readonly_fields = [
@@ -83,13 +95,33 @@ class ImageDefinitionAdmin(admin.ModelAdmin):
 
 @admin.register(ImageBuildJob)
 class ImageBuildJobAdmin(admin.ModelAdmin):
-    list_display = ["id", "image_definition", "runner", "status", "built_at", "updated_at"]
+    list_display = [
+        "id",
+        "image_definition",
+        "runner",
+        "status",
+        "built_at",
+        "updated_at",
+    ]
     list_filter = ["status", "runner", "image_definition"]
-    search_fields = ["image_definition__name", "runner__name", "image_instance__runner_ref"]
+    search_fields = [
+        "image_definition__name",
+        "runner__name",
+        "current_generation__runner_ref",
+    ]
 
 
 @admin.register(WorkspaceProcess)
 class WorkspaceProcessAdmin(admin.ModelAdmin):
-    list_display = ["id", "workspace", "name", "run_count", "status", "pid", "exit_code", "started_at"]
+    list_display = [
+        "id",
+        "workspace",
+        "name",
+        "run_count",
+        "status",
+        "pid",
+        "exit_code",
+        "started_at",
+    ]
     list_filter = ["status"]
     readonly_fields = ["id", "run_count", "started_at", "ended_at", "updated_at"]

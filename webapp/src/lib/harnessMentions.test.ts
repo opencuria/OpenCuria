@@ -5,40 +5,12 @@ import {
   MENTION_TOTAL_LIMIT,
   applyMentionCandidate,
   consumeSlashQuery,
-  createPointerHoverGate,
-  detectMentionQuery,
   detectSlashQuery,
   filterMentionCandidates,
   filterSkillCandidates,
-  flattenFilePaths,
-  mentionFileSearchQuery,
-  mergeMentionFilePaths,
-  workspaceRelativePath,
 } from '@opencuria/chat-core/harnessMentions'
-import type { FileNode } from '@/types'
-
-function file(path: string): FileNode {
-  return { name: path.split('/').pop() ?? path, path, type: 'file', size: 1 }
-}
 
 describe('harnessMentions', () => {
-  it('exposes the four static agent names', () => {
-    expect([...HARNESS_AGENT_NAMES]).toEqual(['build', 'plan', 'general', 'explore'])
-  })
-
-  it('flattens file-explorer trees to file paths only', () => {
-    const tree: FileNode[] = [
-      { name: 'src', path: '/workspace/src', type: 'directory', size: 0, children: [file('/workspace/src/a.ts')] },
-      file('/workspace/README.md'),
-    ]
-    expect(flattenFilePaths(tree)).toEqual(['/workspace/src/a.ts', '/workspace/README.md'])
-  })
-
-  it('offers agents and files for a bare @ query', () => {
-    const candidates = filterMentionCandidates('', ['/workspace/src/a.ts'])
-    expect(candidates.some((c) => c.kind === 'agent' && c.insert === 'agent:plan')).toBe(true)
-    expect(candidates.some((c) => c.kind === 'file' && c.insert === 'file:/workspace/src/a.ts')).toBe(true)
-  })
 
   it('restricts to agents for agent: queries and to files for file: queries', () => {
     const agentsOnly = filterMentionCandidates('agent:pl', ['/workspace/plan.md'])
@@ -77,23 +49,6 @@ describe('harnessMentions', () => {
     )
   })
 
-  it('strips file: for search and keeps agent: from fetching files', () => {
-    expect(mentionFileSearchQuery('file:src/a')).toBe('src/a')
-    expect(mentionFileSearchQuery('agent:plan')).toBeNull()
-    expect(mentionFileSearchQuery('src')).toBe('src')
-    expect(workspaceRelativePath('/workspace/src/a.ts')).toBe('src/a.ts')
-    expect(mergeMentionFilePaths(['/workspace/a.ts'], ['/workspace/a.ts', '/workspace/b.ts'])).toEqual([
-      '/workspace/a.ts',
-      '/workspace/b.ts',
-    ])
-  })
-
-  it('detects the @ query before the cursor', () => {
-    expect(detectMentionQuery('hello @pla', 10)).toBe('pla')
-    expect(detectMentionQuery('no mention here', 15)).toBeNull()
-    expect(detectMentionQuery('@file:/work', 11)).toBe('file:/work')
-  })
-
   it('inserts the chosen candidate with @ prefix and trailing space', () => {
     const result = applyMentionCandidate('fix @pla', 8, {
       kind: 'agent',
@@ -120,14 +75,5 @@ describe('harnessMentions', () => {
     expect(hits).toEqual([{ kind: 'skill', label: 'Lint rules', insert: 's1' }])
     const consumed = consumeSlashQuery('hello /lin', 10)
     expect(consumed.text).toBe('hello ')
-  })
-
-  it('ignores pointer hover until the cursor actually moves', () => {
-    const gate = createPointerHoverGate()
-    expect(gate.moved({ clientX: 10, clientY: 20 })).toBe(true)
-    expect(gate.moved({ clientX: 10, clientY: 20 })).toBe(false)
-    expect(gate.moved({ clientX: 11, clientY: 20 })).toBe(true)
-    gate.reset()
-    expect(gate.moved({ clientX: 11, clientY: 20 })).toBe(true)
   })
 })

@@ -51,7 +51,7 @@ Its copyright and complete license are distributed with the webapp at
 The Computer Use runtime in `packages/computer-use` is independently written
 OpenCuria code. It does not distribute ChatGPT binaries or source code.
 Its bundled MCP SDK and transitive dependencies retain their upstream license
-notices in `runner/src/runtime/assets/computer-use-0.2.0.NOTICES.txt`.
+notices in `runner/src/runtime/assets/computer-use-<version>.NOTICES.txt`.
 Node.js is downloaded from its pinned official release at runtime. Its complete
 license notice is retained in `packages/computer-use/third_party/` and included
 in the installed runtime's `NOTICES.txt`; the upstream copy is available at
@@ -124,7 +124,7 @@ The webapp bundles a small curated subset of colored file/folder SVGs
 - **Authors / copyright holders:** Material Extensions
 - **License of the upstream work:** MIT License
   (`Copyright (c) 2025 Material Extensions` — full text in
-  `webapp/node_modules/material-icon-theme/LICENSE`, installed as the
+  `node_modules/material-icon-theme/LICENSE`, installed as the
   `material-icon-theme` npm dependency pinned in `webapp/package.json`)
 - **Upstream URL:** https://github.com/material-extensions/vscode-material-icon-theme
 - **Pinned version vendored from:** `5.38.1`
@@ -136,11 +136,11 @@ The webapp bundles a small curated subset of colored file/folder SVGs
   manifest, theme engine, and VS Code extension code are **not** bundled.
 - The copied SVGs keep their upstream fills/paths unmodified; the mapping
   from file names / extensions / folder names to icon files is a small
-  hand-written subset in `webapp/src/lib/fileIcons.ts` (not the upstream
-  manifest).
+  hand-written subset in `packages/chat-core/src/fileIcons.ts` and
+  `webapp/src/lib/fileIconAssets.ts` (not the upstream manifest).
 - The npm package is a regular runtime dependency so the copy source and
   license travel with the install (`webapp/package.json`,
-  `webapp/package-lock.json`, `webapp/node_modules/material-icon-theme/LICENSE`).
+  `package-lock.json`, `node_modules/material-icon-theme/LICENSE`).
 
 ### Upstream license text (MIT)
 
@@ -171,7 +171,7 @@ THE SOFTWARE.
 
 The native client is under `mobile/`; the root `package-lock.json` pins the npm workspace dependency tree. It uses the following direct UI/runtime components (versions are pinned in `mobile/package.json` and `package-lock.json`):
 
-- **Expo SDK 57.0.30 and Expo modules**, **React 19.2.3**, **React Native 0.86.3**, `react-native-*` support modules, `@legendapp/list` 3.3.3, `react-native-enriched-markdown` 1.0.1 and `marked` 17.0.3 are MIT-licensed upstream components. Their license files are distributed in their respective npm packages.
+- **Expo SDK 57.0.30 and Expo modules**, **React 19.2.3**, **React Native 0.86.3**, `react-native-*` support modules, `@legendapp/list` 3.7.0, `react-native-enriched-markdown` 1.1.1 and `marked` 17.0.3 are MIT-licensed upstream components. Their license files are distributed in their respective npm packages.
 - **`remend` 1.3.0** (Vercel, [upstream](https://github.com/vercel/streamdown)): Apache-2.0.
 - **`lucide-react-native` 1.58.0** ([upstream](https://github.com/lucide-icons/lucide)): ISC. Its upstream license also identifies the Feather-derived icons and their MIT copyright notice; see the installed package's `LICENSE`.
 - **`socket.io-client` 4.8.3**: MIT.

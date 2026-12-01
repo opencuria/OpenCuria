@@ -1,13 +1,13 @@
 {
   "name": "@opencuria/computer-use",
-  "version": "0.2.1",
+  "version": "0.3.7",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
   "scripts": {
     "build": "node build.mjs",
     "type-check": "tsc --noEmit",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "test": "python3 -m unittest discover -s test/native && npm run build && node --test test/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1"

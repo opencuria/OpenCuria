@@ -28,39 +28,37 @@ setup_python_component() {
     python3 -m venv "$component_dir/.venv"
   fi
 
-  (
-    cd "$component_dir"
-    source .venv/bin/activate
-    python -m pip install --upgrade pip
-    pip install -r requirements.txt
-  )
+  # Images install requirements.txt; tests may need more (requirements-dev.txt).
+  local requirements="$component_dir/requirements.txt"
+  if [[ -f "$component_dir/requirements-dev.txt" ]]; then
+    requirements="$component_dir/requirements-dev.txt"
+  fi
+  "$component_dir/.venv/bin/python" -m pip install --upgrade pip
+  "$component_dir/.venv/bin/python" -m pip install -r "$requirements"
 }
 
-setup_node_component() {
-  local component="$1"
-  local component_dir="$REPO_ROOT/$component"
+install_node_deps() {
+  print_section "Installing Node dependencies"
+  (cd "$REPO_ROOT" && npm ci)
+}
 
-  print_section "Installing ${component} Node dependencies"
-  (
-    cd "$component_dir"
-    npm ci
-  )
+write_backend_env() {
+  local env_file="$REPO_ROOT/backend/.env"
+
+  # The backend uses production settings unless DJANGO_ENV says otherwise.
+  if ! grep -qs '^DJANGO_ENV=' "$env_file"; then
+    print_section "Selecting development settings in backend/.env"
+    printf 'DJANGO_ENV=development\n' >>"$env_file"
+  fi
 }
 
 run_backend_migrations() {
   print_section "Applying backend migrations"
-  (
-    cd "$REPO_ROOT/backend"
-    source .venv/bin/activate
-    python manage.py migrate
-  )
+  (cd "$REPO_ROOT/backend" && .venv/bin/python manage.py migrate)
 }
 
-require_command python3
-require_command npm
-
 install_system_deps() {
-  print_section "Installing system build dependencies"
+  print_section "Installing system packages"
 
   if ! command -v apt-get >/dev/null 2>&1; then
     printf 'apt-get not found — skipping system dependency install (non-Debian system).\n'
@@ -77,11 +75,14 @@ install_system_deps() {
     fi
   fi
 
-  # Required to compile libvirt-python and other C-extension packages.
+  # Build tools for libvirt-python and other C extensions, QEMU/libvirt for the
+  # runner and Redis, which connects the backend processes.
   "${apt_prefix[@]}" apt-get update
   "${apt_prefix[@]}" apt-get install -y \
     build-essential \
     python3-dev \
+    python3-venv \
+    redis-server \
     pkg-config \
     libvirt-dev \
     qemu-kvm \
@@ -91,11 +92,21 @@ install_system_deps() {
     genisoimage
 }
 
+require_command python3
+require_command npm
+# The runner runs on 3.10; the backend needs 3.11 (asyncio.timeout).
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+  printf 'The backend needs Python 3.11 or newer (python3 is %s).\n' \
+    "$(python3 -c 'import platform; print(platform.python_version())')" >&2
+  exit 1
+fi
 install_system_deps
 setup_python_component backend
 setup_python_component runner
-setup_node_component .
+setup_python_component push-proxy
+install_node_deps
+write_backend_env
 run_backend_migrations
 
 print_section "Setup complete"
-printf 'Configure runner/.env and start the native QEMU runner.\n'
+printf 'Start the backend and a local runner as described in README.md (Develop from source).\n'

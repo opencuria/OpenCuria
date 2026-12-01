@@ -19,7 +19,7 @@ function memoryStorage(): ChatInputStorage & { items: Map<string, string> } {
 describe("chatInputCacheKey", () => {
   it("keys a draft by workspace, chat and engine", () => {
     expect(chatInputCacheKey({ workspaceId: "w1" })).toBe(
-      "chat-input-w1-default",
+      "chat-input-w1-default-native",
     );
     expect(
       chatInputCacheKey({
@@ -27,7 +27,7 @@ describe("chatInputCacheKey", () => {
         sessionId: "s1",
         harnessId: "native",
       }),
-    ).toBe("chat-input-w1-s1");
+    ).toBe("chat-input-w1-s1-native");
     expect(
       chatInputCacheKey({
         workspaceId: "w1",
@@ -54,7 +54,7 @@ describe("createChatInputCache", () => {
     expect(cache.load({ workspaceId: "w2" })).toBe("");
 
     cache.save(chat, "  \n");
-    expect(storage.items.has("chat-input-w1-s1")).toBe(false);
+    expect(storage.items.has("chat-input-w1-s1-native")).toBe(false);
     cache.clear(newChat);
     expect(storage.items.size).toBe(0);
   });

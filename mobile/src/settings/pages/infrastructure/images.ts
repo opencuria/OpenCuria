@@ -1,7 +1,7 @@
 import type { ImageStatusTone } from "@opencuria/chat-core/imageDefinitionLifecycle";
 import { retentionLabel } from "@opencuria/chat-core/imageVersions";
 import { formatStorageBytes } from "@opencuria/chat-core/workspaceDisk";
-import type { CapturedImage, ImageArtifact } from "@opencuria/client";
+import type { CapturedImage, ImageInstance } from "@opencuria/client/types/images";
 import type { NativeFormTone } from "../../../ui/NativeForm.types";
 import { count, formatDate } from "../../format";
 
@@ -27,12 +27,12 @@ const UNDELETABLE = new Set([
 ]);
 
 /** Whether a version is being captured or built. */
-export function isVersionBusy(version: Pick<ImageArtifact, "status">): boolean {
+export function isVersionBusy(version: Pick<ImageInstance, "status">): boolean {
   return BUSY.has(version.status);
 }
 
 /** "v3 · Latest", "v2 · Removed when unused" or "v4 · Capturing…". */
-export function versionTitle(version: ImageArtifact): string {
+export function versionTitle(version: ImageInstance): string {
   const label = isVersionBusy(version)
     ? version.status === "building"
       ? "Building…"
@@ -45,7 +45,7 @@ export function versionTitle(version: ImageArtifact): string {
  * "Installed Playwright · Nov 4, 2026 · 2.1 GiB · Used by 2 workspaces".
  * Which workspaces use a version stays private to their owners.
  */
-export function versionSubtitle(version: ImageArtifact): string {
+export function versionSubtitle(version: ImageInstance): string {
   const used = version.workspace_count
     ? `Used by ${count(version.workspace_count, "workspace")}`
     : "";
@@ -61,7 +61,7 @@ export function versionSubtitle(version: ImageArtifact): string {
 
 /** Older versions of an active image can be deleted; the latest goes with the image. */
 export function canDeleteVersion(
-  version: ImageArtifact,
+  version: ImageInstance,
   imageActive: boolean,
 ): boolean {
   return imageActive && !version.is_latest && !UNDELETABLE.has(version.status);

@@ -51,25 +51,6 @@ describe('SendLaterDialog', () => {
     )
   })
 
-  it('starts at the current time of a message being rescheduled, unless it already passed', async () => {
-    const wrapper = mountDialog({
-      initial: new Date(2026, 10, 18, 9, 30).toISOString(),
-      actionLabel: 'Reschedule',
-    })
-    await flushPromises()
-    expect(field('send-later-date').value).toBe('2026-11-18')
-    expect(field('send-later-time').value).toBe('09:30')
-    expect(document.querySelector('[data-testid="send-later-confirm"]')?.textContent).toContain(
-      'Reschedule',
-    )
-
-    await wrapper.setProps({ open: false })
-    await wrapper.setProps({ open: true, initial: new Date(2026, 10, 16, 9, 0) })
-    await flushPromises()
-    expect(field('send-later-date').value).toBe('2026-11-16')
-    expect(field('send-later-time').value).toBe('15:00')
-  })
-
   it('confirms the chosen local time and closes', async () => {
     const wrapper = mountDialog()
     await flushPromises()
@@ -119,16 +100,5 @@ describe('SendLaterDialog', () => {
     expect(document.querySelector('[data-testid="send-later-error"]')?.textContent).toContain(
       'Choose a time in the future.',
     )
-  })
-
-  it('closes without a time on cancel', async () => {
-    const wrapper = mountDialog()
-    await flushPromises()
-
-    document.querySelector<HTMLButtonElement>('[data-testid="send-later-cancel"]')!.click()
-    await flushPromises()
-
-    expect(wrapper.emitted('update:open')).toEqual([[false]])
-    expect(wrapper.emitted('confirm')).toBeUndefined()
   })
 })

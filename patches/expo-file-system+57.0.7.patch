@@ -1,0 +1,204 @@
+diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDirectory.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDirectory.kt
+index b652a39..5c03ebd 100644
+--- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDirectory.kt
++++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDirectory.kt
+@@ -10,6 +10,12 @@ class FileSystemDirectory(uri: Uri) : FileSystemPath(uri) {
+   }
+ 
+   override fun validateType() {
++    // Permission before type, so a refused path does not reveal whether it exists.
++    if (!checkPermission(FilePermissionService.Permission.READ) &&
++      !checkPermission(FilePermissionService.Permission.WRITE)
++    ) {
++      throw InvalidPermissionException(FilePermissionService.Permission.READ)
++    }
+     if (file.exists() && !file.isDirectory()) {
+       throw InvalidTypeFolderException()
+     }
+diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemFile.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemFile.kt
+index 815f3b5..191522e 100644
+--- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemFile.kt
++++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemFile.kt
+@@ -172,7 +172,7 @@ class FileSystemFile(uri: Uri) : FileSystemPath(uri) {
+   }
+ 
+   val size: Long? get() {
+-    return if (file.exists()) {
++    return if (checkPermission(FilePermissionService.Permission.READ) && file.exists()) {
+       file.length()
+     } else {
+       null
+diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemModule.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemModule.kt
+index 5ad4088..bdaa75e 100644
+--- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemModule.kt
++++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemModule.kt
+@@ -359,6 +359,7 @@ class FileSystemModule : Module() {
+       Events("progress")
+ 
+       AsyncFunction("start") Coroutine { task: FileSystemUploadTask, url: String, file: FileSystemFile, options: UploadTaskOptions ->
++        file.validatePermission(FilePermissionService.Permission.READ)
+         task.start(url, file, options)
+       }
+ 
+diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemPath.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemPath.kt
+index 3e551fe..ccb8c92 100644
+--- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemPath.kt
++++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemPath.kt
+@@ -4,6 +4,7 @@ import android.content.Context
+ import android.net.Uri
+ import android.os.Build
+ import android.provider.DocumentsContract
++import android.system.Os
+ import expo.modules.filesystem.unifiedfile.AssetFile
+ import expo.modules.filesystem.unifiedfile.ContentProviderFile
+ import expo.modules.filesystem.fsops.DestinationSpec
+@@ -16,6 +17,7 @@ import kotlinx.coroutines.withContext
+ import expo.modules.kotlin.services.FilePermissionService
+ import expo.modules.kotlin.sharedobjects.SharedObject
+ import java.io.File
++import java.io.FileNotFoundException
+ import java.util.EnumSet
+ import java.util.regex.Pattern
+ import kotlin.io.path.moveTo
+@@ -45,6 +47,24 @@ fun Uri.isSAFUri(context: Context): Boolean =
+     DocumentsContract.isDocumentUri(context, this) || DocumentsContract.isTreeUri(this)
+     )
+ 
++/**
++ * The real path of the file behind a content URI that one of this app's own
++ * providers serves, e.g. its FileProviders, which map its private storage:
++ * such URIs are checked like that file. `null` for other apps' providers,
++ * which the platform governs. Throws if the file cannot be opened.
++ * Added by OpenCuria (patches/expo-file-system+57.0.7.patch).
++ */
++internal fun ownProviderFilePath(context: Context, uri: Uri): String? {
++  val authority = uri.authority?.substringAfterLast('@') ?: return null
++  val provider = context.packageManager.resolveContentProvider(authority, 0)
++  if (provider?.packageName != context.packageName) {
++    return null
++  }
++  val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
++    ?: throw FileNotFoundException(uri.toString())
++  return descriptor.use { Os.readlink("/proc/self/fd/${it.fd}") }
++}
++
+ fun slashifyFilePath(path: String?): String? {
+   return if (path == null) {
+     null
+@@ -137,8 +157,14 @@ abstract class FileSystemPath(var uri: Uri) : SharedObject() {
+ 
+   fun checkPermission(permission: FilePermissionService.Permission): Boolean {
+     if (uri.isContentUri) {
+-      // TODO: Consider adding a check for content URIs (not in legacy FS)
+-      return true
++      val context = appContext?.reactContext ?: throw Exceptions.ReactContextLost()
++      val path = try {
++        ownProviderFilePath(context, uri)
++      } catch (_: Exception) {
++        return false
++      }
++      // Other apps' providers: the platform decides.
++      return path == null || checkPermissionForPath(path, permission)
+     }
+     if (uri.isAssetUri) {
+       // TODO: Consider adding a check for asset URIs – this returns asset files of Expo Go (such as root-cert), but these are already freely available on apk mirrors ect.
+@@ -224,7 +250,7 @@ abstract class FileSystemPath(var uri: Uri) : SharedObject() {
+ 
+   val creationTime: Long?
+     get() {
+-      return file.creationTime
++      return if (checkPermission(FilePermissionService.Permission.READ)) file.creationTime else null
+     }
+ }
+ 
+diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemWatcher.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemWatcher.kt
+index 04385d0..accc398 100644
+--- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemWatcher.kt
++++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemWatcher.kt
+@@ -4,8 +4,10 @@ import android.net.Uri
+ import android.os.FileObserver
+ import androidx.core.net.toUri
+ import expo.modules.kotlin.AppContext
++import expo.modules.kotlin.exception.Exceptions
+ import expo.modules.kotlin.records.Field
+ import expo.modules.kotlin.records.Record
++import expo.modules.kotlin.services.FilePermissionService
+ import expo.modules.kotlin.types.Enumerable
+ import expo.modules.kotlin.sharedobjects.SharedObject
+ import expo.modules.kotlin.types.OptimizedRecord
+@@ -75,6 +77,11 @@ internal class FileSystemWatcher(
+ 
+     val path = uri.path ?: throw WatcherSetupException(uri.toString())
+     watchedFile = File(path)
++    // Permission before existence, so a refused path does not reveal whether it exists.
++    val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
++    if (FilePermissionService.Permission.READ !in appContext.filePermission.getPathPermissions(context, path)) {
++      throw WatcherPermissionException(path)
++    }
+     if (!watchedFile.exists()) {
+       throw WatcherPathNotFoundException(path)
+     }
+diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt
+index 4626dac..381bee0 100644
+--- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt
++++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt
+@@ -15,6 +15,7 @@ import android.util.Log
+ import androidx.core.content.FileProvider
+ import androidx.documentfile.provider.DocumentFile
+ import expo.modules.core.errors.ModuleDestroyedException
++import expo.modules.filesystem.ownProviderFilePath
+ import expo.modules.kotlin.Promise
+ import expo.modules.kotlin.exception.Exceptions
+ import expo.modules.kotlin.modules.Module
+@@ -764,13 +765,24 @@ open class FileSystemLegacyModule : Module() {
+ 
+   private fun permissionsForUri(uri: Uri) = when {
+     uri.isSAFUri -> permissionsForSAFUri(uri)
+-    uri.scheme == "content" -> EnumSet.of(FilePermissionService.Permission.READ)
++    uri.scheme == "content" -> permissionsForContentUri(uri)
+     uri.scheme == "asset" -> EnumSet.of(FilePermissionService.Permission.READ)
+     uri.scheme == "file" -> permissionsForPath(uri.path)
+     uri.scheme == null -> EnumSet.of(FilePermissionService.Permission.READ)
+     else -> EnumSet.noneOf(FilePermissionService.Permission::class.java)
+   }
+ 
++  /** Content URIs are read-only; this app's own providers serve only what its path checks allow. */
++  private fun permissionsForContentUri(uri: Uri): EnumSet<FilePermissionService.Permission> {
++    val read = EnumSet.of(FilePermissionService.Permission.READ)
++    val path = try {
++      ownProviderFilePath(context, uri)
++    } catch (_: Exception) {
++      return EnumSet.noneOf(FilePermissionService.Permission::class.java)
++    } ?: return read
++    return read.apply { retainAll(permissionsForPath(path).orEmpty()) }
++  }
++
+   private fun permissionsForSAFUri(uri: Uri): EnumSet<FilePermissionService.Permission> {
+     val documentFile = getNearestSAFFile(uri)
+     return EnumSet.noneOf(FilePermissionService.Permission::class.java).apply {
+diff --git a/node_modules/expo-file-system/ios/FileSystemModule.swift b/node_modules/expo-file-system/ios/FileSystemModule.swift
+index 7af943c..4e1723d 100644
+--- a/node_modules/expo-file-system/ios/FileSystemModule.swift
++++ b/node_modules/expo-file-system/ios/FileSystemModule.swift
+@@ -355,6 +355,7 @@ public final class FileSystemModule: Module {
+       }
+ 
+       AsyncFunction("start") { (task: FileSystemUploadTask, url: URL, file: FileSystemFile, options: UploadTaskOptions, promise: Promise) in
++        try file.validatePermission(.read)
+         task.start(url: url, file: file, options: options, promise: promise)
+       }
+ 
+@@ -388,8 +389,11 @@ public final class FileSystemModule: Module {
+     }
+ 
+     Class(FileSystemWatcher.self) {
+-      Constructor { (path: URL, options: WatchOptions?) in
+-        try FileSystemWatcher(path: path, options: options)
++      Constructor { (path: URL, options: WatchOptions?) -> FileSystemWatcher in
++        guard FileSystemUtilities.permissions(appContext, for: path).contains(.read) else {
++          throw WatcherPermissionException(path.path)
++        }
++        return try FileSystemWatcher(path: path, options: options)
+       }
+ 
+       Function("start") { watcher in

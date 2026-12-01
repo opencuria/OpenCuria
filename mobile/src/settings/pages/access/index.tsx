@@ -9,11 +9,12 @@ import { NewApiKeyPage } from "./NewApiKeyPage";
 import { NewCredentialPage } from "./NewCredentialPage";
 import { NewCredentialServicePage } from "./NewCredentialServicePage";
 import { PluginEditorPage } from "./PluginEditorPage";
+import { PluginMcpImportPage, PluginMcpPage } from "./PluginMcpPages";
 import {
-  PluginMcpPage,
   PluginRequirementPage,
-  PluginSkillPage,
-} from "./PluginEntryPages";
+  PluginRequirementsPage,
+} from "./PluginRequirementPages";
+import { PluginSkillPage } from "./PluginSkillPage";
 import { PluginPage } from "./PluginPage";
 import { PluginSkillViewPage } from "./PluginSkillViewPage";
 import { PluginsPage } from "./PluginsPage";
@@ -66,6 +67,12 @@ export function renderAccessRoute(
     case "plugin-mcp":
       return first && rest ? (
         <PluginMcpPage draftKey={first} uid={rest} />
+      ) : undefined;
+    case "plugin-mcp-import":
+      return argument ? <PluginMcpImportPage draftKey={argument} /> : undefined;
+    case "plugin-requirements":
+      return argument ? (
+        <PluginRequirementsPage draftKey={argument} />
       ) : undefined;
     case "plugin-requirement":
       return first && rest ? (

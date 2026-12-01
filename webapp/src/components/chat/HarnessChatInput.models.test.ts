@@ -1,0 +1,265 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { AUTH_KEYS } from '@/lib/authStorage'
+import { flushPromises } from '@vue/test-utils'
+import * as harnessApi from '@/services/harness.api'
+import type { RecentModelUsage } from '@opencuria/client/types/harness'
+import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
+import { useAuthStore } from '@/stores/auth'
+import {
+  codexModels,
+  codexModelsMock,
+  editorText,
+  enableCodex,
+  listHarnessEnginesMock,
+  mountInput,
+  nativeModelsMock,
+  setEditorText,
+  setupComposer,
+} from './HarnessChatInput.fixtures'
+
+vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
+
+vi.mock('vue-sonner', () => ({
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/harness.api', async () => {
+  const actual =
+    await vi.importActual<typeof import('@/services/harness.api')>('@/services/harness.api')
+  return {
+    ...actual,
+    listEngineModels: vi.fn(),
+    listHarnessEngines: vi.fn(),
+    listAgentConfigs: vi.fn(),
+    listRecentModels: vi.fn().mockResolvedValue([]),
+    saveRecentModel: vi.fn(),
+  }
+})
+
+describe('HarnessChatInput model selection', () => {
+  beforeEach(setupComposer)
+
+  it.each([
+    ['native', 'plan', 'openrouter/model-big', 'low', 'OpenCuria Plan'],
+    ['claude', 'build', 'sonnet', 'high', 'Claude Agent Build'],
+    ['codex', 'build', 'chatgpt/gpt-6.1-sol', 'ultra', 'Codex Build'],
+    ['codex', 'plan', 'openrouter/vendor/codex', 'low', 'Codex Plan'],
+  ] as const)('restores the last %s %s selection for a new chat', async (
+    harnessId, mode, model, effort, label,
+  ) => {
+    enableCodex()
+    vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
+      { model, effort, harness_id: harnessId, mode, last_used_at: '' },
+    ])
+    const wrapper = mountInput({ restoreLastSelection: true })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain(label)
+    await setEditorText(wrapper, 'New chat')
+    await wrapper.get('[data-testid="composer-send"]').trigger('click')
+    expect(wrapper.emitted('send')?.[0]).toEqual(['New chat', mode, model, [], effort, harnessId])
+    wrapper.unmount()
+  })
+
+  it.each([
+    { sessionId: 'existing', engineLocked: true },
+    { variant: 'scheduled-task' },
+  ])('preserves an existing session or task selection: %j', async (props) => {
+    enableCodex()
+    vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
+      { model: 'chatgpt/gpt-6.1-sol', effort: 'ultra', harness_id: 'codex', mode: 'plan', last_used_at: '' },
+    ])
+    const wrapper = mountInput({ ...props, restoreLastSelection: true })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain('OpenCuria Build')
+    expect(wrapper.emitted('update:harnessId')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('keeps text entered while the saved agent selection is loading', async () => {
+    enableCodex()
+    let resolveRecents!: (rows: RecentModelUsage[]) => void
+    vi.mocked(harnessApi.listRecentModels).mockImplementationOnce(
+      () => new Promise(resolve => { resolveRecents = resolve }),
+    )
+    const wrapper = mountInput({ restoreLastSelection: true })
+    await flushPromises()
+    await setEditorText(wrapper, 'Keep this draft')
+    resolveRecents([
+      { model: 'chatgpt/gpt-6.1-sol', effort: 'ultra', harness_id: 'codex', mode: 'build', last_used_at: '' },
+    ])
+    await flushPromises()
+    expect(editorText(wrapper)).toBe('Keep this draft')
+    expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain('Codex Build')
+    await wrapper.get('[data-testid="composer-send"]').trigger('click')
+    expect(wrapper.emitted('send')?.[0]).toEqual([
+      'Keep this draft', 'build', 'chatgpt/gpt-6.1-sol', [], 'ultra', 'codex',
+    ])
+    wrapper.unmount()
+  })
+
+  it('creates a Codex chat with backend defaults through the existing mode/model menus', async () => {
+    enableCodex('openrouter/vendor/codex')
+    const wrapper = mountInput()
+    await flushPromises()
+    await wrapper.get('[data-testid="composer-mode-codex-plan"]').trigger('click')
+    await flushPromises()
+    expect(harnessApi.listEngineModels).toHaveBeenCalledWith('codex')
+    expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain('Codex Plan')
+    expect(wrapper.get('[data-testid="composer-model-trigger"]').text()).toContain('Router Codex')
+    expect(wrapper.find('[data-testid="composer-model-openrouter/vendor/codex"]').exists()).toBe(
+      true,
+    )
+    await setEditorText(wrapper, 'Use Codex')
+    await wrapper.get('[data-testid="composer-send"]').trigger('click')
+    expect(wrapper.emitted('send')?.slice(-1)[0]).toEqual([
+      'Use Codex',
+      'plan',
+      'openrouter/vendor/codex',
+      [],
+      'high',
+      'codex',
+    ])
+    wrapper.unmount()
+  })
+
+  it('locks an existing Codex chat to its persisted provider, not the editable draft model', async () => {
+    enableCodex()
+    const wrapper = mountInput({
+      harnessId: 'codex',
+      engineLocked: true,
+      sessionModel: 'openrouter/vendor/original',
+      model: 'openrouter/vendor/codex',
+      effort: 'high',
+    })
+    await flushPromises()
+    expect(
+      wrapper.get('[data-testid="composer-mode-native-build"]').attributes('disabled'),
+    ).toBeDefined()
+    expect(
+      wrapper.get('[data-testid="composer-mode-claude-build"]').attributes('disabled'),
+    ).toBeDefined()
+    expect(
+      wrapper.get('[data-testid="composer-mode-codex-plan"]').attributes('disabled'),
+    ).toBeUndefined()
+    expect(wrapper.find('[data-testid="composer-model-chatgpt/gpt-6.1-sol"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="composer-model-openrouter/vendor/codex"]').exists()).toBe(
+      true,
+    )
+    await wrapper.setProps({ model: 'chatgpt/gpt-6.1-sol' })
+    expect(wrapper.find('[data-testid="composer-model-chatgpt/gpt-6.1-sol"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('falls back to a supported effort if a remembered Codex effort is unavailable', async () => {
+    enableCodex()
+    vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
+      { model: 'openrouter/vendor/codex', effort: 'ultra', harness_id: 'native', mode: 'build', last_used_at: '' },
+    ])
+    const wrapper = mountInput({ harnessId: 'codex' })
+    await flushPromises()
+    expect(wrapper.emitted('update:effort')?.slice(-1)[0]).toEqual(['high'])
+    wrapper.unmount()
+  })
+
+  it('does not replace a new selection when a stale catalog response finishes', async () => {
+    enableCodex()
+    let resolve!: (models: ProviderModel[]) => void
+    vi.mocked(harnessApi.listEngineModels).mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done
+        }),
+    )
+    const wrapper = mountInput({ harnessId: 'codex' })
+    await flushPromises()
+    await wrapper.setProps({ model: 'openrouter/vendor/codex', effort: 'high' })
+    resolve(codexModels)
+    await flushPromises()
+    expect(wrapper.emitted('update:model')).toBeUndefined()
+    expect(wrapper.emitted('update:effort')).toBeUndefined()
+    expect(wrapper.get('[data-testid="composer-model-trigger"]').text()).toContain('Router Codex')
+    wrapper.unmount()
+  })
+
+  it('ignores an external catalog response belonging to a previous user', async () => {
+    enableCodex()
+    let resolveFirst!: (models: ProviderModel[]) => void
+    vi.mocked(harnessApi.listEngineModels)
+      .mockImplementationOnce(() => new Promise(done => { resolveFirst = done }))
+      .mockResolvedValueOnce([codexModels[1]!])
+    const wrapper = mountInput({ harnessId: 'codex', model: 'openrouter/vendor/codex' })
+    await flushPromises()
+    const auth = useAuthStore()
+    auth.user = { ...auth.user, id: 999 } as NonNullable<typeof auth.user>
+    localStorage.setItem(AUTH_KEYS.user, JSON.stringify({ id: 999 }))
+    await flushPromises()
+    resolveFirst([codexModels[0]!])
+    await flushPromises()
+    expect(wrapper.find('[data-testid="composer-model-openrouter/vendor/codex"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="composer-model-chatgpt/gpt-6.1-sol"]').exists()).toBe(false)
+    wrapper.unmount()
+    localStorage.removeItem(AUTH_KEYS.user)
+  })
+
+  it('reports external auth/catalog failure explicitly instead of using native models', async () => {
+    enableCodex()
+    codexModelsMock.mockRejectedValue(new Error('Unauthorized'))
+    const wrapper = mountInput({ harnessId: 'codex', model: 'chatgpt/gpt-6.1-sol' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="composer-provider-cta"]').text()).toContain(
+      'Codex unavailable',
+    )
+    expect(nativeModelsMock).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="composer-model-openrouter/model-big"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('offers the four combined harness/mode choices and uses the Claude catalog separately', async () => {
+    const wrapper = mountInput()
+    await vi.waitFor(() => expect(listHarnessEnginesMock).toHaveBeenCalled())
+    await flushPromises()
+    expect(wrapper.find('[data-testid="composer-mode-native-build"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="composer-mode-native-plan"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="composer-mode-claude-build"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="composer-mode-claude-plan"]').exists()).toBe(true)
+
+    expect(wrapper.find('[data-testid="composer-mode-codex-build"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="composer-mode-claude-build"]').trigger('click')
+    await vi.waitFor(() =>
+      expect(wrapper.get('[data-testid="composer-model-trigger"]').text()).toContain('Claude Sonnet'),
+    )
+    expect(wrapper.emitted('update:harnessId')?.slice(-1)[0]).toEqual(['claude'])
+    expect(wrapper.find('[data-testid="composer-mode-trigger"]').text()).toContain(
+      'Claude Agent Build',
+    )
+
+    await setEditorText(wrapper, 'Use Claude')
+    await wrapper.find('[data-testid="composer-send"]').trigger('click')
+    expect(wrapper.emitted('send')?.slice(-1)[0]).toEqual([
+      'Use Claude',
+      'build',
+      'sonnet',
+      [],
+      'high',
+      'claude',
+    ])
+  })
+
+  it.each([[], null])('does not invent engine choices when discovery returns %s', async (engines) => {
+    if (engines) listHarnessEnginesMock.mockResolvedValue(engines)
+    else listHarnessEnginesMock.mockRejectedValue(new Error('Unavailable'))
+    const wrapper = mountInput()
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid^="composer-mode-native-"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-testid^="composer-mode-claude-"]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-testid^="composer-mode-codex-"]')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+})

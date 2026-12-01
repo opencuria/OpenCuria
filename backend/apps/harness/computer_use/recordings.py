@@ -8,7 +8,8 @@ def _video_markdown(recording_path: str) -> str:
 #: Canonical workspace-internal computer-use recording directory.
 _RECORDING_BASE = "/workspace/.opencuria/computeruse"
 
-#: Safe runner run ids (mirrors ``services/sessions/desktop.py::_RUN_ID_RE``).
+#: Safe runner run ids, mirroring
+#: ``runner/src/services/sessions/desktop/process.py::_RUN_ID_RE``.
 _SAFE_RUN_ID_PATTERN = None  # compiled lazily to keep import cost low
 
 

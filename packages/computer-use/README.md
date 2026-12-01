@@ -1,29 +1,44 @@
 # @opencuria/computer-use
 
-Independent, run-scoped Computer Use MCP runtime for workspace Linux desktops.
-The backend controls plugin exposure and lifecycle; this package has no provider
-credentials or model loop.
+Chat-scoped Computer Use MCP runtime for workspace Linux desktops. The backend
+keeps one runtime per chat (idle timeout `COMPUTER_USE_SESSION_IDLE_SECONDS`) and
+controls plugin exposure and lifecycle; this package has no provider credentials
+or model loop.
 
-Linux observations use AT-SPI for existing windows as well as agent-launched
-apps; no browser debugging port is required. The runner enables accessibility
-before starting the desktop and refreshes its session launcher for older images.
-The native driver also enables the bridge when joining an existing session.
+- `src/api.ts` is the agent-facing API (`app.ts`, `windows.ts`, `tree.ts`),
+  documented in `src/contract.json`.
+- `native/` is the Linux driver: `linux.py` serves JSON lines, `driver.py`
+  dispatches to one module per responsibility (AT-SPI bus, tree mirror,
+  presentation, elements, actions, input, observation, files). It reads AT-SPI
+  directly over D-Bus and keeps an event-maintained mirror of each bound window's
+  tree. Element IDs follow AT-SPI object identity. No browser debugging port is
+  required. Applications without an accessibility interface still need
+  screenshots and window-relative input. The modules ship flat next to
+  `linux.py`; the runner's `computer_use_artifact.FILES` lists every one.
 
-Applications that implement no accessibility interface (for example, a custom
-canvas) still require screenshots and window-relative input. A window started
-with accessibility disabled may need reopening once after an upgrade; the
-driver reports this limitation instead of inventing actionable elements.
+## Test and build
 
-Verify real Chrome (manual and agent launch), GTK and Qt interactions on a
-running workspace desktop:
+Unit tests need no desktop. The driver tests in `test/native/` (one `test_<module>.py`
+per `native/` module) run against the in-memory AT-SPI bus in `support.py`:
+
+```sh
+npm test -w @opencuria/computer-use
+python3 -m unittest discover -s packages/computer-use/test/native  # driver only
+```
+
+Real Chrome, GTK, Qt and Thunar checks on a running workspace desktop (Qt needs
+`python3-pyqt5`, GTK `gir1.2-gtk-3.0`; `CUA_REFERENCE_ROOT=/nonexistent` skips the
+optional proprietary reference comparison):
 
 ```sh
 npm run build -w @opencuria/computer-use
-OPENCURIA_CUA_DESKTOP_TEST=1 CUA_REFERENCE_ROOT=/nonexistent node --test --test-concurrency=1 packages/computer-use/test/{accessibility,browser,desktop}.test.mjs
+OPENCURIA_CUA_DESKTOP_TEST=1 CUA_REFERENCE_ROOT=/nonexistent node --test --test-concurrency=1 packages/computer-use/test/*.test.mjs
 ```
 
-The Qt test needs `python3-pyqt5`; the GTK test needs `gir1.2-gtk-3.0`.
-`CUA_REFERENCE_ROOT` above omits the optional proprietary reference comparison;
-all functional desktop checks still run. To verify installed package bytes, set
-`CUA_TEST_NODE` and `CUA_TEST_SERVER` to the installed Node and `server.js` paths
-when running `accessibility.test.mjs`.
+To check installed package bytes, set `CUA_TEST_NODE` and `CUA_TEST_SERVER` to the
+installed Node and `server.js` paths for `accessibility.test.mjs`. Installed
+runtimes reject changed bytes, so every source change needs a new version in
+`package.json`, `src/protocol.ts`, the runner's `computer_use_artifact.VERSION`
+and the backend's `bundled/computer_use.VERSION`. Then run `node build.mjs` and
+`python3 pack.py`, which writes the runner asset
+`runner/src/runtime/assets/computer-use-<version>.*`, and delete the old one.

@@ -13,7 +13,6 @@ const SETTINGS_TABS = [
   'general',
   'provider',
   'agents',
-  'skills',
   'credentials',
   'plugins',
   'api-keys',

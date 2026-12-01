@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  formatSendTime,
-  sendLaterDefault,
-  sendLaterError,
-  sendLaterFields,
-  sendLaterFromFields,
-  sendLaterOptions,
-  sendLaterTaskInput,
-} from "../src/sendLater";
+import { sendLaterError, sendLaterOptions, sendLaterTaskInput } from "../src/sendLater";
 
 /** Local wall-clock date, independent of the test machine's zone. */
 function local(
@@ -57,35 +49,8 @@ describe("sendLaterOptions", () => {
   });
 });
 
-describe("formatSendTime", () => {
-  const now = local(2026, 11, 18, 14, 0);
-
-  it("names nearby days and dates further away", () => {
-    expect(formatSendTime(local(2026, 11, 18, 16, 30), now)).toMatch(
-      /^Today, /,
-    );
-    expect(formatSendTime(local(2026, 11, 19, 9), now)).toMatch(/^Tomorrow, /);
-    expect(formatSendTime(local(2026, 11, 17, 9), now)).toMatch(/^Yesterday, /);
-    const friday = formatSendTime(local(2026, 11, 20, 9), now);
-    expect(friday).not.toMatch(/^(Today|Tomorrow)/);
-    expect(friday).toContain(", ");
-    expect(formatSendTime(local(2027, 1, 5, 9), now)).toContain("2027");
-    expect(formatSendTime(local(2026, 11, 19, 9).toISOString(), now)).toMatch(
-      /^Tomorrow, /,
-    );
-    expect(formatSendTime("not a date", now)).toBe("");
-  });
-});
-
 describe("custom send times", () => {
   const now = local(2026, 11, 18, 14, 50);
-
-  it("starts at a full hour at least a quarter hour away", () => {
-    expect(sendLaterDefault(now)).toEqual(local(2026, 11, 18, 16));
-    expect(sendLaterDefault(local(2026, 11, 18, 14, 10))).toEqual(
-      local(2026, 11, 18, 15),
-    );
-  });
 
   it("accepts only future times within a year", () => {
     expect(sendLaterError(local(2026, 11, 18, 15), now)).toBeNull();
@@ -96,15 +61,6 @@ describe("custom send times", () => {
       "Choose a time within a year.",
     );
     expect(sendLaterError(null, now)).toBe("Choose a date and time.");
-  });
-
-  it("round-trips local date and time fields", () => {
-    const at = local(2026, 3, 9, 7, 5);
-    expect(sendLaterFields(at)).toEqual({ date: "2026-03-09", time: "07:05" });
-    expect(sendLaterFromFields("2026-03-09", "07:05")).toEqual(at);
-    expect(sendLaterFromFields("2026-02-30", "07:05")).toBeNull();
-    expect(sendLaterFromFields("2026-03-09", "24:00")).toBeNull();
-    expect(sendLaterFromFields("", "07:05")).toBeNull();
   });
 });
 

@@ -122,7 +122,7 @@ asyncio.run(main())
             await process.stdin.drain()
         try:
             await asyncio.wait_for(process.wait(), 10)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             process.kill()
             await process.wait()
         assert process.returncode == 0, (await process.stderr.read()).decode()

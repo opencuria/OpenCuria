@@ -5,10 +5,10 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from ..process_repository import WorkspaceProcessRepository
+from ..repositories.processes import WorkspaceProcessRepository
 
 if TYPE_CHECKING:
-    from ..models import WorkspaceProcess
+    from ..models.workspaces import WorkspaceProcess
 
 
 class ProcessLookupService:

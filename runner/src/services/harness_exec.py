@@ -7,6 +7,7 @@ using the shared execution and path helpers.
 from __future__ import annotations
 
 import binascii
+import re
 import shlex
 import uuid
 from collections.abc import Callable
@@ -14,12 +15,23 @@ from collections.abc import Callable
 import structlog
 
 from ..models import WorkspaceInfo
-from ..runtime.base import RuntimeBackend
+from ..runtime.base import RuntimeBackend, base64_output_limit
 from .capture_fence import CaptureFence, live_interaction
 from .credentials import WORKSPACE_CREDENTIAL_ENV_FILE
 from .workspace_helpers import sanitize_exec_workdir as _sanitize_exec_workdir
 
 logger = structlog.get_logger(__name__)
+
+#: Bytes kept per stream: the tail, like the backend shows command output.
+#: Both streams JSON-escaped stay below the Socket.IO frame limit.
+HARNESS_STREAM_LIMIT = 1024 * 1024
+#: Wrapper output the runner accepts: both encoded tails plus markers and
+#: login-shell noise. A guest that sends more fails the command.
+HARNESS_OUTPUT_LIMIT = 2 * base64_output_limit(HARNESS_STREAM_LIMIT) + 64 * 1024
+#: Longest harness command the runner waits for: the backend's bash limit
+#: (1200 s) plus transport slack. Expiry closes the command's channel.
+HARNESS_EXEC_MAX_TIMEOUT = 1230.0
+_SIZES_RE = re.compile(r"\nSIZES:\s*(\d+)\s+(\d+)\s*$")
 
 
 class HarnessExecService:
@@ -65,7 +77,9 @@ class HarnessExecService:
 
         Runs the command via a shell wrapper that multiplexes the two
         streams into tagged base64 frames, then decodes them back into
-        separate buffers. Returns ``(exit_code, stdout, stderr)``.
+        separate buffers. Each stream keeps its last ``HARNESS_STREAM_LIMIT``
+        bytes; a cut stream starts with a note on the omitted bytes. Returns
+        ``(exit_code, stdout, stderr)``.
         """
         safe_workdir = self._sanitize_exec_workdir(workdir)
         assert self._get_cached is not None and self._get_runtime is not None
@@ -91,9 +105,11 @@ class HarnessExecService:
             f"__oc_out=$(mktemp); __oc_err=$(mktemp); "
             f'sh -c {shlex.quote(inner)} >"$__oc_out" 2>"$__oc_err"; '
             f"__oc_code=$?; "
-            f'echo {marker_out}; base64 "$__oc_out"; '
-            f'echo {marker_err}; base64 "$__oc_err"; '
-            f'echo "EXIT:$__oc_code"; rm -f "$__oc_out" "$__oc_err"; '
+            f'echo {marker_out}; tail -c {HARNESS_STREAM_LIMIT} "$__oc_out" | base64; '
+            f'echo {marker_err}; tail -c {HARNESS_STREAM_LIMIT} "$__oc_err" | base64; '
+            f'echo "EXIT:$__oc_code"; '
+            f'echo "SIZES:$(wc -c <"$__oc_out") $(wc -c <"$__oc_err")"; '
+            f'rm -f "$__oc_out" "$__oc_err"; '
             f"exit $__oc_code"
         )
         exit_code, output = await runtime.exec_command_wait(
@@ -101,9 +117,22 @@ class HarnessExecService:
             command=["sh", "-lc", wrapper],
             workdir=safe_workdir,
             env=env,
+            max_output=HARNESS_OUTPUT_LIMIT,
         )
         stdout, stderr = self._parse_harness_exec_output(output)
+        sizes = _SIZES_RE.search(output[-256:])
+        if sizes is not None:
+            stdout = self._mark_omitted(stdout, int(sizes.group(1)))
+            stderr = self._mark_omitted(stderr, int(sizes.group(2)))
         return exit_code, stdout, stderr
+
+    @staticmethod
+    def _mark_omitted(text: str, size: int) -> str:
+        """Prefix a stream cut to its tail with the number of omitted bytes."""
+        omitted = size - HARNESS_STREAM_LIMIT
+        if omitted <= 0:
+            return text
+        return f"[… {omitted} earlier bytes of output omitted]\n{text}"
 
     @staticmethod
     def _parse_harness_exec_output(output: str) -> tuple[str, str]:
@@ -131,4 +160,9 @@ class HarnessExecService:
         return _decode(stdout_start, stdout_end), _decode(stderr_start, stderr_end)
 
 
-__all__ = ["HarnessExecService"]
+__all__ = [
+    "HARNESS_EXEC_MAX_TIMEOUT",
+    "HARNESS_OUTPUT_LIMIT",
+    "HARNESS_STREAM_LIMIT",
+    "HarnessExecService",
+]

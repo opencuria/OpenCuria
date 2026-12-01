@@ -5,11 +5,8 @@ import { CalendarClock, CalendarDays, CirclePause, LoaderCircle, Plus } from '@l
 import { useSidebar } from '@/components/ui/sidebar'
 import { Button } from '@/components/ui/button'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
-import {
-  describeSchedule,
-  isScheduleVisibleInSidebar,
-  scheduleStateLabel,
-} from '@opencuria/chat-core/scheduledTasks'
+import { isScheduleVisibleInSidebar, scheduleStateLabel } from '@opencuria/chat-core/scheduledTasks'
+import { describeSchedule } from '@opencuria/chat-core/scheduleDrafts'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
 import SidebarPlaceholderRow from './SidebarPlaceholderRow.vue'
 

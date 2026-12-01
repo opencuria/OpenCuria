@@ -34,7 +34,6 @@ class SsoProviderConfig:
     jwks_uri: str
     client_id: str
     scope: str
-    supports_pkce: bool = True
 
 
 def get_sso_provider_config() -> SsoProviderConfig | None:
@@ -196,9 +195,7 @@ class KeycloakSsoService:
                         "An account with this email already exists. "
                         "Sign in with your password."
                     )
-                SsoIdentityRepository.create(
-                    user=user, issuer=issuer, subject=subject
-                )
+                SsoIdentityRepository.create(user=user, issuer=issuer, subject=subject)
         except IntegrityError:
             # A concurrent first login bound the identity or created the account.
             user = SsoIdentityRepository.get_user(issuer, subject)

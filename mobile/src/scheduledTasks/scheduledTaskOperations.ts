@@ -3,12 +3,9 @@
  * before deleting, toasts that name the outcome afterwards.
  */
 import { Alert } from "react-native";
-import type {
-  OpenCuriaClient,
-  ScheduledTask,
-  ScheduledTaskRun,
-  Workspace,
-} from "@opencuria/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
+import type { ScheduledTask, ScheduledTaskRun } from "@opencuria/chat-core/scheduledTasks";
+import type { Workspace } from "@opencuria/client/types/workspaces";
 import { showToast } from "../ui/toast";
 import { errorText } from "../workspaces/workspaceOperations";
 import { relativeRunTime } from "./scheduledTaskPresentation";

@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime, time, timezone
 from types import SimpleNamespace
 
 import pytest
 
+from apps.plugins.skills import PluginSkillService
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService
-from apps.skills.services import SkillService
 
 
 class Repository:
@@ -111,7 +111,7 @@ def test_create_claude_schedule_validates_skills_and_rejects_foreign_ids(
             raise ValueError(f"Skill not found or not accessible: {foreign_skill_id}")
         return ["## Owner skill\\nSelected prompt context"]
 
-    monkeypatch.setattr(SkillService, "resolve_bodies", resolve_skills)
+    monkeypatch.setattr(PluginSkillService, "resolve_bodies", resolve_skills)
 
     for field, value, message in (
         ("harness_id", "unsupported", "harness_id"),
@@ -138,51 +138,6 @@ def test_create_claude_schedule_validates_skills_and_rejects_foreign_ids(
     assert visible_for[-1] == ([owner_skill_id], 37, org_id)
 
 
-def test_switch_to_claude_keeps_skills_and_resets_engine_defaults(
-    allow_claude_connection, monkeypatch
-):
-    repo = Repository()
-    skill_id = str(uuid.uuid4())
-    resolved_skills = []
-    monkeypatch.setattr(
-        SkillService,
-        "resolve_bodies",
-        lambda _service, skill_ids, *, user_id, organization_id: (
-            resolved_skills.append((skill_ids, user_id, organization_id))
-            or ["## Owner skill\\nSelected prompt context"]
-        ),
-    )
-    task = SimpleNamespace(
-        name="Review",
-        prompt="Check",
-        mode="build",
-        model="openrouter/openai/gpt-test",
-        reasoning_effort="medium",
-        harness_id="native",
-        skill_ids=[skill_id],
-        recurrence="daily",
-        weekdays=[],
-        local_time=time(9),
-        timezone_name="UTC",
-        enabled=True,
-        next_run_at=datetime.now(timezone.utc),
-        workspace_id=Workspace.id,
-        organization_id=uuid.uuid4(),
-        owner_id=37,
-    )
-
-    updated = ScheduledTaskService(repository=repo).update(
-        task, {"harness_id": "claude"}
-    )
-
-    assert updated.harness_id == "claude"
-    assert updated.model == "sonnet"
-    assert updated.reasoning_effort == "high"
-    assert updated.skill_ids == [skill_id]
-    assert resolved_skills == [([skill_id], task.owner_id, task.organization_id)]
-    assert allow_claude_connection == [(task.organization_id, task.owner_id, None)]
-
-
 @pytest.mark.parametrize("name", ["Claude review", "x" * 255])
 def test_claude_run_dispatch_passes_harness_and_owner_without_secret(name):
     captured = {}
@@ -196,7 +151,7 @@ def test_claude_run_dispatch_passes_harness_and_owner_without_secret(name):
             return SimpleNamespace(id=uuid.uuid4())
 
     repo = Repository()
-    service = ScheduledTaskService(
+    service = ScheduledRunLauncher(
         repository=repo, harness=FakeHarness(), runner=Runner()
     )
     task = SimpleNamespace(
@@ -218,7 +173,9 @@ def test_claude_run_dispatch_passes_harness_and_owner_without_secret(name):
         configuration_snapshot={"harness_id": "claude"},
     )
 
-    result = asyncio.run(service._create_and_start_run(task, run, service._harness()))
+    result = asyncio.run(
+        service._create_and_start_run(task, run, service.harness_service())
+    )
 
     assert result.status == ScheduledTaskRun.Status.RUNNING
     assert captured["harness_id"] == "claude"

@@ -3,7 +3,7 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 
-import type { Credential, CredentialCreateInput, CredentialUpdateInput } from '@/types'
+import type { Credential, CredentialCreateInput, CredentialUpdateInput } from '@opencuria/client/types/credentials'
 import type { CredentialService } from '@opencuria/chat-core/plugins'
 import * as credentialsApi from '@/services/credentials.api'
 import { useAuthStore } from './auth'

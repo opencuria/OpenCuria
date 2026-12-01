@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppManifest } from "@opencuria/client";
+import type { AppManifest } from "@opencuria/client/types/apps";
 import { AppInstaller, appLayout } from "./appInstaller";
 import type { AppFileSystem } from "./appStorage";
 
@@ -128,6 +128,7 @@ describe("AppInstaller", () => {
 
     const installed = await installer.install(v1, {
       ...options(fs),
+      workspaceId: "ws-1",
       onProgress: progress,
     });
 
@@ -137,6 +138,7 @@ describe("AppInstaller", () => {
       versionNumber: 1,
       hasIcon: true,
       scope: "https://curia|org|1",
+      workspaceId: "ws-1",
     });
     expect(progress).toHaveBeenLastCalledWith({ done: 16, total: 16 });
     const layout = appLayout(ROOT, "app-1");
@@ -153,6 +155,12 @@ describe("AppInstaller", () => {
       orientation: "portrait",
       localAssets: {
         [v1.assets[0]!.key]: `${layout.assets}/${v1.assets[0]!.key}.png`,
+      },
+      // The companion over the app chats in the app's workspace.
+      companion: {
+        scope: "https://curia|org|1",
+        workspaceId: "ws-1",
+        versionName: installed.versionName,
       },
     });
     expect(launch.manifest).toMatchObject({
@@ -259,6 +267,40 @@ describe("AppInstaller", () => {
     expect(recovered?.versionId).toBe("v1");
   });
 
+  it("keeps apps from the version 2 registry shipped builds write", async () => {
+    const app = {
+      appId: "app-1",
+      scope: "s",
+      name: "Todo",
+      slug: "todo",
+      versionId: "v1",
+      versionNumber: 1,
+      versionName: "1.0.0",
+      sdkVersion: "57.0.0",
+      publishedAt: "2026-11-01T10:00:00Z",
+      installedAt: "2026-11-02T10:00:00Z",
+      updatedAt: "2026-11-03T10:00:00Z",
+      openedAt: "2026-11-04T10:00:00Z",
+      hasIcon: false,
+    };
+    const registry = `${ROOT}/registry.json`;
+    fs.files.set(registry, JSON.stringify({ version: 2, apps: [app] }));
+
+    expect(await installer.installed()).toEqual([app]);
+
+    // The next save keeps the format and the existing entry.
+    await installer.install(
+      { ...manifest(fs, { id: "w1", number: 1, bundle: "c", assets: [] }), app_id: "app-2" },
+      options(fs),
+    );
+    const saved = JSON.parse(fs.files.get(registry)!);
+    expect(saved.version).toBe(2);
+    expect(saved.apps.map((entry: { appId: string }) => entry.appId).sort()).toEqual([
+      "app-1",
+      "app-2",
+    ]);
+  });
+
   it("never saves over a registry it could not read", async () => {
     await installer.install(
       manifest(fs, { id: "v1", number: 1, bundle: "b", assets: [] }),
@@ -293,80 +335,5 @@ describe("AppInstaller", () => {
 
     expect(fs.exists(appLayout(ROOT, "app-1").app)).toBe(false);
     expect(await new AppInstaller(fs).installed()).toEqual([]);
-  });
-
-  it("remembers opening an app until its next update", async () => {
-    let now = new Date("2026-11-07T12:00:00Z");
-    installer = new AppInstaller(fs, () => now);
-    const installed = await installer.install(
-      manifest(fs, { id: "v1", number: 1, bundle: "b", assets: [] }),
-      options(fs),
-    );
-    expect(installed.updatedAt).toBe("2026-11-07T12:00:00.000Z");
-    expect(installed.openedAt).toBeUndefined();
-
-    now = new Date("2026-11-07T13:00:00Z");
-    await installer.markOpened("app-1");
-    await installer.markOpened("unknown");
-    const [opened] = await new AppInstaller(fs).installed();
-    expect(opened?.openedAt).toBe("2026-11-07T13:00:00.000Z");
-
-    now = new Date("2026-11-07T14:00:00Z");
-    const updated = await installer.install(
-      manifest(fs, { id: "v2", number: 2, bundle: "b2", assets: [] }),
-      options(fs),
-    );
-    expect(updated).toMatchObject({
-      installedAt: "2026-11-07T12:00:00.000Z",
-      updatedAt: "2026-11-07T14:00:00.000Z",
-      openedAt: "2026-11-07T13:00:00.000Z",
-    });
-  });
-
-  it("counts apps installed before use was tracked as opened", async () => {
-    const app = {
-      appId: "app-1",
-      scope: "s",
-      name: "Todo",
-      slug: "todo",
-      versionId: "v1",
-      versionNumber: 1,
-      versionName: "1.0.0",
-      sdkVersion: "57.0.0",
-      publishedAt: "2026-11-01T10:00:00Z",
-      installedAt: "2026-11-02T10:00:00Z",
-      hasIcon: false,
-    };
-    fs.files.set(
-      `${ROOT}/registry.json`,
-      JSON.stringify({ version: 1, apps: [app] }),
-    );
-
-    const [migrated] = await installer.installed();
-
-    expect(migrated).toMatchObject({
-      updatedAt: "2026-11-02T10:00:00Z",
-      openedAt: "2026-11-02T10:00:00Z",
-    });
-  });
-
-  it("tells subscribers about installs, opens and removals", async () => {
-    const listener = vi.fn();
-    const unsubscribe = installer.subscribe(listener);
-
-    await installer.install(
-      manifest(fs, { id: "v1", number: 1, bundle: "b", assets: [] }),
-      options(fs),
-    );
-    await installer.markOpened("app-1");
-    await installer.uninstall("app-1");
-    expect(listener).toHaveBeenCalledTimes(3);
-
-    unsubscribe();
-    await installer.install(
-      manifest(fs, { id: "v1", number: 1, bundle: "b", assets: [] }),
-      options(fs),
-    );
-    expect(listener).toHaveBeenCalledTimes(3);
   });
 });

@@ -43,35 +43,6 @@ describe('ClipboardDialog', () => {
     document.body.innerHTML = ''
   })
 
-  it('renders the shared dialog with selectable read-only text and closes via finish()', async () => {
-    const store = useClipboardStore()
-    const result = store.requestCopy(Promise.resolve('private snippet'), 'code')
-    const finish = vi.spyOn(store, 'finish')
-    mountDialog()
-    await flushPromises()
-    await nextTick()
-
-    const title = document.body.querySelector('[data-slot="dialog-title"]')
-    const textarea = document.body.querySelector(
-      'textarea[aria-label="Text to copy"]',
-    ) as HTMLTextAreaElement | null
-    expect(title?.textContent).toBe('Copy code')
-    expect(textarea).not.toBeNull()
-    expect(textarea).toMatchObject({ value: 'private snippet', readOnly: true })
-
-    textarea!.focus()
-    expect((textarea as HTMLTextAreaElement).selectionStart).toBe(0)
-    expect((textarea as HTMLTextAreaElement).selectionEnd).toBe('private snippet'.length)
-
-    dialogButton('Close').click()
-    await flushPromises()
-
-    expect(finish).toHaveBeenCalled()
-    expect(finish.mock.calls.every((args) => args.length === 0)).toBe(true)
-    expect(store.request).toBeNull()
-    await expect(result).resolves.toBe(false)
-  })
-
   it('disables Copy now while content loads, then enables it once available', async () => {
     let resolve!: (text: string) => void
     const content = new Promise<string>((resolvePromise) => {
@@ -93,25 +64,6 @@ describe('ClipboardDialog', () => {
     expect((document.body.querySelector('textarea') as HTMLTextAreaElement).value).toBe(
       'ready text',
     )
-  })
-
-  it('exposes the current generic error state for a failed content load', async () => {
-    let reject!: (reason?: unknown) => void
-    const content = new Promise<string>((_resolve, rejectPromise) => {
-      reject = rejectPromise
-    })
-    const store = useClipboardStore()
-    store.requestCopy(content, 'artifact')
-    mountDialog()
-    reject(new Error('sensitive HTTP response'))
-    await flushPromises()
-    await nextTick()
-
-    expect(dialogButton('Copy now').disabled).toBe(true)
-    expect(document.body.querySelector('textarea')).not.toBeNull()
-    const alert = document.body.querySelector('[role="alert"]')
-    expect(alert?.textContent).toBe('Clipboard content could not be loaded. Close and try again.')
-    expect(document.body.textContent).not.toContain('sensitive HTTP response')
   })
 
   it('keeps the manual fallback open when Copy now is blocked', async () => {

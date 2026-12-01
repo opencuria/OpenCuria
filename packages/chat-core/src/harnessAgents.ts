@@ -55,32 +55,6 @@ export const SUBAGENT_IDS: AgentConfigId[] = [
   "computeruse",
 ];
 
-export interface EffortStrategyOption {
-  value: EffortStrategy;
-  label: string;
-  hint: string;
-}
-
-export const EFFORT_STRATEGIES: EffortStrategyOption[] = [
-  { value: "fixed", label: "Fixed", hint: "Always use the configured effort." },
-  { value: "inherit", label: "Inherit", hint: "Use the parent run effort." },
-  {
-    value: "lowest",
-    label: "Lowest",
-    hint: "Use the lowest supported effort.",
-  },
-  {
-    value: "medium",
-    label: "Medium",
-    hint: "Use the middle supported effort.",
-  },
-  {
-    value: "highest",
-    label: "Highest",
-    hint: "Use the highest supported effort.",
-  },
-];
-
 /** Effort choices of a subagent that inherits its parent's model. */
 export const INHERITED_EFFORT_OPTIONS: Array<{
   value: EffortStrategy;
@@ -112,38 +86,6 @@ const AGENT_DISPLAY_NAMES: Record<string, string> = {
 /** Human-readable label for an agent id. */
 export function agentDisplayName(agent: string): string {
   return AGENT_DISPLAY_NAMES[agent] ?? agent;
-}
-
-/** True when the mode (or config) describes a subagent. */
-export function isSubagent(
-  modeOrConfig: AgentMode | string | Pick<AgentConfig, "mode">,
-): boolean {
-  const mode =
-    typeof modeOrConfig === "string" ? modeOrConfig : (modeOrConfig.mode ?? "");
-  return mode === "subagent";
-}
-
-/**
- * Preview the strategy-resolved effort for a model's effort list.
- * Mirrors `backend/apps/harness/agents/effort_strategy.py`:
- * lowest = efforts[0], medium = efforts[floor(n/2)], highest = last,
- * anything else (fixed/inherit/empty) resolves to ''.
- */
-export function resolvePreviewEffort(
-  efforts: string[],
-  strategy: string,
-): string {
-  if (!efforts || efforts.length === 0) return "";
-  switch (strategy) {
-    case "lowest":
-      return efforts[0] ?? "";
-    case "medium":
-      return efforts[Math.floor(efforts.length / 2)] ?? "";
-    case "highest":
-      return efforts[efforts.length - 1] ?? "";
-    default:
-      return "";
-  }
 }
 
 /** Editable defaults of one agent; a subagent may inherit its parent's model. */

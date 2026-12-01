@@ -6,7 +6,8 @@
 
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { FileNode, FileEntryRaw } from '@/types'
+import type { FileNode } from '@/types'
+import type { FileEntry } from '@opencuria/client/types/workspaces'
 import { canTransferFile, fileTransferLimitMessage } from '@opencuria/chat-core/workspaceFiles'
 import type { WorkspaceFileUploadResult } from '@opencuria/client/files'
 import { listWorkspaceFiles, findWorkspaceFiles } from '@/services/socket'
@@ -43,7 +44,7 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
 
   // -- actions --------------------------------------------------------------
 
-  function setTree(path: string, entries: FileEntryRaw[]): void {
+  function setTree(path: string, entries: FileEntry[]): void {
     const nodes: FileNode[] = entries.map((e) => ({
       name: e.name,
       path: e.path,
@@ -170,7 +171,7 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
     path: string,
     updateTree: boolean,
     signal?: AbortSignal,
-  ): Promise<FileEntryRaw[] | null> {
+  ): Promise<FileEntry[] | null> {
     const controller = new AbortController()
     fileControllers.add(controller)
     const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
@@ -198,7 +199,7 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
     workspaceId: string,
     path: string,
     options: { signal?: AbortSignal } = {},
-  ): Promise<FileEntryRaw[] | null> {
+  ): Promise<FileEntry[] | null> {
     return requestDirectory(workspaceId, path, false, options.signal)
   }
 

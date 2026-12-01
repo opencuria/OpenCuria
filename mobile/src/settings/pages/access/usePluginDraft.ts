@@ -1,10 +1,10 @@
 import { useCallback } from "react";
 import {
   emptyPluginForm,
-  pluginToForm,
   type PluginFormModel,
 } from "@opencuria/chat-core/pluginForms";
-import type { Plugin } from "@opencuria/client";
+import { pluginToForm } from "@opencuria/chat-core/pluginFormPayloads";
+import type { Plugin } from "@opencuria/chat-core/plugins";
 import type { ResourceStore } from "../../resources";
 import { useResource } from "../../resources";
 import { route } from "../../routes";

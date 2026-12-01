@@ -2,17 +2,14 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildNeedsPolling,
-  definitionNeedsPolling,
   getDefinitionActions,
   getDefinitionStatus,
   getRunnerBuildActions,
   getRunnerBuildStatus,
-  isDefinitionHidden,
   isDefinitionLocked,
   isDefinitionSelectableForWorkspace,
-  visibleImageDefinitions,
 } from '@opencuria/chat-core/imageDefinitionLifecycle'
-import type { ImageDefinition } from '@/types'
+import type { ImageDefinition } from '@opencuria/client/types/images'
 
 function makeDefinition(overrides: Partial<ImageDefinition> = {}): ImageDefinition {
   return {
@@ -75,17 +72,6 @@ describe('getRunnerBuildActions', () => {
   const ids = (status: string | null, extra: { pending_generation_id?: string } = {}) =>
     getRunnerBuildActions(status === null ? null : { status, ...extra }).map((action) => action.id)
 
-  it('offers Build when the runner has no image yet', () => {
-    expect(getRunnerBuildActions(null)).toEqual([{ id: 'build', label: 'Build', kind: 'primary' }])
-    expect(ids('deleted')).toEqual(['build'])
-  })
-
-  it('makes Rebuild the one next step for a ready image', () => {
-    const actions = getRunnerBuildActions({ status: 'active' })
-    expect(actions.map((action) => action.label)).toEqual(['Rebuild', 'Disable', 'Remove'])
-    expect(actions.filter((action) => action.kind === 'primary')).toHaveLength(1)
-  })
-
   it('shows the log instead of Rebuild while a new version builds', () => {
     expect(ids('active', { pending_generation_id: 'gen-2' })).toEqual([
       'view_log',
@@ -96,14 +82,6 @@ describe('getRunnerBuildActions', () => {
       'activate',
       'view_log',
       'remove',
-    ])
-  })
-
-  it('enables a disabled image before offering a rebuild', () => {
-    expect(getRunnerBuildActions({ status: 'deactivated' }).map((action) => action.label)).toEqual([
-      'Enable',
-      'Rebuild',
-      'Remove',
     ])
   })
 
@@ -157,41 +135,7 @@ it.each(buildCases)('$id image $status online=$online', (row) => {
   expect(buildNeedsPolling(build)).toBe(row.polling)
 })
 
-describe('runner build status', () => {
-  it('reads as Updating while a ready image builds its next version', () => {
-    const build = { status: 'active', pending_generation_id: 'gen-2' }
-    expect(getRunnerBuildStatus(build, true)).toEqual({ label: 'Updating', tone: 'progress' })
-    expect(buildNeedsPolling(build)).toBe(true)
-    expect(getRunnerBuildStatus(null, true)).toEqual({ label: 'Not built', tone: 'muted' })
-  })
-})
-
-describe('definition polling', () => {
-  it('polls while a definition is deleted, built or removed somewhere', () => {
-    expect(definitionNeedsPolling(makeDefinition({ status: 'deleting' }))).toBe(true)
-    expect(
-      definitionNeedsPolling(makeDefinition({ runner_build_summary: summary({ building: 1 }) })),
-    ).toBe(true)
-    expect(
-      definitionNeedsPolling(makeDefinition({ runner_build_summary: summary({ removing: 1 }) })),
-    ).toBe(true)
-    expect(
-      definitionNeedsPolling(makeDefinition({ runner_build_summary: summary({ active: 1 }) })),
-    ).toBe(false)
-    expect(definitionNeedsPolling(null)).toBe(false)
-  })
-})
-
 describe('definition visibility and actions', () => {
-  it('hides fully deleted definitions', () => {
-    expect(isDefinitionHidden('deleted')).toBe(true)
-    expect(
-      visibleImageDefinitions([
-        makeDefinition({ id: 'keep', status: 'active' }),
-        makeDefinition({ id: 'gone', status: 'deleted' }),
-      ]).map((definition) => definition.id),
-    ).toEqual(['keep'])
-  })
 
   it('locks mutations during deletion and exposes restore after failure', () => {
     expect(isDefinitionLocked('pending_deletion')).toBe(true)

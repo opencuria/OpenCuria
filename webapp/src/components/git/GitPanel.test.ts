@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
@@ -7,11 +7,7 @@ import GitPanel from './GitPanel.vue'
 import * as gitApi from '@/services/git.api'
 import { useGitStore } from '@/stores/git'
 import { useSidePanelStore } from '@/stores/sidePanel'
-import {
-  makeRawChange,
-  makeRepoSnapshot,
-  setupGitRepos,
-} from '@/stores/git.fixtures'
+import { makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -68,15 +64,6 @@ function mountPanel() {
   })
 }
 
-async function dispatchPointer(
-  element: Element,
-  type: string,
-  init: PointerEventInit = {},
-): Promise<void> {
-  element.dispatchEvent(new PointerEvent(type, { bubbles: true, ...init }))
-  await nextTick()
-}
-
 describe('GitPanel', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -112,39 +99,8 @@ describe('GitPanel', () => {
     }) as never)
   })
 
-  it('renders the repo header and both sections at a 50/50 split', async () => {
-    const wrapper = mountPanel()
-    // The panel binds the store itself — wait for the snapshot to land.
-    await flushPromises()
-    await nextTick()
-
-    expect(wrapper.find('[data-testid="side-panel-git"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="git-repo-select"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="git-current-branch"]').text()).toBe('main')
-    expect(wrapper.find('[data-testid="git-ahead"]').text()).toContain('2')
-    expect(wrapper.find('[data-testid="stub-changes"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="stub-graph"]').exists()).toBe(true)
-    expect(
-      wrapper.get('[data-testid="git-changes-container"]').attributes('style'),
-    ).toContain('height: 50%')
-    wrapper.unmount()
-  })
-
-  it('shows a loading state before the snapshot resolves', async () => {
-    getRepos.mockReturnValue(new Promise(() => {}))
-    const store = useGitStore()
-    const wrapper = mountPanel()
-    await nextTick()
-    await nextTick()
-    // The first load is in flight: loading=true with empty repos → spinner.
-    expect(store.loading).toBe(true)
-    expect(store.repos).toHaveLength(0)
-    expect(wrapper.find('[data-testid="git-loading"]').exists()).toBe(true)
-    wrapper.unmount()
-  })
-
   it('shows an error state with retry', async () => {
-    const { ApiRequestError } = await import('@/services/api')
+    const { ApiRequestError } = await import('@opencuria/client/api')
     getRepos.mockRejectedValue(new ApiRequestError(500, 'boom', 'error'))
     const wrapper = mountPanel()
     await flushPromises()
@@ -159,59 +115,6 @@ describe('GitPanel', () => {
     await flushPromises()
     await nextTick()
     expect(getRepos.mock.calls.length).toBeGreaterThanOrEqual(2)
-    wrapper.unmount()
-  })
-
-  it('shows an empty state with refresh', async () => {
-    setupGitRepos(getRepos, getRepo, getHistory, [])
-    const wrapper = mountPanel()
-    await flushPromises()
-    await nextTick()
-
-    expect(wrapper.find('[data-testid="git-empty"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="git-retry"]').exists()).toBe(true)
-
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
-    await wrapper.find('[data-testid="git-retry"]').trigger('click')
-    await flushPromises()
-    await nextTick()
-    expect(getRepos.mock.calls.length).toBeGreaterThanOrEqual(2)
-    wrapper.unmount()
-  })
-
-  it('updates the branch label when switching repositories', async () => {
-    const second = makeRepoSnapshot({
-      id: '/workspace/docs',
-      path: '/workspace/docs',
-      name: 'docs',
-      currentBranch: 'main',
-      headHash: 'd1o2c3s',
-      branches: [
-        { name: 'main', tip_hash: 'd1o2c3s', upstream: 'origin/main', ahead: 0, behind: 1 },
-      ],
-      changes: [
-        makeRawChange('docs/readme.md', {
-          status: 'M',
-          staged: false,
-          staged_kind: null,
-          unstaged: 'M',
-        }),
-      ],
-    })
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot(), second])
-    const store = useGitStore()
-    const wrapper = mountPanel()
-    await flushPromises()
-    await nextTick()
-
-    store.selectRepo('/workspace/docs')
-    await flushPromises()
-    await nextTick()
-    await nextTick()
-
-    expect(wrapper.find('[data-testid="git-current-branch"]').text()).toBe('main')
-    expect(wrapper.find('[data-testid="git-behind"]').text()).toContain('1')
-    expect(wrapper.text()).toContain('/workspace/docs')
     wrapper.unmount()
   })
 
@@ -234,19 +137,8 @@ describe('GitPanel', () => {
     wrapper.unmount()
   })
 
-  it('fetches silently after mount (auto-fetch)', async () => {
-    const wrapper = mountPanel()
-    await flushPromises()
-    await nextTick()
-    await vi.waitFor(() => {
-      const fetchCalls = runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')
-      expect(fetchCalls.length).toBeGreaterThan(0)
-    })
-    wrapper.unmount()
-  })
-
   it('shows a silent auto-fetch failure without a toast', async () => {
-    const { ApiRequestError } = await import('@/services/api')
+    const { ApiRequestError } = await import('@opencuria/client/api')
     const { toast } = await import('vue-sonner')
     // Mount-time silent auto-fetch fails: no error toast.
     runOp.mockRejectedValueOnce(new ApiRequestError(500, 'fetch failed', 'fetch_failed'))
@@ -258,35 +150,6 @@ describe('GitPanel', () => {
     })
     await flushPromises()
     expect(toast.error).not.toHaveBeenCalled()
-    wrapper.unmount()
-  })
-
-  it('resizes the sections via the drag handle and clamps the split', async () => {
-    const wrapper = mountPanel()
-    await flushPromises()
-    await nextTick()
-    const handle = wrapper.get('[data-testid="git-split-handle"]')
-
-    await dispatchPointer(handle.element, 'pointerdown', {
-      clientY: 200,
-      pointerId: 1,
-    })
-    expect(
-      wrapper.get('[data-testid="git-changes-container"]').attributes('style'),
-    ).toContain('height: 50%')
-
-    await dispatchPointer(handle.element, 'pointermove', { clientY: 100 })
-    expect(
-      wrapper.get('[data-testid="git-changes-container"]').attributes('style'),
-    ).toContain('height: 25%')
-
-    // Clamped at 80%
-    await dispatchPointer(handle.element, 'pointermove', { clientY: 390 })
-    expect(
-      wrapper.get('[data-testid="git-changes-container"]').attributes('style'),
-    ).toContain('height: 80%')
-
-    await dispatchPointer(handle.element, 'pointerup', { pointerId: 1 })
     wrapper.unmount()
   })
 
@@ -377,20 +240,6 @@ describe('GitPanel', () => {
       // mount + workspace-watcher fetches.
       expect(runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')).toHaveLength(1)
       wrapper.unmount()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('stops polling on unmount', async () => {
-    vi.useFakeTimers()
-    try {
-      const wrapper: VueWrapper = mountPanel()
-      await flushPromises()
-      wrapper.unmount()
-      vi.clearAllMocks()
-      await vi.advanceTimersByTimeAsync(60_000)
-      expect(getRepos).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }

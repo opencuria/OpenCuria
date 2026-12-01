@@ -12,9 +12,14 @@ from apps.accounts.models import User
 from apps.harness.harness_service import HarnessService
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.organizations.models import Membership, Organization
-from apps.runners.models import Runner, Task, Workspace
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
+    Task,
+    Workspace,
+)
+from apps.runners.tests.factories import create_workspace
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-from apps.scheduled_tasks.services import ScheduledTaskService
 
 
 @pytest.fixture
@@ -25,7 +30,7 @@ def schedule(db):
     runner = Runner.objects.create(
         organization=org, status="online", api_token_hash=uuid.uuid4().hex
     )
-    workspace = Workspace.objects.create(
+    workspace = create_workspace(
         runner=runner, created_by=owner, name="Cleanup", status="running"
     )
     return ScheduledTask.objects.create(
@@ -56,7 +61,7 @@ def test_real_harness_admission_rollback_under_lifecycle_fence(
     monkeypatch.setattr(harness.conversation_events, "emit", notify)
     start = harness.start_run
     lifecycle = Task.objects.create(
-        runner=schedule.workspace.runner, type="create_image_artifact", status="failed"
+        runner=schedule.workspace.runner, type="create_image_instance", status="failed"
     )
     created = []
 
@@ -68,7 +73,7 @@ def test_real_harness_admission_rollback_under_lifecycle_fence(
         return await start(session, prompt, **kwargs)
 
     monkeypatch.setattr(harness, "start_run", fenced_start)
-    run = async_to_sync(ScheduledTaskService(harness=harness).run_now)(schedule)
+    run = async_to_sync(ScheduledRunLauncher(harness=harness).run_now)(schedule)
     run.refresh_from_db()
     assert run.status == ScheduledTaskRun.Status.SKIPPED
     assert run.reason == reason
@@ -91,7 +96,7 @@ def _claimed_chat(schedule):
 def _cleanup(schedule, session, run):
     notify = AsyncMock()
     harness = SimpleNamespace(conversation_events=SimpleNamespace(emit=notify))
-    async_to_sync(ScheduledTaskService()._cleanup_unstarted_session)(
+    async_to_sync(ScheduledRunLauncher()._cleanup_unstarted_session)(
         harness, session, run, schedule
     )
     return notify

@@ -14,6 +14,7 @@ from typing import Annotated
 
 import structlog
 import typer
+from pydantic import ValidationError
 
 from .config import RunnerSettings
 
@@ -48,6 +49,20 @@ def _configure_logging(settings: RunnerSettings) -> None:
     )
 
 
+def _load_settings(**overrides: str) -> RunnerSettings:
+    """Return the settings with CLI *overrides*; exit with code 2 if invalid."""
+    try:
+        return RunnerSettings(**overrides)
+    except ValidationError as exc:
+        lines = ["Invalid runner configuration:"]
+        for error in exc.errors(include_url=False):
+            field = "_".join(str(part) for part in error["loc"]).upper()
+            message = error["msg"].removeprefix("Value error, ")
+            lines.append(f"  RUNNER_{field}: {message}" if field else f"  {message}")
+        typer.echo("\n".join(lines), err=True)
+        raise typer.Exit(code=2) from None
+
+
 # ---------------------------------------------------------------------------
 # Main Typer app
 # ---------------------------------------------------------------------------
@@ -71,11 +86,12 @@ def serve(
     ] = None,
 ) -> None:
     """Start the runner in daemon mode, connecting to the backend via WebSocket."""
-    settings = RunnerSettings()
+    overrides: dict[str, str] = {}
     if backend_url:
-        settings.backend_url = backend_url
+        overrides["backend_url"] = backend_url
     if api_token:
-        settings.api_token = api_token
+        overrides["api_token"] = api_token
+    settings = _load_settings(**overrides)
 
     _configure_logging(settings)
     log = structlog.get_logger("runner")
@@ -86,10 +102,12 @@ def serve(
 
     async def _run() -> None:
         from .application import RunnerApplication
-        from .runtime.qemu_runtime import QemuRuntime
+        from .runtime.qemu.runtime import QemuRuntime
         from .service import WorkspaceService
 
-        service = WorkspaceService(QemuRuntime(settings=settings), settings)
+        runtime = QemuRuntime(settings=settings)
+        await runtime.prepare_host()
+        service = WorkspaceService(runtime, settings)
         await service.registry.sync_from_runtime()
         runner = RunnerApplication(service, settings)
 
@@ -119,9 +137,7 @@ def serve(
 
 
 def main() -> None:
-    """Entry point for ``python -m src.main``."""
-    settings = RunnerSettings()
-    _configure_logging(settings)
+    """Entry point for ``python -m src``; settings load once the CLI is parsed."""
     app()
 
 

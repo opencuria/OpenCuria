@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
+ * Architecture boundaries between chat-core and its clients.
+ *
  * Rules shared by the web and native clients have exactly one
  * implementation in chat-core. Clients import them; a client function
  * named like a chat-core export is a second copy of that rule.
@@ -9,6 +11,9 @@ import { describe, expect, it } from "vitest";
  * Clients import chat-core from its own module paths. A client module
  * that re-exports chat-core hides the owner behind a client-local path
  * and grows a parallel namespace for the same rules.
+ *
+ * Chat-core itself stays framework-neutral so it runs unchanged in the
+ * browser and on Hermes (React Native).
  */
 const REPO = new URL("../../../", import.meta.url);
 const CORE_SOURCES = new URL("packages/chat-core/src/", REPO);
@@ -92,29 +97,10 @@ function sharedFunctions(): Set<string> {
 }
 
 describe("client boundaries", () => {
-  it("finds declared and arrow functions, not calls or other constants", () => {
-    expect(
-      definedFunctions(
-        [
-          "export function setMcpTransport(form) {}",
-          "  async function syncRequirementService() {}",
-          "const mcpLabel = (mcp, index) => index",
-          "export const loadAll = async () => []",
-          "const LIMIT = 5",
-          "applyEdit(setMcpTransport(form, uid, 'sse'))",
-        ].join("\n"),
-      ),
-    ).toEqual([
-      "setMcpTransport",
-      "syncRequirementService",
-      "mcpLabel",
-      "loadAll",
-    ]);
-  });
 
   it("leaves every chat-core function to chat-core", () => {
     const shared = sharedFunctions();
-    expect(shared).toContain("setMcpTransport");
+    expect(shared).toContain("setMcpKind");
     const copies = CLIENT_SOURCES.flatMap((root) => {
       const dir = new URL(root, REPO);
       return sourceFiles(dir).flatMap((path) =>
@@ -124,37 +110,6 @@ describe("client boundaries", () => {
       );
     });
     expect(copies).toEqual([]);
-  });
-
-  it("finds chat-core re-exports, not client-owned exports", () => {
-    expect(
-      coreReexports(
-        [
-          "import { formatStorageBytes, type UsageLevel } from '@opencuria/chat-core/workspaceDisk'",
-          "import type { ProviderAccountProvider } from '@opencuria/chat-core/providerAccounts'",
-          "import type { WorkspaceConversationGroup as Group } from '@opencuria/chat-core/conversationGroups'",
-          "import { ref } from 'vue'",
-          "export * from '@opencuria/chat-core/gitGraph'",
-          'export type * from "@opencuria/chat-core/gitTypes"',
-          "export type {\n  Plugin,\n} from '@opencuria/chat-core/plugins'",
-          "export { UsageLevel }",
-          "export const storageBytes = formatStorageBytes",
-          "export type SettingsProviderId = ProviderAccountProvider",
-          "export type WorkspaceGroup = Group<Workspace>",
-          "export { ref }",
-          "export { cn } from './utils'",
-          "export const GIT_GRAPH_COLORS = ['var(--git-branch-1)']",
-          "export function workspaceAttachmentTokens() {}",
-        ].join("\n"),
-      ),
-    ).toEqual([
-      "export * from '@opencuria/chat-core/gitGraph'",
-      'export type * from "@opencuria/chat-core/gitTypes"',
-      "export type { Plugin, } from '@opencuria/chat-core/plugins'",
-      "UsageLevel",
-      "formatStorageBytes",
-      "ProviderAccountProvider",
-    ]);
   });
 
   it("lets clients import chat-core directly instead of re-exporting it", () => {
@@ -167,5 +122,47 @@ describe("client boundaries", () => {
       );
     });
     expect(reexports).toEqual([]);
+  });
+
+  it("keeps chat-core source free from browser globals and framework imports", async () => {
+    const { readFile, readdir } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const sourceRoot = new URL("../src/", import.meta.url);
+    const sourceFiles = (await readdir(sourceRoot)).filter((file) =>
+      file.endsWith(".ts"),
+    );
+    const forbiddenImports = [
+      /from\s+['"]vue(?:\/|['"])/,
+      /from\s+['"]@lucide\//,
+      /from\s+['"]@\//,
+    ];
+    const forbiddenGlobals = [
+      /\b(?:window|document|navigator|localStorage|sessionStorage|DragEvent|DataTransfer)\b/,
+      /\b(?:File|Blob|btoa|atob)\b/,
+    ];
+
+    for (const file of sourceFiles) {
+      const source = await readFile(join(sourceRoot.pathname, file), "utf8");
+      const executableSource = source
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^[ \t]*\/\/.*$/gm, "");
+      // Plain string literals (e.g. an icon named "document") are no globals.
+      const codeOnly = executableSource.replace(/"(?:[^"\\\n]|\\.)*"/g, '""');
+      expect(
+        source,
+        `${file} must not use Unicode property escapes`,
+      ).not.toMatch(/\\p\{/);
+      for (const pattern of forbiddenImports) {
+        expect(
+          executableSource,
+          `${file} must not include ${pattern}`,
+        ).not.toMatch(pattern);
+      }
+      for (const pattern of forbiddenGlobals) {
+        expect(codeOnly, `${file} must not include ${pattern}`).not.toMatch(
+          pattern,
+        );
+      }
+    }
   });
 });

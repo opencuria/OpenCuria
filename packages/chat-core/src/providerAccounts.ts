@@ -231,6 +231,28 @@ export function providerAccountForm(
   };
 }
 
+function normalizedBaseUrl(value: string | undefined): string {
+  return (value ?? "").trim().replace(/\/+$/, "");
+}
+
+/**
+ * Whether the edited account's saved API key must be entered again: the
+ * server never sends a stored key to a new base URL.
+ */
+export function providerAccountKeyRequired(
+  provider: ProviderAccountProvider,
+  form: Pick<ProviderAccountForm, "apiKey" | "baseUrl">,
+  account: Pick<ProviderAccount, "base_url" | "api_key_hint"> | null | undefined,
+): boolean {
+  if (provider !== "openrouter" && provider !== "openai-compatible")
+    return false;
+  if (!account?.api_key_hint || form.apiKey.trim()) return false;
+  const baseUrl =
+    form.baseUrl.trim() ||
+    (provider === "openrouter" ? DEFAULT_OPENROUTER_BASE_URL : "");
+  return normalizedBaseUrl(baseUrl) !== normalizedBaseUrl(account.base_url);
+}
+
 /**
  * The create or update body for a provider's form, or the reason it cannot
  * be saved. Only admins can share; `account` is the account being edited.
@@ -240,7 +262,10 @@ export function providerAccountPayload(
   form: ProviderAccountForm,
   options: {
     isAdmin: boolean;
-    account?: Pick<ProviderAccount, "connected" | "auth_type"> | null;
+    account?: Pick<
+      ProviderAccount,
+      "connected" | "auth_type" | "base_url" | "api_key_hint"
+    > | null;
   },
 ): { payload: ProviderAccountInput } | { error: string } {
   const base: ProviderAccountInput = {
@@ -248,6 +273,10 @@ export function providerAccountPayload(
     shared: options.isAdmin && form.shared,
   };
   if (!base.label) return { error: "Account name is required." };
+  if (provider === "openai-compatible" && !form.baseUrl.trim())
+    return { error: "Base URL is required." };
+  if (providerAccountKeyRequired(provider, form, options.account))
+    return { error: "Enter the API key again to use it with the new base URL." };
   switch (provider) {
     case "openrouter":
       return {
@@ -258,7 +287,6 @@ export function providerAccountPayload(
         },
       };
     case "openai-compatible":
-      if (!form.baseUrl.trim()) return { error: "Base URL is required." };
       return {
         payload: {
           ...base,

@@ -10,7 +10,7 @@ import {
   type StorageSlice,
 } from '@/lib/runnerStorageChart'
 import type { RunnerTopology, RunnerTopologyNode } from '@/lib/runnerTopology'
-import type { RunnerStorageRuntime } from '@opencuria/client/types'
+import type { RunnerStorageRuntime } from '@opencuria/client/types/runners'
 
 const props = defineProps<{
   runtimes: RunnerStorageRuntime[]

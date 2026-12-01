@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ArrowUpRight, ChevronDown, MoreHorizontal, RotateCw, Trash2, X } from '@lucide/vue'
-import type { DeletionTarget, RunnerStorageGeneration } from '@opencuria/client/types'
+import type { DeletionTarget, RunnerStorageGeneration } from '@opencuria/client/types/runners'
 import type { RunnerTopologyNode } from '@/lib/runnerTopology'
 import {
   currentRunnerDefault,
@@ -164,7 +164,7 @@ function openWorkspace() {
           </div>
           <div>
             <dt class="text-muted-foreground">Version</dt>
-            <dd class="mt-1">{{ image.generation ?? 'Legacy' }}</dd>
+            <dd class="mt-1">{{ image.generation ?? 'Unknown' }}</dd>
           </div>
           <div>
             <dt class="text-muted-foreground">Assignment</dt>
@@ -264,7 +264,7 @@ function openWorkspace() {
           </p>
           <p v-if="image">Physical reference: {{ image.runner_ref || 'Unconfirmed' }}</p>
           <p v-if="image && image.origin_type !== 'workspace_capture'">
-            Revision: {{ image.revision_id || 'Unknown legacy recipe' }}
+            Revision: {{ image.revision_id || 'Unknown' }}
           </p>
           <p v-if="workspace">
             Workspace ID: <code>{{ workspace.id }}</code>

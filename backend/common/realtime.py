@@ -19,6 +19,49 @@ import socketio
 
 logger = logging.getLogger(__name__)
 
+#: Largest Socket.IO message (one WebSocket frame) in either direction. Engine.IO
+#: decodes every message before authentication, so this bounds anonymous work.
+#: ``entrypoint.sh`` (``--ws-max-size``) and the runner
+#: (``src/interfaces/websocket/connection.py``) use the same value; larger
+#: payloads travel as chunk events.
+SOCKETIO_MAX_FRAME_BYTES = 16 * 1024 * 1024
+#: Binary attachments one packet may announce. Clients send base64 JSON, so
+#: this only stops a client from pinning many frames in memory per packet.
+MAX_BINARY_ATTACHMENTS = 8
+
+
+class BoundedPacket(socketio.packet.Packet):
+    """Socket.IO packet with bounded attachments and encoded size.
+
+    Decoding rejects packets announcing more than ``MAX_BINARY_ATTACHMENTS``
+    attachments (python-socketio drops the packet). Encoding refuses messages
+    above ``SOCKETIO_MAX_FRAME_BYTES``, which the receiver would answer by
+    closing the whole connection; the emitting caller gets ``ValueError``.
+    """
+
+    def decode(self, encoded_packet):  # type: ignore[no-untyped-def]
+        """Decode like python-socketio, then enforce the attachment cap."""
+        attachments = super().decode(encoded_packet)
+        if attachments and attachments > MAX_BINARY_ATTACHMENTS:
+            raise ValueError(f"Socket.IO packet announces {attachments} attachments")
+        return attachments
+
+    def encode(self):  # type: ignore[no-untyped-def]
+        """Encode like python-socketio, then enforce the frame limit."""
+        encoded = super().encode()
+        for frame in encoded if isinstance(encoded, list) else [encoded]:
+            size = len(frame)
+            if isinstance(frame, str) and 4 * size >= SOCKETIO_MAX_FRAME_BYTES:
+                size = len(frame.encode())  # only large frames need exact bytes
+            # Engine.IO prefixes text messages with a one-byte packet type.
+            if size + 1 > SOCKETIO_MAX_FRAME_BYTES:
+                raise ValueError(
+                    f"Socket.IO message of {size} bytes exceeds the "
+                    f"{SOCKETIO_MAX_FRAME_BYTES} byte frame limit"
+                )
+        return encoded
+
+
 # The Socket.IO server — created once, shared across the app
 _sio: socketio.AsyncServer | None = None
 
@@ -46,9 +89,8 @@ def get_sio_server() -> socketio.AsyncServer:
             cors_allowed_origins=cors_origins,
             logger=False,
             engineio_logger=False,
-            # Screenshots and video can occupy a single frame. Match Uvicorn's
-            # --ws-max-size in entrypoint.sh; file transfers are chunked.
-            max_http_buffer_size=200 * 1024 * 1024,
+            serializer=BoundedPacket,
+            max_http_buffer_size=SOCKETIO_MAX_FRAME_BYTES,
             # The runner answers server->client events with Socket.IO
             # ACKs (``sio.call``); without an active Engine.IO monitor
             # task, a stalled socket is never pinged/closed and ACKs can
