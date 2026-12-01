@@ -159,10 +159,24 @@ class NotificationRepository:
         )
 
     @staticmethod
-    def enqueue(device: MobileDevice, event_key: str, kind: str, payload: dict) -> None:
-        """Use a database uniqueness constraint for repeat-safe event receivers."""
+    def enqueue(
+        device: MobileDevice,
+        event_key: str,
+        kind: str,
+        payload: dict,
+        *,
+        due_at: datetime | None = None,
+    ) -> None:
+        """Use a database uniqueness constraint for repeat-safe event receivers.
+
+        A delivery with *due_at* is held back until then.
+        """
+        due = due_at or timezone.now()
         PushDelivery.objects.get_or_create(
-            device=device, event_key=event_key, kind=kind, defaults={"payload": payload}
+            device=device,
+            event_key=event_key,
+            kind=kind,
+            defaults={"payload": payload, "available_at": due, "due_at": due},
         )
 
     @staticmethod
@@ -194,7 +208,7 @@ class NotificationRepository:
             PushDelivery.objects.filter(status="pending", available_at__lte=now)
             .filter(Q(locked_until__isnull=True) | Q(locked_until__lte=now))
             .exclude(device_id__in=leased_devices)
-            .order_by("created_at", "id")
+            .order_by("due_at", "id")
             .first()
         )
         if job is None:

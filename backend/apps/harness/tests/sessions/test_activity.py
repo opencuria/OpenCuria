@@ -52,15 +52,15 @@ def test_activity_uses_latest_assistant_position_and_preserves_root_order(
     activity = ConversationActivityService()
     with django_assert_num_queries(3):
         rows = activity.active_rows(org_id, harness_workspace.created_by_id)
-    assert [(row.id, phase) for row, phase in rows] == [
+    assert [(row.conversation.id, row.phase) for row in rows] == [
         (roots[2].id, "running"),
         (roots[0].id, "running"),
     ]
     # No cross-call cache: completion and later admission are visible immediately.
     HarnessMessage.objects.filter(id=latest.id).update(completed_at=completed)
     assert [
-        row.id
-        for row, _ in activity.active_rows(org_id, harness_workspace.created_by_id)
+        row.conversation.id
+        for row in activity.active_rows(org_id, harness_workspace.created_by_id)
     ] == [roots[2].id]
     HarnessMessage.objects.create(session=roots[0], role="assistant", position=2)
     assert len(activity.active_rows(org_id, harness_workspace.created_by_id)) == 2
@@ -108,6 +108,7 @@ def test_batch_ancestry_rejects_cycles_and_missing_links() -> None:
 
 def test_activity_metadata_revalidates_ownership_and_outcome(
     harness_workspace: Workspace,
+    django_assert_num_queries: Callable[[int], AbstractContextManager],
 ) -> None:
     """Narrow projections still observe completion and workspace reassignment."""
     from apps.organizations.models import Organization
@@ -128,6 +129,13 @@ def test_activity_metadata_revalidates_ownership_and_outcome(
         assert result[1].completed_at == completed
         assert result[1].phase == "error"
     assert activity.active_rows(org_id, harness_workspace.created_by_id) == []
+    since = completed - timedelta(minutes=30)
+    with django_assert_num_queries(1):
+        (finished,) = activity.finished_rows(
+            org_id, harness_workspace.created_by_id, since=since
+        )
+    assert (finished.conversation.id, finished.phase) == (session.id, "error")
+    assert finished.finished_at == completed
 
     foreign_org = Organization.objects.create(name="Foreign", slug="foreign-activity")
     foreign_runner = Runner.objects.create(
@@ -137,3 +145,7 @@ def test_activity_metadata_revalidates_ownership_and_outcome(
     assert activity.source(session.id) is None
     assert activity.message_source(message.id) is None
     assert activity.active_rows(org_id, harness_workspace.created_by_id) == []
+    assert (
+        activity.finished_rows(org_id, harness_workspace.created_by_id, since=since)
+        == []
+    )

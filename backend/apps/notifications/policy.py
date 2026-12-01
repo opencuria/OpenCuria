@@ -25,11 +25,24 @@ CLAIM_LEASE = timedelta(seconds=60)
 #: missing two refreshes.
 HEARTBEAT_SECONDS = 5 * 60
 ACTIVITY_STALE_SECONDS = 2 * HEARTBEAT_SECONDS
+#: A finished run stays checked off on the Live Activity this long, unless its
+#: chat is read first.
+ACTIVITY_RETENTION = timedelta(minutes=30)
 
 
 def registration_cutoff(now: datetime | None = None) -> datetime:
     """Oldest ``last_seen_at`` of a registration that may still receive pushes."""
     return (now if now is not None else timezone.now()) - REGISTRATION_MAX_AGE
+
+
+def activity_cutoff(now: datetime | None = None) -> datetime:
+    """Runs that finished at or before this time are off the Live Activity."""
+    return (now if now is not None else timezone.now()) - ACTIVITY_RETENTION
+
+
+def activity_expiry(finished_at: datetime) -> datetime:
+    """When a run that finished at *finished_at* leaves the Live Activity."""
+    return finished_at + ACTIVITY_RETENTION
 
 
 def registration_auth_hash(user: AbstractBaseUser) -> str:

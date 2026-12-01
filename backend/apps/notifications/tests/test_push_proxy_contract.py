@@ -21,6 +21,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -30,6 +31,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from django.core.exceptions import ImproperlyConfigured
 
 from apps.harness.models import HarnessMessage
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.events import ConversationEvents
 
 from ..configuration import get_push_settings, normalize_proxy_url
 from ..delivery import NotificationDelivery
@@ -41,6 +44,7 @@ from ..encryption import (
 )
 from ..models import MobileDevice
 from ..outbox import NotificationOutbox
+from ..policy import ACTIVITY_STALE_SECONDS
 from ..proxy import MAX_RESPONSE_BYTES, ProxyMessage, PushProxyClient, classify
 from ..schemas import HANDLE_MAX_LENGTH, ActivityRegistrationIn, DeviceRegistrationIn
 from ..services import NotificationService
@@ -219,21 +223,30 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
             await sync_to_async(finish)(message)
             await sync_to_async(NotificationOutbox().record_finished)(message.id)
             await drain(delivery)
+            # Read on any client: the checked-off run leaves, the activity ends.
+            reader = ConversationService(events=ConversationEvents(emit=AsyncMock()))
+            await sync_to_async(reader.mark_session_read)(session.id)
+            await drain(delivery)
             return device
 
     device = asyncio.run(scenario())
-    (update, alert, end) = network.deliveries()
-    assert update[2]["apns-push-type"] == "liveactivity"
-    state = update[1]["aps"]["content-state"]
+    (running, alert, checked_off, end) = network.deliveries()
+    assert running[2]["apns-push-type"] == "liveactivity"
+    state = running[1]["aps"]["content-state"]
     assert device_keys.open(state["props"])["activeCount"] == 1
     assert alert[2]["apns-push-type"] == "alert"
     assert alert[2]["apns-topic"] == APP_ID
     assert device_keys.open(alert[1]["enc"])["title"] == "Agent finished"
-    assert end[1]["aps"]["event"] == "end"
-    assert device_keys.open(end[1]["aps"]["content-state"]["props"]) == {
+    aps = checked_off[1]["aps"]
+    assert aps["event"] == "update"
+    assert aps["stale-date"] == aps["timestamp"] + ACTIVITY_STALE_SECONDS
+    assert "dismissal-date" not in aps
+    snapshot = device_keys.open(aps["content-state"]["props"])
+    assert snapshot == {
         "organizationId": str(org.id),
         "deviceId": str(device.id),
         "activeCount": 0,
+        "finishedCount": 1,
         "activities": [
             {
                 "sessionId": str(session.id),
@@ -241,11 +254,20 @@ def test_alerts_and_live_activities_reach_the_device_through_the_proxy(
                 "title": "Build feature",
                 "workspaceName": "Push workspace",
                 "phase": "completed",
+                "finishedAt": snapshot["activities"][0]["finishedAt"],
             }
         ],
-        "updatedAt": device_keys.open(end[1]["aps"]["content-state"]["props"])[
-            "updatedAt"
-        ],
+        "updatedAt": snapshot["updatedAt"],
+    }
+    assert snapshot["activities"][0]["finishedAt"].endswith("Z")
+    aps = end[1]["aps"]
+    assert aps["event"] == "end"
+    assert aps["dismissal-date"] == aps["timestamp"]
+    ended = device_keys.open(aps["content-state"]["props"])
+    assert (ended["activeCount"], ended["finishedCount"]) == (0, 0)
+    assert ended["activities"] == []
+    assert {end[2]["apns-topic"], checked_off[2]["apns-topic"]} == {
+        f"{APP_ID}.push-type.liveactivity"
     }
     wire = b"".join(r.content for r in network.to_proxy + network.to_providers)
     for secret in (b"Build feature", b"Push workspace", str(session.id).encode()):

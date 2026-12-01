@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from django.db.models import F, OuterRef, Subquery
+from django.db.models import F, OuterRef, Q, Subquery
 
 from ..interactions.models import QuestionRequest
 from ..models import HarnessMessage, HarnessSession
@@ -103,6 +103,43 @@ class ConversationActivityRepository:
             )
             .annotate(latest_assistant_completed_at=Subquery(latest))
             .order_by("-updated_at")
+        )
+
+    @staticmethod
+    def finished_unread_roots(
+        org_id: uuid.UUID, user_id: int, since: datetime
+    ) -> list[HarnessSession]:
+        """Load owned roots whose latest assistant turn completed after *since*.
+
+        Roots read after that turn completed are left out. Each root is
+        annotated with the turn's completion time, finish reason and error,
+        most recent first.
+        """
+        latest = HarnessMessage.objects.filter(
+            session_id=OuterRef("pk"), role="assistant"
+        ).order_by("-position")
+        return list(
+            HarnessSession.objects.select_related("workspace")
+            .only(*_SESSION_FIELDS)
+            .filter(
+                organization_id=org_id,
+                workspace__runner__organization_id=org_id,
+                workspace__created_by_id=user_id,
+                parent__isnull=True,
+            )
+            .annotate(
+                latest_assistant_completed_at=Subquery(
+                    latest.values("completed_at")[:1]
+                ),
+                latest_assistant_finish=Subquery(latest.values("finish")[:1]),
+                latest_assistant_error=Subquery(latest.values("error")[:1]),
+            )
+            .filter(latest_assistant_completed_at__gt=since)
+            .filter(
+                Q(last_read_at__isnull=True)
+                | Q(last_read_at__lt=F("latest_assistant_completed_at"))
+            )
+            .order_by("-latest_assistant_completed_at", "-id")
         )
 
     @staticmethod

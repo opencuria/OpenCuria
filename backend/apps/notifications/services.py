@@ -12,7 +12,7 @@ from common.exceptions import NotFoundError
 from common.utils import encrypt_value, hash_token
 
 from .configuration import PushSettings, get_push_settings
-from .messages import activity_snapshot
+from .messages import current_snapshot
 from .models import MobileDevice
 from .policy import MAX_DEVICES_PER_MEMBER, registration_auth_hash
 from .repositories import NotificationRepository
@@ -113,6 +113,4 @@ class NotificationService:
         """Hydrate the Live Activity after reconnect and foreground activation."""
         self.organizations.require_membership(user, org_id)
         device = self.repo.device(device_id, user.id, org_id)
-        return activity_snapshot(
-            device, self.activity.active_rows(device.organization_id, device.user_id)
-        )
+        return current_snapshot(self.activity, device)

@@ -11,7 +11,6 @@ from django.utils import timezone
 
 from apps.harness.models import HarnessMessage
 from apps.organizations.models import Membership
-from common.utils import encrypt_value
 
 from ..delivery import NotificationDelivery
 from ..models import MobileDevice, PushDelivery
@@ -19,7 +18,6 @@ from ..outbox import NotificationOutbox
 from ..policy import CLAIM_LEASE, MAX_ATTEMPTS
 from ..proxy import DeliveryResult
 from ..repositories import NotificationRepository
-from ..schemas import ActivityRegistrationIn
 from ..services import NotificationService
 from .conftest import fake_proxy, finish, registration, sent
 
@@ -133,45 +131,12 @@ def test_late_attempts_ask_the_provider_to_keep_only_the_remaining_lifetime(
 ):
     job = queue_completion(setup)
     PushDelivery.objects.filter(id=job.id).update(
-        created_at=timezone.now() - timedelta(minutes=10)
+        due_at=timezone.now() - timedelta(minutes=10)
     )
     transport = fake_proxy()
     asyncio.run(NotificationDelivery(transport).process_one())
     (alert,) = sent(transport)
     assert 290 <= alert.ttl <= 300
-
-
-def test_activity_handle_registration_updates_and_ends_in_background(
-    setup, device, device_keys
-):
-    org, user, _, session, message = setup
-    transport = fake_proxy()
-    delivery = NotificationDelivery(transport)
-    NotificationService().register_activity(
-        user,
-        org.id,
-        device.id,
-        ActivityRegistrationIn(push_handle="activity-handle"),
-    )
-    assert asyncio.run(delivery.process_one())
-    update = sent(transport, "activity")[-1]
-    assert update.type == "activity_update"
-    assert update.handle == "activity-handle"
-    assert update.stale_date == update.timestamp + 600
-    assert device_keys.open(update.payload)["activeCount"] == 1
-    finish(message)
-    session.status = "idle"
-    session.save()
-    NotificationOutbox().record_finished(message.id)
-    while asyncio.run(delivery.process_one()):
-        pass
-    ended = sent(transport, "activity")[-1]
-    assert ended.type == "activity_end"
-    assert ended.dismissal_date == ended.timestamp
-    assert device_keys.open(ended.payload)["activeCount"] == 0
-    assert len(ended.payload) == len(update.payload)
-    device.refresh_from_db()
-    assert device.encrypted_activity_handle == ""
 
 
 def test_rejected_handle_disables_only_that_destination(setup, device):
@@ -208,7 +173,7 @@ def test_membership_revocation_and_expired_jobs_never_reach_the_proxy(setup, dev
     assert not delivery.proxy.send.called
     assert PushDelivery.objects.get(kind="alert").error_code == "registration_expired"
     PushDelivery.objects.all().update(
-        status="pending", created_at=timezone.now() - timedelta(minutes=16)
+        status="pending", due_at=timezone.now() - timedelta(minutes=16)
     )
     asyncio.run(delivery.process_one())
     assert PushDelivery.objects.get(kind="alert").status == "expired"
@@ -237,29 +202,6 @@ def test_a_password_change_revokes_registrations_until_the_next_sign_in(
     asyncio.run(delivery.process_one())
     (alert,) = sent(delivery.proxy)
     assert device_keys.open(alert.payload)["title"] == "Agent finished"
-
-
-def test_a_late_running_update_ends_the_activity_with_the_real_outcome(
-    setup, device, device_keys
-):
-    _, _, _, session, message = setup
-    MobileDevice.objects.filter(id=device.id).update(
-        encrypted_activity_handle=encrypt_value("activity-handle")
-    )
-    # Queued while the run was going, delivered only after it failed.
-    NotificationOutbox().record_activity(
-        "harness.session_status", {"session_id": str(session.id), "status": "busy"}
-    )
-    finish(message, reason="error", error="Invalid API key")
-    session.status = "idle"
-    session.save()
-    transport = fake_proxy()
-    asyncio.run(NotificationDelivery(transport).process_one())
-    (ended,) = sent(transport, "activity")
-    assert ended.type == "activity_end"
-    snapshot = device_keys.open(ended.payload)
-    assert snapshot["activeCount"] == 0
-    assert [row["phase"] for row in snapshot["activities"]] == ["error"]
 
 
 def test_unexpected_failures_retry_and_log_no_content(setup, device):

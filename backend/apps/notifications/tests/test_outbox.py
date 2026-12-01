@@ -102,7 +102,7 @@ def test_gate_events_include_child_attention_and_resolutions(setup, device):
     rows = ConversationActivityService().active_rows(
         device.organization_id, device.user_id
     )
-    assert rows[0][1] == "waiting_for_input"
+    assert rows[0].phase == "waiting_for_input"
     question.status = "answered"
     question.save()
     delivery = NotificationDelivery(fake_proxy())

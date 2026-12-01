@@ -8,6 +8,7 @@ from typing import Any
 from django.dispatch import receiver
 
 from apps.harness.runs.events import assistant_run_finished, session_activity_changed
+from apps.harness.sessions.events import conversation_read
 
 from .outbox import NotificationOutbox
 
@@ -22,3 +23,11 @@ def assistant_finished(sender: object, message_id: uuid.UUID, **kwargs: Any) -> 
 def session_activity(sender: object, event: str, data: dict, **kwargs: Any) -> None:
     """Persist status and permission/question changes, including subagent gates."""
     NotificationOutbox().record_activity(event, data)
+
+
+@receiver(conversation_read)
+def conversation_read_by_user(
+    sender: object, session_id: uuid.UUID, **kwargs: Any
+) -> None:
+    """Take a read conversation's checked-off run off the Live Activity."""
+    NotificationOutbox().record_read(session_id)

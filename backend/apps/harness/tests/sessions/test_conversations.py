@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
+import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.sessions.conversations import ConversationService
-from apps.harness.sessions.events import ConversationEvents
+from apps.harness.sessions.events import ConversationEvents, conversation_read
 from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common import realtime
@@ -61,6 +63,64 @@ def test_read_mutations_notify_after_persistence(
             )
         ]
     )
+
+
+@pytest.mark.parametrize("action", ["mark_session_read", "mark_session_unread"])
+@pytest.mark.parametrize("is_child", [False, True], ids=["root", "child"])
+def test_reading_a_root_tells_the_apps_built_on_the_harness(
+    harness_workspace, action: str, is_child: bool
+) -> None:
+    """Consumers (mobile Live Activities) learn of reads after they persist."""
+    root = HarnessSessionRepository.create(
+        workspace_id=harness_workspace.id,
+        organization_id=harness_workspace.runner.organization_id,
+    )
+    session = (
+        HarnessSessionRepository.create(
+            workspace_id=root.workspace_id,
+            organization_id=root.organization_id,
+            parent_id=root.id,
+        )
+        if is_child
+        else root
+    )
+    received = []
+
+    def receiver(sender: object, session_id: uuid.UUID, **kwargs: object) -> None:
+        assert HarnessSessionRepository.get_by_id(session_id).last_read_at
+        received.append(session_id)
+
+    conversation_read.connect(receiver, dispatch_uid="test-read-receiver")
+    try:
+        service = ConversationService(events=ConversationEvents(emit=AsyncMock()))
+        getattr(service, action)(session.id)
+    finally:
+        conversation_read.disconnect(dispatch_uid="test-read-receiver")
+
+    expected = action == "mark_session_read" and not is_child
+    assert received == ([root.id] if expected else [])
+
+
+def test_a_failing_read_receiver_keeps_the_read(harness_workspace) -> None:
+    session = HarnessSessionRepository.create(
+        workspace_id=harness_workspace.id,
+        organization_id=harness_workspace.runner.organization_id,
+    )
+
+    def fail(sender: object, **kwargs: object) -> None:
+        raise RuntimeError("consumer unavailable")
+
+    conversation_read.connect(fail, dispatch_uid="test-failing-read-receiver")
+    try:
+        with structlog.testing.capture_logs() as logs:
+            ConversationService(
+                events=ConversationEvents(emit=AsyncMock())
+            ).mark_session_read(session.id)
+    finally:
+        conversation_read.disconnect(dispatch_uid="test-failing-read-receiver")
+
+    assert HarnessSessionRepository.get_by_id(session.id).last_read_at is not None
+    assert [log["event"] for log in logs] == ["conversation_read_receiver_failed"]
 
 
 @pytest.mark.parametrize(

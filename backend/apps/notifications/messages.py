@@ -8,14 +8,20 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
-from apps.harness.sessions.activity import ConversationActivity
+from apps.harness.sessions.activity import (
+    ActivityRow,
+    ConversationActivity,
+    ConversationActivityService,
+)
 
 from .models import MobileDevice
+from .policy import activity_cutoff
 
 #: Phases that raise an alert, with its title.
 ALERT_LABELS = {
@@ -25,7 +31,8 @@ ALERT_LABELS = {
     "waiting_for_input": "Agent needs your input",
 }
 ATTENTION_PHASES = frozenset({"waiting_for_approval", "waiting_for_input"})
-#: Rows a Live Activity shows, most urgent first.
+#: Rows a Live Activity shows: running and waiting runs, attention first, then
+#: finished runs, most recent first. The counts cover the rows left out.
 MAX_ACTIVITY_ROWS = 3
 _ROW_PRIORITY = {"waiting_for_approval": 0, "waiting_for_input": 1, "running": 2}
 
@@ -36,7 +43,14 @@ def _label(value: str, limit: int, fallback: str) -> str:
     return " ".join(printable.split())[:limit] or fallback
 
 
-def activity_row(session: ConversationActivity, phase: str) -> dict[str, str]:
+def _timestamp(value: datetime | None) -> str | None:
+    """UTC to the second: the shortest ISO 8601 form the app parses."""
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
+
+
+def activity_row(
+    session: ConversationActivity, phase: str, finished_at: datetime | None = None
+) -> dict[str, str | None]:
     """One conversation as the app's widget shows it."""
     # Bounded so three rows always fit the padded Live Activity ciphertext.
     return {
@@ -45,28 +59,43 @@ def activity_row(session: ConversationActivity, phase: str) -> dict[str, str]:
         "title": _label(session.title, 60, "Conversation"),
         "workspaceName": _label(session.workspace_name, 40, "Workspace"),
         "phase": phase,
+        "finishedAt": _timestamp(finished_at),
     }
 
 
 def activity_snapshot(
     device: MobileDevice,
-    rows: Sequence[tuple[ConversationActivity, str]],
-    fallback: dict[str, str] | None = None,
+    active: Sequence[ActivityRow],
+    finished: Sequence[ActivityRow],
 ) -> dict[str, Any]:
-    """The Live Activity state; *fallback* shows the outcome of an ended run."""
-    ordered = sorted(rows, key=lambda row: _ROW_PRIORITY.get(row[1], 2))
-    activities = [
-        activity_row(session, phase) for session, phase in ordered[:MAX_ACTIVITY_ROWS]
+    """The Live Activity state: running, waiting and checked-off runs."""
+    rows = [
+        *sorted(active, key=lambda row: _ROW_PRIORITY.get(row.phase, 2)),
+        *sorted(finished, key=lambda row: row.finished_at, reverse=True),
     ]
-    if not activities and fallback:
-        activities = [fallback]
     return {
         "organizationId": str(device.organization_id),
         "deviceId": str(device.id),
-        "activeCount": len(rows),
-        "activities": activities,
+        "activeCount": len(active),
+        "finishedCount": len(finished),
+        "activities": [
+            activity_row(row.conversation, row.phase, row.finished_at)
+            for row in rows[:MAX_ACTIVITY_ROWS]
+        ],
         "updatedAt": timezone.now().isoformat(),
     }
+
+
+def current_snapshot(
+    activity: ConversationActivityService, device: MobileDevice
+) -> dict[str, Any]:
+    """The device's Live Activity state, read now."""
+    org_id, user_id = device.organization_id, device.user_id
+    return activity_snapshot(
+        device,
+        activity.active_rows(org_id, user_id),
+        activity.finished_rows(org_id, user_id, since=activity_cutoff()),
+    )
 
 
 def collapse_id(event_key: str) -> str:

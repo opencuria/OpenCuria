@@ -38,6 +38,19 @@ class AssistantActivity:
     phase: str
 
 
+@dataclass(frozen=True)
+class ActivityRow:
+    """A conversation's current turn: running, waiting or finished.
+
+    ``finished_at`` is set for finished turns (``completed``, ``error`` or
+    ``interrupted``) only.
+    """
+
+    conversation: ConversationActivity
+    phase: str
+    finished_at: datetime | None = None
+
+
 class ConversationActivityService:
     """Interpret durable conversation state independently of live execution."""
 
@@ -107,9 +120,7 @@ class ConversationActivityService:
             resolved.update((ancestor, root) for ancestor in path)
         return {session_id: resolved.get(session_id) for session_id in session_ids}
 
-    def active_rows(
-        self, org_id: uuid.UUID, user_id: int
-    ) -> list[tuple[ConversationActivity, str]]:
+    def active_rows(self, org_id: uuid.UUID, user_id: int) -> list[ActivityRow]:
         """Derive busy root activity, attributing child gates to their own root."""
         sessions = self.repo.busy_roots(org_id, user_id)
         if not sessions:
@@ -133,8 +144,26 @@ class ConversationActivityService:
                 phase = "waiting_for_approval"
             elif session.id in question_roots:
                 phase = "waiting_for_input"
-            result.append((self._conversation(session), phase))
+            result.append(ActivityRow(self._conversation(session), phase))
         return result
+
+    def finished_rows(
+        self, org_id: uuid.UUID, user_id: int, *, since: datetime
+    ) -> list[ActivityRow]:
+        """Owned roots whose latest turn finished after *since*, most recent first.
+
+        A conversation read after its turn finished is left out.
+        """
+        return [
+            ActivityRow(
+                self._conversation(session),
+                self._phase(
+                    session.latest_assistant_finish, session.latest_assistant_error
+                ),
+                session.latest_assistant_completed_at,
+            )
+            for session in self.repo.finished_unread_roots(org_id, user_id, since)
+        ]
 
     def pending_gate(
         self, request_id: str, phase: str, org_id: uuid.UUID, workspace_id: str
@@ -186,12 +215,17 @@ class ConversationActivityService:
             status=session.status,
         )
 
+    @classmethod
+    def _assistant(cls, message: HarnessMessage) -> AssistantActivity:
+        return AssistantActivity(
+            message.id, message.completed_at, cls._phase(message.finish, message.error)
+        )
+
     @staticmethod
-    def _assistant(message: HarnessMessage) -> AssistantActivity:
-        if message.finish in {"abort", "aborted", "cancelled", "interrupted"}:
-            phase = "interrupted"
-        elif message.error or message.finish == "error":
-            phase = "error"
-        else:
-            phase = "completed"
-        return AssistantActivity(message.id, message.completed_at, phase)
+    def _phase(finish: str, error: str) -> str:
+        """How a finished turn ended; a user stop wins over its abort error."""
+        if finish in {"abort", "aborted", "cancelled", "interrupted"}:
+            return "interrupted"
+        if error or finish == "error":
+            return "error"
+        return "completed"

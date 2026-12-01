@@ -2,7 +2,8 @@
 
 Receivers only write outbox rows; network I/O happens in the delivery worker.
 Only the workspace owner's devices are selected, while the owner is an active
-member of the conversation's organization.
+member of the conversation's organization. Activity jobs only say when to
+refresh a device's Live Activity; delivery reads its rows at send time.
 """
 
 from __future__ import annotations
@@ -23,12 +24,19 @@ from apps.organizations.services import OrganizationService
 
 from .configuration import get_push_settings
 from .messages import ALERT_LABELS, activity_row
-from .policy import HEARTBEAT_SECONDS, OUTBOX_RETENTION, registration_cutoff
+from .models import MobileDevice
+from .policy import (
+    HEARTBEAT_SECONDS,
+    OUTBOX_RETENTION,
+    activity_cutoff,
+    activity_expiry,
+    registration_cutoff,
+)
 from .repositories import NotificationRepository
 
 
 class NotificationOutbox:
-    """Record completions, running state and approval/question gates."""
+    """Record completions, running state, approval/question gates and reads."""
 
     def __init__(
         self,
@@ -55,13 +63,45 @@ class NotificationOutbox:
         session, message = source
         if message.completed_at is None:
             return
+        devices = self._owner_devices(session)
         self._enqueue(
             session,
+            devices,
             f"finished:{message.id}",
             message.phase,
             message_id=str(message.id),
             occurred_at=message.completed_at,
         )
+        # Takes the checked-off run off the Live Activity once its time is up.
+        for device in devices:
+            if device.live_activities_enabled:
+                self.repo.enqueue(
+                    device,
+                    f"expire:{message.id}",
+                    "activity",
+                    self._refresh(device),
+                    due_at=activity_expiry(message.completed_at),
+                )
+
+    def record_read(self, session_id: uuid.UUID) -> None:
+        """Take a read conversation's finished run off the owner's Live Activity."""
+        if not self._active():
+            return
+        source = self.activity.source(session_id)
+        if source is None:
+            return
+        session, message = source
+        if (
+            message is None
+            or message.completed_at is None
+            or message.completed_at <= activity_cutoff()
+        ):
+            return
+        for device in self._owner_devices(session):
+            if device.live_activities_enabled and device.encrypted_activity_handle:
+                self.repo.enqueue(
+                    device, f"read:{message.id}", "activity", self._refresh(device)
+                )
 
     def record_activity(self, event: str, data: dict[str, Any]) -> None:
         """Consume low-frequency harness status/gate events, including child gates."""
@@ -99,7 +139,13 @@ class NotificationOutbox:
                 else "waiting_for_input"
             )
             key = f"gate:{data['request_id']}:{phase}"
-        self._enqueue(session, key, phase, request_id=data.get("request_id", ""))
+        self._enqueue(
+            session,
+            self._owner_devices(session),
+            key,
+            phase,
+            request_id=data.get("request_id", ""),
+        )
 
     async def repair(self) -> None:
         """Recover missed lifecycle events and enforce notification retention."""
@@ -122,22 +168,16 @@ class NotificationOutbox:
             seen_since=registration_cutoff()
         ):
             await sync_to_async(self.repo.enqueue)(
-                device,
-                f"heartbeat:{bucket}",
-                "activity",
-                {"organization_id": str(device.organization_id)},
+                device, f"heartbeat:{bucket}", "activity", self._refresh(device)
             )
 
-    def _enqueue(
-        self,
-        session: ConversationActivity,
-        event_key: str,
-        phase: str,
-        *,
-        message_id: str = "",
-        request_id: str = "",
-        occurred_at: datetime | None = None,
-    ) -> None:
+    @staticmethod
+    def _refresh(device: MobileDevice) -> dict[str, str]:
+        """An activity job's payload: delivery reads the device's rows itself."""
+        return {"organization_id": str(device.organization_id)}
+
+    def _owner_devices(self, session: ConversationActivity) -> list[MobileDevice]:
+        """The workspace owner's recent registrations while still a member."""
         owner_id = session.workspace_owner_id
         if (
             owner_id is None
@@ -146,7 +186,22 @@ class NotificationOutbox:
             )
             is None
         ):
-            return
+            return []
+        return self.repo.devices_for_owner(
+            session.organization_id, owner_id, seen_since=registration_cutoff()
+        )
+
+    def _enqueue(
+        self,
+        session: ConversationActivity,
+        devices: list[MobileDevice],
+        event_key: str,
+        phase: str,
+        *,
+        message_id: str = "",
+        request_id: str = "",
+        occurred_at: datetime | None = None,
+    ) -> None:
         payload = {
             "organization_id": str(session.organization_id),
             "session_id": str(session.id),
@@ -156,9 +211,7 @@ class NotificationOutbox:
             "request_id": request_id,
             "row": activity_row(session, phase),
         }
-        for device in self.repo.devices_for_owner(
-            session.organization_id, owner_id, seen_since=registration_cutoff()
-        ):
+        for device in devices:
             # Do not replay old completions to newly registered installations.
             if occurred_at and (
                 device.created_at > occurred_at
@@ -169,4 +222,4 @@ class NotificationOutbox:
             if device.notifications_enabled and phase in ALERT_LABELS:
                 self.repo.enqueue(device, event_key, "alert", payload)
             if device.live_activities_enabled and device.encrypted_activity_handle:
-                self.repo.enqueue(device, event_key, "activity", payload)
+                self.repo.enqueue(device, event_key, "activity", self._refresh(device))

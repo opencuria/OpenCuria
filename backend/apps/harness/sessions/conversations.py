@@ -248,6 +248,7 @@ class ConversationService:
         updated = self.sessions.mark_read(session)
         if updated.parent_id is None:
             self.events.emit_sync(updated.workspace_id)
+            self.events.read(updated.id)
         return updated
 
     def mark_session_unread(self, session_id: uuid.UUID) -> HarnessSession:

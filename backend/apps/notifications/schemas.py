@@ -71,11 +71,13 @@ class ActivityRowOut(Schema):
     title: str
     workspaceName: str  # noqa: N815
     phase: str
+    finishedAt: str | None  # noqa: N815
 
 
 class ActivitySnapshotOut(Schema):
     organizationId: str  # noqa: N815
     deviceId: str  # noqa: N815
     activeCount: int  # noqa: N815
+    finishedCount: int  # noqa: N815
     activities: list[ActivityRowOut]
     updatedAt: str  # noqa: N815

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from django.utils import timezone
 
+from apps.accounts.models import User
 from apps.harness.interactions.models import QuestionRequest
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
@@ -65,20 +66,65 @@ def test_active_rows_use_busy_descendant_gates_and_permission_priority(setup):
     QuestionRequest.objects.create(
         organization_id=org.id, workspace_id=workspace.id, session_id=child.id
     )
-    assert activity.active_rows(org.id, user.id)[0][1] == "running"
+    assert activity.active_rows(org.id, user.id)[0].phase == "running"
     HarnessSession.objects.filter(id=child.id).update(status="busy")
-    assert activity.active_rows(org.id, user.id)[0][1] == "waiting_for_input"
+    assert activity.active_rows(org.id, user.id)[0].phase == "waiting_for_input"
     PermissionRequest.objects.create(
         organization_id=org.id,
         workspace_id=workspace.id,
         session_id=child.id,
         tool="exec",
     )
-    assert activity.active_rows(org.id, user.id)[0][1] == "waiting_for_approval"
+    assert activity.active_rows(org.id, user.id)[0].phase == "waiting_for_approval"
     HarnessMessage.objects.filter(id=message.id).update(completed_at=timezone.now())
     assert activity.active_rows(org.id, user.id) == []
     HarnessMessage.objects.create(session=session, role="assistant", position=2)
-    assert activity.active_rows(org.id, user.id)[0][0].id == session.id
+    assert activity.active_rows(org.id, user.id)[0].conversation.id == session.id
+
+
+def test_finished_rows_are_unread_latest_turns_most_recent_first(setup):
+    org, user, workspace, session, message = setup
+    activity = ConversationActivityService()
+    now = timezone.now()
+    since = now - timedelta(minutes=30)
+    HarnessMessage.objects.filter(id=message.id).update(
+        completed_at=now - timedelta(minutes=5), finish="error", error="failed"
+    )
+    later = HarnessSession.objects.create(
+        workspace=workspace, organization_id=org.id, title="Later", status="idle"
+    )
+    HarnessMessage.objects.create(
+        session=later, role="assistant", completed_at=now, finish="aborted"
+    )
+    old = HarnessSession.objects.create(workspace=workspace, organization_id=org.id)
+    HarnessMessage.objects.create(session=old, role="assistant", completed_at=since)
+    child = HarnessSession.objects.create(
+        workspace=workspace, organization_id=org.id, parent=session
+    )
+    HarnessMessage.objects.create(session=child, role="assistant", completed_at=now)
+
+    rows = activity.finished_rows(org.id, user.id, since=since)
+    assert [(row.conversation.id, row.phase) for row in rows] == [
+        (later.id, "interrupted"),
+        (session.id, "error"),
+    ]
+    assert rows[1].finished_at == now - timedelta(minutes=5)
+    stranger = User.objects.create_user(email="stranger@example.com")
+    assert activity.finished_rows(org.id, stranger.id, since=since) == []
+
+    # Read after it finished: off the list. Read before: still unread.
+    HarnessSession.objects.filter(id=later.id).update(last_read_at=now)
+    HarnessSession.objects.filter(id=session.id).update(
+        last_read_at=now - timedelta(minutes=6)
+    )
+    assert [
+        row.conversation.id
+        for row in activity.finished_rows(org.id, user.id, since=since)
+    ] == [session.id]
+    # A new turn makes it a running row instead.
+    HarnessMessage.objects.create(session=session, role="assistant", position=2)
+    assert activity.finished_rows(org.id, user.id, since=since) == []
+    assert activity.active_rows(org.id, user.id)[0].conversation.id == session.id
 
 
 @pytest.mark.parametrize(

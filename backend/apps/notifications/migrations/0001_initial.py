@@ -114,6 +114,7 @@ class Migration(migrations.Migration):
                         db_index=True, default=django.utils.timezone.now
                     ),
                 ),
+                ("due_at", models.DateTimeField(default=django.utils.timezone.now)),
                 ("locked_until", models.DateTimeField(blank=True, null=True)),
                 ("claim_token", models.UUIDField(blank=True, null=True)),
                 ("error_code", models.CharField(blank=True, default="", max_length=64)),

@@ -56,7 +56,11 @@ class PushDelivery(models.Model):
     payload = models.JSONField(default=dict)
     status = models.CharField(max_length=10, default="pending", db_index=True)
     attempts = models.PositiveIntegerField(default=0)
+    #: The next attempt, not before this time.
     available_at = models.DateTimeField(default=timezone.now, db_index=True)
+    #: When the delivery first became due (later than ``created_at`` for
+    #: scheduled refreshes); its lifetime counts from here.
+    due_at = models.DateTimeField(default=timezone.now)
     locked_until = models.DateTimeField(null=True, blank=True)
     claim_token = models.UUIDField(null=True, blank=True)
     # Only bounded proxy error codes; never response bodies or destinations.
