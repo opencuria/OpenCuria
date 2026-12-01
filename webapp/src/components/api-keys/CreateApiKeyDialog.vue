@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useApiKeyStore } from '@/stores/apiKeys'
+import { useAuthStore } from '@/stores/auth'
 import type { ApiKeyCreated } from '@opencuria/client/types/credentials'
 import { AlertTriangle, KeyRound, Shield } from '@lucide/vue'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -21,6 +22,7 @@ import {
 } from '@/components/ui/dialog'
 
 const apiKeyStore = useApiKeyStore()
+const authStore = useAuthStore()
 
 const open = ref(false)
 const name = ref('')
@@ -222,6 +224,8 @@ function handleClose(): void {
           <p><span class="rounded bg-muted px-1 py-0.5 font-mono">Authorization: Bearer {{ createdKey.key_prefix }}…</span></p>
           <p>or</p>
           <p><span class="rounded bg-muted px-1 py-0.5 font-mono">X-API-Key: {{ createdKey.key_prefix }}…</span></p>
+          <p>Organization routes also need</p>
+          <p><span class="break-all rounded bg-muted px-1 py-0.5 font-mono">X-Organization-Id: {{ authStore.activeOrganizationId }}</span></p>
         </div>
 
       </div>

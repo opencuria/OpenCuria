@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
+import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notifications'
 import CreateApiKeyDialog from './CreateApiKeyDialog.vue'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
@@ -42,5 +43,16 @@ describe('CreateApiKeyDialog key copy', () => {
     expect(writeText).toHaveBeenCalledWith('secret-api-key')
     expect(copy.attributes('aria-label')).toBe('Copied')
     expect(notificationInfo).not.toHaveBeenCalled()
+  })
+
+  it('names the organization header the REST API needs', async () => {
+    useAuthStore().activeOrganizationId = 'org-123'
+    const wrapper = mount(CreateApiKeyDialog, { global: { stubs: dialogStubs } })
+
+    await wrapper.find('#create-api-key-form').find('input').setValue('Integration')
+    await wrapper.find('#create-api-key-form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('X-Organization-Id: org-123')
   })
 })

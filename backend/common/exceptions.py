@@ -43,6 +43,16 @@ class ConflictError(ServiceError):
         super().__init__(message=message, code=code)
 
 
+class InvalidRequestError(ServiceError):
+    """Raised when a request lacks or malforms required context.
+
+    The REST API answers it with HTTP 400 on every endpoint.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message=message, code="invalid_request")
+
+
 class AuthenticationError(ServiceError):
     """Raised when authentication fails."""
 

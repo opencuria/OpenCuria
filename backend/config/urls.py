@@ -46,7 +46,7 @@ from apps.runners.api.runners import runner_router
 from apps.runners.api.workspaces import workspace_router
 from apps.scheduled_tasks.api import scheduled_task_router
 from apps.workspace_files.api import workspace_file_router
-from common.exceptions import ServiceUnavailableError
+from common.exceptions import InvalidRequestError, ServiceUnavailableError
 
 api = NinjaAPI(
     title="opencuria API",
@@ -61,6 +61,14 @@ def service_unavailable(request, exc: ServiceUnavailableError):
     """Report an unreachable backend process as retryable on every endpoint."""
     return api.create_response(
         request, {"detail": exc.message, "code": exc.code}, status=503
+    )
+
+
+@api.exception_handler(InvalidRequestError)
+def invalid_request(request, exc: InvalidRequestError):
+    """Report missing or malformed request context as a client error."""
+    return api.create_response(
+        request, {"detail": exc.message, "code": exc.code}, status=400
     )
 
 
