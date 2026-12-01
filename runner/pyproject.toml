@@ -11,3 +11,40 @@ target-version = "py310"
 
 [tool.ruff.lint.isort]
 known-first-party = ["src", "tests"]
+
+[tool.pyright]
+# Pyright resolves imports through an interpreter; pass the one whose
+# environment has requirements-dev.txt installed, e.g.
+#   .venv/bin/pyright --pythonpath .venv/bin/python
+include = ["src", "tests"]
+exclude = ["**/__pycache__", "**/node_modules", "**/.*"]
+pythonVersion = "3.10"
+# Ratchet: packages checked in strict mode; only ever add.
+strict = ["src"]
+typeCheckingMode = "standard"
+enableTypeIgnoreComments = false
+strictListInference = true
+strictDictionaryInference = true
+strictSetInference = true
+reportMissingParameterType = "error"
+reportMissingTypeArgument = "error"
+reportPrivateUsage = "error"
+reportUnnecessaryIsInstance = "error"
+reportUnnecessaryCast = "error"
+reportUnnecessaryComparison = "error"
+reportUnnecessaryContains = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportUnusedClass = "error"
+reportUnusedFunction = "error"
+reportUnusedImport = "error"
+reportUnusedVariable = "error"
+reportUnusedExpression = "error"
+reportDeprecated = "error"
+reportUntypedFunctionDecorator = "error"
+reportUntypedClassDecorator = "error"
+reportUntypedBaseClass = "error"
+reportUntypedNamedTuple = "error"
+reportConstantRedefinition = "error"
+reportMatchNotExhaustive = "error"
+reportShadowedImports = "error"
+reportMissingTypeStubs = "error"

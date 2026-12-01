@@ -19,3 +19,49 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
+
+[tool.pyright]
+# Pyright resolves imports through an interpreter; pass the one whose
+# environment has requirements-dev.txt installed, e.g.
+#   .venv/bin/pyright --pythonpath .venv/bin/python
+include = ["apps", "common", "config", "conftest.py", "manage.py"]
+exclude = ["**/migrations", "**/__pycache__", "**/node_modules", "**/.*", "media"]
+pythonVersion = "3.11"
+# Ratchet: packages and modules checked in strict mode; only ever add.
+strict = [
+  "common",
+  "apps/accounts/api_auth.py",
+  "apps/accounts/auth_backends.py",
+  "apps/credentials/provider_secrets.py",
+  "apps/harness/permissions",
+  "apps/harness/providers/egress.py",
+  "apps/notifications/encryption.py",
+  "apps/notifications/vapid.py",
+]
+typeCheckingMode = "standard"
+enableTypeIgnoreComments = false
+strictListInference = true
+strictDictionaryInference = true
+strictSetInference = true
+reportMissingParameterType = "error"
+reportMissingTypeArgument = "error"
+reportPrivateUsage = "error"
+reportUnnecessaryIsInstance = "error"
+reportUnnecessaryCast = "error"
+reportUnnecessaryComparison = "error"
+reportUnnecessaryContains = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportUnusedClass = "error"
+reportUnusedFunction = "error"
+reportUnusedImport = "error"
+reportUnusedVariable = "error"
+reportUnusedExpression = "error"
+reportDeprecated = "error"
+reportUntypedFunctionDecorator = "error"
+reportUntypedClassDecorator = "error"
+reportUntypedBaseClass = "error"
+reportUntypedNamedTuple = "error"
+reportConstantRedefinition = "error"
+reportMatchNotExhaustive = "error"
+reportShadowedImports = "error"
+reportMissingTypeStubs = "error"

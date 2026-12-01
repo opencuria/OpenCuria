@@ -23,6 +23,7 @@ Each app keeps `api` (routing, validation) → services → repositories (ORM on
 ```bash
 .venv/bin/pytest -q -p no:cacheprovider
 .venv/bin/ruff check .
+.venv/bin/pyright --pythonpath .venv/bin/python
 ```
 
 PostgreSQL-only concurrency tests skip on SQLite. Codex engine tests against the
