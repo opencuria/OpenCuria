@@ -483,21 +483,11 @@ export function createRunnersApi(getApi: () => ApiClient) {
     remove: (runnerId: string, signal?: AbortSignal) =>
       getApi().delete<void>(runner(runnerId), signal),
     /** Resolves `null` while the runner has not reported metrics yet. */
-    async latestMetrics(
-      runnerId: string,
-      signal?: AbortSignal,
-    ): Promise<RunnerSystemMetrics | null> {
-      try {
-        return await getApi().get<RunnerSystemMetrics>(
-          `${runner(runnerId)}metrics/latest/`,
-          signal,
-        );
-      } catch (error) {
-        if (error instanceof ApiRequestError && error.status === 404)
-          return null;
-        throw error;
-      }
-    },
+    latestMetrics: (runnerId: string, signal?: AbortSignal) =>
+      getApi().get<RunnerSystemMetrics | null>(
+        `${runner(runnerId)}metrics/latest/`,
+        signal,
+      ),
     metricsHistory: (runnerId: string, hours = 24, signal?: AbortSignal) =>
       getApi().get<RunnerSystemMetrics[]>(
         `${runner(runnerId)}metrics/history/?hours=${hours}`,

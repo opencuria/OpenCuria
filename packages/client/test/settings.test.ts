@@ -158,9 +158,7 @@ describe("settings API", () => {
 
   it("drives runners, image builds and deletions", async () => {
     const fetch = recordingFetch((url) =>
-      url.endsWith("/metrics/latest/")
-        ? jsonResponse({ detail: "No metrics" }, 404)
-        : jsonResponse({}),
+      url.endsWith("/metrics/latest/") ? jsonResponse(null) : jsonResponse({}),
     );
     const client = clientOptions().create(fetch);
     await expect(client.runners.latestMetrics("r1")).resolves.toBeNull();

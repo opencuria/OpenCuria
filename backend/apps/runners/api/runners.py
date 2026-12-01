@@ -218,11 +218,11 @@ async def delete_runner(request: HttpRequest, runner_id: uuid.UUID):
 
 @runner_router.get(
     "/{runner_id}/metrics/latest/",
-    response={200: RunnerSystemMetricsOut, 403: ErrorOut, 404: ErrorOut},
+    response={200: RunnerSystemMetricsOut | None, 403: ErrorOut, 404: ErrorOut},
     summary="Get latest system metrics for a runner",
 )
 def get_runner_metrics_latest(request: HttpRequest, runner_id: uuid.UUID):
-    """Return the most recently recorded system metrics snapshot for a runner."""
+    """Return the newest metrics snapshot of a runner, or null before the first."""
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
     org_id = get_organization_id(request)
@@ -236,9 +236,8 @@ def get_runner_metrics_latest(request: HttpRequest, runner_id: uuid.UUID):
 
     metrics = service.runner_lifecycle.get_latest_runner_metrics(runner_id)
     if metrics is None:
-        return Status(
-            404, ErrorOut(detail="No metrics available yet", code="not_found")
-        )
+        # A runner that never reported is normal, not an error to log.
+        return Status(200, None)
     visible = service.runner_lifecycle.visible_vm_metric_ids(
         runner_id, organization_id=org_id, user=request.user
     )

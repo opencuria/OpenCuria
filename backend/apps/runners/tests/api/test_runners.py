@@ -138,7 +138,8 @@ def test_runner_settings_and_metrics_require_runner_scopes(
 def test_metrics_latest_and_windowed_history(runner, admin, organization):
     client = api_client(admin, organization, RUNNERS)
     latest = f"/api/v1/runners/{runner.id}/metrics/latest/"
-    assert client.get(latest).status_code == 404
+    before_first = client.get(latest)
+    assert (before_first.status_code, before_first.json()) == (200, None)
 
     _metrics(runner, minutes_ago=5 * 60, cpu=1.0)
     _metrics(runner, minutes_ago=90, cpu=2.0)
