@@ -32,7 +32,6 @@ this bridge.
 
 from __future__ import annotations
 
-import logging
 import re
 from typing import Any
 from urllib.parse import urlparse
@@ -43,8 +42,6 @@ import httpx
 
 from ..access.base import WorkspaceByteStream
 from ..access.runner_streams import validate_workspace_host
-
-logger = logging.getLogger(__name__)
 
 REQUIRED_SCHEMES = ("http", "https")
 
