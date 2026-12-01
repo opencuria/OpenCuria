@@ -87,7 +87,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m venv .venv
-          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip install -r requirements-dev.txt
       - name: Install pinned Codex test runtime
         run: python ../scripts/fetch-codex-test-runtime.py
       - name: Run tests
@@ -123,7 +123,7 @@ jobs:
           cache: pip
           cache-dependency-path: runner/requirements*.txt
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-dev.txt
       - name: Run tests
         run: pytest -q --junitxml=test-results.xml
       - name: Annotate Python test failures

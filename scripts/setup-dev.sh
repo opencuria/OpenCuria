@@ -28,13 +28,10 @@ setup_python_component() {
     python3 -m venv "$component_dir/.venv"
   fi
 
-  # Images install requirements.txt; tests may need more (requirements-dev.txt).
-  local requirements="$component_dir/requirements.txt"
-  if [[ -f "$component_dir/requirements-dev.txt" ]]; then
-    requirements="$component_dir/requirements-dev.txt"
-  fi
+  # Images and install.sh install requirements.txt; development venvs also get
+  # the test and lint tools of requirements-dev.txt.
   "$component_dir/.venv/bin/python" -m pip install --upgrade pip
-  "$component_dir/.venv/bin/python" -m pip install -r "$requirements"
+  "$component_dir/.venv/bin/python" -m pip install -r "$component_dir/requirements-dev.txt"
 }
 
 install_node_deps() {

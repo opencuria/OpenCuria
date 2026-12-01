@@ -57,12 +57,6 @@ structlog>=24.0
 # Production database
 psycopg2-binary>=2.9,<3.0
 
-# Dev & Testing
-pytest>=9.0.3
-pytest-django>=4.0
-pytest-asyncio>=0.24
-ruff>=0.8
-
 # Shared Socket.IO ASGI/independent lifecycle-worker transport.
 redis>=5.0,<7.0
 

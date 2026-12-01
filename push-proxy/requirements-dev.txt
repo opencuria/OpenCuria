@@ -1,3 +1,13 @@
-# Tests only; the image installs requirements.txt and CI lints with pinned Ruff.
+# Tests, lint and type checks. The image installs requirements.txt only.
 -r requirements.txt
+
+# Tests
 pytest>=9.0.3
+pytest-xdist==3.8.0
+
+# Static checks, pinned exactly: new releases change their findings.
+ruff==0.16.7
+pyright==1.1.414
+import-linter==2.17
+vulture==2.16
+deptry==0.25.1
