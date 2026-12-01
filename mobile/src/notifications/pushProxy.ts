@@ -23,6 +23,8 @@ export interface PushProxy {
 
 export type PushAvailability = "available" | "off" | "mismatch";
 
+export const PUSH_OFF = "This server has turned off mobile notifications.";
+
 /** Origin of a proxy URL, or "" if it is not a valid http(s) URL. */
 export function proxyOrigin(url: string | null | undefined): string {
   if (!url) return "";
@@ -58,8 +60,7 @@ export function availabilityMessage(
   capabilities: PushCapabilities | null,
   appProxyUrl: string,
 ): string | null {
-  if (availability === "off")
-    return "This server has turned off mobile notifications.";
+  if (availability === "off") return PUSH_OFF;
   if (availability === "mismatch")
     return `This server sends notifications through ${host(capabilities?.proxy_url)}, but this app uses ${host(appProxyUrl)}.`;
   return null;
@@ -114,4 +115,42 @@ export function createPushProxy(
       );
     },
   };
+}
+
+/**
+ * Handles already sealed for this process, oldest dropped first: the proxy
+ * sees each native token once per server key, not on every sync.
+ */
+export class PushHandles {
+  private readonly cache = new Map<string, string>();
+
+  constructor(
+    private readonly proxy: PushProxy,
+    private readonly limit = 8,
+  ) {}
+
+  async get(input: ProxyRegistration): Promise<string> {
+    const key = [
+      input.platform,
+      input.app_id,
+      input.environment,
+      input.kind,
+      input.server_key,
+      input.token,
+    ].join(" ");
+    const cached = this.cache.get(key);
+    if (cached) return cached;
+    const handle = await this.proxy.register(input);
+    this.cache.set(key, handle);
+    for (const old of this.cache.keys()) {
+      if (this.cache.size <= this.limit) break;
+      this.cache.delete(old);
+    }
+    return handle;
+  }
+
+  /** Ask the proxy again next time, e.g. after the server rejected a handle. */
+  clear(): void {
+    this.cache.clear();
+  }
 }

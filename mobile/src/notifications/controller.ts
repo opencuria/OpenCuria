@@ -6,7 +6,9 @@ import type { LiveActivities, LiveActivityHandle } from "./liveActivity";
 import type { NotificationTarget } from "./target";
 import {
   availabilityMessage,
+  PUSH_OFF,
   pushAvailability,
+  PushHandles,
   type PushAvailability,
   type PushProxy,
 } from "./pushProxy";
@@ -23,9 +25,6 @@ export interface NotificationState {
   error: string | null;
   target: NotificationTarget | null;
 }
-
-/** Proxy handles are cached per process: the proxy sees each token once. */
-const MAX_CACHED_HANDLES = 8;
 
 export interface PreferenceStorage {
   load(): Promise<NotificationPreferences>;
@@ -46,7 +45,7 @@ export class NotificationController {
     target: null,
   };
   private listeners = new Set<() => void>();
-  private handles = new Map<string, string>();
+  private readonly handles: PushHandles;
   private destination: {
     serverKey: string;
     environment: "sandbox" | "production";
@@ -71,7 +70,9 @@ export class NotificationController {
     readonly native: NativeNotifications,
     readonly live: LiveActivities,
     readonly proxy: PushProxy,
-  ) {}
+  ) {
+    this.handles = new PushHandles(proxy);
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -101,13 +102,7 @@ export class NotificationController {
       );
       this.cleanup.push(
         this.native.onToken((token) => {
-          if (
-            this.disposed ||
-            this.revoking ||
-            !token ||
-            token === this.deviceToken
-          )
-            return;
+          if (this.stopped || !token || token === this.deviceToken) return;
           const replacing = this.deviceToken !== null;
           this.deviceToken = token;
           // Native getDevicePushTokenAsync also emits this event. An unchanged
@@ -234,9 +229,9 @@ export class NotificationController {
     enabling?: "notifications" | "liveActivities",
   ): Promise<void> {
     const preferences = this.preferences;
-    if (!preferences || this.disposed || this.revoking) return;
+    if (!preferences || this.stopped) return;
     const capabilities = await this.client.notifications.capabilities();
-    if (this.disposed || this.revoking) return;
+    if (this.stopped) return;
     const availability = pushAvailability(capabilities, this.proxy.url);
     this.patch({ capabilities, availability });
     const permission = this.native.available
@@ -275,7 +270,7 @@ export class NotificationController {
       ? { serverKey: capabilities.server_key ?? "", environment }
       : null;
     const handle = notifications ? await this.handle("alert", token) : "";
-    if (this.disposed || this.revoking) return;
+    if (this.stopped) return;
     try {
       await this.client.notifications.registerDevice(preferences.deviceId, {
         platform: this.native.platform,
@@ -290,7 +285,7 @@ export class NotificationController {
       this.handles.clear();
       throw cause;
     }
-    if (this.disposed || this.revoking) return;
+    if (this.stopped) return;
     if (!liveEnabled) {
       await this.endActivities();
       return;
@@ -298,7 +293,7 @@ export class NotificationController {
     const snapshot = await this.client.notifications.activity(
       preferences.deviceId,
     );
-    if (this.disposed || this.revoking) return;
+    if (this.stopped) return;
     await this.reconcileActivity(snapshot);
   }
 
@@ -308,17 +303,8 @@ export class NotificationController {
     token: string,
   ): Promise<string> {
     const destination = this.destination;
-    if (!destination?.serverKey)
-      throw new Error("This server has turned off mobile notifications.");
-    const key = [
-      kind,
-      destination.environment,
-      destination.serverKey,
-      token,
-    ].join(" ");
-    const cached = this.handles.get(key);
-    if (cached) return cached;
-    const handle = await this.proxy.register({
+    if (!destination?.serverKey) throw new Error(PUSH_OFF);
+    return this.handles.get({
       platform: this.native.platform,
       app_id: this.native.appId,
       environment: destination.environment,
@@ -326,19 +312,13 @@ export class NotificationController {
       token,
       server_key: destination.serverKey,
     });
-    this.handles.set(key, handle);
-    for (const old of this.handles.keys()) {
-      if (this.handles.size <= MAX_CACHED_HANDLES) break;
-      this.handles.delete(old);
-    }
-    return handle;
   }
 
   private async reconcileActivity(
     snapshot: AgentActivitySnapshot,
   ): Promise<void> {
     const instances = await this.live.instances();
-    if (this.disposed || this.revoking) return;
+    if (this.stopped) return;
     const current =
       instances.find((item) => item.id === this.activity?.id) ??
       instances[0] ??
@@ -353,7 +333,7 @@ export class NotificationController {
       current ??
       (this.native.isActive() ? await this.live.start(snapshot) : null);
     if (!activity) return;
-    if (this.disposed || this.revoking) {
+    if (this.stopped) {
       await activity.end();
       return;
     }
@@ -377,16 +357,14 @@ export class NotificationController {
     token: string,
   ): Promise<void> {
     if (
-      this.disposed ||
-      this.revoking ||
+      this.stopped ||
       !this.preferences?.liveActivities ||
       this.activity?.id !== id
     )
       return;
     const handle = await this.handle("activity", token);
     if (
-      this.disposed ||
-      this.revoking ||
+      this.stopped ||
       this.activity?.id !== id ||
       handle === this.activityHandle
     )
@@ -408,10 +386,15 @@ export class NotificationController {
     for (const instance of await this.live.instances()) await instance.end();
   }
 
+  /** Disposed, or revoking for sign-out: nothing may register any more. */
+  private get stopped(): boolean {
+    return this.disposed || this.revoking;
+  }
+
   private enqueue(operation: () => Promise<void>): Promise<void> {
     const next = this.queue
       .then(async () => {
-        if (this.disposed || this.revoking) return;
+        if (this.stopped) return;
         this.patch({ busy: true, error: null });
         try {
           await operation();

@@ -4,6 +4,7 @@ import {
   createPushProxy,
   proxyOrigin,
   pushAvailability,
+  PushHandles,
   type ProxyRegistration,
 } from "./pushProxy";
 
@@ -61,6 +62,40 @@ describe("push proxy registration", () => {
       /no valid push service URL/,
     );
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("push proxy handles", () => {
+  it("asks the proxy once per destination, forgetting the oldest", async () => {
+    const register = vi.fn(
+      async (value: ProxyRegistration) => `${value.kind}-${value.environment}`,
+    );
+    const proxy = { url: "https://push.example.test", register };
+    const handles = new PushHandles(proxy, 2);
+    await expect(handles.get(input)).resolves.toBe("alert-production");
+    await handles.get(input);
+    expect(register).toHaveBeenCalledOnce();
+    await expect(handles.get({ ...input, kind: "activity" })).resolves.toBe(
+      "activity-production",
+    );
+    await handles.get({ ...input, environment: "sandbox" });
+    expect(register).toHaveBeenCalledTimes(3);
+    await handles.get(input);
+    expect(register).toHaveBeenCalledTimes(4);
+    handles.clear();
+    await handles.get(input);
+    expect(register).toHaveBeenCalledTimes(5);
+  });
+
+  it("caches nothing the proxy refused", async () => {
+    const register = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValueOnce("sealed");
+    const proxy = { url: "https://push.example.test", register };
+    const handles = new PushHandles(proxy);
+    await expect(handles.get(input)).rejects.toThrow("busy");
+    await expect(handles.get(input)).resolves.toBe("sealed");
   });
 });
 
