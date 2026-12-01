@@ -59,8 +59,10 @@ speech model at an OpenAI-compatible stand-in that returns fixed text.
   the queue from `@opencuria/chat-core/voiceTranscriptions`).
 - `src/scheduledTasks/`, `src/notifications/`, `src/widgets/`, `src/offline/`,
   `src/platform/` (secure storage, pickers, uploads, media cache).
-- `modules/`: local Expo modules (app runtime, terminal, highlighter, PDF, toolbar).
-- `plugins/`: local config plugins (app extensions take the app's version and build number).
+- `modules/`: local Expo modules (app runtime, terminal, highlighter, PDF, toolbar,
+  push decryption keys).
+- `plugins/`: local config plugins (app extensions take the app's version and build
+  number; the iOS notification service extension).
 
 ## Invariants
 
@@ -73,6 +75,11 @@ speech model at an OpenAI-compatible stand-in that returns fixed text.
 - Offline data (opened chats, their pictures, composer drafts) is cached per account
   in `src/offline/`, never in AsyncStorage, which installed apps share; sign out
   deletes it together with saved recordings.
+- Push notifications and Live Activities arrive only through the push proxy fixed in
+  `app.config.ts` ([`push-proxy/`](../push-proxy/README.md)), end-to-end encrypted
+  and decrypted on the device ([`modules/opencuria-push`](modules/opencuria-push/README.md)).
+  Servers must use the same proxy; builds with their own bundle IDs and push
+  credentials need their own.
 
 ## Checks
 
@@ -89,4 +96,7 @@ npm run export -w mobile    # JS bundle for both platforms, not a signed build
 `.github/workflows/testflight-dev.yml` uploads `dev` nightly when the app changed,
 or on demand (Actions → TestFlight (dev) → Run workflow). It uses the `production`
 profile of `eas.json` with credentials and build numbers stored on EAS; the
-secrets it needs are listed at the top of the workflow.
+secrets it needs are listed at the top of the workflow. Every app extension needs
+a provisioning profile on EAS (`<bundle id>.ExpoWidgetsTarget`,
+`<bundle id>.NotificationService`, both in the app group); create missing ones once
+with an interactive `eas build -p ios` or `eas credentials`.

@@ -8,6 +8,8 @@ stub() { cat >"${STUBS}/$1"; chmod +x "${STUBS}/$1"; ln -sf "${STUBS}/$1" "${BIN
 stub docker <<'EOF'
 #!/usr/bin/env bash
 # Containers, volumes and networks named other_* belong to another project.
+# A container file holds its state, image and Compose project; volumes and
+# networks carry their project as name prefix.
 S="${FAKE}/docker"
 mkdir -p "${S}"/{containers,volumes,networks,images}
 echo "docker $*" >>"${FAKE}/calls"
@@ -17,14 +19,44 @@ if [[ ! -f "${S}/up" ]]; then
   exit 1
 fi
 names() { local f; for f in "$1"/*; do [[ -e "${f}" ]] && basename "${f}"; done; return 0; }
+project_filter() { # the project of a --filter label=com.docker.compose.project=NAME
+  local a
+  for a in "$@"; do [[ "${a}" != label=com.docker.compose.project=* ]] || echo "${a#*=*=}"; done
+}
+add_container() { # add_container NAME IMAGE PROJECT
+  printf 'running\n%s\n%s\n' "$2" "$3" >"${S}/containers/$1"
+  printf '%s\n' "$2" >"${S}/images/$(printf '%s' "$2" | md5sum | cut -c1-12)"
+}
 group="$1" sub="${2:-}"
 shift 2 || shift
 case "${group}" in
   info) exit 0 ;;
   compose)
+    while [[ "${sub}" == --profile ]]; do sub="$2"; shift 2; done
+    project=opencuria
+    [[ "${PWD}" != */push-proxy ]] || project=opencuria-push
+    echo "compose[${project}] ${sub} $*" >>"${FAKE}/calls"
     case "${sub}" in
       pull) [[ ! -f "${FAKE}/pull_fails" ]] || { echo "pull access denied" >&2; exit 1; } ;;
       up)
+        if [[ "${project}" == opencuria-push ]]; then
+          grep -q '^PUSH_PROXY_HANDLE_KEYS=.' .env ||
+            { echo "required variable PUSH_PROXY_HANDLE_KEYS is missing a value" >&2; exit 1; }
+          if [[ "$(sed -n 's/^COMPOSE_FILE=//p' .env)" == *compose.colocated.yml* ]]; then
+            net="$(sed -n 's/^CONTROL_PLANE_NETWORK=//p' .env)"
+            [[ -e "${S}/networks/${net}" ]] ||
+              { echo "network ${net} declared as external, but could not be found" >&2; exit 1; }
+          fi
+          [[ ! -f "${FAKE}/push_unhealthy" ]] ||
+            { echo "container opencuria_push_proxy is unhealthy" >&2; exit 1; }
+          add_container opencuria_push_proxy ghcr.io/opencuria/push-proxy:latest opencuria-push
+          if [[ ",$(sed -n 's/^COMPOSE_PROFILES=//p' .env)," == *,tls,* ]]; then
+            add_container opencuria_push_caddy caddy:2-alpine opencuria-push
+            touch "${S}/volumes/opencuria-push_caddy-data" "${S}/volumes/opencuria-push_caddy-config"
+          fi
+          touch "${S}/networks/opencuria-push_push-net"
+          exit 0
+        fi
         for key in DB_PASSWORD REDIS_PASSWORD; do
           grep -q "^${key}=." .env ||
             { echo "required variable ${key} is missing a value" >&2; exit 1; }
@@ -35,26 +67,34 @@ case "${group}" in
             proxy) image=caddy:2-alpine ;; webapp) image=ghcr.io/opencuria/webapp:latest ;;
             *) image=ghcr.io/opencuria/backend:latest ;;
           esac
-          printf 'running\n%s\n' "${image}" >"${S}/containers/opencuria_${c}"
-          id="$(printf '%s' "${image}" | md5sum | cut -c1-12)"
-          printf '%s\n' "${image}" >"${S}/images/${id}"
+          add_container "opencuria_${c}" "${image}" opencuria
         done
         for v in pgdata redisdata backend-runtime caddy-data caddy-config; do
           touch "${S}/volumes/opencuria_${v}"
         done
-        touch "${S}/networks/opencuria_opencuria-net"
+        touch "${S}/networks/opencuria_opencuria-net" "${S}/networks/opencuria_edge"
         ;;
-      exec) echo "$*" >>"${FAKE}/bootstrap" ;;
+      exec)
+        if [[ "$*" == *"caddy reload"* ]]; then
+          grep -q '^[a-z0-9.-]* {$' Caddyfile || { echo "Error: adapting config" >&2; exit 1; }
+          echo "$*" >>"${FAKE}/caddy_reloads"
+        else
+          echo "$*" >>"${FAKE}/bootstrap"
+        fi
+        ;;
+      rm) [[ " $* " != *" caddy "* ]] || rm -f "${S}/containers/opencuria_push_caddy" ;;
+      logs) echo '{"event": "ConfigError: APNS_PRIVATE_KEY_FILE must contain the P-256 .p8 key"}' ;;
       *) echo "unexpected compose ${sub}" >&2; exit 2 ;;
     esac
     ;;
   container)
     case "${sub}" in
       ls)
-        running=0
+        running=0 project="$(project_filter "$@")"
         [[ " $* " != *" status=running "* ]] || running=1
         for n in $(names "${S}/containers"); do
           [[ "${n}" != other_* ]] || continue
+          [[ -z "${project}" || "$(sed -n 3p "${S}/containers/${n}")" == "${project}" ]] || continue
           [[ "${running}" -eq 0 || "$(head -n 1 "${S}/containers/${n}")" == running ]] || continue
           echo "${n}"
         done
@@ -71,7 +111,7 @@ case "${group}" in
     ;;
   volume)
     case "${sub}" in
-      ls) names "${S}/volumes" | grep -v '^other_' || true ;;
+      ls) names "${S}/volumes" | grep -v '^other_' | grep "^$(project_filter "$@")_" || true ;;
       inspect) [[ -e "${S}/volumes/$1" ]] ;;
       rm) for n in "$@"; do [[ "${n}" == -f ]] || rm -f "${S}/volumes/${n}"; done ;;
       *) exit 2 ;;
@@ -79,7 +119,7 @@ case "${group}" in
     ;;
   network)
     case "${sub}" in
-      ls) names "${S}/networks" | grep -v '^other_' || true ;;
+      ls) names "${S}/networks" | grep -v '^other_' | grep "^$(project_filter "$@")_" || true ;;
       rm) for n in "$@"; do rm -f "${S}/networks/${n}"; done ;;
       *) exit 2 ;;
     esac

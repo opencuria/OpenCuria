@@ -35,18 +35,18 @@ class Migration(migrations.Migration):
                         choices=[("ios", "iOS"), ("android", "Android")], max_length=7
                     ),
                 ),
-                ("app_id", models.CharField(max_length=255)),
+                ("encrypted_push_handle", models.TextField(blank=True, default="")),
                 (
-                    "apns_environment",
-                    models.CharField(default="production", max_length=10),
-                ),
-                ("encrypted_push_token", models.TextField(blank=True, default="")),
-                (
-                    "push_token_hash",
+                    "push_handle_hash",
                     models.CharField(
                         blank=True, db_index=True, default="", max_length=64
                     ),
                 ),
+                (
+                    "encryption_key",
+                    models.CharField(blank=True, default="", max_length=100),
+                ),
+                ("encrypted_auth_secret", models.TextField(blank=True, default="")),
                 ("notifications_enabled", models.BooleanField(default=False)),
                 (
                     "notifications_enabled_at",
@@ -57,7 +57,10 @@ class Migration(migrations.Migration):
                     "activity_id",
                     models.CharField(blank=True, default="", max_length=255),
                 ),
-                ("encrypted_activity_token", models.TextField(blank=True, default="")),
+                (
+                    "encrypted_activity_handle",
+                    models.TextField(blank=True, default=""),
+                ),
                 ("activity_updated_at", models.DateTimeField(blank=True, null=True)),
                 (
                     "last_seen_at",

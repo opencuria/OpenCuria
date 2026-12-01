@@ -16,6 +16,7 @@ dashboard, a mobile app and runners that execute agents in QEMU/KVM virtual mach
 - `webapp/`: Vue dashboard
 - `mobile/`: native Expo iOS/Android client ([guide](./mobile/README.md))
 - `runner/`: executes QEMU/KVM workspaces ([guide](./runner/README.md))
+- `push-proxy/`: end-to-end encrypted relay for mobile push ([guide](./push-proxy/README.md))
 - `packages/`: shared chat rules, API client and the Computer Use runtime
 
 ## Install
@@ -46,7 +47,9 @@ installed. Unattended: `… | sudo bash -s -- runner --url URL --token TOKEN`,
 `… -s -- update` or `… -s -- uninstall --yes` (`--help` lists all options).
 `… -s -- --dev` installs or updates to the latest build of the `dev` branch; updates
 stay on it until `--version latest`. Downgrades are unsupported: the backend refuses
-to start on a database a newer build has migrated.
+to start on a database a newer build has migrated. `… -s -- --proxy` adds the
+[push proxy](push-proxy/README.md) for your own app build, on its own domain, next
+to the control plane or alone; updates include it.
 
 Deployments from before 1.0 cannot be updated: uninstall them and install fresh.
 
@@ -126,10 +129,12 @@ PostgreSQL in production.
   the branch tip's source but the newest published images, which lag behind while
   CI runs or after it failed. Keep the runner's `RUNNER_STATE_DIR` with its disks and
   snapshots; never share or delete it.
-- **Push notifications:** put `apns.p8` and/or `firebase.json` into
-  `/opt/opencuria/secrets/push/` (mounted at `/run/secrets/`) and set `APNS_TEAM_ID`,
-  `APNS_KEY_ID`, `APNS_PRIVATE_KEY_FILE=/run/secrets/apns.p8` and/or
-  `FCM_SERVICE_ACCOUNT_FILE=/run/secrets/firebase.json` in `.env`.
+- **Push notifications:** mobile notifications and Live Activities go only through
+  the push proxy in `PUSH_PROXY_URL` (`.env`, default `https://push.opencuria.dev`,
+  the proxy of the published app), end-to-end encrypted for each device; the proxy
+  sees only which server sends to which device and when. An empty value turns push
+  off. Apps you build yourself need your own proxy
+  ([push-proxy/README.md](push-proxy/README.md)).
 - **MCP OAuth** needs an `https://` `PUBLIC_URL`.
 - **SSO (Keycloak OIDC):** set `SSO_ENABLED=true`, `SSO_KEYCLOAK_BASE_URL`,
   `SSO_KEYCLOAK_REALM`, `SSO_KEYCLOAK_CLIENT_ID` and, for a confidential client,
@@ -139,10 +144,10 @@ PostgreSQL in production.
 - **Self-hosted models:** provider base URLs must resolve to public addresses; allow
   private model hosts with `PROVIDER_PRIVATE_HOSTS=ollama.internal,10.0.0.5` in `.env`.
 
-CI publishes multi-arch images `ghcr.io/opencuria/backend` and
-`ghcr.io/opencuria/webapp`: `latest` from `main`, `dev` from `dev`, release tags
-(`v1.0.0`, installed with `--version v1.0.0`) under their name, and the short commit
-SHA of each.
+CI publishes multi-arch images `ghcr.io/opencuria/backend`,
+`ghcr.io/opencuria/webapp` and `ghcr.io/opencuria/push-proxy`: `latest` from `main`,
+`dev` from `dev`, release tags (`v1.0.0`, installed with `--version v1.0.0`) under
+their name, and the short commit SHA of each.
 
 ## License
 

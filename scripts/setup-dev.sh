@@ -28,8 +28,13 @@ setup_python_component() {
     python3 -m venv "$component_dir/.venv"
   fi
 
+  # Images install requirements.txt; tests may need more (requirements-dev.txt).
+  local requirements="$component_dir/requirements.txt"
+  if [[ -f "$component_dir/requirements-dev.txt" ]]; then
+    requirements="$component_dir/requirements-dev.txt"
+  fi
   "$component_dir/.venv/bin/python" -m pip install --upgrade pip
-  "$component_dir/.venv/bin/python" -m pip install -r "$component_dir/requirements.txt"
+  "$component_dir/.venv/bin/python" -m pip install -r "$requirements"
 }
 
 install_node_deps() {
@@ -98,6 +103,7 @@ fi
 install_system_deps
 setup_python_component backend
 setup_python_component runner
+setup_python_component push-proxy
 install_node_deps
 write_backend_env
 run_backend_migrations
