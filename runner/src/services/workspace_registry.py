@@ -16,9 +16,9 @@ from typing import Any
 
 import structlog
 
-from ..models import DesktopSession, WorkspaceInfo
-from ..runtime.base import TEMPORARY_GUEST_PREFIXES, RuntimeBackend
-from ..runtime.diagnostics import WORKSPACE_EXISTS, OperationRejectedError
+from src.models import DesktopSession, WorkspaceInfo
+from src.runtime.base import TEMPORARY_GUEST_PREFIXES, RuntimeBackend
+from src.runtime.diagnostics import WORKSPACE_EXISTS, OperationRejectedError
 
 logger = structlog.get_logger(__name__)
 

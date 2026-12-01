@@ -8,24 +8,22 @@ from typing import TYPE_CHECKING
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.runners.enums import ProcessStatus, WorkspaceStatus
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
+from apps.runners.services.process_lookup import ProcessLookupService
 from common.exceptions import ConflictError
 from common.utils import generate_uuid
 
-from ...enums import ProcessStatus, WorkspaceStatus
-from ...exceptions import RunnerOfflineError, WorkspaceNotFoundError
-from ..process_lookup import ProcessLookupService
 from .process_rpc import ProcessRpc, process_log_paths
 from .process_state import ProcessStateService
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ...models.workspaces import (
-        WorkspaceProcess,
-    )
-    from ...repositories.processes import WorkspaceProcessRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.ownership import OwnershipService
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import WorkspaceProcess
+    from apps.runners.repositories.processes import WorkspaceProcessRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.infra.ownership import OwnershipService
 
 logger = structlog.get_logger(__name__)
 

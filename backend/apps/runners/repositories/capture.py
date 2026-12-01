@@ -8,17 +8,15 @@ from contextlib import contextmanager
 
 from django.db import transaction
 
-from ..locking import lock_runner, lock_workspace_on_runner
-from ..models.images import (
-    CapturedImage,
-    ImageInstance,
-)
-from ..models.workspaces import (
+from apps.runners.locking import lock_runner, lock_workspace_on_runner
+from apps.runners.models.images import CapturedImage, ImageInstance
+from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
     Task,
     Workspace,
 )
+
 from .image_lines import (
     ImageLineRepository,
 )

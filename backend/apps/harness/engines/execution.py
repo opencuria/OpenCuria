@@ -13,24 +13,23 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.mcp_client.reload import PluginReloader
+from apps.harness.models import HarnessSessionStatus
+from apps.harness.providers.base import LLMMessage
+from apps.harness.runs.timeline import tail_remainder
 from apps.plugins.skills import PluginSkillService
 from common.exceptions import ConflictError
 
-from ..mcp_client.reload import PluginReloader
-from ..models import HarnessSessionStatus
-from ..providers.base import LLMMessage
-from ..runs.timeline import tail_remainder
 from .base import RunOptions
 from .models import HarnessRunStatus
 
 if TYPE_CHECKING:
-    from ..models import HarnessMessage, HarnessSession
+    from apps.harness.models import HarnessMessage, HarnessSession
 
+from apps.harness.interactions.service import InteractionService
+from apps.harness.permissions.service import PermissionService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
-
-from ..interactions.service import InteractionService
-from ..permissions.service import PermissionService
-from ..sessions.message_repository import HarnessMessageRepository
 
 log = structlog.get_logger("apps.harness.harness_service")
 
@@ -89,9 +88,10 @@ async def execute_external_run(
     max_depth: int,
 ) -> None:
     """Run an external engine under durable ownership and common persistence."""
-    from ..access.guest import guest_of
-    from ..providers.base import Usage
-    from ..tools import default_tool_registry
+    from apps.harness.access.guest import guest_of
+    from apps.harness.providers.base import Usage
+    from apps.harness.tools import default_tool_registry
+
     from .external_runtime import prepare_external_runtime
 
     label = "Codex" if engine_id == "codex" else "Claude"
@@ -140,7 +140,7 @@ async def execute_external_run(
             session.workspace_id, organization_id
         )
         tools = default_tool_registry(guest_of(accessor))
-        from ..services import ComputerUseConfigService
+        from apps.harness.services import ComputerUseConfigService
 
         computer_options = await sync_to_async(
             ComputerUseConfigService().get_or_default
@@ -338,7 +338,7 @@ async def execute_external_run(
                 raise asyncio.CancelledError() from None
             raise
         if mcp_runtime is not None:
-            from ..computer_use.recordings import append_video_to_output
+            from apps.harness.computer_use.recordings import append_video_to_output
 
             for path in await mcp_runtime.finish():
                 result.output = append_video_to_output(result.output or "", path)

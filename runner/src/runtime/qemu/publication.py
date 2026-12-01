@@ -8,7 +8,8 @@ import os
 import uuid
 from pathlib import Path
 
-from ..recovery import RecoveryConflictError
+from src.runtime.recovery import RecoveryConflictError
+
 from .guest_os import guest_for
 from .lifecycle import QemuLifecycle
 from .storage import IMAGE_FILE_MODE, sha256_digest, storage_mutation

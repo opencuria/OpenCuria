@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import uuid
 
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.organizations.services import OrganizationService
 
-from ..provider_accounts.service import ProviderAccountService
 from .models import ProviderTurn
 from .repositories import ProviderTurnRepository
 

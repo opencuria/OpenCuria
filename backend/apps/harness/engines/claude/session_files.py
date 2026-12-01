@@ -9,8 +9,12 @@ import unicodedata
 import uuid
 from typing import Any
 
-from ...access.guest import GuestPlatform, guest_of
-from ..catalog import CLAUDE_AGENT_SDK_VERSION, CLAUDE_CODE_CLI_VERSION
+from apps.harness.access.guest import GuestPlatform, guest_of
+from apps.harness.engines.catalog import (
+    CLAUDE_AGENT_SDK_VERSION,
+    CLAUDE_CODE_CLI_VERSION,
+)
+
 from .errors import ClaudeTranscriptError
 from .runtime_state import (
     MAX_MANAGED_FILE_BYTES,

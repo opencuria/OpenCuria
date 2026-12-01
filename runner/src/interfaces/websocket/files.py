@@ -6,8 +6,9 @@ import uuid
 
 import structlog
 
-from ...services.files import FILE_UPLOAD_MAX_SIZE, FileManager
-from ..file_transfers import UploadTarget, emit_chunked_result
+from src.interfaces.file_transfers import UploadTarget, emit_chunked_result
+from src.services.files import FILE_UPLOAD_MAX_SIZE, FileManager
+
 from .connection import Connection
 
 logger = structlog.get_logger(__name__)

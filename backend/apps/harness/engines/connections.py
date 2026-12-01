@@ -9,10 +9,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
+from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.organizations.services import OrganizationService
 from common.exceptions import NotFoundError
-
-from ..provider_accounts.service import ProviderAccountService
 
 AUTH_TYPE_TO_ENV = {
     "api_token": "ANTHROPIC_API_KEY",

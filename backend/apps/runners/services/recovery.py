@@ -7,9 +7,9 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.licensing.admission import WindowsLicenseAdmission
+from apps.runners.repositories.deletion_progress import DeletionProgressRepository
+from apps.runners.repositories.lifecycle import OperationRepository
 
-from ..repositories.deletion_progress import DeletionProgressRepository
-from ..repositories.lifecycle import OperationRepository
 from .capture import CaptureService
 from .image_retention import ImageRetentionService
 from .recreate import RecreateService
@@ -76,7 +76,7 @@ class RecoveryService:
                     logger.exception("lifecycle_recovery_notification_failed")
         await stage("retention", ImageRetentionService.tick)
         await stage("windows_licenses", WindowsLicenseAdmission().release_deleted)
-        from ..repositories.inventory import InventoryRepository
+        from apps.runners.repositories.inventory import InventoryRepository
 
         refreshes = await stage("inventory", InventoryRepository.refresh_candidates)
         for refresh in refreshes:

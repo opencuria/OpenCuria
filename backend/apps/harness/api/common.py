@@ -30,7 +30,7 @@ def resolve_harness_service():  # type: ignore[no-untyped-def]
 
 def scheduled_message_service():  # type: ignore[no-untyped-def]
     """Resolve the scheduled-message service (tests inject fakes)."""
-    from ..scheduled_messages.service import ScheduledMessageService
+    from apps.harness.scheduled_messages.service import ScheduledMessageService
 
     return ScheduledMessageService()
 

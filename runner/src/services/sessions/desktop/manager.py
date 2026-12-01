@@ -7,10 +7,11 @@ import base64
 import uuid
 from typing import Any
 
-from ....models import DesktopSession
-from ....runtime.base import CLIPBOARD_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT
-from ....runtime.display_stream import DisplayStream
-from ...capture_fence import live_interaction
+from src.models import DesktopSession
+from src.runtime.base import CLIPBOARD_OUTPUT_LIMIT, COMMAND_OUTPUT_LIMIT
+from src.runtime.display_stream import DisplayStream
+from src.services.capture_fence import live_interaction
+
 from .clipboard_selection import build_guest_command
 from .lease_store import DesktopInputBusyError
 from .leases import DesktopLeases

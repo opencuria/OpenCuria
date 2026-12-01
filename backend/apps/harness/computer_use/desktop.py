@@ -10,7 +10,8 @@ from uuid import uuid4
 
 import anyio
 
-from ..access.guest import guest_of
+from apps.harness.access.guest import guest_of
+
 from .desktop_leases import DesktopLease, cleanup_rpc
 from .recordings import is_valid_recording_path
 

@@ -5,8 +5,9 @@ from __future__ import annotations
 from asgiref.sync import sync_to_async
 from pydantic import BaseModel, Field
 
-from ..todos.domain import TodoItem
-from ..todos.service import TodoService, TodoValidationError
+from apps.harness.todos.domain import TodoItem
+from apps.harness.todos.service import TodoService, TodoValidationError
+
 from .base import Tool, ToolContext, ToolError, ToolResult
 
 

@@ -10,9 +10,10 @@ from typing import Any
 
 import structlog
 
-from ....models import DesktopSession
-from ....runtime.base import COMMAND_OUTPUT_LIMIT
-from ...capture_fence import live_interaction
+from src.models import DesktopSession
+from src.runtime.base import COMMAND_OUTPUT_LIMIT
+from src.services.capture_fence import live_interaction
+
 from .lease_store import DesktopLeaseStore
 from .process import DESKTOP_DISPLAY, DESKTOP_XAUTHORITY_PATH, WorkspaceEndedEvidence
 from .recordings import DesktopRecordings

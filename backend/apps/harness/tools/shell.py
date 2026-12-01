@@ -8,7 +8,7 @@ import shlex
 
 from pydantic import BaseModel, Field
 
-from ..access.base import (
+from apps.harness.access.base import (
     BLOCKED_ENV_EXACT,
     BLOCKED_ENV_PREFIXES,
     HARNESS_WORKSPACE_ROOT,
@@ -17,7 +17,8 @@ from ..access.base import (
     sanitize_harness_path,
     validate_harness_env,
 )
-from ..access.guest import LINUX_GUEST, GuestPlatform, guest_of
+from apps.harness.access.guest import LINUX_GUEST, GuestPlatform, guest_of
+
 from .base import Tool, ToolContext, ToolError, ToolResult
 from .truncate import MAX_BYTES, MAX_LINES
 

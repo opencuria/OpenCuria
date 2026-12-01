@@ -10,7 +10,8 @@ import uuid
 import socketio
 import structlog
 
-from ...services.sessions.terminals import CLOSED, EXITED
+from src.services.sessions.terminals import CLOSED, EXITED
+
 from .connection import Connection
 
 logger = structlog.get_logger(__name__)

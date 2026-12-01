@@ -15,13 +15,13 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.execution.command_repository import SteeringSnapshotRepository
+from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.sessions.access import SessionAccessService
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.part_repository import HarnessPartRepository
 from common.exceptions import ConflictError, NotFoundError
 
-from ..execution.command_repository import SteeringSnapshotRepository
-from ..models import HarnessMessage, HarnessSession
-from ..sessions.access import SessionAccessService
-from ..sessions.conversations import ConversationService
-from ..sessions.part_repository import HarnessPartRepository
 from .state import RunRegistry
 from .steering import NO_ACTIVE_RUN_CODE, SteerEntry, SteeringChannel
 from .timeline import FRONTEND_EVENT_PART, RunTimeline

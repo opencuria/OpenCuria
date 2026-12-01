@@ -10,13 +10,13 @@ from asgiref.sync import sync_to_async
 from apps.accounts.models import APIKeyPermission
 from apps.licensing.admission import WindowsLicenseAdmission
 from apps.organizations.services import OrganizationService
-from common.exceptions import AuthenticationError, ConflictError, NotFoundError
-
-from ..repositories.disposition import (
+from apps.runners.repositories.disposition import (
     DispositionRepository,
     DispositionState,
 )
-from ..repositories.lifecycle import OperationRepository
+from apps.runners.repositories.lifecycle import OperationRepository
+from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+
 from .operation_results import apply_result
 from .runner_diagnostics import recovered_message
 

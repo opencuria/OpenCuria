@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 
+from apps.credentials.models import Credential, McpOAuthAuthorizationState
 from apps.organizations.services import OrganizationService
 
-from ..models import Credential, McpOAuthAuthorizationState
 from .metadata import registration_fingerprint, registration_metadata_safe
 from .repositories import McpOAuthRepository
 

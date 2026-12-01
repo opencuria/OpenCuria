@@ -20,14 +20,13 @@ from django.utils import timezone
 from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.accounts.models import User
 from apps.harness.models import HarnessMessage, HarnessSession
+from apps.notifications.models import PushDelivery
+from apps.notifications.proxy import DeliveryResult
+from apps.notifications.schemas import DeviceRegistrationIn
+from apps.notifications.services import NotificationService
 from apps.organizations.models import Membership, Organization
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
-
-from ..models import PushDelivery
-from ..proxy import DeliveryResult
-from ..schemas import DeviceRegistrationIn
-from ..services import NotificationService
 
 PROXY_URL = "https://push.example.test"
 

@@ -13,21 +13,21 @@ from uuid import uuid4
 import anyio
 import structlog
 
+from apps.harness.access.environment import ExecutionEnvironmentAccessor
+from apps.harness.access.guest import guest_of
+from apps.harness.computer_use.desktop import AgentDesktop
+from apps.harness.computer_use.session_host import (
+    HostAttachment,
+    connection_fingerprint,
+    session_hosts,
+)
+from apps.harness.tools.base import ToolRegistry
+from apps.harness.tools.desktop import DesktopTool
 from apps.plugins import runtime as plugin_runtime
 from apps.plugins.runtime_snapshot import (
     PreparedPluginRuntime,
 )
 
-from ..access.environment import ExecutionEnvironmentAccessor
-from ..access.guest import guest_of
-from ..computer_use.desktop import AgentDesktop
-from ..computer_use.session_host import (
-    HostAttachment,
-    connection_fingerprint,
-    session_hosts,
-)
-from ..tools.base import ToolRegistry
-from ..tools.desktop import DesktopTool
 from .connection import McpServerConnection
 from .discovery import McpServerHealthError, McpTool, check_name_collisions
 from .scopes import DesktopAgentScopes, DesktopScopeResources, ScopedDesktopTool

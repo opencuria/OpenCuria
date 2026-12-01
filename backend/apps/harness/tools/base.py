@@ -16,9 +16,10 @@ from typing import Any
 import structlog
 from pydantic import BaseModel
 
-from ..access.base import WorkspaceAccessor
-from ..constants import DEFAULT_MAX_DEPTH
-from ..providers.base import ToolSchema
+from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.constants import DEFAULT_MAX_DEPTH
+from apps.harness.providers.base import ToolSchema
+
 from .truncate import truncate_tool_output
 
 log = structlog.get_logger(__name__)

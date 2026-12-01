@@ -9,7 +9,7 @@ from .context import current_operation_id
 from .journal import Journal
 
 if TYPE_CHECKING:
-    from ..service import WorkspaceService
+    from src.service import WorkspaceService
 
 
 class WorkspaceEvidence:

@@ -11,8 +11,13 @@ from pathlib import Path
 import libvirt
 import structlog
 
-from ..base import ImageInstanceInfo
-from ..diagnostics import IMAGE_INVALID, IMAGE_UNAVAILABLE, OperationRejectedError
+from src.runtime.base import ImageInstanceInfo
+from src.runtime.diagnostics import (
+    IMAGE_INVALID,
+    IMAGE_UNAVAILABLE,
+    OperationRejectedError,
+)
+
 from .builds import QemuImageBuilds
 from .guest_os import LINUX, GuestOS
 from .storage import storage_mutation, workspace_mutation

@@ -5,18 +5,18 @@ from __future__ import annotations
 import json
 import uuid
 
-from apps.organizations.services import OrganizationService
-from common.exceptions import AuthenticationError, ConflictError, NotFoundError
-from common.utils import decrypt_value, encrypt_value
-
-from ..enums import CredentialType
-from ..exceptions import OAuthError
-from ..models import Credential, CredentialService
-from ..repositories import (
+from apps.credentials.enums import CredentialType
+from apps.credentials.exceptions import OAuthError
+from apps.credentials.models import Credential, CredentialService
+from apps.credentials.repositories import (
     CredentialRepository,
     CredentialServiceRepository,
     OrgCredentialServiceActivationRepository,
 )
+from apps.organizations.services import OrganizationService
+from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+from common.utils import decrypt_value, encrypt_value
+
 from . import flow, tokens, transport
 from .grants import OAuthGrantService
 from .metadata import registration_fingerprint, registration_metadata_safe

@@ -10,9 +10,14 @@ from typing import Any
 from django.db import IntegrityError, transaction
 from django.db.models import F, Max
 
+from apps.harness.models import (
+    HarnessMessage,
+    HarnessPart,
+    HarnessSession,
+    HarnessSessionStatus,
+)
 from common.utils import decrypt_value, encrypt_value
 
-from ..models import HarnessMessage, HarnessPart, HarnessSession, HarnessSessionStatus
 from .models import HarnessRun, HarnessRunStatus, HarnessTranscriptBatch
 
 _TRANSCRIPT_LOOKUP_BATCH_SIZE = 500

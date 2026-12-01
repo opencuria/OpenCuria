@@ -8,17 +8,16 @@ from collections.abc import Callable
 from django.db import transaction
 from django.db.models import F
 
-from common.exceptions import ConflictError
-
-from ..locking import lock_runner
-from ..models.images import ImageDeletionRequest
-from ..models.workspaces import (
+from apps.runners.locking import lock_runner
+from apps.runners.models.images import ImageDeletionRequest
+from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
     Task,
     Workspace,
     WorkspaceRecreateRequest,
 )
+from common.exceptions import ConflictError
 
 REQUEST_TERMINAL_PHASES = ["completed", "failed"]
 

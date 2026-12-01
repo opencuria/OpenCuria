@@ -6,7 +6,8 @@ import json
 import re
 from typing import Any
 
-from ..editor_protocol import EDITOR_GIT_SCRIPT, editor_command
+from src.services.editor_protocol import EDITOR_GIT_SCRIPT, editor_command
+
 from .parsing import changes_from_status_v2
 from .protocol import (
     DIRTY_WORKTREE_MARKER,

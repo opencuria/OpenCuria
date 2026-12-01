@@ -13,7 +13,7 @@ from typing import Any
 import structlog
 from django.dispatch import Signal
 
-from ..models import HarnessMessage, HarnessSession
+from apps.harness.models import HarnessMessage, HarnessSession
 
 log = structlog.get_logger(__name__)
 

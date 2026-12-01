@@ -11,18 +11,15 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.models import HarnessSession, HarnessSessionStatus
+from apps.harness.providers.model_ref import parse_model_ref
+from apps.harness.sessions.access import SessionAccessService
+from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.sessions.settings import SessionSettingsService
 from apps.plugins.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import AuthenticationError
 
-from ..models import (
-    HarnessSession,
-    HarnessSessionStatus,
-)
-from ..providers.model_ref import parse_model_ref
-from ..sessions.access import SessionAccessService
-from ..sessions.session_repository import HarnessSessionRepository
-from ..sessions.settings import SessionSettingsService
 from .settings_snapshot import RunSettingsSnapshot
 
 log = structlog.get_logger(__name__)
@@ -204,7 +201,7 @@ class RunPreparation:
                 if skill_ids is not None
                 else PluginSkillService.normalize_ids(list(session.skill_ids or []))
             )
-            from ..engines.claude.runtime_state import validate_claude_skills
+            from apps.harness.engines.claude.runtime_state import validate_claude_skills
 
             bodies = (
                 await sync_to_async(self.ports.skills.resolve_bodies)(
@@ -216,7 +213,7 @@ class RunPreparation:
                 else []
             )
             validate_claude_skills(bodies)
-        from ..services import SubagentConfigService
+        from apps.harness.services import SubagentConfigService
 
         depth = await sync_to_async(self.ports.sessions.get_depth)(session.id)
         if max_depth is None:

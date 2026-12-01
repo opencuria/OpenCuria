@@ -1,8 +1,7 @@
 """Present execution, unresolved outcomes and history as distinct activity states."""
 
+from apps.runners.schemas.runners import RunnerActivityOut
 from common.user_labels import workspace_title
-
-from ..schemas.runners import RunnerActivityOut
 
 OPERATION_TITLES = {
     "create_workspace": "Create workspace",

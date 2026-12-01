@@ -7,9 +7,10 @@ import json
 from dataclasses import replace
 from typing import Any
 
-from ..access.base import RunnerAccessorError, WorkspaceAccessor
-from ..providers.base import LLMMessage
-from ..redaction import redact_arguments, redact_text, redact_value
+from apps.harness.access.base import RunnerAccessorError, WorkspaceAccessor
+from apps.harness.providers.base import LLMMessage
+from apps.harness.redaction import redact_arguments, redact_text, redact_value
+
 from .budget import (
     AuthorizeRead,
     MediaLimitError,

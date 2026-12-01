@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
-from ..enums import RunnerStatus
-from ..guest_os import distro_guest_os, image_minimums, normalize_guest_os
-from ..schemas.images import (
+from apps.runners.enums import RunnerStatus
+from apps.runners.guest_os import distro_guest_os, image_minimums, normalize_guest_os
+from apps.runners.schemas.images import (
     CapturedImageOut,
     ImageBuildJobListOut,
     ImageBuildJobOut,
@@ -15,8 +15,8 @@ from ..schemas.images import (
     ImageInstanceOut,
     ImageMinimumsOut,
 )
-from ..services.image_definitions import ImageDefinitionService
-from ..services.image_versions import ImageVersionService
+from apps.runners.services.image_definitions import ImageDefinitionService
+from apps.runners.services.image_versions import ImageVersionService
 
 
 def minimums_out(

@@ -8,10 +8,11 @@ import hashlib
 import time
 import uuid
 
-from ....runtime.agent_env import ProcessProfile
-from ....runtime.base import ProcessHandle
-from ...capture_fence import live_interaction
-from ...workspace_helpers import sanitize_exec_workdir
+from src.runtime.agent_env import ProcessProfile
+from src.runtime.base import ProcessHandle
+from src.services.capture_fence import live_interaction
+from src.services.workspace_helpers import sanitize_exec_workdir
+
 from .session import (
     STREAM_CONTROL_ROOT,
     STREAM_MAX_PER_WORKSPACE,

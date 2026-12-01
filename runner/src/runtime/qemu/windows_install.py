@@ -12,14 +12,15 @@ from pathlib import Path
 import libvirt
 import structlog
 
-from ..base import COMMAND_OUTPUT_LIMIT
-from ..diagnostics import (
+from src.runtime.base import COMMAND_OUTPUT_LIMIT
+from src.runtime.diagnostics import (
     BUILD_SCRIPT_FAILED,
     BUILD_SCRIPT_TIMEOUT,
     WINDOWS_HOST_UNSUPPORTED,
     OperationError,
     OperationRejectedError,
 )
+
 from .guest_os import WINDOWS_STATE_DIR, guest_for
 from .host import LIBVIRT_QEMU_VDAGENT, build_domain_xml, start_with_fresh_nvram
 from .lifecycle import QemuLifecycle

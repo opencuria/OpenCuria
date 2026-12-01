@@ -9,17 +9,16 @@ from typing import TYPE_CHECKING
 from asgiref.sync import async_to_sync, sync_to_async
 from django.db import transaction
 
+from apps.runners.enums import WorkspaceStatus
+from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from common import realtime
 
-from ...enums import WorkspaceStatus
-from ...repositories.workspace_operations import WorkspaceOperationRepository
+if TYPE_CHECKING:
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Workspace
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ...models.workspaces import Workspace
-
-if TYPE_CHECKING:
-    from ...repositories.workspaces import WorkspaceRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
 
 logger = logging.getLogger(__name__)
 

@@ -25,7 +25,8 @@ import anyio
 import structlog
 from asgiref.sync import ThreadSensitiveContext
 
-from ..mcp_client.connection import McpServerConnection
+from apps.harness.mcp_client.connection import McpServerConnection
+
 from .desktop import AgentDesktop
 
 log = structlog.get_logger(__name__)

@@ -28,7 +28,7 @@ from .command_repository import (
 from .commands import HarnessCommandDispatcher
 
 if TYPE_CHECKING:
-    from ..harness_service import HarnessService
+    from apps.harness.harness_service import HarnessService
 
 log = structlog.get_logger(__name__)
 

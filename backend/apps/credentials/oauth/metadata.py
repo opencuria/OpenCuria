@@ -18,7 +18,7 @@ from django.utils import timezone
 from common.utils import decrypt_value
 
 if TYPE_CHECKING:
-    from ..models import Credential, McpOAuthClientRegistration
+    from apps.credentials.models import Credential, McpOAuthClientRegistration
 
 
 def validate_oauth_server_url(value: str) -> str:

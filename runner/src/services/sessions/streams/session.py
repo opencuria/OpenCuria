@@ -11,9 +11,10 @@ from pathlib import Path
 
 import structlog
 
-from ....models import WorkspaceInfo
-from ....runtime.base import ProcessHandle, RuntimeBackend
-from ...capture_fence import CaptureFence, live_interaction
+from src.models import WorkspaceInfo
+from src.runtime.base import ProcessHandle, RuntimeBackend
+from src.services.capture_fence import CaptureFence, live_interaction
+
 from .intents import StreamIntentStore
 
 logger = structlog.get_logger(__name__)

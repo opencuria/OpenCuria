@@ -10,7 +10,8 @@ from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
 
-from ..provider_turns.repositories import ProviderTurnRepository
+from apps.harness.provider_turns.repositories import ProviderTurnRepository
+
 from .models import ProviderRefreshLease
 
 

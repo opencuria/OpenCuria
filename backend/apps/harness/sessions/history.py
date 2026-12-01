@@ -14,14 +14,15 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from ..compaction import CHECKPOINT_PREFIX
-from ..media.attachments import (
+from apps.harness.compaction import CHECKPOINT_PREFIX
+from apps.harness.media.attachments import (
     build_tool_message_content,
     stored_tool_attachments,
 )
-from ..models import HarnessPart, HarnessSession
-from ..providers.base import LLMMessage
-from ..tools.truncate import truncate_tool_output
+from apps.harness.models import HarnessPart, HarnessSession
+from apps.harness.providers.base import LLMMessage
+from apps.harness.tools.truncate import truncate_tool_output
+
 from .message_repository import HarnessMessageRepository
 from .part_repository import HarnessPartRepository
 

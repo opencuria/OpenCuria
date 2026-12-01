@@ -12,14 +12,11 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..interactions.service import InteractionService
-from ..models import (
-    HarnessSession,
-)
-from ..provider_accounts.events import (
-    unregister_revocation_listener,
-)
-from ..runs.state import RunRegistry
+from apps.harness.interactions.service import InteractionService
+from apps.harness.models import HarnessSession
+from apps.harness.provider_accounts.events import unregister_revocation_listener
+from apps.harness.runs.state import RunRegistry
+
 from .service import ProviderTurnService
 
 log = structlog.get_logger(__name__)

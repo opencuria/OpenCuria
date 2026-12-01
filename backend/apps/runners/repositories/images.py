@@ -12,21 +12,19 @@ from django.db.models import Count, Q, QuerySet
 from django.db.models.functions import Length
 from django.utils import timezone
 
-from ..enums import (
-    TaskStatus,
-)
-from ..locking import lock_runner
-from ..models.images import (
+from apps.runners.enums import TaskStatus
+from apps.runners.locking import lock_runner
+from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageDeletionRequest,
     ImageInstance,
 )
-from ..models.inventory import InventoryResource
-from ..models.workspaces import Task
+from apps.runners.models.inventory import InventoryResource
+from apps.runners.models.workspaces import Task
 
 if TYPE_CHECKING:
-    from ..catalog import ImageDefinitionSeed
+    from apps.runners.catalog import ImageDefinitionSeed
 
 
 class ImageInstanceRepository:

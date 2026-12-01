@@ -13,18 +13,18 @@ import structlog
 
 from apps.credentials.services import CredentialSvc
 from apps.licensing.admission import WindowsLicenseAdmission
-from common.exceptions import ConflictError, NotFoundError
-
-from ..models.images import CapturedImage
-from ..models.workspaces import (
+from apps.runners.models.images import CapturedImage
+from apps.runners.models.workspaces import (
     CaptureRequest,
     Task,
     Workspace,
     WorkspaceRecreateRequest,
 )
-from ..provisioning import disk_size_for
-from ..repositories.capture import CaptureRepository
-from ..repositories.workspace_operations import WorkspaceOperationRepository
+from apps.runners.provisioning import disk_size_for
+from apps.runners.repositories.capture import CaptureRepository
+from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
+from common.exceptions import ConflictError, NotFoundError
+
 from .recreate import RecreateService
 from .workspace_capacity import WorkspaceCapacityService
 

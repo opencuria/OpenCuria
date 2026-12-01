@@ -14,10 +14,9 @@ from apps.harness.interactions.models import QuestionRequest
 from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.sessions.activity import ConversationActivityService
-
-from ..models import PushDelivery
-from ..outbox import NotificationOutbox
-from ..worker import NotificationWorker
+from apps.notifications.models import PushDelivery
+from apps.notifications.outbox import NotificationOutbox
+from apps.notifications.worker import NotificationWorker
 
 pytestmark = pytest.mark.django_db
 

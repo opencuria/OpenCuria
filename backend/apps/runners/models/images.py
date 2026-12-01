@@ -7,7 +7,8 @@ import uuid
 from django.conf import settings
 from django.db import models
 
-from ..guest_os import GUEST_OS_CHOICES, LINUX
+from apps.runners.guest_os import GUEST_OS_CHOICES, LINUX
+
 from .runners import Runner
 from .workspaces import Task, Workspace
 

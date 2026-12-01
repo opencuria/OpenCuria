@@ -12,15 +12,16 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
+from apps.runners.protocol import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
 from common import realtime
 
-from ...protocol import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
-
 if TYPE_CHECKING:
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..domains.workspace_lifecycle import WorkspaceLifecycleService
-    from ..infra.ownership import OwnershipService
-    from ..ports import RunnerTransport
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.domains.workspace_lifecycle import (
+        WorkspaceLifecycleService,
+    )
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.ports import RunnerTransport
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ class FileTransferService:
             raise ValueError("Invalid editor operation")
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
         if workspace is None:
-            from ...exceptions import WorkspaceNotFoundError
+            from apps.runners.exceptions import WorkspaceNotFoundError
 
             raise WorkspaceNotFoundError(str(workspace_id))
         runner = self.ownership.ensure_git_dispatchable(workspace)

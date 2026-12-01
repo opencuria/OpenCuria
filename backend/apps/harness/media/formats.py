@@ -7,7 +7,8 @@ import binascii
 import re
 from typing import Any
 
-from ..access.file_types import guess_mime_type
+from apps.harness.access.file_types import guess_mime_type
+
 from .limits import MAX_CLAUDE_DOCUMENT_BYTES, MAX_CLAUDE_IMAGE_BASE64_CHARS
 
 SUPPORTED_IMAGE_MIMES = {

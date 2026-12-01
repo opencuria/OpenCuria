@@ -12,26 +12,24 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from common.exceptions import ConflictError, NotFoundError
-from common.user_labels import owner_label
-
-from ..locking import lock_runner
-from ..models.images import (
+from apps.runners.locking import lock_runner
+from apps.runners.models.images import (
     CapturedImage,
     ImageBuildJob,
     ImageDefinition,
     ImageDeletionRequest,
     ImageInstance,
 )
-from ..models.inventory import (
+from apps.runners.models.inventory import (
     InventoryEdge,
     InventoryRuntime,
     InventorySnapshot,
 )
-from ..models.runners import Runner
-from ..models.workspaces import (
-    Task,
-)
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Task
+from common.exceptions import ConflictError, NotFoundError
+from common.user_labels import owner_label
+
 from .image_lines import ImageLineRepository
 
 #: Phases of deletion requests that no longer reserve their graph.

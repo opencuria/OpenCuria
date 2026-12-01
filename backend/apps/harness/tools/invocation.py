@@ -10,24 +10,25 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..access.base import HARNESS_WORKSPACE_ROOT, WorkspaceAccessor
-from ..access.guest import LINUX_GUEST, GuestPlatform, guest_of
-from ..agents.definitions import AgentDefinition
-from ..media.attachments import build_tool_message_content
-from ..permissions.evaluator import (
+from apps.harness.access.base import HARNESS_WORKSPACE_ROOT, WorkspaceAccessor
+from apps.harness.access.guest import LINUX_GUEST, GuestPlatform, guest_of
+from apps.harness.agents.definitions import AgentDefinition
+from apps.harness.media.attachments import build_tool_message_content
+from apps.harness.permissions.evaluator import (
     ASK,
     DEFAULT_GLOBAL_RULES,
     DENY,
     PermissionEvaluator,
     combine_decisions,
 )
-from ..permissions.scopes import permission_display_action
-from ..providers.base import LLMMessage, ToolSchema
-from ..todos.service import TodoService
+from apps.harness.permissions.scopes import permission_display_action
+from apps.harness.providers.base import LLMMessage, ToolSchema
+from apps.harness.todos.service import TodoService
+
 from .base import ToolContext, ToolError, ToolRegistry, ToolResult
 
 if TYPE_CHECKING:
-    from ..engines.base import RunOptions
+    from apps.harness.engines.base import RunOptions
 
 log = structlog.get_logger(__name__)
 EXTERNAL_PATH_TOOLS = frozenset({"bash", "process_start"})

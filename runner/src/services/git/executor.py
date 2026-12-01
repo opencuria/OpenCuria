@@ -6,10 +6,11 @@ import asyncio
 import uuid
 from collections.abc import Callable
 
-from ...models import WorkspaceInfo
-from ...runtime.base import RuntimeBackend
-from ..capture_fence import CaptureFence
-from ..workspace_helpers import KeyedLockMap
+from src.models import WorkspaceInfo
+from src.runtime.base import RuntimeBackend
+from src.services.capture_fence import CaptureFence
+from src.services.workspace_helpers import KeyedLockMap
+
 from .commands import discovery_find_args, git_exec_wrapper_argv
 from .parsing import discovery_repo_roots
 from .protocol import (

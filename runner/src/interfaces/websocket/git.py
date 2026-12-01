@@ -8,7 +8,8 @@ import uuid
 
 import structlog
 
-from ...services.git.protocol import GIT_OPERATIONS, git_timeout_for
+from src.services.git.protocol import GIT_OPERATIONS, git_timeout_for
+
 from .connection import Connection
 
 logger = structlog.get_logger(__name__)

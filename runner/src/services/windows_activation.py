@@ -20,9 +20,9 @@ from typing import Any
 
 import structlog
 
-from ..models import WorkspaceInfo
-from ..runtime.base import COMMAND_OUTPUT_LIMIT
-from ..runtime.qemu.windows_media import ASSETS
+from src.models import WorkspaceInfo
+from src.runtime.base import COMMAND_OUTPUT_LIMIT
+from src.runtime.qemu.windows_media import ASSETS
 
 logger = structlog.get_logger(__name__)
 

@@ -10,23 +10,15 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from apps.credentials.services import CredentialSvc
+from apps.mcp_app import resolve
+from apps.mcp_app.context import ToolContext
+from apps.mcp_app.errors import ToolError
+from apps.mcp_app.registry import ToolSpec, registrar
+from apps.mcp_app.results import compact, paginate
+from apps.mcp_app.schema import OFFSET, enum, integer, limit, obj, string, string_list
 from apps.runners.enums import WorkspaceStatus
 from apps.runners.services import get_runner_service
 
-from .. import resolve
-from ..context import ToolContext
-from ..errors import ToolError
-from ..registry import ToolSpec, registrar
-from ..results import compact, paginate
-from ..schema import (
-    OFFSET,
-    enum,
-    integer,
-    limit,
-    obj,
-    string,
-    string_list,
-)
 from .workspace_views import (
     pick_image,
     workspace_details,

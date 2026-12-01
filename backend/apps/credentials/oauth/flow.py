@@ -11,10 +11,10 @@ from urllib.parse import urlencode, urlparse
 from django.conf import settings
 from django.utils import timezone
 
+from apps.credentials.exceptions import OAuthError
+from apps.credentials.models import McpOAuthAuthorizationState
 from common.utils import encrypt_value
 
-from ..exceptions import OAuthError
-from ..models import McpOAuthAuthorizationState
 from . import transport
 from .discovery import discover, register_client, validated_scope
 from .metadata import (

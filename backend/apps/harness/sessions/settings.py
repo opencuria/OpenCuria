@@ -8,21 +8,21 @@ from __future__ import annotations
 
 import uuid
 
-from apps.plugins.skills import PluginSkillService
-from apps.runners.services.workspace_admission import WorkspaceAdmissionService
-from common.exceptions import NotFoundError
-
-from ..agents.definitions import normalize_mode
-from ..engines.catalog import (
+from apps.harness.agents.definitions import normalize_mode
+from apps.harness.engines.catalog import (
     DEFAULT_CLAUDE_MODEL,
     normalize_claude_effort,
     normalize_claude_model,
 )
-from ..engines.codex.catalog import codex_provider
-from ..engines.service import EngineCatalogService
-from ..models import HarnessSession
-from ..providers.models_catalog import normalize_reasoning_effort
-from ..services import AgentConfigService, ProviderConfigService
+from apps.harness.engines.codex.catalog import codex_provider
+from apps.harness.engines.service import EngineCatalogService
+from apps.harness.models import HarnessSession
+from apps.harness.providers.models_catalog import normalize_reasoning_effort
+from apps.harness.services import AgentConfigService, ProviderConfigService
+from apps.plugins.skills import PluginSkillService
+from apps.runners.services.workspace_admission import WorkspaceAdmissionService
+from common.exceptions import NotFoundError
+
 from .events import ConversationEvents
 from .session_repository import HarnessSessionRepository
 

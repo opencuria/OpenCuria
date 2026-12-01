@@ -6,9 +6,7 @@ import uuid
 
 from django.db import models
 
-from ..enums import (
-    RunnerStatus,
-)
+from apps.runners.enums import RunnerStatus
 
 
 class Runner(models.Model):

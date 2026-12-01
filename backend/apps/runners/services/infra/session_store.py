@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ..session_state import InteractiveSessionState
+    from apps.runners.services.session_state import InteractiveSessionState
 
 
 class SessionStoreService:

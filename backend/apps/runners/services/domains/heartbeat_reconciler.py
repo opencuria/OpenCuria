@@ -11,28 +11,26 @@ from asgiref.sync import async_to_sync, sync_to_async
 from django.utils import timezone
 
 from apps.credentials.services import CredentialSvc
+from apps.runners.enums import WorkspaceStatus
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from common.exceptions import ConflictError
-
-from ...enums import WorkspaceStatus
-from ...exceptions import RunnerOfflineError, WorkspaceStateError
 
 # Forward references remain quoted to keep model imports typing-only.
 # ruff: noqa: UP037
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
-    from ...models.runners import Runner
-    from ...models.workspaces import (
-        Task,
-        WorkspaceProcess,
-    )
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Task, WorkspaceProcess
 
 if TYPE_CHECKING:
-    from ...repositories.runners import RunnerRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..domains.process_state import ProcessStateService
-    from ..domains.runner_lifecycle import RunnerLifecycleService
-    from ..domains.workspace_lifecycle import WorkspaceLifecycleService
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.session_store import SessionStoreService
+    from apps.runners.repositories.runners import RunnerRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.domains.process_state import ProcessStateService
+    from apps.runners.services.domains.runner_lifecycle import RunnerLifecycleService
+    from apps.runners.services.domains.workspace_lifecycle import (
+        WorkspaceLifecycleService,
+    )
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.infra.session_store import SessionStoreService
 
 logger = logging.getLogger(__name__)
 

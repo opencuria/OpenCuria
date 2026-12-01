@@ -14,16 +14,16 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.agents.definitions import get_agent, normalize_mode
+from apps.harness.computer_use.session_host import session_hosts
+from apps.harness.interactions.service import InteractionService
+from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.providers.models_catalog import normalize_reasoning_effort
+from apps.harness.services import AgentConfigService
 from apps.plugins.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 
-from ..agents.definitions import get_agent, normalize_mode
-from ..computer_use.session_host import session_hosts
-from ..interactions.service import InteractionService
-from ..models import HarnessMessage, HarnessSession
-from ..providers.models_catalog import normalize_reasoning_effort
-from ..services import AgentConfigService
 from .access import SessionAccessService
 from .conversations import ConversationService
 from .events import ConversationEvents
@@ -110,7 +110,7 @@ class SessionLifecycle:
                     model = model or parent_session.model
                     if skill_ids is None:
                         skill_ids = list(parent_session.skill_ids or [])
-        from ..engines.catalog import (
+        from apps.harness.engines.catalog import (
             DEFAULT_CLAUDE_EFFORT,
             DEFAULT_CLAUDE_MODEL,
             ENGINE_IDS,
@@ -152,8 +152,8 @@ class SessionLifecycle:
             )
         codex_provider_id = None
         if engine_id == "codex":
-            from ..engines.codex.catalog import codex_provider
-            from ..engines.service import EngineCatalogService
+            from apps.harness.engines.codex.catalog import codex_provider
+            from apps.harness.engines.service import EngineCatalogService
 
             if user_id is None:
                 raise AuthenticationError("A user is required for Codex authorization")
@@ -217,7 +217,9 @@ class SessionLifecycle:
                         "Codex uses the selected provider account, not connection_id"
                     )
             else:
-                from ..provider_accounts.service import ProviderAccountService
+                from apps.harness.provider_accounts.service import (
+                    ProviderAccountService,
+                )
 
                 accounts = ProviderAccountService()
                 if connection_id is not None:
@@ -293,7 +295,7 @@ class SessionLifecycle:
         if model is not None and model.strip():
             normalized_model = model.strip()
             if getattr(session, "harness_id", "native") == "claude":
-                from ..engines.catalog import normalize_claude_model
+                from apps.harness.engines.catalog import normalize_claude_model
 
                 normalized_model = normalize_claude_model(normalized_model)
         if getattr(session, "harness_id", "native") == "codex":
@@ -312,7 +314,7 @@ class SessionLifecycle:
             and reasoning_effort.strip()
         ):
             if getattr(session, "harness_id", "native") == "claude":
-                from ..engines.catalog import normalize_claude_effort
+                from apps.harness.engines.catalog import normalize_claude_effort
 
                 normalized_effort = normalize_claude_effort(reasoning_effort)
             else:
@@ -351,7 +353,9 @@ class SessionLifecycle:
                     organization_id=organization_id or session.organization_id,
                 )
             if getattr(session, "harness_id", "native") == "claude":
-                from ..engines.claude.runtime_state import validate_claude_skills
+                from apps.harness.engines.claude.runtime_state import (
+                    validate_claude_skills,
+                )
 
                 validate_claude_skills(effective_skill_bodies)
         stored = await sync_to_async(self.ports.messages.list_for_session)(session.id)
@@ -465,7 +469,7 @@ class SessionLifecycle:
         )
         ports.interactions.cancel_waiters(permission_ids, question_ids)
         if getattr(session, "harness_id", "native") != "native":
-            from ..engines.codex.catalog import codex_provider
+            from apps.harness.engines.codex.catalog import codex_provider
 
             session.external_session_id = ""
             session.engine_state = (

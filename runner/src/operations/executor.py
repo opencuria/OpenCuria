@@ -9,8 +9,9 @@ from typing import Any
 
 import structlog
 
-from ..runtime.base import TEMPORARY_GUEST_PREFIXES
-from ..runtime.recovery import RecoveryConflictError, disk_helpers_active
+from src.runtime.base import TEMPORARY_GUEST_PREFIXES
+from src.runtime.recovery import RecoveryConflictError, disk_helpers_active
+
 from .commands import CommandHandler
 from .context import active_operation
 from .journal import Journal

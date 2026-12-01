@@ -12,15 +12,16 @@ from typing import Any
 
 import structlog
 
-from ....models import DesktopSession, WorkspaceInfo
-from ....runtime.base import (
+from src.models import DesktopSession, WorkspaceInfo
+from src.runtime.base import (
     CLIPBOARD_OUTPUT_LIMIT,
     COMMAND_OUTPUT_LIMIT,
     PROBE_OUTPUT_LIMIT,
     RuntimeBackend,
 )
-from ...capture_fence import CaptureFence
-from ...workspace_helpers import KeyedLockMap
+from src.services.capture_fence import CaptureFence
+from src.services.workspace_helpers import KeyedLockMap
+
 from .lease_store import DesktopLeaseStore
 
 logger = structlog.get_logger(__name__)

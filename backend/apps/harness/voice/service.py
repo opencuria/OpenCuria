@@ -15,17 +15,17 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.access.runner_accessor import create_harness_accessor
+from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.provider_accounts.validation import provider_private_hosts
+from apps.harness.providers.base import ChatOptions, LLMMessage
+from apps.harness.providers.model_ref import parse_model_ref
+from apps.harness.providers.openrouter import DEFAULT_BASE_URL
+from apps.harness.repositories import AgentConfigRepository, ProviderConfigRepository
+from apps.harness.services import ProviderConfigService
 from apps.runners.services import get_runner_service
 from common.exceptions import ConflictError
 
-from ..access.runner_accessor import create_harness_accessor
-from ..provider_accounts.service import ProviderAccountService
-from ..provider_accounts.validation import provider_private_hosts
-from ..providers.base import ChatOptions, LLMMessage
-from ..providers.model_ref import parse_model_ref
-from ..providers.openrouter import DEFAULT_BASE_URL
-from ..repositories import AgentConfigRepository, ProviderConfigRepository
-from ..services import ProviderConfigService
 from .provider import VoiceAccount, VoiceProvider
 from .recording_timeline import render_recording_timeline
 from .schemas import (

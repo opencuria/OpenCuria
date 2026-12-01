@@ -13,12 +13,13 @@ import asyncssh
 import libvirt
 import structlog
 
-from ..base import (
+from src.runtime.base import (
     PROBE_OUTPUT_LIMIT,
     RuntimeInventory,
     RuntimeWorkspaceInfo,
     StorageResource,
 )
+
 from .guest_os import LINUX
 from .host import workspace_status
 from .lifecycle import QemuLifecycle

@@ -5,10 +5,10 @@ from __future__ import annotations
 import re
 from urllib.parse import urlparse
 
+from apps.credentials.exceptions import OAuthError
+from apps.credentials.models import McpOAuthClientRegistration
 from common.utils import encrypt_value
 
-from ..exceptions import OAuthError
-from ..models import McpOAuthClientRegistration
 from . import transport
 from .metadata import validate_oauth_server_url
 from .repositories import McpOAuthRepository

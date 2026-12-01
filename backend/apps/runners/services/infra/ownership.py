@@ -9,18 +9,17 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
+from apps.runners.enums import WorkspaceStatus
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from common.exceptions import ConflictError
 
-from ...enums import WorkspaceStatus
-from ...exceptions import RunnerOfflineError, WorkspaceStateError
+if TYPE_CHECKING:
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Workspace
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ...models.workspaces import Workspace
-
-if TYPE_CHECKING:
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..session_state import InteractiveSessionState
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.session_state import InteractiveSessionState
 
 logger = logging.getLogger(__name__)
 

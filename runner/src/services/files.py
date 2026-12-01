@@ -20,13 +20,14 @@ from collections.abc import Callable
 
 import structlog
 
-from ..models import WorkspaceInfo
-from ..runtime.base import (
+from src.models import WorkspaceInfo
+from src.runtime.base import (
     COMMAND_OUTPUT_LIMIT,
     PROBE_OUTPUT_LIMIT,
     RuntimeBackend,
     base64_output_limit,
 )
+
 from .capture_fence import CaptureFence, live_interaction
 from .editor_protocol import EDITOR_FILE_SCRIPT, EDITOR_MAX_BYTES, editor_command
 from .workspace_helpers import sanitize_path as _sanitize_path

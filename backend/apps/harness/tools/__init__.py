@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from ..access.guest import LINUX_GUEST, GuestPlatform
+from apps.harness.access.guest import LINUX_GUEST, GuestPlatform
+
 from .base import ToolRegistry
 from .files import EditTool, ReadTool, WriteTool
 from .process import (

@@ -17,15 +17,14 @@ from django.db.models import (
 )
 
 from apps.organizations.models import Organization
-
-from ..locking import lock_runner
-from ..models.images import (
+from apps.runners.locking import lock_runner
+from apps.runners.models.images import (
     CapturedImage,
     ImageBuildJob,
     ImageDeletionRequest,
     ImageInstance,
 )
-from ..models.workspaces import Workspace
+from apps.runners.models.workspaces import Workspace
 
 PIN_TERMINAL_STATUSES = ["deleted", "removed"]
 

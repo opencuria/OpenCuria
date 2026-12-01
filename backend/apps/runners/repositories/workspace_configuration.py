@@ -11,11 +11,11 @@ from typing import Any
 from django.db import transaction
 from django.db.models import prefetch_related_objects
 
+from apps.runners.locking import lock_runner
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.workspaces import Workspace
 from common.exceptions import NotFoundError
 
-from ..locking import lock_runner
-from ..models.images import ImageInstance
-from ..models.workspaces import Workspace
 from .image_generations import ImageGenerationRepository
 from .processes import WorkspaceProcessRepository
 from .workspaces import WorkspaceRepository

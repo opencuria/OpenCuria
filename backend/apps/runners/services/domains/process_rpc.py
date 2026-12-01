@@ -8,15 +8,14 @@ from typing import TYPE_CHECKING
 
 import structlog
 
+from apps.runners.services.infra.rpc_registry import PendingProcessRequest
 from common.exceptions import ConflictError
 
-from ..infra.rpc_registry import PendingProcessRequest
-
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ..infra.ownership import OwnershipService
-    from ..infra.rpc_registry import RpcRegistryService
-    from ..ports import RunnerTransport
+    from apps.runners.models.runners import Runner
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.infra.rpc_registry import RpcRegistryService
+    from apps.runners.services.ports import RunnerTransport
 
 logger = structlog.get_logger(__name__)
 

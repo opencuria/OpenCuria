@@ -7,14 +7,14 @@ import asyncio
 import aiohttp
 import socketio
 
-from ...config import RunnerSettings
-from ...operations.executor import OperationExecutor
-from ...runtime.display_stream import novnc_file
-from ...service import WorkspaceService
-from ...services.system_metrics import SystemMetricsCollector
-from ..base import Interface
-from ..desktop_proxy import DesktopProxy
-from ..file_transfers import UploadTransfers
+from src.config import RunnerSettings
+from src.interfaces.base import Interface
+from src.interfaces.desktop_proxy import DesktopProxy
+from src.interfaces.file_transfers import UploadTransfers
+from src.operations.executor import OperationExecutor
+from src.runtime.display_stream import novnc_file
+from src.service import WorkspaceService
+from src.services.system_metrics import SystemMetricsCollector
 
 #: Largest Socket.IO message (one WebSocket frame) between runner and backend
 #: in either direction. Must match ``SOCKETIO_MAX_FRAME_BYTES`` in

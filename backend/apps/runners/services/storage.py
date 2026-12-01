@@ -8,11 +8,11 @@ import json
 from asgiref.sync import sync_to_async
 
 from apps.organizations.services import OrganizationService
+from apps.runners.repositories.inventory import InventoryRepository
+from apps.runners.repositories.runners import RunnerRepository
 from common.exceptions import NotFoundError
 from common.user_labels import private_workspace_name
 
-from ..repositories.inventory import InventoryRepository
-from ..repositories.runners import RunnerRepository
 from .activity import ActivityService
 from .inventory_inspection import InventoryInspectionService
 

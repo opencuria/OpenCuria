@@ -13,15 +13,15 @@ from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.runs.events import publish_assistant_run_finished
 from apps.harness.sessions.activity import ConversationActivityService
+from apps.notifications.delivery import NotificationDelivery
+from apps.notifications.encryption import ACTIVITY_PADDED_SIZE
+from apps.notifications.messages import encode
+from apps.notifications.models import PushDelivery
+from apps.notifications.outbox import NotificationOutbox
+from apps.notifications.schemas import DeviceRegistrationIn
+from apps.notifications.services import NotificationService
 from apps.organizations.models import Organization
 
-from ..delivery import NotificationDelivery
-from ..encryption import ACTIVITY_PADDED_SIZE
-from ..messages import encode
-from ..models import PushDelivery
-from ..outbox import NotificationOutbox
-from ..schemas import DeviceRegistrationIn
-from ..services import NotificationService
 from .conftest import fake_proxy, finish, registration
 
 pytestmark = pytest.mark.django_db

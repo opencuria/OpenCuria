@@ -12,7 +12,8 @@ from datetime import datetime, timedelta
 
 from django.utils import timezone
 
-from ..models import HarnessMessage, HarnessSession
+from apps.harness.models import HarnessMessage, HarnessSession
+
 from .activity_repository import ConversationActivityRepository
 
 

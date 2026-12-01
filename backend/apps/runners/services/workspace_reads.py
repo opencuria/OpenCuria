@@ -15,15 +15,15 @@ from typing import Any
 from apps.credentials.services import CredentialSvc
 from apps.licensing.admission import WindowsLicenseAdmission
 from apps.plugins.workspace_selection import WorkspacePluginService
-
-from ..disk_usage import WorkspaceDiskUsage
-from ..enums import RunnerStatus, WorkspaceStatus
-from ..guest_os import WINDOWS, normalize_guest_os
-from ..models.workspaces import Workspace
-from ..repositories.workspace_configuration import (
+from apps.runners.disk_usage import WorkspaceDiskUsage
+from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.guest_os import WINDOWS, normalize_guest_os
+from apps.runners.models.workspaces import Workspace
+from apps.runners.repositories.workspace_configuration import (
     WorkspaceReadRelations,
     WorkspaceReadRepository,
 )
+
 from .image_versions import ImageVersionService
 
 

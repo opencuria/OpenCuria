@@ -14,13 +14,8 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from apps.organizations.services import OrganizationService
-from common.api_errors import api_key_permission_denied
-from common.exceptions import AuthenticationError, NotFoundError
-from common.request_context import get_organization_id
-
-from ..providers.base import ProviderError
-from ..schemas import (
+from apps.harness.providers.base import ProviderError
+from apps.harness.schemas import (
     ChatGPTOAuthCancelIn,
     ChatGPTOAuthStartIn,
     ChatGPTOAuthStartOut,
@@ -29,6 +24,11 @@ from ..schemas import (
     ProviderAccountOut,
     ProviderSelectionIn,
 )
+from apps.organizations.services import OrganizationService
+from common.api_errors import api_key_permission_denied
+from common.exceptions import AuthenticationError, NotFoundError
+from common.request_context import get_organization_id
+
 from .management import ProviderAccountManagementService
 from .oauth import ProviderOAuthService
 from .service import ProviderAccountService

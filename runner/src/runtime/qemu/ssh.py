@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 import asyncssh
 import structlog
 
-from ...config import RunnerSettings
+from src.config import RunnerSettings
+
 from .guest_os import GuestBootstrapError, guest_for
 from .network import QemuNetwork
 

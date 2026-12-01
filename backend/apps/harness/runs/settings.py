@@ -12,18 +12,17 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from common.exceptions import AuthenticationError, NotFoundError
-
-from ..engines.catalog import (
+from apps.harness.engines.catalog import (
     ENGINE_IDS,
     normalize_claude_effort,
     normalize_claude_model,
 )
-from ..engines.connections import EngineConnectionService
-from ..engines.service import EngineCatalogService
-from ..harness_service import HarnessService, get_harness_service
-from ..models import HarnessSession
-from ..providers.models_catalog import normalize_reasoning_effort
+from apps.harness.engines.connections import EngineConnectionService
+from apps.harness.engines.service import EngineCatalogService
+from apps.harness.harness_service import HarnessService, get_harness_service
+from apps.harness.models import HarnessSession
+from apps.harness.providers.models_catalog import normalize_reasoning_effort
+from common.exceptions import AuthenticationError, NotFoundError
 
 
 class RunSettingsService:

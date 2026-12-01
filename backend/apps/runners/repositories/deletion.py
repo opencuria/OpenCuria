@@ -5,19 +5,16 @@ from __future__ import annotations
 from django.db import transaction
 from django.utils import timezone
 
-from common.exceptions import ConflictError
-
-from ..models.images import (
+from apps.runners.models.images import (
     CapturedImage,
     ImageBuildJob,
     ImageDefinition,
     ImageDeletionRequest,
     ImageInstance,
 )
-from ..models.workspaces import (
-    Task,
-    Workspace,
-)
+from apps.runners.models.workspaces import Task, Workspace
+from common.exceptions import ConflictError
+
 from .deletion_graph import DONE, DeletionGraphRepository
 from .image_generations import ImageGenerationRepository
 

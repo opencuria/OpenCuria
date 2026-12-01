@@ -6,8 +6,9 @@ from typing import Any
 
 from django.conf import settings
 
-from ..providers.openai_compatible import validate_base_url
-from ..providers.openrouter import DEFAULT_BASE_URL
+from apps.harness.providers.openai_compatible import validate_base_url
+from apps.harness.providers.openrouter import DEFAULT_BASE_URL
+
 from .models import ProviderConnection, ProviderType
 
 CLAUDE_AGENT = "claude-agent"

@@ -13,8 +13,9 @@ from pathlib import Path
 import libvirt
 import structlog
 
-from ...config import RunnerSettings
-from ..diagnostics import IMAGE_INVALID, OperationRejectedError
+from src.config import RunnerSettings
+from src.runtime.diagnostics import IMAGE_INVALID, OperationRejectedError
+
 from .guest_os import (
     GUEST_OS_VALUES,
     LINUX,

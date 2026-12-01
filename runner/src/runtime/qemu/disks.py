@@ -14,13 +14,14 @@ from pathlib import Path
 
 import structlog
 
-from ..diagnostics import (
+from src.runtime.diagnostics import (
     DISK_BELOW_IMAGE_MINIMUM,
     IMAGE_INVALID,
     IMAGE_UNAVAILABLE,
     WORKSPACE_EXISTS,
     OperationRejectedError,
 )
+
 from .guest_os import LINUX, GuestOS, SeedSpec, guest_for
 from .host import QemuHost
 from .storage import FILE_MODE, IMAGE_FILE_MODE

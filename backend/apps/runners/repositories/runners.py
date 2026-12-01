@@ -10,18 +10,12 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from apps.runners.enums import RunnerStatus
+from apps.runners.locking import lock_runner
+from apps.runners.models.images import ImageBuildJob, ImageInstance
+from apps.runners.models.runners import Runner, RunnerSystemMetrics
+from apps.runners.models.workspaces import Workspace
 from common.exceptions import ConflictError
-
-from ..enums import (
-    RunnerStatus,
-)
-from ..locking import lock_runner
-from ..models.images import ImageBuildJob, ImageInstance
-from ..models.runners import (
-    Runner,
-    RunnerSystemMetrics,
-)
-from ..models.workspaces import Workspace
 
 
 class RunnerRepository:

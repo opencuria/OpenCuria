@@ -6,15 +6,16 @@ import base64
 
 from pydantic import BaseModel, Field
 
-from ..access.base import RunnerAccessorError, sanitize_harness_path
-from ..access.guest import guest_of
-from ..media.formats import (
+from apps.harness.access.base import RunnerAccessorError, sanitize_harness_path
+from apps.harness.access.guest import guest_of
+from apps.harness.media.formats import (
     SUPPORTED_IMAGE_MIMES,
     is_pdf_attachment,
     sniff_attachment_mime,
 )
-from ..media.image_preview import image_path_notice, prepare_image
-from ..media.limits import MAX_MEDIA_INGEST_BYTES
+from apps.harness.media.image_preview import image_path_notice, prepare_image
+from apps.harness.media.limits import MAX_MEDIA_INGEST_BYTES
+
 from .base import Tool, ToolContext, ToolError, ToolResult
 from .file_diffs import build_patch_metadata
 from .file_locks import get_lock

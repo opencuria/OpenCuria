@@ -12,22 +12,16 @@ from typing import Any
 
 import structlog
 
-from ...access.base import (
+from apps.harness.access.base import (
     HARNESS_WORKSPACE_ROOT,
     WorkspaceAccessor,
     sanitize_exec_workdir,
 )
-from ...access.guest import guest_of
-from ...agents.definitions import AgentDefinition, get_agent
-from ...constants import DEFAULT_MAX_DEPTH
-from ...permissions.evaluator import DEFAULT_GLOBAL_RULES, PermissionEvaluator
-from ...prompts.composer import ComposedPrompt
-from ...prompts.opencuria import opencuria_context
-from ...providers.base import LLMMessage, Usage
-from ...redaction import StreamingRedactor, redact_text, redact_value
-from ...tools.base import ToolRegistry, ToolResult
-from ..base import RunOptions, RunResult
-from ..catalog import (
+from apps.harness.access.guest import guest_of
+from apps.harness.agents.definitions import AgentDefinition, get_agent
+from apps.harness.constants import DEFAULT_MAX_DEPTH
+from apps.harness.engines.base import RunOptions, RunResult
+from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
     CLAUDE_CODE_CLI_VERSION,
     CLAUDE_ULTRACODE_EFFORT,
@@ -35,6 +29,13 @@ from ..catalog import (
     normalize_claude_effort,
     resolve_claude_sdk_model,
 )
+from apps.harness.permissions.evaluator import DEFAULT_GLOBAL_RULES, PermissionEvaluator
+from apps.harness.prompts.composer import ComposedPrompt
+from apps.harness.prompts.opencuria import opencuria_context
+from apps.harness.providers.base import LLMMessage, Usage
+from apps.harness.redaction import StreamingRedactor, redact_text, redact_value
+from apps.harness.tools.base import ToolRegistry, ToolResult
+
 from .events import StepState, WorkflowRun
 from .message_projection import FileSnapshot, NativeFileChangeTracker
 from .message_projector import ClaudeMessageProjector
@@ -190,7 +191,7 @@ class ClaudeEngine(
     async def _send(self, event: dict[str, Any]) -> None:
         """Forward a root event without letting observer failures abort a run."""
         if event.get("type") == "subtask_finished" and event.get("parent_tool_use_id"):
-            from ...mcp_client.scopes import close_desktop_agent_scope
+            from apps.harness.mcp_client.scopes import close_desktop_agent_scope
 
             await close_desktop_agent_scope(
                 self.tools, f"claude:{event['parent_tool_use_id']}"
@@ -422,7 +423,7 @@ class ClaudeEngine(
         transport = None
         run_error: BaseException | None = None
         try:
-            from ...computer_use.desktop_leases import DesktopLease
+            from apps.harness.computer_use.desktop_leases import DesktopLease
 
             owner_task = asyncio.current_task()
             lease = DesktopLease(

@@ -73,7 +73,7 @@ async def build_task_result(
 ) -> ToolResult:
     """Build a bounded child result, preserving the full answer when clipped."""
     if agent == "computeruse":
-        from ..computer_use.recordings import (
+        from apps.harness.computer_use.recordings import (
             extract_recording_path,
             truncate_task_output,
         )

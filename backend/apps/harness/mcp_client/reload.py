@@ -19,11 +19,11 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.tools.base import ToolRegistry
+from apps.harness.tools.skill import SkillCatalog
 from apps.plugins.runtime import PluginCredentialConfigError
 from apps.plugins.runtime_snapshot import PreparedPluginRuntime
 
-from ..tools.base import ToolRegistry
-from ..tools.skill import SkillCatalog
 from .runtime import McpRuntime, RuntimeChange
 
 log = structlog.get_logger(__name__)

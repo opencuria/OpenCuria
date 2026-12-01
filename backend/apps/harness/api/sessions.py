@@ -9,12 +9,7 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from apps.organizations.services import OrganizationService
-from common.api_errors import api_key_permission_denied
-from common.exceptions import AuthenticationError, ConflictError, NotFoundError
-from common.request_context import get_organization_id
-
-from ..schemas import (
+from apps.harness.schemas import (
     HarnessForkIn,
     HarnessMessageEditIn,
     HarnessMessageIn,
@@ -27,9 +22,14 @@ from ..schemas import (
     session_to_out,
     session_to_out_with_unread,
 )
-from ..sessions.access import SessionAccessService
-from ..sessions.conversations import ConversationService
-from ..sessions.settings import SessionSettingsService
+from apps.harness.sessions.access import SessionAccessService
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.settings import SessionSettingsService
+from apps.organizations.services import OrganizationService
+from common.api_errors import api_key_permission_denied
+from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+from common.request_context import get_organization_id
+
 from . import common
 
 session_router = Router(tags=["harness"])

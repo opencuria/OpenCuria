@@ -12,15 +12,8 @@ from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
 from apps.plugins.workspace_selection import WorkspacePluginService
-from common.api_errors import api_key_permission_denied, error_status
-from common.exceptions import AuthenticationError, ConflictError, NotFoundError
-from common.request_context import get_organization_id
-from common.schemas import ErrorOut
-
-from ..exceptions import (
-    RunnerOfflineError,
-)
-from ..schemas.images import (
+from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.schemas.images import (
     CapturedImageOut,
     CapturedImageUpdateIn,
     ImageDeletionIn,
@@ -29,7 +22,12 @@ from ..schemas.images import (
     WorkspaceFromImageInstanceIn,
     WorkspaceFromImageInstanceOut,
 )
-from ..services import get_runner_service
+from apps.runners.services import get_runner_service
+from common.api_errors import api_key_permission_denied, error_status
+from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+from common.request_context import get_organization_id
+from common.schemas import ErrorOut
+
 from .common import (
     get_owned_workspace_async,
     require_org_membership_async,
@@ -45,7 +43,7 @@ image_instance_router = Router(tags=["image-instances"])
 
 
 def _deletion_response(request, action, *args):
-    from ..services.deletion import DeletionService
+    from apps.runners.services.deletion import DeletionService
 
     if not check_api_key_permission(request, APIKeyPermission.IMAGES_DELETE):
         return api_key_permission_denied(APIKeyPermission.IMAGES_DELETE.value)
@@ -126,7 +124,7 @@ def list_captured_images(request: HttpRequest):
         return api_key_permission_denied(APIKeyPermission.IMAGES_READ.value)
     org_id = get_organization_id(request)
     OrganizationService().require_membership(request.user, org_id)
-    from ..services.image_versions import ImageVersionService
+    from apps.runners.services.image_versions import ImageVersionService
 
     views = ImageVersionService().list_captured_images(request.user, org_id)
     return Status(200, [captured_image_to_out(view) for view in views])
@@ -144,7 +142,7 @@ def rename_captured_image(
         return api_key_permission_denied(APIKeyPermission.IMAGES_CREATE.value)
     org_id = get_organization_id(request)
     OrganizationService().require_membership(request.user, org_id)
-    from ..services.image_versions import ImageVersionService
+    from apps.runners.services.image_versions import ImageVersionService
 
     try:
         view = ImageVersionService().rename_captured_image(
@@ -178,7 +176,7 @@ async def create_workspace_from_captured_image(
         return api_key_permission_denied(APIKeyPermission.PLUGINS_WRITE.value)
     org_id = get_organization_id(request)
     await require_org_membership_async(request, org_id)
-    from ..services.image_versions import ImageVersionService
+    from apps.runners.services.image_versions import ImageVersionService
 
     service = get_runner_service()
     try:

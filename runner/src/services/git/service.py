@@ -6,8 +6,9 @@ import asyncio
 import uuid
 from typing import Any
 
-from ...runtime.base import RuntimeBackend
-from ..capture_fence import live_interaction
+from src.runtime.base import RuntimeBackend
+from src.services.capture_fence import live_interaction
+
 from .branches import GitBranchOps
 from .commands import build_git_env, github_askpass_context
 from .diffs import GitDiffs

@@ -12,7 +12,8 @@ import struct
 import libvirt
 import structlog
 
-from ..base import CLIPBOARD_OUTPUT_LIMIT
+from src.runtime.base import CLIPBOARD_OUTPUT_LIMIT
+
 from .guest_exec import QemuGuestExec
 from .guest_os import WINDOWS_STATE_DIR
 

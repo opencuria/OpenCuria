@@ -8,14 +8,14 @@ import pytest
 from django.apps import apps
 from django.core.exceptions import ImproperlyConfigured
 
+from apps.notifications.configuration import get_push_settings
+from apps.notifications.delivery import NotificationDelivery
+from apps.notifications.models import MobileDevice, PushDelivery
+from apps.notifications.outbox import NotificationOutbox
+from apps.notifications.proxy import DeliveryResult
+from apps.notifications.services import NotificationService
 from apps.organizations.models import Membership, Organization
 
-from ..configuration import get_push_settings
-from ..delivery import NotificationDelivery
-from ..models import MobileDevice, PushDelivery
-from ..outbox import NotificationOutbox
-from ..proxy import DeliveryResult
-from ..services import NotificationService
 from .conftest import PROXY_URL, fake_proxy, finish, registration
 
 

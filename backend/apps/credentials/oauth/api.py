@@ -12,11 +12,11 @@ from ninja import Router, Schema, Status
 
 from apps.accounts.api_auth import JWTAuth, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from apps.credentials.exceptions import OAuthError
 from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 
-from ..exceptions import OAuthError
 from .flow import frontend_return_url, state_cookie_name
 from .service import CredentialOAuthSvc
 

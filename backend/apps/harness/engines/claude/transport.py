@@ -19,8 +19,12 @@ try:  # The SDK is installed by the engine deployment, not the base harness.
 except ImportError:  # Keep native-engine imports usable before SDK installation.
     _SdkTransport = object  # type: ignore[assignment,misc]
 
-from ...access.base import StreamClosedError, WorkspaceAccessor, WorkspaceByteStream
-from ...access.guest import guest_of
+from apps.harness.access.base import (
+    StreamClosedError,
+    WorkspaceAccessor,
+    WorkspaceByteStream,
+)
+from apps.harness.access.guest import guest_of
 
 MAX_JSON_LINE_BYTES = 8 * 1024 * 1024
 

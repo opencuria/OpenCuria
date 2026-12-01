@@ -10,42 +10,39 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 
 from apps.licensing.admission import WindowsLicenseAdmission
-from common.exceptions import ConflictError, NotFoundError
-from common.utils import generate_uuid
-
-from ...desktop import (
+from apps.runners.desktop import (
     DEFAULT_DESKTOP_HEIGHT,
     DEFAULT_DESKTOP_WIDTH,
     validate_desktop_geometry,
 )
-from ...enums import (
-    TaskType,
-)
-from ...exceptions import (
-    RunnerOfflineError,
-)
-from ...provisioning import (
+from apps.runners.enums import TaskType
+from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.provisioning import (
     clones_image_instance,
     disk_size_for,
     provisioning_command,
     validate_repository_urls,
 )
-from ..qemu_resources import resolve_qemu_resources, validate_runner_qemu_limits
-from ..windows_activation import windows_activation_payload
-from ..workspace_capacity import WorkspaceCapacityService
-from ..workspace_configuration import WorkspaceConfigurationService
+from apps.runners.services.qemu_resources import (
+    resolve_qemu_resources,
+    validate_runner_qemu_limits,
+)
+from apps.runners.services.windows_activation import windows_activation_payload
+from apps.runners.services.workspace_capacity import WorkspaceCapacityService
+from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from common.exceptions import ConflictError, NotFoundError
+from common.utils import generate_uuid
+
 from .workspace_lifecycle import task_workspace_operation
 
 if TYPE_CHECKING:
-    from ...models.images import ImageInstance
-    from ...models.runners import Runner
-    from ...models.workspaces import (
-        Task,
-        Workspace,
-    )
-    from ...repositories.images import ImageInstanceRepository
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.task_dispatch import TaskDispatchService
+    from apps.runners.models.images import ImageInstance
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Task, Workspace
+    from apps.runners.repositories.images import ImageInstanceRepository
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.infra.task_dispatch import TaskDispatchService
+
     from .credential_sync import CredentialSyncService
 
 logger = logging.getLogger(__name__)

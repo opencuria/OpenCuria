@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import abc
 
-from ..service import WorkspaceService
+from src.service import WorkspaceService
 
 
 class Interface(abc.ABC):

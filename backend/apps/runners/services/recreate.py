@@ -12,22 +12,18 @@ from collections.abc import Callable
 import structlog
 
 from apps.licensing.admission import WindowsLicenseAdmission
-from common.exceptions import ConflictError, NotFoundError
-
-from ..enums import TaskType, WorkspaceStatus
-from ..models.images import ImageInstance
-from ..models.workspaces import (
-    Task,
-    Workspace,
-    WorkspaceRecreateRequest,
-)
-from ..provisioning import disk_size_for, provisioning_command
-from ..repositories.image_lines import ImageLineRepository
-from ..repositories.recreate import RecreateRepository
-from ..repositories.workspace_operations import (
+from apps.runners.enums import TaskType, WorkspaceStatus
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.workspaces import Task, Workspace, WorkspaceRecreateRequest
+from apps.runners.provisioning import disk_size_for, provisioning_command
+from apps.runners.repositories.image_lines import ImageLineRepository
+from apps.runners.repositories.recreate import RecreateRepository
+from apps.runners.repositories.workspace_operations import (
     REQUEST_TERMINAL_PHASES,
     WorkspaceOperationRepository,
 )
+from common.exceptions import ConflictError, NotFoundError
+
 from .workspace_capacity import WorkspaceCapacityService
 
 logger = structlog.get_logger("apps.runners.recreate_repository")

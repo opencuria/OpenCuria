@@ -10,13 +10,8 @@ from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from common.api_errors import api_key_permission_denied, error_status
-from common.exceptions import ConflictError, NotFoundError
-from common.request_context import get_organization_id
-from common.schemas import ErrorOut
-
-from ..desktop_tickets import DESKTOP_TICKET_MAX_AGE_SECONDS
-from ..schemas.workspaces import (
+from apps.runners.desktop_tickets import DESKTOP_TICKET_MAX_AGE_SECONDS
+from apps.runners.schemas.workspaces import (
     DesktopClipboardReadIn,
     DesktopClipboardReadOut,
     DesktopClipboardWriteIn,
@@ -30,7 +25,12 @@ from ..schemas.workspaces import (
     TerminalStartIn,
     TerminalStartOut,
 )
-from ..services import get_runner_service
+from apps.runners.services import get_runner_service
+from common.api_errors import api_key_permission_denied, error_status
+from common.exceptions import ConflictError, NotFoundError
+from common.request_context import get_organization_id
+from common.schemas import ErrorOut
+
 from .common import (
     get_owned_workspace_async,
 )

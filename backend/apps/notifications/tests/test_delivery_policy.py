@@ -13,13 +13,12 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.models import User
+from apps.notifications.delivery import NotificationDelivery
+from apps.notifications.models import MobileDevice, PushDelivery
+from apps.notifications.outbox import NotificationOutbox
+from apps.notifications.proxy import DeliveryResult
+from apps.notifications.worker import NotificationWorker
 from apps.organizations.models import Membership, Organization
-
-from ..delivery import NotificationDelivery
-from ..models import MobileDevice, PushDelivery
-from ..outbox import NotificationOutbox
-from ..proxy import DeliveryResult
-from ..worker import NotificationWorker
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

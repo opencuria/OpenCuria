@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from ..access.base import MissingAccessor
+from apps.harness.access.base import MissingAccessor
 
 if TYPE_CHECKING:
     from .base import ToolContext, ToolResult

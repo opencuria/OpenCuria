@@ -9,15 +9,14 @@ from asgiref.sync import sync_to_async
 from apps.harness.engines.service import EngineCatalogService
 from apps.harness.providers.base import ProviderError
 from apps.harness.sessions.conversations import ConversationService
+from apps.mcp_app import resolve
+from apps.mcp_app.context import ToolContext
+from apps.mcp_app.errors import ToolError
+from apps.mcp_app.registry import ToolSpec, registrar
+from apps.mcp_app.results import compact, paginate
+from apps.mcp_app.schema import OFFSET, enum, limit, obj, string
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError
-
-from .. import resolve
-from ..context import ToolContext
-from ..errors import ToolError
-from ..registry import ToolSpec, registrar
-from ..results import compact, paginate
-from ..schema import OFFSET, enum, limit, obj, string
 
 TOOLS: list[ToolSpec] = []
 tool = registrar(TOOLS)

@@ -13,12 +13,12 @@ from common import realtime
 from .terminal_sessions import load_runner_task
 
 if TYPE_CHECKING:
-    from ...repositories.lifecycle import TaskRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.ownership import OwnershipService
-    from ..infra.session_store import SessionStoreService
-    from ..ports import RunnerTransport
-    from ..session_state import InteractiveSessionState
+    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.infra.session_store import SessionStoreService
+    from apps.runners.services.ports import RunnerTransport
+    from apps.runners.services.session_state import InteractiveSessionState
 
 logger = logging.getLogger(__name__)
 

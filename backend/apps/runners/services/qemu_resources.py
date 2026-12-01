@@ -10,12 +10,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from apps.runners.guest_os import WINDOWS, guest_minimums, normalize_guest_os
 from common.exceptions import ConflictError
 
-from ..guest_os import WINDOWS, guest_minimums, normalize_guest_os
-
 if TYPE_CHECKING:
-    from ..models.runners import Runner
+    from apps.runners.models.runners import Runner
 
 
 def validate_runner_qemu_limits(runner: Runner) -> None:

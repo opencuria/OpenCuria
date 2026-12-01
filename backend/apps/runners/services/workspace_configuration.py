@@ -12,20 +12,19 @@ from apps.plugins.workspace_selection import (
     WorkspacePluginService,
 )
 from apps.runners.enums import TaskType
+from apps.runners.provisioning import disk_size_for
+from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.workspace_configuration import (
+    WorkspaceConfigurationRepository,
+)
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import generate_uuid
 
-from ..provisioning import disk_size_for
-from ..repositories.lifecycle import TaskRepository
-from ..repositories.workspace_configuration import WorkspaceConfigurationRepository
-from ..repositories.workspaces import WorkspaceRepository
 from .workspace_capacity import WorkspaceCapacityService
 
 if TYPE_CHECKING:
-    from ..models.workspaces import (
-        Task,
-        Workspace,
-    )
+    from apps.runners.models.workspaces import Task, Workspace
 
 
 class WorkspaceConfigurationService:

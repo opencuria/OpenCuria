@@ -17,14 +17,15 @@ from typing import Any
 
 import structlog
 
-from ..models import WorkspaceInfo
-from ..runtime.base import RuntimeBackend, WorkspaceConfig
-from ..runtime.diagnostics import (
+from src.models import WorkspaceInfo
+from src.runtime.base import RuntimeBackend, WorkspaceConfig
+from src.runtime.diagnostics import (
     CREDENTIAL_SCRUB_UNVERIFIED,
     IMAGE_UNAVAILABLE,
     INVALID_RESOURCES,
     OperationRejectedError,
 )
+
 from .capture_fence import CaptureFence, Method
 from .sessions.desktop.process import WorkspaceEndedEvidence
 from .workspace_helpers import redact_credentials

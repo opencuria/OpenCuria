@@ -61,7 +61,7 @@ class ProviderOAuthService:
         if len(resolved_label) > 255:
             raise ValueError("label must be at most 255 characters")
 
-        from ..providers.chatgpt_oauth import start_device_flow
+        from apps.harness.providers.chatgpt_oauth import start_device_flow
 
         flow_result = await start_device_flow()
         membership = await sync_to_async(self.organizations.require_active_membership)(
@@ -146,8 +146,11 @@ class ProviderOAuthService:
         device_auth_id, user_code = await sync_to_async(
             ProviderOAuthRepository.device_codes
         )(claimed)
-        from ..providers.base import ProviderError
-        from ..providers.chatgpt_oauth import OAuthError, poll_device_flow_once
+        from apps.harness.providers.base import ProviderError
+        from apps.harness.providers.chatgpt_oauth import (
+            OAuthError,
+            poll_device_flow_once,
+        )
 
         try:
             result = await poll_device_flow_once(device_auth_id, user_code)

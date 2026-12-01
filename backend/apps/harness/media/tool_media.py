@@ -18,7 +18,8 @@ from typing import Any
 
 import structlog
 
-from ..access.base import HARNESS_WORKSPACE_ROOT, WorkspaceAccessor
+from apps.harness.access.base import HARNESS_WORKSPACE_ROOT, WorkspaceAccessor
+
 from .formats import DATA_URL_RE
 from .image_preview import image_path_notice
 

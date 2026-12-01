@@ -13,7 +13,8 @@ from typing import Any
 
 import structlog
 
-from ..runtime.base import COMMAND_OUTPUT_LIMIT, RuntimeBackend
+from src.runtime.base import COMMAND_OUTPUT_LIMIT, RuntimeBackend
+
 from .files import build_tar_entries as _build_tar_entries_impl
 from .workspace_helpers import credential_path_helpers as _credential_path_helpers
 

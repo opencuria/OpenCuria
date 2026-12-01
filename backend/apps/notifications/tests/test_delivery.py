@@ -10,15 +10,15 @@ import structlog
 from django.utils import timezone
 
 from apps.harness.models import HarnessMessage
+from apps.notifications.delivery import NotificationDelivery
+from apps.notifications.models import MobileDevice, PushDelivery
+from apps.notifications.outbox import NotificationOutbox
+from apps.notifications.policy import CLAIM_LEASE, MAX_ATTEMPTS
+from apps.notifications.proxy import DeliveryResult
+from apps.notifications.repositories import NotificationRepository
+from apps.notifications.services import NotificationService
 from apps.organizations.models import Membership
 
-from ..delivery import NotificationDelivery
-from ..models import MobileDevice, PushDelivery
-from ..outbox import NotificationOutbox
-from ..policy import CLAIM_LEASE, MAX_ATTEMPTS
-from ..proxy import DeliveryResult
-from ..repositories import NotificationRepository
-from ..services import NotificationService
 from .conftest import fake_proxy, finish, registration, sent
 
 pytestmark = pytest.mark.django_db(transaction=True)

@@ -5,12 +5,12 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 
+from apps.harness.engines.base import RunOptions
+from apps.harness.providers.base import ProviderAdapter
+from apps.harness.small_model_service import build_small_model_runner
 from apps.runners.services import RunnerService, get_runner_service
 from common.exceptions import ConflictError
 
-from ..engines.base import RunOptions
-from ..providers.base import ProviderAdapter
-from ..small_model_service import build_small_model_runner
 from .prompt import (
     STYLE_SUBJECTS,
     build_commit_message_prompt,

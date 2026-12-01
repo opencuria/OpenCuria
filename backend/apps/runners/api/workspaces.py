@@ -13,15 +13,8 @@ from apps.accounts.models import APIKeyPermission
 from apps.credentials.services import CredentialSvc
 from apps.organizations.services import OrganizationService
 from apps.plugins.workspace_selection import WorkspacePluginService
-from common.api_errors import api_key_permission_denied, error_status
-from common.exceptions import ConflictError, NotFoundError
-from common.request_context import get_organization_id
-from common.schemas import ErrorOut
-
-from ..exceptions import (
-    RunnerOfflineError,
-)
-from ..schemas.workspaces import (
+from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.schemas.workspaces import (
     TaskOut,
     WorkspaceCreateIn,
     WorkspaceCreateOut,
@@ -31,8 +24,13 @@ from ..schemas.workspaces import (
     WorkspaceUpdateIn,
     WorkspaceUpdateOut,
 )
-from ..services import get_runner_service
-from ..services.workspace_reads import WorkspaceReadService
+from apps.runners.services import get_runner_service
+from apps.runners.services.workspace_reads import WorkspaceReadService
+from common.api_errors import api_key_permission_denied, error_status
+from common.exceptions import ConflictError, NotFoundError
+from common.request_context import get_organization_id
+from common.schemas import ErrorOut
+
 from .common import (
     get_owned_workspace,
     get_owned_workspace_async,

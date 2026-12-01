@@ -6,12 +6,12 @@ import uuid
 from dataclasses import replace
 from typing import Any
 
+from apps.harness.provider_accounts.catalog import list_merged_provider_models
+from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.providers.base import ProviderError
+from apps.harness.providers.models_catalog import ProviderModel
 from common.exceptions import NotFoundError
 
-from ..provider_accounts.catalog import list_merged_provider_models
-from ..provider_accounts.service import ProviderAccountService
-from ..providers.base import ProviderError
-from ..providers.models_catalog import ProviderModel
 from .catalog import list_claude_models, list_engines
 from .codex.catalog import (
     CODEX_EFFORTS,

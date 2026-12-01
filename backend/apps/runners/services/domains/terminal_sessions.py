@@ -9,24 +9,23 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from common import realtime
-
-from ...enums import TaskType, WorkspaceStatus
-from ...exceptions import (
+from apps.runners.enums import TaskType, WorkspaceStatus
+from apps.runners.exceptions import (
     RunnerOfflineError,
     WorkspaceNotFoundError,
     WorkspaceStateError,
 )
-from ..session_state import TerminalRoute, TerminalStart
+from apps.runners.services.session_state import TerminalRoute, TerminalStart
+from common import realtime
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ...models.workspaces import Task
-    from ...repositories.lifecycle import TaskRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.ownership import OwnershipService
-    from ..ports import RunnerTransport
-    from ..session_state import InteractiveSessionState
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Task
+    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.ports import RunnerTransport
+    from apps.runners.services.session_state import InteractiveSessionState
 
 logger = logging.getLogger(__name__)
 

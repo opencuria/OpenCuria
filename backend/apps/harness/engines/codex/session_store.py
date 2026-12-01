@@ -11,8 +11,9 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from ...access.base import WorkspaceAccessor
-from ..repositories import HarnessEngineRepository
+from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.engines.repositories import HarnessEngineRepository
+
 from .errors import CodexRecoveryError
 from .rollout_media import strip_snapshot_media
 from .state_io import (

@@ -10,22 +10,21 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 
 from apps.credentials.services import CredentialSvc, ResolvedCredentials
+from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
+from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.services.runner_diagnostics import failure_message
 from common.exceptions import ConflictError
 from common.utils import generate_uuid
 
-from ...enums import TaskStatus, TaskType, WorkspaceStatus
-from ...exceptions import RunnerOfflineError
-from ..runner_diagnostics import failure_message
+if TYPE_CHECKING:
+    from apps.runners.models.workspaces import Workspace
 
 if TYPE_CHECKING:
-    from ...models.workspaces import Workspace
-
-if TYPE_CHECKING:
-    from ...repositories.lifecycle import TaskRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.ownership import OwnershipService
-    from ..ports import CredentialResolver, RunnerTransport
+    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.ports import CredentialResolver, RunnerTransport
 
 logger = logging.getLogger(__name__)
 

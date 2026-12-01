@@ -7,15 +7,20 @@ import json
 from collections import defaultdict, deque
 from typing import Any
 
-from ...access.guest import guest_of
-from ...agents.definitions import AgentDefinition, canonical_subagent_type, get_agent
-from ...permissions.evaluator import ASK, DENY, PermissionEvaluator
-from ...permissions.scopes import is_permission_scope, permission_scope
-from ...redaction import redact_action, redact_title
-from ...tools.base import ToolRegistry
-from ...tools.invocation import approval_action, approval_title
-from ..base import RunOptions
-from ..shared.shellpolicy import shell_command_is_explore_safe
+from apps.harness.access.guest import guest_of
+from apps.harness.agents.definitions import (
+    AgentDefinition,
+    canonical_subagent_type,
+    get_agent,
+)
+from apps.harness.engines.base import RunOptions
+from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
+from apps.harness.permissions.evaluator import ASK, DENY, PermissionEvaluator
+from apps.harness.permissions.scopes import is_permission_scope, permission_scope
+from apps.harness.redaction import redact_action, redact_title
+from apps.harness.tools.base import ToolRegistry
+from apps.harness.tools.invocation import approval_action, approval_title
+
 from .hooks import ClaudeToolHooks
 from .policy import (
     NATIVE_TOOL_KEYS,

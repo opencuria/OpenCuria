@@ -8,8 +8,12 @@ import re
 from pathlib import PurePosixPath
 from typing import Any
 
-from ...media.formats import SUPPORTED_IMAGE_MIMES
-from ...media.limits import MAX_CLAUDE_IMAGE_BASE64_CHARS, MAX_MEDIA_INGEST_BYTES
+from apps.harness.media.formats import SUPPORTED_IMAGE_MIMES
+from apps.harness.media.limits import (
+    MAX_CLAUDE_IMAGE_BASE64_CHARS,
+    MAX_MEDIA_INGEST_BYTES,
+)
+
 from .materializer import stage_pdf_attachments
 
 MAX_MCP_ATTACHMENT_COUNT = 8

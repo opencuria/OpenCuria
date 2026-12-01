@@ -9,29 +9,25 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
+from apps.runners.exceptions import WorkspaceNotFoundError
+from apps.runners.guest_os import is_supported_base_distro
+from apps.runners.image_recipes import render_init_script
+from apps.runners.services.capture import CaptureService
 from common.exceptions import ConflictError
 
-from ...exceptions import WorkspaceNotFoundError
-from ...guest_os import is_supported_base_distro
-from ...image_recipes import render_init_script
-from ..capture import CaptureService
+if TYPE_CHECKING:
+    from apps.runners.models.workspaces import Task, Workspace
 
 if TYPE_CHECKING:
-    from ...models.workspaces import (
-        Task,
-        Workspace,
-    )
-
-if TYPE_CHECKING:
-    from ...repositories.images import (
+    from apps.runners.repositories.images import (
         ImageBuildJobRepository,
         ImageDefinitionRepository,
         ImageInstanceRepository,
     )
-    from ...repositories.lifecycle import TaskRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.frontend_bus import FrontendBusService
-    from ..ports import HarnessGateway, RunnerTransport
+    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.ports import HarnessGateway, RunnerTransport
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +74,7 @@ class ImageLifecycleService:
 
     def _ensure_definition_mutable(self, definition) -> None:
         """Reject runner mutations while a definition is deleted or being removed."""
-        from ...models.images import ImageDefinition
+        from apps.runners.models.images import ImageDefinition
 
         if definition.status in {
             ImageDefinition.Status.PENDING_DELETION,
@@ -97,7 +93,7 @@ class ImageLifecycleService:
 
     async def activate_build_job(self, build, *, created_by=None, message: str = ""):
         """Make an existing runner image selectable, or build it if none exists."""
-        from ...models.images import ImageInstance
+        from apps.runners.models.images import ImageInstance
 
         self._ensure_definition_mutable(build.image_definition)
         instance = await sync_to_async(self.image_instances.get_by_build_job_id)(
@@ -141,7 +137,9 @@ class ImageLifecycleService:
         """
         self._ensure_definition_mutable(image_definition)
 
-        from ...repositories.image_generations import ImageGenerationRepository
+        from apps.runners.repositories.image_generations import (
+            ImageGenerationRepository,
+        )
 
         if not activate:
             return await sync_to_async(self.build_jobs.ensure_inactive)(
@@ -194,7 +192,9 @@ class ImageLifecycleService:
         therefore stays proportional to the line, not to the total log.
         Unknown build jobs are ignored; runner_id mismatches are rejected.
         """
-        from ...repositories.image_generations import ImageGenerationRepository
+        from apps.runners.repositories.image_generations import (
+            ImageGenerationRepository,
+        )
 
         ImageGenerationRepository.progress(
             build_job_id=build_job_id,
@@ -214,7 +214,9 @@ class ImageLifecycleService:
         min_disk_size_gb: int | None = None,
     ) -> None:
         """Mark a runner image build as active and complete its task."""
-        from ...repositories.image_generations import ImageGenerationRepository
+        from apps.runners.repositories.image_generations import (
+            ImageGenerationRepository,
+        )
 
         ImageGenerationRepository.finish(
             task_id=task_id,
@@ -233,7 +235,9 @@ class ImageLifecycleService:
         runner_id: str | None = None,
     ) -> None:
         """Fail only the correlated generation; retain the current image."""
-        from ...repositories.image_generations import ImageGenerationRepository
+        from apps.runners.repositories.image_generations import (
+            ImageGenerationRepository,
+        )
 
         ImageGenerationRepository.finish(
             task_id=task_id,
@@ -283,7 +287,9 @@ class ImageLifecycleService:
         min_disk_size_gb: int | None = None,
     ) -> None:
         """Handle image_instance:created from runner and mark the image ready."""
-        from ...repositories.image_generations import ImageGenerationRepository
+        from apps.runners.repositories.image_generations import (
+            ImageGenerationRepository,
+        )
 
         if not ImageGenerationRepository.capture_result(
             task_id=task_id,
@@ -321,7 +327,9 @@ class ImageLifecycleService:
         runner_id: str | None = None,
     ) -> None:
         """Handle image_instance:failed by marking the pending image as failed."""
-        from ...repositories.image_generations import ImageGenerationRepository
+        from apps.runners.repositories.image_generations import (
+            ImageGenerationRepository,
+        )
 
         if not ImageGenerationRepository.capture_result(
             task_id=task_id,
@@ -354,7 +362,9 @@ class ImageLifecycleService:
         runner_id: str | None = None,
     ) -> None:
         """Mark an image instance deleted after runner cleanup confirms it."""
-        from ...repositories.image_generations import ImageGenerationRepository
+        from apps.runners.repositories.image_generations import (
+            ImageGenerationRepository,
+        )
 
         if result not in {"deleted", "already_absent"}:
             self.handle_image_instance_delete_failed(
@@ -378,7 +388,9 @@ class ImageLifecycleService:
         runner_id: str | None = None,
     ) -> None:
         """Fail only the exact live deletion attempt."""
-        from ...repositories.image_generations import ImageGenerationRepository
+        from apps.runners.repositories.image_generations import (
+            ImageGenerationRepository,
+        )
 
         image = ImageGenerationRepository.delete_result(
             task_id=task_id,
@@ -411,7 +423,7 @@ class ImageLifecycleService:
 
     async def activate_image_definition(self, definition_id: uuid.UUID) -> None:
         """Re-activate a deactivated definition."""
-        from ...models.images import ImageDefinition
+        from apps.runners.models.images import ImageDefinition
 
         definition = await sync_to_async(self.image_definitions.get_by_id)(
             definition_id

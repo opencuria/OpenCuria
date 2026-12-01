@@ -10,20 +10,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from common.realtime import get_sio_server
-
-from ..repositories.images import (
+from apps.runners.repositories.images import (
     ImageBuildJobRepository,
     ImageDefinitionRepository,
     ImageInstanceRepository,
 )
-from ..repositories.lifecycle import TaskRepository
-from ..repositories.processes import WorkspaceProcessRepository
-from ..repositories.runners import (
+from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.processes import WorkspaceProcessRepository
+from apps.runners.repositories.runners import (
     RunnerRepository,
     RunnerSystemMetricsRepository,
 )
-from ..repositories.workspaces import WorkspaceRepository
+from apps.runners.repositories.workspaces import WorkspaceRepository
+from common.realtime import get_sio_server
+
 from .domains.credential_sync import CredentialSyncService
 from .domains.desktop_events import DesktopEventsService
 from .domains.desktop_sessions import DesktopSessionsService

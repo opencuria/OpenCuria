@@ -8,16 +8,15 @@ import os
 import uuid
 from typing import Any
 
+from apps.harness.access.base import (
+    HARNESS_WORKSPACE_ROOT,
+    WorkspaceAccessor,
+    validate_harness_env,
+)
 from apps.plugins.skill_documents import (
     parse_skill_markdown,
     render_skill_markdown,
     skill_identifier,
-)
-
-from ...access.base import (
-    HARNESS_WORKSPACE_ROOT,
-    WorkspaceAccessor,
-    validate_harness_env,
 )
 
 MANAGED_STATE_PREFIX = f"{HARNESS_WORKSPACE_ROOT}/.opencuria/harness/claude/"

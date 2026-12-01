@@ -10,9 +10,10 @@ import aiohttp
 import socketio
 import structlog
 
-from ...config import RunnerSettings
-from ...operations.executor import COMMANDS, OperationExecutor
-from ...service import WorkspaceService
+from src.config import RunnerSettings
+from src.operations.executor import COMMANDS, OperationExecutor
+from src.service import WorkspaceService
+
 from .desktop import DesktopHandlers
 from .files import FileHandlers
 from .git import GitHandlers

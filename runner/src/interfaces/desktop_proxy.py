@@ -23,8 +23,8 @@ from typing import Any, Protocol
 import aiohttp
 import structlog
 
-from ..models import DesktopSession
-from ..services.capture_fence import CaptureFence
+from src.models import DesktopSession
+from src.services.capture_fence import CaptureFence
 
 logger = structlog.get_logger(__name__)
 

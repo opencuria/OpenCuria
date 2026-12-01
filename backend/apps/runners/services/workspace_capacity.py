@@ -6,22 +6,21 @@ import uuid
 from typing import TYPE_CHECKING
 
 from apps.licensing.admission import WindowsLicenseAdmission
+from apps.runners.enums import TaskType, WorkspaceStatus
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
+from apps.runners.repositories.capacity import WorkspaceCapacityRepository
+from apps.runners.repositories.lifecycle import TaskRepository
+from apps.runners.repositories.runners import RunnerRepository
+from apps.runners.repositories.workspace_configuration import (
+    WorkspaceConfigurationRepository,
+)
+from apps.runners.repositories.workspaces import WorkspaceRepository
 from common.exceptions import ConflictError
 
-from ..enums import TaskType, WorkspaceStatus
-from ..exceptions import RunnerOfflineError, WorkspaceStateError
-from ..repositories.capacity import WorkspaceCapacityRepository
-from ..repositories.lifecycle import TaskRepository
-from ..repositories.runners import RunnerRepository
-from ..repositories.workspace_configuration import WorkspaceConfigurationRepository
-from ..repositories.workspaces import WorkspaceRepository
 from .qemu_resources import resolve_qemu_resources
 
 if TYPE_CHECKING:
-    from ..models.workspaces import (
-        Task,
-        Workspace,
-    )
+    from apps.runners.models.workspaces import Task, Workspace
 
 
 class WorkspaceCapacityService:

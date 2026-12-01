@@ -17,12 +17,13 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..engines.models import HarnessRunStatus
-from ..models import HarnessMessage, HarnessSession, HarnessSessionStatus
-from ..sessions.events import ConversationEvents
-from ..sessions.message_repository import HarnessMessageRepository
-from ..sessions.metadata import SessionMetadataService
-from ..sessions.session_repository import HarnessSessionRepository
+from apps.harness.engines.models import HarnessRunStatus
+from apps.harness.models import HarnessMessage, HarnessSession, HarnessSessionStatus
+from apps.harness.sessions.events import ConversationEvents
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.metadata import SessionMetadataService
+from apps.harness.sessions.session_repository import HarnessSessionRepository
+
 from .events import FRONTEND_EVENT_STATUS, publish_assistant_run_finished
 from .state import RunRegistry
 from .timeline import RunTimeline, tail_remainder
@@ -349,7 +350,7 @@ class RunFinalization:
         self, runtime: Any, session: Any, assistant: Any
     ) -> None:
         """Retain confirmed recordings after success, failure and interruption."""
-        from ..computer_use.recordings import append_video_to_output
+        from apps.harness.computer_use.recordings import append_video_to_output
 
         paths = await runtime.finish()
         if not paths:

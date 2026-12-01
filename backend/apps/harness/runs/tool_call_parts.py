@@ -15,10 +15,10 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..media.attachments import select_persisted_tool_attachments
-from ..media.tool_media import ToolMediaStore
-from ..models import HarnessMessage, HarnessPart, HarnessSession
-from ..sessions.part_repository import HarnessPartRepository
+from apps.harness.media.attachments import select_persisted_tool_attachments
+from apps.harness.media.tool_media import ToolMediaStore
+from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.sessions.part_repository import HarnessPartRepository
 
 log = structlog.get_logger(__name__)
 

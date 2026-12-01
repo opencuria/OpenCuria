@@ -12,20 +12,16 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from common.exceptions import ConflictError, NotFoundError
-
-from ..repositories.deletion import DeletionRepository
-from ..repositories.image_lines import (
+from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.image_lines import (
     ImageLine,
     ImageLineRepository,
     RetentionRepository,
 )
+from common.exceptions import ConflictError, NotFoundError
 
 if TYPE_CHECKING:
-    from ..models.images import (
-        CapturedImage,
-        ImageInstance,
-    )
+    from apps.runners.models.images import CapturedImage, ImageInstance
 
 logger = structlog.get_logger(__name__)
 

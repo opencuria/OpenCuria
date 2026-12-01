@@ -14,7 +14,7 @@ import json
 import re
 from typing import Any
 
-from ..mcp_client.naming import mcp_tool_name
+from apps.harness.mcp_client.naming import mcp_tool_name
 
 #: Part types whose full text travels with the lightweight timeline.
 TIMELINE_TEXT_PART_TYPES = ("text", "steer")

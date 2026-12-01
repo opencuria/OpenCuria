@@ -9,25 +9,30 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from common.exceptions import ConflictError
-
-from ...exceptions import (
+from apps.runners.exceptions import (
     RunnerOfflineError,
     RunnerTimeoutError,
     WorkspaceNotFoundError,
 )
-from ...git_validation import GIT_ALLOWED_ARGS, validate_git_args, validate_repo_path
-from ..infra.rpc_registry import PendingGitRequest
+from apps.runners.git_validation import (
+    GIT_ALLOWED_ARGS,
+    validate_git_args,
+    validate_repo_path,
+)
+from apps.runners.services.infra.rpc_registry import PendingGitRequest
+from common.exceptions import ConflictError
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
+    from apps.runners.models.runners import Runner
 
 if TYPE_CHECKING:
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..domains.workspace_lifecycle import WorkspaceLifecycleService
-    from ..infra.ownership import OwnershipService
-    from ..infra.rpc_registry import RpcRegistryService
-    from ..ports import RunnerTransport
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.domains.workspace_lifecycle import (
+        WorkspaceLifecycleService,
+    )
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.infra.rpc_registry import RpcRegistryService
+    from apps.runners.services.ports import RunnerTransport
 
 logger = logging.getLogger(__name__)
 

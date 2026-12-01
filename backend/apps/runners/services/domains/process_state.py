@@ -11,19 +11,19 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
+from apps.runners.enums import ProcessStatus
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from common.exceptions import ConflictError
 
-from ...enums import ProcessStatus
-from ...exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from .process_rpc import ProcessRpc, process_log_paths
 
 if TYPE_CHECKING:
-    from ...models.workspaces import Workspace, WorkspaceProcess
-    from ...repositories.processes import WorkspaceProcessRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.ownership import OwnershipService
-    from ..ports import HarnessGateway
+    from apps.runners.models.workspaces import Workspace, WorkspaceProcess
+    from apps.runners.repositories.processes import WorkspaceProcessRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.ports import HarnessGateway
 
 logger = structlog.get_logger(__name__)
 

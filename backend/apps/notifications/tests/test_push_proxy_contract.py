@@ -33,22 +33,31 @@ from django.core.exceptions import ImproperlyConfigured
 from apps.harness.models import HarnessMessage
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import ConversationEvents
-
-from ..configuration import get_push_settings, normalize_proxy_url
-from ..delivery import NotificationDelivery
-from ..encryption import (
+from apps.notifications.configuration import get_push_settings, normalize_proxy_url
+from apps.notifications.delivery import NotificationDelivery
+from apps.notifications.encryption import (
     ACTIVITY_PADDED_SIZE,
     ALERT_PADDED_SIZE,
     b64url_encode,
     encrypt,
 )
-from ..models import MobileDevice
-from ..outbox import NotificationOutbox
-from ..policy import ACTIVITY_STALE_SECONDS
-from ..proxy import MAX_RESPONSE_BYTES, ProxyMessage, PushProxyClient, classify
-from ..schemas import HANDLE_MAX_LENGTH, ActivityRegistrationIn, DeviceRegistrationIn
-from ..services import NotificationService
-from ..vapid import TOKEN_LIFETIME, derive_identity
+from apps.notifications.models import MobileDevice
+from apps.notifications.outbox import NotificationOutbox
+from apps.notifications.policy import ACTIVITY_STALE_SECONDS
+from apps.notifications.proxy import (
+    MAX_RESPONSE_BYTES,
+    ProxyMessage,
+    PushProxyClient,
+    classify,
+)
+from apps.notifications.schemas import (
+    HANDLE_MAX_LENGTH,
+    ActivityRegistrationIn,
+    DeviceRegistrationIn,
+)
+from apps.notifications.services import NotificationService
+from apps.notifications.vapid import TOKEN_LIFETIME, derive_identity
+
 from .conftest import PROXY_URL, deferred_delay, finish, registration
 
 PUSH_PROXY_ROOT = Path(__file__).resolve().parents[4] / "push-proxy"

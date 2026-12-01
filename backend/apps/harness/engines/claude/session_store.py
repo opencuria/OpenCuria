@@ -9,7 +9,8 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from ..repositories import HarnessEngineRepository
+from apps.harness.engines.repositories import HarnessEngineRepository
+
 from .transcript_media import strip_transcript_media
 
 _PROJECT_KEY_PATTERN = re.compile(r"^[A-Za-z0-9-]{1,255}$")

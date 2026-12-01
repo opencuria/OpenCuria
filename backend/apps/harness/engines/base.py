@@ -10,10 +10,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from ..access.base import HARNESS_WORKSPACE_ROOT
-from ..constants import DEFAULT_MAX_DEPTH
-from ..providers.base import LLMMessage, Usage
-from ..runs.steering import SteeringChannel
+from apps.harness.access.base import HARNESS_WORKSPACE_ROOT
+from apps.harness.constants import DEFAULT_MAX_DEPTH
+from apps.harness.providers.base import LLMMessage, Usage
+from apps.harness.runs.steering import SteeringChannel
 
 EmitCallback = Callable[[dict[str, Any]], Awaitable[None]]
 PermissionCallback = Callable[..., Awaitable[str]]

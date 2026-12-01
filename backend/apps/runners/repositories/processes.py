@@ -10,15 +10,11 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from apps.runners.enums import ProcessStatus, WorkspaceStatus
+from apps.runners.exceptions import WorkspaceStateError
+from apps.runners.locking import lock_runner
+from apps.runners.models.workspaces import Workspace, WorkspaceProcess
 from common.exceptions import ConflictError
-
-from ..enums import ProcessStatus, WorkspaceStatus
-from ..exceptions import WorkspaceStateError
-from ..locking import lock_runner
-from ..models.workspaces import (
-    Workspace,
-    WorkspaceProcess,
-)
 
 
 class WorkspaceProcessRepository:

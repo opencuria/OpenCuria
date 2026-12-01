@@ -7,11 +7,11 @@ from datetime import datetime
 
 from django.db import transaction
 
-from ..engines.models import HarnessRun, HarnessRunStatus
-from ..interactions.models import QuestionRequest
-from ..models import HarnessMessage, HarnessPart, HarnessSession
-from ..permissions.models import PermissionRequest
-from ..provider_turns.models import ProviderTurn
+from apps.harness.engines.models import HarnessRun, HarnessRunStatus
+from apps.harness.interactions.models import QuestionRequest
+from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.permissions.models import PermissionRequest
+from apps.harness.provider_turns.models import ProviderTurn
 
 
 class RunRecoveryRepository:

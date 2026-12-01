@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...media.tool_media import OMITTED_MEDIA_NOTICE
+from apps.harness.media.tool_media import OMITTED_MEDIA_NOTICE
 
 
 def _is_media_block(value: dict[str, Any]) -> bool:

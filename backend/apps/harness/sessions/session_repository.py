@@ -16,8 +16,8 @@ from django.db.models import (
 )
 from django.utils import timezone
 
-from ..interactions.models import QuestionRequest
-from ..models import (
+from apps.harness.interactions.models import QuestionRequest
+from apps.harness.models import (
     HarnessMessage,
     HarnessMessageRole,
     HarnessPart,
@@ -453,8 +453,8 @@ class HarnessSessionRepository:
         reasoning_effort: str,
     ) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
         """Atomically replace an admitted edit's old timeline and run options."""
-        from ..engines.repositories import HarnessEngineRepository
-        from ..permissions.models import PermissionRequest
+        from apps.harness.engines.repositories import HarnessEngineRepository
+        from apps.harness.permissions.models import PermissionRequest
 
         with transaction.atomic():
             scope = Q(message_id__in=suffix_ids) | Q(message_id__isnull=True)
@@ -486,7 +486,7 @@ class HarnessSessionRepository:
                 HarnessEngineRepository.clear_transcript(session.id)
                 state = {}
                 if session.harness_id == "codex":
-                    from ..engines.codex.catalog import codex_provider
+                    from apps.harness.engines.codex.catalog import codex_provider
 
                     state = {
                         "provider_id": codex_provider(

@@ -22,8 +22,9 @@ from urllib.parse import urlparse
 import aiohttp
 import structlog
 
-from ...services.capture_fence import CaptureFence
-from ..base import PROBE_OUTPUT_LIMIT, RuntimeBackend
+from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
+from src.services.capture_fence import CaptureFence
+
 from . import codex_artifact, computer_use_artifact
 from .spec import (
     ARTIFACT_DOWNLOAD_CHUNK_SIZE,

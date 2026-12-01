@@ -1,12 +1,11 @@
 """Authorization boundary for image deletion commands."""
 
 from apps.organizations.services import OrganizationService
+from apps.runners.repositories.deletion import DeletionRepository
+from apps.runners.repositories.deletion_graph import DeletionGraphRepository
+from apps.runners.repositories.image_lines import ImageLineRepository
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.user_labels import private_workspace_name
-
-from ..repositories.deletion import DeletionRepository
-from ..repositories.deletion_graph import DeletionGraphRepository
-from ..repositories.image_lines import ImageLineRepository
 
 
 class DeletionService:

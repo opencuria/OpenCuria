@@ -9,17 +9,17 @@ from django.db import IntegrityError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from common.exceptions import ConflictError
-
-from ..models import (
+from apps.harness.models import (
     HarnessMessage,
     HarnessMessageRole,
     HarnessPart,
     HarnessSession,
     HarnessSessionStatus,
 )
-from ..provider_turns.models import ProviderTurn
-from ..runs.recovery_repository import RunRecoveryRepository
+from apps.harness.provider_turns.models import ProviderTurn
+from apps.harness.runs.recovery_repository import RunRecoveryRepository
+from common.exceptions import ConflictError
+
 from .models import HarnessRun, HarnessRunStatus
 
 LIVE_STATUSES = (

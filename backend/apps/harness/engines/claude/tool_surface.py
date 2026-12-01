@@ -9,17 +9,17 @@ from typing import Any
 
 import structlog
 
+from apps.harness.access.guest import guest_of
+from apps.harness.agents.definitions import AgentDefinition, get_agent
+from apps.harness.constants import DEFAULT_MAX_DEPTH
+from apps.harness.engines.base import RunOptions
+from apps.harness.media.context import mcp_content_blocks
+from apps.harness.prompts.opencuria import opencuria_context
+from apps.harness.providers.base import ToolSchema
+from apps.harness.redaction import redact_text
+from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry, ToolResult
 from common import stream_diagnostics
 
-from ...access.guest import guest_of
-from ...agents.definitions import AgentDefinition, get_agent
-from ...constants import DEFAULT_MAX_DEPTH
-from ...media.context import mcp_content_blocks
-from ...prompts.opencuria import opencuria_context
-from ...providers.base import ToolSchema
-from ...redaction import redact_text
-from ...tools.base import ToolContext, ToolError, ToolRegistry, ToolResult
-from ..base import RunOptions
 from .mcp_bridge import mcp_attachment_content
 from .policy import (
     native_tools_for_claude,
@@ -490,7 +490,7 @@ class ClaudeToolSurface:
         """Give SDK children their own scoped tools and the project/run context."""
         from claude_agent_sdk import AgentDefinition as SdkAgentDefinition
 
-        from ...agents.definitions import list_agents
+        from apps.harness.agents.definitions import list_agents
 
         definitions = {}
         options = self._options or RunOptions()

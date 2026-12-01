@@ -11,6 +11,10 @@ from typing import TYPE_CHECKING, Any
 from asgiref.sync import sync_to_async
 from django.core.serializers.json import DjangoJSONEncoder
 
+from apps.harness.runs.settings_snapshot import RunSettingsSnapshot
+from apps.harness.runs.steering import SteerEntry
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common.exceptions import (
     AuthenticationError,
     ConflictError,
@@ -19,10 +23,6 @@ from common.exceptions import (
     ServiceUnavailableError,
 )
 
-from ..runs.settings_snapshot import RunSettingsSnapshot
-from ..runs.steering import SteerEntry
-from ..sessions.message_repository import HarnessMessageRepository
-from ..sessions.session_repository import HarnessSessionRepository
 from .command_models import EXECUTION_HEARTBEAT_SECONDS, HarnessCommand
 from .command_repository import (
     ExecutionHeartbeatRepository,
@@ -31,8 +31,8 @@ from .command_repository import (
 )
 
 if TYPE_CHECKING:
-    from ..harness_service import HarnessService
-    from ..interactions.service import InteractionService
+    from apps.harness.harness_service import HarnessService
+    from apps.harness.interactions.service import InteractionService
 
 
 class HarnessCommandClient:

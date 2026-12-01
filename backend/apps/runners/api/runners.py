@@ -13,16 +13,9 @@ from ninja import Router, Status
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
-from common.api_errors import api_key_permission_denied, error_status
-from common.exceptions import AuthenticationError, ConflictError, NotFoundError
-from common.request_context import get_organization_id
-from common.schemas import ErrorOut
-
-from ..exceptions import (
-    RunnerOfflineError,
-)
-from ..reply_routing import notify_runner_disconnected
-from ..schemas.runners import (
+from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.reply_routing import notify_runner_disconnected
+from apps.runners.schemas.runners import (
     RunnerCreateIn,
     RunnerCreateOut,
     RunnerOut,
@@ -30,7 +23,11 @@ from ..schemas.runners import (
     RunnerSystemMetricsOut,
     RunnerUpdateIn,
 )
-from ..services import RunnerService, get_runner_service
+from apps.runners.services import RunnerService, get_runner_service
+from common.api_errors import api_key_permission_denied, error_status
+from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+from common.request_context import get_organization_id
+from common.schemas import ErrorOut
 
 runner_router = Router(tags=["runners"])
 logger = logging.getLogger(__name__)
@@ -306,7 +303,7 @@ def get_runner_metrics_history(
 )
 def runner_storage(request: HttpRequest, runner_id: uuid.UUID):
     """Actual cached runner storage graph, including freshness and unknown sizes."""
-    from ..services.storage import StorageService
+    from apps.runners.services.storage import StorageService
 
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
@@ -326,7 +323,7 @@ def runner_storage(request: HttpRequest, runner_id: uuid.UUID):
 )
 async def refresh_runner_storage(request: HttpRequest, runner_id: uuid.UUID):
     """Explicitly request a full inventory scan; cached GET never dispatches."""
-    from ..services.storage import StorageService
+    from apps.runners.services.storage import StorageService
 
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
@@ -348,7 +345,7 @@ async def refresh_runner_storage(request: HttpRequest, runner_id: uuid.UUID):
 )
 async def inspect_lifecycle_operation(request: HttpRequest, operation_id: uuid.UUID):
     """Read fresh journal evidence, or explicit unknown when offline."""
-    from ..services.disposition import DispositionService
+    from apps.runners.services.disposition import DispositionService
 
     if not check_api_key_permission(request, APIKeyPermission.RUNNERS_READ):
         return api_key_permission_denied(APIKeyPermission.RUNNERS_READ.value)
@@ -373,7 +370,7 @@ async def dispose_lifecycle_operation(
     request: HttpRequest, operation_id: uuid.UUID, action: str
 ):
     """Reconcile, retry safe known failure, or admin acknowledge interruption."""
-    from ..services.disposition import DispositionService
+    from apps.runners.services.disposition import DispositionService
 
     if not check_api_key_permission(request, APIKeyPermission.WORKSPACES_UPDATE):
         return api_key_permission_denied(APIKeyPermission.WORKSPACES_UPDATE.value)

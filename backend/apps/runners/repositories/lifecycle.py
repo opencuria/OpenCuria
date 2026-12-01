@@ -10,24 +10,13 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.runners.enums import TaskStatus, TaskType
+from apps.runners.locking import lock_runner
+from apps.runners.models.images import ImageBuildJob, ImageInstance, ImageRevision
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import LifecycleCommand, Task, Workspace
 from common.exceptions import ConflictError
 
-from ..enums import (
-    TaskStatus,
-    TaskType,
-)
-from ..locking import lock_runner
-from ..models.images import (
-    ImageBuildJob,
-    ImageInstance,
-    ImageRevision,
-)
-from ..models.runners import Runner
-from ..models.workspaces import (
-    LifecycleCommand,
-    Task,
-    Workspace,
-)
 from .images import ImageAssignmentRepository
 from .workspace_operations import (
     OPERATION_BY_REASON,

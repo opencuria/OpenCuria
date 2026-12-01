@@ -8,8 +8,8 @@ from typing import Any
 
 import structlog
 
-from ...media.context import build_user_content
-from ...providers.base import LLMMessage
+from apps.harness.media.context import build_user_content
+from apps.harness.providers.base import LLMMessage
 
 log = structlog.get_logger(__name__)
 

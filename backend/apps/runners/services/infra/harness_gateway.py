@@ -8,7 +8,7 @@ the runner service resolves it here, so ``apps.runners`` stays free of
 
 from __future__ import annotations
 
-from ..ports import HarnessGateway
+from apps.runners.services.ports import HarnessGateway
 
 _gateway: HarnessGateway | None = None
 

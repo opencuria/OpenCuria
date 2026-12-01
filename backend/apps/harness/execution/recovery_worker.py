@@ -10,9 +10,9 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..engines.runs import HarnessRunService
-from ..runs.recovery import RunRecoveryService
-from ..sessions.session_repository import HarnessSessionRepository
+from apps.harness.engines.runs import HarnessRunService
+from apps.harness.runs.recovery import RunRecoveryService
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 log = structlog.get_logger(__name__)
 
@@ -46,9 +46,8 @@ class HarnessRecoveryWorker:
             self._task = None
 
     async def _accessor(self, session_id: uuid.UUID) -> Any:
+        from apps.harness.access.runner_accessor import create_harness_accessor
         from apps.runners.services import get_runner_service
-
-        from ..access.runner_accessor import create_harness_accessor
 
         session = await sync_to_async(HarnessSessionRepository.get_by_id)(session_id)
         return await create_harness_accessor(
@@ -72,8 +71,8 @@ class HarnessRecoveryWorker:
 
     async def _publish_recovered(self, run_id: uuid.UUID) -> None:
         """Release connected clients from their old busy/waiting presentation."""
-        from ..harness_service import get_harness_service
-        from ..runs.events import FRONTEND_EVENT_STATUS
+        from apps.harness.harness_service import get_harness_service
+        from apps.harness.runs.events import FRONTEND_EVENT_STATUS
 
         row = await sync_to_async(self.runs.repository.get_by_id)(run_id)
         if row is None:

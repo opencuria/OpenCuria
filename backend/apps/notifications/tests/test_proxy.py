@@ -7,16 +7,17 @@ import httpx
 import jwt
 import pytest
 
-from ..configuration import get_push_settings
-from ..policy import CLAIM_LEASE
-from ..proxy import (
+from apps.notifications.configuration import get_push_settings
+from apps.notifications.policy import CLAIM_LEASE
+from apps.notifications.proxy import (
     MAX_RESPONSE_BYTES,
     REQUEST_SECONDS,
     TOKEN_RENEWAL_SECONDS,
     ProxyMessage,
     PushProxyClient,
 )
-from ..vapid import TOKEN_LIFETIME
+from apps.notifications.vapid import TOKEN_LIFETIME
+
 from .conftest import PROXY_URL
 
 pytestmark = pytest.mark.usefixtures("push_settings")

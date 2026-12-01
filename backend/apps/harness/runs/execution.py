@@ -13,23 +13,20 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.engines.base import RunOptions
+from apps.harness.interactions.service import InteractionService
+from apps.harness.mcp_client.reload import PluginChange, PluginReloader
+from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.provider_turns.service import ProviderTurnService
+from apps.harness.providers.base import ChatOptions, LLMMessage, ProviderError
+from apps.harness.providers.models_catalog import normalize_reasoning_effort
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.tools.base import ToolRegistry
+from apps.harness.tools.skill import SkillCatalog, SkillTool
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
 from common.exceptions import NotFoundError
 
-from ..engines.base import RunOptions
-from ..interactions.service import InteractionService
-from ..mcp_client.reload import PluginChange, PluginReloader
-from ..models import (
-    HarnessMessage,
-    HarnessSession,
-)
-from ..provider_turns.service import ProviderTurnService
-from ..providers.base import ChatOptions, LLMMessage, ProviderError
-from ..providers.models_catalog import normalize_reasoning_effort
-from ..sessions.message_repository import HarnessMessageRepository
-from ..sessions.session_repository import HarnessSessionRepository
-from ..tools.base import ToolRegistry
-from ..tools.skill import SkillCatalog, SkillTool
 from .state import RunRegistry
 from .timeline import (
     RunTimeline,
@@ -100,10 +97,10 @@ class RunExecution:
         max_depth: int,
     ) -> None:
         """Run the loop, persist events, and finalize the assistant message."""
-        from ..access.guest import guest_of
-        from ..providers.resolver import StaticModelResolver
-        from ..services import ProviderConfigService
-        from ..tools import default_tool_registry
+        from apps.harness.access.guest import guest_of
+        from apps.harness.providers.resolver import StaticModelResolver
+        from apps.harness.services import ProviderConfigService
+        from apps.harness.tools import default_tool_registry
 
         key = str(session.id)
         run_context = self.ports.run_registry.get_context(key)
@@ -216,7 +213,7 @@ class RunExecution:
             if self.ports.accessor_factory is not None:
                 accessor = await self.ports.accessor_factory(str(session.workspace_id))
             tools = default_tool_registry(guest_of(accessor))
-            from ..services import ComputerUseConfigService
+            from apps.harness.services import ComputerUseConfigService
 
             computer_options = await sync_to_async(
                 ComputerUseConfigService().get_or_default
@@ -358,7 +355,7 @@ class RunExecution:
                 prompt, session.agent_name or "build", model, session.mode, opts
             )
             if mcp_runtime is not None:
-                from ..computer_use.recordings import append_video_to_output
+                from apps.harness.computer_use.recordings import append_video_to_output
 
                 for path in await mcp_runtime.finish():
                     result.output = append_video_to_output(result.output or "", path)

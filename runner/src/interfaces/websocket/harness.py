@@ -7,8 +7,9 @@ import uuid
 
 import structlog
 
-from ...runtime.artifacts.spec import ArtifactRequestError
-from ...services.harness_exec import HARNESS_EXEC_MAX_TIMEOUT
+from src.runtime.artifacts.spec import ArtifactRequestError
+from src.services.harness_exec import HARNESS_EXEC_MAX_TIMEOUT
+
 from .connection import Connection
 
 logger = structlog.get_logger(__name__)

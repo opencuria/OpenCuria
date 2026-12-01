@@ -7,7 +7,7 @@ from typing import Any
 
 import mcp.types as types
 
-from ..tools.base import ToolError, ToolResult
+from apps.harness.tools.base import ToolError, ToolResult
 
 #: Hard cap for decoded MCP image bytes (never unbounded into the model).
 # Fits both the 8 MiB stdio line cap and 8M-character persisted attachment cap.

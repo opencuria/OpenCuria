@@ -6,14 +6,11 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
-from apps.scheduled_tasks.services import ScheduledTaskService
-
-from .. import resolve
-from ..context import ToolContext
-from ..registry import ToolSpec, registrar
-from ..results import compact, paginate, preview
-from ..schema import (
+from apps.mcp_app import resolve
+from apps.mcp_app.context import ToolContext
+from apps.mcp_app.registry import ToolSpec, registrar
+from apps.mcp_app.results import compact, paginate, preview
+from apps.mcp_app.schema import (
     OFFSET,
     WAIT_SECONDS,
     array,
@@ -25,6 +22,9 @@ from ..schema import (
     string,
     string_list,
 )
+from apps.scheduled_tasks.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services import ScheduledTaskService
+
 from .chat_transcripts import reply_since, wait_for_chat
 
 TOOLS: list[ToolSpec] = []

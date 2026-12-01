@@ -12,17 +12,14 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.providers.models_catalog import normalize_reasoning_effort
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.sessions.settings import SessionSettingsService
+from apps.harness.tools.subagents import TaskArgs, validate_subagent_delegation
 from common.exceptions import AuthenticationError, NotFoundError
 
-from ..models import (
-    HarnessMessage,
-    HarnessSession,
-)
-from ..providers.models_catalog import normalize_reasoning_effort
-from ..sessions.message_repository import HarnessMessageRepository
-from ..sessions.session_repository import HarnessSessionRepository
-from ..sessions.settings import SessionSettingsService
-from ..tools.subagents import TaskArgs, validate_subagent_delegation
 from .state import RunRegistry
 
 log = structlog.get_logger(__name__)
@@ -78,8 +75,11 @@ class SubagentCoordinator:
         A ``subagent_type`` mismatch on resume is ignored — the stored
         child agent keeps running.
         """
-        from ..tools.base import ToolError
-        from ..tools.subagents import TASK_OUTPUT_MAX_CHARS, build_task_result
+        from apps.harness.tools.base import ToolError
+        from apps.harness.tools.subagents import (
+            TASK_OUTPUT_MAX_CHARS,
+            build_task_result,
+        )
 
         if ctx.depth >= ctx.max_depth:
             raise ToolError(
@@ -154,7 +154,7 @@ class SubagentCoordinator:
         if inherit:
             if strategy in ("lowest", "medium", "highest"):
                 if codex_parent:
-                    from ..engines.service import EngineCatalogService
+                    from apps.harness.engines.service import EngineCatalogService
 
                     models = await sync_to_async(EngineCatalogService().list_models)(
                         "codex",
@@ -177,7 +177,7 @@ class SubagentCoordinator:
                             or {}
                         ),
                     )
-                from ..agents.effort_strategy import resolve_strategy_effort
+                from apps.harness.agents.effort_strategy import resolve_strategy_effort
 
                 child_effort = resolve_strategy_effort(catalog_efforts, strategy)
             else:
@@ -391,7 +391,7 @@ class SubagentCoordinator:
         another parent's subagent (sequential resume only, no
         update-while-running).
         """
-        from ..tools.base import ToolError
+        from apps.harness.tools.base import ToolError
 
         raw = (task_id or "").strip()
         if not raw:

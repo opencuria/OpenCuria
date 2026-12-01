@@ -27,14 +27,15 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
-from ..access.base import HARNESS_WORKSPACE_ROOT
-from ..access.guest import guest_of
-from ..agents.definitions import AgentDefinition
+from apps.harness.access.base import HARNESS_WORKSPACE_ROOT
+from apps.harness.access.guest import guest_of
+from apps.harness.agents.definitions import AgentDefinition
+
 from .opencuria import opencuria_context
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard for typing only
-    from ..access.base import WorkspaceAccessor
-    from ..providers.base import ToolSchema
+    from apps.harness.access.base import WorkspaceAccessor
+    from apps.harness.providers.base import ToolSchema
 
 log = structlog.get_logger(__name__)
 

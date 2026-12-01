@@ -12,8 +12,8 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from ...access.base import WorkspaceAccessor
-from ...access.guest import guest_of
+from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.access.guest import guest_of
 
 MAX_LINE = 8 * 1024 * 1024
 

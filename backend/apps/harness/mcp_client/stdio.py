@@ -38,9 +38,8 @@ from anyio.streams.memory import (
 )
 from mcp.shared.message import SessionMessage
 
+from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from common import stream_diagnostics
-
-from ..access.base import StreamClosedError, WorkspaceByteStream
 
 logger = structlog.get_logger(__name__)
 

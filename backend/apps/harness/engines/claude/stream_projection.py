@@ -9,8 +9,9 @@ from typing import Any
 import structlog
 from claude_agent_sdk import AssistantMessage, StreamEvent
 
-from ...providers.base import Usage
-from ...redaction import StreamingRedactor, redact_text
+from apps.harness.providers.base import Usage
+from apps.harness.redaction import StreamingRedactor, redact_text
+
 from .events import ClaudeEventNormalizer, StepState
 from .runtime_state import (
     CLI_TOTAL_COST_KEY,

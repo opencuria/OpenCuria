@@ -29,7 +29,7 @@ class ProviderOAuthRepository:
         interval: int,
     ) -> ProviderOAuthFlow:
         """Persist a pending OAuth flow, encrypting device-code material."""
-        from ..provider_turns.repositories import ProviderTurnRepository
+        from apps.harness.provider_turns.repositories import ProviderTurnRepository
 
         with transaction.atomic():
             ProviderTurnRepository.lock_mutex()

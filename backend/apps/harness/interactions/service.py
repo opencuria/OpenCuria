@@ -16,21 +16,21 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.runners.services.workspace_admission import WorkspaceAdmissionService
-from common.exceptions import NotFoundError
-
-from ..agents.definitions import get_agent
-from ..models import HarnessMessage, HarnessSession
-from ..permissions.evaluator import ASK, DENY
-from ..permissions.models import PermissionRequest
-from ..permissions.scopes import (
+from apps.harness.agents.definitions import get_agent
+from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.permissions.evaluator import ASK, DENY
+from apps.harness.permissions.models import PermissionRequest
+from apps.harness.permissions.scopes import (
     is_permission_scope,
     permission_display_action,
     permission_scope,
 )
-from ..permissions.service import PermissionService
-from ..redaction import redact_action, redact_title
-from ..sessions.session_repository import HarnessSessionRepository
+from apps.harness.permissions.service import PermissionService
+from apps.harness.redaction import redact_action, redact_title
+from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.runners.services.workspace_admission import WorkspaceAdmissionService
+from common.exceptions import NotFoundError
+
 from .models import QuestionRequest
 from .repositories import QuestionRequestRepository
 

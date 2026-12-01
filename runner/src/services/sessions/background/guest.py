@@ -13,15 +13,13 @@ from typing import Any
 
 import structlog
 
-from ....models import WorkspaceInfo
-from ....runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
-from ....runtime.stream_wrapper import validated_env
-from ...capture_fence import CaptureFence
-from ...credentials import WORKSPACE_CREDENTIAL_ENV_FILE
-from ...workspace_helpers import (
-    KeyedLockMap,
-)
-from ...workspace_helpers import (
+from src.models import WorkspaceInfo
+from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
+from src.runtime.stream_wrapper import validated_env
+from src.services.capture_fence import CaptureFence
+from src.services.credentials import WORKSPACE_CREDENTIAL_ENV_FILE
+from src.services.workspace_helpers import KeyedLockMap
+from src.services.workspace_helpers import (
     sanitize_exec_workdir as _canonical_sanitize_exec_workdir,
 )
 

@@ -13,16 +13,15 @@ from typing import Any
 
 import httpx
 
-from common.exceptions import ConflictError
-
-from ..providers.base import ProviderError
-from ..providers.egress import (
+from apps.harness.providers.base import ProviderError
+from apps.harness.providers.egress import (
     MAX_CATALOG_BYTES,
     MAX_RESPONSE_BYTES,
     provider_client,
     read_limited,
 )
-from ..providers.openrouter import DEFAULT_BASE_URL
+from apps.harness.providers.openrouter import DEFAULT_BASE_URL
+from common.exceptions import ConflictError
 
 _FORMATS = {
     "audio/webm": "webm",

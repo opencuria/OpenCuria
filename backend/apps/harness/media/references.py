@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import unquote
 
-from ..access.base import sanitize_harness_path
+from apps.harness.access.base import sanitize_harness_path
 
 #: Any markdown image; workspace vs remote is decided after dest parsing.
 MARKDOWN_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")

@@ -11,15 +11,12 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.interactions.service import InteractionService
+from apps.harness.models import HarnessSession, HarnessSessionStatus
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common.exceptions import ConflictError
 
-from ..interactions.service import InteractionService
-from ..models import (
-    HarnessSession,
-    HarnessSessionStatus,
-)
-from ..sessions.conversations import ConversationService
-from ..sessions.session_repository import HarnessSessionRepository
 from .state import RunRegistry
 
 log = structlog.get_logger(__name__)

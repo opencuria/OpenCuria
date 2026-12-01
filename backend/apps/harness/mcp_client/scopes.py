@@ -11,8 +11,14 @@ from typing import Any
 import anyio
 from pydantic import BaseModel
 
-from ..computer_use.desktop_leases import cleanup_rpc
-from ..tools.base import Tool, ToolContext, ToolError, ToolRegistry, ToolResult
+from apps.harness.computer_use.desktop_leases import cleanup_rpc
+from apps.harness.tools.base import (
+    Tool,
+    ToolContext,
+    ToolError,
+    ToolRegistry,
+    ToolResult,
+)
 
 
 @dataclass

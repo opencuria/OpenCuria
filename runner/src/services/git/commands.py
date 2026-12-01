@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import contextlib
 
-from ...runtime.base import PROBE_OUTPUT_LIMIT
-from ..credentials import WORKSPACE_CREDENTIAL_ENV_FILE
+from src.runtime.base import PROBE_OUTPUT_LIMIT
+from src.services.credentials import WORKSPACE_CREDENTIAL_ENV_FILE
+
 from .protocol import FIELD_SEP, RECORD_SEP, GitError
 
 GIT_BASE_ENV: dict[str, str] = {

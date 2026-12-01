@@ -79,7 +79,7 @@ def list_engine_models(request: HttpRequest, engine_id: str):
     except ValueError as exc:
         return Status(400, {"detail": str(exc), "code": "validation_error"})
     except Exception as exc:
-        from ..providers.base import (
+        from apps.harness.providers.base import (
             ProviderAuthError,
             ProviderResponseError,
             ProviderTimeoutError,

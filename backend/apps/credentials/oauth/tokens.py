@@ -15,10 +15,10 @@ import httpx
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
+from apps.credentials.exceptions import McpOAuthUnauthorizedError, OAuthError
+from apps.credentials.models import Credential, McpOAuthAuthorizationState
 from common.utils import decrypt_value, encrypt_value
 
-from ..exceptions import McpOAuthUnauthorizedError, OAuthError
-from ..models import Credential, McpOAuthAuthorizationState
 from . import transport
 from .discovery import validated_scope
 from .metadata import grant_metadata

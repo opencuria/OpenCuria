@@ -12,30 +12,26 @@ from typing import TYPE_CHECKING
 from django.utils import timezone
 
 from apps.organizations.services import OrganizationService
+from apps.runners.disk_usage import parse_vm_disk_usage
+from apps.runners.exceptions import RunnerNotFoundError, WorkspaceNotFoundError
+from apps.runners.services.qemu_resources import validate_runner_qemu_limits
 from common.exceptions import AuthenticationError
 from common.utils import generate_api_token, hash_token
 
-from ...disk_usage import parse_vm_disk_usage
-from ...exceptions import RunnerNotFoundError, WorkspaceNotFoundError
-from ..qemu_resources import validate_runner_qemu_limits
-
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
-    from ...models.runners import (
-        Runner,
-        RunnerSystemMetrics,
-    )
-    from ...models.workspaces import Workspace
+    from apps.runners.models.runners import Runner, RunnerSystemMetrics
+    from apps.runners.models.workspaces import Workspace
 
 if TYPE_CHECKING:
-    from ...repositories.runners import (
+    from apps.runners.repositories.runners import (
         RunnerRepository,
         RunnerSystemMetricsRepository,
     )
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..domains.stream_transport import StreamTransportService
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.session_store import SessionStoreService
-    from ..ports import HarnessGateway
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.domains.stream_transport import StreamTransportService
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.infra.session_store import SessionStoreService
+    from apps.runners.services.ports import HarnessGateway
 
 logger = logging.getLogger(__name__)
 

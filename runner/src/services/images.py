@@ -14,9 +14,10 @@ from typing import Any
 
 import structlog
 
-from ..models import WorkspaceInfo
-from ..runtime.base import ImageInstanceInfo, RuntimeBackend
-from ..runtime.diagnostics import OperationRejectedError
+from src.models import WorkspaceInfo
+from src.runtime.base import ImageInstanceInfo, RuntimeBackend
+from src.runtime.diagnostics import OperationRejectedError
+
 from .capture_fence import CaptureFence
 
 logger = structlog.get_logger(__name__)

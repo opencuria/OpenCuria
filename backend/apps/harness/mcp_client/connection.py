@@ -26,10 +26,11 @@ import anyio
 import structlog
 from mcp.client.session import ClientSession
 
-from ..access.guest import guest_of
-from ..computer_use.desktop import AgentDesktop, DesktopBusyError
-from ..computer_use.desktop_leases import DesktopLease, cleanup_rpc
-from ..tools.base import ToolError, ToolResult
+from apps.harness.access.guest import guest_of
+from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError
+from apps.harness.computer_use.desktop_leases import DesktopLease, cleanup_rpc
+from apps.harness.tools.base import ToolError, ToolResult
+
 from .builtin import ApprovalCheck
 from .discovery import (
     DiscoveredMcpTool,
@@ -438,7 +439,7 @@ class McpServerConnection(McpTransports):
             result = await self._accessor.desktop_action(
                 "record_start", {"run_id": lease.owner_id, **lease.owner}
             )
-            from ..computer_use.recordings import is_valid_recording_path
+            from apps.harness.computer_use.recordings import is_valid_recording_path
 
             path = result.get("path", "")
             if not is_valid_recording_path(path):

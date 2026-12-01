@@ -13,18 +13,19 @@ from typing import Any, TypeVar
 
 import structlog
 
-from ...access.base import WorkspaceAccessor, sanitize_exec_workdir
-from ...access.guest import guest_of
-from ...agents.definitions import get_agent
-from ...computer_use.desktop_leases import DesktopLease
-from ...mcp_client.scopes import close_desktop_agent_scope
-from ...media.context import mcp_content_blocks
-from ...permissions.evaluator import PermissionEvaluator
-from ...prompts.opencuria import opencuria_context
-from ...providers.base import LLMMessage
-from ...redaction import redact_text, redact_value
-from ...tools.base import ToolRegistry
-from ..base import RunOptions, RunResult
+from apps.harness.access.base import WorkspaceAccessor, sanitize_exec_workdir
+from apps.harness.access.guest import guest_of
+from apps.harness.agents.definitions import get_agent
+from apps.harness.computer_use.desktop_leases import DesktopLease
+from apps.harness.engines.base import RunOptions, RunResult
+from apps.harness.mcp_client.scopes import close_desktop_agent_scope
+from apps.harness.media.context import mcp_content_blocks
+from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.prompts.opencuria import opencuria_context
+from apps.harness.providers.base import LLMMessage
+from apps.harness.redaction import redact_text, redact_value
+from apps.harness.tools.base import ToolRegistry
+
 from .app_server import CodexAppServer
 from .auth import CodexAuthConfiguration, refresh_codex_auth
 from .catalog import CODEX_VERSION, codex_provider

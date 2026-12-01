@@ -5,16 +5,10 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
+from apps.runners.models.images import CapturedImage, ImageInstance
+from apps.runners.repositories.image_lines import ImageLine, ImageLineRepository
 from common.exceptions import ConflictError, NotFoundError
 
-from ..models.images import (
-    CapturedImage,
-    ImageInstance,
-)
-from ..repositories.image_lines import (
-    ImageLine,
-    ImageLineRepository,
-)
 from .image_retention import ImageRetentionService
 
 

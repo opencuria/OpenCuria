@@ -15,10 +15,11 @@ from typing import Any
 import httpx
 import structlog
 
-from ..providers import models_catalog as provider_catalog
-from ..providers.bedrock_converse import DEFAULT_REGION
-from ..providers.models_catalog import ProviderModel
-from ..providers.openrouter import DEFAULT_BASE_URL
+from apps.harness.providers import models_catalog as provider_catalog
+from apps.harness.providers.bedrock_converse import DEFAULT_REGION
+from apps.harness.providers.models_catalog import ProviderModel
+from apps.harness.providers.openrouter import DEFAULT_BASE_URL
+
 from .service import ProviderAccountService
 from .validation import provider_private_hosts
 

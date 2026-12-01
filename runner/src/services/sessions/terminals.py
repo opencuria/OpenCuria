@@ -21,10 +21,10 @@ from dataclasses import dataclass, field
 
 import structlog
 
-from ...models import WorkspaceInfo
-from ...runtime.base import PtyHandle, RuntimeBackend
-from ..capture_fence import CaptureFence, live_interaction
-from ..credentials import WORKSPACE_CREDENTIAL_ENV_FILE
+from src.models import WorkspaceInfo
+from src.runtime.base import PtyHandle, RuntimeBackend
+from src.services.capture_fence import CaptureFence, live_interaction
+from src.services.credentials import WORKSPACE_CREDENTIAL_ENV_FILE
 
 logger = structlog.get_logger(__name__)
 

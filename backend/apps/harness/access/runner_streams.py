@@ -550,7 +550,7 @@ class RunnerStreamMux:
 
     async def close(self, connection_id: str) -> None:
         """Join remote cleanup; retain managed identity on unverified closure."""
-        from ..computer_use.desktop_leases import cleanup_rpc
+        from apps.harness.computer_use.desktop_leases import cleanup_rpc
 
         state = self._byte_streams.get(connection_id)
         managed = bool(state is not None and state.managed)

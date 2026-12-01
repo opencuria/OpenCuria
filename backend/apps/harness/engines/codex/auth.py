@@ -15,9 +15,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from apps.harness.provider_accounts.service import ProviderAccountService
 from common.exceptions import AuthenticationError, NotFoundError
 
-from ...provider_accounts.service import ProviderAccountService
 from .catalog import codex_provider
 
 

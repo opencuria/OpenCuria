@@ -7,7 +7,7 @@ import hashlib
 import json
 from typing import Any
 
-from ...media.tool_media import OMITTED_MEDIA_NOTICE
+from apps.harness.media.tool_media import OMITTED_MEDIA_NOTICE
 
 #: Image content item type -> text item type of the same rollout schema.
 _TEXT_TYPES = {"input_image": "input_text", "image": "text", "inputImage": "inputText"}

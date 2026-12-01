@@ -14,7 +14,7 @@ import asyncssh
 import libvirt
 import structlog
 
-from ..diagnostics import (
+from src.runtime.diagnostics import (
     BUILD_QUEUE_TIMEOUT,
     BUILD_SCRIPT_FAILED,
     BUILD_SCRIPT_TIMEOUT,
@@ -22,6 +22,7 @@ from ..diagnostics import (
     OperationError,
     OperationRejectedError,
 )
+
 from .guest_os import LINUX, GuestOS, guest_for, guest_for_distro
 from .publication import QemuPublication
 from .storage import drain_cancellation, storage_mutation, workspace_mutation

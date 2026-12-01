@@ -6,20 +6,17 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from ...enums import WorkspaceOperation
+from apps.runners.enums import WorkspaceOperation
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ...models.workspaces import (
-        Task,
-        Workspace,
-    )
+    from apps.runners.models.runners import Runner
+    from apps.runners.models.workspaces import Task, Workspace
 
 if TYPE_CHECKING:
-    from ...repositories.lifecycle import TaskRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.frontend_bus import FrontendBusService
-    from ..ports import RunnerTransport
+    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.ports import RunnerTransport
 
 
 class TaskDispatchService:

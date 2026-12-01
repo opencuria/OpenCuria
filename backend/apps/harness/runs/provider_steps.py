@@ -9,10 +9,8 @@ from typing import Any
 
 import structlog
 
-from ..agents.definitions import (
-    AgentDefinition,
-)
-from ..compaction import (
+from apps.harness.agents.definitions import AgentDefinition
+from apps.harness.compaction import (
     CONTEXT_OVERFLOW_COMPACTION_ERROR,
     ModelLimits,
     apply_compaction,
@@ -22,19 +20,17 @@ from ..compaction import (
     find_previous_summary,
     select,
 )
-from ..engines import base as engine_contracts
-from ..media.context import limit_image_messages
-from ..prompts.max_steps import MAX_STEPS_PROMPT
-from ..providers.base import ChatOptions, LLMMessage, ToolSchema, Usage
-from ..providers.context_errors import is_context_overflow_error
-from ..providers.retry import (
+from apps.harness.engines import base as engine_contracts
+from apps.harness.media.context import limit_image_messages
+from apps.harness.prompts.max_steps import MAX_STEPS_PROMPT
+from apps.harness.providers.base import ChatOptions, LLMMessage, ToolSchema, Usage
+from apps.harness.providers.context_errors import is_context_overflow_error
+from apps.harness.providers.retry import (
     RETRY_MAX_RETRIES,
     is_retryable_provider_error,
     retry_delay,
 )
-from ..tools.invocation import (
-    _PendingToolCall,
-)
+from apps.harness.tools.invocation import _PendingToolCall
 
 log = structlog.get_logger(__name__)
 
@@ -524,7 +520,7 @@ class NativeProviderSteps:
         )
         if not prompt.strip():
             return messages
-        from ..runner import HarnessRunner
+        from apps.harness.runner import HarnessRunner
 
         try:
             child = HarnessRunner(

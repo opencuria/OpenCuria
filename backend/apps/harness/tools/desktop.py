@@ -7,8 +7,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..access.guest import guest_of
-from ..computer_use.desktop import AgentDesktop
+from apps.harness.access.guest import guest_of
+from apps.harness.computer_use.desktop import AgentDesktop
+
 from .base import Tool, ToolContext, ToolError, ToolResult
 
 _DESKTOP_CLAIM = (

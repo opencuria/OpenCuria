@@ -5,8 +5,9 @@ import time
 import jwt
 import pytest
 
-from ..configuration import get_push_settings
-from ..vapid import TOKEN_LIFETIME, derive_identity
+from apps.notifications.configuration import get_push_settings
+from apps.notifications.vapid import TOKEN_LIFETIME, derive_identity
+
 from .conftest import PROXY_URL, unb64url
 
 pytestmark = pytest.mark.usefixtures("push_settings")

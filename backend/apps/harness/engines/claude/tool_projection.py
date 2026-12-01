@@ -9,8 +9,9 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from ...redaction import redact_text
-from ...todos.service import TodoService
+from apps.harness.redaction import redact_text
+from apps.harness.todos.service import TodoService
+
 from .events import StepState, WorkflowRun
 from .mcp_bridge import sanitize_mcp_attachments
 from .policy import NATIVE_TOOL_KEYS, workflow_label

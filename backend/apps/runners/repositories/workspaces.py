@@ -13,23 +13,20 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.licensing.repositories import WindowsWorkspaceLicenseRepository
-
-from ..desktop import DEFAULT_DESKTOP_HEIGHT, DEFAULT_DESKTOP_WIDTH
-from ..disk_usage import WorkspaceDiskUsage
-from ..enums import (
+from apps.runners.desktop import DEFAULT_DESKTOP_HEIGHT, DEFAULT_DESKTOP_WIDTH
+from apps.runners.disk_usage import WorkspaceDiskUsage
+from apps.runners.enums import (
     RunnerStatus,
     TaskStatus,
     TaskType,
     WorkspaceOperation,
     WorkspaceStatus,
 )
-from ..locking import lock_runner
-from ..models.images import ImageInstance
-from ..models.runners import Runner
-from ..models.workspaces import (
-    Task,
-    Workspace,
-)
+from apps.runners.locking import lock_runner
+from apps.runners.models.images import ImageInstance
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import Task, Workspace
+
 from .workspace_operations import WorkspaceOperationRepository
 
 

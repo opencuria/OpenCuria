@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from ...permissions.evaluator import ASK, DENY
-from ...permissions.scopes import is_permission_scope, permission_scope
-from ...redaction import redact_action, redact_arguments, redact_title
-from ..shared.shellpolicy import shell_command_is_explore_safe
+from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
+from apps.harness.permissions.evaluator import ASK, DENY
+from apps.harness.permissions.scopes import is_permission_scope, permission_scope
+from apps.harness.redaction import redact_action, redact_arguments, redact_title
+
 from .events import WORKFLOW_AGENT_TYPE, ClaudeEventNormalizer, StepState
 from .policy import NATIVE_TOOL_KEYS
 from .servers import managed_wire_name

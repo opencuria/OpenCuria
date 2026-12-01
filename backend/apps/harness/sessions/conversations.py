@@ -17,14 +17,19 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.engines.codex.catalog import codex_provider
+from apps.harness.interactions.repositories import QuestionRequestRepository
+from apps.harness.models import (
+    HarnessMessage,
+    HarnessPart,
+    HarnessSession,
+    HarnessSessionStatus,
+)
+from apps.harness.permissions.repositories import PermissionRequestRepository
+from apps.harness.todos.repositories import TodoRepository
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import NotFoundError
 
-from ..engines.codex.catalog import codex_provider
-from ..interactions.repositories import QuestionRequestRepository
-from ..models import HarnessMessage, HarnessPart, HarnessSession, HarnessSessionStatus
-from ..permissions.repositories import PermissionRequestRepository
-from ..todos.repositories import TodoRepository
 from .access import SessionAccessService
 from .events import ConversationEvents
 from .message_repository import HarnessMessageRepository

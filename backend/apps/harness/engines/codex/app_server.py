@@ -6,8 +6,9 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from ...access.base import WorkspaceAccessor
-from ...computer_use.desktop_leases import DesktopLease
+from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.computer_use.desktop_leases import DesktopLease
+
 from .auth import CodexAuthConfiguration
 from .mcp_bridge import ManagedMcpBridge
 from .protocol import CodexProtocol

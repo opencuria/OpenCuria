@@ -18,16 +18,12 @@ from apps.harness.harness_service import get_harness_service
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.settings import SessionSettingsService
-from apps.runners.enums import WorkspaceStatus
-from apps.runners.services import get_runner_service
-from common.exceptions import AuthenticationError, ConflictError, NotFoundError
-
-from .. import resolve
-from ..context import ToolContext
-from ..errors import ToolError
-from ..registry import ToolSpec, registrar
-from ..results import compact, paginate, timestamp
-from ..schema import (
+from apps.mcp_app import resolve
+from apps.mcp_app.context import ToolContext
+from apps.mcp_app.errors import ToolError
+from apps.mcp_app.registry import ToolSpec, registrar
+from apps.mcp_app.results import compact, paginate, timestamp
+from apps.mcp_app.schema import (
     OFFSET,
     WAIT_SECONDS,
     array,
@@ -39,6 +35,10 @@ from ..schema import (
     string,
     string_list,
 )
+from apps.runners.enums import WorkspaceStatus
+from apps.runners.services import get_runner_service
+from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+
 from .chat_transcripts import (
     chat_header,
     chat_state,

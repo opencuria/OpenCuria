@@ -16,15 +16,15 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.engines.base import RunOptions
+from apps.harness.media.references import label_file_references
+from apps.harness.models import HarnessPart
+from apps.harness.provider_turns.service import ProviderTurnService
+from apps.harness.providers.base import ProviderAdapter
+from apps.harness.services import ProviderConfigService
+from apps.harness.small_model_service import build_small_model_runner
 from common.exceptions import NotFoundError
 
-from ..engines.base import RunOptions
-from ..media.references import label_file_references
-from ..models import HarnessPart
-from ..provider_turns.service import ProviderTurnService
-from ..providers.base import ProviderAdapter
-from ..services import ProviderConfigService
-from ..small_model_service import build_small_model_runner
 from .message_repository import HarnessMessageRepository
 from .session_repository import HarnessSessionRepository
 

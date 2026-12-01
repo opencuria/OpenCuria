@@ -11,26 +11,25 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
-from common.exceptions import ConflictError
-
-from ...desktop_tickets import issue_desktop_ticket
-from ...enums import TaskType, WorkspaceStatus
-from ...exceptions import (
+from apps.runners.desktop_tickets import issue_desktop_ticket
+from apps.runners.enums import TaskType, WorkspaceStatus
+from apps.runners.exceptions import (
     HarnessActionError,
     RunnerOfflineError,
     WorkspaceStateError,
 )
+from common.exceptions import ConflictError
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
+    from apps.runners.models.workspaces import Task, Workspace
+    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.infra.session_store import SessionStoreService
+    from apps.runners.services.ports import HarnessGateway, RunnerTransport
+    from apps.runners.services.session_state import InteractiveSessionState
 
-    from ...models.workspaces import Task, Workspace
-    from ...repositories.lifecycle import TaskRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.ownership import OwnershipService
-    from ..infra.session_store import SessionStoreService
-    from ..ports import HarnessGateway, RunnerTransport
-    from ..session_state import InteractiveSessionState
     from .workspace_access import WorkspaceAccessService
 
 logger = logging.getLogger(__name__)

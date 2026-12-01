@@ -12,43 +12,38 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from apps.licensing.admission import WindowsLicenseAdmission
-from common.exceptions import ConflictError, NotFoundError
-from common.utils import generate_uuid
-
-from ...desktop import (
-    validate_desktop_geometry,
-)
-from ...enums import (
-    TaskType,
-    WorkspaceOperation,
-    WorkspaceStatus,
-)
-from ...exceptions import (
+from apps.runners.desktop import validate_desktop_geometry
+from apps.runners.enums import TaskType, WorkspaceOperation, WorkspaceStatus
+from apps.runners.exceptions import (
     RunnerOfflineError,
     WorkspaceNotFoundError,
     WorkspaceStateError,
 )
-from ...provisioning import (
-    disk_size_for,
+from apps.runners.provisioning import disk_size_for
+from apps.runners.services.qemu_resources import (
+    resolve_qemu_resources,
+    validate_runner_qemu_limits,
 )
-from ..qemu_resources import resolve_qemu_resources, validate_runner_qemu_limits
-from ..recreate import RecreateService
-from ..windows_activation import windows_activation_payload
-from ..workspace_capacity import WorkspaceCapacityService
-from ..workspace_configuration import WorkspaceConfigurationService
+from apps.runners.services.recreate import RecreateService
+from apps.runners.services.windows_activation import windows_activation_payload
+from apps.runners.services.workspace_capacity import WorkspaceCapacityService
+from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
+from common.exceptions import ConflictError, NotFoundError
+from common.utils import generate_uuid
 
 if TYPE_CHECKING:
-    from ...models.workspaces import (
-        Task,
-        Workspace,
+    from apps.runners.models.workspaces import Task, Workspace
+    from apps.runners.repositories.images import ImageInstanceRepository
+    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.workspaces import (
+        WorkspaceLaunchState,
+        WorkspaceRepository,
     )
-    from ...repositories.images import ImageInstanceRepository
-    from ...repositories.lifecycle import TaskRepository
-    from ...repositories.workspaces import WorkspaceLaunchState, WorkspaceRepository
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.ownership import OwnershipService
-    from ..infra.task_dispatch import TaskDispatchService
-    from ..ports import HarnessGateway, RunnerTransport
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.infra.task_dispatch import TaskDispatchService
+    from apps.runners.services.ports import HarnessGateway, RunnerTransport
+
     from .credential_sync import CredentialSyncService
     from .process_state import ProcessStateService
 

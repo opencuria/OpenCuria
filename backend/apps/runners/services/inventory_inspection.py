@@ -11,15 +11,12 @@ from datetime import timedelta
 
 from django.utils import timezone
 
+from apps.runners.models.runners import Runner
+from apps.runners.repositories.disposition import ActivityRepository
+from apps.runners.repositories.image_lines import ImageLineRepository
+from apps.runners.repositories.inventory import SIZES, InventoryRepository
 from common.user_labels import owner_label
 
-from ..models.runners import Runner
-from ..repositories.disposition import ActivityRepository
-from ..repositories.image_lines import ImageLineRepository
-from ..repositories.inventory import (
-    SIZES,
-    InventoryRepository,
-)
 from .image_retention import ImageRetentionService
 
 

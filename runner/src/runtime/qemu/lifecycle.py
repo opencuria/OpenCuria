@@ -13,13 +13,14 @@ from pathlib import Path
 import libvirt
 import structlog
 
-from ..base import RuntimeStatus, WorkspaceConfig
-from ..diagnostics import (
+from src.runtime.base import RuntimeStatus, WorkspaceConfig
+from src.runtime.diagnostics import (
     DISK_SHRINK_UNSUPPORTED,
     INVALID_RESOURCES,
     WORKSPACE_EXISTS,
     OperationRejectedError,
 )
+
 from .disks import QemuDisks
 from .display import QemuDisplay
 from .guest_os import GUEST_OS_VALUES, LINUX, GuestOS

@@ -6,15 +6,16 @@ import os
 import re
 from typing import Any
 
-from ...access.guest import HARNESS_WORKSPACE_ROOT, LINUX_GUEST, GuestPlatform
-from ...agents.definitions import AgentDefinition, canonical_subagent_type
-from ...permissions.evaluator import (
+from apps.harness.access.guest import HARNESS_WORKSPACE_ROOT, LINUX_GUEST, GuestPlatform
+from apps.harness.agents.definitions import AgentDefinition, canonical_subagent_type
+from apps.harness.permissions.evaluator import (
     ASK,
     DENY,
     PermissionEvaluator,
     combine_decisions,
 )
-from ...tools.base import ToolRegistry
+from apps.harness.tools.base import ToolRegistry
+
 from .servers import managed_wire_name
 
 # Claude Code native tools mapped to OpenCuria registry/policy keys.
@@ -169,7 +170,7 @@ def _action(name: str, arguments: dict[str, Any], registered: Any | None) -> str
     if key == "question":
         return ""
     if key in ("bash", "process"):
-        from ...tools.shell import shell_permission_action
+        from apps.harness.tools.shell import shell_permission_action
 
         return shell_permission_action(arguments)
     if key in ("read", "edit", "write", "list"):
@@ -369,7 +370,7 @@ def decide_tool(
     ):
         decision = combine_decisions(decision, ASK)
     if key in ("bash", "process") and action:
-        from ...tools.shell import detect_external_directory
+        from apps.harness.tools.shell import detect_external_directory
 
         if detect_external_directory(action, guest):
             decision = combine_decisions(

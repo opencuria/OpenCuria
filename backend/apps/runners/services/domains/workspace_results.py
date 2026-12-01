@@ -7,23 +7,19 @@ import uuid
 from typing import TYPE_CHECKING
 
 from apps.licensing.admission import WindowsLicenseAdmission
-
-from ...enums import (
-    TaskStatus,
-    TaskType,
-    WorkspaceStatus,
-)
-from ...repositories.lifecycle import LIFECYCLE_TYPES
-from ...repositories.workspace_operations import WorkspaceOperationRepository
-from ..recreate import RecreateService
+from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
+from apps.runners.repositories.lifecycle import LIFECYCLE_TYPES
+from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
+from apps.runners.services.recreate import RecreateService
 
 if TYPE_CHECKING:
-    from ...models.workspaces import Task
-    from ...repositories.lifecycle import TaskRepository
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.frontend_bus import FrontendBusService
-    from ..infra.ownership import OwnershipService
-    from ..infra.session_store import SessionStoreService
+    from apps.runners.models.workspaces import Task
+    from apps.runners.repositories.lifecycle import TaskRepository
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.frontend_bus import FrontendBusService
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.infra.session_store import SessionStoreService
+
     from .credential_sync import CredentialSyncService
     from .process_state import ProcessStateService
 

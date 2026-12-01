@@ -11,8 +11,9 @@ from typing import Any
 
 import structlog
 
-from ....runtime.managed_process import validate_guest_token
-from ...workspace_helpers import sanitize_path as _sanitize_path
+from src.runtime.managed_process import validate_guest_token
+from src.services.workspace_helpers import sanitize_path as _sanitize_path
+
 from .process import DESKTOP_DISPLAY, DesktopProcesses
 
 logger = structlog.get_logger(__name__)

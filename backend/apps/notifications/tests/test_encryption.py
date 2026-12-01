@@ -3,7 +3,7 @@
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from ..encryption import (
+from apps.notifications.encryption import (
     ACTIVITY_PADDED_SIZE,
     ALERT_PADDED_SIZE,
     HEADER_SIZE,
@@ -15,6 +15,7 @@ from ..encryption import (
     encrypt,
     encrypt_with,
 )
+
 from .conftest import unb64url
 
 

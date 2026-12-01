@@ -9,20 +9,20 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from apps.organizations.services import OrganizationService
-from common.api_errors import api_key_permission_denied
-from common.exceptions import AuthenticationError, ConflictError, NotFoundError
-from common.request_context import get_organization_id
-
-from ..schemas import (
+from apps.harness.schemas import (
     HarnessScheduledMessageIn,
     HarnessScheduledMessageOut,
     HarnessScheduledMessagePatchIn,
     HarnessSessionOut,
     session_to_out_with_unread,
 )
-from ..sessions.access import SessionAccessService
-from ..sessions.conversations import ConversationService
+from apps.harness.sessions.access import SessionAccessService
+from apps.harness.sessions.conversations import ConversationService
+from apps.organizations.services import OrganizationService
+from common.api_errors import api_key_permission_denied
+from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+from common.request_context import get_organization_id
+
 from . import common
 
 scheduled_message_router = Router(tags=["harness"])
@@ -67,7 +67,7 @@ async def schedule_harness_message(
         return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
     from asgiref.sync import sync_to_async
 
-    from ..scheduled_messages.service import scheduled_message_payload
+    from apps.harness.scheduled_messages.service import scheduled_message_payload
 
     try:
         session = await _scheduling_session(request, session_id)
@@ -116,7 +116,7 @@ async def reschedule_harness_message(
         return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
     from asgiref.sync import sync_to_async
 
-    from ..scheduled_messages.service import scheduled_message_payload
+    from apps.harness.scheduled_messages.service import scheduled_message_payload
 
     try:
         session = await _scheduling_session(request, session_id)
@@ -149,7 +149,7 @@ async def withdraw_harness_scheduled_message(
         return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
     from asgiref.sync import sync_to_async
 
-    from ..scheduled_messages.service import scheduled_message_payload
+    from apps.harness.scheduled_messages.service import scheduled_message_payload
 
     try:
         session = await _scheduling_session(request, session_id)

@@ -9,7 +9,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from ..redaction import redact_text
+from apps.harness.redaction import redact_text
 
 
 @dataclass
@@ -73,7 +73,8 @@ async def prepare_external_runtime(
         )
     if engine_id != "codex":
         raise ValueError(f"Unsupported external harness {engine_id!r}")
-    from ..providers.chatgpt_credentials import get_fresh_chatgpt_credentials
+    from apps.harness.providers.chatgpt_credentials import get_fresh_chatgpt_credentials
+
     from .codex.auth import resolve_codex_auth
     from .codex.catalog import DEFAULT_CODEX_MODEL, codex_provider
     from .codex.session_store import CodexSessionStore

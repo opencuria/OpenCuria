@@ -40,8 +40,8 @@ import anyio
 import httpcore
 import httpx
 
-from ..access.base import WorkspaceByteStream
-from ..access.runner_streams import validate_workspace_host
+from apps.harness.access.base import WorkspaceByteStream
+from apps.harness.access.runner_streams import validate_workspace_host
 
 REQUIRED_SCHEMES = ("http", "https")
 

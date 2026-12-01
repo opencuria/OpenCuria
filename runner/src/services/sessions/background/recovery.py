@@ -8,7 +8,8 @@ from typing import Any
 
 import structlog
 
-from ...capture_fence import live_interaction
+from src.services.capture_fence import live_interaction
+
 from .guest import (
     _BACKGROUND_STOP_GRACE_S,
     _BACKGROUND_STOP_POLL_S,

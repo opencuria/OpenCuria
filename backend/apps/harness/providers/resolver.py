@@ -13,12 +13,13 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..provider_accounts.catalog import (
+from apps.harness.provider_accounts.catalog import (
     get_cached_account_catalog,
     selected_catalog_connections,
 )
-from ..provider_accounts.service import ProviderAccountService
-from ..provider_accounts.validation import provider_private_hosts
+from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.provider_accounts.validation import provider_private_hosts
+
 from .base import ChatOptions, Delta, LLMMessage, ProviderAdapter, ToolSchema
 from .bedrock import BedrockAdapter
 from .bedrock_converse import DEFAULT_REGION, resolve_bedrock_model_id

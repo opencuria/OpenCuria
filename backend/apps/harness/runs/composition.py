@@ -9,15 +9,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..engines.child_projection import (
+from apps.harness.engines.child_projection import (
     ExternalChildProjection,
     ExternalChildProjectionPorts,
 )
-from ..engines.execution import ExternalExecutionPorts
-from ..models import HarnessSession
-from ..provider_turns.lifecycle import ProviderTurnLifecycle, ProviderTurnLifecyclePorts
-from ..services import AgentConfigService, ProviderConfigService
-from ..sessions.lifecycle import SessionLifecycle, SessionLifecyclePorts
+from apps.harness.engines.execution import ExternalExecutionPorts
+from apps.harness.models import HarnessSession
+from apps.harness.provider_turns.lifecycle import (
+    ProviderTurnLifecycle,
+    ProviderTurnLifecyclePorts,
+)
+from apps.harness.services import AgentConfigService, ProviderConfigService
+from apps.harness.sessions.lifecycle import SessionLifecycle, SessionLifecyclePorts
+
 from .admission import RunAdmission, RunAdmissionPorts
 from .cancellation import RunCancellation, RunCancellationPorts
 from .execution import RunExecution, RunExecutionPorts
@@ -27,7 +31,7 @@ from .steering_service import SteeringPorts, SteeringService
 from .subagent_coordinator import SubagentCoordinator, SubagentCoordinatorPorts
 
 if TYPE_CHECKING:
-    from ..harness_service import HarnessService
+    from apps.harness.harness_service import HarnessService
 
 
 class HarnessCollaborators:

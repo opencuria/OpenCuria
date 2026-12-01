@@ -12,7 +12,7 @@ from typing import Any, TypedDict
 
 import psutil
 
-from ..config import RunnerSettings
+from src.config import RunnerSettings
 
 # Guest filesystem counters are available only while the guest answers probes.
 _GUEST_DISK_METRIC_KEYS = (

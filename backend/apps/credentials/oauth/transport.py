@@ -23,14 +23,13 @@ from urllib.parse import urlparse
 
 import httpx
 
+from apps.credentials.exceptions import OAuthError
 from common.public_egress import (
     NonPublicAddressError,
     UnresolvableHostError,
     pinned_transport,
     resolve_public_addresses,
 )
-
-from ..exceptions import OAuthError
 
 HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 MAX_RESPONSE = 256 * 1024

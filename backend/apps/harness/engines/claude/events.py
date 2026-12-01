@@ -16,7 +16,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import ContentBlock
 
-from ...providers.base import Usage
+from apps.harness.providers.base import Usage
 
 
 def _native_media(value: Any) -> list[tuple[str, str]]:

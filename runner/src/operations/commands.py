@@ -10,12 +10,13 @@ from typing import Protocol
 
 import structlog
 
-from ..runtime.diagnostics import (
+from src.runtime.diagnostics import (
     INVALID_RESOURCES,
     OperationRejectedError,
     failure_code,
 )
-from ..service import WorkspaceService
+from src.service import WorkspaceService
+
 from .evidence import WorkspaceEvidence
 
 logger = structlog.get_logger(__name__)

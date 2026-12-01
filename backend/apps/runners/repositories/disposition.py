@@ -12,19 +12,17 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from ..locking import lock_runner
-from ..models.images import (
-    ImageBuildJob,
-    ImageInstance,
-)
-from ..models.runners import Runner
-from ..models.workspaces import (
+from apps.runners.locking import lock_runner
+from apps.runners.models.images import ImageBuildJob, ImageInstance
+from apps.runners.models.runners import Runner
+from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
     Task,
     Workspace,
     WorkspaceRecreateRequest,
 )
+
 from .deletion import DeletionRepository
 from .images import ImageAssignmentRepository
 from .lifecycle import OperationRepository, TaskRepository

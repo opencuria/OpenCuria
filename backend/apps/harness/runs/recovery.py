@@ -7,7 +7,8 @@ from datetime import datetime
 
 from django.utils import timezone
 
-from ..models import HarnessMessage
+from apps.harness.models import HarnessMessage
+
 from .recovery_repository import RunRecoveryRepository
 
 

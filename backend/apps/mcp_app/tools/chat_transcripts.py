@@ -13,12 +13,11 @@ from asgiref.sync import sync_to_async
 from apps.harness.harness_service import get_harness_service
 from apps.harness.schemas import part_to_out, timeline_to_out
 from apps.harness.sessions.conversations import ConversationService
+from apps.mcp_app import resolve
+from apps.mcp_app.context import ToolContext
+from apps.mcp_app.errors import ToolError
+from apps.mcp_app.results import clip, compact, preview, timestamp
 from common.exceptions import NotFoundError
-
-from .. import resolve
-from ..context import ToolContext
-from ..errors import ToolError
-from ..results import clip, compact, preview, timestamp
 
 _POLL_SECONDS = 1.0
 _TEXT_LIMIT = {"concise": 6_000, "full": 30_000}

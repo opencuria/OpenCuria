@@ -15,20 +15,20 @@ from apps.harness.models import HarnessMessage, HarnessSession
 from apps.harness.sessions.activity import ActivityRow, ConversationActivity
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import ConversationEvents
+from apps.notifications import policy
+from apps.notifications.delivery import NotificationDelivery
+from apps.notifications.encryption import ACTIVITY_PADDED_SIZE
+from apps.notifications.messages import MAX_ACTIVITY_ROWS, activity_snapshot, encode
+from apps.notifications.models import MobileDevice, PushDelivery
+from apps.notifications.outbox import NotificationOutbox
+from apps.notifications.policy import CLAIM_LEASE
+from apps.notifications.proxy import DeliveryResult
+from apps.notifications.repositories import NotificationRepository
+from apps.notifications.schemas import ActivityRegistrationIn
+from apps.notifications.services import NotificationService
 from common import realtime
 from common.utils import encrypt_value
 
-from .. import policy
-from ..delivery import NotificationDelivery
-from ..encryption import ACTIVITY_PADDED_SIZE
-from ..messages import MAX_ACTIVITY_ROWS, activity_snapshot, encode
-from ..models import MobileDevice, PushDelivery
-from ..outbox import NotificationOutbox
-from ..policy import CLAIM_LEASE
-from ..proxy import DeliveryResult
-from ..repositories import NotificationRepository
-from ..schemas import ActivityRegistrationIn
-from ..services import NotificationService
 from .conftest import drain, fake_proxy, finish, sent
 
 pytestmark = pytest.mark.django_db(transaction=True)

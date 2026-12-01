@@ -12,19 +12,19 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from common.exceptions import ConflictError, NotFoundError
-
-from ..engines.models import HarnessRunStatus
-from ..models import HarnessMessage, HarnessSession, HarnessSessionStatus
-from ..provider_accounts.events import (
+from apps.harness.engines.models import HarnessRunStatus
+from apps.harness.models import HarnessMessage, HarnessSession, HarnessSessionStatus
+from apps.harness.provider_accounts.events import (
     register_revocation_listener,
     unregister_revocation_listener,
 )
-from ..provider_turns.service import ProviderTurnService
-from ..sessions.history import ProviderHistoryService
-from ..sessions.message_repository import HarnessMessageRepository
-from ..sessions.metadata import SessionMetadataService
-from ..sessions.session_repository import HarnessSessionRepository
+from apps.harness.provider_turns.service import ProviderTurnService
+from apps.harness.sessions.history import ProviderHistoryService
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.metadata import SessionMetadataService
+from apps.harness.sessions.session_repository import HarnessSessionRepository
+from common.exceptions import ConflictError, NotFoundError
+
 from .events import FRONTEND_EVENT_STATUS
 from .preparation import PreparedRun, RunPreparation
 from .state import RunRegistry

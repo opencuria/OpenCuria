@@ -18,8 +18,7 @@ from . import RunnerService, get_runner_service
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
-
-    from ..models.workspaces import WorkspaceProcess
+    from apps.runners.models.workspaces import WorkspaceProcess
 
 
 class TemporaryProcessControlError(ServiceError):

@@ -9,20 +9,20 @@ from typing import TYPE_CHECKING, Any
 
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
-from ...exceptions import RunnerOfflineError
-from ...repositories.lifecycle import (
+from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.repositories.lifecycle import (
     LIFECYCLE_TYPES,
     SECRET_PAYLOAD_KEYS,
     OperationRepository,
 )
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
+    from apps.runners.models.runners import Runner
 
 if TYPE_CHECKING:
-    from ...repositories.runners import RunnerRepository
-    from ..infra.ownership import OwnershipService
-    from ..ports import HarnessGateway
+    from apps.runners.repositories.runners import RunnerRepository
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.ports import HarnessGateway
 
 logger = logging.getLogger(__name__)
 

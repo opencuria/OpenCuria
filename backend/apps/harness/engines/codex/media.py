@@ -10,14 +10,14 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from ...access.base import WorkspaceAccessor, sanitize_harness_path
-from ...access.file_types import guess_mime_type
-from ...access.guest import guest_of
-from ...media.budget import read_media_no_follow
-from ...media.context import build_user_content
-from ...media.formats import content_blocks, data_url_block
-from ...media.limits import MAX_CLAUDE_DOCUMENT_BYTES, MAX_USER_CONTENT_BYTES
-from ..base import RunOptions
+from apps.harness.access.base import WorkspaceAccessor, sanitize_harness_path
+from apps.harness.access.file_types import guess_mime_type
+from apps.harness.access.guest import guest_of
+from apps.harness.engines.base import RunOptions
+from apps.harness.media.budget import read_media_no_follow
+from apps.harness.media.context import build_user_content
+from apps.harness.media.formats import content_blocks, data_url_block
+from apps.harness.media.limits import MAX_CLAUDE_DOCUMENT_BYTES, MAX_USER_CONTENT_BYTES
 
 PDF_TIMEOUT = 10
 MAX_PDF_TEXT_BYTES = 512 * 1024

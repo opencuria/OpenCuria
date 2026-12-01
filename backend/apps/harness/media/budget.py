@@ -9,9 +9,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..access.base import WorkspaceAccessor
-from ..access.file_types import FileContent
-from ..access.safe_files import read_file_no_follow
+from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.access.file_types import FileContent
+from apps.harness.access.safe_files import read_file_no_follow
+
 from .formats import (
     SUPPORTED_IMAGE_MIMES,
     document_block,

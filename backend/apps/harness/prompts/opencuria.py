@@ -7,8 +7,8 @@ and chat surface; it does not grant permissions.
 
 from __future__ import annotations
 
-from ..access.guest import HARNESS_WORKSPACE_ROOT, GuestPlatform
-from ..agents.definitions import AgentDefinition
+from apps.harness.access.guest import HARNESS_WORKSPACE_ROOT, GuestPlatform
+from apps.harness.agents.definitions import AgentDefinition
 
 WORKSPACE_POLICY = (
     "Preserve existing user work. "

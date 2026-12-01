@@ -9,10 +9,10 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ...models.runners import Runner
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..infra.ownership import OwnershipService
-    from ..ports import HarnessGateway, RunnerTransport
+    from apps.runners.models.runners import Runner
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.infra.ownership import OwnershipService
+    from apps.runners.services.ports import HarnessGateway, RunnerTransport
 
 logger = logging.getLogger(__name__)
 

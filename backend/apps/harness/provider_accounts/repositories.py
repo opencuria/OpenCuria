@@ -11,7 +11,8 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from ..provider_turns.repositories import ProviderTurnRepository
+from apps.harness.provider_turns.repositories import ProviderTurnRepository
+
 from .models import ProviderConnection, ProviderSelection
 
 

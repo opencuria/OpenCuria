@@ -14,11 +14,11 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from ..models import HarnessMessage, HarnessSession, HarnessSessionStatus
-from ..runs.state import RunRegistry
-from ..runs.timeline import RunTimeline
-from ..sessions.message_repository import HarnessMessageRepository
-from ..sessions.session_repository import HarnessSessionRepository
+from apps.harness.models import HarnessMessage, HarnessSession, HarnessSessionStatus
+from apps.harness.runs.state import RunRegistry
+from apps.harness.runs.timeline import RunTimeline
+from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 log = structlog.get_logger(__name__)
 

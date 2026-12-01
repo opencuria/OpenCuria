@@ -6,19 +6,17 @@ import uuid
 from typing import TYPE_CHECKING
 
 from apps.organizations.services import OrganizationService
-
-from ...exceptions import WorkspaceNotFoundError
+from apps.runners.exceptions import WorkspaceNotFoundError
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
     from apps.accounts.models import User
     from apps.organizations.models import Membership
-
-    from ...models.workspaces import Workspace
+    from apps.runners.models.workspaces import Workspace
 
 
 if TYPE_CHECKING:
-    from ...repositories.workspaces import WorkspaceRepository
-    from ..domains.runner_lifecycle import RunnerLifecycleService
+    from apps.runners.repositories.workspaces import WorkspaceRepository
+    from apps.runners.services.domains.runner_lifecycle import RunnerLifecycleService
 
 
 class WorkspaceAccessService:

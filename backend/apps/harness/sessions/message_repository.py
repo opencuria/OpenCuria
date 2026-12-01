@@ -21,12 +21,13 @@ from django.db.models import (
 from django.db.models.functions import Coalesce, Concat
 from django.utils import timezone
 
-from ..models import (
+from apps.harness.models import (
     HarnessMessage,
     HarnessMessageRole,
     HarnessPart,
     HarnessSession,
 )
+
 from .part_display import (
     TIMELINE_TEXT_PART_TYPES,
 )

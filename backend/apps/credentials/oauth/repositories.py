@@ -10,14 +10,14 @@ from django.db import connection, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
-from ..models import (
+from apps.credentials.models import (
     Credential,
     CredentialService,
     McpOAuthAuthorizationState,
     McpOAuthClientRegistration,
     OrgCredentialServiceActivation,
 )
-from ..repositories import CredentialServiceRepository
+from apps.credentials.repositories import CredentialServiceRepository
 
 
 def _lock_queryset_self(query: QuerySet) -> QuerySet:
