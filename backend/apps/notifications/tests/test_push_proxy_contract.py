@@ -29,6 +29,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from django.core.exceptions import ImproperlyConfigured
 
+from apps.harness.models import HarnessMessage
+
 from ..configuration import get_push_settings, normalize_proxy_url
 from ..delivery import NotificationDelivery
 from ..encryption import (
@@ -291,6 +293,64 @@ def test_android_and_foreign_handles_through_the_proxy(setup, device_keys, proxy
     assert not foreign_device.notifications_enabled
     android_device.refresh_from_db()
     assert android_device.notifications_enabled
+
+
+@pytest.mark.django_db(transaction=True)
+def test_rotating_the_secret_key_makes_devices_register_again(
+    setup, device_keys, proxy_env, settings
+):
+    """Old handles answer 410 and are dropped; the app's new handle works."""
+    org, user, _, session, message = setup
+    network = Network()
+    service = NotificationService()
+
+    async def complete(run: HarnessMessage) -> None:
+        await sync_to_async(finish)(run)
+        await sync_to_async(NotificationOutbox().record_finished)(run.id)
+
+    async def scenario() -> tuple[str, str]:
+        async with running_proxy(proxy_env, network) as http:
+            device = await sync_to_async(service.register)(
+                user,
+                org.id,
+                uuid.uuid4(),
+                registration(
+                    device_keys,
+                    push_handle=await proxy_handle(http),
+                    live_activities_enabled=False,
+                ),
+            )
+            old_key = get_push_settings().identity.public_key
+            settings.SECRET_KEY = "rotated-secret-key"
+            await complete(message)
+            await drain(NotificationDelivery(PushProxyClient(http)))
+            await sync_to_async(device.refresh_from_db)()
+            assert not device.notifications_enabled
+            # The app sees a new server key in the capabilities and registers.
+            new_key = (await sync_to_async(service.capabilities)(user, org.id))[
+                "server_key"
+            ]
+            await sync_to_async(service.register)(
+                user,
+                org.id,
+                device.id,
+                registration(
+                    device_keys,
+                    push_handle=await proxy_handle(http, server_key=new_key),
+                    live_activities_enabled=False,
+                ),
+            )
+            later = await sync_to_async(HarnessMessage.objects.create)(
+                session=session, role="assistant", position=2
+            )
+            await complete(later)
+            await drain(NotificationDelivery(PushProxyClient(http)))
+            return old_key, new_key
+
+    old_key, new_key = asyncio.run(scenario())
+    assert old_key != new_key
+    ((_, body, _),) = network.deliveries()
+    assert device_keys.open(body["enc"])["title"] == "Agent finished"
 
 
 @pytest.mark.django_db(transaction=True)

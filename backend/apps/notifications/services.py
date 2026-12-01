@@ -11,7 +11,7 @@ from apps.organizations.services import OrganizationService
 from common.exceptions import NotFoundError
 from common.utils import encrypt_value, hash_token
 
-from .configuration import get_push_settings
+from .configuration import PushSettings, get_push_settings
 from .messages import activity_snapshot
 from .models import MobileDevice
 from .policy import MAX_DEVICES_PER_MEMBER
@@ -32,7 +32,11 @@ class NotificationService:
         self.repo = repository or NotificationRepository
         self.activity = activity or ConversationActivityService()
         self.organizations = organizations or OrganizationService()
-        self.push_settings = get_push_settings()
+
+    @property
+    def push_settings(self) -> PushSettings:
+        """The current proxy settings (cached per process and secret key)."""
+        return get_push_settings()
 
     def capabilities(self, user: User, org_id: uuid.UUID) -> dict[str, str | None]:
         """Tell members which push proxy and server key devices register with."""
