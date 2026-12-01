@@ -58,6 +58,22 @@ export ALT_SOURCE_TGZ="${WORK}/alt.tar.gz"
 # shellcheck source=scripts/test-install-host.sh
 source "${REPO_DIR}/scripts/test-install-host.sh"
 
+# The installer sees host commands only through HOST_BIN, which leaves out every
+# stubbed name: a test that removes a stub must not reach the host's real binary
+# (GitHub runners ship Docker).
+HOST_BIN="${WORK}/host-bin"
+mkdir -p "${HOST_BIN}"
+IFS=: read -ra host_path <<<"${PATH}"
+for dir in "${host_path[@]}"; do
+  for cmd in "${dir}"/*; do
+    name="${cmd##*/}"
+    [[ -f "${cmd}" && -x "${cmd}" ]] || continue
+    [[ ! -e "${STUBS}/${name}" && ! -e "${HOST_BIN}/${name}" ]] || continue
+    ln -s "${cmd}" "${HOST_BIN}/${name}"
+  done
+done
+INSTALLER_PATH="${BIN}:${HOST_BIN}"
+
 # -- fixtures and assertions --------------------------------------------------------
 
 OUT="" STATUS=0 FAILURES=0 CURRENT=""
@@ -91,7 +107,7 @@ add_workspace() { # add_workspace ID STATE
 
 run() { # run ARGS...: no terminal
   set +e
-  OUT="$(PATH="${BIN}:${PATH}" bash "${INSTALLER}" "$@" 2>&1 </dev/null)"
+  OUT="$(PATH="${INSTALLER_PATH}" bash "${INSTALLER}" "$@" 2>&1 </dev/null)"
   STATUS=$?
   set -e
 }
@@ -101,7 +117,7 @@ run_tty() { # run_tty INPUT ARGS...: answers INPUT on a terminal
   shift
   set +e
   OUT="$(printf '%b' "${input}" |
-    PATH="${BIN}:${PATH}" script -qec "bash ${INSTALLER} $*" /dev/null 2>&1)"
+    PATH="${INSTALLER_PATH}" script -qec "bash ${INSTALLER} $*" /dev/null 2>&1)"
   STATUS=$?
   set -e
 }
