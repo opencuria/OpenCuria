@@ -132,9 +132,9 @@ PostgreSQL in production.
   snapshots; never share or delete it.
 - **Push notifications:** mobile notifications and Live Activities go only through
   the push proxy in `PUSH_PROXY_URL` (`.env`, default `https://push.opencuria.dev`,
-  the proxy of the published app), end-to-end encrypted for each device; the proxy
-  sees only which server sends to which device and when. An empty value turns push
-  off. Apps you build yourself need your own proxy
+  the proxy of the published app), end-to-end encrypted for each device. The proxy
+  never sees content, but learns which servers (IP address and key) send to which
+  device and when, and the device's IP and token. An empty value turns push off. Apps you build yourself need your own proxy
   ([push-proxy/README.md](push-proxy/README.md)).
 - **MCP OAuth** needs an `https://` `PUBLIC_URL`.
 - **SSO (Keycloak OIDC):** set `SSO_ENABLED=true`, `SSO_KEYCLOAK_BASE_URL`,

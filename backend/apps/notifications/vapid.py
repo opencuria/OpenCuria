@@ -42,8 +42,8 @@ class ServerIdentity:
         """Return a ``vapid t=…, k=…`` Authorization header and its expiry.
 
         RFC 8292 recommends a ``sub`` contact claim. It is left out on purpose:
-        the proxy must not learn which server sends, it knows servers by key
-        only and does not require ``sub``.
+        the proxy does not require it and knows servers by key and IP address
+        only, so it gets no operator contact.
         """
         expires = int(time.time() if now is None else now) + TOKEN_LIFETIME
         token = jwt.encode(

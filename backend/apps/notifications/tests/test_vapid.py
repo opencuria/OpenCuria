@@ -46,5 +46,5 @@ def test_tokens_name_the_proxy_and_expire_within_a_day():
     assert jwt.get_unverified_header(values["t"])["alg"] == "ES256"
     assert claims["exp"] == expires == now + TOKEN_LIFETIME
     assert TOKEN_LIFETIME <= 24 * 60 * 60
-    # No contact claim: the proxy must not learn which server sends.
+    # No contact claim: the proxy gets no operator contact.
     assert set(claims) == {"aud", "exp"}
