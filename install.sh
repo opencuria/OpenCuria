@@ -16,14 +16,12 @@ INSTALL_URL="https://opencuria.dev/install.sh"
 LOCAL_BACKEND_URL="http://127.0.0.1:8000"
 
 COMPOSE_PROJECT="opencuria"
-COMPOSE_LABEL="label=com.docker.compose.project=${COMPOSE_PROJECT}"
 DB_VOLUME="${COMPOSE_PROJECT}_pgdata"
 OPENCURIA_IMAGES=(ghcr.io/opencuria/backend ghcr.io/opencuria/webapp
   ghcr.io/opencuria/push-proxy)
 
 # The push proxy (push-proxy/compose.yml) is its own Compose project.
 PUSH_PROJECT="opencuria-push"
-PUSH_LABEL="label=com.docker.compose.project=${PUSH_PROJECT}"
 PUSH_UID=10001 # the proxy container's user, reads the provider keys
 # Apps of the published OpenCuria app; a proxy only reaches apps whose keys it holds.
 PUSH_APP_IDS_DEFAULT="com.opencuria.mobile,com.opencuria.mobile.dev"
@@ -288,6 +286,22 @@ lines_to() {
   done <<<"$2"
 }
 
+# require_env FILE KEY...: stop unless every KEY has a value in FILE.
+require_env() {
+  local file="$1" key
+  shift
+  for key in "$@"; do
+    [[ -n "$(env_value "${file}" "${key}")" ]] ||
+      die "${file} has no ${key}. Restore the file from your backup, or uninstall OpenCuria to start over."
+  done
+}
+
+bare_domain() { # bare_domain VALUE: VALUE without scheme and trailing slash
+  local domain="${1#http://}"
+  domain="${domain#https://}"
+  printf '%s' "${domain%/}"
+}
+
 json_escape() {
   local s="${1//\\/\\\\}"
   printf '%s' "${s//\"/\\\"}"
@@ -410,6 +424,32 @@ detect_files() {
   done
 }
 
+# detect_project PROJECT CONTAINERS RUNNING VOLUMES NETWORKS [VOLUME...]: the
+# Docker resources of a Compose project into the named variables; the named
+# volumes count even when they lost their Compose labels.
+detect_project() {
+  local _dp_project="$1" _dp_label="label=com.docker.compose.project=$1" _dp_out
+  local _dp_running=() _dp_volume
+  local -n _dp_containers="$2" _dp_count="$3" _dp_volumes="$4" _dp_networks="$5"
+  shift 5
+  _dp_out="$(docker container ls -aq --filter "${_dp_label}")" ||
+    die "Could not list Docker containers."
+  lines_to _dp_containers "${_dp_out}"
+  _dp_out="$(docker container ls -q --filter "${_dp_label}" --filter status=running)" ||
+    die "Could not list Docker containers."
+  lines_to _dp_running "${_dp_out}"
+  _dp_count="${#_dp_running[@]}"
+  _dp_out="$(docker volume ls -q --filter "${_dp_label}")" || die "Could not list Docker volumes."
+  for _dp_volume in "$@"; do
+    if docker volume inspect "${_dp_project}_${_dp_volume}" >/dev/null 2>&1; then
+      _dp_out+=$'\n'"${_dp_project}_${_dp_volume}"
+    fi
+  done
+  lines_to _dp_volumes "${_dp_out}"
+  _dp_out="$(docker network ls -q --filter "${_dp_label}")" || die "Could not list Docker networks."
+  lines_to _dp_networks "${_dp_out}"
+}
+
 detect_docker() {
   DOCKER_STATE=missing CP_CONTAINERS=() CP_RUNNING=0 CP_VOLUMES=() CP_NETWORKS=() CP_IMAGES=()
   CP_DATA=0 PUSH_CONTAINERS=() PUSH_RUNNING=0 PUSH_VOLUMES=() PUSH_NETWORKS=()
@@ -417,45 +457,15 @@ detect_docker() {
   DOCKER_STATE=down
   docker_ready || return 0
   DOCKER_STATE=up
-  local out running=() volume
-  out="$(docker container ls -aq --filter "${COMPOSE_LABEL}")" ||
-    die "Could not list Docker containers."
-  lines_to CP_CONTAINERS "${out}"
-  out="$(docker container ls -q --filter "${COMPOSE_LABEL}" --filter status=running)" ||
-    die "Could not list Docker containers."
-  lines_to running "${out}"
-  CP_RUNNING="${#running[@]}"
-  out="$(docker volume ls -q --filter "${COMPOSE_LABEL}")" || die "Could not list Docker volumes."
-  # Also by name: a volume without compose labels still holds the data.
-  for volume in pgdata redisdata backend-runtime caddy-data caddy-config; do
-    if docker volume inspect "${COMPOSE_PROJECT}_${volume}" >/dev/null 2>&1; then
-      out+=$'\n'"${COMPOSE_PROJECT}_${volume}"
-    fi
-  done
-  lines_to CP_VOLUMES "${out}"
+  detect_project "${COMPOSE_PROJECT}" CP_CONTAINERS CP_RUNNING CP_VOLUMES CP_NETWORKS \
+    pgdata redisdata backend-runtime caddy-data caddy-config
   if [[ " ${CP_VOLUMES[*]-} " == *" ${DB_VOLUME} "* ]]; then CP_DATA=1; fi
-  out="$(docker network ls -q --filter "${COMPOSE_LABEL}")" || die "Could not list Docker networks."
-  lines_to CP_NETWORKS "${out}"
-  local filters=() image
+  detect_project "${PUSH_PROJECT}" PUSH_CONTAINERS PUSH_RUNNING PUSH_VOLUMES PUSH_NETWORKS \
+    caddy-data caddy-config
+  local filters=() image out
   for image in "${OPENCURIA_IMAGES[@]}"; do filters+=(--filter "reference=${image}"); done
   out="$(docker image ls -q "${filters[@]}")" || die "Could not list Docker images."
   lines_to CP_IMAGES "${out}"
-
-  out="$(docker container ls -aq --filter "${PUSH_LABEL}")" || die "Could not list Docker containers."
-  lines_to PUSH_CONTAINERS "${out}"
-  out="$(docker container ls -q --filter "${PUSH_LABEL}" --filter status=running)" ||
-    die "Could not list Docker containers."
-  lines_to running "${out}"
-  PUSH_RUNNING="${#running[@]}"
-  out="$(docker volume ls -q --filter "${PUSH_LABEL}")" || die "Could not list Docker volumes."
-  for volume in caddy-data caddy-config; do
-    if docker volume inspect "${PUSH_PROJECT}_${volume}" >/dev/null 2>&1; then
-      out+=$'\n'"${PUSH_PROJECT}_${volume}"
-    fi
-  done
-  lines_to PUSH_VOLUMES "${out}"
-  out="$(docker network ls -q --filter "${PUSH_LABEL}")" || die "Could not list Docker networks."
-  lines_to PUSH_NETWORKS "${out}"
 }
 
 detect_libvirt() {
@@ -489,9 +499,17 @@ proxy_installed() {
 with_server() { [[ "${MODE}" == full || "${MODE}" == server ]]; }
 with_runner() { [[ "${MODE}" == full || "${MODE}" == runner ]]; }
 
-# The control plane's Caddy serves a push proxy on the same host (ports 80/443);
-# only a host without a control plane runs the push proxy's own Caddy.
+# Next to a control plane, its Caddy (or the admin's reverse proxy) owns ports
+# 80/443 and serves the push proxy's domain; alone, the push proxy runs a Caddy.
 proxy_colocated() { with_server || server_installed; }
+
+# Whether the control plane runs the bundled Caddy (profile proxy); a new one does.
+server_caddy() {
+  [[ -f "${INSTALL_DIR}/.env" ]] || { with_server; return; }
+  [[ ",$(env_value "${INSTALL_DIR}/.env" COMPOSE_PROFILES)," == *,proxy,* ]]
+}
+
+proxy_behind_server_caddy() { proxy_colocated && server_caddy; }
 
 # Workspace VMs, networks or storage without an installed runner.
 has_leftovers() {
@@ -683,14 +701,11 @@ EOF
 # -- questions -------------------------------------------------------------------
 
 validate_server_env() {
-  local env_file="${INSTALL_DIR}/.env" key
+  local env_file="${INSTALL_DIR}/.env"
   # Every 1.0 control plane has a Redis password.
   [[ -n "$(env_value "${env_file}" REDIS_PASSWORD)" ]] ||
     die "This control plane predates OpenCuria 1.0 and cannot be updated: uninstall it (curl -fsSL ${INSTALL_URL} | sudo bash -s -- uninstall) and install fresh."
-  for key in PUBLIC_URL DJANGO_SECRET_KEY DB_PASSWORD CREDENTIAL_ENCRYPTION_KEY; do
-    [[ -n "$(env_value "${env_file}" "${key}")" ]] ||
-      die "${env_file} has no ${key}. Restore the file from your backup, or uninstall OpenCuria to start over."
-  done
+  require_env "${env_file}" PUBLIC_URL DJANGO_SECRET_KEY DB_PASSWORD CREDENTIAL_ENCRYPTION_KEY
 }
 
 collect_server_settings() {
@@ -712,9 +727,7 @@ collect_server_settings() {
     if [[ "${DOMAIN_SET}" -eq 0 ]]; then
       ask DOMAIN "Domain pointing to this host, for HTTPS"
     fi
-    DOMAIN="${DOMAIN#http://}"
-    DOMAIN="${DOMAIN#https://}"
-    DOMAIN="${DOMAIN%/}"
+    DOMAIN="$(bare_domain "${DOMAIN}")"
     if [[ -z "${DOMAIN}" ]]; then
       allow_plain_http "No domain: the control plane would serve plain HTTP on $(detect_ip)"
       DOMAIN="$(detect_ip)"
@@ -811,8 +824,7 @@ push_platforms() { # "iOS", "Android" or "iOS and Android"
 validate_proxy_env() {
   local dir
   dir="$(push_dir)"
-  [[ -n "$(env_value "${dir}/.env" PUSH_PROXY_DOMAIN)" ]] ||
-    die "${dir}/.env has no PUSH_PROXY_DOMAIN. Restore the file from your backup, or uninstall OpenCuria to start over."
+  require_env "${dir}/.env" PUSH_PROXY_DOMAIN
   [[ -s "${dir}/secrets/handle_keys" ]] ||
     die "${dir}/secrets/handle_keys is missing. Restore it from your backup, or uninstall OpenCuria to start over."
 }
@@ -831,10 +843,7 @@ collect_proxy_settings() {
   if [[ -z "${PROXY_DOMAIN}" ]]; then
     ask PROXY_DOMAIN "Push proxy domain pointing to this host (e.g. push.example.com)"
   fi
-  PROXY_DOMAIN="${PROXY_DOMAIN#http://}"
-  PROXY_DOMAIN="${PROXY_DOMAIN#https://}"
-  PROXY_DOMAIN="${PROXY_DOMAIN%/}"
-  PROXY_DOMAIN="${PROXY_DOMAIN,,}"
+  PROXY_DOMAIN="$(bare_domain "${PROXY_DOMAIN,,}")"
   valid_proxy_domain "${PROXY_DOMAIN}" ||
     die "The push proxy needs its own domain name (--proxy-domain); apps reach it over HTTPS only."
   local server_host="${DOMAIN}"
@@ -947,7 +956,7 @@ summarize_plan() {
   if [[ "${WITH_PROXY}" -eq 1 ]]; then
     if [[ "${PROXY_NEW}" -eq 1 ]]; then
       info "Push proxy in $(push_dir): https://${PROXY_DOMAIN}, for $(push_platforms) apps ${PUSH_APP_IDS}"
-      if proxy_colocated; then
+      if proxy_behind_server_caddy; then
         info "The control plane serves the push proxy's domain and sends mobile push through it"
       fi
     else
@@ -1093,7 +1102,7 @@ write_caddyfile() {
 
 # Caddy reads its configuration at start; apply a changed Caddyfile without a restart.
 reload_caddy() {
-  [[ ",$(env_value "${INSTALL_DIR}/.env" COMPOSE_PROFILES)," == *,proxy,* ]] || return 0
+  server_caddy || return 0
   local out
   if ! out="$(compose exec -T proxy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1)"; then
     printf '%s\n' "${out}" | tail -n 5 >&2
@@ -1161,21 +1170,17 @@ bootstrap_control_plane() {
 
 handle_key() { head -c 64 /dev/urandom | base64 | tr -d '\n'; } # AES-256-SIV
 
-# The handle key and the provider keys live in secrets/, readable only by the
-# proxy container's user; .env holds no secret.
+# The handle key and the provider keys go to secrets/ (secure_proxy_secrets);
+# .env holds no secret.
 write_proxy_env() {
   local dir env_file secrets
   dir="$(push_dir)"
   env_file="${dir}/.env"
   secrets="${dir}/secrets"
-  install -m 600 -o "${PUSH_UID}" -g "${PUSH_UID}" /dev/null "${secrets}/handle_keys"
+  install -m 600 /dev/null "${secrets}/handle_keys"
   handle_key >"${secrets}/handle_keys"
-  if [[ -n "${APNS_KEY_FILE}" ]]; then
-    install -m 600 -o "${PUSH_UID}" -g "${PUSH_UID}" "${APNS_KEY_FILE}" "${secrets}/apns.p8"
-  fi
-  if [[ -n "${FCM_KEY_FILE}" ]]; then
-    install -m 600 -o "${PUSH_UID}" -g "${PUSH_UID}" "${FCM_KEY_FILE}" "${secrets}/firebase.json"
-  fi
+  if [[ -n "${APNS_KEY_FILE}" ]]; then install -m 600 "${APNS_KEY_FILE}" "${secrets}/apns.p8"; fi
+  if [[ -n "${FCM_KEY_FILE}" ]]; then install -m 600 "${FCM_KEY_FILE}" "${secrets}/firebase.json"; fi
   install -m 600 /dev/null "${env_file}"
   {
     cat <<EOF
@@ -1194,10 +1199,38 @@ EOF
   } >"${env_file}"
 }
 
-# A push proxy installed on its own serves HTTPS itself. Next to a control plane,
-# that one's Caddy takes over ports 80/443 and the proxy's domain.
+# Only the container's user reads the keys; also repairs keys copied in by hand.
+secure_proxy_secrets() {
+  local secrets
+  secrets="$(push_dir)/secrets"
+  chown -hR "${PUSH_UID}:${PUSH_UID}" "${secrets}"
+  chmod 700 "${secrets}"
+  find "${secrets}" -type f -exec chmod 600 {} +
+}
+
+# apply_proxy_layout: which Compose files and profiles the push proxy runs with.
+apply_proxy_layout() {
+  local env_file
+  env_file="$(push_dir)/.env"
+  if proxy_behind_server_caddy; then
+    set_env_value "${env_file}" COMPOSE_FILE compose.yml:compose.colocated.yml
+    set_env_value "${env_file}" COMPOSE_PROFILES ""
+    set_env_value "${env_file}" CONTROL_PLANE_NETWORK "${COMPOSE_PROJECT}_edge"
+    return 0
+  fi
+  set_env_value "${env_file}" COMPOSE_FILE compose.yml
+  if proxy_colocated; then
+    # The admin's reverse proxy holds ports 80/443 and forwards to 127.0.0.1:8090.
+    set_env_value "${env_file}" COMPOSE_PROFILES ""
+  else
+    set_env_value "${env_file}" COMPOSE_PROFILES tls
+  fi
+}
+
+# A control plane's Caddy takes over ports 80/443 from a push proxy installed on
+# its own before.
 release_proxy_ports() {
-  [[ "${WITH_PROXY}" -eq 1 && "${PROXY_ENV}" -eq 1 ]] || return 0
+  [[ "${WITH_PROXY}" -eq 1 && "${PROXY_ENV}" -eq 1 ]] && proxy_behind_server_caddy || return 0
   [[ ",$(env_value "$(push_dir)/.env" COMPOSE_PROFILES)," == *,tls,* ]] || return 0
   step "Handing ports 80/443 of the push proxy to the control plane"
   push_compose --profile tls rm -fs caddy ||
@@ -1205,25 +1238,22 @@ release_proxy_ports() {
 }
 
 install_push_proxy() {
-  local dir env_file
+  local dir env_file behind=0 wanted=0
   dir="$(push_dir)"
   env_file="${dir}/.env"
   step "Setting up the push proxy in ${dir}"
   install -d -m 755 "${dir}"
   install -m 644 "${SRC_DIR}/push-proxy/compose.yml" "${SRC_DIR}/push-proxy/compose.colocated.yml" \
     "${SRC_DIR}/push-proxy/Caddyfile" "${dir}/"
-  # Only the container's user reads the provider keys.
-  install -d -m 700 -o "${PUSH_UID}" -g "${PUSH_UID}" "${dir}/secrets"
+  install -d -m 700 "${dir}/secrets"
   if [[ "${PROXY_NEW}" -eq 1 ]]; then write_proxy_env; fi
+  secure_proxy_secrets
   set_env_value "${env_file}" PUSH_PROXY_TAG "${VERSION}"
-  if proxy_colocated; then
-    set_env_value "${env_file}" COMPOSE_FILE compose.yml:compose.colocated.yml
-    set_env_value "${env_file}" COMPOSE_PROFILES ""
-    set_env_value "${env_file}" CONTROL_PLANE_NETWORK "${COMPOSE_PROJECT}_edge"
-  else
-    set_env_value "${env_file}" COMPOSE_FILE compose.yml
-    set_env_value "${env_file}" COMPOSE_PROFILES tls
-  fi
+  # An installed proxy keeps its layout, including changes made to it, until it
+  # moves behind or away from a control plane's Caddy.
+  if [[ "$(env_value "${env_file}" COMPOSE_FILE)" == *compose.colocated.yml* ]]; then behind=1; fi
+  if proxy_behind_server_caddy; then wanted=1; fi
+  if [[ "${PROXY_NEW}" -eq 1 || "${behind}" -ne "${wanted}" ]]; then apply_proxy_layout; fi
 
   step "Pulling the push proxy image"
   push_compose pull ||
@@ -1724,7 +1754,7 @@ print_summary() {
     printf '  - Apps use it when built with PUSH_PROXY_URL=https://%s (push-proxy/README.md);\n' \
       "${PROXY_DOMAIN}"
     printf '    other servers send through it with that value in their .env.\n'
-    if proxy_colocated && [[ ",$(env_value "${INSTALL_DIR}/.env" COMPOSE_PROFILES)," != *,proxy,* ]]; then
+    if proxy_colocated && ! server_caddy; then
       printf '  - Your reverse proxy must forward https://%s to 127.0.0.1:8090.\n' "${PROXY_DOMAIN}"
     fi
   fi
@@ -1758,7 +1788,6 @@ main() {
   project="$(env_value "${INSTALL_DIR}/.env" COMPOSE_PROJECT_NAME)"
   if [[ "${project}" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
     COMPOSE_PROJECT="${project}"
-    COMPOSE_LABEL="label=com.docker.compose.project=${COMPOSE_PROJECT}"
     DB_VOLUME="${COMPOSE_PROJECT}_pgdata"
   fi
   detect_files

@@ -61,7 +61,12 @@ case "${group}" in
           grep -q "^${key}=." .env ||
             { echo "required variable ${key} is missing a value" >&2; exit 1; }
         done
-        for c in db redis backend execution webapp recovery proxy; do
+        services=(db redis backend execution webapp recovery)
+        # Compose creates the edge network only for the bundled Caddy (profile proxy).
+        caddy=0
+        [[ ",$(sed -n 's/^COMPOSE_PROFILES=//p' .env)," != *,proxy,* ]] || caddy=1
+        [[ "${caddy}" -eq 0 ]] || services+=(proxy)
+        for c in "${services[@]}"; do
           case "${c}" in
             db) image=postgres:16-alpine ;; redis) image=redis:7-alpine ;;
             proxy) image=caddy:2-alpine ;; webapp) image=ghcr.io/opencuria/webapp:latest ;;
@@ -72,7 +77,8 @@ case "${group}" in
         for v in pgdata redisdata backend-runtime caddy-data caddy-config; do
           touch "${S}/volumes/opencuria_${v}"
         done
-        touch "${S}/networks/opencuria_opencuria-net" "${S}/networks/opencuria_edge"
+        touch "${S}/networks/opencuria_opencuria-net"
+        [[ "${caddy}" -eq 0 ]] || touch "${S}/networks/opencuria_edge"
         ;;
       exec)
         if [[ "$*" == *"caddy reload"* ]]; then

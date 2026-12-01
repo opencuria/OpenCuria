@@ -806,6 +806,39 @@ test_update_refuses_a_proxy_without_its_handle_key() {
   expect_not_called "compose[opencuria-push] up"
 }
 
+test_update_keeps_a_proxy_behind_the_admins_reverse_proxy() {
+  make_push_keys
+  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=/' "${PUSH_ENV}"
+  rm -f "${FAKE}/docker/containers/opencuria_push_caddy"
+  run update
+  expect_status 0
+  [[ -z "$(env_of "${PUSH_ENV}" COMPOSE_PROFILES)" ]] ||
+    fail "update brought back the push proxy's own HTTPS proxy"
+  expect_no_path "${FAKE}/docker/containers/opencuria_push_caddy"
+}
+
+test_proxy_next_to_a_control_plane_without_its_caddy() {
+  run server --domain oc.example.com --admin-email admin@example.com \
+    --admin-password correct-horse -y
+  # The admin runs their own reverse proxy: no bundled Caddy, no edge network.
+  sed -i '/^COMPOSE_PROFILES=/d' /opt/opencuria/.env
+  rm -f "${FAKE}/docker/networks/opencuria_edge" "${FAKE}/docker/containers/opencuria_proxy"
+  make_push_keys
+  run update --proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}"
+  expect_status 0
+  expect_no_out "The control plane serves the push proxy's domain"
+  expect_out "Your reverse proxy must forward https://push.example.com to 127.0.0.1:8090."
+  [[ "$(env_of "${PUSH_ENV}" COMPOSE_FILE)" == compose.yml &&
+    -z "$(env_of "${PUSH_ENV}" COMPOSE_PROFILES)" ]] ||
+    fail "the push proxy is not left to the admin's reverse proxy"
+  expect_path "${FAKE}/docker/containers/opencuria_push_proxy"
+  expect_no_path "${FAKE}/docker/containers/opencuria_push_caddy"
+  expect_no_path "${FAKE}/caddy_reloads"
+  [[ "$(env_of /opt/opencuria/.env PUSH_PROXY_URL)" == https://push.example.com ]] ||
+    fail "the control plane does not send through its push proxy"
+}
+
 test_proxy_only_refuses_busy_ports() {
   make_push_keys
   touch "${FAKE}/port_busy"
@@ -816,10 +849,14 @@ test_proxy_only_refuses_busy_ports() {
 
 test_update_updates_an_installed_proxy() {
   install_full_with_proxy
-  local key
+  local key secrets=/opt/opencuria/push-proxy/secrets
   key="$(cat "${HANDLE_KEYS}")"
+  # A key replaced by hand, as root and world-readable.
+  install -m 644 "${APNS_KEY}" "${secrets}/apns.p8"
   run update --dev
   expect_status 0
+  [[ "$(stat -c '%a %u %g' "${secrets}/apns.p8")" == "600 10001 10001" ]] ||
+    fail "update did not make the APNs key private to the proxy's user"
   expect_out "Push proxy in /opt/opencuria/push-proxy: image dev, https://push.example.com"
   expect_called "compose[opencuria-push] pull"
   expect_called "compose[opencuria-push] up"
