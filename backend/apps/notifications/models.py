@@ -38,7 +38,6 @@ class MobileDevice(models.Model):
     live_activities_enabled = models.BooleanField(default=False)
     activity_id = models.CharField(max_length=255, blank=True, default="")
     encrypted_activity_handle = models.TextField(blank=True, default="")
-    activity_updated_at = models.DateTimeField(null=True, blank=True)
     last_seen_at = models.DateTimeField(default=timezone.now)
     created_at = models.DateTimeField(auto_now_add=True)
 

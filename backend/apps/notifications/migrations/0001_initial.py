@@ -61,7 +61,6 @@ class Migration(migrations.Migration):
                     "encrypted_activity_handle",
                     models.TextField(blank=True, default=""),
                 ),
-                ("activity_updated_at", models.DateTimeField(blank=True, null=True)),
                 (
                     "last_seen_at",
                     models.DateTimeField(default=django.utils.timezone.now),
