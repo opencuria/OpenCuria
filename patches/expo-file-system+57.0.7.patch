@@ -1,3 +1,20 @@
+diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDirectory.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDirectory.kt
+index b652a39..5c03ebd 100644
+--- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDirectory.kt
++++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDirectory.kt
+@@ -10,6 +10,12 @@ class FileSystemDirectory(uri: Uri) : FileSystemPath(uri) {
+   }
+ 
+   override fun validateType() {
++    // Permission before type, so a refused path does not reveal whether it exists.
++    if (!checkPermission(FilePermissionService.Permission.READ) &&
++      !checkPermission(FilePermissionService.Permission.WRITE)
++    ) {
++      throw InvalidPermissionException(FilePermissionService.Permission.READ)
++    }
+     if (file.exists() && !file.isDirectory()) {
+       throw InvalidTypeFolderException()
+     }
 diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemFile.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemFile.kt
 index 815f3b5..191522e 100644
 --- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemFile.kt
@@ -95,7 +112,7 @@ index 3e551fe..ccb8c92 100644
  }
  
 diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemWatcher.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemWatcher.kt
-index 04385d0..bd4cc80 100644
+index 04385d0..accc398 100644
 --- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemWatcher.kt
 +++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemWatcher.kt
 @@ -4,8 +4,10 @@ import android.net.Uri
@@ -109,18 +126,18 @@ index 04385d0..bd4cc80 100644
  import expo.modules.kotlin.types.Enumerable
  import expo.modules.kotlin.sharedobjects.SharedObject
  import expo.modules.kotlin.types.OptimizedRecord
-@@ -78,7 +80,10 @@ internal class FileSystemWatcher(
+@@ -75,6 +77,11 @@ internal class FileSystemWatcher(
+ 
+     val path = uri.path ?: throw WatcherSetupException(uri.toString())
+     watchedFile = File(path)
++    // Permission before existence, so a refused path does not reveal whether it exists.
++    val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
++    if (FilePermissionService.Permission.READ !in appContext.filePermission.getPathPermissions(context, path)) {
++      throw WatcherPermissionException(path)
++    }
      if (!watchedFile.exists()) {
        throw WatcherPathNotFoundException(path)
      }
--    if (!watchedFile.canRead()) {
-+    val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
-+    if (!watchedFile.canRead() ||
-+      FilePermissionService.Permission.READ !in appContext.filePermission.getPathPermissions(context, path)
-+    ) {
-       throw WatcherPermissionException(path)
-     }
- 
 diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt
 index 4626dac..381bee0 100644
 --- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt
