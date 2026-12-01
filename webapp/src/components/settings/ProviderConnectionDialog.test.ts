@@ -167,6 +167,12 @@ describe('ProviderConnectionDialog account management', () => {
     expect(harnessApi.deleteProviderAccount).not.toHaveBeenCalled()
   })
 
+  it('promises to keep a saved key only for saved accounts', async () => {
+    const wrapper = mountDialog('openrouter', [personal])
+    await wrapper.find('[data-testid="add-provider-account"]').trigger('click')
+    expect(wrapper.find('[data-testid="account-key-hint"]').exists()).toBe(false)
+  })
+
   it('asks for the saved API key again before sending it to a new base URL', async () => {
     const wrapper = mountDialog('openrouter', [personal])
     await wrapper.find('[data-testid="edit-account-private-uuid"]').trigger('click')

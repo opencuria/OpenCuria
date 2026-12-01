@@ -79,6 +79,11 @@ const keyRequired = computed(
     Boolean(props.provider) &&
     providerAccountKeyRequired(props.provider!, form.value, selectedAccount.value),
 )
+/** Only a saved account has a secret that a blank field keeps. */
+const hasSavedSecret = computed(() => Boolean(selectedAccount.value?.connected))
+const keepSecretPlaceholder = computed(() =>
+  hasSavedSecret.value ? 'Leave blank to keep existing' : '',
+)
 const keyHint = computed(() =>
   keyRequired.value
     ? 'Enter the key again to use it with the new base URL.'
@@ -434,6 +439,7 @@ onBeforeUnmount(() => {
                 :placeholder="secretHint ? `Saved key (${secretHint})` : 'sk-or-…'"
               />
               <p
+                v-if="hasSavedSecret"
                 class="text-xs"
                 :class="keyRequired ? 'text-destructive' : 'text-muted-foreground'"
                 data-testid="account-key-hint"
@@ -511,6 +517,7 @@ onBeforeUnmount(() => {
                 :placeholder="secretHint ? `Saved key (${secretHint})` : 'Optional API key'"
               />
               <p
+                v-if="hasSavedSecret"
                 class="text-xs"
                 :class="keyRequired ? 'text-destructive' : 'text-muted-foreground'"
                 data-testid="account-key-hint"
@@ -584,7 +591,7 @@ onBeforeUnmount(() => {
                     v-model="form.secretAccessKey"
                     type="password"
                     autocomplete="off"
-                    placeholder="Leave blank to keep existing"
+                    :placeholder="keepSecretPlaceholder"
                   />
                 </div>
                 <div class="space-y-2">
@@ -594,7 +601,7 @@ onBeforeUnmount(() => {
                     v-model="form.sessionToken"
                     type="password"
                     autocomplete="off"
-                    placeholder="Leave blank to keep existing"
+                    :placeholder="keepSecretPlaceholder"
                   /></div></TabsContent
               ><TabsContent value="bearer" class="mt-4 space-y-3"
                 ><div class="space-y-2">
@@ -604,7 +611,7 @@ onBeforeUnmount(() => {
                     v-model="form.bearerToken"
                     type="password"
                     autocomplete="off"
-                    placeholder="Leave blank to keep existing"
+                    :placeholder="keepSecretPlaceholder"
                   /></div></TabsContent
             ></Tabs>
             <div class="space-y-2">
