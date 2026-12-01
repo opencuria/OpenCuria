@@ -30,7 +30,7 @@ in `src/config.py`.
 | `RUNNER_WORKSPACE_ALLOWED_CIDRS` | Comma-separated IPv4 networks guests may reach besides the internet (empty by default) |
 | `RUNNER_STATE_DIR` | Lifecycle journal; the systemd unit uses `/var/lib/opencuria-runner` |
 | `RUNNER_QEMU_IMAGE_CACHE_DIR`, `_DISK_DIR`, `_SNAPSHOT_DIR` | Storage; built images go to `/var/lib/opencuria/base-images` |
-| `RUNNER_QEMU_VCPUS`, `_MEMORY_MB`, `_DISK_SIZE_GB` | Default workspace resources |
+| `RUNNER_QEMU_VCPUS`, `_MEMORY_MB`, `_DISK_SIZE_GB` | Fallback guest resources and the image build disk size; workspace sizes come from the runner's limits in Settings > Runners |
 | `RUNNER_QEMU_BUILD_*` | Image build guests: resources, concurrency, queue and script timeouts |
 | `RUNNER_WINDOWS_ISO`, `_ISO_SHA256` | Windows 11 installation ISO (local path or http(s) URL) and optional checksum |
 | `RUNNER_QEMU_WINDOWS_INSTALL_TIMEOUT`, `RUNNER_QEMU_GENERALIZE_TIMEOUT` | Windows base installation and sysprep limits |
