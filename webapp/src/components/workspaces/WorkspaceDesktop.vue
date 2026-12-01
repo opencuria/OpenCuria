@@ -17,12 +17,7 @@ import { useDesktopSession } from '@/composables/useDesktopSession'
 import { desktopModalWidthCss } from '@/lib/desktopGeometry'
 import { workspaceDesktopSize } from '@opencuria/chat-core/desktopSurface'
 import { modalDesktopHost } from '@/lib/desktopSurfaceHost'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import VoiceCaptureBar from '@/components/chat/VoiceCaptureBar.vue'
@@ -49,8 +44,8 @@ const {
 
 const desktopSize = computed(() => {
   const workspace =
-    workspaceStore.workspaces.find((entry) => entry.id === props.workspaceId)
-    ?? (workspaceStore.activeWorkspace?.id === props.workspaceId
+    workspaceStore.workspaces.find((entry) => entry.id === props.workspaceId) ??
+    (workspaceStore.activeWorkspace?.id === props.workspaceId
       ? workspaceStore.activeWorkspace
       : null)
   return workspaceDesktopSize(workspace)
@@ -182,9 +177,7 @@ function setModalHost(el: Element | ComponentPublicInstance | null): void {
           class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-card px-4"
         >
           <p class="text-sm text-destructive text-center">{{ error }}</p>
-          <Button size="sm" @click="startDesktop">
-            Retry
-          </Button>
+          <Button size="sm" @click="startDesktop"> Retry </Button>
         </div>
 
         <div
@@ -200,12 +193,7 @@ function setModalHost(el: Element | ComponentPublicInstance | null): void {
         </div>
 
         <!-- Host for the persistent DesktopSurface iframe -->
-        <div
-          v-else
-          :ref="setModalHost"
-          class="absolute inset-0"
-          data-testid="desktop-modal-host"
-        />
+        <div v-else :ref="setModalHost" class="absolute inset-0" data-testid="desktop-modal-host" />
       </div>
     </DialogContent>
   </Dialog>

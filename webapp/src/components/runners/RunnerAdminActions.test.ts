@@ -17,7 +17,10 @@ const stubs = {
   ...dialogStubs,
   ...dropdownMenuStubs,
   Dialog: { props: ['open'], template: '<div v-if="open"><slot /></div>' },
-  DropdownMenuItem: { emits: ['select'], template: '<button @click="$emit(\'select\')"><slot /></button>' },
+  DropdownMenuItem: {
+    emits: ['select'],
+    template: '<button @click="$emit(\'select\')"><slot /></button>',
+  },
 }
 
 function mountActions() {

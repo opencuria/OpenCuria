@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { clientOptions, jsonResponse } from "./support";
 
 describe("REST endpoint wrappers", () => {
-
   it("uses authoritative routes and gate payloads", async () => {
     const calls: Array<{ url: string; method: string; body?: string }> = [];
     const fetch = vi.fn(
@@ -364,7 +363,10 @@ describe("apps", () => {
 
     const session = await client.apps.gatewaySession("app 1");
 
-    const [url, init] = fetch.mock.calls[0]! as unknown as [string, RequestInit];
+    const [url, init] = fetch.mock.calls[0]! as unknown as [
+      string,
+      RequestInit,
+    ];
     expect(String(url)).toBe(
       "https://api.example/api/v1/apps/app%201/gateway-session/",
     );

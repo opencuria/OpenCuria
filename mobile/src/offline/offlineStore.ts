@@ -5,7 +5,10 @@ import type {
   HarnessTodo,
   HarnessConversation,
 } from "@opencuria/chat-core/harness";
-import { classifyWorkspaceFile, getWorkspaceFileExtension } from "@opencuria/chat-core/workspaceFileRefs";
+import {
+  classifyWorkspaceFile,
+  getWorkspaceFileExtension,
+} from "@opencuria/chat-core/workspaceFileRefs";
 import type { AuthUser, Organization } from "@opencuria/client/types/account";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import {

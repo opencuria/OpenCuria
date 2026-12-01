@@ -13,7 +13,12 @@ import {
   Server,
   TriangleAlert,
 } from '@lucide/vue'
-import type { Runner, RunnerSystemMetrics, DeletionTarget, RunnerStorageGeneration } from '@opencuria/client/types/runners'
+import type {
+  Runner,
+  RunnerSystemMetrics,
+  DeletionTarget,
+  RunnerStorageGeneration,
+} from '@opencuria/client/types/runners'
 import { RunnerStatus } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useRunnerStorage } from '@/composables/useRunnerStorage'

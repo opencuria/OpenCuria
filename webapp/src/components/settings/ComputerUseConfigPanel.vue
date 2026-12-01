@@ -35,7 +35,9 @@ const validation = computed(() => {
 })
 const autosave = useAutosave({
   source: () => [maxSteps.value, screenshotSize.value, recording.value],
-  dirty: () => Object.keys(validation.value.payload).length > 0 || Object.keys(validation.value.errors).length > 0,
+  dirty: () =>
+    Object.keys(validation.value.payload).length > 0 ||
+    Object.keys(validation.value.errors).length > 0,
   enabled: () => !loading.value && !!loaded.value && !error.value,
   valid: () => Object.keys(validation.value.errors).length === 0,
   errorMessage: 'Failed to save Computer Use settings',
@@ -55,7 +57,9 @@ onMounted(async () => {
     recording.value = config.enable_recording
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Failed to load Computer Use settings'
-  } finally { loading.value = false }
+  } finally {
+    loading.value = false
+  }
 })
 </script>
 
@@ -63,20 +67,40 @@ onMounted(async () => {
   <div data-testid="computer-use-config-panel" class="space-y-4">
     <LoadingSpinner v-if="loading" :size="24" />
     <p v-else-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
-    <SettingsSection v-else title="Computer Use" description="Activate the Computer Use plugin in a workspace to control its desktop.">
+    <SettingsSection
+      v-else
+      title="Computer Use"
+      description="Activate the Computer Use plugin in a workspace to control its desktop."
+    >
       <div class="divide-y divide-border rounded-lg border border-border bg-card">
         <div class="flex items-center justify-between gap-4 px-4 py-4">
           <Label for="computer-use-max-steps">Subagent step limit</Label>
           <div class="w-40">
-            <Input id="computer-use-max-steps" v-model="maxSteps" type="number" min="1" max="1000" />
-            <p v-if="validation.errors.max_steps" class="text-sm text-destructive">{{ validation.errors.max_steps }}</p>
+            <Input
+              id="computer-use-max-steps"
+              v-model="maxSteps"
+              type="number"
+              min="1"
+              max="1000"
+            />
+            <p v-if="validation.errors.max_steps" class="text-sm text-destructive">
+              {{ validation.errors.max_steps }}
+            </p>
           </div>
         </div>
         <div class="flex items-center justify-between gap-4 px-4 py-4">
           <Label for="computer-use-screenshot-size">Maximum screenshot size</Label>
           <div class="w-40">
-            <Input id="computer-use-screenshot-size" v-model="screenshotSize" type="number" min="320" max="7680" />
-            <p v-if="validation.errors.screenshot_max_dimension" class="text-sm text-destructive">{{ validation.errors.screenshot_max_dimension }}</p>
+            <Input
+              id="computer-use-screenshot-size"
+              v-model="screenshotSize"
+              type="number"
+              min="320"
+              max="7680"
+            />
+            <p v-if="validation.errors.screenshot_max_dimension" class="text-sm text-destructive">
+              {{ validation.errors.screenshot_max_dimension }}
+            </p>
           </div>
         </div>
         <div class="flex items-center justify-between gap-4 px-4 py-4">

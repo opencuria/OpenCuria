@@ -344,9 +344,7 @@ describe('DesktopSurface', () => {
 
   it('drops a ticket that arrives after the viewer moved on', async () => {
     let release: (value: { ticket: string; expires_in: number }) => void = () => {}
-    issueDesktopTicket.mockImplementationOnce(
-      () => new Promise((resolve) => (release = resolve)),
-    )
+    issueDesktopTicket.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)))
     const store = useDesktopStore()
     store.setConnected('ws-1', '/ws/desktop/ws-1/')
     mountSurface()

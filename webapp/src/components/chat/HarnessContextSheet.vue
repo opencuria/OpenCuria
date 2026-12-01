@@ -29,9 +29,7 @@ const tokenSummary = computed(() => {
   return `~${formatTokenCount(props.context.used)} / ${formatTokenCount(props.context.limit)} Tokens`
 })
 const showBreakdown = computed(
-  () =>
-    (props.context.promptTokens ?? 0) > 0 ||
-    (props.context.completionTokens ?? 0) > 0,
+  () => (props.context.promptTokens ?? 0) > 0 || (props.context.completionTokens ?? 0) > 0,
 )
 </script>
 

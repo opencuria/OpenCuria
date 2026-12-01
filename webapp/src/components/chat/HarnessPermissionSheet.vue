@@ -99,20 +99,10 @@ function handleResolve(response: HarnessPermissionResponse): void {
       >{{ request.pattern }}</pre
     >
     <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:justify-end">
-      <Button
-        variant="outline"
-        size="sm"
-        :disabled="resolving"
-        @click="handleResolve('reject')"
-      >
+      <Button variant="outline" size="sm" :disabled="resolving" @click="handleResolve('reject')">
         Reject
       </Button>
-      <Button
-        variant="secondary"
-        size="sm"
-        :disabled="resolving"
-        @click="handleResolve('once')"
-      >
+      <Button variant="secondary" size="sm" :disabled="resolving" @click="handleResolve('once')">
         Approve once
       </Button>
       <Button size="sm" :disabled="resolving" @click="handleResolve('always')">

@@ -7,7 +7,6 @@ import { useAutosave, autosaveText } from "./useAutosave";
 jest.mock("../ui/toast", () => ({ showToast: jest.fn() }));
 
 describe("profile", () => {
-
   it("derives admin from the active organization's role", () => {
     const organizations = [
       { id: "a", name: "A", slug: "a", role: "admin", created_at: "" },

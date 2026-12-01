@@ -12,7 +12,11 @@ import {
   type RunnerTopologyNode,
 } from '@/lib/runnerTopology'
 import { generationLabel, runnerStateClass, runnerStateLabel } from '@/lib/runnerPresentation'
-import type { VmSystemMetrics, RunnerStorageGeneration, RunnerStorageRuntime } from '@opencuria/client/types/runners'
+import type {
+  VmSystemMetrics,
+  RunnerStorageGeneration,
+  RunnerStorageRuntime,
+} from '@opencuria/client/types/runners'
 
 const props = defineProps<{
   runtimes: RunnerStorageRuntime[]

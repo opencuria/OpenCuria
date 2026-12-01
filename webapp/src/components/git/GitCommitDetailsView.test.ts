@@ -144,7 +144,9 @@ describe('GitCommitDetailsView', () => {
     await nextTick()
 
     expect(wrapper.find('[data-testid="git-commit-details-error"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="git-commit-details-error"]').text()).toContain('unknown commit')
+    expect(wrapper.find('[data-testid="git-commit-details-error"]').text()).toContain(
+      'unknown commit',
+    )
 
     getDetails.mockResolvedValueOnce({
       ok: true,

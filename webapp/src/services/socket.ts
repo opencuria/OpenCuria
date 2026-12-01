@@ -2,7 +2,11 @@
 import { FileTransferError } from '@opencuria/client/files'
 import { RealtimeClient } from '@opencuria/client/realtime'
 import { RealtimeFileRequests } from '@opencuria/client/realtimeFiles'
-import type { FileListResult, FileFindResult, WorkspaceDiskUsage } from '@opencuria/client/types/workspaces'
+import type {
+  FileListResult,
+  FileFindResult,
+  WorkspaceDiskUsage,
+} from '@opencuria/client/types/workspaces'
 import { getActivePinia } from 'pinia'
 import { ref } from 'vue'
 import { accessToken } from '@/lib/authStorage'

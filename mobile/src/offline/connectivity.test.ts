@@ -10,9 +10,8 @@ vi.mock("expo-network", () => ({
   },
 }));
 
-const { NETWORK_LOSS_GRACE_MS, isUnreachable, watchNetwork } = await import(
-  "./connectivity"
-);
+const { NETWORK_LOSS_GRACE_MS, isUnreachable, watchNetwork } =
+  await import("./connectivity");
 
 describe("isUnreachable", () => {
   it("tells missing answers from answers of the server", () => {

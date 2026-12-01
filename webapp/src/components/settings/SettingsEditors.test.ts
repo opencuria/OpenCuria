@@ -122,7 +122,6 @@ describe('API key permission autosave', () => {
 })
 
 describe('image definition editor', () => {
-
   it('opens Advanced for recipes that use it and rejects non-Ubuntu bases', async () => {
     const wrapper = mount(ImageDefinitionModal, {
       props: {

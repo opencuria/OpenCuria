@@ -24,14 +24,22 @@ export interface MonacoChangeRange {
 
 export function monacoChangeRange(change: MonacoLineChange): MonacoChangeRange {
   return {
-    originalStart: change.originalEndLineNumber === 0
-      ? change.originalStartLineNumber + 1 : change.originalStartLineNumber,
-    originalEnd: change.originalEndLineNumber === 0
-      ? change.originalStartLineNumber + 1 : change.originalEndLineNumber + 1,
-    modifiedStart: change.modifiedEndLineNumber === 0
-      ? change.modifiedStartLineNumber + 1 : change.modifiedStartLineNumber,
-    modifiedEnd: change.modifiedEndLineNumber === 0
-      ? change.modifiedStartLineNumber + 1 : change.modifiedEndLineNumber + 1,
+    originalStart:
+      change.originalEndLineNumber === 0
+        ? change.originalStartLineNumber + 1
+        : change.originalStartLineNumber,
+    originalEnd:
+      change.originalEndLineNumber === 0
+        ? change.originalStartLineNumber + 1
+        : change.originalEndLineNumber + 1,
+    modifiedStart:
+      change.modifiedEndLineNumber === 0
+        ? change.modifiedStartLineNumber + 1
+        : change.modifiedStartLineNumber,
+    modifiedEnd:
+      change.modifiedEndLineNumber === 0
+        ? change.modifiedStartLineNumber + 1
+        : change.modifiedEndLineNumber + 1,
   }
 }
 
@@ -62,11 +70,21 @@ function selectedRange(range: MonacoChangeRange): MonacoChangeRange | null {
   // Align replacements by line position. Selecting the final replacement line
   // also includes any excess removed lines (and vice versa in the original pane).
   const mappedStart = Math.min(otherEnd, otherStart + selectedStart - start)
-  const mappedEnd = selectedEnd === end
-    ? otherEnd : Math.min(otherEnd, otherStart + selectedEnd - start)
+  const mappedEnd =
+    selectedEnd === end ? otherEnd : Math.min(otherEnd, otherStart + selectedEnd - start)
   return originalSide
-    ? { originalStart: selectedStart, originalEnd: selectedEnd, modifiedStart: mappedStart, modifiedEnd: mappedEnd }
-    : { originalStart: mappedStart, originalEnd: mappedEnd, modifiedStart: selectedStart, modifiedEnd: selectedEnd }
+    ? {
+        originalStart: selectedStart,
+        originalEnd: selectedEnd,
+        modifiedStart: mappedStart,
+        modifiedEnd: mappedEnd,
+      }
+    : {
+        originalStart: mappedStart,
+        originalEnd: mappedEnd,
+        modifiedStart: selectedStart,
+        modifiedEnd: selectedEnd,
+      }
 }
 
 function fileLines(text: string): string[] {
@@ -90,11 +108,13 @@ export function buildMonacoChangePatch(
 ): string | null {
   const { additionalChanges, ...first } = change
   let delta = 0
-  const patches = [first, ...(additionalChanges ?? [])].map((item) => {
-    const result = buildHunk(original, modified, item, operation, delta)
-    if (result) delta += result.delta
-    return result?.patch
-  }).filter((patch): patch is string => Boolean(patch))
+  const patches = [first, ...(additionalChanges ?? [])]
+    .map((item) => {
+      const result = buildHunk(original, modified, item, operation, delta)
+      if (result) delta += result.delta
+      return result?.patch
+    })
+    .filter((patch): patch is string => Boolean(patch))
   return patches.length ? patches.join('') : null
 }
 
@@ -117,13 +137,17 @@ function buildHunk(
   const added = newLines.slice(newStart - 1, newEnd - 1)
   if (!removed.length && !added.length) return null
 
-  const oldNoNewline = removed.length > 0 && oldEnd === oldLines.length + 1 && !original.endsWith('\n')
-  const newNoNewline = added.length > 0 && newEnd === newLines.length + 1 && !modified.endsWith('\n')
+  const oldNoNewline =
+    removed.length > 0 && oldEnd === oldLines.length + 1 && !original.endsWith('\n')
+  const newNoNewline =
+    added.length > 0 && newEnd === newLines.length + 1 && !modified.endsWith('\n')
   if (removed.join('\n') === added.join('\n') && oldNoNewline === newNoNewline) return null
 
   const oldCoordinate = operation === 'stage' ? oldStart : newStart - previousDelta
   const newCoordinate = operation === 'stage' ? oldStart + previousDelta : newStart
-  const lines = [`@@ -${removed.length ? oldCoordinate : oldCoordinate - 1},${removed.length} +${added.length ? newCoordinate : newCoordinate - 1},${added.length} @@`]
+  const lines = [
+    `@@ -${removed.length ? oldCoordinate : oldCoordinate - 1},${removed.length} +${added.length ? newCoordinate : newCoordinate - 1},${added.length} @@`,
+  ]
   removed.forEach((line, index) => {
     lines.push(`-${line}`)
     if (oldNoNewline && index === removed.length - 1) lines.push('\\ No newline at end of file')

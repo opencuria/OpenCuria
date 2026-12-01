@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { sendLaterError, sendLaterOptions, sendLaterTaskInput } from "../src/sendLater";
+import {
+  sendLaterError,
+  sendLaterOptions,
+  sendLaterTaskInput,
+} from "../src/sendLater";
 
 /** Local wall-clock date, independent of the test machine's zone. */
 function local(

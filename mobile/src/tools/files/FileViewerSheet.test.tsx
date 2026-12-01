@@ -7,7 +7,10 @@ import {
 } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { State } from "react-native-gesture-handler";
-import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils";
+import {
+  fireGestureHandler,
+  getByGestureTestId,
+} from "react-native-gesture-handler/jest-utils";
 import * as Clipboard from "expo-clipboard";
 import * as Sharing from "expo-sharing";
 import type { MediaCache } from "../../platform/media";

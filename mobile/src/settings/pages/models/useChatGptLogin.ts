@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { chatGptOAuthOutcome, type ProviderAccountInput } from "@opencuria/chat-core/providerAccounts";
+import {
+  chatGptOAuthOutcome,
+  type ProviderAccountInput,
+} from "@opencuria/chat-core/providerAccounts";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { errorMessage } from "../../../ui/formStates";
 

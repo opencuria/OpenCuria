@@ -86,7 +86,6 @@ function shownText(input: { props: { children?: unknown } }): string {
 }
 
 describe("ChatComposer", () => {
-
   it("names a new chat's workspace above the input and changes it from a menu", async () => {
     const onSelect = jest.fn();
     let finishSend: () => void = () => undefined;

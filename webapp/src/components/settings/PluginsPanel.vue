@@ -191,9 +191,7 @@ function availabilityNote(plugin: Plugin): string {
             v-if="isAdmin && selectedPlugin.scope !== 'personal'"
             class="flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs"
           >
-            <span>{{
-              selectedPlugin.org_enabled ? 'Available to members' : 'Not released'
-            }}</span>
+            <span>{{ selectedPlugin.org_enabled ? 'Available to members' : 'Not released' }}</span>
             <Switch
               :model-value="selectedPlugin.org_enabled"
               :disabled="
@@ -301,10 +299,7 @@ function availabilityNote(plugin: Plugin): string {
               }}</code>
               <CopyButton :text="mcpEndpoint(server)" label="Copy" />
             </div>
-            <div
-              v-if="serverVariableList(server).length"
-              class="mt-2 ml-7 flex flex-wrap gap-1.5"
-            >
+            <div v-if="serverVariableList(server).length" class="mt-2 ml-7 flex flex-wrap gap-1.5">
               <Badge
                 v-for="variable in serverVariableList(server)"
                 :key="variable.name"
@@ -337,7 +332,10 @@ function availabilityNote(plugin: Plugin): string {
                   >· optional</span
                 >
               </p>
-              <p class="text-xs text-muted-foreground" :data-testid="`plugin-credential-source-${requirement.key}`">
+              <p
+                class="text-xs text-muted-foreground"
+                :data-testid="`plugin-credential-source-${requirement.key}`"
+              >
                 {{ credentialSourceLabel(requirement)
                 }}<template v-if="requirement.description">
                   · {{ requirement.description }}</template
@@ -430,17 +428,18 @@ function availabilityNote(plugin: Plugin): string {
               <ChevronRight :size="15" class="shrink-0 text-muted-foreground" />
             </button>
           </div>
-          <div
-            v-else
-            class="overflow-hidden rounded-lg border border-dashed border-border"
-          >
+          <div v-else class="overflow-hidden rounded-lg border border-dashed border-border">
             <EmptyState
               :icon="Puzzle"
               title="No plugins of your own yet"
               description="Create one, or ask an agent to build a plugin for you."
             >
               <template #action>
-                <Button size="sm" variant="outline" data-testid="plugin-create-empty" @click="createPlugin"
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="plugin-create-empty"
+                  @click="createPlugin"
                   ><Plus /> New plugin</Button
                 >
               </template>

@@ -57,7 +57,9 @@ describe('HarnessChatInput', () => {
     expect(editorText(wrapper)).toBe('Existing instruction.\nPlease adjust this button.')
     expect(wrapper.emitted('send')).toBeUndefined()
     await wrapper.get('[data-testid="composer-send"]').trigger('click')
-    expect(wrapper.emitted('send')?.[0]?.[0]).toBe('Existing instruction.\nPlease adjust this button.')
+    expect(wrapper.emitted('send')?.[0]?.[0]).toBe(
+      'Existing instruction.\nPlease adjust this button.',
+    )
     wrapper.unmount()
   })
 
@@ -217,7 +219,9 @@ describe('HarnessChatInput', () => {
       expect(editorText(restored)).toBe('Send this once')
       await restored.get('[data-testid="composer-send"]').trigger('click')
       expect(restored.emitted('send')?.[0]?.[0]).toBe('Send this once')
-      expect(sessionStorage.getItem(`chat-input-ws-1-${props.sessionId ?? 'default'}-native`)).toBeNull()
+      expect(
+        sessionStorage.getItem(`chat-input-ws-1-${props.sessionId ?? 'default'}-native`),
+      ).toBeNull()
       restored.unmount()
 
       const remounted = mountInput(props)

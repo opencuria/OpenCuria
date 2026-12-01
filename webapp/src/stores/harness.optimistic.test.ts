@@ -73,7 +73,8 @@ describe('harness store optimistic prompts', () => {
     store.messagesBySession['session-1'] = [row('u1', 'user', 'hi', 0)]
     const accepted = deferred<HarnessSession>()
     sendMock.mockReturnValueOnce(accepted.promise)
-    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
+    partsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
       session: session({ status: 'busy' }),
       messages: [
         row('u1', 'user', 'hi', 0),
@@ -115,7 +116,8 @@ describe('harness store optimistic prompts', () => {
     const store = useHarnessStore()
     const created = deferred<HarnessSession>()
     createMock.mockReturnValueOnce(created.promise)
-    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
+    partsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
       session: session({ status: 'busy' }),
       messages: [row('u1', 'user', 'build it', 0), row('a1', 'assistant', '', 1)],
     })

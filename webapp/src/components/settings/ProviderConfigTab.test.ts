@@ -98,8 +98,12 @@ describe('ProviderConfigTab', () => {
     }))
     vi.mocked(harnessApi.listProviderAccounts).mockResolvedValue([account])
     vi.mocked(getVoiceSettings).mockResolvedValue({
-      available: true, default_model: 'openrouter/speech', cleanup_model: config.small_model,
-      models: [{ id: 'openrouter/speech', name: 'Speech' }], max_duration_ms: 300000, max_audio_bytes: 1500000,
+      available: true,
+      default_model: 'openrouter/speech',
+      cleanup_model: config.small_model,
+      models: [{ id: 'openrouter/speech', name: 'Speech' }],
+      max_duration_ms: 300000,
+      max_audio_bytes: 1500000,
     })
   })
 
@@ -126,15 +130,21 @@ describe('ProviderConfigTab', () => {
   it('persists speech and cleanup choices through the existing defaults endpoint', async () => {
     const wrapper = mountTab()
     await flushPromises()
-    const speech = wrapper.findAllComponents(ModelPicker).find((picker) => picker.props('inputId') === 'provider-speech-model')!
-    const cleanup = wrapper.findAllComponents(ModelPicker).find((picker) => picker.props('inputId') === 'provider-voice-cleanup-model')!
+    const speech = wrapper
+      .findAllComponents(ModelPicker)
+      .find((picker) => picker.props('inputId') === 'provider-speech-model')!
+    const cleanup = wrapper
+      .findAllComponents(ModelPicker)
+      .find((picker) => picker.props('inputId') === 'provider-voice-cleanup-model')!
     expect(speech.props('models').map((model) => model.id)).toEqual(['openrouter/speech'])
     expect(speech.props('showEffort')).toBe(false)
     await speech.vm.$emit('update:model', 'openrouter/speech')
     await cleanup.vm.$emit('update:model', 'openrouter/cleaner')
     await autosave()
     expect(harnessApi.saveProviderConfig).toHaveBeenCalledExactlyOnceWith({
-      ...config, speech_model: 'openrouter/speech', voice_cleanup_model: 'openrouter/cleaner',
+      ...config,
+      speech_model: 'openrouter/speech',
+      voice_cleanup_model: 'openrouter/cleaner',
     })
     expect(wrapper.get('[data-testid="voice-defaults-status"]').text()).toBe('All changes saved')
   })

@@ -55,7 +55,10 @@ const dialogStub = defineComponent({
     return () =>
       props.open
         ? h('section', { 'data-testid': 'dialog' }, [
-            h('button', { 'data-testid': 'dialog-close', onClick: () => emit('update:open', false) }),
+            h('button', {
+              'data-testid': 'dialog-close',
+              onClick: () => emit('update:open', false),
+            }),
           ])
         : null
   },
@@ -82,7 +85,11 @@ async function mountHost(url: string) {
       const store = useScheduledTaskStore()
       return () =>
         h('div', [
-          h('button', { 'data-testid': 'task-opener', onClick: () => store.openTask('task-1') }, 'Open'),
+          h(
+            'button',
+            { 'data-testid': 'task-opener', onClick: () => store.openTask('task-1') },
+            'Open',
+          ),
           h(ScheduledTaskDialogHost),
         ])
     },
@@ -107,7 +114,6 @@ beforeEach(() => {
 })
 
 describe('ScheduledTaskDialogHost', () => {
-
   it('opens a deep-link query and preserves unrelated query params', async () => {
     const { router, store } = await mountHost('/?session=chat-1&scheduledTask=task-1')
 

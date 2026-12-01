@@ -6,11 +6,7 @@ import { nextTick } from 'vue'
 import GitChangesSection from './GitChangesSection.vue'
 import * as gitApi from '@/services/git.api'
 import { useGitStore } from '@/stores/git'
-import {
-  makeRawChange,
-  makeRepoSnapshot,
-  setupGitRepos,
-} from '@/stores/git.fixtures'
+import { makeRawChange, makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
@@ -92,12 +88,15 @@ describe('GitChangesSection', () => {
         file_changes: [],
       },
     })
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }) as never)
+    runOp.mockImplementation(
+      async (_ws, payload) =>
+        ({
+          ok: true,
+          snapshot: makeRepoSnapshot(),
+          repo_path: '/workspace/repo-app',
+          operation: payload.operation,
+        }) as never,
+    )
   })
 
   afterEach(() => {
@@ -137,7 +136,11 @@ describe('GitChangesSection', () => {
 
     // Mutation resolves with a fresh empty-changes snapshot.
     const empty = makeRepoSnapshot({ changes: [] })
-    runOp.mockResolvedValueOnce({ ok: true, snapshot: empty, repo_path: '/workspace/repo-app' } as never)
+    runOp.mockResolvedValueOnce({
+      ok: true,
+      snapshot: empty,
+      repo_path: '/workspace/repo-app',
+    } as never)
     await commitButton.trigger('click')
     await flushPromises()
 
@@ -147,14 +150,15 @@ describe('GitChangesSection', () => {
     })
     expect(store.currentRepo?.changes).toEqual([])
     expect(
-      (wrapper.get('[data-testid="git-commit-message"]').element as HTMLTextAreaElement)
-        .value,
+      (wrapper.get('[data-testid="git-commit-message"]').element as HTMLTextAreaElement).value,
     ).toBe('')
   })
 
   it('suggests sync when ahead and behind, pull when only behind', async () => {
     const diverged = makeRepoSnapshot({
-      branches: [{ name: 'main', tip_hash: 'f4a9c21', upstream: 'origin/main', ahead: 2, behind: 3 }],
+      branches: [
+        { name: 'main', tip_hash: 'f4a9c21', upstream: 'origin/main', ahead: 2, behind: 3 },
+      ],
     })
     setupGitRepos(getRepos, getRepo, getHistory, [diverged])
     const store = await initStore()
@@ -174,7 +178,9 @@ describe('GitChangesSection', () => {
     })
 
     const behindOnly = makeRepoSnapshot({
-      branches: [{ name: 'main', tip_hash: 'f4a9c21', upstream: 'origin/main', ahead: 0, behind: 1 }],
+      branches: [
+        { name: 'main', tip_hash: 'f4a9c21', upstream: 'origin/main', ahead: 0, behind: 1 },
+      ],
     })
     setupGitRepos(getRepos, getRepo, getHistory, [behindOnly])
     await store.refresh({ force: true })
@@ -193,7 +199,9 @@ describe('GitChangesSection', () => {
   it('enables Publish for branches without upstream and publishes with set_upstream', async () => {
     const fresh = makeRepoSnapshot({
       currentBranch: 'feature/fresh',
-      branches: [{ name: 'feature/fresh', tip_hash: 'f4a9c21', upstream: null, ahead: 0, behind: 0 }],
+      branches: [
+        { name: 'feature/fresh', tip_hash: 'f4a9c21', upstream: null, ahead: 0, behind: 0 },
+      ],
     })
     setupGitRepos(getRepos, getRepo, getHistory, [fresh])
     const store = await initStore()
@@ -209,9 +217,13 @@ describe('GitChangesSection', () => {
 
     // Without an upstream, Pull/Sync stay disabled until the branch is published.
     expect(wrapper.find('[data-testid="git-pull"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('[data-testid="git-pull"]').attributes('title')).toContain('Publish branch first')
+    expect(wrapper.find('[data-testid="git-pull"]').attributes('title')).toContain(
+      'Publish branch first',
+    )
     expect(wrapper.find('[data-testid="git-sync"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('[data-testid="git-sync"]').attributes('title')).toContain('Publish branch first')
+    expect(wrapper.find('[data-testid="git-sync"]').attributes('title')).toContain(
+      'Publish branch first',
+    )
 
     await primary.trigger('click')
     await flushPromises()
@@ -222,7 +234,9 @@ describe('GitChangesSection', () => {
   })
 
   it('disables the primary and all dropdown items while detached or busy', async () => {
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot({ currentBranch: null, headHash: 'e8b7d3a' })])
+    setupGitRepos(getRepos, getRepo, getHistory, [
+      makeRepoSnapshot({ currentBranch: null, headHash: 'e8b7d3a' }),
+    ])
     const store = await initStore()
     const wrapper = mountSection()
     await nextTick()
@@ -300,7 +314,11 @@ describe('GitChangesSection', () => {
     expect(confirm).not.toBeNull()
 
     const cleared = makeRepoSnapshot({ changes: [] })
-    runOp.mockResolvedValueOnce({ ok: true, snapshot: cleared, repo_path: '/workspace/repo-app' } as never)
+    runOp.mockResolvedValueOnce({
+      ok: true,
+      snapshot: cleared,
+      repo_path: '/workspace/repo-app',
+    } as never)
     ;(confirm as HTMLElement).click()
     await flushPromises()
     await nextTick()
@@ -333,9 +351,7 @@ describe('GitChangesSection', () => {
 
     await wrapper.find('[data-testid="git-merge-abort"]').trigger('click')
     await nextTick()
-    const confirm = document.body.querySelector(
-      '[data-testid="git-merge-abort-confirm"]',
-    )
+    const confirm = document.body.querySelector('[data-testid="git-merge-abort-confirm"]')
     expect(confirm).not.toBeNull()
 
     runOp.mockRejectedValueOnce(new ApiRequestError(400, 'abort failed', 'abort_failed'))
@@ -344,9 +360,7 @@ describe('GitChangesSection', () => {
     await nextTick()
 
     // Dialog stays open (confirm still mounted), banner still visible.
-    expect(
-      document.body.querySelector('[data-testid="git-merge-abort-confirm"]'),
-    ).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="git-merge-abort-confirm"]')).not.toBeNull()
     expect(wrapper.find('[data-testid="git-merge-in-progress"]').exists()).toBe(true)
   })
 
@@ -364,7 +378,11 @@ describe('GitChangesSection', () => {
     expect(confirm).not.toBeNull()
 
     const cleared = makeRepoSnapshot({ changes: [] })
-    runOp.mockResolvedValueOnce({ ok: true, snapshot: cleared, repo_path: '/workspace/repo-app' } as never)
+    runOp.mockResolvedValueOnce({
+      ok: true,
+      snapshot: cleared,
+      repo_path: '/workspace/repo-app',
+    } as never)
     ;(confirm as HTMLElement).click()
     await flushPromises()
     await nextTick()
@@ -391,8 +409,6 @@ describe('GitChangesSection', () => {
     setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot({ changes: [] })])
     await useGitStore().refresh({ force: true })
     await nextTick()
-    expect(
-      wrapper.get('[data-testid="git-generate-message"]').attributes('disabled'),
-    ).toBeDefined()
+    expect(wrapper.get('[data-testid="git-generate-message"]').attributes('disabled')).toBeDefined()
   })
 })

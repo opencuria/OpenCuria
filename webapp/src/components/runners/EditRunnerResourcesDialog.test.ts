@@ -132,5 +132,4 @@ describe('EditRunnerResourcesDialog', () => {
     expect(vm.open).toBe(false)
     expect(updateRunner).toHaveBeenCalledTimes(2)
   })
-
 })

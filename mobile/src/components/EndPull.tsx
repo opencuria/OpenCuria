@@ -231,7 +231,8 @@ export function useEndPull(
     return {
       onScroll: (event) => {
         const current = drag.current;
-        if (current.dragging || current.momentum) lastScrollAt.value = Date.now();
+        if (current.dragging || current.momentum)
+          lastScrollAt.value = Date.now();
         if (!BOUNCES || !current.armed || !current.dragging) return;
         const distance = travel(event);
         if (distance < -END_SLOP) {

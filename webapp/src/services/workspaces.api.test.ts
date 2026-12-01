@@ -58,12 +58,7 @@ describe('desktop viewer transport', () => {
     renewDesktop('ws', intent)
     expect(post).toHaveBeenNthCalledWith(1, '/workspaces/ws/desktop/', intent, undefined)
     expect(post).toHaveBeenNthCalledWith(2, '/workspaces/ws/desktop/stop/', intent, undefined)
-    expect(post).toHaveBeenNthCalledWith(
-      3,
-      '/workspaces/ws/desktop/renew/',
-      intent,
-      undefined,
-    )
+    expect(post).toHaveBeenNthCalledWith(3, '/workspaces/ws/desktop/renew/', intent, undefined)
   })
   it('associates own status but allows unaffiliated observers', () => {
     getDesktopStatus('ws', intent.viewer_client_id)
@@ -78,7 +73,6 @@ describe('desktop viewer transport', () => {
 })
 
 describe('clipboard selection transport', () => {
-
   it.each([undefined, null, {}, { text: 42 }, { text: null }])(
     'rejects a malformed or non-string response (%s)',
     (response) => {

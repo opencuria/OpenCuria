@@ -91,7 +91,10 @@ describe('processes store', () => {
     store.processesByWorkspace['workspace-1'] = [original]
     let resolve!: (rows: WorkspaceProcess[]) => void
     vi.mocked(workspacesApi.listLiveProcesses).mockImplementationOnce(
-      () => new Promise((done) => { resolve = done }),
+      () =>
+        new Promise((done) => {
+          resolve = done
+        }),
     )
     const fetch = store.fetchProcesses('workspace-1', { live: true })
     store.handleStatusChanged({

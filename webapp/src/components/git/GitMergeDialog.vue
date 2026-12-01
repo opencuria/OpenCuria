@@ -47,14 +47,10 @@ watch(
 )
 
 const source = computed(() =>
-  props.direction === 'into-current'
-    ? props.branch
-    : (store.currentRepo?.currentBranch ?? ''),
+  props.direction === 'into-current' ? props.branch : (store.currentRepo?.currentBranch ?? ''),
 )
 const target = computed(() =>
-  props.direction === 'into-current'
-    ? (store.currentRepo?.currentBranch ?? '')
-    : props.branch,
+  props.direction === 'into-current' ? (store.currentRepo?.currentBranch ?? '') : props.branch,
 )
 
 const isBusy = computed(() => store.busyOperation !== null)
@@ -99,8 +95,7 @@ async function handleConfirm(): Promise<void> {
           <span class="font-medium text-foreground">{{ source }}</span>
           into
           <span class="font-medium text-foreground">{{ target }}</span
-          >. Uses fast-forward when possible, otherwise creates a merge
-          commit on
+          >. Uses fast-forward when possible, otherwise creates a merge commit on
           <span class="font-medium text-foreground">{{ target }}</span
           >.
         </DialogDescription>

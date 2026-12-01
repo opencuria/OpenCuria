@@ -56,7 +56,10 @@ export const useRunnerStore = defineStore('runners', () => {
       const result = await runnersApi.createRunner({ name })
       // Refresh runners list
       await fetchRunners()
-      notifications.success('Runner registered', `Runner "${result.name || result.id}" created successfully.`)
+      notifications.success(
+        'Runner registered',
+        `Runner "${result.name || result.id}" created successfully.`,
+      )
       return result
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Failed to create runner'
@@ -65,13 +68,18 @@ export const useRunnerStore = defineStore('runners', () => {
     }
   }
 
-  async function updateRunner(id: string, data: RunnerUpdateInput, options: { silent?: boolean } = {}): Promise<boolean> {
+  async function updateRunner(
+    id: string,
+    data: RunnerUpdateInput,
+    options: { silent?: boolean } = {},
+  ): Promise<boolean> {
     const notifications = useNotificationStore()
     try {
       const updated = await runnersApi.updateRunner(id, data)
       const index = runners.value.findIndex((r) => r.id === id)
       if (index !== -1) runners.value[index] = updated
-      if (!options.silent) notifications.success('Runner updated', 'QEMU limits and defaults were saved.')
+      if (!options.silent)
+        notifications.success('Runner updated', 'QEMU limits and defaults were saved.')
       return true
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Failed to update runner'
@@ -102,7 +110,10 @@ export const useRunnerStore = defineStore('runners', () => {
       notifications.success('Runner deleted', 'Its token no longer works.')
       return true
     } catch (e: unknown) {
-      notifications.error('Runner not deleted', e instanceof Error ? e.message : 'Please try again.')
+      notifications.error(
+        'Runner not deleted',
+        e instanceof Error ? e.message : 'Please try again.',
+      )
       return false
     }
   }

@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from "react";
-import { resolveCatalogModel, snapEffort } from "@opencuria/chat-core/harnessModels";
+import {
+  resolveCatalogModel,
+  snapEffort,
+} from "@opencuria/chat-core/harnessModels";
 import {
   PROVIDER_ACCOUNT_PROVIDERS,
   providerAccountsSummary,
   providerModelCount,
 } from "@opencuria/chat-core/providerAccounts";
 import type { ProviderConfig } from "@opencuria/client/types/harness";
-import type { NativeFormRow, NativeFormSection } from "../../../ui/NativeForm.types";
+import type {
+  NativeFormRow,
+  NativeFormSection,
+} from "../../../ui/NativeForm.types";
 import { errorRows, loadErrorState } from "../../../ui/formStates";
 import { useResource } from "../../resources";
 import { route } from "../../routes";

@@ -47,7 +47,7 @@ it('captures a running QEMU workspace as a new image and retains failure errors'
   api.createImageInstance.mockResolvedValue(false)
   const w = mount(WorkspaceImageInstanceDialog, {
     props: {
-      workspace: { id: 'w', name: 'Running', status: 'running', } as never,
+      workspace: { id: 'w', name: 'Running', status: 'running' } as never,
       open: true,
     },
     global: { stubs },

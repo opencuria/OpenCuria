@@ -310,7 +310,10 @@ export class GitController extends GitCommitHistory {
   }
 
   /** Track a remote branch locally; `localName` defaults to the branch name. */
-  checkoutRemoteBranch(remoteRef: string, localName?: string): Promise<boolean> {
+  checkoutRemoteBranch(
+    remoteRef: string,
+    localName?: string,
+  ): Promise<boolean> {
     const local = localName?.trim();
     return this.runOperation(
       "checkout_remote_branch",

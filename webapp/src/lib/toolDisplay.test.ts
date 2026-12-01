@@ -22,7 +22,6 @@ function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
 }
 
 describe('parseToolArguments', () => {
-
   it('returns {} for missing or invalid arguments', () => {
     expect(parseToolArguments(makePart())).toEqual({})
     expect(parseToolArguments(makePart({ input: { arguments: 'not-json' } }))).toEqual({})
@@ -30,7 +29,6 @@ describe('parseToolArguments', () => {
 })
 
 describe('resolveToolName / hydrateHarnessPart', () => {
-
   it('hydrates tool from input after a parts reload', () => {
     const hydrated = hydrateHarnessPart(
       makePart({ input: { tool: 'grep', arguments: '{"pattern":"foo"}' } }),
@@ -40,7 +38,6 @@ describe('resolveToolName / hydrateHarnessPart', () => {
 })
 
 describe('toolDisplayLabel', () => {
-
   it('falls back to argument-derived labels', () => {
     expect(
       toolDisplayLabel(

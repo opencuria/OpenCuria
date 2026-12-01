@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { buildComposerSheets, runNotice, type RunNoticeMessage } from "../src/composerSheets";
+import {
+  buildComposerSheets,
+  runNotice,
+  type RunNoticeMessage,
+} from "../src/composerSheets";
 import type {
   HarnessPermissionRequest,
   HarnessQuestionRequest,

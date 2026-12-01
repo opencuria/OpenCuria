@@ -84,7 +84,6 @@ function StreamingFixture({
 }
 
 describe("ChatMarkdown media handling", () => {
-
   it("deduplicates a pending media read across streaming updates and emits no React warnings", async () => {
     let resolveImage!: (uri: string) => void;
     const resolver = jest.fn(

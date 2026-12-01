@@ -18,6 +18,7 @@ const preview = computed(() => truncatePreview(props.part.output || '', 400))
     <pre
       v-if="preview && part.state === 'error'"
       class="max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-destructive"
-    >{{ preview }}</pre>
+      >{{ preview }}</pre
+    >
   </div>
 </template>

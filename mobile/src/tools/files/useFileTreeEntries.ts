@@ -25,7 +25,6 @@ export function absoluteWorkspacePath(
   return relative ? `${root}/${relative}` : root;
 }
 
-
 export interface FileTreeEntries {
   entries: ReadonlyArray<ProjectEntry>;
   expandedPaths: ReadonlySet<string>;

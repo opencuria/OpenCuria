@@ -8,7 +8,10 @@ import {
   waitFor,
 } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { ScheduledTask, ScheduledTaskRun } from "@opencuria/chat-core/scheduledTasks";
+import type {
+  ScheduledTask,
+  ScheduledTaskRun,
+} from "@opencuria/chat-core/scheduledTasks";
 import type { SelectableSkill } from "@opencuria/chat-core/plugins";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";

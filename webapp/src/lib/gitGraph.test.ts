@@ -2,11 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { computeGitGraphLayout, filterReachableCommits } from '@opencuria/chat-core/gitGraph'
 import type { GitCommit } from '@opencuria/chat-core/gitTypes'
 
-function makeCommit(
-  hash: string,
-  parents: string[],
-  hoursAgo: number,
-): GitCommit {
+function makeCommit(hash: string, parents: string[], hoursAgo: number): GitCommit {
   return {
     hash,
     message: `commit ${hash}`,
@@ -18,7 +14,11 @@ function makeCommit(
 
 describe('computeGitGraphLayout (engine port)', () => {
   it('lays out a linear history on one branch / colour', () => {
-    const commits = [makeCommit('c0', ['c1'], 1), makeCommit('c1', ['c2'], 2), makeCommit('c2', [], 3)]
+    const commits = [
+      makeCommit('c0', ['c1'], 1),
+      makeCommit('c1', ['c2'], 2),
+      makeCommit('c2', [], 3),
+    ]
     const layout = computeGitGraphLayout(commits)
 
     expect(layout.vertices.map((v) => v.hash)).toEqual(['c0', 'c1', 'c2'])
@@ -85,13 +85,11 @@ describe('computeGitGraphLayout (engine port)', () => {
       makeCommit('tip', ['child'], 1),
       makeCommit('child', ['parent'], 2),
       makeCommit('parent', [], 3),
-    ].slice().reverse()
+    ]
+      .slice()
+      .reverse()
     const layout = computeGitGraphLayout(commits)
-    expect(layout.vertices.map((v) => v.hash)).toEqual([
-      'tip',
-      'child',
-      'parent',
-    ])
+    expect(layout.vertices.map((v) => v.hash)).toEqual(['tip', 'child', 'parent'])
     expect(layout.branches).toHaveLength(1)
   })
 
@@ -116,10 +114,6 @@ describe('filterReachableCommits', () => {
 
     const reachable = filterReachableCommits(commits, 'feat-tip')
 
-    expect(reachable.map((c) => c.hash).sort()).toEqual([
-      'feat-tip',
-      'fork',
-      'root',
-    ])
+    expect(reachable.map((c) => c.hash).sort()).toEqual(['feat-tip', 'fork', 'root'])
   })
 })

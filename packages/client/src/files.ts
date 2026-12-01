@@ -124,7 +124,10 @@ function nowSeconds(): number {
 function toError(error: unknown, fallback: string): Error {
   if (error instanceof FileTransferError) return error;
   if (error instanceof ApiRequestError)
-    return new FileTransferError(error.message || fallback, error.code || "error");
+    return new FileTransferError(
+      error.message || fallback,
+      error.code || "error",
+    );
   if (error instanceof Error && error.name === "AbortError") return error;
   return new FileTransferError(
     error instanceof Error && error.message ? error.message : fallback,
@@ -194,9 +197,12 @@ export function createWorkspaceFilesApi(
   }
 
   const key = (workspaceId: string, path: string) => `${workspaceId}\0${path}`;
-  const absolute = (url: string) => (url ? `${api().getContext().baseUrl}${url}` : "");
+  const absolute = (url: string) =>
+    url ? `${api().getContext().baseUrl}${url}` : "";
 
-  function fresh(link: WorkspaceFileLink | undefined): link is WorkspaceFileLink {
+  function fresh(
+    link: WorkspaceFileLink | undefined,
+  ): link is WorkspaceFileLink {
     return !!link && link.expiresAt - nowSeconds() > LINK_RENEW_MARGIN_SECONDS;
   }
 
@@ -207,7 +213,9 @@ export function createWorkspaceFilesApi(
         `/workspaces/${encodeURIComponent(workspaceId)}/files/links/`,
         { paths: batch.map((item) => item.path) },
       );
-      const byPath = new Map(response.files.map((entry) => [entry.path, entry]));
+      const byPath = new Map(
+        response.files.map((entry) => [entry.path, entry]),
+      );
       for (const item of batch) {
         const entry = byPath.get(item.path);
         if (!entry || entry.error) {
@@ -219,7 +227,8 @@ export function createWorkspaceFilesApi(
           response.expires_at,
           api().getContext().baseUrl,
         );
-        if (started === generation) cache.set(key(workspaceId, item.path), link);
+        if (started === generation)
+          cache.set(key(workspaceId, item.path), link);
         item.resolve(link);
       }
     } catch (error) {
@@ -246,8 +255,10 @@ export function createWorkspaceFilesApi(
           workspaceId,
           slice.map((path) => ({
             path,
-            resolve: (link) => byPath.get(path)!.forEach((item) => item.resolve(link)),
-            reject: (error) => byPath.get(path)!.forEach((item) => item.reject(error)),
+            resolve: (link) =>
+              byPath.get(path)!.forEach((item) => item.resolve(link)),
+            reject: (error) =>
+              byPath.get(path)!.forEach((item) => item.reject(error)),
           })),
         );
       }
@@ -273,7 +284,10 @@ export function createWorkspaceFilesApi(
   }
 
   /** The cached link, if still fresh (for synchronous rendering). */
-  function peekLink(workspaceId: string, path: string): WorkspaceFileLink | undefined {
+  function peekLink(
+    workspaceId: string,
+    path: string,
+  ): WorkspaceFileLink | undefined {
     subscribe();
     const cached = cache.get(key(workspaceId, path));
     return fresh(cached) ? cached : undefined;
@@ -344,7 +358,10 @@ export function createWorkspaceFilesApi(
   function putBlob(
     url: string,
     body: Blob,
-    options: { onProgress?: (sent: number, total: number) => void; signal?: AbortSignal },
+    options: {
+      onProgress?: (sent: number, total: number) => void;
+      signal?: AbortSignal;
+    },
   ): Promise<WorkspaceFileUploadResult> {
     const { signal, onProgress } = options;
     if (signal?.aborted) return Promise.reject(abortError(signal));
@@ -361,21 +378,31 @@ export function createWorkspaceFilesApi(
       const onAbort = () => xhr.abort();
       xhr.open("PUT", url);
       xhr.setRequestHeader("Content-Type", "application/octet-stream");
-      xhr.upload.onprogress = (event) => onProgress?.(event.loaded, event.total || body.size);
+      xhr.upload.onprogress = (event) =>
+        onProgress?.(event.loaded, event.total || body.size);
       xhr.onload = () => {
         signal?.removeEventListener("abort", onAbort);
-        uploadResult(xhr.status, Promise.resolve(String(xhr.responseText ?? ""))).then(
-          resolve,
-          reject,
-        );
+        uploadResult(
+          xhr.status,
+          Promise.resolve(String(xhr.responseText ?? "")),
+        ).then(resolve, reject);
       };
       xhr.onerror = () => {
         signal?.removeEventListener("abort", onAbort);
-        reject(new FileTransferError("The upload failed. Check your connection.", "network"));
+        reject(
+          new FileTransferError(
+            "The upload failed. Check your connection.",
+            "network",
+          ),
+        );
       };
       xhr.onabort = () => {
         signal?.removeEventListener("abort", onAbort);
-        reject(signal ? abortError(signal) : new FileTransferError("Upload cancelled.", "cancelled"));
+        reject(
+          signal
+            ? abortError(signal)
+            : new FileTransferError("Upload cancelled.", "cancelled"),
+        );
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       xhr.send(body);
@@ -418,17 +445,26 @@ export function createWorkspaceFilesApi(
   return { link, peekLink, forget, createUpload, upload, readBytes };
 }
 
-async function responseError(status: number, text: Promise<string>): Promise<FileTransferError> {
+async function responseError(
+  status: number,
+  text: Promise<string>,
+): Promise<FileTransferError> {
   let detail = "";
   let code = `http_${status}`;
   try {
-    const payload = JSON.parse(await text) as { detail?: string; code?: string };
+    const payload = JSON.parse(await text) as {
+      detail?: string;
+      code?: string;
+    };
     detail = payload.detail ?? "";
     code = payload.code ?? code;
   } catch {
     // Not JSON: keep the status code.
   }
-  return new FileTransferError(detail || `The server answered ${status}.`, code);
+  return new FileTransferError(
+    detail || `The server answered ${status}.`,
+    code,
+  );
 }
 
 async function uploadResult(

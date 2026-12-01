@@ -18,11 +18,7 @@ import { useGitStore } from '@/stores/git'
 import { copyToClipboard } from '@/lib/clipboard'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,12 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   AlertTriangle,
@@ -237,9 +228,8 @@ const discardingAll = ref(false)
 
 const untrackedDiscardCount = computed(() => {
   const targets = new Set(discardTargets.value ?? [])
-  return store.unstagedChanges.filter(
-    (c) => targets.has(c.path) && c.unstaged === 'untracked',
-  ).length
+  return store.unstagedChanges.filter((c) => targets.has(c.path) && c.unstaged === 'untracked')
+    .length
 })
 
 function askDiscard(path: string): void {
@@ -306,7 +296,9 @@ const changesOpen = ref(true)
           size="icon-sm"
           class="absolute right-1 top-1 h-5 w-5 text-muted-foreground"
           :disabled="!canGenerate"
-          :title="store.generatingCommitMessage ? 'Generating commit message…' : 'Generate Commit Message'"
+          :title="
+            store.generatingCommitMessage ? 'Generating commit message…' : 'Generate Commit Message'
+          "
           data-testid="git-generate-message"
           @click="void generateMessage()"
         >
@@ -339,13 +331,8 @@ const changesOpen = ref(true)
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuItem @click="void doCommit(false)">
-                Commit
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                data-testid="git-commit-push"
-                @click="void doCommit(true)"
-              >
+              <DropdownMenuItem @click="void doCommit(false)"> Commit </DropdownMenuItem>
+              <DropdownMenuItem data-testid="git-commit-push" @click="void doCommit(true)">
                 Commit &amp; Push
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -378,9 +365,21 @@ const changesOpen = ref(true)
                             ? 'Sync'
                             : 'Push'
                     }}
-                    <span v-if="primaryAction === 'sync' && (ahead > 0 || behind > 0)" class="text-muted-foreground">↓{{ behind }} ↑{{ ahead }}</span>
-                    <span v-else-if="primaryAction === 'push' && ahead > 0" class="text-muted-foreground">{{ ahead }}</span>
-                    <span v-else-if="primaryAction === 'pull' && behind > 0" class="text-muted-foreground">{{ behind }}</span>
+                    <span
+                      v-if="primaryAction === 'sync' && (ahead > 0 || behind > 0)"
+                      class="text-muted-foreground"
+                      >↓{{ behind }} ↑{{ ahead }}</span
+                    >
+                    <span
+                      v-else-if="primaryAction === 'push' && ahead > 0"
+                      class="text-muted-foreground"
+                      >{{ ahead }}</span
+                    >
+                    <span
+                      v-else-if="primaryAction === 'pull' && behind > 0"
+                      class="text-muted-foreground"
+                      >{{ behind }}</span
+                    >
                   </Button>
                 </span>
               </TooltipTrigger>
@@ -418,7 +417,9 @@ const changesOpen = ref(true)
               <DropdownMenuItem
                 data-testid="git-pull"
                 :disabled="!canTrackRemote"
-                :title="trackDisabledReason || 'Fetch from the remote and merge into the current branch'"
+                :title="
+                  trackDisabledReason || 'Fetch from the remote and merge into the current branch'
+                "
                 @click="void doPull()"
               >
                 <ArrowDown :size="13" />
@@ -428,13 +429,16 @@ const changesOpen = ref(true)
               <DropdownMenuItem
                 data-testid="git-sync"
                 :disabled="!canTrackRemote"
-                :title="trackDisabledReason || 'Pull then push: fetch, merge, then push local commits'"
+                :title="
+                  trackDisabledReason || 'Pull then push: fetch, merge, then push local commits'
+                "
                 @click="void doSync()"
               >
                 <RefreshCw :size="13" />
                 Sync
                 <span v-if="ahead > 0 || behind > 0" class="ml-auto text-muted-foreground">
-                  {{ behind > 0 ? `↓${behind}` : '' }}{{ ahead > 0 && behind > 0 ? ' ' : '' }}{{ ahead > 0 ? `↑${ahead}` : '' }}
+                  {{ behind > 0 ? `↓${behind}` : '' }}{{ ahead > 0 && behind > 0 ? ' ' : ''
+                  }}{{ ahead > 0 ? `↑${ahead}` : '' }}
                 </span>
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -481,16 +485,8 @@ const changesOpen = ref(true)
               class="flex min-w-0 flex-1 items-center gap-1 text-left text-xs font-medium text-foreground"
               data-testid="git-staged-trigger"
             >
-              <ChevronDown
-                v-if="stagedOpen"
-                :size="12"
-                class="shrink-0 text-muted-foreground"
-              />
-              <ChevronDown
-                v-else
-                :size="12"
-                class="shrink-0 -rotate-90 text-muted-foreground"
-              />
+              <ChevronDown v-if="stagedOpen" :size="12" class="shrink-0 text-muted-foreground" />
+              <ChevronDown v-else :size="12" class="shrink-0 -rotate-90 text-muted-foreground" />
               Staged Changes
               <span class="text-muted-foreground">
                 {{ store.stagedChanges.length }}
@@ -513,7 +509,10 @@ const changesOpen = ref(true)
               v-for="change in store.stagedChanges"
               :key="change.path"
               class="group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted"
-              :class="{ 'bg-muted': store.viewingDiffPath === change.path && store.viewingDiffStaged !== false }"
+              :class="{
+                'bg-muted':
+                  store.viewingDiffPath === change.path && store.viewingDiffStaged !== false,
+              }"
               :data-testid="`git-staged-file`"
               @click="void store.openDiff(change.path, true)"
             >
@@ -559,16 +558,8 @@ const changesOpen = ref(true)
               class="flex min-w-0 flex-1 items-center gap-1 text-left text-xs font-medium text-foreground"
               data-testid="git-changes-trigger"
             >
-              <ChevronDown
-                v-if="changesOpen"
-                :size="12"
-                class="shrink-0 text-muted-foreground"
-              />
-              <ChevronDown
-                v-else
-                :size="12"
-                class="shrink-0 -rotate-90 text-muted-foreground"
-              />
+              <ChevronDown v-if="changesOpen" :size="12" class="shrink-0 text-muted-foreground" />
+              <ChevronDown v-else :size="12" class="shrink-0 -rotate-90 text-muted-foreground" />
               Changes
               <span class="text-muted-foreground">
                 {{ store.unstagedChanges.length }}
@@ -602,7 +593,10 @@ const changesOpen = ref(true)
               v-for="change in store.unstagedChanges"
               :key="change.path"
               class="group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted"
-              :class="{ 'bg-muted': store.viewingDiffPath === change.path && store.viewingDiffStaged !== true }"
+              :class="{
+                'bg-muted':
+                  store.viewingDiffPath === change.path && store.viewingDiffStaged !== true,
+              }"
               data-testid="git-changed-file"
               @click="void store.openDiff(change.path, false)"
             >
@@ -660,8 +654,8 @@ const changesOpen = ref(true)
         <DialogHeader>
           <DialogTitle>Abort merge?</DialogTitle>
           <DialogDescription>
-            This discards the in-progress merge and restores the working tree
-            to its state before the merge. Local merge changes will be lost.
+            This discards the in-progress merge and restores the working tree to its state before
+            the merge. Local merge changes will be lost.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -686,10 +680,7 @@ const changesOpen = ref(true)
     </Dialog>
 
     <!-- Discard confirmation -->
-    <Dialog
-      :open="discardTargets !== null"
-      @update:open="(v) => !v && (discardTargets = null)"
-    >
+    <Dialog :open="discardTargets !== null" @update:open="(v) => !v && (discardTargets = null)">
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{{ discardingAll ? 'Discard all changes' : 'Discard changes' }}</DialogTitle>
@@ -700,7 +691,11 @@ const changesOpen = ref(true)
             }}</span
             >?
             <template v-if="untrackedDiscardCount > 0">
-              {{ untrackedDiscardCount === 1 ? '1 untracked file' : `${untrackedDiscardCount} untracked files` }}
+              {{
+                untrackedDiscardCount === 1
+                  ? '1 untracked file'
+                  : `${untrackedDiscardCount} untracked files`
+              }}
               will be deleted.
             </template>
             This cannot be undone.
@@ -713,11 +708,7 @@ const changesOpen = ref(true)
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" @click="discardTargets = null">Cancel</Button>
-          <Button
-            variant="destructive"
-            data-testid="git-discard-confirm"
-            @click="confirmDiscard"
-          >
+          <Button variant="destructive" data-testid="git-discard-confirm" @click="confirmDiscard">
             {{ discardingAll ? 'Discard All' : 'Discard' }}
           </Button>
         </DialogFooter>

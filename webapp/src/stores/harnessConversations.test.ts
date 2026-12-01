@@ -3,7 +3,11 @@ import { AUTH_KEYS } from '@/lib/authStorage'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { useHarnessConversationStore } from '@/stores/harnessConversations'
-import { listHarnessConversations, markHarnessSessionRead, markHarnessSessionUnread } from '@/services/harness.api'
+import {
+  listHarnessConversations,
+  markHarnessSessionRead,
+  markHarnessSessionUnread,
+} from '@/services/harness.api'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 
 vi.mock('@/services/harness.api', () => ({
@@ -64,7 +68,12 @@ describe('harnessConversations store unread', () => {
 
     store.conversations[0]!.unread = true
     let resolve!: () => void
-    markReadMock.mockImplementationOnce(() => new Promise<void>((r) => { resolve = r }))
+    markReadMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((r) => {
+          resolve = r
+        }),
+    )
     const first = store.markAsRead('session-1')
     const second = store.markAsRead('session-1')
     expect(markReadMock).toHaveBeenCalledTimes(1)
@@ -83,9 +92,7 @@ describe('harnessConversations store unread', () => {
 
   it('does not clear manual unread when a session becomes busy', () => {
     const store = useHarnessConversationStore()
-    store.conversations = [
-      makeConversation({ status: 'idle', unread: true, manual_unread: true }),
-    ]
+    store.conversations = [makeConversation({ status: 'idle', unread: true, manual_unread: true })]
     store.updateSessionStatus('session-1', 'busy')
     expect(store.conversations[0]?.unread).toBe(true)
     expect(store.conversations[0]?.manual_unread).toBe(true)
@@ -109,7 +116,11 @@ describe('harnessConversations store unread', () => {
     vi.setSystemTime(new Date('2026-03-29T12:00:00.000Z'))
     const store = useHarnessConversationStore()
     store.conversations = [
-      makeConversation({ session_id: 'recent', status: 'idle', last_message_at: '2026-03-29T11:00:00.000Z' }),
+      makeConversation({
+        session_id: 'recent',
+        status: 'idle',
+        last_message_at: '2026-03-29T11:00:00.000Z',
+      }),
       makeConversation({ status: 'idle' }),
     ]
     const originalOrder = store.conversations
@@ -129,12 +140,24 @@ describe('harnessConversations store unread', () => {
   it('coalesces status changes and applies authoritative timestamps and order after refresh', async () => {
     const store = useHarnessConversationStore()
     store.conversations = [
-      makeConversation({ session_id: 'recent', status: 'idle', last_message_at: '2026-03-29T11:00:00.000Z' }),
+      makeConversation({
+        session_id: 'recent',
+        status: 'idle',
+        last_message_at: '2026-03-29T11:00:00.000Z',
+      }),
       makeConversation({ status: 'idle' }),
     ]
     listMock.mockResolvedValueOnce([
-      makeConversation({ session_id: 'recent', status: 'busy', last_message_at: '2026-03-29T11:00:00.000Z' }),
-      makeConversation({ status: 'idle', unread: true, last_message_at: '2026-03-29T11:30:00.000Z' }),
+      makeConversation({
+        session_id: 'recent',
+        status: 'busy',
+        last_message_at: '2026-03-29T11:00:00.000Z',
+      }),
+      makeConversation({
+        status: 'idle',
+        unread: true,
+        last_message_at: '2026-03-29T11:30:00.000Z',
+      }),
     ])
     store.updateSessionStatus('session-1', 'busy')
     await vi.advanceTimersByTimeAsync(200)
@@ -151,8 +174,16 @@ describe('harnessConversations store unread', () => {
 
   it('waits for an older fetch and coalesces invalidations into one fresh fetch', async () => {
     let resolve!: (rows: HarnessConversation[]) => void
-    listMock.mockImplementationOnce(() => new Promise((r) => { resolve = r }))
-    const authoritative = makeConversation({ status: 'idle', last_message_at: '2026-03-29T11:30:00.000Z' })
+    listMock.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r
+        }),
+    )
+    const authoritative = makeConversation({
+      status: 'idle',
+      last_message_at: '2026-03-29T11:30:00.000Z',
+    })
     listMock.mockResolvedValueOnce([authoritative])
     const store = useHarnessConversationStore()
     store.conversations = [makeConversation()]
@@ -178,7 +209,12 @@ describe('harnessConversations store unread', () => {
   it('does not follow up a waiting refresh after the organization changes', async () => {
     localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-a')
     let resolve!: (rows: HarnessConversation[]) => void
-    listMock.mockImplementationOnce(() => new Promise((r) => { resolve = r }))
+    listMock.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r
+        }),
+    )
     const store = useHarnessConversationStore()
     store.conversations = [makeConversation()]
     const originalFetch = store.fetchConversations()

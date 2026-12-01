@@ -8,7 +8,6 @@ function tag(name: string, remote = false, current = false): GitRefTag {
 }
 
 describe('parseRemoteRef', () => {
-
   it('prefers the longest known-remote prefix (origin/feature/foo)', () => {
     expect(parseRemoteRef('origin/feature/foo', ['origin'])).toEqual({
       remote: 'origin',
@@ -19,10 +18,7 @@ describe('parseRemoteRef', () => {
 
 describe('groupRefTags', () => {
   it('groups a local branch with its same-name remote into one badge', () => {
-    const groups = groupRefTags(
-      [tag('main', false, true), tag('origin/main', true)],
-      ['origin'],
-    )
+    const groups = groupRefTags([tag('main', false, true), tag('origin/main', true)], ['origin'])
     expect(groups).toHaveLength(1)
     expect(groups[0]).toMatchObject({
       local: { name: 'main', current: true },
@@ -33,11 +29,7 @@ describe('groupRefTags', () => {
 
   it('collects multiple remotes into one badge, sorted by remote', () => {
     const groups = groupRefTags(
-      [
-        tag('main', false, true),
-        tag('upstream/main', true),
-        tag('origin/main', true),
-      ],
+      [tag('main', false, true), tag('upstream/main', true), tag('origin/main', true)],
       ['origin', 'upstream'],
     )
     expect(groups).toHaveLength(1)
@@ -48,10 +40,7 @@ describe('groupRefTags', () => {
   })
 
   it('never matches fork/main to local main (no suffix guessing)', () => {
-    const groups = groupRefTags(
-      [tag('main', false, true), tag('fork/main', true)],
-      ['origin'],
-    )
+    const groups = groupRefTags([tag('main', false, true), tag('fork/main', true)], ['origin'])
     expect(groups).toHaveLength(2)
     const local = groups.find((g) => g.local?.name === 'main')
     expect(local?.remotes).toEqual([])

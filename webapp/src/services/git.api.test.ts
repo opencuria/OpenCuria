@@ -38,13 +38,11 @@ it('uses the current web auth context and forwards editor cancellation through t
 it('propagates denied Git operations through the web error type', async () => {
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ detail: 'Permission denied', code: 'permission_denied' }), {
-          status: 403,
-        }),
-      ),
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: 'Permission denied', code: 'permission_denied' }), {
+        status: 403,
+      }),
+    ),
   )
   await expect(
     runGitOperation('ws', {

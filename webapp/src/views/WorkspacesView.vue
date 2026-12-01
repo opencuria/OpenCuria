@@ -75,18 +75,14 @@ const filteredWorkspaces = computed(() => {
   let workspaces = workspaceStore.workspaces
 
   if (!showDeleted.value) {
-    workspaces = workspaces.filter(
-      (w) => w.status !== WorkspaceStatus.DELETED,
-    )
+    workspaces = workspaces.filter((w) => w.status !== WorkspaceStatus.DELETED)
   }
 
   // Apply search filter
   if (searchQuery.value.trim()) {
     const query = searchQuery.value.toLowerCase()
     workspaces = workspaces.filter(
-      (w) =>
-        w.name.toLowerCase().includes(query) ||
-        w.id.toLowerCase().includes(query),
+      (w) => w.name.toLowerCase().includes(query) || w.id.toLowerCase().includes(query),
     )
   }
 
@@ -126,11 +122,7 @@ onMounted(async () => {
           :size="18"
           class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
         />
-        <Input
-          v-model="searchQuery"
-          placeholder="Search by name or ID..."
-          class="pl-10"
-        />
+        <Input v-model="searchQuery" placeholder="Search by name or ID..." class="pl-10" />
       </div>
 
       <!-- Filter: Show Removed -->
@@ -141,9 +133,7 @@ onMounted(async () => {
         <div
           :class="[
             'w-5 h-5 rounded border-2 flex items-center justify-center transition-all',
-            showDeleted
-              ? 'bg-primary border-primary'
-              : 'bg-background border-border',
+            showDeleted ? 'bg-primary border-primary' : 'bg-background border-border',
           ]"
         >
           <svg
@@ -153,7 +143,12 @@ onMounted(async () => {
             stroke="currentColor"
             viewBox="0 0 24 24"
           >
-            <polyline points="20 6 9 17 4 12" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+            <polyline
+              points="20 6 9 17 4 12"
+              stroke-width="3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
           </svg>
         </div>
         <div class="flex items-center gap-2">

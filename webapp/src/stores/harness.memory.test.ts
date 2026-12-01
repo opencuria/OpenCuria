@@ -60,7 +60,8 @@ describe('harness transcript memory policy', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    partsMock.mockImplementation(async (sessionId) => ({ ...emptyTimeline,
+    partsMock.mockImplementation(async (sessionId) => ({
+      ...emptyTimeline,
       session: makeSession({ id: sessionId }),
       messages: [makeMessage(sessionId, `transcript for ${sessionId}`)],
     }))
@@ -129,7 +130,8 @@ describe('harness transcript memory policy', () => {
     const store = useHarnessStore()
     const oversizedContent = 'x'.repeat(8.5 * 1024 * 1024)
     store.sessions = [makeSession({ id: 'large' })]
-    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
+    partsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
       session: makeSession({ id: 'large' }),
       messages: [makeMessage('large', oversizedContent)],
     })
@@ -239,7 +241,11 @@ describe('harness transcript memory policy', () => {
     const oldFetch = store.fetchParts('session-1', false)
     sessionsMock.mockResolvedValueOnce([makeSession({ id: 'new-session', workspace_id: 'ws-2' })])
     await store.fetchSessions('ws-2')
-    resolve({ ...emptyTimeline, session: makeSession(), messages: [makeMessage('session-1', 'stale old data')] })
+    resolve({
+      ...emptyTimeline,
+      session: makeSession(),
+      messages: [makeMessage('session-1', 'stale old data')],
+    })
     await oldFetch
 
     expect(store.activeSessionId).toBeNull()

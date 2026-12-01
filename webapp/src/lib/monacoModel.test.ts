@@ -8,20 +8,31 @@ function modelFor(initial: string) {
   let eol = initial.includes('\r\n') ? '\r\n' : '\n'
   let content = initial.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
   const model = {
-    getValue: vi.fn((_eol?: unknown, preserveBOM?: boolean) =>
-      `${preserveBOM && bom ? '\uFEFF' : ''}${content.replace(/\n/g, eol)}`),
+    getValue: vi.fn(
+      (_eol?: unknown, preserveBOM?: boolean) =>
+        `${preserveBOM && bom ? '\uFEFF' : ''}${content.replace(/\n/g, eol)}`,
+    ),
     setValue: vi.fn((value: string) => {
       bom = value.startsWith('\uFEFF')
       content = value.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
       eol = value.includes('\r\n') ? '\r\n' : '\n'
     }),
     pushStackElement: vi.fn(),
-    getFullModelRange: vi.fn(() => ({ startLineNumber: 1, startColumn: 1, endLineNumber: 2, endColumn: 1 })),
-    pushEditOperations: vi.fn((_selections: unknown, edits: editor.IIdentifiedSingleEditOperation[]) => {
-      content = edits[0]!.text!.replace(/\r\n/g, '\n')
-      return null
+    getFullModelRange: vi.fn(() => ({
+      startLineNumber: 1,
+      startColumn: 1,
+      endLineNumber: 2,
+      endColumn: 1,
+    })),
+    pushEditOperations: vi.fn(
+      (_selections: unknown, edits: editor.IIdentifiedSingleEditOperation[]) => {
+        content = edits[0]!.text!.replace(/\r\n/g, '\n')
+        return null
+      },
+    ),
+    pushEOL: vi.fn((sequence: number) => {
+      eol = sequence === 1 ? '\r\n' : '\n'
     }),
-    pushEOL: vi.fn((sequence: number) => { eol = sequence === 1 ? '\r\n' : '\n' }),
   }
   return model
 }

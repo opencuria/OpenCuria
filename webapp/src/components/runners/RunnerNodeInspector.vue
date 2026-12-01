@@ -70,10 +70,7 @@ function openWorkspace() {
       <div class="min-w-0 space-y-1">
         <h4 class="truncate text-sm font-semibold">{{ node.label }}</h4>
         <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span
-            >
-            {{ resource?.kind || (workspace ? 'workspace' : 'image') }}</span
-          >
+          <span> {{ resource?.kind || (workspace ? 'workspace' : 'image') }}</span>
           <Badge v-if="image" variant="secondary">{{ generationLabel(image) }}</Badge>
           <Badge
             variant="outline"

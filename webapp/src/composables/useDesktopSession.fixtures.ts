@@ -50,8 +50,9 @@ export function clipboardCopyCalls(): [ClipboardCopyContent, string, ClipboardCo
   ).mock.calls
 }
 
-
-export function stubNavigatorClipboard(clipboard: { readText?: () => Promise<string> } | undefined): void {
+export function stubNavigatorClipboard(
+  clipboard: { readText?: () => Promise<string> } | undefined,
+): void {
   const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard })
   restoreClipboardStubs.push(() => {

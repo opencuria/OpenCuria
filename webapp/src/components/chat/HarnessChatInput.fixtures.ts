@@ -26,12 +26,20 @@ export const listHarnessEnginesMock = vi.mocked(harnessApi.listHarnessEngines)
 export const listAgentConfigsMock = vi.mocked(harnessApi.listAgentConfigs)
 
 export const nativeEngine: HarnessEngine = {
-  id: 'native', name: 'OpenCuria', modes: ['build', 'plan'], connected: true,
-  default_model: null, default_effort: null,
+  id: 'native',
+  name: 'OpenCuria',
+  modes: ['build', 'plan'],
+  connected: true,
+  default_model: null,
+  default_effort: null,
 }
 export const claudeEngine: HarnessEngine = {
-  id: 'claude', name: 'Claude Agent', modes: ['build', 'plan'], connected: true,
-  default_model: 'sonnet', default_effort: 'high',
+  id: 'claude',
+  name: 'Claude Agent',
+  modes: ['build', 'plan'],
+  connected: true,
+  default_model: 'sonnet',
+  default_effort: 'high',
 }
 
 export const catalog: ProviderModel[] = [

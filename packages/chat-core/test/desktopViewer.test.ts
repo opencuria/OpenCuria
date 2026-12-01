@@ -6,7 +6,10 @@ import {
   type DesktopStatus,
   type DesktopViewerIntent,
 } from "../src/desktopViewer";
-import { buildDesktopViewerUrl, createDesktopReconnectBackoff } from "../src/desktopSurface";
+import {
+  buildDesktopViewerUrl,
+  createDesktopReconnectBackoff,
+} from "../src/desktopSurface";
 
 const VIEWER = "11111111-2222-4333-8444-555555555555";
 

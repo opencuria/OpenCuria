@@ -16,7 +16,6 @@ function linkHrefs(rel: string): string[] {
 }
 
 describe('favicon assets', () => {
-
   it('links content-hashed icons so the immutable nginx cache never serves stale ones', () => {
     const svgIcon = linkHrefs('icon').find((href) => href.endsWith('.svg'))
     const [touchIcon] = linkHrefs('apple-touch-icon')

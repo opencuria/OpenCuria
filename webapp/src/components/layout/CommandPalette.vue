@@ -4,14 +4,7 @@
  */
 import { computed, nextTick, ref, watch, type Component } from 'vue'
 import { useRouter } from 'vue-router'
-import {
-  CircleAlert,
-  Layers,
-  MessageSquare,
-  Plus,
-  Search,
-  Settings,
-} from '@lucide/vue'
+import { CircleAlert, Layers, MessageSquare, Plus, Search, Settings } from '@lucide/vue'
 import {
   Dialog,
   DialogContent,
@@ -149,13 +142,8 @@ const items = computed<PaletteItem[]>(() => {
     const actionRequired = extractActionRequired(conversations)
     const actionRequiredIds = new Set(actionRequired.map((row) => row.session_id))
     const active = extractActiveConversations(conversations)
-    const featuredIds = new Set([
-      ...actionRequiredIds,
-      ...active.map((row) => row.session_id),
-    ])
-    const recent = conversations
-      .filter((row) => !featuredIds.has(row.session_id))
-      .slice(0, 8)
+    const featuredIds = new Set([...actionRequiredIds, ...active.map((row) => row.session_id)])
+    const recent = conversations.filter((row) => !featuredIds.has(row.session_id)).slice(0, 8)
     const sidebarWorkspaces = selectSidebarWorkspaces(workspaces, conversations, 5)
     return [
       ...actionItems,
@@ -175,8 +163,7 @@ const items = computed<PaletteItem[]>(() => {
     workspace.name.toLowerCase().includes(q),
   )
   const matchedActions = actionItems.filter(
-    (item) =>
-      item.label.toLowerCase().includes(q) || item.id.toLowerCase().includes(q),
+    (item) => item.label.toLowerCase().includes(q) || item.id.toLowerCase().includes(q),
   )
   return [
     ...chats.map((row) => chatItem(row, 'Chats')),
@@ -320,10 +307,7 @@ function itemIndex(item: PaletteItem): number {
               <div class="truncate text-[13px] font-medium text-foreground">
                 {{ item.label }}
               </div>
-              <div
-                v-if="item.description"
-                class="truncate text-[11px] text-muted-foreground"
-              >
+              <div v-if="item.description" class="truncate text-[11px] text-muted-foreground">
                 {{ item.description }}
               </div>
             </div>

@@ -17,7 +17,6 @@ function mediaPaths(markdown: string): string[] {
 }
 
 describe("splitMarkdownMedia", () => {
-
   it("splits paragraphs at workspace images and keeps the prose", () => {
     expect(
       shape(
@@ -87,7 +86,7 @@ describe("splitMarkdownMedia", () => {
     // Destinations are URLs: decoded once into the file path the cache loads.
     expect(
       mediaPaths(
-        "![s](</workspace/screenshots/Bild 1.png>)\n\n![u](/workspace/übersicht.png)\n\n![r](screenshots/rel.png)\n\n![ref][shot]\n\n![e](/workspace/a%20b.png)\n\n![p](/workspace/100%25%20done%231.png)\n\n<img src=\"/workspace/c d.png\">\n\n[shot]: /workspace/ref.png",
+        '![s](</workspace/screenshots/Bild 1.png>)\n\n![u](/workspace/übersicht.png)\n\n![r](screenshots/rel.png)\n\n![ref][shot]\n\n![e](/workspace/a%20b.png)\n\n![p](/workspace/100%25%20done%231.png)\n\n<img src="/workspace/c d.png">\n\n[shot]: /workspace/ref.png',
       ),
     ).toEqual([
       "/workspace/screenshots/Bild 1.png",

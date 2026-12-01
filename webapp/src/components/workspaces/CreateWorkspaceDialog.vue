@@ -424,7 +424,9 @@ const isValid = computed(
 <template>
   <Dialog :open="open" @update:open="(v) => (v ? (open = true) : handleClose())">
     <DialogTrigger v-if="!hideTrigger" as-child>
-      <slot><Button @click="open = true"><Plus />Create workspace</Button></slot>
+      <slot
+        ><Button @click="open = true"><Plus />Create workspace</Button></slot
+      >
     </DialogTrigger>
 
     <DialogContent class="sm:max-w-lg">

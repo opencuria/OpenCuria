@@ -59,12 +59,15 @@ describe('GitDeleteBranchDialog', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }) as never)
+    runOp.mockImplementation(
+      async (_ws, payload) =>
+        ({
+          ok: true,
+          snapshot: makeRepoSnapshot(),
+          repo_path: '/workspace/repo-app',
+          operation: payload.operation,
+        }) as never,
+    )
   })
 
   it('deletes the branch with a typed payload and closes on success', async () => {

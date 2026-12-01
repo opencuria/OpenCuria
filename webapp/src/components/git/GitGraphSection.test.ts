@@ -117,12 +117,15 @@ describe('GitGraphSection', () => {
       repo_path: repo,
       details: makeCommitDetails(hash),
     }))
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }) as never)
+    runOp.mockImplementation(
+      async (_ws, payload) =>
+        ({
+          ok: true,
+          snapshot: makeRepoSnapshot(),
+          repo_path: '/workspace/repo-app',
+          operation: payload.operation,
+        }) as never,
+    )
   })
 
   it('checks out a commit via its context menu with a typed payload', async () => {
@@ -187,10 +190,14 @@ describe('GitGraphSection', () => {
     await nextTick()
 
     expect(
-      wrapper.find('[data-testid="git-tag-merge-into-current-feature/git-panel"]').attributes('disabled'),
+      wrapper
+        .find('[data-testid="git-tag-merge-into-current-feature/git-panel"]')
+        .attributes('disabled'),
     ).toBeDefined()
     expect(
-      wrapper.find('[data-testid="git-tag-merge-current-into-feature/git-panel"]').attributes('disabled'),
+      wrapper
+        .find('[data-testid="git-tag-merge-current-into-feature/git-panel"]')
+        .attributes('disabled'),
     ).toBeDefined()
   })
 
@@ -216,13 +223,11 @@ describe('GitGraphSection', () => {
   })
 
   it('virtualizes long histories to a window with a bottom spacer', async () => {
-    const commits = Array.from(
-      { length: 120 },
-      (_, i) =>
-        makeRawCommit(`c${String(i).padStart(4, '0')}`, {
-          message: `commit ${i}`,
-          parents: i + 1 < 120 ? [`c${String(i + 1).padStart(4, '0')}`] : [],
-        }),
+    const commits = Array.from({ length: 120 }, (_, i) =>
+      makeRawCommit(`c${String(i).padStart(4, '0')}`, {
+        message: `commit ${i}`,
+        parents: i + 1 < 120 ? [`c${String(i + 1).padStart(4, '0')}`] : [],
+      }),
     )
     setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot({ commits })])
     await initStore()

@@ -16,9 +16,7 @@ describe('workspaceFileRefs', () => {
 
   it('keeps literal file paths as they are and rejects escapes', () => {
     expect(resolveWorkspaceFilePath('/workspace/my shot.png')).toBe('/workspace/my shot.png')
-    expect(resolveWorkspaceFilePath('/workspace/100%25 #1?.png')).toBe(
-      '/workspace/100%25 #1?.png',
-    )
+    expect(resolveWorkspaceFilePath('/workspace/100%25 #1?.png')).toBe('/workspace/100%25 #1?.png')
     expect(resolveWorkspaceFilePath('/workspace/../etc/passwd.png')).toBeNull()
     expect(resolveWorkspaceFilePath('/workspace/a\u0000.png')).toBeNull()
   })
@@ -43,7 +41,10 @@ describe('workspaceFileRefs', () => {
     ['./images/photo.png', '/workspace/repo/docs/images/photo.png'],
     ['../assets/photo.png', '/workspace/repo/assets/photo.png'],
     ['/workspace/assets/photo.png', '/workspace/assets/photo.png'],
-    ['../assets/Photo%20%C3%A4%23final.png?v=1#preview', '/workspace/repo/assets/Photo ä#final.png'],
+    [
+      '../assets/Photo%20%C3%A4%23final.png?v=1#preview',
+      '/workspace/repo/assets/Photo ä#final.png',
+    ],
     ['../../../etc/passwd.png', null],
     ['%2e%2e/%2e%2e/%2e%2e/etc/passwd.png', null],
     ['https://example.com/photo.png', null],

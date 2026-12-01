@@ -74,7 +74,9 @@ export function workspaceSetupSteps(
   if (input.isAdmin) {
     const online = input.runners.find((runner) => runner.status === "online");
     const registered = input.runners[0];
-    const buildable = input.definitions.find(isDefinitionSelectableForWorkspace);
+    const buildable = input.definitions.find(
+      isDefinitionSelectableForWorkspace,
+    );
     steps.push(
       {
         id: "runner",

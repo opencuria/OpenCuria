@@ -111,7 +111,10 @@ const runError = computed(() => {
       </template>
     </dl>
 
-    <p v-if="runError" class="line-clamp-3 rounded-md bg-error-muted px-2 py-1.5 text-xs text-error">
+    <p
+      v-if="runError"
+      class="line-clamp-3 rounded-md bg-error-muted px-2 py-1.5 text-xs text-error"
+    >
       {{ runError }}
     </p>
     <p v-else-if="block.kind === 'planned' && !task.enabled" class="text-xs text-muted-foreground">

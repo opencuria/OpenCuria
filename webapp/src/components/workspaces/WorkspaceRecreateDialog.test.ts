@@ -99,7 +99,9 @@ describe('WorkspaceRecreateDialog', () => {
 
   it('offers updating to the latest version and preselects it when asked', async () => {
     const w = render(
-      workspace({ base_image: ref({ update_available: true, latest_id: 'v3', latest_version: 3 }) }),
+      workspace({
+        base_image: ref({ update_available: true, latest_id: 'v3', latest_version: 3 }),
+      }),
       true,
     )
     expect(w.findAll('[data-testid="option"]').map((o) => o.text())).toEqual([

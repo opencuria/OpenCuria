@@ -21,7 +21,10 @@ import type { ModalPrimaryAction } from "../ui/ModalFrame.types";
 import { useTheme } from "../ui/theme";
 import { showToast } from "../ui/toast";
 import { ToastHost } from "../ui/ToastHost";
-import { SettingsNavigationContext, type SettingsNavigation } from "../settings/SettingsContext";
+import {
+  SettingsNavigationContext,
+  type SettingsNavigation,
+} from "../settings/SettingsContext";
 import { SettingsNavigator } from "../settings/SettingsNavigator";
 import { SettingsPage } from "../settings/SettingsPage";
 import { CaptureImageSheet } from "./CaptureImageSheet";

@@ -4,7 +4,6 @@ import { mount } from '@vue/test-utils'
 import HarnessNoticeSheet from './HarnessNoticeSheet.vue'
 
 describe('HarnessNoticeSheet', () => {
-
   it('renders an error notice and emits dismiss', async () => {
     const wrapper = mount(HarnessNoticeSheet, {
       props: {
@@ -12,9 +11,7 @@ describe('HarnessNoticeSheet', () => {
       },
     })
 
-    expect(wrapper.get('[data-testid="composer-notice-text"]').text()).toBe(
-      'provider exploded',
-    )
+    expect(wrapper.get('[data-testid="composer-notice-text"]').text()).toBe('provider exploded')
     await wrapper.get('[data-testid="composer-notice-dismiss"]').trigger('click')
     expect(wrapper.emitted('dismiss')).toEqual([['msg-2']])
   })

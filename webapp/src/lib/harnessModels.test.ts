@@ -32,7 +32,6 @@ const plain: ProviderModel = {
 }
 
 describe('harnessModels', () => {
-
   it('snaps unsupported effort to the model default', () => {
     expect(snapEffort(withEffort, 'high')).toBe('high')
     expect(snapEffort(withEffort, 'max')).toBe('medium')

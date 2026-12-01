@@ -24,10 +24,7 @@ function makeRect(overrides: Partial<DOMRect> = {}): DOMRect {
 }
 
 function stubMatchMedia(matches: boolean): void {
-  vi.stubGlobal(
-    'matchMedia',
-    vi.fn().mockReturnValue({ matches }),
-  )
+  vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches }))
 }
 
 afterEach(() => {
@@ -36,7 +33,6 @@ afterEach(() => {
 })
 
 describe('composerTransition', () => {
-
   it('returns the armed rect once and then clears it', () => {
     const rect = makeRect()
     armComposerTransition(rect)

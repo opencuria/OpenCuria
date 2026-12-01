@@ -242,7 +242,10 @@ function normalizedBaseUrl(value: string | undefined): string {
 export function providerAccountKeyRequired(
   provider: ProviderAccountProvider,
   form: Pick<ProviderAccountForm, "apiKey" | "baseUrl">,
-  account: Pick<ProviderAccount, "base_url" | "api_key_hint"> | null | undefined,
+  account:
+    | Pick<ProviderAccount, "base_url" | "api_key_hint">
+    | null
+    | undefined,
 ): boolean {
   if (provider !== "openrouter" && provider !== "openai-compatible")
     return false;
@@ -276,7 +279,9 @@ export function providerAccountPayload(
   if (provider === "openai-compatible" && !form.baseUrl.trim())
     return { error: "Base URL is required." };
   if (providerAccountKeyRequired(provider, form, options.account))
-    return { error: "Enter the API key again to use it with the new base URL." };
+    return {
+      error: "Enter the API key again to use it with the new base URL.",
+    };
   switch (provider) {
     case "openrouter":
       return {

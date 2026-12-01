@@ -82,11 +82,7 @@ export function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   return getApiClient().get<T>(path, signal)
 }
 
-export function post<T>(
-  path: string,
-  body?: unknown,
-  signal?: AbortSignal,
-): Promise<T> {
+export function post<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   return getApiClient().post<T>(path, body, signal)
 }
 

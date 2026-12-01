@@ -50,7 +50,8 @@ export function useTheme(): {
   }
 
   function toggleTheme(): void {
-    const next: ThemeMode = mode.value === 'light' ? 'dark' : mode.value === 'dark' ? 'auto' : 'light'
+    const next: ThemeMode =
+      mode.value === 'light' ? 'dark' : mode.value === 'dark' ? 'auto' : 'light'
     setTheme(next)
   }
 

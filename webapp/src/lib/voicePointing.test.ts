@@ -125,12 +125,7 @@ describe('voice pointing', () => {
       y: 125,
       target: { kind: 'image', path: '/workspace/design.png', width: 1000, height: 500 },
     })
-    expect(result.pointers.map((point) => point.event)).toEqual([
-      'move',
-      'down',
-      'up',
-      'leave',
-    ])
+    expect(result.pointers.map((point) => point.event)).toEqual(['move', 'down', 'up', 'leave'])
     expect(result.pointers[result.pointers.length - 1]?.target).toBeNull()
     expect(activePointingWorkspace.value).toBeNull()
     expect(transport.upload).not.toHaveBeenCalled()
@@ -295,7 +290,6 @@ describe('voice pointing', () => {
     await rejected
   })
 
-
   it('records ten minutes of changing desktop content, movement and clicks within the limits', async () => {
     const { iframe, send } = viewer()
     send.mockImplementation((data) => {
@@ -303,11 +297,19 @@ describe('voice pointing', () => {
       // Account for 200 KiB JPEGs without allocating 240 MiB in this unit test.
       const blob = new Blob(['jpeg'], { type: 'image/jpeg' })
       Object.defineProperty(blob, 'size', { value: 200 * 1024 })
-      queueMicrotask(() => frameReply(iframe, data.requestId, {
-        data: { type: data.type, requestId: data.requestId, frameId: data.requestId,
-          blob, width: 1920, height: 1080,
-          captured_at: performance.timeOrigin + performance.now() },
-      }))
+      queueMicrotask(() =>
+        frameReply(iframe, data.requestId, {
+          data: {
+            type: data.type,
+            requestId: data.requestId,
+            frameId: data.requestId,
+            blob,
+            width: 1920,
+            height: 1080,
+            captured_at: performance.timeOrigin + performance.now(),
+          },
+        }),
+      )
     })
     unregister = registerPointingDesktop('workspace-a', () => iframe)
     recording = startPointing('workspace-a', recordingId, performance.now())

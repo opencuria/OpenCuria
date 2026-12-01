@@ -97,7 +97,11 @@ export const usePluginStore = defineStore('plugins', () => {
     }
   }
 
-  async function updatePlugin(id: string, data: PluginUpdateIn, options: { silent?: boolean } = {}): Promise<Plugin | null> {
+  async function updatePlugin(
+    id: string,
+    data: PluginUpdateIn,
+    options: { silent?: boolean } = {},
+  ): Promise<Plugin | null> {
     const notifications = useNotificationStore()
     lastError.value = null
     try {

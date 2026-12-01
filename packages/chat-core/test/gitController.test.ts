@@ -11,7 +11,13 @@ function snapshot(patch: Partial<RawGitRepoSnapshot> = {}): RawGitRepoSnapshot {
     current_branch: "main",
     head_hash: "aaa",
     branches: [
-      { name: "main", tip_hash: "aaa", upstream: "origin/main", ahead: 1, behind: 0 },
+      {
+        name: "main",
+        tip_hash: "aaa",
+        upstream: "origin/main",
+        ahead: 1,
+        behind: 0,
+      },
     ],
     remote_refs: [{ name: "origin/main", tip_hash: "000" }],
     remotes: ["origin"],
@@ -26,7 +32,15 @@ function snapshot(patch: Partial<RawGitRepoSnapshot> = {}): RawGitRepoSnapshot {
     history_skip: 0,
     history_limit: 50,
     changes: [
-      { path: "a.ts", old_path: null, status: "M", staged: true, staged_kind: "M", unstaged: null, conflict: null },
+      {
+        path: "a.ts",
+        old_path: null,
+        status: "M",
+        staged: true,
+        staged_kind: "M",
+        unstaged: null,
+        conflict: null,
+      },
     ],
     ...patch,
   };
@@ -45,7 +59,12 @@ function summaries(...names: string[]) {
   };
 }
 
-function apiError(status: number, message: string, code: string, data?: unknown) {
+function apiError(
+  status: number,
+  message: string,
+  code: string,
+  data?: unknown,
+) {
   return Object.assign(new Error(message), { status, code, data });
 }
 
@@ -101,7 +120,10 @@ describe("GitController loading", () => {
     const { controller, git } = setup();
     git.repos.mockRejectedValueOnce(new Error("boom"));
     await controller.refresh();
-    expect(controller.getSnapshot()).toMatchObject({ error: "boom", loading: false });
+    expect(controller.getSnapshot()).toMatchObject({
+      error: "boom",
+      loading: false,
+    });
     await controller.refresh();
     git.repos.mockRejectedValueOnce(new Error("poll failed"));
     await controller.refresh({ silent: true });
@@ -136,11 +158,16 @@ describe("GitController mutations", () => {
       repo_path: "/workspace/app",
     });
     expect(notify).toHaveBeenLastCalledWith(
-      expect.objectContaining({ tone: "success", title: "Pushed to origin/main" }),
+      expect.objectContaining({
+        tone: "success",
+        title: "Pushed to origin/main",
+      }),
     );
 
     git.operation.mockClear();
-    git.operation.mockRejectedValueOnce(apiError(400, "Nothing to commit", "error"));
+    git.operation.mockRejectedValueOnce(
+      apiError(400, "Nothing to commit", "error"),
+    );
     await expect(controller.commit("Again", true)).resolves.toBe(false);
     expect(git.operation).toHaveBeenCalledTimes(1);
     await expect(controller.commit("   ")).resolves.toBe(false);
@@ -151,26 +178,37 @@ describe("GitController mutations", () => {
     [["origin"], "origin"],
     [["upstream"], "upstream"],
     [["upstream", "origin"], "origin"],
-  ])("publishes a branch without upstream via %j to %s", async (remotes, remote) => {
-    const { controller, git, notify } = setup(
-      snapshot({
-        branches: [{ name: "feat", tip_hash: "aaa", upstream: null, ahead: 0, behind: 0 }],
-        current_branch: "feat",
-        remotes,
-      }),
-    );
-    await controller.refresh();
-    await expect(controller.push()).resolves.toBe(true);
-    expect(git.operation).toHaveBeenCalledWith("ws", {
-      operation: "push",
-      remote,
-      set_upstream: true,
-      repo_path: "/workspace/app",
-    });
-    expect(notify).toHaveBeenLastCalledWith(
-      expect.objectContaining({ title: `Published feat to ${remote}` }),
-    );
-  });
+  ])(
+    "publishes a branch without upstream via %j to %s",
+    async (remotes, remote) => {
+      const { controller, git, notify } = setup(
+        snapshot({
+          branches: [
+            {
+              name: "feat",
+              tip_hash: "aaa",
+              upstream: null,
+              ahead: 0,
+              behind: 0,
+            },
+          ],
+          current_branch: "feat",
+          remotes,
+        }),
+      );
+      await controller.refresh();
+      await expect(controller.push()).resolves.toBe(true);
+      expect(git.operation).toHaveBeenCalledWith("ws", {
+        operation: "push",
+        remote,
+        set_upstream: true,
+        repo_path: "/workspace/app",
+      });
+      expect(notify).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: `Published feat to ${remote}` }),
+      );
+    },
+  );
 
   it("does not push a detached HEAD or an up-to-date branch", async () => {
     const detached = setup(snapshot({ current_branch: null }));
@@ -178,7 +216,15 @@ describe("GitController mutations", () => {
     await expect(detached.controller.push()).resolves.toBe(false);
     const clean = setup(
       snapshot({
-        branches: [{ name: "main", tip_hash: "aaa", upstream: "origin/main", ahead: 0, behind: 0 }],
+        branches: [
+          {
+            name: "main",
+            tip_hash: "aaa",
+            upstream: "origin/main",
+            ahead: 0,
+            behind: 0,
+          },
+        ],
       }),
     );
     await clean.controller.refresh();
@@ -195,7 +241,13 @@ describe("GitController mutations", () => {
     await controller.refresh();
     git.operation.mockRejectedValueOnce(
       apiError(409, "Merge conflict in a.ts", "conflict", {
-        snapshot: snapshot({ merge_state: { merging: true, rebasing: false, cherry_picking: false } }),
+        snapshot: snapshot({
+          merge_state: {
+            merging: true,
+            rebasing: false,
+            cherry_picking: false,
+          },
+        }),
       }),
     );
     await expect(controller.mergeIntoCurrent("feat")).resolves.toBe(false);
@@ -214,29 +266,44 @@ describe("GitController mutations", () => {
     const { controller, git } = setup();
     await controller.refresh();
     const order: string[] = [];
-    git.operation.mockImplementation(async (_ws: string, payload: { operation: string }) => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      order.push(payload.operation);
-      return { ok: true, snapshot: snapshot() };
-    });
-    await Promise.all([controller.stage("a.ts"), controller.unstage("b.ts"), controller.pull()]);
+    git.operation.mockImplementation(
+      async (_ws: string, payload: { operation: string }) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push(payload.operation);
+        return { ok: true, snapshot: snapshot() };
+      },
+    );
+    await Promise.all([
+      controller.stage("a.ts"),
+      controller.unstage("b.ts"),
+      controller.pull(),
+    ]);
     expect(order).toEqual(["stage", "unstage", "pull"]);
     expect(controller.getSnapshot().busyOperation).toBeNull();
   });
 
   it("batches bulk path operations and stops at the first failed batch", async () => {
     const changes = Array.from({ length: 300 }, (_, i) => ({
-      path: `f${i}.ts`, old_path: null, status: "M" as const, staged: false,
-      staged_kind: null, unstaged: "M" as const, conflict: null,
+      path: `f${i}.ts`,
+      old_path: null,
+      status: "M" as const,
+      staged: false,
+      staged_kind: null,
+      unstaged: "M" as const,
+      conflict: null,
     }));
     const { controller, git } = setup(snapshot({ changes }));
     await controller.refresh();
     await expect(controller.stageAll()).resolves.toBe(true);
-    expect(git.operation.mock.calls.map((call) => call[1].paths?.length)).toEqual([256, 44]);
+    expect(
+      git.operation.mock.calls.map((call) => call[1].paths?.length),
+    ).toEqual([256, 44]);
 
     git.operation.mockClear();
     git.operation.mockRejectedValueOnce(apiError(400, "boom", "git_failed"));
-    await expect(controller.discardAll(changes.map((c) => c.path))).resolves.toBe(false);
+    await expect(
+      controller.discardAll(changes.map((c) => c.path)),
+    ).resolves.toBe(false);
     expect(git.operation).toHaveBeenCalledTimes(1);
   });
 
@@ -250,10 +317,16 @@ describe("GitController mutations", () => {
     await controller.refresh();
     let finish!: () => void;
     git.operation.mockImplementationOnce(
-      () => new Promise((resolve) => (finish = () => resolve({ ok: true, snapshot: snapshot() }))),
+      () =>
+        new Promise(
+          (resolve) =>
+            (finish = () => resolve({ ok: true, snapshot: snapshot() })),
+        ),
     );
     const staging = controller.stage("a.ts");
-    await vi.waitFor(() => expect(controller.getSnapshot().busyOperation).toBe("stage"));
+    await vi.waitFor(() =>
+      expect(controller.getSnapshot().busyOperation).toBe("stage"),
+    );
     await expect(controller.fetchRemote()).resolves.toBe(false);
     finish();
     await staging;
@@ -266,15 +339,16 @@ describe("GitController mutations", () => {
 });
 
 describe("GitController history and polling", () => {
-
   it("polls only while visible, skipping detail reloads while busy", async () => {
     vi.useFakeTimers();
     const { controller, git } = setup();
     controller.setVisible(true);
-    await vi.waitFor(() => expect(git.operation).toHaveBeenCalledWith("ws", {
-      operation: "fetch",
-      repo_path: "/workspace/app",
-    }));
+    await vi.waitFor(() =>
+      expect(git.operation).toHaveBeenCalledWith("ws", {
+        operation: "fetch",
+        repo_path: "/workspace/app",
+      }),
+    );
     git.repos.mockClear();
     git.repo.mockClear();
 
@@ -286,7 +360,11 @@ describe("GitController history and polling", () => {
 
     let finish!: () => void;
     git.operation.mockImplementationOnce(
-      () => new Promise((resolve) => (finish = () => resolve({ ok: true, snapshot: snapshot() }))),
+      () =>
+        new Promise(
+          (resolve) =>
+            (finish = () => resolve({ ok: true, snapshot: snapshot() })),
+        ),
     );
     const staging = controller.stage("a.ts");
     git.repos.mockClear();

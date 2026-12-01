@@ -20,7 +20,6 @@ const iso = (dates: Date[]): string[] =>
   dates.map((date) => date.toISOString());
 
 describe("schedule editor transitions", () => {
-
   it("moves a one-time run that has passed to the next occurrence of its time", () => {
     const past = draft({ mode: "times", date: "2026-01-01", times: ["09:00"] });
     expect(scheduleDraftWithMode(past, "once", ZONE, NOW)).toMatchObject({
@@ -94,7 +93,6 @@ describe("schedule timing", () => {
 });
 
 describe("schedule labels", () => {
-
   it("opens a run's chat in the workspace it ran in", () => {
     const task = { workspace_id: "ws-now" };
     expect(

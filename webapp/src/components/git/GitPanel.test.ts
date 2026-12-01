@@ -91,12 +91,15 @@ describe('GitPanel', () => {
         file_changes: [],
       },
     })
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }) as never)
+    runOp.mockImplementation(
+      async (_ws, payload) =>
+        ({
+          ok: true,
+          snapshot: makeRepoSnapshot(),
+          repo_path: '/workspace/repo-app',
+          operation: payload.operation,
+        }) as never,
+    )
   })
 
   it('shows an error state with retry', async () => {
@@ -170,7 +173,9 @@ describe('GitPanel', () => {
       await flushPromises()
       expect(getRepos).toHaveBeenCalledTimes(1)
       expect(getRepo).toHaveBeenCalledTimes(1)
-      expect(runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')).toHaveLength(1)
+      expect(runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')).toHaveLength(
+        1,
+      )
       wrapper.unmount()
     } finally {
       vi.useRealTimers()
@@ -205,7 +210,9 @@ describe('GitPanel', () => {
       await flushPromises()
       expect(getRepos).toHaveBeenCalledTimes(1)
       expect(getRepo).toHaveBeenCalledTimes(1)
-      expect(runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')).toHaveLength(1)
+      expect(runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')).toHaveLength(
+        1,
+      )
 
       sidePanel.close()
       await nextTick()
@@ -238,7 +245,9 @@ describe('GitPanel', () => {
       expect(getRepo).toHaveBeenCalledTimes(1)
       // The new workspace/repository receives one initial fetch, not duplicate
       // mount + workspace-watcher fetches.
-      expect(runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')).toHaveLength(1)
+      expect(runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')).toHaveLength(
+        1,
+      )
       wrapper.unmount()
     } finally {
       vi.useRealTimers()

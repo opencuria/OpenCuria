@@ -5,7 +5,10 @@ import type {
   RunnerStorage,
   RunnerStorageGeneration,
 } from "@opencuria/client/types/runners";
-import type { NativeFormRow, NativeFormSection } from "../../../ui/NativeForm.types";
+import type {
+  NativeFormRow,
+  NativeFormSection,
+} from "../../../ui/NativeForm.types";
 import { errorRows } from "../../../ui/formStates";
 import { showToast } from "../../../ui/toast";
 import { count, formatRelative } from "../../format";

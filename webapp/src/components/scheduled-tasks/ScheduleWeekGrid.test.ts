@@ -79,7 +79,6 @@ afterEach(() => {
 })
 
 describe('ScheduleWeekGrid', () => {
-
   it('plans a new run at the clicked half-hour slot', async () => {
     const wrapper = mountGrid([], [])
     await wrapper

@@ -128,8 +128,13 @@ export function createGitApi(api: () => ApiClient) {
       );
       const entry = response.files[0];
       if (entry?.error === "file_not_found") return null;
-      if (!entry || entry.error) throw fileLinkError(entry?.error || "file_unreadable");
-      return workspaceFileLink(entry, response.expires_at, api().getContext().baseUrl);
+      if (!entry || entry.error)
+        throw fileLinkError(entry?.error || "file_unreadable");
+      return workspaceFileLink(
+        entry,
+        response.expires_at,
+        api().getContext().baseUrl,
+      );
     },
   };
 }
@@ -145,12 +150,7 @@ export function createTerminalApi(
   realtime: RealtimeClient,
 ) {
   return {
-    start: (
-      workspaceId: string,
-      cols = 80,
-      rows = 24,
-      signal?: AbortSignal,
-    ) =>
+    start: (workspaceId: string, cols = 80, rows = 24, signal?: AbortSignal) =>
       api().post<{ task_id: string }>(
         workspacePath(workspaceId, "terminal/"),
         { cols, rows, client_id: realtime.connectionId ?? undefined },

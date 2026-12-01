@@ -52,7 +52,9 @@ describe("home screen widget configuration", () => {
 describe("iOS privacy strings", () => {
   it("lets the share sheet save shared images to the photo library", () => {
     const config = appConfig({ config: {} } as ConfigContext);
-    expect(config.ios?.infoPlist?.NSPhotoLibraryAddUsageDescription).toBeTruthy();
+    expect(
+      config.ios?.infoPlist?.NSPhotoLibraryAddUsageDescription,
+    ).toBeTruthy();
   });
 });
 

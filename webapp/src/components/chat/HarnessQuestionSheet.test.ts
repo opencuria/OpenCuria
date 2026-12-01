@@ -38,7 +38,6 @@ function makeRequest(overrides: Partial<HarnessQuestionRequest> = {}): HarnessQu
 }
 
 describe('HarnessQuestionSheet', () => {
-
   it('selects an option via keyboard letter and continues', async () => {
     const wrapper = mount(HarnessQuestionSheet, { props: { requests: [makeRequest()] } })
 

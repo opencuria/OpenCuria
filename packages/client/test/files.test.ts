@@ -29,7 +29,10 @@ function linkEntry(path: string, extra: Record<string, unknown> = {}) {
   };
 }
 
-function makeClient(fetch: typeof globalThis.fetch, organization = { id: "org-a" }) {
+function makeClient(
+  fetch: typeof globalThis.fetch,
+  organization = { id: "org-a" },
+) {
   return createClient({
     apiBaseUrl: "https://api.example/api/v1",
     wsBaseUrl: "https://api.example",
@@ -65,7 +68,9 @@ describe("workspace file links", () => {
     const first = client.files.link("ws-1", "/workspace/a.png");
     const again = client.files.link("ws-1", "/workspace/a.png");
     const missing = client.files.link("ws-1", "/workspace/missing.png");
-    const missingRefused = expect(missing).rejects.toMatchObject({ code: "file_not_found" });
+    const missingRefused = expect(missing).rejects.toMatchObject({
+      code: "file_not_found",
+    });
     await vi.advanceTimersByTimeAsync(0);
 
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -82,13 +87,16 @@ describe("workspace file links", () => {
       expiresAt: NOW + 7200,
       contentUrl:
         "https://api.example/api/v1/workspace-files/content/tok/a.png?v=1234-1700",
-      thumbnailUrl: "https://api.example/api/v1/workspace-files/thumbnail/tok?v=1234-1700",
+      thumbnailUrl:
+        "https://api.example/api/v1/workspace-files/thumbnail/tok?v=1234-1700",
     });
     await missingRefused;
 
     // Cached until shortly before expiry, then renewed.
     expect(client.files.peekLink("ws-1", "/workspace/a.png")).toBe(link);
-    await expect(client.files.link("ws-1", "/workspace/a.png")).resolves.toBe(link);
+    await expect(client.files.link("ws-1", "/workspace/a.png")).resolves.toBe(
+      link,
+    );
     expect(fetch).toHaveBeenCalledTimes(1);
     vi.setSystemTime((NOW + 7200 - 60) * 1000);
     expect(client.files.peekLink("ws-1", "/workspace/a.png")).toBeUndefined();
@@ -102,9 +110,16 @@ describe("workspace file links", () => {
     vi.useFakeTimers({ now: NOW * 1000 });
     let fail = false;
     const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
-      if (fail) return jsonResponse({ detail: "Workspace not found.", code: "workspace_not_found" }, 404);
+      if (fail)
+        return jsonResponse(
+          { detail: "Workspace not found.", code: "workspace_not_found" },
+          404,
+        );
       const { paths } = JSON.parse(String(init?.body)) as { paths: string[] };
-      return jsonResponse({ files: paths.map((p) => linkEntry(p)), expires_at: NOW + 7200 });
+      return jsonResponse({
+        files: paths.map((p) => linkEntry(p)),
+        expires_at: NOW + 7200,
+      });
     });
     const client = makeClient(fetch as any);
     const pending = client.files.link("ws-1", "/workspace/a.png");
@@ -126,11 +141,18 @@ describe("workspace file links", () => {
     vi.useFakeTimers({ now: NOW * 1000 });
     const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
       const { paths } = JSON.parse(String(init?.body)) as { paths: string[] };
-      return jsonResponse({ files: paths.map((p) => linkEntry(p)), expires_at: NOW + 7200 });
+      return jsonResponse({
+        files: paths.map((p) => linkEntry(p)),
+        expires_at: NOW + 7200,
+      });
     });
     const client = makeClient(fetch as any);
     const controller = new AbortController();
-    const aborted = client.files.link("ws-1", "/workspace/a.png", controller.signal);
+    const aborted = client.files.link(
+      "ws-1",
+      "/workspace/a.png",
+      controller.signal,
+    );
     const kept = client.files.link("ws-1", "/workspace/a.png");
     controller.abort();
     await expect(aborted).rejects.toMatchObject({ name: "AbortError" });
@@ -145,14 +167,18 @@ describe("workspace file reads and uploads", () => {
     const fetch = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith("/files/links/"))
         return jsonResponse({
-          files: [linkEntry("/workspace/notes.txt", { kind: "text", size: 10 })],
+          files: [
+            linkEntry("/workspace/notes.txt", { kind: "text", size: 10 }),
+          ],
           expires_at: NOW + 7200,
         });
       expect(new Headers(init?.headers).get("Range")).toBe("bytes=0-3");
       return new Response("abcd", { status: 206 });
     });
     const client = makeClient(fetch as any);
-    const read = client.files.readBytes("ws-1", "/workspace/notes.txt", { maxBytes: 4 });
+    const read = client.files.readBytes("ws-1", "/workspace/notes.txt", {
+      maxBytes: 4,
+    });
     await vi.advanceTimersByTimeAsync(0);
     const result = await read;
     expect(new TextDecoder().decode(result.bytes)).toBe("abcd");
@@ -206,7 +232,10 @@ describe("workspace file link context", () => {
     const { createWorkspaceFilesApi } = await import("../src/files");
     const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
       const { paths } = JSON.parse(String(init?.body)) as { paths: string[] };
-      return jsonResponse({ files: paths.map((p) => linkEntry(p)), expires_at: NOW + 7200 });
+      return jsonResponse({
+        files: paths.map((p) => linkEntry(p)),
+        expires_at: NOW + 7200,
+      });
     });
     const make = (base: string) =>
       new ApiClient({
@@ -222,7 +251,9 @@ describe("workspace file link context", () => {
     const files = createWorkspaceFilesApi(() => client);
     const first = files.link("ws-1", "/workspace/a.png");
     await vi.advanceTimersByTimeAsync(0);
-    expect((await first).contentUrl.startsWith("https://a.example/")).toBe(true);
+    expect((await first).contentUrl.startsWith("https://a.example/")).toBe(
+      true,
+    );
     client = make("https://b.example/api/v1");
     expect(files.peekLink("ws-1", "/workspace/a.png")).toBeUndefined();
   });
@@ -232,14 +263,30 @@ describe("git file links", () => {
   it("signs one file side, keeps its object id and reports missing sides as null", async () => {
     const blob = "b".repeat(40);
     const answers = [
-      { files: [linkEntry("/workspace/r/logo.png", { object_id: blob })], expires_at: NOW },
-      { files: [{ ...linkEntry("/workspace/r/logo.png"), error: "file_not_found" }], expires_at: NOW },
-      { files: [{ ...linkEntry("/workspace/r/x"), error: "unsupported_file" }], expires_at: NOW },
+      {
+        files: [linkEntry("/workspace/r/logo.png", { object_id: blob })],
+        expires_at: NOW,
+      },
+      {
+        files: [
+          { ...linkEntry("/workspace/r/logo.png"), error: "file_not_found" },
+        ],
+        expires_at: NOW,
+      },
+      {
+        files: [{ ...linkEntry("/workspace/r/x"), error: "unsupported_file" }],
+        expires_at: NOW,
+      },
     ];
     const fetch = vi.fn(async (_url: string) => jsonResponse(answers.shift()));
     const client = makeClient(fetch as any);
 
-    const link = await client.git.fileLink("ws", "/workspace/r", "logo.png", "index");
+    const link = await client.git.fileLink(
+      "ws",
+      "/workspace/r",
+      "logo.png",
+      "index",
+    );
     expect(fetch.mock.calls[0]![0]).toBe(
       "https://api.example/api/v1/workspaces/ws/git/file-link/?repo_path=%2Fworkspace%2Fr&path=logo.png&revision=index",
     );
@@ -247,10 +294,15 @@ describe("git file links", () => {
       path: "/workspace/r/logo.png",
       objectId: blob,
       expiresAt: NOW,
-      contentUrl: "https://api.example/api/v1/workspace-files/content/tok/logo.png?v=1234-1700",
+      contentUrl:
+        "https://api.example/api/v1/workspace-files/content/tok/logo.png?v=1234-1700",
     });
-    await expect(client.git.fileLink("ws", "/workspace/r", "logo.png", "worktree")).resolves.toBeNull();
-    await expect(client.git.fileLink("ws", "/workspace/r", "x", "head")).rejects.toMatchObject({
+    await expect(
+      client.git.fileLink("ws", "/workspace/r", "logo.png", "worktree"),
+    ).resolves.toBeNull();
+    await expect(
+      client.git.fileLink("ws", "/workspace/r", "x", "head"),
+    ).rejects.toMatchObject({
       code: "unsupported_file",
     });
   });

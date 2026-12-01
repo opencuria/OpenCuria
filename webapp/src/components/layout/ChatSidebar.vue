@@ -187,7 +187,11 @@ function requestDelete(conversation: HarnessConversation): void {
 }
 
 async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value || workspaceStore.isWorkspaceTransitioning(deleteTarget.value.workspace_id)) return
+  if (
+    !deleteTarget.value ||
+    workspaceStore.isWorkspaceTransitioning(deleteTarget.value.workspace_id)
+  )
+    return
   const sessionId = deleteTarget.value.session_id
   deleteTarget.value = null
   await harnessStore.removeSession(sessionId)
@@ -491,9 +495,14 @@ watch(
         <Button variant="outline" @click="deleteTarget = null">Cancel</Button>
         <Button
           variant="destructive"
-          :disabled="Boolean(deleteTarget && workspaceStore.isWorkspaceTransitioning(deleteTarget.workspace_id))"
+          :disabled="
+            Boolean(
+              deleteTarget && workspaceStore.isWorkspaceTransitioning(deleteTarget.workspace_id),
+            )
+          "
           @click="confirmDelete"
-        >Delete</Button>
+          >Delete</Button
+        >
       </DialogFooter>
     </DialogContent>
   </Dialog>

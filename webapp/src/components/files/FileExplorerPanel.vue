@@ -70,13 +70,7 @@ function handleRefresh(): void {
     <!-- Header -->
     <div class="flex shrink-0 items-center justify-between border-b border-border px-3 py-1.5">
       <span class="text-xs font-medium text-foreground">Files</span>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        class="h-6 w-6"
-        title="Refresh"
-        @click="handleRefresh"
-      >
+      <Button variant="ghost" size="icon-sm" class="h-6 w-6" title="Refresh" @click="handleRefresh">
         <RefreshCw :size="12" />
       </Button>
     </div>

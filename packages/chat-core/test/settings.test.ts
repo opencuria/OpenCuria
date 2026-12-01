@@ -80,7 +80,6 @@ describe("agent defaults", () => {
 });
 
 describe("provider accounts", () => {
-
   it("builds provider payloads, shares only for admins and keeps secrets when unsharing", () => {
     const form = {
       ...providerAccountForm("amazon-bedrock"),

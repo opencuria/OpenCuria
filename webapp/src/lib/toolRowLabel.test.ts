@@ -15,7 +15,6 @@ function part(overrides: Partial<HarnessPart>): HarnessPart {
 }
 
 describe('toolRowLabel', () => {
-
   it('splits shell commands after the prompt marker', () => {
     expect(toolRowLabel(part({ tool: 'bash', title: '$ npm run test' }))).toEqual({
       verb: '$',

@@ -4,12 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import * as gitApi from '@/services/git.api'
 import { useGitStore } from './git'
 import { useEditorStore } from './editor'
-import {
-  makeCommitDetails,
-  makeRawChange,
-  makeRepoSnapshot,
-  setupGitRepos,
-} from './git.fixtures'
+import { makeCommitDetails, makeRawChange, makeRepoSnapshot, setupGitRepos } from './git.fixtures'
 import type { RawGitRepoSnapshot } from '@opencuria/chat-core/gitTypes'
 
 vi.mock('vue-sonner', () => ({
@@ -54,12 +49,15 @@ describe('git store', () => {
       repo_path: repo,
       details: makeCommitDetails(hash),
     }))
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }) as never)
+    runOp.mockImplementation(
+      async (_ws, payload) =>
+        ({
+          ok: true,
+          snapshot: makeRepoSnapshot(),
+          repo_path: '/workspace/repo-app',
+          operation: payload.operation,
+        }) as never,
+    )
   })
 
   it('mirrors the controller snapshot of the bound workspace', async () => {
@@ -73,12 +71,20 @@ describe('git store', () => {
   })
 
   it('splits both sides of a path and keeps conflicts uncommittable', async () => {
-    const store = await bindWith([makeRepoSnapshot({
-      changes: [
-        makeRawChange('both.ts', { staged: true, staged_kind: 'M', unstaged: 'M' }),
-        makeRawChange('conflict.ts', { status: 'U', staged: true, staged_kind: 'U', unstaged: 'U', conflict: 'UU' }),
-      ],
-    })])
+    const store = await bindWith([
+      makeRepoSnapshot({
+        changes: [
+          makeRawChange('both.ts', { staged: true, staged_kind: 'M', unstaged: 'M' }),
+          makeRawChange('conflict.ts', {
+            status: 'U',
+            staged: true,
+            staged_kind: 'U',
+            unstaged: 'U',
+            conflict: 'UU',
+          }),
+        ],
+      }),
+    ])
     expect(store.stagedChanges.map((c) => c.path)).toEqual(['both.ts'])
     expect(store.unstagedChanges.map((c) => c.path)).toEqual(['both.ts', 'conflict.ts'])
     expect(store.bulkUnstagedPaths).toEqual(['both.ts'])
@@ -90,14 +96,17 @@ describe('git store', () => {
     [0, 1, 'origin/main', 'pull'],
     [0, 0, 'origin/main', 'none'],
     [0, 0, null, 'publish'],
-  ] as const)('suggests the remote action for ahead %i behind %i upstream %s', async (
-    ahead, behind, upstream, action,
-  ) => {
-    const store = await bindWith([makeRepoSnapshot({
-      branches: [{ name: 'main', tip_hash: 'f4a9c21', upstream, ahead, behind }],
-    })])
-    expect(store.suggestedRemoteAction).toBe(action)
-  })
+  ] as const)(
+    'suggests the remote action for ahead %i behind %i upstream %s',
+    async (ahead, behind, upstream, action) => {
+      const store = await bindWith([
+        makeRepoSnapshot({
+          branches: [{ name: 'main', tip_hash: 'f4a9c21', upstream, ahead, behind }],
+        }),
+      ])
+      expect(store.suggestedRemoteAction).toBe(action)
+    },
+  )
 
   it('keeps the diff on an existing side after snapshots and closes it on repo switches', async () => {
     const both = makeRawChange('both.ts', { staged: true, staged_kind: 'M', unstaged: 'M' })

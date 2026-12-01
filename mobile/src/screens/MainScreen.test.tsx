@@ -7,7 +7,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import type { HarnessConversation, HarnessSession } from "@opencuria/chat-core/harness";
+import type {
+  HarnessConversation,
+  HarnessSession,
+} from "@opencuria/chat-core/harness";
 import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
@@ -652,9 +655,7 @@ it("guides through setup in place of the empty chat while there is no workspace"
       <MainScreen />
     </ThemeProvider>,
   );
-  await waitFor(() =>
-    expect(mockTranscript.props?.emptyContent).toBeDefined(),
-  );
+  await waitFor(() => expect(mockTranscript.props?.emptyContent).toBeDefined());
   const guide = mockTranscript.props!.emptyContent!;
   expect(guide.props.providerConnected).toBe(false);
   // Members (no admin role here) only get the steps they can take.

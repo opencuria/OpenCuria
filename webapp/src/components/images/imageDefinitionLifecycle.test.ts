@@ -136,7 +136,6 @@ it.each(buildCases)('$id image $status online=$online', (row) => {
 })
 
 describe('definition visibility and actions', () => {
-
   it('locks mutations during deletion and exposes restore after failure', () => {
     expect(isDefinitionLocked('pending_deletion')).toBe(true)
     expect(getDefinitionActions(makeDefinition({ status: 'active' }))).toEqual({

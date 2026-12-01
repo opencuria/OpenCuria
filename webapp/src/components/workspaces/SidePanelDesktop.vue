@@ -22,14 +22,8 @@ const props = defineProps<{
 }>()
 
 const desktopStore = useDesktopStore()
-const {
-  error,
-  takeControlBusy,
-  startDesktop,
-  stopDesktop,
-  handleReconnect,
-  takeControl,
-} = useDesktopSession(toRef(props, 'workspaceId'))
+const { error, takeControlBusy, startDesktop, stopDesktop, handleReconnect, takeControl } =
+  useDesktopSession(toRef(props, 'workspaceId'))
 
 onMounted(() => {
   if (!desktopStore.isConnected && !desktopStore.isConnecting) {
@@ -115,9 +109,7 @@ function setSidebarHost(el: Element | ComponentPublicInstance | null): void {
         class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4"
       >
         <p class="text-center text-sm text-destructive">{{ error }}</p>
-        <Button size="sm" @click="startDesktop">
-          Retry
-        </Button>
+        <Button size="sm" @click="startDesktop"> Retry </Button>
       </div>
 
       <div

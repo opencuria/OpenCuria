@@ -259,5 +259,7 @@ it("lists the chats saved on this device by workspace while offline", () => {
   fireEvent.press(screen.getByTestId("Alpha-1"));
   expect(onConversation).toHaveBeenCalledWith(saved[0]);
   // Renaming, marking and deleting need the server.
-  expect(screen.getByTestId("Alpha-1").props.accessibilityActions).toBeUndefined();
+  expect(
+    screen.getByTestId("Alpha-1").props.accessibilityActions,
+  ).toBeUndefined();
 });

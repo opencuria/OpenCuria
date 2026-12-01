@@ -122,7 +122,10 @@ async function confirmRename(image: CapturedImage): Promise<void> {
         {{ imageStore.error }}
       </div>
 
-      <div v-else-if="!images.length" class="overflow-hidden rounded-lg border border-border bg-card">
+      <div
+        v-else-if="!images.length"
+        class="overflow-hidden rounded-lg border border-border bg-card"
+      >
         <EmptyState
           :icon="Camera"
           title="No captured images yet"
@@ -130,10 +133,15 @@ async function confirmRename(image: CapturedImage): Promise<void> {
         />
       </div>
 
-      <div v-else class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+      <div
+        v-else
+        class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card"
+      >
         <Collapsible v-for="image in images" :key="image.id" data-testid="captured-image-row">
           <SettingsRow
-            :class="cn(image.status !== 'active' || !image.runner_online ? 'opacity-80' : undefined)"
+            :class="
+              cn(image.status !== 'active' || !image.runner_online ? 'opacity-80' : undefined)
+            "
           >
             <template #icon>
               <Loader2 v-if="isCapturing(image)" :size="16" class="animate-spin" />

@@ -29,4 +29,3 @@ export function hasUploadMention(prompt: string, path: string): boolean {
   const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?:^|\\s)@file:${escaped}(?=\\s|$)`).test(prompt);
 }
-

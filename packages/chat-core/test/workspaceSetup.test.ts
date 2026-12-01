@@ -18,7 +18,9 @@ const readyBuilds = {
   ],
 };
 
-function input(overrides: Partial<WorkspaceSetupInput> = {}): WorkspaceSetupInput {
+function input(
+  overrides: Partial<WorkspaceSetupInput> = {},
+): WorkspaceSetupInput {
   return {
     isAdmin: true,
     runners: [],
@@ -44,7 +46,9 @@ describe("workspaceSetupSteps", () => {
       "workspace",
     ]);
     expect(currentWorkspaceSetupStep(fresh)?.id).toBe("runner");
-    expect(byId(fresh, "runner").detail).toBe("Register a runner on a KVM host.");
+    expect(byId(fresh, "runner").detail).toBe(
+      "Register a runner on a KVM host.",
+    );
     // A provider can be connected at any time, e.g. while the image builds.
     expect(byId(fresh, "provider").available).toBe(true);
     expect(byId(fresh, "image").available).toBe(false);
@@ -57,7 +61,9 @@ describe("workspaceSetupSteps", () => {
       detail: "host-1 is online.",
     });
     expect(currentWorkspaceSetupStep(building)?.id).toBe("image");
-    expect(byId(building, "image").detail).toBe("Build Ubuntu 24.04 on your runner.");
+    expect(byId(building, "image").detail).toBe(
+      "Build Ubuntu 24.04 on your runner.",
+    );
 
     const ready = workspaceSetupSteps(
       input({ runners: online, buildsByDefinition: readyBuilds }),

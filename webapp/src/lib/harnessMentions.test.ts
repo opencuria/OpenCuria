@@ -11,14 +11,16 @@ import {
 } from '@opencuria/chat-core/harnessMentions'
 
 describe('harnessMentions', () => {
-
   it('restricts to agents for agent: queries and to files for file: queries', () => {
     const agentsOnly = filterMentionCandidates('agent:pl', ['/workspace/plan.md'])
     expect(agentsOnly.length).toBeGreaterThan(0)
     expect(agentsOnly.every((c) => c.kind === 'agent')).toBe(true)
     expect(agentsOnly.some((c) => c.insert === 'agent:plan')).toBe(true)
 
-    const filesOnly = filterMentionCandidates('file:src', ['/workspace/src/a.ts', '/workspace/README.md'])
+    const filesOnly = filterMentionCandidates('file:src', [
+      '/workspace/src/a.ts',
+      '/workspace/README.md',
+    ])
     expect(filesOnly.length).toBe(1)
     expect(filesOnly[0]).toMatchObject({
       kind: 'file',

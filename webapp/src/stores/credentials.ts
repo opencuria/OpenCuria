@@ -3,7 +3,11 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 
-import type { Credential, CredentialCreateInput, CredentialUpdateInput } from '@opencuria/client/types/credentials'
+import type {
+  Credential,
+  CredentialCreateInput,
+  CredentialUpdateInput,
+} from '@opencuria/client/types/credentials'
 import type { CredentialService } from '@opencuria/chat-core/plugins'
 import * as credentialsApi from '@/services/credentials.api'
 import { useAuthStore } from './auth'
@@ -159,17 +163,23 @@ export const useCredentialStore = defineStore('credentials', () => {
     }
   }
 
-  async function updateCredential(id: string, data: CredentialUpdateInput, options: { silent?: boolean } = {}): Promise<boolean> {
+  async function updateCredential(
+    id: string,
+    data: CredentialUpdateInput,
+    options: { silent?: boolean } = {},
+  ): Promise<boolean> {
     try {
       await credentialsApi.updateCredential(id, data)
-      if (!options.silent) useNotificationStore().success('Credential updated', 'The credential has been updated.')
+      if (!options.silent)
+        useNotificationStore().success('Credential updated', 'The credential has been updated.')
       await fetchCredentials()
       return true
     } catch (e: unknown) {
-      if (!options.silent) useNotificationStore().error(
-        'Update failed',
-        e instanceof Error ? e.message : 'Failed to update credential',
-      )
+      if (!options.silent)
+        useNotificationStore().error(
+          'Update failed',
+          e instanceof Error ? e.message : 'Failed to update credential',
+        )
       return false
     }
   }

@@ -56,9 +56,7 @@ const inputRef = ref<{ $el: HTMLInputElement } | null>(null)
 
 const title = computed(() => conversationTitle(props.conversation))
 const needsAttention = computed(() => Boolean(props.conversation.needs_attention))
-const attentionKind = computed<HarnessAttentionKind>(
-  () => props.conversation.attention_kind ?? '',
-)
+const attentionKind = computed<HarnessAttentionKind>(() => props.conversation.attention_kind ?? '')
 const attentionIcon = computed(() => {
   if (attentionKind.value === 'question') return MessageCircleQuestion
   if (attentionKind.value === 'permission') return ShieldAlert
@@ -168,20 +166,10 @@ function tooltipDate(): string {
       @keydown.esc.prevent="cancelRename"
       @click.stop
     />
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label="Confirm rename"
-      @click.stop="confirmRename"
-    >
+    <Button variant="ghost" size="icon-xs" aria-label="Confirm rename" @click.stop="confirmRename">
       <Check />
     </Button>
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label="Cancel rename"
-      @click.stop="cancelRename"
-    >
+    <Button variant="ghost" size="icon-xs" aria-label="Cancel rename" @click.stop="cancelRename">
       <X />
     </Button>
   </div>

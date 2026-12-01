@@ -38,7 +38,12 @@ vi.mock('@/components/editor/MonacoEditor.vue', () => ({
 function mountMarkdown(
   text: string,
   workspaceId = 'ws-1',
-  extra: { compact?: boolean; onPrimary?: boolean; streaming?: boolean; baseDirectory?: string } = {},
+  extra: {
+    compact?: boolean
+    onPrimary?: boolean
+    streaming?: boolean
+    baseDirectory?: string
+  } = {},
 ) {
   return mount(HarnessMarkdown, {
     props: { text, ...extra },
@@ -89,8 +94,8 @@ describe('HarnessMarkdown', () => {
   it('resolves document images, HTML images and reference images from their directory', async () => {
     const wrapper = mountMarkdown(
       '![Relative](./images/photo.png)\n\n![Reference][photo]\n\n' +
-      '[photo]: ../assets/Photo%20%C3%A4.png?v=1#preview\n\n' +
-      '<img src="/workspace/shared.svg" alt="Absolute">',
+        '[photo]: ../assets/Photo%20%C3%A4.png?v=1#preview\n\n' +
+        '<img src="/workspace/shared.svg" alt="Absolute">',
       'ws-1',
       { baseDirectory: '/workspace/repo/docs' },
     )
@@ -106,7 +111,7 @@ describe('HarnessMarkdown', () => {
   it('keeps document media sanitized and never fetches paths outside the workspace', async () => {
     const wrapper = mountMarkdown(
       '![Escape](../../../private.png)\n\n![Remote](https://example.com/photo.png)\n\n' +
-      '<img src="javascript:alert(1)" onerror="alert(1)" alt="Unsafe">',
+        '<img src="javascript:alert(1)" onerror="alert(1)" alt="Unsafe">',
       'ws-1',
       { baseDirectory: '/workspace/repo/docs' },
     )

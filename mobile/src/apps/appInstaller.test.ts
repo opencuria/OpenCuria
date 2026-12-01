@@ -206,9 +206,7 @@ describe("AppInstaller", () => {
     const v2 = manifest(fs, { id: "v2", number: 2, bundle: "b2", assets: [] });
     fs.corrupt.add("sha-b2");
 
-    await expect(installer.install(v2, options(fs))).rejects.toThrow(
-      /damaged/,
-    );
+    await expect(installer.install(v2, options(fs))).rejects.toThrow(/damaged/);
 
     const [current] = await installer.installed();
     expect(current?.versionId).toBe("v1");
@@ -290,15 +288,17 @@ describe("AppInstaller", () => {
 
     // The next save keeps the format and the existing entry.
     await installer.install(
-      { ...manifest(fs, { id: "w1", number: 1, bundle: "c", assets: [] }), app_id: "app-2" },
+      {
+        ...manifest(fs, { id: "w1", number: 1, bundle: "c", assets: [] }),
+        app_id: "app-2",
+      },
       options(fs),
     );
     const saved = JSON.parse(fs.files.get(registry)!);
     expect(saved.version).toBe(2);
-    expect(saved.apps.map((entry: { appId: string }) => entry.appId).sort()).toEqual([
-      "app-1",
-      "app-2",
-    ]);
+    expect(
+      saved.apps.map((entry: { appId: string }) => entry.appId).sort(),
+    ).toEqual(["app-1", "app-2"]);
   });
 
   it("never saves over a registry it could not read", async () => {
@@ -314,13 +314,15 @@ describe("AppInstaller", () => {
     readText.mockRestore();
 
     await reloaded.install(
-      { ...manifest(fs, { id: "w1", number: 1, bundle: "c", assets: [] }), app_id: "app-2" },
+      {
+        ...manifest(fs, { id: "w1", number: 1, bundle: "c", assets: [] }),
+        app_id: "app-2",
+      },
       options(fs),
     );
-    expect((await reloaded.installed()).map((app) => app.appId).sort()).toEqual([
-      "app-1",
-      "app-2",
-    ]);
+    expect((await reloaded.installed()).map((app) => app.appId).sort()).toEqual(
+      ["app-1", "app-2"],
+    );
   });
 
   it("uninstalls an app with its data and survives a reload", async () => {

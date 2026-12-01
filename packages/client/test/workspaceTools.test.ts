@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "../src/api";
-import { clientOptions, jsonResponse, MockSocket, mockSocketFactory } from "./support";
+import {
+  clientOptions,
+  jsonResponse,
+  MockSocket,
+  mockSocketFactory,
+} from "./support";
 
 describe("workspace tools", () => {
   it("calls the git REST contract with encoded paths and typed operations", async () => {
@@ -149,7 +154,11 @@ describe("workspace tools", () => {
       },
       { method: "GET", url: `${base}/ws/desktop/status/`, body: undefined },
       { method: "POST", url: `${base}/ws/desktop/stop/`, body: intent },
-      { method: "POST", url: `${base}/ws/desktop/take-control/`, body: undefined },
+      {
+        method: "POST",
+        url: `${base}/ws/desktop/take-control/`,
+        body: undefined,
+      },
       {
         method: "POST",
         url: `${base}/ws/desktop/clipboard/read/`,

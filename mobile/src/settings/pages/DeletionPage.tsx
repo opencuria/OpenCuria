@@ -13,7 +13,10 @@ import type {
   DeletionRequest,
   DeletionTarget,
 } from "@opencuria/client/types/runners";
-import type { NativeFormRow, NativeFormSection } from "../../ui/NativeForm.types";
+import type {
+  NativeFormRow,
+  NativeFormSection,
+} from "../../ui/NativeForm.types";
 import { errorRows } from "../../ui/formStates";
 import { showToast } from "../../ui/toast";
 import { errorMessage } from "../../ui/formStates";

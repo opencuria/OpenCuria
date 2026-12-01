@@ -199,7 +199,6 @@ describe('fileExplorer uploads', () => {
 })
 
 describe('fileExplorer editor integration and downloads', () => {
-
   it('downloads files and folders from their signed download URL', async () => {
     files.link.mockResolvedValueOnce(
       makeFileLink('/workspace', { type: 'directory', size: 0, contentUrl: '' }),

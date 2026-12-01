@@ -95,7 +95,6 @@ const stubs = {
 }
 
 describe('ModelPicker', () => {
-
   it('offers agent-default reset only when enabled', async () => {
     const regular = mount(ModelPicker, {
       props: { model: 'openrouter/think', effort: 'high', models },
@@ -169,7 +168,6 @@ describe('ModelPicker recent/all', () => {
 })
 
 describe('ModelPicker settings', () => {
-
   it('does not mistake inherited Medium strategy for an explicit fixed effort', async () => {
     const wrapper = mount(ModelPicker, {
       props: {

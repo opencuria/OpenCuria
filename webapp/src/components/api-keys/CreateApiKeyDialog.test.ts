@@ -19,9 +19,15 @@ describe('CreateApiKeyDialog key copy', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     apiKeyStore.createKey.mockResolvedValue({
-      id: 'key-1', name: 'Integration', key_prefix: 'oc_', is_active: true,
-      created_at: '2026-01-01T00:00:00Z', last_used_at: null, expires_at: null,
-      permissions: [], key: 'secret-api-key',
+      id: 'key-1',
+      name: 'Integration',
+      key_prefix: 'oc_',
+      is_active: true,
+      created_at: '2026-01-01T00:00:00Z',
+      last_used_at: null,
+      expires_at: null,
+      permissions: [],
+      key: 'secret-api-key',
     })
   })
 

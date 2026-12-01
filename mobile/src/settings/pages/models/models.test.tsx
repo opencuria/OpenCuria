@@ -215,11 +215,14 @@ describe("provider accounts", () => {
 
   it("never offers sharing for Claude Agent accounts", async () => {
     const claude = providerAccountInfo("claude-agent")!;
-    renderSettingsPage(<ProviderAccountPage provider={claude} accountId={null} />, {
-      client: mockClient({
-        providerAccounts: { list: jest.fn(async () => []) },
-      }),
-    });
+    renderSettingsPage(
+      <ProviderAccountPage provider={claude} accountId={null} />,
+      {
+        client: mockClient({
+          providerAccounts: { list: jest.fn(async () => []) },
+        }),
+      },
+    );
     await screen.findByLabelText("Account name");
     expect(
       screen.queryByRole("switch", { name: "Share with this organization" }),

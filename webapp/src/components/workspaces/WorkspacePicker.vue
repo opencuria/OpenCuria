@@ -113,9 +113,7 @@ function handleCreated(id: string | null): void {
           type="button"
           aria-haspopup="listbox"
           :aria-label="
-            selectedWorkspace
-              ? `Workspace: ${selectedWorkspace.name}`
-              : 'Select workspace'
+            selectedWorkspace ? `Workspace: ${selectedWorkspace.name}` : 'Select workspace'
           "
           data-testid="workspace-picker-trigger"
           class="inline-flex max-w-64 items-center gap-1.5 rounded-full border font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary"

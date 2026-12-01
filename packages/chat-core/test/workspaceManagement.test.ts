@@ -41,7 +41,6 @@ const runner = (id: string, status = "online") => ({
 });
 
 describe("workspace lifecycle", () => {
-
   it("only offers actions the workspace can take", () => {
     expect(getWorkspaceActionAvailability(workspace)).toMatchObject({
       start: false,
@@ -289,7 +288,6 @@ describe("workspace images and resources", () => {
 });
 
 describe("image versions", () => {
-
   it("labels other users' workspaces by owner only", () => {
     expect(sharedWorkspaceLabel({ name: "api", owner_label: "Ada" })).toBe(
       "api",

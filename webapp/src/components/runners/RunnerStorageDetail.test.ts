@@ -353,7 +353,6 @@ describe('runner cockpit progressive disclosure and safety', () => {
 })
 
 describe('retained generation selection', () => {
-
   it('inspects the active generation when a deleted-first tombstone shares its physical reference', async () => {
     data.value!.generations.unshift(
       generation({

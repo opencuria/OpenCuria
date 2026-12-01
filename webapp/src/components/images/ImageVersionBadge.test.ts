@@ -24,7 +24,6 @@ const render = (patch: Partial<Workspace>) =>
   mount(ImageVersionBadge, { props: { workspace: { id: 'ws', ...patch } as Workspace } })
 
 describe('ImageVersionBadge', () => {
-
   it('offers an update when a newer version exists', async () => {
     const w = render({
       base_image: base({ update_available: true, latest_id: 'v4', latest_version: 4 }),

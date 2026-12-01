@@ -63,9 +63,7 @@ const title = computed(() => {
 })
 const isBusy = computed(() => store.busyOperation !== null)
 const isValid = computed(() => name.value.trim().length > 0)
-const canSubmit = computed(
-  () => isValid.value && !isBusy.value && !submitting.value,
-)
+const canSubmit = computed(() => isValid.value && !isBusy.value && !submitting.value)
 
 const baseLabel = computed(() => {
   if (props.stashSelector) return props.stashSelector
@@ -163,7 +161,15 @@ async function handleSubmit(): Promise<void> {
           :disabled="!canSubmit"
           data-testid="git-branch-submit"
         >
-          {{ submitting ? (mode === 'create' ? 'Creating…' : 'Renaming…') : mode === 'create' ? 'Create' : 'Rename' }}
+          {{
+            submitting
+              ? mode === 'create'
+                ? 'Creating…'
+                : 'Renaming…'
+              : mode === 'create'
+                ? 'Create'
+                : 'Rename'
+          }}
         </Button>
       </DialogFooter>
     </DialogContent>

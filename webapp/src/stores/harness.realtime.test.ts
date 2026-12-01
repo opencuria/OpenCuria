@@ -67,7 +67,8 @@ describe('harness store realtime reliability', () => {
   it('reconstructs assistant content from timeline text parts and lazily loads one detail', async () => {
     const store = useHarnessStore()
     store.sessions = [makeSession({ status: 'idle' })]
-    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
+    partsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
       session: makeSession(),
       messages: [
         {
@@ -265,7 +266,8 @@ describe('harness store realtime reliability', () => {
         position: 1,
       }),
     ]
-    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
+    partsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
       session: makeSession({ status: 'busy' }),
       messages: [
         makeMessage({ id: 'user-1', content: 'hi', position: 0 }),
@@ -314,7 +316,8 @@ describe('idle snapshot reconciliation', () => {
     )
     const busy = store.fetchParts('session-1')
     store.handleSessionStatus('session-1', 'idle', { message_id: 'answer-id' })
-    partsMock.mockResolvedValueOnce({ ...emptyTimeline,
+    partsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
       session: makeSession({ status: 'idle' }),
       messages: [
         makeMessage({ id: 'answer-id', role: 'assistant', content: 'final', position: 1 }),

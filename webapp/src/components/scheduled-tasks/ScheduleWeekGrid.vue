@@ -265,7 +265,9 @@ function scrollToMinute(minute: number): void {
 // Follow the first run of the shown days (no later than 08:00) while tasks and
 // run history load, until the user scrolls the grid themselves.
 let userScrolled = false
-const firstStart = computed(() => Math.min(8 * 60, ...props.blocks.flat().map((block) => block.start)))
+const firstStart = computed(() =>
+  Math.min(8 * 60, ...props.blocks.flat().map((block) => block.start)),
+)
 function markUserScroll(): void {
   userScrolled = true
 }
@@ -359,9 +361,7 @@ defineExpose({ scrollToMinute })
               data-block
               class="absolute flex overflow-hidden rounded-md text-left text-[11px] leading-tight transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
               :class="[
-                isSeries(block)
-                  ? 'z-[5]'
-                  : 'z-10 hover:z-20 hover:shadow-md focus-visible:z-20',
+                isSeries(block) ? 'z-[5]' : 'z-10 hover:z-20 hover:shadow-md focus-visible:z-20',
                 focusTaskId && focusTaskId !== block.taskId ? 'opacity-25' : '',
                 drag?.moved && drag.block.key === block.key ? 'opacity-40' : '',
                 isMovable(block) ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',

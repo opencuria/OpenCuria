@@ -116,7 +116,6 @@ beforeEach(() => {
 })
 
 describe('editor tabs and unsaved-close dialog', () => {
-
   it('saves a dirty file before closing it and refreshes Git', async () => {
     const store = useEditorStore()
     await store.openFile(WS, FILE)

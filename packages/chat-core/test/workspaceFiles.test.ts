@@ -12,7 +12,9 @@ describe("workspace file policy", () => {
     expect(mediaLoadMode({ size: 0 })).toBe("auto");
     expect(mediaLoadMode({ size: MEDIA_AUTOLOAD_MAX_BYTES })).toBe("auto");
     expect(mediaLoadMode({ size: MEDIA_AUTOLOAD_MAX_BYTES + 1 })).toBe("tap");
-    expect(mediaLoadMode({ size: MEDIA_AUTOLOAD_MAX_BYTES + 1 }, true)).toBe("auto");
+    expect(mediaLoadMode({ size: MEDIA_AUTOLOAD_MAX_BYTES + 1 }, true)).toBe(
+      "auto",
+    );
     expect(mediaLoadMode({ size: FILE_TRANSFER_MAX_BYTES })).toBe("tap");
     expect(mediaLoadMode({ size: FILE_TRANSFER_MAX_BYTES + 1 }, true)).toBe(
       "too_large",
@@ -23,6 +25,8 @@ describe("workspace file policy", () => {
     expect(canTransferFile(FILE_TRANSFER_MAX_BYTES)).toBe(true);
     expect(canTransferFile(FILE_TRANSFER_MAX_BYTES + 1)).toBe(false);
     expect(canTransferFile(-1)).toBe(false);
-    expect(fileTransferLimitMessage()).toBe("Files up to 500 MB can be transferred.");
+    expect(fileTransferLimitMessage()).toBe(
+      "Files up to 500 MB can be transferred.",
+    );
   });
 });

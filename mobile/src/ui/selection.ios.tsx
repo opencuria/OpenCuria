@@ -166,7 +166,9 @@ export function NativeOption(props: NativeOptionProps): React.JSX.Element {
             systemName={props.selected ? `checkmark.${shape}.fill` : shape}
             modifiers={[
               font({ textStyle: "title3" }),
-              foregroundStyle(props.selected ? theme.primary : theme.subtleText),
+              foregroundStyle(
+                props.selected ? theme.primary : theme.subtleText,
+              ),
               accessibilityHidden(true),
             ]}
           />

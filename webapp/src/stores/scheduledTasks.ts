@@ -128,7 +128,10 @@ export const useScheduledTaskStore = defineStore('scheduledTasks', () => {
     const requestGeneration = syncOrganization()
     invalidatePendingLoad()
     const task = await createScheduledTask(input)
-    if (generation === requestGeneration && organizationId.value === authStore.activeOrganizationId) {
+    if (
+      generation === requestGeneration &&
+      organizationId.value === authStore.activeOrganizationId
+    ) {
       invalidatePendingLoad()
       upsert(task)
     }
@@ -139,7 +142,10 @@ export const useScheduledTaskStore = defineStore('scheduledTasks', () => {
     const requestGeneration = syncOrganization()
     invalidatePendingLoad()
     const task = await updateScheduledTask(id, input)
-    if (generation === requestGeneration && organizationId.value === authStore.activeOrganizationId) {
+    if (
+      generation === requestGeneration &&
+      organizationId.value === authStore.activeOrganizationId
+    ) {
       invalidatePendingLoad()
       upsert(task)
     }

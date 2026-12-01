@@ -45,7 +45,12 @@ export const GESTURE = Object.freeze({
   flingSpeed: 0.15,
 });
 
-export function distance(ax: number, ay: number, bx: number, by: number): number {
+export function distance(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
   "worklet";
   return Math.hypot(ax - bx, ay - by);
 }
@@ -77,7 +82,10 @@ export function find(touches: readonly Touch[], id: number): Touch | null {
   return null;
 }
 
-export function without(ids: readonly number[], touches: readonly Touch[]): number[] {
+export function without(
+  ids: readonly number[],
+  touches: readonly Touch[],
+): number[] {
   "worklet";
   return ids.filter((id) => find(touches, id) === null);
 }

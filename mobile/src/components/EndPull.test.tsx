@@ -67,9 +67,13 @@ it("opens when the rubber band past the end is released, with one haptic tick", 
   const { onPullUpAtEnd, list } = renderTranscript();
   fireEvent(list, "scrollBeginDrag", at(4));
   fireEvent.scroll(list, at(30));
-  expect(screen.queryByText("Release to open", { includeHiddenElements: true })).toBeNull();
+  expect(
+    screen.queryByText("Release to open", { includeHiddenElements: true }),
+  ).toBeNull();
   fireEvent.scroll(list, at(52));
-  expect(screen.getByText("Release to open", { includeHiddenElements: true })).toBeTruthy();
+  expect(
+    screen.getByText("Release to open", { includeHiddenElements: true }),
+  ).toBeTruthy();
   fireEvent(list, "scrollEndDrag", at(52));
   expect(onPullUpAtEnd).toHaveBeenCalledTimes(1);
   expect(mockImpact).toHaveBeenCalledTimes(1);

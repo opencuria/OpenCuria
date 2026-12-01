@@ -31,7 +31,11 @@ export function monacoWorkers(): Plugin {
       }
     },
     transform(code, id) {
-      if (!id.includes('/monaco-editor/esm/vs/languages/features/') || !id.endsWith('/workerManager.js')) return
+      if (
+        !id.includes('/monaco-editor/esm/vs/languages/features/') ||
+        !id.endsWith('/workerManager.js')
+      )
+        return
       // Monaco 0.57 also embeds fallback worker constructors. Our environment
       // supplies every worker, so remove those unused fallbacks before Vite
       // discovers and bundles a second copy of the compiler worker.
@@ -49,16 +53,19 @@ export function monacoWorkers(): Plugin {
       if (!production) return `export { default } from ${JSON.stringify(`${workerImport}?worker`)};`
 
       if (!compiledWorkers.has(name)) {
-        compiledWorkers.set(name, build({
-          entryPoints: [createRequire(import.meta.url).resolve(workerImport)],
-          bundle: true,
-          write: false,
-          format: 'esm',
-          platform: 'browser',
-          target: 'es2020',
-          minify: true,
-          legalComments: 'eof',
-        }).then((result) => result.outputFiles[0]!.contents))
+        compiledWorkers.set(
+          name,
+          build({
+            entryPoints: [createRequire(import.meta.url).resolve(workerImport)],
+            bundle: true,
+            write: false,
+            format: 'esm',
+            platform: 'browser',
+            target: 'es2020',
+            minify: true,
+            legalComments: 'eof',
+          }).then((result) => result.outputFiles[0]!.contents),
+        )
       }
       const referenceId = this.emitFile({
         type: 'asset',

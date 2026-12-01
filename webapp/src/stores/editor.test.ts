@@ -61,7 +61,6 @@ beforeEach(() => {
 })
 
 describe('editor workspace tabs and shared buffers', () => {
-
   it('never reuses a logged-out document model even if the same file reopens immediately', async () => {
     const dispose = vi.fn()
     const stop = onEditorModelDisposal(dispose)
@@ -181,7 +180,6 @@ describe('editor safe saves', () => {
 })
 
 describe('editor Git diffs and partial operations', () => {
-
   it('stages a hunk using both snapshot revisions and refreshes open files', async () => {
     const store = useEditorStore()
     await store.openDiff(WS, REPO, 'a.txt')
@@ -231,7 +229,6 @@ describe('editor Git diffs and partial operations', () => {
 })
 
 describe('editor previews', () => {
-
   it.each([
     ['/workspace/image.png', 'image', 'image/png'],
     ['/workspace/spec.pdf', 'pdf', 'application/pdf'],

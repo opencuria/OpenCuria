@@ -187,7 +187,10 @@ export function harnessAgentDefaults(
  * A new chat on the built-in engine cannot start without a model; Claude and
  * Codex fall back to their engine defaults. Composers keep Send disabled.
  */
-export function isNewChatModelMissing(engine: HarnessId, model: string): boolean {
+export function isNewChatModelMissing(
+  engine: HarnessId,
+  model: string,
+): boolean {
   return engine === "native" && !model.trim();
 }
 

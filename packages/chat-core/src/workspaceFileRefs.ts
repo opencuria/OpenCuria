@@ -196,4 +196,3 @@ function resolveWorkspacePath(
   }
   return normalized;
 }
-

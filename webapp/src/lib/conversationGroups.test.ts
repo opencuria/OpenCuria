@@ -186,7 +186,6 @@ describe('extractInboxConversations', () => {
 })
 
 describe('groupConversationsByWorkspace', () => {
-
   it('sorts live first, then numeric and case-insensitive alphabetical names in both partitions', () => {
     const workspaces = [
       workspace({ id: 'online-z', name: 'Zebra' }),

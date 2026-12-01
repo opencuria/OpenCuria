@@ -7,11 +7,7 @@ import GitMergeDialog from './GitMergeDialog.vue'
 import * as gitApi from '@/services/git.api'
 import { ApiRequestError } from '@opencuria/client/api'
 import { useGitStore } from '@/stores/git'
-import {
-  makeRawChange,
-  makeRepoSnapshot,
-  setupGitRepos,
-} from '@/stores/git.fixtures'
+import { makeRawChange, makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
@@ -63,12 +59,15 @@ describe('GitMergeDialog', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }) as never)
+    runOp.mockImplementation(
+      async (_ws, payload) =>
+        ({
+          ok: true,
+          snapshot: makeRepoSnapshot(),
+          repo_path: '/workspace/repo-app',
+          operation: payload.operation,
+        }) as never,
+    )
   })
 
   it('merges into the current branch and closes on success', async () => {
@@ -153,6 +152,8 @@ describe('GitMergeDialog', () => {
     release({ ok: true, snapshot: makeRepoSnapshot(), repo_path: '/workspace/repo-app' })
     await flushPromises()
 
-    expect(runOp.mock.calls.filter((c) => String(c[1]?.operation).startsWith('merge'))).toHaveLength(1)
+    expect(
+      runOp.mock.calls.filter((c) => String(c[1]?.operation).startsWith('merge')),
+    ).toHaveLength(1)
   })
 })

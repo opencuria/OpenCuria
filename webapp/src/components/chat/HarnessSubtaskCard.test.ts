@@ -48,12 +48,10 @@ describe('HarnessSubtaskCard', () => {
       'Find desktop VNC renderer',
     )
     expect(wrapper.get('[data-testid="harness-subtask-type"]').text()).toBe('Explorer')
-    expect(wrapper.get('[data-testid="harness-subtask-activity"]').text()).toBe(
-      'Completed',
-    )
-    expect(wrapper.get('[data-testid="harness-subtask-indicator"]').attributes('data-running')).toBe(
-      '0',
-    )
+    expect(wrapper.get('[data-testid="harness-subtask-activity"]').text()).toBe('Completed')
+    expect(
+      wrapper.get('[data-testid="harness-subtask-indicator"]').attributes('data-running'),
+    ).toBe('0')
     expect(wrapper.find('[data-testid="harness-subtask-indicator"] svg').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('explore')
   })
@@ -86,9 +84,7 @@ describe('HarnessSubtaskCard', () => {
       },
     })
 
-    expect(wrapper.get('[data-testid="harness-subtask-activity"]').text()).toBe(
-      'Read renderer.ts',
-    )
+    expect(wrapper.get('[data-testid="harness-subtask-activity"]').text()).toBe('Read renderer.ts')
   })
 
   it('opens the child chat linked by the backend', async () => {

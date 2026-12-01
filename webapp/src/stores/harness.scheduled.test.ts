@@ -110,7 +110,8 @@ describe('harness store scheduled messages', () => {
 
     it('hydrates from the timeline', async () => {
       const store = ready()
-      partsMock.mockResolvedValueOnce({ ...emptyTimeline,
+      partsMock.mockResolvedValueOnce({
+        ...emptyTimeline,
         session: makeSession(),
         messages: [],
         scheduled_messages: [makeScheduled('a')],
@@ -118,7 +119,8 @@ describe('harness store scheduled messages', () => {
       await store.fetchParts('session-1')
       expect(store.activeScheduledMessages.map((message) => message.id)).toEqual(['a'])
 
-      partsMock.mockResolvedValueOnce({ ...emptyTimeline,
+      partsMock.mockResolvedValueOnce({
+        ...emptyTimeline,
         session: makeSession(),
         messages: [],
         scheduled_messages: [],

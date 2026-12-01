@@ -35,11 +35,16 @@ describe('cron helpers', () => {
       '2025-01-06T09:00:00.000Z',
       '2025-01-06T09:30:00.000Z',
     ])
-    expect(iso(nextCronOccurrences('0 9,18 * * *; 30 14 * * *', 'UTC', new Date('2025-01-06T09:05:00Z'), 3))).toEqual([
-      '2025-01-06T14:30:00.000Z',
-      '2025-01-06T18:00:00.000Z',
-      '2025-01-07T09:00:00.000Z',
-    ])
+    expect(
+      iso(
+        nextCronOccurrences(
+          '0 9,18 * * *; 30 14 * * *',
+          'UTC',
+          new Date('2025-01-06T09:05:00Z'),
+          3,
+        ),
+      ),
+    ).toEqual(['2025-01-06T14:30:00.000Z', '2025-01-06T18:00:00.000Z', '2025-01-07T09:00:00.000Z'])
   })
 
   it('lists occurrences within a half-open range, capped and across DST', () => {
@@ -53,9 +58,16 @@ describe('cron helpers', () => {
     // Monthly schedules do not scan years ahead to fill the cap.
     expect(cronOccurrencesBetween('0 9 1 * *', 'UTC', start, end)).toEqual([])
     // Berlin falls back on Oct 26 2025: 02:30 happens once, at the earlier instant.
-    expect(iso(cronOccurrencesBetween(
-      '30 2 * * *', 'Europe/Berlin', new Date('2025-10-25T00:00:00Z'), new Date('2025-10-27T00:00:00Z'),
-    ))).toEqual(['2025-10-25T00:30:00.000Z', '2025-10-26T00:30:00.000Z'])
+    expect(
+      iso(
+        cronOccurrencesBetween(
+          '30 2 * * *',
+          'Europe/Berlin',
+          new Date('2025-10-25T00:00:00Z'),
+          new Date('2025-10-27T00:00:00Z'),
+        ),
+      ),
+    ).toEqual(['2025-10-25T00:30:00.000Z', '2025-10-26T00:30:00.000Z'])
     expect(cronOccurrencesBetween('0 * * * *', 'UTC', new Date('invalid'), end)).toEqual([])
   })
 
@@ -80,9 +92,9 @@ describe('cron helpers', () => {
   })
 
   it('finds leap-day schedules and returns nothing for invalid input', () => {
-    expect(iso(nextCronOccurrences('0 0 29 2 *', 'UTC', new Date('2025-03-01T00:00:00Z')))).toEqual([
-      '2028-02-29T00:00:00.000Z',
-    ])
+    expect(iso(nextCronOccurrences('0 0 29 2 *', 'UTC', new Date('2025-03-01T00:00:00Z')))).toEqual(
+      ['2028-02-29T00:00:00.000Z'],
+    )
     expect(nextCronOccurrences('nope', 'UTC')).toEqual([])
     expect(nextCronOccurrences('* * * * *', 'Not/AZone')).toEqual([])
   })

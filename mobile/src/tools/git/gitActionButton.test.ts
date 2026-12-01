@@ -14,7 +14,13 @@ function repo(patch: Partial<RawGitRepoSnapshot> = {}) {
     current_branch: "main",
     head_hash: "aaa",
     branches: [
-      { name: "main", tip_hash: "aaa", upstream: "origin/main", ahead: 0, behind: 0 },
+      {
+        name: "main",
+        tip_hash: "aaa",
+        upstream: "origin/main",
+        ahead: 0,
+        behind: 0,
+      },
     ],
     remote_refs: [{ name: "origin/main", tip_hash: "aaa" }],
     remotes: ["origin"],
@@ -52,7 +58,9 @@ const modified: RawGitChange = {
 
 describe("gitActionButton", () => {
   it("commits while there are changes, staging all when nothing is staged", () => {
-    expect(gitActionButton(repo({ changes: [staged, modified] }), null)).toMatchObject({
+    expect(
+      gitActionButton(repo({ changes: [staged, modified] }), null),
+    ).toMatchObject({
       kind: "commit",
       title: "Commit",
       symbol: "arrow.up",
@@ -67,18 +75,28 @@ describe("gitActionButton", () => {
   });
 
   it("publishes a branch without upstream, then syncs ahead/behind counts", () => {
-    const local = [{ name: "main", tip_hash: "aaa", upstream: null, ahead: 0, behind: 0 }];
+    const local = [
+      { name: "main", tip_hash: "aaa", upstream: null, ahead: 0, behind: 0 },
+    ];
     expect(gitActionButton(repo({ branches: local }), null)).toMatchObject({
       kind: "publish",
       title: "Publish Branch",
       enabled: true,
     });
-    expect(gitActionButton(repo({ branches: local, remotes: [] }), null)).toMatchObject({
+    expect(
+      gitActionButton(repo({ branches: local, remotes: [] }), null),
+    ).toMatchObject({
       kind: "commit",
       enabled: false,
     });
     const diverged = [
-      { name: "main", tip_hash: "aaa", upstream: "origin/main", ahead: 2, behind: 1 },
+      {
+        name: "main",
+        tip_hash: "aaa",
+        upstream: "origin/main",
+        ahead: 2,
+        behind: 1,
+      },
     ];
     expect(gitActionButton(repo({ branches: diverged }), null)).toMatchObject({
       kind: "sync",
@@ -93,22 +111,29 @@ describe("gitActionButton", () => {
       kind: "commit",
       enabled: false,
     });
-    expect(gitActionButton(repo({ current_branch: null }), null)).toMatchObject({
-      kind: "commit",
-      enabled: false,
-    });
+    expect(gitActionButton(repo({ current_branch: null }), null)).toMatchObject(
+      {
+        kind: "commit",
+        enabled: false,
+      },
+    );
   });
 
   it("continues a merge only once no conflict is left", () => {
     const merging = { merging: true, rebasing: false, cherry_picking: false };
     const conflict = { ...modified, status: "U" as const, conflict: "UU" };
     expect(
-      gitActionButton(repo({ merge_state: merging, changes: [conflict] }), null),
+      gitActionButton(
+        repo({ merge_state: merging, changes: [conflict] }),
+        null,
+      ),
     ).toMatchObject({ title: "Continue", enabled: false });
-    expect(gitActionButton(repo({ merge_state: merging }), null)).toMatchObject({
-      title: "Continue",
-      enabled: true,
-    });
+    expect(gitActionButton(repo({ merge_state: merging }), null)).toMatchObject(
+      {
+        title: "Continue",
+        enabled: true,
+      },
+    );
   });
 
   it("is disabled while an operation runs and marks its own operation", () => {

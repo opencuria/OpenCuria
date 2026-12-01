@@ -88,10 +88,10 @@ describe('harness store steering', () => {
   })
 
   describe('queue snapshots', () => {
-
     it('hydrates the queue from the parts response', async () => {
       const store = ready()
-      partsMock.mockResolvedValueOnce({ ...emptyTimeline,
+      partsMock.mockResolvedValueOnce({
+        ...emptyTimeline,
         session: makeSession(),
         messages: [],
         steers: [makeSteer('a')],
@@ -99,7 +99,12 @@ describe('harness store steering', () => {
       await store.fetchParts('session-1')
       expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['a'])
 
-      partsMock.mockResolvedValueOnce({ ...emptyTimeline, session: makeSession(), messages: [], steers: [] })
+      partsMock.mockResolvedValueOnce({
+        ...emptyTimeline,
+        session: makeSession(),
+        messages: [],
+        steers: [],
+      })
       await store.fetchParts('session-1')
       expect(store.activeQueuedSteers).toEqual([])
     })
@@ -271,7 +276,6 @@ describe('harness store steering', () => {
   })
 
   describe('ensureUserTurnLoaded', () => {
-
     it('skips known messages, unknown sessions and runs this client started itself', async () => {
       const store = ready()
       store.messagesBySession['session-1'] = [

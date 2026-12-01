@@ -307,10 +307,7 @@ export function NativeOption(props: NativeOptionProps): React.JSX.Element {
             }}
           />
         )}
-        <Column
-          verticalArrangement={{ spacedBy: 2 }}
-          modifiers={[weight(1)]}
-        >
+        <Column verticalArrangement={{ spacedBy: 2 }} modifiers={[weight(1)]}>
           <Text
             color={props.disabled ? theme.subtleText : theme.text}
             style={{

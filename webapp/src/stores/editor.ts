@@ -697,9 +697,7 @@ export const useEditorStore = defineStore('editor', () => {
         patch,
         expected_index_revision: tab.indexRevision,
         expected_worktree_revision: tab.worktreeRevision,
-        ...(tab.staged
-          ? { expected_head_revision: tab.headRevision!, old_path: tab.oldPath }
-          : {}),
+        ...(tab.staged ? { expected_head_revision: tab.headRevision!, old_path: tab.oldPath } : {}),
       })
       await refreshWorkspaceFiles(tab.workspaceId)
       return true

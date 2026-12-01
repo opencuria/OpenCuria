@@ -242,7 +242,12 @@ describe('WorkspacePluginCredentialSelection requirements', () => {
     visibleCredentials.credentials = [
       credential(),
       credential({ id: 'cred-2', name: 'Work GitHub' }),
-      credential({ id: 'cred-other', name: 'Linear', service_id: 'svc-linear', service_name: 'Linear' }),
+      credential({
+        id: 'cred-other',
+        name: 'Linear',
+        service_id: 'svc-linear',
+        service_name: 'Linear',
+      }),
     ]
     const wrapper = mountSelection(['plugin-1'], ['cred-1', 'cred-other'])
     await flushPromises()

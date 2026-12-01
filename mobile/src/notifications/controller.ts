@@ -1,4 +1,7 @@
-import type { AgentActivitySnapshot, PushCapabilities } from "@opencuria/client/types/account";
+import type {
+  AgentActivitySnapshot,
+  PushCapabilities,
+} from "@opencuria/client/types/account";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { NotificationPreferences } from "./storage";
 import type { NativeNotifications } from "./native";
@@ -382,7 +385,8 @@ export class NotificationController {
       this.preferences.deviceId,
       handle,
     );
-    if (!this.disposed && this.activity?.id === id) this.activityHandle = handle;
+    if (!this.disposed && this.activity?.id === id)
+      this.activityHandle = handle;
   }
 
   private async endActivities(): Promise<void> {

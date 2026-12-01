@@ -136,7 +136,6 @@ afterEach(() => {
 })
 
 describe('editor and sidebar chat layout', () => {
-
   it('docks the same chat over navigation and back, retaining drafts, edits and tools', async () => {
     const sidePanel = useSidePanelStore()
     sidePanel.open('files')

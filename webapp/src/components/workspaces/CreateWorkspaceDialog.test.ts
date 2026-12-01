@@ -116,7 +116,12 @@ vi.mock('@/stores/workspaces', () => ({
 vi.mock('@/stores/images', () => ({
   useImageStore: () => imageStore,
 }))
-const authStore = { user: { id: 1 }, activeOrganizationId: 'org-1', initialized: true, isAdmin: false }
+const authStore = {
+  user: { id: 1 },
+  activeOrganizationId: 'org-1',
+  initialized: true,
+  isAdmin: false,
+}
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => authStore,
 }))
@@ -352,7 +357,10 @@ describe('CreateWorkspaceDialog without a workspace image', () => {
   const runner = runnerStore.runners[0]!
 
   async function openDialog(props: Record<string, unknown> = {}) {
-    const wrapper = mount(CreateWorkspaceDialog, { props: { hideTrigger: true, ...props }, global: { stubs } })
+    const wrapper = mount(CreateWorkspaceDialog, {
+      props: { hideTrigger: true, ...props },
+      global: { stubs },
+    })
     await flushPromises()
     ;(wrapper.vm as typeof wrapper.vm & { open: boolean }).open = true
     await flushPromises()

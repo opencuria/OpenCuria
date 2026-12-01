@@ -274,7 +274,6 @@ it('deduplicates allocated hardlinks while retaining all members and runtime/fil
           resource('no-identity', { workspace: ws('a'), allocated_bytes: 5 }),
           resource('unknown', { workspace: ws('a'), allocated_bytes: null }),
         ]),
-
       ],
       [],
     ),
@@ -283,10 +282,7 @@ it('deduplicates allocated hardlinks while retaining all members and runtime/fil
     allocatedBytes: 35,
     unknownCount: 1,
   })
-  expect(projected.nodes[0]?.storage?.resources).toHaveLength(
-    5,
-  )
-
+  expect(projected.nodes[0]?.storage?.resources).toHaveLength(5)
 })
 
 it('counts same-owner hardlink capacity and file size once, excluding boot ISO capacity', () => {

@@ -179,7 +179,9 @@ it("reads the native token and explains a failed registration plainly", async ()
   jest
     .mocked(Notifications.getDevicePushTokenAsync)
     .mockResolvedValueOnce({ type: "android", data: " " });
-  await expect(nativeNotifications.token()).rejects.toThrow(/could not register/);
+  await expect(nativeNotifications.token()).rejects.toThrow(
+    /could not register/,
+  );
 });
 
 it("keeps the decryption keys in the push module", async () => {

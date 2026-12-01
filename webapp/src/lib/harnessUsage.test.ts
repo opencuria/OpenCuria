@@ -70,10 +70,18 @@ describe('resolveMessageUsage', () => {
   })
 
   it('reads tokens from compact timeline parts after reload', () => {
-    expect(resolveMessageUsage(makeMessage({ parts: [makePart({
-      meta: {},
-      display: { tokens: { prompt_tokens: 1204, completion_tokens: 318 } },
-    })] }))).toEqual({ cost: 0, promptTokens: 1204, completionTokens: 318 })
+    expect(
+      resolveMessageUsage(
+        makeMessage({
+          parts: [
+            makePart({
+              meta: {},
+              display: { tokens: { prompt_tokens: 1204, completion_tokens: 318 } },
+            }),
+          ],
+        }),
+      ),
+    ).toEqual({ cost: 0, promptTokens: 1204, completionTokens: 318 })
   })
 })
 

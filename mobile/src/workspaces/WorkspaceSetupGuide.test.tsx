@@ -36,19 +36,17 @@ function mockClient({
     images: {
       listCaptured: jest.fn().mockResolvedValue([]),
       listDefinitions: jest.fn().mockResolvedValue([ubuntu]),
-      listRunnerBuilds: jest
-        .fn()
-        .mockResolvedValue(
-          built
-            ? [
-                {
-                  runner_id: "runner-1",
-                  status: "active",
-                  image_instance_id: "instance-1",
-                },
-              ]
-            : [],
-        ),
+      listRunnerBuilds: jest.fn().mockResolvedValue(
+        built
+          ? [
+              {
+                runner_id: "runner-1",
+                status: "active",
+                image_instance_id: "instance-1",
+              },
+            ]
+          : [],
+      ),
     },
   } as unknown as OpenCuriaClient;
 }
@@ -77,7 +75,9 @@ function renderGuide(
 describe("WorkspaceSetupGuide", () => {
   it("offers the provider step while the image still has to be built", async () => {
     const { onOpenSettings } = renderGuide();
-    expect(await screen.findByText("Build Ubuntu 24.04 on your runner.")).toBeTruthy();
+    expect(
+      await screen.findByText("Build Ubuntu 24.04 on your runner."),
+    ).toBeTruthy();
     expect(screen.getByTestId("workspace-setup-progress")).toHaveTextContent(
       "1 of 4",
     );
@@ -90,7 +90,10 @@ describe("WorkspaceSetupGuide", () => {
   });
 
   it("lets the workspace be created once an image is ready", async () => {
-    renderGuide({ client: mockClient({ built: true }), providerConnected: true });
+    renderGuide({
+      client: mockClient({ built: true }),
+      providerConnected: true,
+    });
     expect(await screen.findByText("Ubuntu 24.04 is ready.")).toBeTruthy();
     expect(screen.getByText("Models are ready for your agents.")).toBeTruthy();
     expect(screen.getByTestId("workspace-setup-progress")).toHaveTextContent(
@@ -102,7 +105,9 @@ describe("WorkspaceSetupGuide", () => {
   it("shows members only the steps they can take themselves", async () => {
     renderGuide({ isAdmin: false });
     expect(
-      await screen.findByText("Available as soon as a workspace image is ready."),
+      await screen.findByText(
+        "Available as soon as a workspace image is ready.",
+      ),
     ).toBeTruthy();
     expect(screen.queryByTestId("workspace-setup-step-runner")).toBeNull();
     expect(screen.queryByTestId("workspace-setup-step-image")).toBeNull();

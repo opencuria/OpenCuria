@@ -66,7 +66,8 @@ describe('HarnessChatPanel route navigation', () => {
       routes: [{ path: '/workspaces/:id', component: { template: '<div />' } }],
     })
     await router.push('/workspaces/ws-1?session=session-root')
-    vi.mocked(listHarnessParts).mockImplementation(async (sessionId) => ({ ...emptyTimeline,
+    vi.mocked(listHarnessParts).mockImplementation(async (sessionId) => ({
+      ...emptyTimeline,
       session: makeSession({ id: sessionId }),
       messages: [
         {
@@ -83,7 +84,11 @@ describe('HarnessChatPanel route navigation', () => {
   afterEach(() => {
     wrapper?.unmount()
     wrapper = undefined
-    vi.mocked(listHarnessParts).mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
+    vi.mocked(listHarnessParts).mockResolvedValue({
+      ...emptyTimeline,
+      session: makeSession(),
+      messages: [],
+    })
   })
 
   async function openChat(sessions = [makeSession()]): Promise<void> {
@@ -130,9 +135,7 @@ describe('HarnessChatPanel route navigation', () => {
 
       visibility = 'visible'
       document.dispatchEvent(new Event('visibilitychange'))
-      await vi.waitFor(() =>
-        expect(markHarnessSessionRead).toHaveBeenCalledWith('session-root'),
-      )
+      await vi.waitFor(() => expect(markHarnessSessionRead).toHaveBeenCalledWith('session-root'))
       expect(markHarnessSessionRead).toHaveBeenCalledTimes(1)
     } finally {
       visibilityState.mockRestore()
@@ -712,5 +715,4 @@ describe('HarnessChatPanel', () => {
     const container = wrapper.findComponent({ name: 'HarnessChatContainer' })
     expect(container.props('streamingMessageId')).toBe('assistant-fresh')
   })
-
 })

@@ -13,7 +13,6 @@ export interface HighlightedToken {
   readonly fontStyle: number | null;
 }
 
-
 const LINE_END = 0xffffffff;
 // Longer lines stay one plain token so a minified line does not become
 // thousands of native text runs.

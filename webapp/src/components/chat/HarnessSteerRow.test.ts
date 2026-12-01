@@ -30,7 +30,6 @@ function mountRow(part: HarnessPart) {
 }
 
 describe('HarnessSteerRow', () => {
-
   it('offers no edit, fork or copy actions', () => {
     const wrapper = mountRow(makeSteerPart('hello'))
     expect(wrapper.find('button').exists()).toBe(false)

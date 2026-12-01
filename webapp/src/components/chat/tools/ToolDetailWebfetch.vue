@@ -41,13 +41,15 @@ const preview = computed(() => truncatePreview(props.part.output || ''))
       target="_blank"
       rel="noopener noreferrer"
       class="block truncate font-mono text-[11px] text-primary hover:underline"
-    >{{ url }}</a>
+      >{{ url }}</a
+    >
     <p v-else-if="url" class="truncate font-mono text-[11px] text-muted-foreground">{{ url }}</p>
     <p v-if="format" class="text-[11px] text-muted-foreground">{{ format }}</p>
     <pre
       v-if="preview"
       class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/60 bg-muted/40 px-2.5 py-2 font-mono text-[11px] text-muted-foreground"
-    >{{ preview }}</pre>
+      >{{ preview }}</pre
+    >
     <p v-else-if="part.state === 'running'" class="text-[11px] text-muted-foreground">Fetching…</p>
   </div>
 </template>

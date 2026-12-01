@@ -26,11 +26,7 @@ import { getVoiceSettings, type VoiceConfig } from '@/services/voice.api'
 import { useAutosave } from '@/composables/useAutosave'
 import AutosaveStatus from './AutosaveStatus.vue'
 import { useAuthStore } from '@/stores/auth'
-import {
-  getProviderConfig,
-  listProviderAccounts,
-  saveProviderConfig,
-} from '@/services/harness.api'
+import { getProviderConfig, listProviderAccounts, saveProviderConfig } from '@/services/harness.api'
 import { type ProviderConfig } from '@opencuria/client/types/harness'
 
 const authStore = useAuthStore()

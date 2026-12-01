@@ -5,17 +5,17 @@ import {
   formatEffort,
   harnessEngineLabel,
 } from "@opencuria/chat-core/harnessModels";
-import { EMPTY_CHAT, type WorkspaceChat } from "../state/workspaceChat/useWorkspaceChat";
+import {
+  EMPTY_CHAT,
+  type WorkspaceChat,
+} from "../state/workspaceChat/useWorkspaceChat";
 import { FileViewerSheet } from "../tools/files/FileViewerSheet";
 import { useChromeTopInset } from "../ui/chromeInset";
 import { Banner, NativeModal } from "../ui/primitives";
 import { pickDocuments, pickPhoto } from "../platform/pickers";
 import { ChatComposer, type ComposerWorkspace } from "./composer/ChatComposer";
 import { ChatLayout } from "./ChatLayout";
-import {
-  ChatMessages,
-  type ChatMessagesProps,
-} from "./messages/ChatMessages";
+import { ChatMessages, type ChatMessagesProps } from "./messages/ChatMessages";
 import { ModelSheet } from "./ModelSheet";
 
 export interface WorkspaceChatViewProps {

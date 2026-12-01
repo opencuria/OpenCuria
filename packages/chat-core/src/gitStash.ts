@@ -79,4 +79,3 @@ export function insertStashCommits(
   }
   return out;
 }
-

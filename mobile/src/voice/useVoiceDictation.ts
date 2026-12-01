@@ -7,7 +7,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AppState } from "react-native";
-import { chatInputCacheKey, type ChatInputScope } from "@opencuria/chat-core/chatInputCache";
+import {
+  chatInputCacheKey,
+  type ChatInputScope,
+} from "@opencuria/chat-core/chatInputCache";
 import type { VoiceClipEntry } from "@opencuria/chat-core/voiceTranscriptions";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type {

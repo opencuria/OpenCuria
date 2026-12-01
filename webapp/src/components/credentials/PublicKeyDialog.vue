@@ -51,10 +51,7 @@ function handleClose(): void {
 </script>
 
 <template>
-  <Dialog
-    :open="open"
-    @update:open="(v) => (v ? null : handleClose())"
-  >
+  <Dialog :open="open" @update:open="(v) => (v ? null : handleClose())">
     <DialogContent>
       <DialogHeader>
         <DialogTitle>SSH Public Key</DialogTitle>
@@ -64,36 +61,42 @@ function handleClose(): void {
       </DialogHeader>
 
       <DialogBody>
-      <div class="flex flex-col gap-4">
-        <div v-if="loading" class="text-sm text-muted-foreground">Loading public key...</div>
+        <div class="flex flex-col gap-4">
+          <div v-if="loading" class="text-sm text-muted-foreground">Loading public key...</div>
 
-        <div v-else-if="publicKey">
-          <div class="relative">
-            <pre
-              class="bg-muted rounded-md p-3 text-xs text-foreground font-mono break-all whitespace-pre-wrap select-all border border-border"
-            >{{ publicKey }}</pre>
-            <CopyButton
-              :text="publicKey"
-              label="public key"
-              variant="outline"
-              size="icon-sm"
-              class="absolute top-2 right-2 bg-background/80 text-muted-foreground hover:text-foreground"
-            />
+          <div v-else-if="publicKey">
+            <div class="relative">
+              <pre
+                class="bg-muted rounded-md p-3 text-xs text-foreground font-mono break-all whitespace-pre-wrap select-all border border-border"
+                >{{ publicKey }}</pre
+              >
+              <CopyButton
+                :text="publicKey"
+                label="public key"
+                variant="outline"
+                size="icon-sm"
+                class="absolute top-2 right-2 bg-background/80 text-muted-foreground hover:text-foreground"
+              />
+            </div>
+            <p class="text-xs text-muted-foreground mt-2">
+              Add this key to your Git provider (e.g. GitHub &rarr; Settings &rarr; SSH Keys) to
+              enable SSH-based repository access in workspaces.
+            </p>
           </div>
-          <p class="text-xs text-muted-foreground mt-2">
-            Add this key to your Git provider (e.g. GitHub &rarr; Settings &rarr; SSH Keys)
-            to enable SSH-based repository access in workspaces.
-          </p>
+
+          <div v-else class="text-sm text-muted-foreground">No public key available.</div>
         </div>
-
-        <div v-else class="text-sm text-muted-foreground">No public key available.</div>
-
-      </div>
       </DialogBody>
 
       <DialogFooter>
         <Button variant="outline" @click="handleClose">Close</Button>
-        <CopyButton v-if="publicKey" :text="publicKey" label="public key" variant="default" size="default">
+        <CopyButton
+          v-if="publicKey"
+          :text="publicKey"
+          label="public key"
+          variant="default"
+          size="default"
+        >
           Copy Public Key
         </CopyButton>
       </DialogFooter>

@@ -40,7 +40,6 @@ beforeEach(() => {
 afterEach(teardownDesktopSessionTest)
 
 describe('VM clipboard copying', () => {
-
   it('does not load or copy while busy or computer-use controls the desktop', async () => {
     const id = `viewer-${++count}`
     const store = useDesktopStore()

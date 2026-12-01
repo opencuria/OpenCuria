@@ -64,14 +64,19 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
     let flight = fetchFlights.get(context)
     if (!flight) {
       const generation = ++conversationsGeneration
-      flight = listHarnessConversations().then((raw) => {
-        if (generation === conversationsGeneration && context === (organizationContext())) {
-          conversations.value = raw.sort((a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime())
-        }
-        return raw
-      }).finally(() => {
-        if (fetchFlights.get(context) === flight) fetchFlights.delete(context)
-      })
+      flight = listHarnessConversations()
+        .then((raw) => {
+          if (generation === conversationsGeneration && context === organizationContext()) {
+            conversations.value = raw.sort(
+              (a, b) =>
+                new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime(),
+            )
+          }
+          return raw
+        })
+        .finally(() => {
+          if (fetchFlights.get(context) === flight) fetchFlights.delete(context)
+        })
       fetchFlights.set(context, flight)
     }
     const generation = conversationsGeneration
@@ -81,7 +86,7 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
     try {
       await flight
     } catch (e: unknown) {
-      if (generation === conversationsGeneration && context === (organizationContext())) {
+      if (generation === conversationsGeneration && context === organizationContext()) {
         error.value = e instanceof Error ? e.message : 'Failed to load conversations'
       }
     } finally {
@@ -106,15 +111,18 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
       conv.manual_unread = false
     }
     if (!force && !previousUnread && !previousManual) return true
-    const flight = markHarnessSessionRead(sessionId).then(() => true).catch(() => {
-      if (conv && conversations.value.includes(conv)) {
-        conv.unread = previousUnread
-        conv.manual_unread = previousManual
-      }
-      return false
-    }).finally(() => {
-      if (markReadFlights.get(sessionId) === flight) markReadFlights.delete(sessionId)
-    })
+    const flight = markHarnessSessionRead(sessionId)
+      .then(() => true)
+      .catch(() => {
+        if (conv && conversations.value.includes(conv)) {
+          conv.unread = previousUnread
+          conv.manual_unread = previousManual
+        }
+        return false
+      })
+      .finally(() => {
+        if (markReadFlights.get(sessionId) === flight) markReadFlights.delete(sessionId)
+      })
     markReadFlights.set(sessionId, flight)
     return flight
   }
@@ -130,14 +138,16 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
       conv.manual_unread = true
     }
 
-    const flight = markHarnessSessionUnread(sessionId).catch(() => {
-      if (conv && conversations.value.includes(conv)) {
-        conv.unread = previousUnread
-        conv.manual_unread = previousManual
-      }
-    }).finally(() => {
-      if (markUnreadFlights.get(sessionId) === flight) markUnreadFlights.delete(sessionId)
-    })
+    const flight = markHarnessSessionUnread(sessionId)
+      .catch(() => {
+        if (conv && conversations.value.includes(conv)) {
+          conv.unread = previousUnread
+          conv.manual_unread = previousManual
+        }
+      })
+      .finally(() => {
+        if (markUnreadFlights.get(sessionId) === flight) markUnreadFlights.delete(sessionId)
+      })
     markUnreadFlights.set(sessionId, flight)
     return flight
   }
@@ -188,7 +198,7 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
       const pending = fetchFlights.get(context)
       // A pre-invalidation response cannot satisfy this refresh, even if it fails.
       if (pending) await pending.catch(() => undefined)
-      if (context === (organizationContext()) && generation === conversationsGeneration) {
+      if (context === organizationContext() && generation === conversationsGeneration) {
         void fetchConversations()
       }
     }, ATTENTION_REFRESH_MS)

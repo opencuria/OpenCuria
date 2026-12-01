@@ -26,7 +26,11 @@ import {
   activeDeletionRequest,
   deletionPhaseLabel,
 } from '@opencuria/chat-core/deletionRequests'
-import type { DeletionTarget, DeletionGraph, DeletionRequest } from '@opencuria/client/types/runners'
+import type {
+  DeletionTarget,
+  DeletionGraph,
+  DeletionRequest,
+} from '@opencuria/client/types/runners'
 const props = defineProps<{ target: DeletionTarget | null; name?: string }>()
 const emit = defineEmits<{ close: []; requested: [request: DeletionRequest] }>()
 const isAdmin = () => useAuthStore().isAdmin

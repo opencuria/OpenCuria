@@ -26,7 +26,6 @@ const frame = (index: number): PointerTarget => ({
 });
 
 describe("visual recordings", () => {
-
   it("captures often while something happens and ever less while idle", () => {
     expect(frameCaptureInterval(0)).toBe(VISUAL_FRAME_INTERVAL_MS);
     expect(frameCaptureInterval(5_000)).toBe(VISUAL_FRAME_INTERVAL_MS * 2);
@@ -175,7 +174,6 @@ describe("visual recordings", () => {
 });
 
 describe("visual geometry", () => {
-
   it("accepts only canonical workspace paths", () => {
     expect(isWorkspacePath("/workspace/src/app.ts")).toBe(true);
     expect(isWorkspacePath("/workspace/../etc/passwd")).toBe(false);

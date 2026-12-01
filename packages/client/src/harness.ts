@@ -16,8 +16,14 @@ import type {
   HarnessTodo,
 } from "@opencuria/chat-core/harness";
 import type { ApiClient } from "./api";
-import type { AgentConfig, AgentConfigInput } from "@opencuria/chat-core/harnessAgents";
-import type { HarnessEngine, ProviderModel } from "@opencuria/chat-core/harnessModels";
+import type {
+  AgentConfig,
+  AgentConfigInput,
+} from "@opencuria/chat-core/harnessAgents";
+import type {
+  HarnessEngine,
+  ProviderModel,
+} from "@opencuria/chat-core/harnessModels";
 import type {
   HarnessTimeline,
   HarnessTimelineRange,
@@ -47,8 +53,7 @@ export function createHarnessApi(getApi: () => ApiClient) {
     path: string,
     body?: unknown,
     signal?: AbortSignal,
-  ): Promise<T> =>
-    getApi().request<T>(method, path, body, signal);
+  ): Promise<T> => getApi().request<T>(method, path, body, signal);
 
   return {
     listConversations: (signal?: AbortSignal) =>

@@ -11,13 +11,16 @@ function audioFixture(amplitude: number, state = 'running') {
     disconnect: vi.fn(),
   }
   const close = vi.fn().mockResolvedValue(undefined)
-  vi.stubGlobal('AudioContext', class {
-    state = state
-    resume = vi.fn().mockResolvedValue(undefined)
-    close = close
-    createMediaStreamSource = () => source
-    createAnalyser = () => analyser
-  })
+  vi.stubGlobal(
+    'AudioContext',
+    class {
+      state = state
+      resume = vi.fn().mockResolvedValue(undefined)
+      close = close
+      createMediaStreamSource = () => source
+      createAnalyser = () => analyser
+    },
+  )
   const monitor = monitorVoiceAudio({} as MediaStream)!
   return { monitor, source, analyser, close }
 }

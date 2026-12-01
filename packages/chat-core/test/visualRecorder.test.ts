@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { VISUAL_PRESS_RESULT_MS, recordingFramePath } from "../src/visualRecording";
+import {
+  VISUAL_PRESS_RESULT_MS,
+  recordingFramePath,
+} from "../src/visualRecording";
 import {
   VisualRecorder,
   type CapturedFrame,
@@ -49,7 +52,6 @@ function appScreen() {
 }
 
 describe("VisualRecorder", () => {
-
   it("points at image pixels and file lines without any screenshot", async () => {
     const { visual, at } = recorder();
     at(100);

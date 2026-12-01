@@ -4,7 +4,6 @@ import { desktopModalWidthCss } from './desktopGeometry'
 import { buildDesktopViewerUrl } from '@opencuria/chat-core/desktopSurface'
 
 describe('desktopGeometry', () => {
-
   it('associates the owning viewer without associating observers', () => {
     const url = new URL(
       buildDesktopViewerUrl('https://ws.test', '/ws/desktop/ws-1/', 'tkt', {

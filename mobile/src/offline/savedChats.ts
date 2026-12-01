@@ -4,8 +4,14 @@ import type {
   HarnessTodo,
   HarnessConversation,
 } from "@opencuria/chat-core/harness";
-import type { ConversationWorkspace, WorkspaceConversationGroup } from "@opencuria/chat-core/conversationGroups";
-import { collectAncestorSessions, collectDescendantSessionIds } from "@opencuria/chat-core/harnessSubtaskActivity";
+import type {
+  ConversationWorkspace,
+  WorkspaceConversationGroup,
+} from "@opencuria/chat-core/conversationGroups";
+import {
+  collectAncestorSessions,
+  collectDescendantSessionIds,
+} from "@opencuria/chat-core/harnessSubtaskActivity";
 import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
 import type {
   OfflineAccount,

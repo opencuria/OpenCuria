@@ -18,18 +18,19 @@ it('includes cookies when starting OAuth without changing the policy of other re
   await reconnectOAuthCredential('credential/id', 'Notion')
   await get('/ordinary/')
 
-  expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method, init?.credentials])).toEqual([
-    ['/api/v1/credential-services/service%2Fid/oauth/connect/', 'POST', 'include'],
-    ['/api/v1/credentials/credential%2Fid/oauth/reconnect/', 'POST', 'include'],
-    ['/api/v1/ordinary/', 'GET', 'same-origin'],
-  ])
-  expect(fetchMock.mock.calls.slice(0, 2).map(([, init]) => JSON.parse(init!.body as string))).toEqual([
-    { name: 'Notion', organization_credential: false }, { name: 'Notion' },
-  ])
+  expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method, init?.credentials])).toEqual(
+    [
+      ['/api/v1/credential-services/service%2Fid/oauth/connect/', 'POST', 'include'],
+      ['/api/v1/credentials/credential%2Fid/oauth/reconnect/', 'POST', 'include'],
+      ['/api/v1/ordinary/', 'GET', 'same-origin'],
+    ],
+  )
+  expect(
+    fetchMock.mock.calls.slice(0, 2).map(([, init]) => JSON.parse(init!.body as string)),
+  ).toEqual([{ name: 'Notion', organization_credential: false }, { name: 'Notion' }])
 })
 
 describe('synchronous clipboard-gesture requests', () => {
-
   it.each([
     ['denied', 401, '{"detail":"private error"}', undefined],
     ['HTTP failure', 503, '{"detail":"private error"}', undefined],
@@ -98,9 +99,7 @@ describe('abortable requests', () => {
       .mockResolvedValueOnce(response(200, { ok: true }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(
-      post('/desktop/', { intent_revision: 3 }, controller.signal),
-    ).resolves.toEqual({
+    await expect(post('/desktop/', { intent_revision: 3 }, controller.signal)).resolves.toEqual({
       ok: true,
     })
 
@@ -112,7 +111,9 @@ describe('abortable requests', () => {
       expect.objectContaining({ signal, credentials: 'same-origin' }),
     )
     expect(fetchMock).toHaveBeenNthCalledWith(
-      2, '/api/v1/auth/refresh/', expect.objectContaining({ credentials: 'same-origin' }),
+      2,
+      '/api/v1/auth/refresh/',
+      expect.objectContaining({ credentials: 'same-origin' }),
     )
     expect(fetchMock).toHaveBeenNthCalledWith(
       3,

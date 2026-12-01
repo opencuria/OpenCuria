@@ -97,7 +97,6 @@ function sharedFunctions(): Set<string> {
 }
 
 describe("client boundaries", () => {
-
   it("leaves every chat-core function to chat-core", () => {
     const shared = sharedFunctions();
     expect(shared).toContain("setMcpKind");

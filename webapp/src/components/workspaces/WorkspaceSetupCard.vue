@@ -16,10 +16,7 @@ import {
 import { usePolling } from '@/composables/usePolling'
 import { useWorkspaceImageReadiness } from '@/composables/useWorkspaceImageReadiness'
 import { loadEngineModelsCached } from '@/lib/providerCatalog'
-import {
-  HARNESS_ENGINE_CONNECTION_CHANGED_EVENT,
-  listHarnessEngines,
-} from '@/services/harness.api'
+import { HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, listHarnessEngines } from '@/services/harness.api'
 import { useAuthStore } from '@/stores/auth'
 import { useImageStore } from '@/stores/images'
 import { useRunnerStore } from '@/stores/runners'

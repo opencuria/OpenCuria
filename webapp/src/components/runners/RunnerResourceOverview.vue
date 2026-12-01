@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, toRef, watch } from 'vue'
 import { Cpu, MemoryStick, HardDrive, ChevronDown, TriangleAlert } from '@lucide/vue'
-import type { Runner, RunnerSystemMetrics, RunnerStorageRuntime } from '@opencuria/client/types/runners'
+import type {
+  Runner,
+  RunnerSystemMetrics,
+  RunnerStorageRuntime,
+} from '@opencuria/client/types/runners'
 import { RunnerStatus } from '@/types'
 import { useRunnerMetrics, resourcePercent, sampleOutdated } from '@/composables/useRunnerMetrics'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'

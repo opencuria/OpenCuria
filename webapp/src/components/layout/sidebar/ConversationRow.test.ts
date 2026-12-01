@@ -13,7 +13,8 @@ const dropdownStubs = {
   DropdownMenuItem: {
     props: ['disabled'],
     emits: ['click'],
-    template: '<button type="button" :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
+    template:
+      '<button type="button" :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
   },
 }
 
@@ -45,7 +46,6 @@ function mountRow(
 }
 
 describe('ConversationRow', () => {
-
   it('shows an unread dot for unread idle chats', () => {
     const wrapper = mountRow({ unread: true })
 
@@ -120,7 +120,10 @@ describe('ConversationRow', () => {
 
   it('closes an in-progress rename when workspace actions become disabled', async () => {
     const wrapper = mountRow()
-    await wrapper.findAll('button').find((button) => button.text() === 'Rename')!.trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Rename')!
+      .trigger('click')
     await wrapper.get('[data-testid="conversation-rename-input"]').setValue('Renamed')
     await wrapper.setProps({ actionsDisabled: true })
 

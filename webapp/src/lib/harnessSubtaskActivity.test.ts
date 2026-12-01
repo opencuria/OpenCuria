@@ -50,16 +50,12 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
 }
 
 describe('collectAncestorSessions', () => {
-
   it('walks from child to root', () => {
     const sessions = [
       makeSession({ id: 'root', parent_id: null }),
       makeSession({ id: 'child', parent_id: 'root' }),
     ]
-    expect(collectAncestorSessions('child', sessions).map((s) => s.id)).toEqual([
-      'root',
-      'child',
-    ])
+    expect(collectAncestorSessions('child', sessions).map((s) => s.id)).toEqual(['root', 'child'])
   })
 
   it('is cycle-safe', () => {
@@ -95,18 +91,13 @@ describe('isTaskToolPart', () => {
   it('detects task tools by name, input, or Subagent title', () => {
     expect(isTaskToolPart(makePart({ tool: 'task' }))).toBe(true)
     expect(isTaskToolPart(makePart({ tool: 'read' }))).toBe(false)
-    expect(
-      isTaskToolPart(makePart({ tool: undefined, input: { tool: 'task' } })),
-    ).toBe(true)
-    expect(
-      isTaskToolPart(makePart({ tool: 'read', title: 'Subagent: find renderer' })),
-    ).toBe(true)
+    expect(isTaskToolPart(makePart({ tool: undefined, input: { tool: 'task' } }))).toBe(true)
+    expect(isTaskToolPart(makePart({ tool: 'read', title: 'Subagent: find renderer' }))).toBe(true)
     expect(isTaskToolPart(makePart({ type: 'subtask' }))).toBe(false)
   })
 })
 
 describe('latestRunningChildTool', () => {
-
   it('ignores reasoning and completed tools', () => {
     const messages = [
       makeMessage([
@@ -130,18 +121,10 @@ describe('latestRunningChildTool', () => {
 
 describe('hasRunningToolOrSubtask', () => {
   it('treats running tools and subtasks as active work', () => {
-    expect(hasRunningToolOrSubtask([makePart({ type: 'tool', state: 'running' })])).toBe(
-      true,
-    )
-    expect(
-      hasRunningToolOrSubtask([makePart({ type: 'subtask', state: 'running' })]),
-    ).toBe(true)
-    expect(
-      hasRunningToolOrSubtask([makePart({ type: 'reasoning', state: 'running' })]),
-    ).toBe(false)
-    expect(
-      hasRunningToolOrSubtask([makePart({ type: 'tool', state: 'completed' })]),
-    ).toBe(false)
+    expect(hasRunningToolOrSubtask([makePart({ type: 'tool', state: 'running' })])).toBe(true)
+    expect(hasRunningToolOrSubtask([makePart({ type: 'subtask', state: 'running' })])).toBe(true)
+    expect(hasRunningToolOrSubtask([makePart({ type: 'reasoning', state: 'running' })])).toBe(false)
+    expect(hasRunningToolOrSubtask([makePart({ type: 'tool', state: 'completed' })])).toBe(false)
   })
 })
 

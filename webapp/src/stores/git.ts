@@ -66,8 +66,7 @@ const transport: GitTransport = {
   repos: (workspaceId) => getGitRepos(workspaceId),
   repo: (workspaceId, repoPath) => getGitRepo(workspaceId, repoPath),
   history: (workspaceId, repoPath, options) => getGitHistory(workspaceId, repoPath, options),
-  commitDetails: (workspaceId, repoPath, hash) =>
-    getGitCommitDetails(workspaceId, repoPath, hash),
+  commitDetails: (workspaceId, repoPath, hash) => getGitCommitDetails(workspaceId, repoPath, hash),
   operation: (workspaceId, payload) => runGitOperation(workspaceId, payload),
   commitMessage: (workspaceId, repoPath) => generateGitCommitMessage(workspaceId, repoPath),
   fileContent: (workspaceId, repoPath, path, revision) =>
@@ -337,8 +336,7 @@ export const useGitStore = defineStore('git', () => {
       controller?.refresh(options) ?? Promise.resolve(false),
     fetchAndRefresh: () => controller?.fetchAndRefresh() ?? Promise.resolve(),
     loadMoreHistory: (branch?: string) => controller?.loadMoreHistory(branch) ?? Promise.resolve(),
-    generateCommitMessage: () =>
-      controller?.generateCommitMessage() ?? Promise.resolve(null),
+    generateCommitMessage: () => controller?.generateCommitMessage() ?? Promise.resolve(null),
     selectRepo: (id: string) => controller?.selectRepo(id),
     // view actions
     openDiff,

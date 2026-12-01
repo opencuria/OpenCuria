@@ -184,14 +184,12 @@ const menuStubs = {
   DropdownMenuLabel: { template: '<div data-stub="dropdown-menu-label"><slot /></div>' },
   DropdownMenuItem: {
     emits: ['select'],
-    template: '<button type="button" role="menuitem" @click="$emit(\'select\', $event)"><slot /></button>',
+    template:
+      '<button type="button" role="menuitem" @click="$emit(\'select\', $event)"><slot /></button>',
   },
 }
 
-function mountEditor(
-  plugin: Plugin | null,
-  stubs: Record<string, object> = {},
-): VueWrapper {
+function mountEditor(plugin: Plugin | null, stubs: Record<string, object> = {}): VueWrapper {
   setActivePinia(createPinia())
   return mount(PluginEditorDialog, {
     props: { open: true, plugin },
@@ -270,7 +268,9 @@ function offeredCredentials(wrapper: VueWrapper, index: number): string[] {
   if (!label) return []
   expect(label.textContent?.trim()).toBe('Use a credential')
   return variableMenu(wrapper, index)
-    .filter((item) => label.compareDocumentPosition(item.element) & Node.DOCUMENT_POSITION_FOLLOWING)
+    .filter(
+      (item) => label.compareDocumentPosition(item.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    )
     .map(entryName)
 }
 
@@ -351,9 +351,9 @@ describe('PluginEditorDialog', () => {
     )
     expect(wrapper.emitted('update:open')).toBeUndefined()
     expect(wrapper.emitted('saved')).toBeUndefined()
-    expect(
-      (wrapper.get('[data-testid="plugin-name"]').element as HTMLInputElement).value,
-    ).toBe('Updated plugin')
+    expect((wrapper.get('[data-testid="plugin-name"]').element as HTMLInputElement).value).toBe(
+      'Updated plugin',
+    )
 
     await save(wrapper)
     expect(pluginStoreMock.updatePlugin).toHaveBeenCalledTimes(2)
@@ -515,9 +515,9 @@ describe('PluginEditorDialog', () => {
     authMock.isAdmin = true
     const wrapper = mountEditor(null)
     await wrapper.get('[data-testid="plugin-name"]').setValue('Team tools')
-    expect(
-      wrapper.get('[data-testid="plugin-scope-personal"]').attributes('data-state'),
-    ).toBe('active')
+    expect(wrapper.get('[data-testid="plugin-scope-personal"]').attributes('data-state')).toBe(
+      'active',
+    )
     await selectTab(wrapper, 'plugin-scope-organization')
     await save(wrapper)
     expect(created()).toMatchObject({ name: 'Team tools', scope: 'organization' })
@@ -572,7 +572,13 @@ describe('PluginEditorDialog', () => {
         },
       ],
       credential_requirements: [
-        { key: 'api_key', description: '', required: true, service_id: 'svc-1', credential_id: null },
+        {
+          key: 'api_key',
+          description: '',
+          required: true,
+          service_id: 'svc-1',
+          credential_id: null,
+        },
       ],
     })
   })
@@ -703,7 +709,12 @@ describe('PluginEditorDialog credentials', () => {
   it('lets a further credential always use one credential of its service', async () => {
     credentialStoreMock.credentials = [
       credential({ id: 'cred-pw', name: 'Work Playwright' }),
-      credential({ id: 'cred-gh', name: 'Work GitHub', service_id: 'svc-gh', service_name: 'GitHub' }),
+      credential({
+        id: 'cred-gh',
+        name: 'Work GitHub',
+        service_id: 'svc-gh',
+        service_name: 'GitHub',
+      }),
     ]
     const wrapper = mountEditor(makePlugin())
     await flushPromises()
@@ -720,7 +731,13 @@ describe('PluginEditorDialog credentials', () => {
     await choose(wrapper, 'plugin-requirement-credential-0', 'cred-pw')
     await save(wrapper)
     expect(updated().credential_requirements).toEqual([
-      { key: 'api_key', description: '', required: true, service_id: 'svc-1', credential_id: 'cred-pw' },
+      {
+        key: 'api_key',
+        description: '',
+        required: true,
+        service_id: 'svc-1',
+        credential_id: 'cred-pw',
+      },
     ])
   })
 

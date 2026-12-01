@@ -156,7 +156,10 @@
           return response;
         },
         function (error) {
-          done(0, text(error).slice(0, MAX_MESSAGE) || "Network request failed");
+          done(
+            0,
+            text(error).slice(0, MAX_MESSAGE) || "Network request failed",
+          );
           throw error;
         },
       );
@@ -175,14 +178,21 @@
 
   // Uncaught errors, before React Native's own handler shows or reports them.
   var errors = g.ErrorUtils;
-  if (!state.errors && errors && typeof errors.getGlobalHandler === "function") {
+  if (
+    !state.errors &&
+    errors &&
+    typeof errors.getGlobalHandler === "function"
+  ) {
     state.errors = true;
     var previous = errors.getGlobalHandler();
     errors.setGlobalHandler(function (error, isFatal) {
       report({
         kind: "error",
         level: "error",
-        message: ((isFatal ? "Fatal: " : "") + text(error)).slice(0, MAX_MESSAGE),
+        message: ((isFatal ? "Fatal: " : "") + text(error)).slice(
+          0,
+          MAX_MESSAGE,
+        ),
       });
       if (typeof previous === "function") return previous(error, isFatal);
     });

@@ -75,7 +75,6 @@ function mountHeader(props: Record<string, unknown> = {}) {
 }
 
 describe('WorkspaceChatHeader', () => {
-
   it('renames the workspace inline', async () => {
     const wrapper = mountHeader()
     await wrapper.find('[data-testid="workspace-chat-header-name"]').trigger('click')

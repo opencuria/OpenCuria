@@ -61,7 +61,9 @@ function basename(path: string): string {
 
 /** Recognize the stable product tool identity, including persisted calls. */
 export function isComputerUseTool(part: HarnessPart): boolean {
-  return /^mcp_computer-use_cua_repl_js(?:_reset)?$/.test(resolveToolName(part));
+  return /^mcp_computer-use_cua_repl_js(?:_reset)?$/.test(
+    resolveToolName(part),
+  );
 }
 
 /** Compact one-line summary for computer-use tool arguments. */

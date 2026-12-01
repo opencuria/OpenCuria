@@ -189,7 +189,9 @@ onMounted(start)
       <UsageMeter :percent="cpuPercent" label="CPU used" />
     </section>
 
-    <div class="flex flex-col gap-0.5 border-t border-border pt-3 text-[11px] text-muted-foreground">
+    <div
+      class="flex flex-col gap-0.5 border-t border-border pt-3 text-[11px] text-muted-foreground"
+    >
       <span data-testid="workspace-status-allocation">{{ allocation }}</span>
       <span v-if="diskAgeLabel" data-testid="workspace-status-age">{{ diskAgeLabel }}</span>
     </div>

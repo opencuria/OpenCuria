@@ -100,41 +100,46 @@ export const useProcessesStore = defineStore('processes', () => {
     loadingByWorkspace.value[workspaceId] = true
     activeFetchKeys.set(workspaceId, key)
     errorByWorkspace.value[workspaceId] = null
-    flight = (options.live
-      ? workspacesApi.listLiveProcesses(workspaceId)
-      : workspacesApi.listProcesses(workspaceId)
-    ).then((rows) => {
-      if (
-        fetchGenerations.get(key) === generation &&
-        workspaceFetchGenerations.get(workspaceId) === workspaceGeneration
-      ) {
-        processesByWorkspace.value[workspaceId] = mergeFetchedProcesses(
-          workspaceId,
-          processesByWorkspace.value[workspaceId] ?? [],
-          rows,
-          mutationSnapshot,
-        )
-      }
-      return rows
-    }).catch((e: unknown) => {
-      if (
-        fetchGenerations.get(key) === generation &&
-        workspaceFetchGenerations.get(workspaceId) === workspaceGeneration
-      ) {
-        errorByWorkspace.value[workspaceId] = e instanceof Error ? e.message : 'Failed to load processes'
-      }
-      return []
-    }).finally(() => {
-      if (fetchFlights.get(key) === flight) fetchFlights.delete(key)
-      if (
-        fetchGenerations.get(key) === generation &&
-        workspaceFetchGenerations.get(workspaceId) === workspaceGeneration &&
-        activeFetchKeys.get(workspaceId) === key
-      ) {
-        loadingByWorkspace.value[workspaceId] = false
-        activeFetchKeys.delete(workspaceId)
-      }
-    })
+    flight = (
+      options.live
+        ? workspacesApi.listLiveProcesses(workspaceId)
+        : workspacesApi.listProcesses(workspaceId)
+    )
+      .then((rows) => {
+        if (
+          fetchGenerations.get(key) === generation &&
+          workspaceFetchGenerations.get(workspaceId) === workspaceGeneration
+        ) {
+          processesByWorkspace.value[workspaceId] = mergeFetchedProcesses(
+            workspaceId,
+            processesByWorkspace.value[workspaceId] ?? [],
+            rows,
+            mutationSnapshot,
+          )
+        }
+        return rows
+      })
+      .catch((e: unknown) => {
+        if (
+          fetchGenerations.get(key) === generation &&
+          workspaceFetchGenerations.get(workspaceId) === workspaceGeneration
+        ) {
+          errorByWorkspace.value[workspaceId] =
+            e instanceof Error ? e.message : 'Failed to load processes'
+        }
+        return []
+      })
+      .finally(() => {
+        if (fetchFlights.get(key) === flight) fetchFlights.delete(key)
+        if (
+          fetchGenerations.get(key) === generation &&
+          workspaceFetchGenerations.get(workspaceId) === workspaceGeneration &&
+          activeFetchKeys.get(workspaceId) === key
+        ) {
+          loadingByWorkspace.value[workspaceId] = false
+          activeFetchKeys.delete(workspaceId)
+        }
+      })
     fetchFlights.set(key, flight)
     await flight
   }
@@ -220,21 +225,22 @@ export const useProcessesStore = defineStore('processes', () => {
   ): WorkspaceProcess[] {
     const currentById = new Map(current.map((process) => [process.id, process]))
     const fetchedIds = new Set(fetched.map((process) => process.id))
-    const merged = fetched.map((process) => {
-      const current = currentById.get(process.id)
-      const mutationKey = processMutationKey(workspaceId, process.id)
-      const currentVersion = processMutationVersions.get(mutationKey) ?? 0
-      const mutatedSinceRequest = currentVersion > (mutationSnapshot.get(mutationKey) ?? 0)
-      if (mutatedSinceRequest && removedProcessVersions.get(mutationKey) === currentVersion) {
-        return null
-      }
-      return mutatedSinceRequest && current ? current : process
-    }).filter((process): process is WorkspaceProcess => process !== null)
+    const merged = fetched
+      .map((process) => {
+        const current = currentById.get(process.id)
+        const mutationKey = processMutationKey(workspaceId, process.id)
+        const currentVersion = processMutationVersions.get(mutationKey) ?? 0
+        const mutatedSinceRequest = currentVersion > (mutationSnapshot.get(mutationKey) ?? 0)
+        if (mutatedSinceRequest && removedProcessVersions.get(mutationKey) === currentVersion) {
+          return null
+        }
+        return mutatedSinceRequest && current ? current : process
+      })
+      .filter((process): process is WorkspaceProcess => process !== null)
     for (const current of currentById.values()) {
       const mutationKey = processMutationKey(workspaceId, current.id)
       const mutatedSinceRequest =
-        (processMutationVersions.get(mutationKey) ?? 0) >
-        (mutationSnapshot.get(mutationKey) ?? 0)
+        (processMutationVersions.get(mutationKey) ?? 0) > (mutationSnapshot.get(mutationKey) ?? 0)
       const currentVersion = processMutationVersions.get(mutationKey) ?? 0
       const removedSinceRequest =
         mutatedSinceRequest && removedProcessVersions.get(mutationKey) === currentVersion
@@ -286,7 +292,10 @@ export const useProcessesStore = defineStore('processes', () => {
         pid: event.pid,
         ...(event.log_path !== undefined ? { log_path: event.log_path } : {}),
         ...(event.run_count !== undefined ? { run_count: event.run_count } : {}),
-        ended_at: nextStatus === 'running' ? current.ended_at : (current.ended_at ?? new Date().toISOString()),
+        ended_at:
+          nextStatus === 'running'
+            ? current.ended_at
+            : (current.ended_at ?? new Date().toISOString()),
         updated_at: new Date().toISOString(),
       }
       if (next.kind === ProcessKind.TEMP && nextStatus !== 'running') {

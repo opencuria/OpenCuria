@@ -99,7 +99,8 @@ describe('harness store pending gate hydration', () => {
     const store = useHarnessStore()
     store.sessions = [makeSession()]
     store.setActiveSession('session-1')
-    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
+    listPartsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
       session: makeSession(),
       messages: [],
       permissions: [makePermission()],
@@ -121,7 +122,8 @@ describe('harness store pending gate hydration', () => {
     store.handlePermissionRequired(
       makePermission({ request_id: 'other-perm', session_id: 'session-2' }),
     )
-    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
+    listPartsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
       session: makeSession(),
       messages: [],
       permissions: [makePermission()],
@@ -159,7 +161,8 @@ describe('harness store pending gate hydration', () => {
     saveQuestionInputCache(childDraftKey, draft)
     // Stopped elsewhere while the socket was down: the root's authoritative
     // timeline (which covers descendants) no longer lists the subagent gates.
-    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
+    listPartsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
       session: makeSession({ status: 'idle' }),
       messages: [],
       permissions: [],
@@ -257,7 +260,8 @@ describe('harness store pending gate hydration', () => {
     for (const cacheKey of [pendingKey, staleKey, otherSessionKey]) {
       saveQuestionInputCache(cacheKey, draft)
     }
-    listPartsMock.mockResolvedValueOnce({ ...emptyTimeline,
+    listPartsMock.mockResolvedValueOnce({
+      ...emptyTimeline,
       session: makeSession(),
       messages: [],
       questions: [makeQuestion({ request_id: 'pending' })],

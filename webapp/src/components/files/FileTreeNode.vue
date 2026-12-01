@@ -2,9 +2,7 @@
 import { computed } from 'vue'
 import type { FileNode } from '@/types'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
-import {
-  ChevronRight,
-} from '@lucide/vue'
+import { ChevronRight } from '@lucide/vue'
 import WorkspaceFileIcon from '@/components/files/WorkspaceFileIcon.vue'
 
 const props = defineProps<{

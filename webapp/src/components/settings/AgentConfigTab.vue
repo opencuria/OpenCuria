@@ -35,11 +35,7 @@ import {
 import { invalidateAgentConfigs, loadAgentConfigsCached } from '@/lib/agentConfigs'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { loadProviderModelsCached } from '@/lib/providerCatalog'
-import {
-  getSubagentConfig,
-  saveSubagentConfig,
-  saveAgentConfigs,
-} from '@/services/harness.api'
+import { getSubagentConfig, saveSubagentConfig, saveAgentConfigs } from '@/services/harness.api'
 import { useAutosave } from '@/composables/useAutosave'
 import AutosaveStatus from './AutosaveStatus.vue'
 

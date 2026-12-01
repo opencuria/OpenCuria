@@ -5,5 +5,7 @@ export const digestStringAsync = async (
   algorithm: string,
   value: string,
 ): Promise<string> =>
-  createHash(algorithm.replace("-", "").toLowerCase()).update(value).digest("hex");
+  createHash(algorithm.replace("-", "").toLowerCase())
+    .update(value)
+    .digest("hex");
 export { randomUUID };

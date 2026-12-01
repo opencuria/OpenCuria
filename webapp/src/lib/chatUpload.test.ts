@@ -47,5 +47,4 @@ describe('chatUpload', () => {
     expect(getDroppedFiles(drop)).toEqual([file])
     expect(getDroppedFiles({} as DragEvent)).toEqual([])
   })
-
 })

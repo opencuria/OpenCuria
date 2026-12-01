@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from "react";
 import type { Organization } from "@opencuria/client/types/account";
 import { formatMinutesAsDuration } from "@opencuria/chat-core/workspaceLifecycle";
-import type { NativeFormRow, NativeFormSection } from "../../ui/NativeForm.types";
+import type {
+  NativeFormRow,
+  NativeFormSection,
+} from "../../ui/NativeForm.types";
 import { useResource } from "../resources";
 import { useSettings } from "../SettingsContext";
 import { SettingsPage } from "../SettingsPage";

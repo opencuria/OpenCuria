@@ -1,15 +1,15 @@
 // Test boundary for UIKit/SwiftUI/Compose controls. Native rendering is verified
 // in the development build; component tests exercise application decisions.
-const React = require('react')
-const { Pressable, Text, TextInput, View } = require('react-native')
-const h = React.createElement
+const React = require("react");
+const { Pressable, Text, TextInput, View } = require("react-native");
+const h = React.createElement;
 
 exports.Button = ({ title, icon, busy, disabled, ...props }) =>
   h(
     Pressable,
     {
       ...props,
-      accessibilityRole: 'button',
+      accessibilityRole: "button",
       accessibilityLabel: props.accessibilityLabel ?? title,
       disabled: disabled || busy,
       accessibilityState: {
@@ -19,13 +19,13 @@ exports.Button = ({ title, icon, busy, disabled, ...props }) =>
     },
     icon,
     h(Text, null, busy ? `${title}…` : title),
-  )
+  );
 exports.IconButton = ({ icon, symbol, label, disabled, ...props }) =>
   h(
     Pressable,
     {
       ...props,
-      accessibilityRole: 'button',
+      accessibilityRole: "button",
       accessibilityLabel: label,
       disabled,
       accessibilityState: {
@@ -34,10 +34,10 @@ exports.IconButton = ({ icon, symbol, label, disabled, ...props }) =>
       },
     },
     icon,
-  )
-exports.NativeAction = (props) => h(Pressable, props)
+  );
+exports.NativeAction = (props) => h(Pressable, props);
 exports.NativeScreen = ({ title, left, right, children }) =>
-  h(View, null, h(Text, null, title), left, right, children)
+  h(View, null, h(Text, null, title), left, right, children);
 exports.MediaViewerFrame = ({
   title,
   chromeVisible,
@@ -52,53 +52,58 @@ exports.MediaViewerFrame = ({
     chromeVisible
       ? h(
           View,
-          { testID: 'media-viewer-bar' },
+          { testID: "media-viewer-bar" },
           h(
             Pressable,
-            { accessibilityRole: 'button', accessibilityLabel: 'Back', onPress: onBack },
-            h(Text, null, 'Back'),
+            {
+              accessibilityRole: "button",
+              accessibilityLabel: "Back",
+              onPress: onBack,
+            },
+            h(Text, null, "Back"),
           ),
           h(Text, null, title),
           h(
             Pressable,
             {
-              accessibilityRole: 'button',
-              accessibilityLabel: 'Share',
+              accessibilityRole: "button",
+              accessibilityLabel: "Share",
               disabled: shareDisabled,
               accessibilityState: { disabled: Boolean(shareDisabled) },
               onPress: onShare,
             },
-            h(Text, null, 'Share'),
+            h(Text, null, "Share"),
           ),
         )
       : null,
     children,
-  )
-exports.ComposerSurface = ({ children }) => h(View, null, children)
-exports.ComposerSheetSurface = ({ children, style }) => h(View, { style }, children)
-exports.ComposerSheetPeek = ({ style }) => h(View, { style })
-exports.composerSheetsFloat = false
+  );
+exports.ComposerSurface = ({ children }) => h(View, null, children);
+exports.ComposerSheetSurface = ({ children, style }) =>
+  h(View, { style }, children);
+exports.ComposerSheetPeek = ({ style }) => h(View, { style });
+exports.composerSheetsFloat = false;
 exports.NativeTextField = React.forwardRef(
   ({ label, grouped, trailingAction, ...props }, ref) => {
     const input = h(TextInput, {
       ...props,
       accessibilityLabel: props.accessibilityLabel ?? label,
       ref,
-    })
-    if (!trailingAction) return input
+    });
+    if (!trailingAction) return input;
     return h(
       View,
       null,
       input,
       h(Pressable, {
-        accessibilityRole: 'button',
+        accessibilityRole: "button",
         accessibilityLabel: trailingAction.label,
         testID: trailingAction.testID,
         onPress: trailingAction.onPress,
       }),
-    )
+    );
   },
-)
+);
 
 exports.NativePicker = ({
   label,
@@ -116,7 +121,7 @@ exports.NativePicker = ({
         Pressable,
         {
           key: option.value,
-          accessibilityRole: 'button',
+          accessibilityRole: "button",
           accessibilityLabel: option.label,
           disabled: disabled || option.disabled,
           accessibilityState: {
@@ -128,27 +133,27 @@ exports.NativePicker = ({
         h(Text, null, option.label),
       ),
     ),
-  )
+  );
 exports.NativeSegmentedPicker = ({ label, value, options, onChange, testID }) =>
   h(
     View,
-    { testID, accessibilityRole: 'radiogroup', accessibilityLabel: label },
+    { testID, accessibilityRole: "radiogroup", accessibilityLabel: label },
     ...options.map((option) =>
       h(
         Pressable,
         {
           key: option.value,
-          accessibilityRole: 'radio',
+          accessibilityRole: "radio",
           accessibilityLabel: option.accessibilityLabel ?? option.label,
           accessibilityState: { checked: value === option.value },
           onPress: () => {
-            if (option.value !== value) onChange(option.value)
+            if (option.value !== value) onChange(option.value);
           },
         },
         h(Text, null, option.label),
       ),
     ),
-  )
+  );
 exports.OPTION_ROW = {
   inset: 14,
   indicator: 22,
@@ -156,7 +161,7 @@ exports.OPTION_ROW = {
   minHeight: 48,
   fontSize: 17,
   lineHeight: 22,
-}
+};
 exports.NativeOption = ({
   label,
   description,
@@ -168,15 +173,15 @@ exports.NativeOption = ({
   h(
     Pressable,
     {
-      accessibilityRole: multiple ? 'checkbox' : 'radio',
-      accessibilityLabel: [label, description].filter(Boolean).join(', '),
+      accessibilityRole: multiple ? "checkbox" : "radio",
+      accessibilityLabel: [label, description].filter(Boolean).join(", "),
       accessibilityState: { checked: selected, disabled: Boolean(disabled) },
       disabled,
       onPress,
     },
     h(Text, null, label),
     description ? h(Text, null, description) : null,
-  )
+  );
 
 exports.NativeMenu = ({
   children,
@@ -188,7 +193,7 @@ exports.NativeMenu = ({
   testID,
   style,
 }) => {
-  const [open, setOpen] = React.useState(false)
+  const [open, setOpen] = React.useState(false);
   return h(
     View,
     { style },
@@ -196,9 +201,9 @@ exports.NativeMenu = ({
       Pressable,
       {
         testID,
-        accessibilityRole: 'button',
+        accessibilityRole: "button",
         accessibilityLabel: accessibilityLabel ?? label,
-        [longPress ? 'onLongPress' : 'onPress']: () => setOpen(true),
+        [longPress ? "onLongPress" : "onPress"]: () => setOpen(true),
       },
       children,
     ),
@@ -208,40 +213,54 @@ exports.NativeMenu = ({
             Pressable,
             {
               key: action.id,
-              accessibilityRole: 'button',
+              accessibilityRole: "button",
               accessibilityLabel: action.title,
               disabled: action.disabled,
               onPress: () => {
-                setOpen(false)
-                onSelect(action.id)
+                setOpen(false);
+                onSelect(action.id);
               },
             },
             h(Text, null, action.title),
           ),
         )
       : []),
-  )
-}
+  );
+};
 
-exports.NativeContextMenu = ({ children, label, actions, onSelect, fitContent }) => {
-  const [open, setOpen] = React.useState(false)
-  if (fitContent) return h(
-    View,
-    null,
-    children(() => setOpen(true)),
-    open ? h(Text, { accessibilityRole: 'header' }, label) : null,
-    ...(open ? actions.map((action) => h(
-      Pressable,
-      {
-        key: action.id,
-        accessibilityRole: 'button',
-        accessibilityLabel: action.title,
-        disabled: action.disabled,
-        onPress: () => { setOpen(false); onSelect(action.id) },
-      },
-      h(Text, null, action.title),
-    )) : []),
-  )
+exports.NativeContextMenu = ({
+  children,
+  label,
+  actions,
+  onSelect,
+  fitContent,
+}) => {
+  const [open, setOpen] = React.useState(false);
+  if (fitContent)
+    return h(
+      View,
+      null,
+      children(() => setOpen(true)),
+      open ? h(Text, { accessibilityRole: "header" }, label) : null,
+      ...(open
+        ? actions.map((action) =>
+            h(
+              Pressable,
+              {
+                key: action.id,
+                accessibilityRole: "button",
+                accessibilityLabel: action.title,
+                disabled: action.disabled,
+                onPress: () => {
+                  setOpen(false);
+                  onSelect(action.id);
+                },
+              },
+              h(Text, null, action.title),
+            ),
+          )
+        : []),
+    );
   return h(
     View,
     null,
@@ -249,10 +268,10 @@ exports.NativeContextMenu = ({ children, label, actions, onSelect, fitContent })
     h(
       exports.NativeMenu,
       { label: `Actions for ${label}`, actions, onSelect },
-      h(Text, null, 'More'),
+      h(Text, null, "More"),
     ),
-  )
-}
+  );
+};
 
 exports.NativeList = ({ sections }) =>
   h(
@@ -267,8 +286,8 @@ exports.NativeList = ({ sections }) =>
             ? h(
                 Pressable,
                 {
-                  accessibilityRole: 'button',
-                  accessibilityLabel: `${section.expanded ? 'Collapse' : 'Expand'} workspace ${section.title}`,
+                  accessibilityRole: "button",
+                  accessibilityLabel: `${section.expanded ? "Collapse" : "Expand"} workspace ${section.title}`,
                   onPress: () => section.onExpandedChange(!section.expanded),
                 },
                 h(Text, null, section.title),
@@ -279,7 +298,7 @@ exports.NativeList = ({ sections }) =>
           ? h(
               Pressable,
               {
-                accessibilityRole: 'button',
+                accessibilityRole: "button",
                 accessibilityLabel: `Open workspace ${section.title}`,
                 onPress: section.onPress,
               },
@@ -297,10 +316,10 @@ exports.NativeList = ({ sections }) =>
                       Pressable,
                       {
                         testID: row.testID ?? row.id,
-                        accessibilityRole: 'button',
+                        accessibilityRole: "button",
                         accessibilityLabel: [row.title, row.subtitle]
                           .filter(Boolean)
-                          .join(', '),
+                          .join(", "),
                         accessibilityState: {
                           disabled: Boolean(row.disabled),
                           selected: Boolean(row.selected),
@@ -320,14 +339,14 @@ exports.NativeList = ({ sections }) =>
                         actions: row.actions,
                         onSelect: row.onAction,
                       },
-                      h(Text, null, 'More'),
+                      h(Text, null, "More"),
                     )
                   : null,
               ),
             )),
       ),
     ),
-  )
+  );
 
 exports.Drawer = ({
   visible,
@@ -350,17 +369,17 @@ exports.Drawer = ({
       ? h(exports.IconButton, {
           label: `Back to ${detail.backTitle}`,
           onPress: detail.onBack,
-          testID: 'chat-back',
+          testID: "chat-back",
         })
       : h(exports.IconButton, {
-          label: 'Open sidebar',
+          label: "Open sidebar",
           onPress: onOpen,
-          testID: 'main-menu',
+          testID: "main-menu",
         }),
     detail
       ? h(
           View,
-          { testID: 'chat-detail-title' },
+          { testID: "chat-detail-title" },
           h(Text, null, detail.title),
           h(Text, null, detail.subtitle),
         )
@@ -368,18 +387,18 @@ exports.Drawer = ({
     detail
       ? null
       : h(exports.Button, {
-          title: 'New chat',
+          title: "New chat",
           onPress: onCreate,
           disabled: !canCreate,
-          testID: 'new-chat',
+          testID: "new-chat",
         }),
     detail
       ? null
       : h(exports.IconButton, {
-          label: 'Git, Terminal & Files',
+          label: "Git, Terminal & Files",
           onPress: onTools,
           disabled: !canOpenTools,
-          testID: 'workspace-tools',
+          testID: "workspace-tools",
         }),
     h(
       exports.NativeMenu,
@@ -387,25 +406,25 @@ exports.Drawer = ({
         label: `More for ${title}`,
         actions: menuActions,
         onSelect: onMenuAction,
-        testID: 'chat-menu',
+        testID: "chat-menu",
       },
-      h(Text, null, 'More'),
+      h(Text, null, "More"),
     ),
     h(
       View,
       {
-        testID: 'conversation-drawer',
+        testID: "conversation-drawer",
         accessibilityElementsHidden: !visible,
-        importantForAccessibility: visible ? 'auto' : 'no-hide-descendants',
-        style: { display: visible ? 'flex' : 'none' },
+        importantForAccessibility: visible ? "auto" : "no-hide-descendants",
+        style: { display: visible ? "flex" : "none" },
       },
       navigation,
     ),
     children,
-  )
+  );
 
 exports.NativeSheet = ({ visible, children, testID }) =>
-  visible ? h(View, { testID }, children) : null
+  visible ? h(View, { testID }, children) : null;
 
 exports.ModalFrame = ({
   title,
@@ -422,7 +441,7 @@ exports.ModalFrame = ({
     null,
     h(Text, null, title),
     onClose
-      ? h(exports.IconButton, { label: 'Close', onPress: onClose })
+      ? h(exports.IconButton, { label: "Close", onPress: onClose })
       : null,
     search
       ? h(TextInput, {
@@ -444,49 +463,52 @@ exports.ModalFrame = ({
       ? h(
           exports.NativeMenu,
           { label: `More for ${title}`, actions, onSelect: onAction },
-          h(Text, null, 'More'),
+          h(Text, null, "More"),
         )
       : null,
     // Native bars are not siblings of the modal content's accessibility root.
     h(View, null, form ? exports.NativeForm(form) : null, children),
-  )
+  );
 
 const WEEKDAY_NAMES = [
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-  'Sunday',
-]
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+];
 
 // Link rows push through the settings navigator, as NavigationLink does.
 function LinkRow({ row }) {
-  const { useFormNavigation } = require('../src/ui/formNavigation')
-  const navigation = useFormNavigation()
+  const { useFormNavigation } = require("../src/ui/formNavigation");
+  const navigation = useFormNavigation();
   return h(
     Pressable,
     {
       testID: row.testID ?? row.id,
-      accessibilityRole: 'link',
+      accessibilityRole: "link",
       accessibilityLabel: [row.title, row.subtitle, row.value]
         .filter(Boolean)
-        .join(', '),
-      accessibilityState: { disabled: Boolean(row.disabled), busy: Boolean(row.busy) },
+        .join(", "),
+      accessibilityState: {
+        disabled: Boolean(row.disabled),
+        busy: Boolean(row.busy),
+      },
       disabled: row.disabled,
       onPress: () => navigation?.push(row.route),
     },
     h(Text, null, row.title),
     row.subtitle ? h(Text, null, row.subtitle) : null,
     row.value ? h(Text, null, row.value) : null,
-  )
+  );
 }
 
 function formRow(row) {
-  const key = row.id
+  const key = row.id;
   switch (row.kind) {
-    case 'item': {
+    case "item": {
       const menu = [
         ...(row.leadingSwipe ?? []),
         ...(row.actions ?? []),
@@ -494,7 +516,7 @@ function formRow(row) {
       ].filter(
         (action, index, all) =>
           all.findIndex((entry) => entry.id === action.id) === index,
-      )
+      );
       return h(
         View,
         { key },
@@ -502,14 +524,14 @@ function formRow(row) {
           Pressable,
           {
             testID: row.testID ?? row.id,
-            accessibilityRole: 'button',
+            accessibilityRole: "button",
             accessibilityLabel: [
-              [row.leadingText, row.leadingCaption].filter(Boolean).join(' '),
+              [row.leadingText, row.leadingCaption].filter(Boolean).join(" "),
               row.title,
               row.subtitle,
             ]
               .filter(Boolean)
-              .join(', '),
+              .join(", "),
             accessibilityState: {
               disabled: Boolean(row.disabled || !row.onPress),
               selected: Boolean(row.selected),
@@ -554,12 +576,12 @@ function formRow(row) {
                 actions: menu,
                 onSelect: row.onAction,
               },
-              h(Text, null, 'More'),
+              h(Text, null, "More"),
             )
           : null,
-      )
+      );
     }
-    case 'header':
+    case "header":
       return h(
         View,
         { key, testID: row.testID ?? row.id },
@@ -574,18 +596,18 @@ function formRow(row) {
             onPress: () => row.onAction(action.id),
           }),
         ),
-      )
-    case 'link':
-      return h(LinkRow, { key, row })
-    case 'profile':
+      );
+    case "link":
+      return h(LinkRow, { key, row });
+    case "profile":
       return h(
         View,
         { key, testID: row.testID ?? row.id, accessibilityLabel: row.title },
         h(Text, null, row.initials),
         h(Text, null, row.title),
         row.subtitle ? h(Text, null, row.subtitle) : null,
-      )
-    case 'card':
+      );
+    case "card":
       return h(
         View,
         { key },
@@ -608,8 +630,8 @@ function formRow(row) {
               },
               h(Text, null, row.actionTitle),
             ),
-      )
-    case 'text':
+      );
+    case "text":
       return h(TextInput, {
         key,
         testID: row.testID ?? row.id,
@@ -620,14 +642,14 @@ function formRow(row) {
         secureTextEntry: Boolean(row.secure),
         onChangeText: row.onChange,
         onSubmitEditing: row.onSubmit,
-      })
-    case 'toggle':
+      });
+    case "toggle":
       return h(
         Pressable,
         {
           key,
           testID: row.testID ?? row.id,
-          accessibilityRole: 'switch',
+          accessibilityRole: "switch",
           accessibilityLabel: row.label,
           accessibilityHint: row.subtitle,
           accessibilityState: {
@@ -639,8 +661,8 @@ function formRow(row) {
         },
         h(Text, null, row.label),
         row.subtitle ? h(Text, null, row.subtitle) : null,
-      )
-    case 'picker':
+      );
+    case "picker":
       return exports.NativePicker({
         key,
         label: row.label,
@@ -649,8 +671,8 @@ function formRow(row) {
         testID: row.testID ?? row.id,
         options: row.groups.flatMap((group) => group.options),
         onChange: row.onChange,
-      })
-    case 'stepper':
+      });
+    case "stepper":
       return h(
         View,
         { key, testID: row.testID ?? row.id },
@@ -665,23 +687,27 @@ function formRow(row) {
           disabled: row.disabled || row.value >= row.max,
           onPress: () => row.onChange(Math.min(row.max, row.value + row.step)),
         }),
-      )
-    case 'value':
+      );
+    case "value":
       return row.onPress
         ? h(
             Pressable,
             {
               key,
               testID: row.testID ?? row.id,
-              accessibilityRole: 'button',
+              accessibilityRole: "button",
               accessibilityLabel: `${row.label}, ${row.value}`,
               disabled: row.disabled,
               onPress: row.onPress,
             },
             h(Text, null, `${row.label}: ${row.value}`),
           )
-        : h(Text, { key, testID: row.testID ?? row.id }, `${row.label}: ${row.value}`)
-    case 'segmented':
+        : h(
+            Text,
+            { key, testID: row.testID ?? row.id },
+            `${row.label}: ${row.value}`,
+          );
+    case "segmented":
       return h(
         View,
         { key },
@@ -692,8 +718,8 @@ function formRow(row) {
           onChange: row.onChange,
           testID: row.testID ?? row.id,
         }),
-      )
-    case 'weekdays':
+      );
+    case "weekdays":
       return h(
         View,
         {
@@ -704,13 +730,13 @@ function formRow(row) {
         h(Text, null, row.label),
         row.summary ? h(Text, null, row.summary) : null,
         ...WEEKDAY_NAMES.map((name, day) => {
-          const on = row.value.includes(day)
+          const on = row.value.includes(day);
           return h(
             Pressable,
             {
               key: name,
               testID: `${row.testID ?? row.id}-${day}`,
-              accessibilityRole: 'checkbox',
+              accessibilityRole: "checkbox",
               accessibilityLabel: name,
               accessibilityState: {
                 checked: on,
@@ -725,10 +751,10 @@ function formRow(row) {
                 ),
             },
             h(Text, null, name.slice(0, 1)),
-          )
+          );
         }),
-      )
-    case 'date':
+      );
+    case "date":
       return h(
         View,
         { key },
@@ -746,10 +772,10 @@ function formRow(row) {
               onPress: row.onRemove,
             })
           : null,
-      )
-    case 'gauge':
-      return h(Text, { key }, `${row.label}: ${row.valueLabel}`)
-    case 'button':
+      );
+    case "gauge":
+      return h(Text, { key }, `${row.label}: ${row.valueLabel}`);
+    case "button":
       return h(exports.Button, {
         key,
         title: row.title,
@@ -757,11 +783,11 @@ function formRow(row) {
         disabled: row.disabled,
         busy: row.busy,
         onPress: row.onPress,
-      })
-    case 'note':
-      return h(Text, { key }, row.text)
+      });
+    case "note":
+      return h(Text, { key }, row.text);
     default:
-      return null
+      return null;
   }
 }
 
@@ -770,64 +796,64 @@ exports.NativeForm = ({ sections, empty, loading, testID }) =>
     View,
     { testID },
     ...(!sections.length && loading
-      ? [h(Text, { key: 'loading' }, 'Loading')]
+      ? [h(Text, { key: "loading" }, "Loading")]
       : !sections.length && empty
-      ? [
-          h(Text, { key: 'empty-title' }, empty.title),
-          empty.description
-            ? h(Text, { key: 'empty-description' }, empty.description)
-            : null,
-          empty.action
-            ? h(exports.Button, {
-                key: 'empty-action',
-                title: empty.action.title,
-                busy: empty.action.busy,
-                testID: empty.action.testID,
-                onPress: empty.action.onPress,
-              })
-            : null,
-        ]
-      : sections.map((section) =>
-          h(
-            View,
-            { key: section.id, testID: `form-section-${section.id}` },
-            section.title ? h(Text, null, section.title) : null,
-            ...section.rows.map(formRow),
-            section.footer ? h(Text, null, section.footer) : null,
-          ),
-        )),
-  )
+        ? [
+            h(Text, { key: "empty-title" }, empty.title),
+            empty.description
+              ? h(Text, { key: "empty-description" }, empty.description)
+              : null,
+            empty.action
+              ? h(exports.Button, {
+                  key: "empty-action",
+                  title: empty.action.title,
+                  busy: empty.action.busy,
+                  testID: empty.action.testID,
+                  onPress: empty.action.onPress,
+                })
+              : null,
+          ]
+        : sections.map((section) =>
+            h(
+              View,
+              { key: section.id, testID: `form-section-${section.id}` },
+              section.title ? h(Text, null, section.title) : null,
+              ...section.rows.map(formRow),
+              section.footer ? h(Text, null, section.footer) : null,
+            ),
+          )),
+  );
 // The host-less form a SwiftUI navigation stack renders (iOS sheets, settings).
-exports.NativeFormContent = (props) => exports.NativeForm(props)
-exports.ToastSurface = ({ children }) => h(View, null, children)
+exports.NativeFormContent = (props) => exports.NativeForm(props);
+exports.ToastSurface = ({ children }) => h(View, null, children);
 
 // Sidebar controls: SwiftUI glass buttons / Material buttons and search field.
 exports.SidebarIconButton = ({ label, onPress, testID }) =>
   h(Pressable, {
-    accessibilityRole: 'button',
+    accessibilityRole: "button",
     accessibilityLabel: label,
     onPress,
     testID,
-  })
+  });
 exports.AccountButton = ({ initials, label, onPress, testID }) =>
   h(
     Pressable,
-    { accessibilityRole: 'button', accessibilityLabel: label, onPress, testID },
+    { accessibilityRole: "button", accessibilityLabel: label, onPress, testID },
     h(Text, null, initials),
-  )
+  );
 exports.NewChatButton = ({ onPress, disabled, testID }) =>
   h(
     Pressable,
     {
-      accessibilityRole: 'button',
-      accessibilityLabel: 'New chat',
+      accessibilityRole: "button",
+      accessibilityLabel: "New chat",
       accessibilityState: { disabled: Boolean(disabled) },
       disabled,
       onPress,
       testID,
     },
-    h(Text, null, 'New chat'),
-  )
+    h(Text, null, "New chat"),
+  );
 exports.SidebarSearchField = ({
   value,
   onChange,
@@ -847,21 +873,27 @@ exports.SidebarSearchField = ({
     }),
     h(
       Pressable,
-      { accessibilityRole: 'button', accessibilityLabel: 'Cancel', onPress: onCancel },
-      h(Text, null, 'Cancel'),
+      {
+        accessibilityRole: "button",
+        accessibilityLabel: "Cancel",
+        onPress: onCancel,
+      },
+      h(Text, null, "Cancel"),
     ),
-  )
+  );
 
 // Settings navigation: the top page only, pushed through link rows.
 exports.SettingsNavigator = ({ path, onPathChange, root, renderRoute }) => {
-  const { FormNavigationContext } = require('../src/ui/formNavigation')
-  const top = path[path.length - 1]
+  const { FormNavigationContext } = require("../src/ui/formNavigation");
+  const top = path[path.length - 1];
   return h(
     FormNavigationContext.Provider,
     { value: { push: (next) => onPathChange([...path, next]) } },
-    top ? h(View, { key: top, testID: `settings-route-${top}` }, renderRoute(top)) : root,
-  )
-}
+    top
+      ? h(View, { key: top, testID: `settings-route-${top}` }, renderRoute(top))
+      : root,
+  );
+};
 exports.SettingsPage = ({
   title,
   sections,
@@ -874,20 +906,20 @@ exports.SettingsPage = ({
   search,
   testID,
 }) => {
-  const { useSettingsNavigation } = require('../src/settings/SettingsContext')
-  const { visiblePrimaryAction } = require('../src/ui/formStates')
-  const navigation = useSettingsNavigation()
+  const { useSettingsNavigation } = require("../src/settings/SettingsContext");
+  const { visiblePrimaryAction } = require("../src/ui/formStates");
+  const navigation = useSettingsNavigation();
   const visible = visiblePrimaryAction(primaryAction, {
     sections,
     empty,
     loading,
-  })
+  });
   return h(
     View,
     { testID },
-    h(Text, { accessibilityRole: 'header' }, title),
+    h(Text, { accessibilityRole: "header" }, title),
     h(exports.IconButton, {
-      label: root ? 'Close settings' : 'Back',
+      label: root ? "Close settings" : "Back",
       onPress: root ? navigation.close : navigation.pop,
     }),
     // Both platforms hide the main action while the empty state offers the same one.
@@ -904,7 +936,7 @@ exports.SettingsPage = ({
       ? h(
           exports.NativeMenu,
           { label: `More for ${title}`, actions, onSelect: onAction },
-          h(Text, null, 'More'),
+          h(Text, null, "More"),
         )
       : null,
     search
@@ -915,23 +947,23 @@ exports.SettingsPage = ({
         })
       : null,
     loading && !sections.length
-      ? h(Text, null, 'Loading')
+      ? h(Text, null, "Loading")
       : exports.NativeForm({ sections, empty }),
-  )
-}
+  );
+};
 
 // Sheet pages: a UIKit navigation controller / Material bars. Only the top
 // page is on screen; its bar shows back, title, actions and the menu.
 function sheetPage(page, onBack) {
   const menuActions = page.menu
     ? page.menu.sections.flatMap((section) => section.actions)
-    : []
+    : [];
   return h(
     View,
     { testID: page.testID },
     onBack
       ? h(exports.IconButton, {
-          label: 'Back',
+          label: "Back",
           onPress: onBack,
           testID: page.testID ? `${page.testID}-back` : undefined,
         })
@@ -960,9 +992,9 @@ function sheetPage(page, onBack) {
         )
       : null,
     page.children,
-  )
+  );
 }
 exports.SheetStack = ({ root, detail, detailShown, onDetailShownChange }) =>
   detail && detailShown
     ? sheetPage(detail, () => onDetailShownChange(false))
-    : sheetPage(root)
+    : sheetPage(root);

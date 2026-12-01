@@ -28,7 +28,9 @@ const title = computed(() => {
     >
       <Layers :size="11" class="shrink-0" />
       <span class="truncate">{{ label }}</span>
-      <span v-if="pending && pending.id !== base?.id" class="shrink-0">→ v{{ pending.version }}</span>
+      <span v-if="pending && pending.id !== base?.id" class="shrink-0"
+        >→ v{{ pending.version }}</span
+      >
     </span>
     <button
       v-if="base?.update_available && !pending"

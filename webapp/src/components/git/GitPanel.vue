@@ -61,9 +61,7 @@ async function handleRefreshAll(): Promise<void> {
   }
 }
 
-const branchLabel = computed(
-  () => store.currentRepo?.currentBranch ?? 'DETACHED HEAD',
-)
+const branchLabel = computed(() => store.currentRepo?.currentBranch ?? 'DETACHED HEAD')
 const ahead = computed(() => store.currentBranch?.ahead ?? 0)
 const behind = computed(() => store.currentBranch?.behind ?? 0)
 /** True while the selected repo's full details are still loading. */
@@ -124,136 +122,159 @@ function onSplitPointerUp(event: PointerEvent): void {
 <template>
   <div class="flex h-full flex-col bg-card" data-testid="side-panel-git">
     <!-- Loading / error / empty states -->
-    <div v-if="store.loading && store.repos.length === 0" class="flex flex-1 items-center justify-center" data-testid="git-loading">
+    <div
+      v-if="store.loading && store.repos.length === 0"
+      class="flex flex-1 items-center justify-center"
+      data-testid="git-loading"
+    >
       <RefreshCw :size="16" class="animate-spin text-muted-foreground" />
     </div>
-    <div v-else-if="store.error && store.repos.length === 0" class="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center" data-testid="git-error">
+    <div
+      v-else-if="store.error && store.repos.length === 0"
+      class="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center"
+      data-testid="git-error"
+    >
       <p class="text-xs text-error">{{ store.error }}</p>
-      <Button variant="outline" size="sm" class="h-7 text-xs" data-testid="git-retry" @click="void handleRetry()">
+      <Button
+        variant="outline"
+        size="sm"
+        class="h-7 text-xs"
+        data-testid="git-retry"
+        @click="void handleRetry()"
+      >
         Retry
       </Button>
     </div>
-    <div v-else-if="store.repos.length === 0" class="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center" data-testid="git-empty">
+    <div
+      v-else-if="store.repos.length === 0"
+      class="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center"
+      data-testid="git-empty"
+    >
       <p class="text-xs text-muted-foreground">No git repositories found in this workspace.</p>
-      <Button variant="outline" size="sm" class="h-7 text-xs" data-testid="git-retry" @click="void handleRetry()">
+      <Button
+        variant="outline"
+        size="sm"
+        class="h-7 text-xs"
+        data-testid="git-retry"
+        @click="void handleRetry()"
+      >
         Refresh
       </Button>
     </div>
     <template v-else>
-    <!-- Repo + branch header -->
-    <div class="shrink-0 space-y-1.5 border-b border-border px-3 py-2">
-      <div class="flex items-center gap-1.5">
-        <Select
-          :model-value="store.selectedRepoId"
-          @update:model-value="(v) => store.selectRepo(String(v))"
-        >
-          <SelectTrigger
-            class="h-7 min-w-0 flex-1 text-xs"
-            data-testid="git-repo-select"
+      <!-- Repo + branch header -->
+      <div class="shrink-0 space-y-1.5 border-b border-border px-3 py-2">
+        <div class="flex items-center gap-1.5">
+          <Select
+            :model-value="store.selectedRepoId"
+            @update:model-value="(v) => store.selectRepo(String(v))"
           >
-            <SelectValue placeholder="Select repository" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem
-              v-for="repo in store.repos"
-              :key="repo.id"
-              :value="repo.id"
-              :data-testid="`git-repo-option-${repo.id}`"
-            >
-              {{ repoLabel(repo) }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          class="h-7 w-7 shrink-0"
-          title="Fetch + Refresh"
-          data-testid="git-refresh"
-          :disabled="fetchBusy || store.loading || store.busyOperation !== null"
-          @click="void handleRefreshAll()"
-        >
-          <RefreshCw :size="13" :class="{ 'animate-spin': fetchBusy || store.loading || store.busyOperation === 'fetch' }" />
-        </Button>
+            <SelectTrigger class="h-7 min-w-0 flex-1 text-xs" data-testid="git-repo-select">
+              <SelectValue placeholder="Select repository" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem
+                v-for="repo in store.repos"
+                :key="repo.id"
+                :value="repo.id"
+                :data-testid="`git-repo-option-${repo.id}`"
+              >
+                {{ repoLabel(repo) }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            class="h-7 w-7 shrink-0"
+            title="Fetch + Refresh"
+            data-testid="git-refresh"
+            :disabled="fetchBusy || store.loading || store.busyOperation !== null"
+            @click="void handleRefreshAll()"
+          >
+            <RefreshCw
+              :size="13"
+              :class="{
+                'animate-spin': fetchBusy || store.loading || store.busyOperation === 'fetch',
+              }"
+            />
+          </Button>
+        </div>
+        <div class="flex items-center gap-1.5 text-xs">
+          <GitBranch :size="12" class="shrink-0 text-muted-foreground" />
+          <span class="truncate font-medium text-foreground" data-testid="git-current-branch">
+            {{ branchLabel }}
+          </span>
+          <span
+            v-if="ahead > 0"
+            class="flex shrink-0 items-center text-muted-foreground"
+            title="Commits ahead of origin"
+            data-testid="git-ahead"
+          >
+            <ArrowUp :size="11" />{{ ahead }}
+          </span>
+          <span
+            v-if="behind > 0"
+            class="flex shrink-0 items-center text-muted-foreground"
+            title="Commits behind origin"
+            data-testid="git-behind"
+          >
+            <ArrowDown :size="11" />{{ behind }}
+          </span>
+          <span class="ml-auto truncate pl-2 text-muted-foreground">
+            {{ store.currentRepo?.path }}
+          </span>
+        </div>
       </div>
-      <div class="flex items-center gap-1.5 text-xs">
-        <GitBranch :size="12" class="shrink-0 text-muted-foreground" />
-        <span
-          class="truncate font-medium text-foreground"
-          data-testid="git-current-branch"
-        >
-          {{ branchLabel }}
-        </span>
-        <span
-          v-if="ahead > 0"
-          class="flex shrink-0 items-center text-muted-foreground"
-          title="Commits ahead of origin"
-          data-testid="git-ahead"
-        >
-          <ArrowUp :size="11" />{{ ahead }}
-        </span>
-        <span
-          v-if="behind > 0"
-          class="flex shrink-0 items-center text-muted-foreground"
-          title="Commits behind origin"
-          data-testid="git-behind"
-        >
-          <ArrowDown :size="11" />{{ behind }}
-        </span>
-        <span class="ml-auto truncate pl-2 text-muted-foreground">
-          {{ store.currentRepo?.path }}
-        </span>
-      </div>
-    </div>
 
-    <!-- Stacked Changes / Graph sections with a vertical drag handle -->
-    <div
-      ref="containerRef"
-      class="flex min-h-0 flex-1 flex-col"
-      :class="{ 'select-none': isResizing }"
-    >
+      <!-- Stacked Changes / Graph sections with a vertical drag handle -->
       <div
-        class="min-h-0 shrink-0 overflow-hidden"
-        :style="{ height: `${splitPercent}%` }"
-        data-testid="git-changes-container"
+        ref="containerRef"
+        class="flex min-h-0 flex-1 flex-col"
+        :class="{ 'select-none': isResizing }"
       >
         <div
-          v-if="detailsPending"
-          class="flex h-full items-center justify-center"
-          data-testid="git-details-loading"
+          class="min-h-0 shrink-0 overflow-hidden"
+          :style="{ height: `${splitPercent}%` }"
+          data-testid="git-changes-container"
         >
-          <RefreshCw :size="16" class="animate-spin text-muted-foreground" />
+          <div
+            v-if="detailsPending"
+            class="flex h-full items-center justify-center"
+            data-testid="git-details-loading"
+          >
+            <RefreshCw :size="16" class="animate-spin text-muted-foreground" />
+          </div>
+          <GitChangesSection v-else />
         </div>
-        <GitChangesSection v-else />
-      </div>
-      <div
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Resize changes and graph sections"
-        title="Drag to resize"
-        class="group relative h-2 shrink-0 cursor-row-resize touch-none"
-        data-testid="git-split-handle"
-        @pointerdown="onSplitPointerDown"
-        @pointermove="onSplitPointerMove"
-        @pointerup="onSplitPointerUp"
-        @pointercancel="onSplitPointerUp"
-      >
         <div
-          class="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border transition-colors group-hover:bg-primary"
-          :class="{ 'bg-primary': isResizing }"
-        />
-      </div>
-      <div class="min-h-0 flex-1 overflow-hidden" data-testid="git-graph-container">
-        <div
-          v-if="detailsPending"
-          class="flex h-full items-center justify-center"
-          data-testid="git-details-loading-graph"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize changes and graph sections"
+          title="Drag to resize"
+          class="group relative h-2 shrink-0 cursor-row-resize touch-none"
+          data-testid="git-split-handle"
+          @pointerdown="onSplitPointerDown"
+          @pointermove="onSplitPointerMove"
+          @pointerup="onSplitPointerUp"
+          @pointercancel="onSplitPointerUp"
         >
-          <RefreshCw :size="16" class="animate-spin text-muted-foreground" />
+          <div
+            class="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border transition-colors group-hover:bg-primary"
+            :class="{ 'bg-primary': isResizing }"
+          />
         </div>
-        <GitGraphSection v-else />
+        <div class="min-h-0 flex-1 overflow-hidden" data-testid="git-graph-container">
+          <div
+            v-if="detailsPending"
+            class="flex h-full items-center justify-center"
+            data-testid="git-details-loading-graph"
+          >
+            <RefreshCw :size="16" class="animate-spin text-muted-foreground" />
+          </div>
+          <GitGraphSection v-else />
+        </div>
       </div>
-    </div>
     </template>
   </div>
 </template>

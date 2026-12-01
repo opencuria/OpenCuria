@@ -9,8 +9,9 @@ export class NativeGitSelectionStorage {
   constructor(private readonly store: SecureStoreAdapter = SecureStore) {}
 
   load(scope: string): Promise<string | null> {
-    return this.enqueue(async () =>
-      (await this.store.getItemAsync(await this.key(scope))) || null,
+    return this.enqueue(
+      async () =>
+        (await this.store.getItemAsync(await this.key(scope))) || null,
     );
   }
 

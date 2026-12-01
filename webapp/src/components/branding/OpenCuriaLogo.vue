@@ -86,12 +86,60 @@ const rootClass = computed(() =>
           stroke-opacity="0.22"
           stroke-width="1.2"
         />
-        <line x1="18" y1="23" x2="32" y2="32" stroke="currentColor" stroke-opacity="0.22" stroke-width="1" />
-        <line x1="32" y1="15" x2="32" y2="32" stroke="currentColor" stroke-opacity="0.22" stroke-width="1" />
-        <line x1="46" y1="23" x2="32" y2="32" stroke="currentColor" stroke-opacity="0.22" stroke-width="1" />
-        <line x1="32" y1="32" x2="46" y2="41" stroke="currentColor" stroke-opacity="0.22" stroke-width="1" />
-        <line x1="32" y1="32" x2="32" y2="49" stroke="currentColor" stroke-opacity="0.22" stroke-width="1" />
-        <line x1="32" y1="32" x2="18" y2="41" stroke="currentColor" stroke-opacity="0.22" stroke-width="1" />
+        <line
+          x1="18"
+          y1="23"
+          x2="32"
+          y2="32"
+          stroke="currentColor"
+          stroke-opacity="0.22"
+          stroke-width="1"
+        />
+        <line
+          x1="32"
+          y1="15"
+          x2="32"
+          y2="32"
+          stroke="currentColor"
+          stroke-opacity="0.22"
+          stroke-width="1"
+        />
+        <line
+          x1="46"
+          y1="23"
+          x2="32"
+          y2="32"
+          stroke="currentColor"
+          stroke-opacity="0.22"
+          stroke-width="1"
+        />
+        <line
+          x1="32"
+          y1="32"
+          x2="46"
+          y2="41"
+          stroke="currentColor"
+          stroke-opacity="0.22"
+          stroke-width="1"
+        />
+        <line
+          x1="32"
+          y1="32"
+          x2="32"
+          y2="49"
+          stroke="currentColor"
+          stroke-opacity="0.22"
+          stroke-width="1"
+        />
+        <line
+          x1="32"
+          y1="32"
+          x2="18"
+          y2="41"
+          stroke="currentColor"
+          stroke-opacity="0.22"
+          stroke-width="1"
+        />
       </g>
     </g>
     <text
@@ -105,7 +153,8 @@ const rootClass = computed(() =>
       fill="var(--color-foreground)"
       letter-spacing="-0.6"
     >
-      Open<tspan font-weight="400" fill="var(--color-primary)">Curia</tspan>
+      Open
+      <tspan font-weight="400" fill="var(--color-primary)">Curia</tspan>
     </text>
   </svg>
 </template>

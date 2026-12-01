@@ -22,7 +22,8 @@ vi.mock('@/components/chat/HarnessQuestionSheet.vue', () => ({
 vi.mock('@/components/chat/HarnessPermissionSheet.vue', () => ({
   default: {
     props: ['requests', 'resolving'],
-    template: '<div data-testid="permission-stub">{{ requests.length }}:{{ requests[0]?.tool }}</div>',
+    template:
+      '<div data-testid="permission-stub">{{ requests.length }}:{{ requests[0]?.tool }}</div>',
   },
 }))
 
@@ -121,7 +122,6 @@ function makeSheets(): ComposerSheet[] {
 }
 
 describe('HarnessSheetStack', () => {
-
   it('renders the topmost sheet interactively and lower sheets as peek edges', () => {
     const wrapper = mount(HarnessSheetStack, { props: { sheets: makeSheets() } })
 

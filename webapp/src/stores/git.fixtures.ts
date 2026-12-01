@@ -31,10 +31,7 @@ export function makeCommitFile(
   }
 }
 
-export function makeRawCommit(
-  hash: string,
-  overrides: Partial<RawGitCommit> = {},
-): RawGitCommit {
+export function makeRawCommit(hash: string, overrides: Partial<RawGitCommit> = {}): RawGitCommit {
   return {
     hash,
     message: `commit ${hash}`,
@@ -51,10 +48,7 @@ export function makeRawCommit(
   }
 }
 
-export function makeRawChange(
-  path: string,
-  overrides: Partial<RawGitChange> = {},
-): RawGitChange {
+export function makeRawChange(path: string, overrides: Partial<RawGitChange> = {}): RawGitChange {
   return {
     path,
     old_path: null,
@@ -114,12 +108,10 @@ export function makeRepoSnapshot(options: RepoFixtureOptions = {}): RawGitRepoSn
     path,
     current_branch: options.currentBranch === undefined ? 'main' : options.currentBranch,
     head_hash: head,
-    branches:
-      options.branches ??
-      [
-        { name: 'main', tip_hash: head ?? 'f4a9c21', upstream: 'origin/main', ahead: 2, behind: 0 },
-        { name: 'feature/git-panel', tip_hash: 'g5h1k83', upstream: null, ahead: 0, behind: 0 },
-      ],
+    branches: options.branches ?? [
+      { name: 'main', tip_hash: head ?? 'f4a9c21', upstream: 'origin/main', ahead: 2, behind: 0 },
+      { name: 'feature/git-panel', tip_hash: 'g5h1k83', upstream: null, ahead: 0, behind: 0 },
+    ],
     remote_refs: [{ name: 'origin/main', tip_hash: '9c2f1e7' }],
     remotes: options.remotes ?? ['origin'],
     default_remote:
@@ -132,39 +124,35 @@ export function makeRepoSnapshot(options: RepoFixtureOptions = {}): RawGitRepoSn
       rebasing: options.mergeState?.rebasing === true,
       cherry_picking: options.mergeState?.cherry_picking === true,
     },
-    commits:
-      options.commits ??
-      [
-        // All-branch history (like vscode-git-graph): the backend delivers
-        // commits across every ref, so both branch tips are present.
-        makeRawCommit('f4a9c21', { message: 'Fix terminal resize flicker', parents: ['e8b7d3a'] }),
-        makeRawCommit('e8b7d3a', { message: 'Polish settings sheet spacing', parents: ['9c2f1e7'] }),
-        makeRawCommit('9c2f1e7', {
-          message: "Merge branch 'feature/login-form'",
-          parents: ['3d8e5b2', 'b7c4a19'],
-        }),
-        makeRawCommit('g5h1k83', { message: 'Add git panel layout', parents: ['9c2f1e7'] }),
-      ],
+    commits: options.commits ?? [
+      // All-branch history (like vscode-git-graph): the backend delivers
+      // commits across every ref, so both branch tips are present.
+      makeRawCommit('f4a9c21', { message: 'Fix terminal resize flicker', parents: ['e8b7d3a'] }),
+      makeRawCommit('e8b7d3a', { message: 'Polish settings sheet spacing', parents: ['9c2f1e7'] }),
+      makeRawCommit('9c2f1e7', {
+        message: "Merge branch 'feature/login-form'",
+        parents: ['3d8e5b2', 'b7c4a19'],
+      }),
+      makeRawCommit('g5h1k83', { message: 'Add git panel layout', parents: ['9c2f1e7'] }),
+    ],
     has_more: options.hasMore ?? false,
     history_skip: 0,
     history_limit: 50,
     stashes: options.stashes ?? [],
-    changes:
-      options.changes ??
-      [
-        makeRawChange('webapp/src/stores/git.ts', {
-          status: 'A',
-          staged: true,
-          staged_kind: 'A',
-          unstaged: null,
-        }),
-        makeRawChange('webapp/src/lib/gitGraph.ts', {
-          status: 'M',
-          staged: false,
-          staged_kind: null,
-          unstaged: 'M',
-        }),
-      ],
+    changes: options.changes ?? [
+      makeRawChange('webapp/src/stores/git.ts', {
+        status: 'A',
+        staged: true,
+        staged_kind: 'A',
+        unstaged: null,
+      }),
+      makeRawChange('webapp/src/lib/gitGraph.ts', {
+        status: 'M',
+        staged: false,
+        staged_kind: null,
+        unstaged: 'M',
+      }),
+    ],
   }
 }
 
@@ -215,26 +203,28 @@ export function setupGitRepos(
     const found = repos.find((r) => r.path === repoPath) ?? repos[0] ?? makeRepoSnapshot()
     return { ok: true, snapshot: { ...found } }
   })
-  getHistory.mockImplementation(async (_ws: string, repoPath: string, opts?: { skip?: number; limit?: number }) => {
-    const found = repos.find((r) => r.path === repoPath) ?? repos[0] ?? makeRepoSnapshot()
-    const skip = opts?.skip ?? 0
-    const limit = opts?.limit ?? 50
-    const commits = (found.commits ?? []).slice(skip, skip + limit)
-    return {
-      ok: true,
-      repo_path: repoPath,
-      commits,
-      has_more: (found.commits ?? []).length > skip + commits.length || found.has_more,
-      history_skip: skip,
-      history_limit: limit,
-    }
-  })
+  getHistory.mockImplementation(
+    async (_ws: string, repoPath: string, opts?: { skip?: number; limit?: number }) => {
+      const found = repos.find((r) => r.path === repoPath) ?? repos[0] ?? makeRepoSnapshot()
+      const skip = opts?.skip ?? 0
+      const limit = opts?.limit ?? 50
+      const commits = (found.commits ?? []).slice(skip, skip + limit)
+      return {
+        ok: true,
+        repo_path: repoPath,
+        commits,
+        has_more: (found.commits ?? []).length > skip + commits.length || found.has_more,
+        history_skip: skip,
+        history_limit: limit,
+      }
+    },
+  )
 }
 
 /**
  * Install the default `git.api` mock (summaries + one detail snapshot).
  * Returns the mocked functions for per-test overrides.
- */export async function mockGitApi(repos: RawGitRepoSnapshot[] = [makeRepoSnapshot()]) {
+ */ export async function mockGitApi(repos: RawGitRepoSnapshot[] = [makeRepoSnapshot()]) {
   const mod = await import('@/services/git.api')
   const mocked = vi.mocked(mod, true)
   mocked.getGitRepos.mockResolvedValue({
@@ -270,11 +260,14 @@ export function setupGitRepos(
     repo_path: repos[0]?.path ?? '/workspace/repo-app',
     details: makeCommitDetails(hash),
   }))
-  mocked.runGitOperation.mockImplementation(async (_ws, payload) => ({
-    ok: true,
-    snapshot: { ...(repos[0] ?? makeRepoSnapshot()) },
-    repo_path: repos[0]?.path ?? '/workspace/repo-app',
-    operation: payload.operation,
-  }) as never)
+  mocked.runGitOperation.mockImplementation(
+    async (_ws, payload) =>
+      ({
+        ok: true,
+        snapshot: { ...(repos[0] ?? makeRepoSnapshot()) },
+        repo_path: repos[0]?.path ?? '/workspace/repo-app',
+        operation: payload.operation,
+      }) as never,
+  )
   return mocked
 }

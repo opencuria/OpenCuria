@@ -17,8 +17,14 @@ import {
   type WorkspaceStatusTone,
 } from "@opencuria/chat-core/workspaceLifecycle";
 import { formatTimeAgo } from "@opencuria/chat-core/conversationGroups";
-import { versionLabel, workspaceRecreateOptions } from "@opencuria/chat-core/imageVersions";
-import { workspaceWindowsView, type WindowsLicenseTone } from "@opencuria/chat-core/windowsLicense";
+import {
+  versionLabel,
+  workspaceRecreateOptions,
+} from "@opencuria/chat-core/imageVersions";
+import {
+  workspaceWindowsView,
+  type WindowsLicenseTone,
+} from "@opencuria/chat-core/windowsLicense";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { NativeSymbol } from "../ui/controls.types";
 import type { NativeMenuAction } from "../ui/NativeMenu";
@@ -45,7 +51,6 @@ export interface WorkspaceState {
   /** Persisted transition such as "Starting…", or null at rest. */
   operation: string | null;
 }
-
 
 const GROUP_TITLES: Record<WorkspaceGroupId, string> = {
   running: "Running",

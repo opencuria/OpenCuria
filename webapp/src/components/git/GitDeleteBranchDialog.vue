@@ -38,9 +38,7 @@ watch(
   },
 )
 
-const isCurrent = computed(
-  () => store.currentRepo?.currentBranch === props.branch,
-)
+const isCurrent = computed(() => store.currentRepo?.currentBranch === props.branch)
 const isBusy = computed(() => store.busyOperation !== null)
 const canConfirm = computed(
   () => props.branch.trim().length > 0 && !isCurrent.value && !isBusy.value && !submitting.value,
@@ -71,9 +69,10 @@ async function handleConfirm(): Promise<void> {
         <DialogDescription>
           Delete local branch
           <span class="font-medium text-foreground">{{ branch }}</span
-          >? Only fully merged branches can be safely deleted
-          (<span class="font-mono">git branch -d</span> on the backend).
-          Unmerged work cannot be deleted from here.
+          >? Only fully merged branches can be safely deleted (<span class="font-mono"
+            >git branch -d</span
+          >
+          on the backend). Unmerged work cannot be deleted from here.
         </DialogDescription>
       </DialogHeader>
       <DialogFooter>

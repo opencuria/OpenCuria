@@ -11,11 +11,7 @@ const props = defineProps<{
 </script>
 
 <template>
-  <div
-    :class="
-      cn('flex flex-col items-center justify-center px-6 py-12 text-center', props.class)
-    "
-  >
+  <div :class="cn('flex flex-col items-center justify-center px-6 py-12 text-center', props.class)">
     <div
       v-if="icon"
       class="mb-4 flex size-11 items-center justify-center rounded-xl border border-border bg-card text-foreground/70 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_4px_12px_-4px_rgb(0_0_0/0.08)]"

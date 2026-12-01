@@ -9,7 +9,6 @@ function mountFooter(props: Partial<InstanceType<typeof HarnessMessageFooter>['$
 }
 
 describe('HarnessMessageFooter', () => {
-
   it('opens complete metadata on click for touch users', async () => {
     const wrapper = mountFooter({ metadata: 'Model · High · 1,204 in' })
     await wrapper.get('[data-testid="harness-message-usage"]').trigger('click')

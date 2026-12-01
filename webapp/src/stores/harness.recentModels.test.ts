@@ -43,7 +43,13 @@ vi.mock('@/stores/harnessConversations', async () => {
 
 const createMock = vi.mocked(createHarnessSession)
 const saveMock = vi.mocked(saveRecentModel)
-saveMock.mockResolvedValue({ model: 'x', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' })
+saveMock.mockResolvedValue({
+  model: 'x',
+  effort: '',
+  harness_id: 'native',
+  mode: 'build',
+  last_used_at: '',
+})
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
@@ -76,7 +82,8 @@ describe('harness store recent-models save-on-send', () => {
     const session = await store.createSession('ws-1', 'hello', 'build', 'acme/think', [], 'high')
     expect(session?.id).toBe('session-1')
     expect(saveMock).toHaveBeenCalledWith('acme/think', 'high', undefined, {
-      harness_id: 'native', mode: 'build',
+      harness_id: 'native',
+      mode: 'build',
     })
   })
 
@@ -91,7 +98,8 @@ describe('harness store recent-models save-on-send', () => {
     const store = useHarnessStore()
     await store.createSession('ws-1', 'hello', 'build', '', [], '', 'codex')
     expect(saveMock).toHaveBeenCalledWith('chatgpt/gpt-6.1-sol', 'high', undefined, {
-      harness_id: 'codex', mode: 'build',
+      harness_id: 'codex',
+      mode: 'build',
     })
   })
 
@@ -118,7 +126,8 @@ describe('harness store recent-models save-on-send', () => {
       harness_id: 'claude',
     })
     expect(saveMock).toHaveBeenCalledWith('sonnet', 'high', undefined, {
-      harness_id: 'claude', mode: 'build',
+      harness_id: 'claude',
+      mode: 'build',
     })
   })
 

@@ -27,9 +27,7 @@ it.each([WorkspaceStatus.RUNNING, WorkspaceStatus.STOPPED])(
       },
     ] as Workspace[]
     const runners = useRunnerStore()
-    runners.runners = [
-      { id: 'r', capabilities: { runtimes: ['qemu'] } },
-    ] as never
+    runners.runners = [{ id: 'r', capabilities: { runtimes: ['qemu'] } }] as never
     vi.spyOn(runners, 'runnerById').mockReturnValue({
       id: 'r',
     } as never)

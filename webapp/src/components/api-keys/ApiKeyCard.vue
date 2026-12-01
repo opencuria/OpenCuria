@@ -136,7 +136,11 @@ async function toggleEditor(): Promise<void> {
         </p>
         <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Zap :size="12" />
-          {{ apiKey.last_used_at ? `Last used ${formatRelativeTime(apiKey.last_used_at)}` : 'Never used' }}
+          {{
+            apiKey.last_used_at
+              ? `Last used ${formatRelativeTime(apiKey.last_used_at)}`
+              : 'Never used'
+          }}
         </p>
       </div>
       <div
@@ -147,7 +151,8 @@ async function toggleEditor(): Promise<void> {
           v-for="p in apiKey.permissions.slice(0, 4)"
           :key="p"
           class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
-        >{{ p }}</span>
+          >{{ p }}</span
+        >
         <span v-if="apiKey.permissions.length > 4" class="text-xs text-muted-foreground">
           +{{ apiKey.permissions.length - 4 }} more
         </span>

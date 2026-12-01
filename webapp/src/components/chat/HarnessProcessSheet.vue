@@ -17,9 +17,7 @@ const workspaceIdRef = inject(harnessWorkspaceIdKey, ref(''))
 const processesStore = useProcessesStore()
 
 const workspaceId = computed(() => workspaceIdRef.value)
-const processes = computed((): WorkspaceProcess[] =>
-  processesStore.processesFor(workspaceId.value),
-)
+const processes = computed((): WorkspaceProcess[] => processesStore.processesFor(workspaceId.value))
 const loading = computed(() => processesStore.isLoading(workspaceId.value))
 const error = computed(() => processesStore.errorFor(workspaceId.value))
 
@@ -92,7 +90,6 @@ async function handleDelete(process: WorkspaceProcess): Promise<void> {
   if (!confirm(`Delete process '${process.name || process.id}' from the list?`)) return
   await processesStore.deleteProcess(workspaceId.value, process.id)
 }
-
 </script>
 
 <template>

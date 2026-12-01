@@ -47,10 +47,34 @@ describe('recentModels', () => {
 
   it('normalizes server rows (trim, dedupe, cap)', async () => {
     listMock.mockResolvedValue([
-      { model: '  b ', effort: 'High', harness_id: 'native', mode: 'build', last_used_at: '2026-01-01T00:00:00Z' },
-      { model: 'a', effort: '', harness_id: 'native', mode: 'build', last_used_at: '2026-01-02T00:00:00Z' },
-      { model: 'b', effort: 'low', harness_id: 'native', mode: 'build', last_used_at: '2026-01-03T00:00:00Z' },
-      { model: '', effort: 'low', harness_id: 'native', mode: 'build', last_used_at: '2026-01-04T00:00:00Z' },
+      {
+        model: '  b ',
+        effort: 'High',
+        harness_id: 'native',
+        mode: 'build',
+        last_used_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        model: 'a',
+        effort: '',
+        harness_id: 'native',
+        mode: 'build',
+        last_used_at: '2026-01-02T00:00:00Z',
+      },
+      {
+        model: 'b',
+        effort: 'low',
+        harness_id: 'native',
+        mode: 'build',
+        last_used_at: '2026-01-03T00:00:00Z',
+      },
+      {
+        model: '',
+        effort: 'low',
+        harness_id: 'native',
+        mode: 'build',
+        last_used_at: '2026-01-04T00:00:00Z',
+      },
       { model: 'c', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
       { model: 'd', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
       { model: 'e', effort: '', harness_id: 'native', mode: 'build', last_used_at: '' },
@@ -76,16 +100,25 @@ describe('recentModels', () => {
   })
 
   it('records usage optimistically (LRU) and persists fire-and-forget', async () => {
-    listMock.mockResolvedValue([{ model: 'a', effort: 'low', harness_id: 'native', mode: 'build', last_used_at: '' }])
+    listMock.mockResolvedValue([
+      { model: 'a', effort: 'low', harness_id: 'native', mode: 'build', last_used_at: '' },
+    ])
     await loadRecentModels()
-    saveMock.mockResolvedValue({ model: 'b', effort: 'high', harness_id: 'native', mode: 'build', last_used_at: '' })
+    saveMock.mockResolvedValue({
+      model: 'b',
+      effort: 'high',
+      harness_id: 'native',
+      mode: 'build',
+      last_used_at: '',
+    })
 
     recordRecentModelUsage('b', 'High')
     expect(useRecentModels().entries.value.map((entry) => entry.id)).toEqual(['b', 'a'])
     expect(recentEffortFor('b')).toBe('high')
     await vi.waitFor(() => {
       expect(saveMock).toHaveBeenCalledWith('b', 'high', undefined, {
-        harness_id: 'native', mode: 'build',
+        harness_id: 'native',
+        mode: 'build',
       })
     })
 
@@ -96,7 +129,12 @@ describe('recentModels', () => {
 
   it('does not reuse preferences or pending responses across organizations', async () => {
     let resolveFirst!: (rows: RecentModelUsage[]) => void
-    listMock.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+    listMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        }),
+    )
     const first = loadRecentModels()
     localStorage.setItem(AUTH_KEYS.activeOrganization, 'other-org')
     try {
@@ -108,7 +146,7 @@ describe('recentModels', () => {
         { model: 'private', effort: 'high', harness_id: 'codex', mode: 'plan', last_used_at: '' },
       ])
       await first
-      expect(useRecentModels().entries.value.map(entry => entry.id)).toEqual(['other'])
+      expect(useRecentModels().entries.value.map((entry) => entry.id)).toEqual(['other'])
     } finally {
       localStorage.removeItem(AUTH_KEYS.activeOrganization)
     }
@@ -116,11 +154,22 @@ describe('recentModels', () => {
 
   it('keeps a successful send newer than an in-flight preferences load', async () => {
     let resolve!: (rows: RecentModelUsage[]) => void
-    listMock.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    listMock.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done
+        }),
+    )
     const loading = loadRecentModels()
     recordRecentModelUsage('new', 'high', 'codex', 'plan')
-    resolve([{ model: 'old', effort: 'low', harness_id: 'native', mode: 'build', last_used_at: '' }])
+    resolve([
+      { model: 'old', effort: 'low', harness_id: 'native', mode: 'build', last_used_at: '' },
+    ])
     await loading
-    expect(useRecentModels().entries.value[0]).toMatchObject({ id: 'new', harnessId: 'codex', mode: 'plan' })
+    expect(useRecentModels().entries.value[0]).toMatchObject({
+      id: 'new',
+      harnessId: 'codex',
+      mode: 'plan',
+    })
   })
 })

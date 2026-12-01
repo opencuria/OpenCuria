@@ -269,9 +269,7 @@ describe('SettingsSheet', () => {
       window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab } }))
       await flushPromises()
       await wrapper.vm.$nextTick()
-      expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe(
-        'Provider & Models',
-      )
+      expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Provider & Models')
     }
     authMock.isAdmin = true
   })

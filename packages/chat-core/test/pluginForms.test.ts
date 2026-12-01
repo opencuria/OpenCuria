@@ -419,7 +419,6 @@ describe("validation", () => {
 });
 
 describe("plugin credentials", () => {
-
   it("drops credentials an organization plugin cannot use", () => {
     const start = form({
       scope: "organization",

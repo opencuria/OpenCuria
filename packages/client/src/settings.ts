@@ -16,7 +16,10 @@ import type {
   ImageDefinitionInput,
   RunnerImageBuild,
 } from "./types/images";
-import type { CapturedImageWorkspaceInput, WorkspaceCreateResult } from "./types/workspaces";
+import type {
+  CapturedImageWorkspaceInput,
+  WorkspaceCreateResult,
+} from "./types/workspaces";
 import type {
   ChatGptOAuthStart,
   ChatGptOAuthStartInput,
@@ -551,7 +554,8 @@ export function createDeletionsApi(getApi: () => ApiClient) {
 /** Skills of the plugins the user can use; edit them in their plugin. */
 export function createSkillsApi(getApi: () => ApiClient) {
   return {
-    list: (signal?: AbortSignal) => getApi().get<SelectableSkill[]>("/skills/", signal),
+    list: (signal?: AbortSignal) =>
+      getApi().get<SelectableSkill[]>("/skills/", signal),
   };
 }
 

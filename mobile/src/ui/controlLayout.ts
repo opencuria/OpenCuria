@@ -11,9 +11,7 @@ const RESTING_STATE = { pressed: false, hovered: false };
 export function controlLayout(style: PressableProps["style"]): ViewStyle {
   const resolved =
     StyleSheet.flatten(
-      typeof style === "function"
-        ? style(RESTING_STATE)
-        : style,
+      typeof style === "function" ? style(RESTING_STATE) : style,
     ) ?? {};
   const keys = [
     "flex",
@@ -66,9 +64,7 @@ export function hugsContent(layout: ViewStyle): boolean {
 export function controlContentStyle(style: PressableProps["style"]): ViewStyle {
   const resolved =
     StyleSheet.flatten(
-      typeof style === "function"
-        ? style(RESTING_STATE)
-        : style,
+      typeof style === "function" ? style(RESTING_STATE) : style,
     ) ?? {};
   const layout = controlLayout(style);
   const sizes = new Set([

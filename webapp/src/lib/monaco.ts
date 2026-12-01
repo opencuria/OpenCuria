@@ -12,7 +12,10 @@ export { updateMonacoModel } from './monacoModel'
 
 let runtime: Promise<MonacoRuntime> | undefined
 const models = new Map<string, Monaco.editor.ITextModel>()
-const viewStates = new Map<string, Monaco.editor.ICodeEditorViewState | Monaco.editor.IDiffEditorViewState>()
+const viewStates = new Map<
+  string,
+  Monaco.editor.ICodeEditorViewState | Monaco.editor.IDiffEditorViewState
+>()
 
 function themeColor(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -55,7 +58,7 @@ function applyTheme(monaco: MonacoRuntime): void {
       'input.background': background,
       'input.foreground': foreground,
       'input.border': border,
-      'focusBorder': accent,
+      focusBorder: accent,
       'diffEditor.border': border,
       'diffEditor.insertedTextBackground': dark ? '#4ade8026' : '#15803d20',
       'diffEditor.removedTextBackground': dark ? '#f8717126' : '#dc262620',
@@ -81,15 +84,20 @@ export function loadMonaco(): Promise<MonacoRuntime> {
         return new EditorWorker()
       },
     }
-    runtime = import('./monacoRuntime').then((monaco) => {
-      applyTheme(monaco)
-      const observer = new MutationObserver(() => applyTheme(monaco))
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] })
-      return monaco
-    }).catch((error: unknown) => {
-      runtime = undefined
-      throw error
-    })
+    runtime = import('./monacoRuntime')
+      .then((monaco) => {
+        applyTheme(monaco)
+        const observer = new MutationObserver(() => applyTheme(monaco))
+        observer.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ['class', 'style'],
+        })
+        return monaco
+      })
+      .catch((error: unknown) => {
+        runtime = undefined
+        throw error
+      })
   }
   return runtime
 }
@@ -101,9 +109,12 @@ function languageForPath(monaco: MonacoRuntime, path: string): string {
   // single-file component formats, which have no bundled language definition.
   if (['.vue', '.svelte'].includes(extension)) return 'html'
   if (extension === '.toml' || filename === '.env' || filename.startsWith('.env.')) return 'ini'
-  const language = monaco.languages.getLanguages().find((entry) =>
-    entry.filenames?.includes(filename) || (extension && entry.extensions?.includes(extension)),
-  )
+  const language = monaco.languages
+    .getLanguages()
+    .find(
+      (entry) =>
+        entry.filenames?.includes(filename) || (extension && entry.extensions?.includes(extension)),
+    )
   return language?.id ?? 'plaintext'
 }
 
@@ -115,7 +126,11 @@ export function getMonacoModel(
 ): Monaco.editor.ITextModel {
   let model = models.get(key)
   if (!model || model.isDisposed()) {
-    const uri = monaco.Uri.from({ scheme: 'opencuria', authority: 'editor', path: `/${encodeURIComponent(key)}/${path.replace(/^\/+/, '')}` })
+    const uri = monaco.Uri.from({
+      scheme: 'opencuria',
+      authority: 'editor',
+      path: `/${encodeURIComponent(key)}/${path.replace(/^\/+/, '')}`,
+    })
     model = monaco.editor.createModel(value, languageForPath(monaco, path), uri)
     models.set(key, model)
   } else {

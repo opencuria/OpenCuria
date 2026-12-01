@@ -16,10 +16,7 @@ import { ChatMessages } from "./ChatMessages";
 import { UserMessageContent } from "./PromptBubble";
 import { Animated, Text } from "react-native";
 import { ThemeProvider } from "../../ui/theme";
-import type {
-  HarnessMessage,
-  HarnessPart,
-} from "@opencuria/chat-core/harness";
+import type { HarnessMessage, HarnessPart } from "@opencuria/chat-core/harness";
 
 jest.mock("lucide-react-native", () => {
   const React = require("react");

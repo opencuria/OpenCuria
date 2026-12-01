@@ -49,55 +49,78 @@ describe('HarnessChatInput model selection', () => {
     ['claude', 'build', 'sonnet', 'high', 'Claude Agent Build'],
     ['codex', 'build', 'chatgpt/gpt-6.1-sol', 'ultra', 'Codex Build'],
     ['codex', 'plan', 'openrouter/vendor/codex', 'low', 'Codex Plan'],
-  ] as const)('restores the last %s %s selection for a new chat', async (
-    harnessId, mode, model, effort, label,
-  ) => {
-    enableCodex()
-    vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
-      { model, effort, harness_id: harnessId, mode, last_used_at: '' },
-    ])
-    const wrapper = mountInput({ restoreLastSelection: true })
-    await flushPromises()
-    expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain(label)
-    await setEditorText(wrapper, 'New chat')
-    await wrapper.get('[data-testid="composer-send"]').trigger('click')
-    expect(wrapper.emitted('send')?.[0]).toEqual(['New chat', mode, model, [], effort, harnessId])
-    wrapper.unmount()
-  })
+  ] as const)(
+    'restores the last %s %s selection for a new chat',
+    async (harnessId, mode, model, effort, label) => {
+      enableCodex()
+      vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
+        { model, effort, harness_id: harnessId, mode, last_used_at: '' },
+      ])
+      const wrapper = mountInput({ restoreLastSelection: true })
+      await flushPromises()
+      expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain(label)
+      await setEditorText(wrapper, 'New chat')
+      await wrapper.get('[data-testid="composer-send"]').trigger('click')
+      expect(wrapper.emitted('send')?.[0]).toEqual(['New chat', mode, model, [], effort, harnessId])
+      wrapper.unmount()
+    },
+  )
 
-  it.each([
-    { sessionId: 'existing', engineLocked: true },
-    { variant: 'scheduled-task' },
-  ])('preserves an existing session or task selection: %j', async (props) => {
-    enableCodex()
-    vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
-      { model: 'chatgpt/gpt-6.1-sol', effort: 'ultra', harness_id: 'codex', mode: 'plan', last_used_at: '' },
-    ])
-    const wrapper = mountInput({ ...props, restoreLastSelection: true })
-    await flushPromises()
-    expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain('OpenCuria Build')
-    expect(wrapper.emitted('update:harnessId')).toBeUndefined()
-    wrapper.unmount()
-  })
+  it.each([{ sessionId: 'existing', engineLocked: true }, { variant: 'scheduled-task' }])(
+    'preserves an existing session or task selection: %j',
+    async (props) => {
+      enableCodex()
+      vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
+        {
+          model: 'chatgpt/gpt-6.1-sol',
+          effort: 'ultra',
+          harness_id: 'codex',
+          mode: 'plan',
+          last_used_at: '',
+        },
+      ])
+      const wrapper = mountInput({ ...props, restoreLastSelection: true })
+      await flushPromises()
+      expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain(
+        'OpenCuria Build',
+      )
+      expect(wrapper.emitted('update:harnessId')).toBeUndefined()
+      wrapper.unmount()
+    },
+  )
 
   it('keeps text entered while the saved agent selection is loading', async () => {
     enableCodex()
     let resolveRecents!: (rows: RecentModelUsage[]) => void
     vi.mocked(harnessApi.listRecentModels).mockImplementationOnce(
-      () => new Promise(resolve => { resolveRecents = resolve }),
+      () =>
+        new Promise((resolve) => {
+          resolveRecents = resolve
+        }),
     )
     const wrapper = mountInput({ restoreLastSelection: true })
     await flushPromises()
     await setEditorText(wrapper, 'Keep this draft')
     resolveRecents([
-      { model: 'chatgpt/gpt-6.1-sol', effort: 'ultra', harness_id: 'codex', mode: 'build', last_used_at: '' },
+      {
+        model: 'chatgpt/gpt-6.1-sol',
+        effort: 'ultra',
+        harness_id: 'codex',
+        mode: 'build',
+        last_used_at: '',
+      },
     ])
     await flushPromises()
     expect(editorText(wrapper)).toBe('Keep this draft')
     expect(wrapper.get('[data-testid="composer-mode-trigger"]').text()).toContain('Codex Build')
     await wrapper.get('[data-testid="composer-send"]').trigger('click')
     expect(wrapper.emitted('send')?.[0]).toEqual([
-      'Keep this draft', 'build', 'chatgpt/gpt-6.1-sol', [], 'ultra', 'codex',
+      'Keep this draft',
+      'build',
+      'chatgpt/gpt-6.1-sol',
+      [],
+      'ultra',
+      'codex',
     ])
     wrapper.unmount()
   })
@@ -158,7 +181,13 @@ describe('HarnessChatInput model selection', () => {
   it('falls back to a supported effort if a remembered Codex effort is unavailable', async () => {
     enableCodex()
     vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
-      { model: 'openrouter/vendor/codex', effort: 'ultra', harness_id: 'native', mode: 'build', last_used_at: '' },
+      {
+        model: 'openrouter/vendor/codex',
+        effort: 'ultra',
+        harness_id: 'native',
+        mode: 'build',
+        last_used_at: '',
+      },
     ])
     const wrapper = mountInput({ harnessId: 'codex' })
     await flushPromises()
@@ -190,7 +219,12 @@ describe('HarnessChatInput model selection', () => {
     enableCodex()
     let resolveFirst!: (models: ProviderModel[]) => void
     vi.mocked(harnessApi.listEngineModels)
-      .mockImplementationOnce(() => new Promise(done => { resolveFirst = done }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolveFirst = done
+          }),
+      )
       .mockResolvedValueOnce([codexModels[1]!])
     const wrapper = mountInput({ harnessId: 'codex', model: 'openrouter/vendor/codex' })
     await flushPromises()
@@ -200,7 +234,9 @@ describe('HarnessChatInput model selection', () => {
     await flushPromises()
     resolveFirst([codexModels[0]!])
     await flushPromises()
-    expect(wrapper.find('[data-testid="composer-model-openrouter/vendor/codex"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="composer-model-openrouter/vendor/codex"]').exists()).toBe(
+      true,
+    )
     expect(wrapper.find('[data-testid="composer-model-chatgpt/gpt-6.1-sol"]').exists()).toBe(false)
     wrapper.unmount()
     localStorage.removeItem(AUTH_KEYS.user)
@@ -232,7 +268,9 @@ describe('HarnessChatInput model selection', () => {
 
     await wrapper.find('[data-testid="composer-mode-claude-build"]').trigger('click')
     await vi.waitFor(() =>
-      expect(wrapper.get('[data-testid="composer-model-trigger"]').text()).toContain('Claude Sonnet'),
+      expect(wrapper.get('[data-testid="composer-model-trigger"]').text()).toContain(
+        'Claude Sonnet',
+      ),
     )
     expect(wrapper.emitted('update:harnessId')?.slice(-1)[0]).toEqual(['claude'])
     expect(wrapper.find('[data-testid="composer-mode-trigger"]').text()).toContain(
@@ -251,15 +289,17 @@ describe('HarnessChatInput model selection', () => {
     ])
   })
 
-  it.each([[], null])('does not invent engine choices when discovery returns %s', async (engines) => {
-    if (engines) listHarnessEnginesMock.mockResolvedValue(engines)
-    else listHarnessEnginesMock.mockRejectedValue(new Error('Unavailable'))
-    const wrapper = mountInput()
-    await flushPromises()
-    expect(wrapper.findAll('[data-testid^="composer-mode-native-"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-testid^="composer-mode-claude-"]')).toHaveLength(0)
-    expect(wrapper.findAll('[data-testid^="composer-mode-codex-"]')).toHaveLength(0)
-    wrapper.unmount()
-  })
-
+  it.each([[], null])(
+    'does not invent engine choices when discovery returns %s',
+    async (engines) => {
+      if (engines) listHarnessEnginesMock.mockResolvedValue(engines)
+      else listHarnessEnginesMock.mockRejectedValue(new Error('Unavailable'))
+      const wrapper = mountInput()
+      await flushPromises()
+      expect(wrapper.findAll('[data-testid^="composer-mode-native-"]')).toHaveLength(0)
+      expect(wrapper.findAll('[data-testid^="composer-mode-claude-"]')).toHaveLength(0)
+      expect(wrapper.findAll('[data-testid^="composer-mode-codex-"]')).toHaveLength(0)
+      wrapper.unmount()
+    },
+  )
 })

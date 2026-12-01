@@ -1,4 +1,3 @@
-
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 
@@ -14,7 +13,6 @@ function fileCandidate(index: number): MentionCandidate {
 }
 
 describe('HarnessMentionSheet', () => {
-
   it('shows the plugin a skill suggestion comes from', () => {
     const wrapper = mount(HarnessMentionSheet, {
       props: {

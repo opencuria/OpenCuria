@@ -1,10 +1,6 @@
 import type { AppFileRequest, AppManifest } from "@opencuria/client/types/apps";
 import type { AppLaunchRequest } from "./appRuntime";
-import {
-  joinUri,
-  temporaryUri,
-  type AppFileSystem,
-} from "./appStorage";
+import { joinUri, temporaryUri, type AppFileSystem } from "./appStorage";
 
 /**
  * An app installed on this device. Installed apps stay usable offline; the
@@ -284,7 +280,10 @@ export class AppInstaller {
 
   private async saveRegistry(registry: Registry): Promise<void> {
     this.fs.makeDirectory(this.fs.root);
-    this.fs.writeText(joinUri(this.fs.root, REGISTRY), JSON.stringify(registry));
+    this.fs.writeText(
+      joinUri(this.fs.root, REGISTRY),
+      JSON.stringify(registry),
+    );
     this.registryCache = Promise.resolve(registry);
     for (const listener of [...this.listeners]) {
       try {
@@ -320,7 +319,10 @@ export class AppInstaller {
       done += bytes;
       options.onProgress?.({ done, total });
     });
-    this.fs.writeText(layout.manifest(manifest.version_id), JSON.stringify(manifest));
+    this.fs.writeText(
+      layout.manifest(manifest.version_id),
+      JSON.stringify(manifest),
+    );
 
     const registry = await this.registry();
     const previous = registry.apps.find((app) => app.appId === manifest.app_id);
@@ -387,7 +389,10 @@ export class AppInstaller {
       }
     };
     await Promise.all(
-      Array.from({ length: Math.min(PARALLEL_DOWNLOADS, files.length) }, worker),
+      Array.from(
+        { length: Math.min(PARALLEL_DOWNLOADS, files.length) },
+        worker,
+      ),
     );
     if (failures.length) throw failures[0];
   }

@@ -152,4 +152,3 @@ export function useResource<T>(
   );
   return { ...state, reload, set };
 }
-

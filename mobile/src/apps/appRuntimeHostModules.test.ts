@@ -10,7 +10,11 @@ const RUNTIME = join(MOBILE, "modules/opencuria-app-runtime");
 const PUSH = join(MOBILE, "modules/opencuria-push");
 
 interface ExpoModuleConfig {
-  apple?: { modules?: string[]; podspecPath?: string; swiftModuleName?: string };
+  apple?: {
+    modules?: string[];
+    podspecPath?: string;
+    swiftModuleName?: string;
+  };
   android?: { modules?: string[] };
 }
 
@@ -51,12 +55,16 @@ function hostOnlyPackages(): Map<string, string> {
   for (const name of readdirSync(join(MOBILE, "modules"))) {
     packages.set(name, join(MOBILE, "modules", name));
   }
-  const manifest = JSON.parse(readFileSync(join(MOBILE, "package.json"), "utf8"));
+  const manifest = JSON.parse(
+    readFileSync(join(MOBILE, "package.json"), "utf8"),
+  );
   for (const name of Object.keys(manifest.dependencies).filter(isPrivate)) {
     const dir = packageDir(name) as string;
     packages.set(name, dir);
     const own = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-    for (const dependency of Object.keys(own.dependencies ?? {}).filter(isPrivate)) {
+    for (const dependency of Object.keys(own.dependencies ?? {}).filter(
+      isPrivate,
+    )) {
       packages.set(dependency, packageDir(dependency) as string);
     }
   }
@@ -68,7 +76,9 @@ function swiftModule(dir: string, config: ExpoModuleConfig): string {
   const podspec =
     config.apple?.podspecPath ??
     [dir, join(dir, "ios")]
-      .flatMap((base) => (existsSync(base) ? readdirSync(base).map((f) => join(base, f)) : []))
+      .flatMap((base) =>
+        existsSync(base) ? readdirSync(base).map((f) => join(base, f)) : [],
+      )
       .find((file) => file.endsWith(".podspec"));
   expect(podspec, `podspec of ${dir}`).toBeTruthy();
   return basename(podspec!, ".podspec");
@@ -101,7 +111,8 @@ describe("app runtime host modules", () => {
       if (config.apple?.modules?.length) {
         const swift = swiftModule(dir, config);
         expect(
-          swift.startsWith(IOS_SWIFT_PREFIX) || IOS_SWIFT_MODULES.includes(swift),
+          swift.startsWith(IOS_SWIFT_PREFIX) ||
+            IOS_SWIFT_MODULES.includes(swift),
           `${name}: Swift module ${swift} (SandboxModulesProvider)`,
         ).toBe(true);
         checked++;

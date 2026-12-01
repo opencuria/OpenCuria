@@ -397,15 +397,10 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Error overlay -->
-    <div
-      v-else-if="error"
-      class="absolute inset-0 flex items-center justify-center bg-card/80"
-    >
+    <div v-else-if="error" class="absolute inset-0 flex items-center justify-center bg-card/80">
       <div class="text-center">
         <p class="mb-2 text-sm text-destructive">{{ error }}</p>
-        <Button size="sm" variant="outline" @click="connectTerminal">
-          Retry
-        </Button>
+        <Button size="sm" variant="outline" @click="connectTerminal"> Retry </Button>
       </div>
     </div>
   </div>

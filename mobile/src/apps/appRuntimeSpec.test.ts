@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- plain Node script without type declarations
-import { computeAppRuntime, serializeAppRuntime } from "../../scripts/sync-app-runtime.mjs";
+import {
+  computeAppRuntime,
+  serializeAppRuntime,
+} from "../../scripts/sync-app-runtime.mjs";
 
 const RUNTIME = new URL(
   "../../../backend/apps/mobile_apps/runtime.json",

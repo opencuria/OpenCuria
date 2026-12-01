@@ -38,7 +38,10 @@ const baseDirectory = computed(() => {
   const absolute = path.startsWith('/') ? path : `/workspace/${path}`
   return absolute.slice(0, absolute.lastIndexOf('/')) || '/'
 })
-provide(harnessWorkspaceIdKey, computed(() => tab.value?.workspaceId ?? ''))
+provide(
+  harnessWorkspaceIdKey,
+  computed(() => tab.value?.workspaceId ?? ''),
+)
 const pendingReload = ref<string | null>(null)
 const pendingTab = computed(() =>
   store.tabs.find((item) => item.id === (pendingReload.value ?? store.pendingCloseId)),

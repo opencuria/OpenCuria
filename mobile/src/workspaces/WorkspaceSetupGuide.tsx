@@ -133,7 +133,9 @@ export function WorkspaceSetupGuide({
                 <Text
                   style={[
                     styles.badgeText,
-                    { color: next && checked ? theme.primary : theme.mutedText },
+                    {
+                      color: next && checked ? theme.primary : theme.mutedText,
+                    },
                   ]}
                 >
                   {index + 1}

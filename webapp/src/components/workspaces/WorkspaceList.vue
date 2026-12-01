@@ -13,8 +13,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="grid auto-rows-fr grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
-  >
+  <div class="grid auto-rows-fr grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
     <div v-for="workspace in workspaces" :key="workspace.id" class="flex min-w-0 flex-col gap-2">
       <WorkspaceCard
         :workspace="workspace"

@@ -45,7 +45,8 @@ function normalize(rows: RecentModelUsageRow[]): RecentModelEntry[] {
     out.push({
       id,
       effort: (row?.effort ?? '').trim().toLowerCase(),
-      harnessId: row.harness_id === 'claude' || row.harness_id === 'codex' ? row.harness_id : 'native',
+      harnessId:
+        row.harness_id === 'claude' || row.harness_id === 'codex' ? row.harness_id : 'native',
       mode: row.mode === 'plan' ? 'plan' : 'build',
     })
     if (out.length >= MAX_RECENT_MODELS) break

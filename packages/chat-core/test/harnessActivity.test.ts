@@ -166,7 +166,6 @@ describe("buildActivityBlocks", () => {
 });
 
 describe("summarizeActivity", () => {
-
   it("joins edits, commands, delegated tasks and failures", () => {
     expect(
       summarizeActivity([

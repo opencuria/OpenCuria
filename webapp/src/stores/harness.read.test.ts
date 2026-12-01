@@ -76,14 +76,29 @@ describe('harness store read tracking', () => {
     const store = useHarnessStore()
     const conversations = useHarnessConversationStore()
     store.sessions = [makeSession({ status: 'idle', unread: true })]
-    conversations.conversations = [{
-      session_id: 'session-1', workspace_id: 'ws-1', workspace_name: 'Workspace One',
-      title: 'Chat', status: 'idle', mode: 'build', agent_name: 'build', model: 'acme/think',
-      reasoning_effort: 'high', unread: true, updated_at: '2026-03-29T10:00:00.000Z',
-      last_message_at: '2026-03-29T10:00:00.000Z',
-    }]
+    conversations.conversations = [
+      {
+        session_id: 'session-1',
+        workspace_id: 'ws-1',
+        workspace_name: 'Workspace One',
+        title: 'Chat',
+        status: 'idle',
+        mode: 'build',
+        agent_name: 'build',
+        model: 'acme/think',
+        reasoning_effort: 'high',
+        unread: true,
+        updated_at: '2026-03-29T10:00:00.000Z',
+        last_message_at: '2026-03-29T10:00:00.000Z',
+      },
+    ]
     let resolve!: () => void
-    markReadMock.mockImplementationOnce(() => new Promise<void>((r) => { resolve = r }))
+    markReadMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((r) => {
+          resolve = r
+        }),
+    )
     store.setViewingSession('session-1')
     store.handleSessionStatus('session-1', 'idle')
     expect(markReadMock).toHaveBeenCalledTimes(1)
@@ -145,12 +160,22 @@ describe('harness store read tracking', () => {
     const store = useHarnessStore()
     store.sessions = [makeSession({ status: 'idle', unread: true })]
     const conversations = useHarnessConversationStore()
-    conversations.conversations = [{
-      session_id: 'session-1', workspace_id: 'ws-1', workspace_name: 'Workspace One',
-      title: 'Chat', status: 'idle', mode: 'build', agent_name: 'build', model: 'acme/think',
-      reasoning_effort: 'high', unread: true, updated_at: '2026-03-29T10:00:00.000Z',
-      last_message_at: '2026-03-29T10:00:00.000Z',
-    }]
+    conversations.conversations = [
+      {
+        session_id: 'session-1',
+        workspace_id: 'ws-1',
+        workspace_name: 'Workspace One',
+        title: 'Chat',
+        status: 'idle',
+        mode: 'build',
+        agent_name: 'build',
+        model: 'acme/think',
+        reasoning_effort: 'high',
+        unread: true,
+        updated_at: '2026-03-29T10:00:00.000Z',
+        last_message_at: '2026-03-29T10:00:00.000Z',
+      },
+    ]
     markReadMock.mockRejectedValueOnce(new Error('offline'))
 
     await store.markSessionRead('session-1')
@@ -177,9 +202,7 @@ describe('harness store read tracking', () => {
 
     const completed = store.messagesBySession['session-1']?.[0]?.completed_at
     expect(completed).toBeTruthy()
-    expect(Date.parse(completed ?? '')).toBeGreaterThan(
-      Date.parse('2026-03-29T10:00:00.000Z'),
-    )
+    expect(Date.parse(completed ?? '')).toBeGreaterThan(Date.parse('2026-03-29T10:00:00.000Z'))
   })
 
   it('keeps the summary of a settled run and drops it when the next run starts', () => {

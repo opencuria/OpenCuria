@@ -161,28 +161,15 @@ export function listLiveProcesses(workspaceId: string): Promise<WorkspaceProcess
   return get<WorkspaceProcess[]>(workspacePath(workspaceId, 'processes/?live=true'))
 }
 
-export function stopProcess(
-  workspaceId: string,
-  processId: string,
-): Promise<WorkspaceProcess> {
-  return post<WorkspaceProcess>(
-    processPath(workspaceId, processId, 'stop/'),
-  )
+export function stopProcess(workspaceId: string, processId: string): Promise<WorkspaceProcess> {
+  return post<WorkspaceProcess>(processPath(workspaceId, processId, 'stop/'))
 }
 
-export function restartProcess(
-  workspaceId: string,
-  processId: string,
-): Promise<WorkspaceProcess> {
-  return post<WorkspaceProcess>(
-    processPath(workspaceId, processId, 'restart/'),
-  )
+export function restartProcess(workspaceId: string, processId: string): Promise<WorkspaceProcess> {
+  return post<WorkspaceProcess>(processPath(workspaceId, processId, 'restart/'))
 }
 
-export function deleteProcess(
-  workspaceId: string,
-  processId: string,
-): Promise<void> {
+export function deleteProcess(workspaceId: string, processId: string): Promise<void> {
   return del<void>(processPath(workspaceId, processId))
 }
 

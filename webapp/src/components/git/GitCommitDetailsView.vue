@@ -25,26 +25,20 @@ const store = useGitStore()
 const details = computed(() =>
   store.expandedCommitHash === props.hash ? store.expandedCommitDetails : null,
 )
-const commit = computed(
-  () => store.currentRepo?.commits.find((c) => c.hash === props.hash) ?? null,
-)
+const commit = computed(() => store.currentRepo?.commits.find((c) => c.hash === props.hash) ?? null)
 /** Commit row may be paged out (outside the initial 200 history window), so
  * fall back to the lazily loaded details subject when the snapshot row is
  * missing. */
-const subject = computed(
-  () => commit.value?.message ?? details.value?.message ?? '',
-)
+const subject = computed(() => commit.value?.message ?? details.value?.message ?? '')
 const isLoading = computed(() => store.isCommitDetailsLoading(props.hash))
 const loadError = computed(() => store.commitDetailsErrorFor(props.hash))
-const isFetching = computed(() => isLoading.value || (details.value === null && loadError.value === null))
+const isFetching = computed(
+  () => isLoading.value || (details.value === null && loadError.value === null),
+)
 const files = computed<GitCommitFile[]>(() => details.value?.fileChanges ?? [])
 
-const totalAdditions = computed(() =>
-  files.value.reduce((sum, f) => sum + f.additions, 0),
-)
-const totalDeletions = computed(() =>
-  files.value.reduce((sum, f) => sum + f.deletions, 0),
-)
+const totalAdditions = computed(() => files.value.reduce((sum, f) => sum + f.additions, 0))
+const totalDeletions = computed(() => files.value.reduce((sum, f) => sum + f.deletions, 0))
 
 // --- File view type (tree / list, persisted locally) ---
 
@@ -123,10 +117,7 @@ function compactNodes(nodes: TreeNode[]): TreeNode[] {
   return nodes.map((node) => {
     if (node.kind !== 'folder') return node
     let current = node
-    while (
-      current.children.length === 1 &&
-      current.children[0]!.kind === 'folder'
-    ) {
+    while (current.children.length === 1 && current.children[0]!.kind === 'folder') {
       const child = current.children[0] as TreeFolderNode
       current = {
         kind: 'folder',
@@ -146,9 +137,7 @@ function sortNodes(nodes: TreeNode[]): TreeNode[] {
       return a.name.localeCompare(b.name)
     })
     .map((node) =>
-      node.kind === 'folder'
-        ? { ...node, children: sortNodes(node.children) }
-        : node,
+      node.kind === 'folder' ? { ...node, children: sortNodes(node.children) } : node,
     )
 }
 
@@ -230,10 +219,7 @@ const STATUS_COLORS: Record<GitCommitFile['status'], string> = {
 }
 
 function isSelected(file: GitCommitFile): boolean {
-  return (
-    store.expandedFilePath === file.newPath ||
-    store.expandedFilePath === file.oldPath
-  )
+  return store.expandedFilePath === file.newPath || store.expandedFilePath === file.oldPath
 }
 
 function selectFile(file: GitCommitFile): void {
@@ -316,248 +302,248 @@ function onResizeUp(event: PointerEvent): void {
       </Button>
     </div>
     <template v-else>
-    <div
-      class="min-h-0 max-h-[45%] shrink-0 overflow-auto border-b border-border p-2"
-      data-testid="git-cdv-summary"
-    >
       <div
-        v-if="subject"
-        class="text-xs font-medium text-foreground"
-        data-testid="git-cdv-subject"
+        class="min-h-0 max-h-[45%] shrink-0 overflow-auto border-b border-border p-2"
+        data-testid="git-cdv-summary"
       >
-        {{ subject }}
-      </div>
-      <dl class="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-[11px] leading-4">
-        <dt class="font-medium text-muted-foreground">Commit</dt>
-        <dd class="flex min-w-0 items-center gap-1" data-testid="git-cdv-hash">
-          <span
-            class="min-w-0 truncate font-mono text-foreground"
-            :title="details?.hash ?? hash"
-          >
-            {{ details?.hash ?? hash }}
-          </span>
-          <CopyButton
-            :text="details?.hash ?? hash"
-            label="commit hash"
-            size="icon-sm"
-            class="h-5 w-5 shrink-0"
-            data-testid="git-cdv-copy-hash"
-          />
-        </dd>
-        <dt class="font-medium text-muted-foreground">Parents</dt>
-        <dd class="min-w-0 truncate" data-testid="git-cdv-parents">
-          <span v-if="(details?.parents ?? []).length === 0" class="text-muted-foreground">
-            None
-          </span>
-          <template v-else>
-            <button
-              v-for="(parent, index) in details?.parents ?? []"
-              :key="parent"
-              type="button"
-              class="cursor-pointer font-mono text-foreground hover:underline"
-              :data-testid="`git-cdv-parent-${parent}`"
-              :title="`Show commit ${parent}`"
-              @click="openParent(parent)"
-            >
-              {{ parent.slice(0, 7) }}<span v-if="index < (details?.parents.length ?? 0) - 1">, </span>
-            </button>
-          </template>
-        </dd>
-        <dt class="font-medium text-muted-foreground">Author</dt>
-        <dd
-          class="min-w-0 truncate text-foreground"
-          :title="details ? `${details.author} <${details.authorEmail}>` : ''"
-        >
-          {{ details?.author }}
-          <span v-if="details?.authorEmail" class="text-muted-foreground">
-            &lt;{{ details.authorEmail }}&gt;
-          </span>
-        </dd>
-        <dt class="font-medium text-muted-foreground">Date</dt>
-        <dd
-          class="min-w-0 truncate text-foreground"
-          :title="details?.authorDate ?? ''"
-        >
-          {{ details ? formatDate(details.authorDate) : '' }}
-        </dd>
-        <template v-if="details && details.committerDate !== details.authorDate">
-          <dt class="font-medium text-muted-foreground">Committer</dt>
-          <dd class="min-w-0 truncate text-foreground">
-            {{ details.committer }}
-            <span v-if="details.committerEmail" class="text-muted-foreground">
-              &lt;{{ details.committerEmail }}&gt;
-            </span>
-            · {{ formatDate(details.committerDate) }}
-          </dd>
-        </template>
-      </dl>
-      <p
-        v-if="details?.body"
-        class="mt-1.5 whitespace-pre-wrap text-[11px] text-muted-foreground"
-        data-testid="git-cdv-body"
-      >
-        {{ details.body }}
-      </p>
-      <p class="mt-1.5 text-[11px] text-muted-foreground">
-        <span class="text-success">+{{ totalAdditions }}</span>
-        {{ ' ' }}
-        <span class="text-error">−{{ totalDeletions }}</span>
-        {{ ' ' }}· {{ files.length }} file{{ files.length === 1 ? '' : 's' }}
-      </p>
-    </div>
-
-    <div class="flex min-h-0 flex-1 flex-col" data-testid="git-cdv-files">
-      <div class="flex shrink-0 items-center gap-1 px-2 py-1">
-        <span class="truncate text-[11px] font-medium text-foreground">
-          Files ({{ files.length }})
-        </span>
-        <span class="flex-1" />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          class="h-5 w-5"
-          :class="{ 'bg-muted': viewType === 'tree' }"
-          title="File tree view"
-          data-testid="git-cdv-view-tree"
-          @click="setViewType('tree')"
-        >
-          <FolderTree :size="12" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          class="h-5 w-5"
-          :class="{ 'bg-muted': viewType === 'list' }"
-          title="File list view"
-          data-testid="git-cdv-view-list"
-          @click="setViewType('list')"
-        >
-          <List :size="12" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          class="h-5 w-5"
-          title="Close commit details"
-          data-testid="git-cdv-close"
-          @click="store.closeCommitDetails()"
-        >
-          <X :size="12" />
-        </Button>
-      </div>
-      <ScrollArea class="min-h-0 flex-1">
         <div
-          v-if="isFetching"
-          class="px-2 py-1 text-[11px] text-muted-foreground"
-          data-testid="git-cdv-files-loading"
+          v-if="subject"
+          class="text-xs font-medium text-foreground"
+          data-testid="git-cdv-subject"
         >
-          Loading files…
+          {{ subject }}
         </div>
-        <div v-else-if="files.length === 0" class="px-2 py-1 text-[11px] text-muted-foreground">
-          No files changed in this commit.
-        </div>
-        <div v-else-if="viewType === 'tree'" class="p-1">
-          <div
-            v-for="row in treeRows"
-            :key="`${row.kind}-${row.fullPath}`"
+        <dl
+          class="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-[11px] leading-4"
+        >
+          <dt class="font-medium text-muted-foreground">Commit</dt>
+          <dd class="flex min-w-0 items-center gap-1" data-testid="git-cdv-hash">
+            <span class="min-w-0 truncate font-mono text-foreground" :title="details?.hash ?? hash">
+              {{ details?.hash ?? hash }}
+            </span>
+            <CopyButton
+              :text="details?.hash ?? hash"
+              label="commit hash"
+              size="icon-sm"
+              class="h-5 w-5 shrink-0"
+              data-testid="git-cdv-copy-hash"
+            />
+          </dd>
+          <dt class="font-medium text-muted-foreground">Parents</dt>
+          <dd class="min-w-0 truncate" data-testid="git-cdv-parents">
+            <span v-if="(details?.parents ?? []).length === 0" class="text-muted-foreground">
+              None
+            </span>
+            <template v-else>
+              <button
+                v-for="(parent, index) in details?.parents ?? []"
+                :key="parent"
+                type="button"
+                class="cursor-pointer font-mono text-foreground hover:underline"
+                :data-testid="`git-cdv-parent-${parent}`"
+                :title="`Show commit ${parent}`"
+                @click="openParent(parent)"
+              >
+                {{ parent.slice(0, 7)
+                }}<span v-if="index < (details?.parents.length ?? 0) - 1">, </span>
+              </button>
+            </template>
+          </dd>
+          <dt class="font-medium text-muted-foreground">Author</dt>
+          <dd
+            class="min-w-0 truncate text-foreground"
+            :title="details ? `${details.author} <${details.authorEmail}>` : ''"
           >
-            <div
-              v-if="row.kind === 'folder'"
-              class="flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 hover:bg-muted"
-              :style="{ paddingLeft: `${6 + row.depth * 14}px` }"
-              :data-testid="`git-cdv-folder-${row.fullPath}`"
-              @click="toggleFolder(row.fullPath)"
-            >
-              <component
-                :is="row.open ? ChevronDown : ChevronRight"
-                :size="12"
-                class="shrink-0 text-muted-foreground"
-              />
-              <WorkspaceFileIcon
-                :path="row.fullPath"
-                :name="row.name"
-                :directory="true"
-                :expanded="row.open"
-                :size="14"
-              />
-              <span class="min-w-0 truncate text-xs text-foreground">{{ row.name }}</span>
+            {{ details?.author }}
+            <span v-if="details?.authorEmail" class="text-muted-foreground">
+              &lt;{{ details.authorEmail }}&gt;
+            </span>
+          </dd>
+          <dt class="font-medium text-muted-foreground">Date</dt>
+          <dd class="min-w-0 truncate text-foreground" :title="details?.authorDate ?? ''">
+            {{ details ? formatDate(details.authorDate) : '' }}
+          </dd>
+          <template v-if="details && details.committerDate !== details.authorDate">
+            <dt class="font-medium text-muted-foreground">Committer</dt>
+            <dd class="min-w-0 truncate text-foreground">
+              {{ details.committer }}
+              <span v-if="details.committerEmail" class="text-muted-foreground">
+                &lt;{{ details.committerEmail }}&gt;
+              </span>
+              · {{ formatDate(details.committerDate) }}
+            </dd>
+          </template>
+        </dl>
+        <p
+          v-if="details?.body"
+          class="mt-1.5 whitespace-pre-wrap text-[11px] text-muted-foreground"
+          data-testid="git-cdv-body"
+        >
+          {{ details.body }}
+        </p>
+        <p class="mt-1.5 text-[11px] text-muted-foreground">
+          <span class="text-success">+{{ totalAdditions }}</span>
+          {{ ' ' }}
+          <span class="text-error">−{{ totalDeletions }}</span>
+          {{ ' ' }}· {{ files.length }} file{{ files.length === 1 ? '' : 's' }}
+        </p>
+      </div>
+
+      <div class="flex min-h-0 flex-1 flex-col" data-testid="git-cdv-files">
+        <div class="flex shrink-0 items-center gap-1 px-2 py-1">
+          <span class="truncate text-[11px] font-medium text-foreground">
+            Files ({{ files.length }})
+          </span>
+          <span class="flex-1" />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            class="h-5 w-5"
+            :class="{ 'bg-muted': viewType === 'tree' }"
+            title="File tree view"
+            data-testid="git-cdv-view-tree"
+            @click="setViewType('tree')"
+          >
+            <FolderTree :size="12" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            class="h-5 w-5"
+            :class="{ 'bg-muted': viewType === 'list' }"
+            title="File list view"
+            data-testid="git-cdv-view-list"
+            @click="setViewType('list')"
+          >
+            <List :size="12" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            class="h-5 w-5"
+            title="Close commit details"
+            data-testid="git-cdv-close"
+            @click="store.closeCommitDetails()"
+          >
+            <X :size="12" />
+          </Button>
+        </div>
+        <ScrollArea class="min-h-0 flex-1">
+          <div
+            v-if="isFetching"
+            class="px-2 py-1 text-[11px] text-muted-foreground"
+            data-testid="git-cdv-files-loading"
+          >
+            Loading files…
+          </div>
+          <div v-else-if="files.length === 0" class="px-2 py-1 text-[11px] text-muted-foreground">
+            No files changed in this commit.
+          </div>
+          <div v-else-if="viewType === 'tree'" class="p-1">
+            <div v-for="row in treeRows" :key="`${row.kind}-${row.fullPath}`">
+              <div
+                v-if="row.kind === 'folder'"
+                class="flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 hover:bg-muted"
+                :style="{ paddingLeft: `${6 + row.depth * 14}px` }"
+                :data-testid="`git-cdv-folder-${row.fullPath}`"
+                @click="toggleFolder(row.fullPath)"
+              >
+                <component
+                  :is="row.open ? ChevronDown : ChevronRight"
+                  :size="12"
+                  class="shrink-0 text-muted-foreground"
+                />
+                <WorkspaceFileIcon
+                  :path="row.fullPath"
+                  :name="row.name"
+                  :directory="true"
+                  :expanded="row.open"
+                  :size="14"
+                />
+                <span class="min-w-0 truncate text-xs text-foreground">{{ row.name }}</span>
+              </div>
+              <div
+                v-else-if="row.file"
+                class="group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted"
+                :class="{ 'bg-muted': isSelected(row.file) }"
+                :style="{ paddingLeft: `${6 + row.depth * 14}px` }"
+                :data-testid="`git-cdv-file-${row.file.newPath}`"
+                :title="
+                  row.file.oldPath !== row.file.newPath
+                    ? `${row.file.oldPath} → ${row.file.newPath}`
+                    : row.file.newPath
+                "
+                @click="selectFile(row.file)"
+              >
+                <WorkspaceFileIcon :path="row.file.newPath" :size="15" />
+                <span class="min-w-0 flex-1 truncate text-xs text-foreground">
+                  {{ fileName(row.file.newPath) }}
+                  <span class="text-muted-foreground">{{ dirName(row.file.newPath) }}</span>
+                </span>
+                <span v-if="row.file.additions > 0" class="shrink-0 text-[10px] text-success">
+                  +{{ row.file.additions }}
+                </span>
+                <span v-if="row.file.deletions > 0" class="shrink-0 text-[10px] text-error">
+                  −{{ row.file.deletions }}
+                </span>
+                <CopyButton
+                  :text="row.file.newPath"
+                  label="file path"
+                  size="icon-sm"
+                  class="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
+                  :data-testid="`git-cdv-copy-${row.file.newPath}`"
+                />
+                <span
+                  class="w-3 shrink-0 text-center text-[10px] font-semibold"
+                  :class="STATUS_COLORS[row.file.status]"
+                  :title="STATUS_LABELS[row.file.status]"
+                >
+                  {{ row.file.status }}
+                </span>
+              </div>
             </div>
+          </div>
+          <div v-else class="p-1">
             <div
-              v-else-if="row.file"
+              v-for="file in listRows"
+              :key="file.newPath"
               class="group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted"
-              :class="{ 'bg-muted': isSelected(row.file) }"
-              :style="{ paddingLeft: `${6 + row.depth * 14}px` }"
-              :data-testid="`git-cdv-file-${row.file.newPath}`"
-              :title="row.file.oldPath !== row.file.newPath ? `${row.file.oldPath} → ${row.file.newPath}` : row.file.newPath"
-              @click="selectFile(row.file)"
+              :class="{ 'bg-muted': isSelected(file) }"
+              :data-testid="`git-cdv-file-${file.newPath}`"
+              :title="
+                file.oldPath !== file.newPath ? `${file.oldPath} → ${file.newPath}` : file.newPath
+              "
+              @click="selectFile(file)"
             >
-              <WorkspaceFileIcon :path="row.file.newPath" :size="15" />
+              <WorkspaceFileIcon :path="file.newPath" :size="15" />
               <span class="min-w-0 flex-1 truncate text-xs text-foreground">
-                {{ fileName(row.file.newPath) }}
-                <span class="text-muted-foreground">{{ dirName(row.file.newPath) }}</span>
+                {{ fileName(file.newPath) }}
+                <span class="text-muted-foreground">{{ dirName(file.newPath) }}</span>
               </span>
-              <span v-if="row.file.additions > 0" class="shrink-0 text-[10px] text-success">
-                +{{ row.file.additions }}
+              <span v-if="file.additions > 0" class="shrink-0 text-[10px] text-success">
+                +{{ file.additions }}
               </span>
-              <span v-if="row.file.deletions > 0" class="shrink-0 text-[10px] text-error">
-                −{{ row.file.deletions }}
+              <span v-if="file.deletions > 0" class="shrink-0 text-[10px] text-error">
+                −{{ file.deletions }}
               </span>
               <CopyButton
-                :text="row.file.newPath"
+                :text="file.newPath"
                 label="file path"
                 size="icon-sm"
                 class="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
-                :data-testid="`git-cdv-copy-${row.file.newPath}`"
+                :data-testid="`git-cdv-copy-${file.newPath}`"
               />
               <span
                 class="w-3 shrink-0 text-center text-[10px] font-semibold"
-                :class="STATUS_COLORS[row.file.status]"
-                :title="STATUS_LABELS[row.file.status]"
+                :class="STATUS_COLORS[file.status]"
+                :title="STATUS_LABELS[file.status]"
               >
-                {{ row.file.status }}
+                {{ file.status }}
               </span>
             </div>
           </div>
-        </div>
-        <div v-else class="p-1">
-          <div
-            v-for="file in listRows"
-            :key="file.newPath"
-            class="group flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted"
-            :class="{ 'bg-muted': isSelected(file) }"
-            :data-testid="`git-cdv-file-${file.newPath}`"
-            :title="file.oldPath !== file.newPath ? `${file.oldPath} → ${file.newPath}` : file.newPath"
-            @click="selectFile(file)"
-          >
-            <WorkspaceFileIcon :path="file.newPath" :size="15" />
-            <span class="min-w-0 flex-1 truncate text-xs text-foreground">
-              {{ fileName(file.newPath) }}
-              <span class="text-muted-foreground">{{ dirName(file.newPath) }}</span>
-            </span>
-            <span v-if="file.additions > 0" class="shrink-0 text-[10px] text-success">
-              +{{ file.additions }}
-            </span>
-            <span v-if="file.deletions > 0" class="shrink-0 text-[10px] text-error">
-              −{{ file.deletions }}
-            </span>
-            <CopyButton
-              :text="file.newPath"
-              label="file path"
-              size="icon-sm"
-              class="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
-              :data-testid="`git-cdv-copy-${file.newPath}`"
-            />
-            <span
-              class="w-3 shrink-0 text-center text-[10px] font-semibold"
-              :class="STATUS_COLORS[file.status]"
-              :title="STATUS_LABELS[file.status]"
-            >
-              {{ file.status }}
-            </span>
-          </div>
-        </div>
-      </ScrollArea>
-    </div>
+        </ScrollArea>
+      </div>
     </template>
 
     <div

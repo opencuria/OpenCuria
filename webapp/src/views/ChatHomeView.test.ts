@@ -275,37 +275,40 @@ describe('ChatHomeView', () => {
     expect(skillStore.fetchSkills).not.toHaveBeenCalled()
   })
 
-  it.each(['native', 'claude', 'codex'] as const)('starts a %s chat and navigates to workspace-detail', async (harnessId) => {
-    vi.stubGlobal(
-      'matchMedia',
-      vi.fn(() => ({ matches: true })),
-    )
-    const { wrapper, router } = await mountHome()
-    const pushSpy = vi.spyOn(router, 'push')
-    harnessStore.createSession.mockResolvedValue({ id: 'session-1' })
+  it.each(['native', 'claude', 'codex'] as const)(
+    'starts a %s chat and navigates to workspace-detail',
+    async (harnessId) => {
+      vi.stubGlobal(
+        'matchMedia',
+        vi.fn(() => ({ matches: true })),
+      )
+      const { wrapper, router } = await mountHome()
+      const pushSpy = vi.spyOn(router, 'push')
+      harnessStore.createSession.mockResolvedValue({ id: 'session-1' })
 
-    if (harnessId !== 'native') {
-      await wrapper.get(`[data-testid="select-${harnessId}"]`).trigger('click')
-    }
-    await wrapper.get('[data-testid="send-composer-prompt"]').trigger('click')
-    await flushPromises()
+      if (harnessId !== 'native') {
+        await wrapper.get(`[data-testid="select-${harnessId}"]`).trigger('click')
+      }
+      await wrapper.get('[data-testid="send-composer-prompt"]').trigger('click')
+      await flushPromises()
 
-    expect(harnessStore.createSession).toHaveBeenCalledWith(
-      'ws-1',
-      'hello',
-      'build',
-      '',
-      [],
-      '',
-      harnessId,
-    )
-    expect(pushSpy).toHaveBeenCalledWith({
-      name: 'workspace-detail',
-      params: { id: 'ws-1' },
-      query: { session: 'session-1' },
-    })
-    wrapper.unmount()
-  })
+      expect(harnessStore.createSession).toHaveBeenCalledWith(
+        'ws-1',
+        'hello',
+        'build',
+        '',
+        [],
+        '',
+        harnessId,
+      )
+      expect(pushSpy).toHaveBeenCalledWith({
+        name: 'workspace-detail',
+        params: { id: 'ws-1' },
+        query: { session: 'session-1' },
+      })
+      wrapper.unmount()
+    },
+  )
 
   it('resets the exit animation and does not navigate when the session fails', async () => {
     const { wrapper, router } = await mountHome()

@@ -99,7 +99,8 @@ function fakeClient() {
         _workspaceId: string,
         proxy: string,
         intent: { intent_revision: number },
-      ) => `https://curia.test${proxy}?intent_revision=${intent.intent_revision}`,
+      ) =>
+        `https://curia.test${proxy}?intent_revision=${intent.intent_revision}`,
     ),
   };
   const client = {

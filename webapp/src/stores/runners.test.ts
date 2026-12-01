@@ -21,7 +21,6 @@ beforeEach(() => {
 })
 
 describe('runner store', () => {
-
   it('keeps an error visible during a retry and clears it only on success', async () => {
     const store = useRunnerStore()
     api.list.mockRejectedValueOnce(new Error('backend down'))

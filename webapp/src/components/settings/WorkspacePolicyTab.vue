@@ -141,9 +141,7 @@ watch(activeOrganizationId, () => {
       <div class="overflow-hidden rounded-lg border border-border bg-card">
         <div class="flex items-center justify-between gap-4 px-4 py-4">
           <label for="workspace-auto-stop" class="min-w-0 flex-1 cursor-pointer space-y-1">
-            <div class="text-sm font-medium text-foreground">
-              Stop inactive workspaces
-            </div>
+            <div class="text-sm font-medium text-foreground">Stop inactive workspaces</div>
             <p class="text-sm text-muted-foreground">{{ workspacePolicySummary }}</p>
           </label>
           <Switch id="workspace-auto-stop" v-model="autoStopEnabled" />
@@ -200,7 +198,9 @@ watch(activeOrganizationId, () => {
         </div>
       </div>
 
-      <p v-if="validationError" class="text-xs text-destructive" role="alert">{{ validationError }}</p>
+      <p v-if="validationError" class="text-xs text-destructive" role="alert">
+        {{ validationError }}
+      </p>
       <AutosaveStatus :state="autosave" data-testid="workspace-policy-status" />
     </SettingsSection>
   </div>

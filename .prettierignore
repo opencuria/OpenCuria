@@ -1,0 +1,6 @@
+# Prettier also reads the root .gitignore. These are generated files that nested
+# .gitignore files hide from Git.
+mobile/expo-env.d.ts
+mobile/modules/*/android/build/
+mobile/modules/*/android/.gradle/
+**/coverage/
