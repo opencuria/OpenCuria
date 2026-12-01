@@ -19,6 +19,11 @@ _FILE_REFERENCE = re.compile(r'(?<![\w@])@file:(/workspace/[^\s<>"`\\]+)')
 _MEDIA_EXTENSIONS = (*_IMAGE_EXTENSIONS, ".pdf")
 
 
+def label_file_references(text: str) -> str:
+    """Replace ``@file:/workspace/...`` mentions with the files' names."""
+    return _FILE_REFERENCE.sub(lambda match: match.group(1).rsplit("/", 1)[-1], text)
+
+
 @dataclass(frozen=True)
 class MediaReference:
     """A user-authored media reference and its exact source span."""

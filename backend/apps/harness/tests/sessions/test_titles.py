@@ -247,3 +247,14 @@ async def test_admission_cancelled_after_title_hold_commit_releases_both_holders
     assert turn.holder_tokens == []
     assert turn.holder_tokens == []
     assert not service._provider_turn_roots
+
+
+def test_prompt_title_shows_mentioned_files_by_name() -> None:
+    """Chat titles read like the composer chips, not raw mention tokens."""
+    prompt = (
+        "Summarize @file:/workspace/.opencuria/user-uploaded/attach2.txt "
+        "and @file:/workspace/docs/plan.md, then reply\nsecond line"
+    )
+
+    assert title_from_prompt(prompt) == "Summarize attach2.txt and plan.md, then reply"
+    assert title_from_prompt("mail me@file:/workspace/x") == "mail me@file:/workspace/x"

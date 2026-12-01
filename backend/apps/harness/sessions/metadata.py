@@ -19,6 +19,7 @@ from asgiref.sync import sync_to_async
 from common.exceptions import NotFoundError
 
 from ..engines.base import RunOptions
+from ..media.references import label_file_references
 from ..models import HarnessPart
 from ..provider_turns.service import ProviderTurnService
 from ..providers.base import ProviderAdapter
@@ -230,9 +231,12 @@ def _normalize_generated_title(text: str) -> str:
 
 
 def title_from_prompt(prompt: str) -> str:
-    """Derive a short session title from the first prompt line."""
+    """Derive a short session title from the first prompt line.
+
+    File mentions show as their file names, as in the composer.
+    """
     first_line = (prompt or "").strip().splitlines()[0] if prompt.strip() else ""
-    title = first_line.strip()[:80]
+    title = " ".join(label_file_references(first_line).split())[:80]
     return title or "Harness session"
 
 
