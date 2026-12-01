@@ -3,6 +3,17 @@ import * as Application from "expo-application";
 import * as Notifications from "expo-notifications";
 import { nativeNotifications, setViewedNotificationSession } from "./native";
 
+jest.mock("expo", () => {
+  const pushKeys = {
+    getKeys: jest.fn(async () => ({ publicKey: "public", authSecret: "auth" })),
+    deleteKeys: jest.fn(async () => undefined),
+  };
+  return {
+    pushKeys,
+    requireOptionalNativeModule: (name: string) =>
+      name === "OpenCuriaPush" ? pushKeys : null,
+  };
+});
 jest.mock("expo-device", () => ({ isDevice: true }));
 jest.mock("expo-application", () => ({
   applicationId: "com.opencuria.mobile.dev",
@@ -150,6 +161,37 @@ it("ignores callbacks after the notification scope is disposed", async () => {
   } as never);
   await Promise.resolve();
   expect(listener).not.toHaveBeenCalled();
+});
+
+it("reads the native token and explains a failed registration plainly", async () => {
+  jest
+    .mocked(Notifications.getDevicePushTokenAsync)
+    .mockResolvedValueOnce({ type: "android", data: "fcm-token" });
+  await expect(nativeNotifications.token()).resolves.toBe("fcm-token");
+  jest
+    .mocked(Notifications.getDevicePushTokenAsync)
+    .mockRejectedValueOnce(
+      new Error("Unable to get Firebase Messaging instance. Did you configure"),
+    );
+  await expect(nativeNotifications.token()).rejects.toThrow(
+    /^This device could not register for push notifications\.$/,
+  );
+  jest
+    .mocked(Notifications.getDevicePushTokenAsync)
+    .mockResolvedValueOnce({ type: "android", data: " " });
+  await expect(nativeNotifications.token()).rejects.toThrow(/could not register/);
+});
+
+it("keeps the decryption keys in the push module", async () => {
+  const { pushKeys } = jest.requireMock("expo");
+  const id = "11111111-1111-4111-8111-111111111111";
+  await expect(nativeNotifications.keys(id)).resolves.toEqual({
+    publicKey: "public",
+    authSecret: "auth",
+  });
+  await nativeNotifications.deleteKeys(id);
+  expect(pushKeys.getKeys).toHaveBeenCalledWith(id);
+  expect(pushKeys.deleteKeys).toHaveBeenCalledWith(id);
 });
 
 it("clears delivered alerts and invalidates the native token on sign-out", async () => {

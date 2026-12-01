@@ -105,9 +105,16 @@ export const nativeNotifications: NativeNotifications = {
     );
   },
   async token() {
-    const value = await Notifications.getDevicePushTokenAsync();
+    // Raw failures name Firebase setup steps (e.g. Android builds without
+    // google-services.json); the settings page shows this message instead.
+    const failure = "This device could not register for push notifications.";
+    const value = await Notifications.getDevicePushTokenAsync().catch(
+      (cause: unknown) => {
+        throw new Error(failure, { cause });
+      },
+    );
     if (typeof value.data !== "string" || !value.data.trim())
-      throw new Error("This device could not register for push notifications.");
+      throw new Error(failure);
     return value.data;
   },
   async keys(id) {
