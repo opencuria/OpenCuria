@@ -203,6 +203,31 @@ jobs:
       - run: npm run test -w mobile
       - run: npm run export -w mobile
 
+  test-mobile-android:
+    name: Test mobile push module (Android)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: npm ci
+      - name: Generate the Android project
+        working-directory: mobile
+        env:
+          APP_VARIANT: development
+          CI: "1"
+        run: npx expo prebuild --platform android --no-install
+      - name: Run push decryption and message filter tests
+        working-directory: mobile/android
+        run: ./gradlew :opencuria-push:testDebugUnitTest --console=plain
+
   test-installer:
     name: Test installer
     runs-on: ubuntu-latest
@@ -228,6 +253,7 @@ jobs:
         test-push-proxy,
         test-webapp,
         test-mobile,
+        test-mobile-android,
         test-installer,
       ]
     permissions:

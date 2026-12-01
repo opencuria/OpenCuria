@@ -90,6 +90,8 @@ From the repository root:
 npm run type-check
 npm run test:mobile
 npm run export -w mobile    # JS bundle for both platforms, not a signed build
+# Push decryption (Kotlin), after `npm run prebuild -w mobile -- --platform android`:
+(cd mobile/android && ./gradlew :opencuria-push:testDebugUnitTest)
 ```
 
 ## TestFlight
