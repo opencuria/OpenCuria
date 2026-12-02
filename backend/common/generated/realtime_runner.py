@@ -228,7 +228,7 @@ class DesktopStopped(TypedDict):
 
     task_id: NotRequired[str]
     workspace_id: str
-    generation: int | None
+    generation: int
     epoch: str
     ok: NotRequired[bool]
     display: NotRequired[str]
@@ -260,7 +260,7 @@ class DesktopViewerReleased(TypedDict):
     computer_use: bool
     mcp: bool
     holder_count: int
-    generation: int | None
+    generation: int
     epoch: str
     ok: NotRequired[bool]
     display: NotRequired[str]
@@ -1083,9 +1083,9 @@ class RunnerToBackendEvent(str, Generic[P]):
     The value is the event name; ``payload`` is the payload type.
     """
 
-    payload: object
+    payload: Any
 
-    def __new__(cls, name: str, payload: object) -> Self:
+    def __new__(cls, name: str, payload: Any) -> Self:
         """Name an event and attach its payload type."""
         event = super().__new__(cls, name)
         event.payload = payload
@@ -1170,10 +1170,10 @@ class RunnerToBackendCall(str, Generic[P, A]):
     The value is the event name; ``payload`` and ``ack`` are the payload types.
     """
 
-    payload: object
-    ack: object
+    payload: Any
+    ack: Any
 
-    def __new__(cls, name: str, payload: object, ack: object) -> Self:
+    def __new__(cls, name: str, payload: Any, ack: Any) -> Self:
         """Name an event and attach its payload and ack types."""
         event = super().__new__(cls, name)
         event.payload = payload
@@ -1201,9 +1201,9 @@ class BackendToRunnerEvent(str, Generic[P]):
     The value is the event name; ``payload`` is the payload type.
     """
 
-    payload: object
+    payload: Any
 
-    def __new__(cls, name: str, payload: object) -> Self:
+    def __new__(cls, name: str, payload: Any) -> Self:
         """Name an event and attach its payload type."""
         event = super().__new__(cls, name)
         event.payload = payload
@@ -1280,10 +1280,10 @@ class BackendToRunnerCall(str, Generic[P, A]):
     The value is the event name; ``payload`` and ``ack`` are the payload types.
     """
 
-    payload: object
-    ack: object
+    payload: Any
+    ack: Any
 
-    def __new__(cls, name: str, payload: object, ack: object) -> Self:
+    def __new__(cls, name: str, payload: Any, ack: Any) -> Self:
         """Name an event and attach its payload and ack types."""
         event = super().__new__(cls, name)
         event.payload = payload

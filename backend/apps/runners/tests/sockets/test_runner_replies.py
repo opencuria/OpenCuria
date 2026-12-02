@@ -10,23 +10,42 @@ from apps.runners.enums import RunnerStatus
 from apps.runners.realtime import sio_server
 from apps.runners.services.composition import RunnerService
 
+#: Each reply event, its consumer and the event-specific keys of a minimal
+#: payload that conforms to the contract (beside workspace_id and request_id).
 REPLIES = [
-    ("harness:exec_wait_result", "handle_harness_reply"),
-    ("harness:read_file_result", "handle_harness_reply"),
-    ("harness:read_file_chunk", "handle_harness_reply"),
-    ("harness:write_file_result", "handle_harness_reply"),
-    ("harness:list_result", "handle_harness_reply"),
-    ("harness:desktop_action_result", "handle_harness_reply"),
-    ("workspace:artifact_ensure_result", "handle_harness_reply"),
-    ("git:operation_result", "handle_git_reply"),
-    ("harness:process_start_result", "handle_reply"),
-    ("harness:process_list_result", "handle_reply"),
-    ("harness:process_get_result", "handle_reply"),
-    ("harness:process_stop_result", "handle_reply"),
-    ("harness:process_verify_result", "handle_reply"),
-    ("workspace:stream_output", "handle_stream_reply"),
-    ("workspace:stream_closed", "handle_stream_reply"),
+    ("harness:exec_wait_result", "handle_harness_reply", {}),
+    ("harness:read_file_result", "handle_harness_reply", {"path": "/f"}),
+    (
+        "harness:read_file_chunk",
+        "handle_harness_reply",
+        {"path": "/f", "index": 0, "total_chunks": 1, "content": "aGk="},
+    ),
+    ("harness:write_file_result", "handle_harness_reply", {"path": "/f"}),
+    ("harness:list_result", "handle_harness_reply", {"path": "/", "entries": []}),
+    ("harness:desktop_action_result", "handle_harness_reply", {}),
+    ("workspace:artifact_ensure_result", "handle_harness_reply", {"ok": True}),
+    ("git:operation_result", "handle_git_reply", {"operation": "status"}),
+    ("harness:process_start_result", "handle_reply", {"process_id": "p"}),
+    ("harness:process_list_result", "handle_reply", {"processes": []}),
+    ("harness:process_get_result", "handle_reply", {}),
+    ("harness:process_stop_result", "handle_reply", {}),
+    ("harness:process_verify_result", "handle_reply", {"processes": []}),
+    (
+        "workspace:stream_output",
+        "handle_stream_reply",
+        {"connection_id": "c", "stream": "stdout", "data": "aGk="},
+    ),
+    ("workspace:stream_closed", "handle_stream_reply", {"connection_id": "c"}),
 ]
+
+
+def reply_payload(event: str, workspace_id: str) -> dict:
+    """Return a minimal conforming payload of reply *event*."""
+    extra = next(keys for name, _, keys in REPLIES if name == event)
+    payload = {"workspace_id": workspace_id, **extra}
+    if "connection_id" not in extra:
+        payload["request_id"] = "request"
+    return payload
 
 
 @pytest.fixture
@@ -36,7 +55,7 @@ def rpc_socket(monkeypatch, runner):
     sio_server._register_event_handlers(server)
     server.emit = AsyncMock()
     server.get_session = AsyncMock(return_value={"runner_id": str(runner.id)})
-    consumers = {method: Mock() for _, method in REPLIES}
+    consumers = {method: Mock() for _, method, _ in REPLIES}
     service = SimpleNamespace(
         runner_lifecycle=RunnerService().runner_lifecycle,
         runner_transport=SimpleNamespace(
@@ -55,7 +74,7 @@ def rpc_socket(monkeypatch, runner):
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(("event", "method"), REPLIES)
+@pytest.mark.parametrize(("event", "method"), [entry[:2] for entry in REPLIES])
 @pytest.mark.parametrize("accepted", [False, True])
 async def test_rpc_reply_routing(
     rpc_socket, runner, workspace, event, method, accepted
@@ -63,7 +82,7 @@ async def test_rpc_reply_routing(
     """Route exact payloads to one consumer; only byte streams ACK acceptance."""
     server, consumers = rpc_socket
     consumers[method].return_value = accepted
-    data = {"request_id": "request", "workspace_id": str(workspace.id)}
+    data = reply_payload(event, str(workspace.id))
 
     result = await server.handlers["/"][event](runner.sid, data)
 
@@ -83,7 +102,7 @@ async def test_rpc_reply_routing(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(("event", "method"), REPLIES)
+@pytest.mark.parametrize(("event", "method"), [entry[:2] for entry in REPLIES])
 @pytest.mark.parametrize("rejected", ["unauthenticated", "stale_sid", "offline"])
 async def test_rpc_reply_rejects_invalid_session(
     rpc_socket, runner, event, method, rejected
@@ -109,3 +128,19 @@ async def test_rpc_reply_rejects_invalid_session(
         else None
     )
     server.emit.assert_not_awaited()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(("event", "method"), [entry[:2] for entry in REPLIES])
+async def test_rpc_reply_rejects_payloads_off_contract(
+    rpc_socket, runner, workspace, event, method
+):
+    """A reply missing a required key, or with a wrong type, never routes."""
+    server, consumers = rpc_socket
+    data = {**reply_payload(event, str(workspace.id)), "workspace_id": 7}
+
+    result = await server.handlers["/"][event](runner.sid, data)
+
+    for consumer in consumers.values():
+        consumer.assert_not_called()
+    assert result == ({"ok": False} if method == "handle_stream_reply" else None)

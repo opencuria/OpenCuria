@@ -170,14 +170,21 @@ async def test_runner_heartbeat_refreshes_liveness_before_reconciliation(
         last_heartbeat_at=timezone.now() - timedelta(hours=1)
     )
     receive = runner_sio.handlers["/"]["runner:heartbeat"]
+    workspaces = [{"workspace_id": "w", "status": "running"}]
+    tick = {
+        "workspaces": workspaces,
+        "workspace_states_observed": False,
+        "snapshot_complete": False,
+        "desktop_epoch": "epoch",
+    }
 
-    await receive(runner.sid, {"workspace_states_observed": False})
+    await receive(runner.sid, tick)
     runner.refresh_from_db()
     assert runner.last_heartbeat_at > timezone.now() - timedelta(seconds=5)
     reconcile.assert_not_called()
 
-    await receive(runner.sid, {"workspaces": [{"workspace_id": "w"}]})
-    assert reconcile.call_args.kwargs["workspaces"] == [{"workspace_id": "w"}]
+    await receive(runner.sid, {**tick, "workspace_states_observed": True})
+    assert reconcile.call_args.kwargs["workspaces"] == workspaces
     assert reconcile.call_args.kwargs["runner"].id == runner.id
     service.heartbeat_reconciler.reconcile_vanished_processes.assert_awaited_once()
 
@@ -199,38 +206,38 @@ async def test_runner_system_metrics_are_stored_and_old_samples_pruned(
     )
     receive = runner_sio.handlers["/"]["runner:system_metrics"]
     own = str(workspace.id)
-
-    await receive(
-        runner.sid,
-        {
-            "timestamp": "2100-01-01T00:00:00Z",
-            "cpu_usage_percent": 12.5,
-            "ram_used_bytes": 2,
-            "ram_total_bytes": 4,
-            "disk_used_bytes": 6,
-            "disk_total_bytes": 8,
-            "vm_metrics": {
-                own: {"cpu_usage_percent": 3, "ram_used_bytes": "x", "pad": 1},
-                str(uuid.uuid4()): {"cpu_usage_percent": 1},
-                "vm-1": {"cpu_usage_percent": 1},
-            },
+    counters = {
+        "ram_used_bytes": 2,
+        "ram_total_bytes": 4,
+        "disk_used_bytes": 6,
+        "disk_total_bytes": 8,
+    }
+    sample = {
+        "timestamp": "2100-01-01T00:00:00Z",
+        "cpu_usage_percent": 12.5,
+        **counters,
+        "vm_metrics": {
+            own: {"cpu_usage_percent": 3, **counters, "pad": 1},
+            str(uuid.uuid4()): {"cpu_usage_percent": 1, **counters},
+            "vm-1": {"cpu_usage_percent": 1, **counters},
         },
-    )
-    await receive(runner.sid, {"cpu_usage_percent": 99.0})  # Faster than allowed.
+    }
+
+    await receive(runner.sid, sample)
+    await receive(runner.sid, {**sample, "cpu_usage_percent": 99.0})  # Too fast.
 
     (reported,) = RunnerSystemMetrics.objects.filter(runner=runner)
     assert reported.id != stale.id
     assert reported.timestamp > timezone.now() - timedelta(seconds=5)
     assert (reported.cpu_usage_percent, reported.ram_total_bytes) == (12.5, 4)
-    assert reported.vm_metrics == {own: {"cpu_usage_percent": 3}}
+    assert reported.vm_metrics == {own: {"cpu_usage_percent": 3.0, **counters}}
 
     RunnerSystemMetrics.objects.update(timestamp=timezone.now() - timedelta(minutes=1))
-    await receive(runner.sid, {"vm_metrics": "not-a-dict", "cpu_usage_percent": "1"})
+    # Off contract: rejected before anything is stored.
+    await receive(runner.sid, {**sample, "vm_metrics": "not-a-dict"})
+    await receive(runner.sid, {**sample, "cpu_usage_percent": "1"})
 
-    defaulted = RunnerSystemMetrics.objects.filter(runner=runner).latest("timestamp")
-    assert defaulted.id != reported.id
-    assert (defaulted.cpu_usage_percent, defaulted.disk_total_bytes) == (0.0, 0)
-    assert defaulted.vm_metrics is None
+    assert RunnerSystemMetrics.objects.filter(runner=runner).get().id == reported.id
 
 
 @pytest.mark.django_db(transaction=True)

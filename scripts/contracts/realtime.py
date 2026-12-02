@@ -115,9 +115,9 @@ class {name}(str, Generic[P]):
     The value is the event name; ``payload`` is the payload type.
     """
 
-    payload: object
+    payload: Any
 
-    def __new__(cls, name: str, payload: object) -> Self:
+    def __new__(cls, name: str, payload: Any) -> Self:
         """Name an event and attach its payload type."""
         event = super().__new__(cls, name)
         event.payload = payload
@@ -132,10 +132,10 @@ class {name}(str, Generic[P, A]):
     The value is the event name; ``payload`` and ``ack`` are the payload types.
     """
 
-    payload: object
-    ack: object
+    payload: Any
+    ack: Any
 
-    def __new__(cls, name: str, payload: object, ack: object) -> Self:
+    def __new__(cls, name: str, payload: Any, ack: Any) -> Self:
         """Name an event and attach its payload and ack types."""
         event = super().__new__(cls, name)
         event.payload = payload

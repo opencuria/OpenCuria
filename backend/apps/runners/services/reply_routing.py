@@ -3,51 +3,63 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
+from typing import Any
 
 from asgiref.sync import sync_to_async
 
 from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.infra.harness_gateway import get_harness_gateway
+from common.generated import realtime_runner as protocol
 from common.runner_reply_relay import RunnerReplyRelay
 
-RUNNER_REPLY_METHODS = {
+#: Replies the runner transport routes to the harness accessor that waits.
+_HARNESS_REPLY_EVENTS = (
+    protocol.HARNESS_EXEC_WAIT_RESULT,
+    protocol.HARNESS_READ_FILE_RESULT,
+    protocol.HARNESS_READ_FILE_CHUNK,
+    protocol.HARNESS_WRITE_FILE_RESULT,
+    protocol.HARNESS_LIST_RESULT,
+    protocol.HARNESS_DESKTOP_ACTION_RESULT,
+    protocol.WORKSPACE_ARTIFACT_ENSURE_RESULT,
+)
+_PROCESS_REPLY_EVENTS = (
+    protocol.HARNESS_PROCESS_START_RESULT,
+    protocol.HARNESS_PROCESS_LIST_RESULT,
+    protocol.HARNESS_PROCESS_GET_RESULT,
+    protocol.HARNESS_PROCESS_STOP_RESULT,
+    protocol.HARNESS_PROCESS_VERIFY_RESULT,
+)
+#: RPC replies: correlated with a waiter by request id, never acknowledged.
+RPC_REPLY_EVENTS = (
+    *_HARNESS_REPLY_EVENTS,
+    protocol.GIT_OPERATION_RESULT,
+    *_PROCESS_REPLY_EVENTS,
+)
+#: Stream replies: the runner waits for an ack that paces its output.
+STREAM_REPLY_EVENTS = (
+    protocol.WORKSPACE_STREAM_OUTPUT,
+    protocol.WORKSPACE_STREAM_CLOSED,
+)
+
+#: Owning domain service and its reply handler, per reply event name.
+RUNNER_REPLY_METHODS: dict[str, tuple[str, str]] = {
     **dict.fromkeys(
-        (
-            "harness:exec_wait_result",
-            "harness:read_file_result",
-            "harness:read_file_chunk",
-            "harness:write_file_result",
-            "harness:list_result",
-            "harness:desktop_action_result",
-            "workspace:artifact_ensure_result",
-        ),
-        ("runner_transport", "handle_harness_reply"),
+        _HARNESS_REPLY_EVENTS, ("runner_transport", "handle_harness_reply")
     ),
-    "git:operation_result": ("git_operations", "handle_git_reply"),
-    **dict.fromkeys(
-        (
-            "harness:process_start_result",
-            "harness:process_list_result",
-            "harness:process_get_result",
-            "harness:process_stop_result",
-            "harness:process_verify_result",
-        ),
-        ("process_rpc", "handle_reply"),
-    ),
-    **dict.fromkeys(
-        ("workspace:stream_output", "workspace:stream_closed"),
-        ("stream_transport", "handle_stream_reply"),
-    ),
+    protocol.GIT_OPERATION_RESULT: ("git_operations", "handle_git_reply"),
+    **dict.fromkeys(_PROCESS_REPLY_EVENTS, ("process_rpc", "handle_reply")),
+    **dict.fromkeys(STREAM_REPLY_EVENTS, ("stream_transport", "handle_stream_reply")),
 }
 
 
-def _reply_handler(service: RunnerService, event: str):
+def _reply_handler(service: RunnerService, event: str) -> Callable[..., bool | None]:
     """Return the owning domain service's reply handler for *event*."""
     domain, method = RUNNER_REPLY_METHODS[event]
     return getattr(getattr(service, domain), method)
 
 
-def _owns_local_reply(event: str, data: dict) -> bool:
+def _owns_local_reply(event: str, data: dict[str, Any]) -> bool:
     """Select a live waiter without querying unrelated peers' persistence."""
     domain, _method = RUNNER_REPLY_METHODS.get(event, (None, None))
     if domain == "git_operations":
@@ -61,7 +73,7 @@ def _owns_local_reply(event: str, data: dict) -> bool:
     return get_harness_gateway().owns_runner_reply(event, data)
 
 
-async def _dispatch_local(event: str, data: dict, runner_id: str) -> bool:
+async def _dispatch_local(event: str, data: dict[str, Any], runner_id: str) -> bool:
     """Keep domain checks identical in API and execution worker processes."""
     if event not in RUNNER_REPLY_METHODS:
         return False
@@ -112,19 +124,22 @@ async def stop_runner_reply_relay() -> None:
 
 async def route_runner_reply(
     event: str,
-    data: dict,
+    data: dict[str, Any],
     runner_id: str,
     *,
     service: RunnerService,
 ) -> bool:
     """Run the local consumer, then forward to the remote correlation owner."""
-    if event not in RUNNER_REPLY_METHODS or not isinstance(data, dict) or not runner_id:
+    if event not in RUNNER_REPLY_METHODS or not runner_id:
         return False
     accepted = await sync_to_async(_reply_handler(service, event))(
         event, data, runner_id=runner_id
     )
     if accepted:
-        if event in {"workspace:stream_output", "workspace:stream_closed"}:
+        if event in {
+            protocol.WORKSPACE_STREAM_OUTPUT,
+            protocol.WORKSPACE_STREAM_CLOSED,
+        }:
             # The ACK goes out when this returns: pace output to its consumer.
             await service.stream_transport.pace_stream_reply(event, data)
         return True

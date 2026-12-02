@@ -1237,14 +1237,7 @@
           "type": "string"
         },
         "generation": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "integer"
         },
         "epoch": {
           "type": "string"
@@ -1330,14 +1323,7 @@
           "type": "integer"
         },
         "generation": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "integer"
         },
         "epoch": {
           "type": "string"

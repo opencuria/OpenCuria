@@ -67,15 +67,15 @@ def send(service, runner, workspace, state, monkeypatch):
             "_require_runner_id",
             AsyncMock(return_value=sender or str(runner.id)),
         )
-        await server.handlers["/"][f"desktop:{event}"](
-            "sid",
-            {
-                **state,
-                "workspace_id": str(workspace.id),
-                "task_id": str(uuid.uuid4()),
-                **payload,
-            },
-        )
+        data = {
+            **state,
+            "workspace_id": str(workspace.id),
+            "task_id": str(uuid.uuid4()),
+            **payload,
+        }
+        if data["task_id"] is None:
+            del data["task_id"]  # Runner announcements without a task.
+        await server.handlers["/"][f"desktop:{event}"]("sid", data)
 
     return send
 
