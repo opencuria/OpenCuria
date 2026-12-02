@@ -31,7 +31,7 @@ function makeFileList(list: File[]): FileList {
   const fileList = {
     length: list.length,
     item: (index: number) => list[index] ?? null,
-  } as unknown as FileList & { [index: number]: File }
+  } as unknown as FileList & Record<number, File>
   for (let i = 0; i < list.length; i++) fileList[i] = list[i]!
   return fileList as FileList
 }

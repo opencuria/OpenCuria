@@ -63,7 +63,7 @@ function fixture(): HarnessMessage[] {
 }
 
 describe("immutable streaming", () => {
-  const deltas: Array<[string, string | null, HarnessPartDelta]> = [
+  const deltas: [string, string | null, HarnessPartDelta][] = [
     ["text", "text", { text: " after" }],
     ["reasoning", "reasoning", { reasoning: " more" }],
     ["queued tool", "tool", { tool_started: "read", state: "pending" }],
@@ -117,7 +117,7 @@ describe("immutable streaming", () => {
   it("matches an ordered stream with replayed tools, boundaries and position changes", () => {
     let snapshot = freezeTree(fixture());
     const mutable = structuredClone(snapshot);
-    const events: Array<[string, HarnessPartDelta, number]> = [
+    const events: [string, HarnessPartDelta, number][] = [
       ["tool", { tool_started: "read", state: "pending" }, 2],
       ["tool", { tool_started: "read", state: "running" }, 2],
       ["tool-2", { tool_started: "bash", state: "running" }, 5],

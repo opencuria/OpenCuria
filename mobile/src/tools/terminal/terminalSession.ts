@@ -72,7 +72,7 @@ export class TerminalSession {
   private startAttempt = 0;
   /** `terminal:started`/`workspace:error` that arrived before the start POST resolved. */
   private early = new Map<string, { terminalId?: string; error?: string }>();
-  private readonly cleanups: Array<() => void> = [];
+  private readonly cleanups: (() => void)[] = [];
   private disposed = false;
 
   constructor(

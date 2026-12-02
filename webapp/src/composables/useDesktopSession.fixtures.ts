@@ -14,7 +14,7 @@ import { copyToClipboard } from '@/lib/clipboard'
  */
 
 type ClipboardCopyContent = string | (() => Promise<string>)
-type ClipboardCopyOptions = {
+interface ClipboardCopyOptions {
   success?: 'toast' | 'silent'
   signal?: AbortSignal
   context?: Window

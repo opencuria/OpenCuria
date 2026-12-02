@@ -116,9 +116,10 @@ const renderEntries = computed(() => {
       indexes.add(index)
   }
 
-  const entries: Array<
-    { kind: 'message'; message: HarnessMessage } | { kind: 'spacer'; id: string; height: number }
-  > = []
+  const entries: (
+    | { kind: 'message'; message: HarnessMessage }
+    | { kind: 'spacer'; id: string; height: number }
+  )[] = []
   const renderedIndexes = [...indexes].sort((a, b) => a - b)
   let nextHiddenIndex = 0
   for (const index of renderedIndexes) {
@@ -252,7 +253,7 @@ function onResize(entries: ResizeObserverEntry[]): void {
   const el = scrollEl.value
   if (!el) return
 
-  const changedEntries: Array<{ node: HTMLElement; id: string; height: number; prior: number }> = []
+  const changedEntries: { node: HTMLElement; id: string; height: number; prior: number }[] = []
   for (const entry of entries) {
     const node = entry.target as HTMLElement
     const id = node.dataset.messageId

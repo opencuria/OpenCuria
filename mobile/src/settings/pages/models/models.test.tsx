@@ -59,7 +59,7 @@ function confirmAlert(button: string) {
   const alert = jest.spyOn(Alert, "alert");
   return {
     async press() {
-      const buttons = alert.mock.calls.at(-1)![2] as AlertButton[];
+      const buttons = alert.mock.calls.at(-1)![2]!;
       await act(async () =>
         buttons.find((entry) => entry.text === button)!.onPress!(),
       );

@@ -10,7 +10,7 @@ import {
 const SCOPE = "https://curia.test/api/v1|org|7";
 
 describe("useSavedChatCleanup", () => {
-  let changes: Array<(state: AppStateStatus) => void>;
+  let changes: ((state: AppStateStatus) => void)[];
   const remove = jest.fn();
 
   beforeEach(() => {

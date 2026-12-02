@@ -20,12 +20,12 @@ export interface VoiceTranscriptText {
   /** The text is the verbatim transcript because cleanup failed. */
   cleanup_warning?: string;
   /** Timed source phrases; kept for recordings with a visual timeline. */
-  segments?: Array<{
+  segments?: {
     start_ms: number;
     end_ms: number;
     text: string;
     raw_text?: string;
-  }>;
+  }[];
   timing?: "provider" | "approximate";
   raw_text?: string;
   speech_model?: string;

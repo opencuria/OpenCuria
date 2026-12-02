@@ -3,7 +3,7 @@ import type { QuestionDraft } from '@opencuria/chat-core/harnessQuestion'
 
 const CACHE_PREFIX = 'question-input:'
 
-type Identity = {
+interface Identity {
   userId: string | number | null | undefined
   organizationId: string | null | undefined
 }

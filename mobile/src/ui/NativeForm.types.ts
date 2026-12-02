@@ -72,7 +72,7 @@ export interface NativeFormQuickAction {
 
 export interface NativeFormOptionGroup {
   title?: string;
-  options: Array<{ value: string; label: string; disabled?: boolean }>;
+  options: { value: string; label: string; disabled?: boolean }[];
 }
 
 interface RowBase {
@@ -221,12 +221,12 @@ export interface NativeFormSegmentedRow extends RowBase {
   /** Spoken name of the control, e.g. "Repeat". */
   label: string;
   value: string;
-  options: Array<{
+  options: {
     value: string;
     label: string;
     /** Spoken label when the visible one is abbreviated. */
     accessibilityLabel?: string;
-  }>;
+  }[];
   onChange: (value: string) => void;
 }
 

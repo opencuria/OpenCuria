@@ -312,11 +312,11 @@ export function keepUsableCredentials(
   };
 }
 
-type PluginFormEntries = {
+interface PluginFormEntries {
   skills: PluginSkillForm;
   mcps: PluginMcpForm;
   requirements: PluginRequirementForm;
-};
+}
 
 /** Replaces one skill, MCP server or requirement, found by its uid. */
 export function updateEntry<K extends keyof PluginFormEntries>(
@@ -338,7 +338,7 @@ export function removeEntry(
   list: keyof PluginFormEntries,
   uid: string,
 ): PluginFormModel {
-  const entries = form[list] as Array<{ uid: string }>;
+  const entries = form[list] as { uid: string }[];
   return { ...form, [list]: entries.filter((entry) => entry.uid !== uid) };
 }
 

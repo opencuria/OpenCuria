@@ -26,7 +26,7 @@ export function absoluteWorkspacePath(
 }
 
 export interface FileTreeEntries {
-  entries: ReadonlyArray<ProjectEntry>;
+  entries: readonly ProjectEntry[];
   expandedPaths: ReadonlySet<string>;
   setExpandedPaths: (
     update: (current: ReadonlySet<string>) => ReadonlySet<string>,

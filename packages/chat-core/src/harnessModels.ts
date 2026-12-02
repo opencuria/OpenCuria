@@ -165,7 +165,7 @@ export function harnessAgentDefaults(
     models,
   }: {
     engines: HarnessEngine[];
-    agentConfigs: Array<{ agent: string; model?: string; effort?: string }>;
+    agentConfigs: { agent: string; model?: string; effort?: string }[];
     /** The engine's model catalog. */
     models: ProviderModel[];
   },

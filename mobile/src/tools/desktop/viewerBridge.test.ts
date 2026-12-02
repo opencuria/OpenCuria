@@ -10,7 +10,7 @@ import {
 } from "./viewerBridge";
 import { DESKTOP_KEYS } from "./desktopKeys";
 
-type Recorded = {
+interface Recorded {
   type: string;
   key?: string;
   code?: string;
@@ -20,7 +20,7 @@ type Recorded = {
   buttons?: number;
   ctrlKey?: boolean;
   deltaY?: number;
-};
+}
 
 const posted: unknown[] = [];
 let events: Recorded[] = [];
@@ -67,7 +67,6 @@ function kasmPage(): HTMLCanvasElement {
 }
 
 function run(script: string): void {
-  // eslint-disable-next-line no-new-func
   new Function(script)();
 }
 

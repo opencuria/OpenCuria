@@ -12,7 +12,7 @@ export class AppVoiceConnectivity implements VoiceConnectivity {
   private network = true;
   private server = true;
   private readonly listeners = new Set<(online: boolean) => void>();
-  private readonly stops: Array<() => void> = [];
+  private readonly stops: (() => void)[] = [];
 
   constructor() {
     this.stops.push(

@@ -18,7 +18,7 @@ export interface GitGraphWindowOptions<Node extends { hash: string }> {
   expandedIndex: ComputedRef<number>
   expandY: ComputedRef<number>
   vertexColours: ComputedRef<number[]>
-  renderedBranches: ComputedRef<Array<{ colour: number; d: string }>>
+  renderedBranches: ComputedRef<{ colour: number; d: string }[]>
   renderedNodes: ComputedRef<Node[]>
   /** Section root that contains the ScrollArea viewport. */
   root: Ref<HTMLElement | null>

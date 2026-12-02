@@ -106,7 +106,7 @@ function localLinkPath(href: string): string | null {
   return resolveWorkspaceLinkPath(href, props.baseDirectory)
 }
 
-type MarkdownSegment = {
+interface MarkdownSegment {
   kind: 'html'
   html: string
   nodes?: Node[]
@@ -424,7 +424,7 @@ function isSkippedMentionAncestor(node: Node): boolean {
 function replaceTokensInTextNode(textNode: Text, tokens: ComposerToken[]): void {
   const text = textNode.nodeValue ?? ''
   if (!text.includes('@')) return
-  const matches: Array<{ index: number; token: ComposerToken }> = []
+  const matches: { index: number; token: ComposerToken }[] = []
   for (const token of tokens) {
     const raw = token.raw
     if (!raw || !text.includes(raw)) continue

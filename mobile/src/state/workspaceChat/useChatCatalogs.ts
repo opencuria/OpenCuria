@@ -13,11 +13,11 @@ import type {
 } from "@opencuria/chat-core/harnessModels";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 
-export type RecentModel = {
+export interface RecentModel {
   model: string;
   effort: string;
   last_used_at: string;
-};
+}
 
 /**
  * Engines, model catalogs, agent defaults and recent models of the account.

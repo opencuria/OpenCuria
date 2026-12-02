@@ -23,7 +23,7 @@ export class MockSocket implements RealtimeSocket {
   connected = false;
   active?: boolean;
   handlers = new Map<string, Set<(...args: any[]) => void>>();
-  emitted: Array<{ event: string; data: any }> = [];
+  emitted: { event: string; data: any }[] = [];
   connectCalls = 0;
   /** When set, handshakes fail like a namespace refusal with this message. */
   refusal?: string;

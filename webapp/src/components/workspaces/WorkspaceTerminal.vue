@@ -175,7 +175,7 @@ function flushPendingResize(): void {
   pendingResize = null
 }
 
-async function fitTerminal(syncResize: boolean = true): Promise<void> {
+async function fitTerminal(syncResize = true): Promise<void> {
   await nextTick()
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 

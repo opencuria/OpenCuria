@@ -61,9 +61,7 @@ describe('ClipboardDialog', () => {
     await flushPromises()
     await nextTick()
     expect(dialogButton('Copy now').disabled).toBe(false)
-    expect((document.body.querySelector('textarea') as HTMLTextAreaElement).value).toBe(
-      'ready text',
-    )
+    expect(document.body.querySelector('textarea')!.value).toBe('ready text')
   })
 
   it('keeps the manual fallback open when Copy now is blocked', async () => {

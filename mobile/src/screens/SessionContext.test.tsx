@@ -34,7 +34,7 @@ jest.mock("../offline/connectivity", () => ({
 const mockCreateClient = createClient as jest.MockedFunction<
   typeof createClient
 >;
-const clients: Array<ReturnType<typeof makeClient>> = [];
+const clients: ReturnType<typeof makeClient>[] = [];
 
 const orgA = {
   id: "org-a",

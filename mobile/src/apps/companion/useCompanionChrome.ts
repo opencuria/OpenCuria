@@ -21,11 +21,11 @@ import type { SheetPageMenu } from "../../ui/SheetStack.types";
 
 /** The navigation bar before its first measurement. */
 const DEFAULT_BAR_HEIGHT = Platform.OS === "ios" ? 44 : 60;
-const TRIGGERS: Array<{
+const TRIGGERS: {
   id: CompanionMenuTrigger;
   title: string;
   symbol: string;
-}> = [
+}[] = [
   {
     id: "shake",
     title: "Open by shaking",

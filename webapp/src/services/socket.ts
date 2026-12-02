@@ -140,7 +140,7 @@ export interface RunnerOnlineEvent {
 }
 
 // Event name → payload type mapping
-type EventMap = {
+interface EventMap {
   'workspace:status_changed': WorkspaceStatusEvent
   'workspace:operation_changed': WorkspaceOperationEvent
   'workspace:disk_usage_changed': WorkspaceDiskUsageEvent

@@ -143,7 +143,7 @@ it("offers only appearance and the account while offline", () => {
 
   const alert = jest.spyOn(Alert, "alert");
   fireEvent.press(screen.getByTestId("sign-out"));
-  const buttons = alert.mock.calls[0]![2] as AlertButton[];
+  const buttons = alert.mock.calls[0]![2]!;
   act(() => buttons.find((button) => button.text === "Sign out")!.onPress!());
   expect(props.signOut).toHaveBeenCalled();
   alert.mockRestore();
@@ -299,7 +299,7 @@ describe("deletion", () => {
     );
     const alert = jest.spyOn(Alert, "alert");
     fireEvent.press(screen.getByRole("button", { name: "Delete permanently" }));
-    const buttons = alert.mock.calls[0]![2] as AlertButton[];
+    const buttons = alert.mock.calls[0]![2]!;
     await act(async () =>
       buttons.find((b) => b.style === "destructive")!.onPress!(),
     );

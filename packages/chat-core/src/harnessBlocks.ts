@@ -54,13 +54,34 @@ export function isWorkItem(part: HarnessPart): boolean {
   return GROUPABLE_TYPES.has(part.type) && part.state !== "error";
 }
 
-export type TextRenderBlock = { kind: "text"; part: HarnessPart };
-export type SingleRenderBlock = { kind: "single"; part: HarnessPart };
-export type GroupRenderBlock = { kind: "group"; parts: HarnessPart[] };
-export type CardRenderBlock = { kind: "card"; part: HarnessPart };
-export type CompactionRenderBlock = { kind: "compaction"; part: HarnessPart };
-export type SteerRenderBlock = { kind: "steer"; part: HarnessPart };
-export type WorkedForBlock<Block> = { kind: "workedFor"; blocks: Block[] };
+export interface TextRenderBlock {
+  kind: "text";
+  part: HarnessPart;
+}
+export interface SingleRenderBlock {
+  kind: "single";
+  part: HarnessPart;
+}
+export interface GroupRenderBlock {
+  kind: "group";
+  parts: HarnessPart[];
+}
+export interface CardRenderBlock {
+  kind: "card";
+  part: HarnessPart;
+}
+export interface CompactionRenderBlock {
+  kind: "compaction";
+  part: HarnessPart;
+}
+export interface SteerRenderBlock {
+  kind: "steer";
+  part: HarnessPart;
+}
+export interface WorkedForBlock<Block> {
+  kind: "workedFor";
+  blocks: Block[];
+}
 export type WorkedForRenderBlock = WorkedForBlock<RenderBlock>;
 
 export type RenderBlock =

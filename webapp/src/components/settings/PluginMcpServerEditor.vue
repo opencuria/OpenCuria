@@ -91,7 +91,7 @@ function removeVariable(uid: string): void {
   update({ variables: server.value.variables.filter((row) => row.uid !== uid) })
 }
 
-const kinds: Array<{ value: McpKind; label: string }> = [
+const kinds: { value: McpKind; label: string }[] = [
   { value: 'command', label: 'Command' },
   { value: 'url', label: 'URL' },
 ]

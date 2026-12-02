@@ -30,7 +30,7 @@ export interface NativeTerminalSurfaceProps extends ViewProps {
   readonly initialBuffer: string;
   readonly fontSize: number;
   /** `[cols, rows]` of the shared PTY, or empty before one is known. */
-  readonly sharedGrid?: ReadonlyArray<number>;
+  readonly sharedGrid?: readonly number[];
   readonly onInput?: (
     event: NativeSyntheticEvent<{ readonly data: string }>,
   ) => void;

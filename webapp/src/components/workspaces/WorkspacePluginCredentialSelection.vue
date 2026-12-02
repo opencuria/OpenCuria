@@ -125,7 +125,7 @@ const showSearch = computed(
     SEARCH_THRESHOLD,
 )
 const needle = computed(() => (showSearch.value ? query.value.trim().toLowerCase() : ''))
-function matches(...values: Array<string | undefined>): boolean {
+function matches(...values: (string | undefined)[]): boolean {
   return !needle.value || values.some((value) => value?.toLowerCase().includes(needle.value))
 }
 const visiblePlugins = computed(() =>

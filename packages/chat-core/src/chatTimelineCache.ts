@@ -241,7 +241,7 @@ export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
   }
 
   private estimateBytes(messages: HarnessMessage[]): number {
-    const stack: Array<{ value: unknown; multiplier: number }> = [
+    const stack: { value: unknown; multiplier: number }[] = [
       { value: messages, multiplier: 1 },
     ];
     const visited = new WeakMap<object, number>();

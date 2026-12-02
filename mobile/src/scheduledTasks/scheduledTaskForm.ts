@@ -40,7 +40,7 @@ export interface AgentCatalog {
   models: ProviderModel[];
   /** Catalogs of the external engines by id. */
   engineModels: Record<string, ProviderModel[]>;
-  agentConfigs: Array<{ agent: string; model: string; effort: string }>;
+  agentConfigs: { agent: string; model: string; effort: string }[];
   /** Recently used model ids, newest first. */
   recentModelIds: string[];
   error: string | null;
@@ -257,7 +257,7 @@ export function taskFormPatch(
   const next = fields(form, taskFormEnabled(task, form, now));
   const saved = fields(taskFormFromTask(task), task.enabled);
   const patch: Record<string, unknown> = {};
-  for (const key of Object.keys(next) as Array<keyof ScheduledTaskInput>) {
+  for (const key of Object.keys(next) as (keyof ScheduledTaskInput)[]) {
     if (JSON.stringify(next[key]) !== JSON.stringify(saved[key]))
       patch[key] = next[key];
   }

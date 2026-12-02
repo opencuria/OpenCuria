@@ -73,8 +73,8 @@ export function recreateWorkspace(id: string, imageId: string): Promise<Workspac
 /** `clientId` is the realtime connection that owns the shell; it closes with it. */
 export function startTerminal(
   id: string,
-  cols: number = 80,
-  rows: number = 24,
+  cols = 80,
+  rows = 24,
   clientId: string | null = null,
 ): Promise<{ task_id: string }> {
   return post<{ task_id: string }>(workspacePath(id, 'terminal/'), {

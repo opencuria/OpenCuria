@@ -72,7 +72,7 @@ export function encodeTerminalPaste(text: string): string {
   return text.replace(UNSAFE_PASTE_BYTES, " ").replace(/\r\n|\n/g, "\r");
 }
 
-export function chunkTerminalWrite(data: string): ReadonlyArray<string> {
+export function chunkTerminalWrite(data: string): readonly string[] {
   const chunks: string[] = [];
   let start = 0;
   while (start < data.length) {

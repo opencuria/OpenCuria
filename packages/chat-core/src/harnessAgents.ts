@@ -56,10 +56,10 @@ export const SUBAGENT_IDS: AgentConfigId[] = [
 ];
 
 /** Effort choices of a subagent that inherits its parent's model. */
-export const INHERITED_EFFORT_OPTIONS: Array<{
+export const INHERITED_EFFORT_OPTIONS: {
   value: EffortStrategy;
   label: string;
-}> = [
+}[] = [
   { value: "inherit", label: "Inherit" },
   { value: "lowest", label: "Lowest" },
   { value: "medium", label: "Medium" },

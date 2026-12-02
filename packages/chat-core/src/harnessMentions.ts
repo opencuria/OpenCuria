@@ -186,12 +186,12 @@ export function detectSlashQuery(text: string, cursor: number): string | null {
  */
 export function filterSkillCandidates(
   query: string,
-  skills: Array<{
+  skills: {
     id: string;
     name: string;
     plugin_name?: string;
     description?: string;
-  }>,
+  }[],
 ): MentionCandidate[] {
   const q = query.toLowerCase();
   return skills

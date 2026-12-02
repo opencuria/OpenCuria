@@ -122,12 +122,12 @@ export interface PointingResult {
 export interface RecordingTranscript {
   text: string;
   raw_text?: string;
-  segments: Array<{
+  segments: {
     start_ms: number;
     end_ms: number;
     text: string;
     raw_text?: string;
-  }>;
+  }[];
   timing: "provider" | "approximate";
   cleanup_warning?: string;
   speech_model?: string;

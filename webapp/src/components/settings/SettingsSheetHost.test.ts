@@ -42,7 +42,7 @@ async function flush() {
 async function mountHost() {
   setActivePinia(createPinia())
   replaceMock.mockClear()
-  const events: Array<{ tab?: string }> = []
+  const events: { tab?: string }[] = []
   const listener = (e: Event) => events.push((e as CustomEvent<{ tab?: string }>).detail ?? {})
   window.addEventListener(OPEN_SETTINGS_EVENT, listener)
   const wrapper = mount(SettingsSheetHost, {

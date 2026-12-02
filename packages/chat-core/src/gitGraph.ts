@@ -110,7 +110,7 @@ class EngineBranch {
     return this.colour;
   }
 
-  public getLines(): ReadonlyArray<GraphSegment> {
+  public getLines(): readonly GraphSegment[] {
     return this.lines;
   }
 }
@@ -362,7 +362,7 @@ export function computeGitGraphLayout(
     ) {
       // Branch is a merge between two vertices already on branches
       let foundPointToParent = false;
-      const parentBranch = parentVertex.getBranch() as EngineBranch;
+      const parentBranch = parentVertex.getBranch()!;
       for (i = startAt + 1; i < vertices.length; i++) {
         curVertex = vertices[i] as EngineVertex;
         const existing = curVertex.getPointConnectingTo(
@@ -652,7 +652,7 @@ export function filterReachableCommits(
   const reachable = new Set<string>();
   const stack = [tipHash];
   while (stack.length > 0) {
-    const hash = stack.pop() as string;
+    const hash = stack.pop()!;
     if (reachable.has(hash)) continue;
     const commit = byHash.get(hash);
     if (!commit) continue;

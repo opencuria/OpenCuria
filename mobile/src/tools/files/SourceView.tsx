@@ -51,7 +51,7 @@ const SourceLine = memo(function SourceLine({
 }: {
   index: number;
   line: string;
-  tokens: ReadonlyArray<HighlightedToken> | undefined;
+  tokens: readonly HighlightedToken[] | undefined;
   gutter: number;
   wrap: boolean;
   color: string;

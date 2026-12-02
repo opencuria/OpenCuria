@@ -23,7 +23,7 @@ import {
 } from "./runners";
 
 const RESOURCES: QemuResource[] = ["vcpus", "memory", "disk"];
-const BOUNDS: Array<[keyof QemuRange, string]> = [
+const BOUNDS: [keyof QemuRange, string][] = [
   ["min", "Minimum"],
   ["default", "Default"],
   ["max", "Maximum"],

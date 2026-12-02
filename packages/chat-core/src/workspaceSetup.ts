@@ -33,7 +33,7 @@ export interface WorkspaceSetupStep {
 export interface WorkspaceSetupInput {
   /** Admins set up runners and images; members never see those steps. */
   isAdmin: boolean;
-  runners: Array<{ id: string; name: string; status: string }>;
+  runners: { id: string; name: string; status: string }[];
   definitions: ImageDefinitionOptionInput[];
   buildsByDefinition: Record<string, RunnerImageBuildOptionInput[] | undefined>;
   capturedImages: CapturedImageOptionInput[];
@@ -49,7 +49,7 @@ export interface WorkspaceSetupInput {
  */
 export function isModelProviderConnected(
   nativeModels: readonly unknown[],
-  engines: ReadonlyArray<Pick<HarnessEngine, "id" | "connected">>,
+  engines: readonly Pick<HarnessEngine, "id" | "connected">[],
 ): boolean {
   return (
     nativeModels.length > 0 ||

@@ -62,7 +62,10 @@ export interface ChatControllerOptions {
   isVisible?: () => boolean;
 }
 
-export type SessionEvent = { workspace_id: string; session_id: string };
+export interface SessionEvent {
+  workspace_id: string;
+  session_id: string;
+}
 type RootScopedSessionEvent = SessionEvent & { root_session_id?: string };
 
 /** The newest messages of a chat being opened, requested with the session list. */
@@ -105,7 +108,7 @@ function syncTimelineGates<T extends Gate>(
 /** Shared state and bookkeeping of `ChatController`; see `chatController.ts`. */
 export abstract class ChatStore {
   protected readonly listeners = new Set<() => void>();
-  protected readonly detachRealtime: Array<() => void> = [];
+  protected readonly detachRealtime: (() => void)[] = [];
   protected releaseWorkspace: (() => void) | null = null;
   protected disposed = false;
 
@@ -671,7 +674,7 @@ export abstract class ChatStore {
   }
 
   /** Selected and gated sessions; the timeline owns the policy. */
-  protected retainedTranscriptSessionIds(): Array<string | null> {
+  protected retainedTranscriptSessionIds(): (string | null)[] {
     return [
       this.activeSessionId,
       ...[...this.permissionsById.values(), ...this.questionsById.values()].map(

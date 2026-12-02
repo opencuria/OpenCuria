@@ -5,10 +5,10 @@ import type { CredentialServiceCreateInput } from "@opencuria/client/types/crede
 export type CredentialServiceType =
   CredentialServiceCreateInput["credential_type"];
 
-export const SERVICE_TYPES: Array<{
+export const SERVICE_TYPES: {
   value: CredentialServiceType;
   label: string;
-}> = [
+}[] = [
   { value: "env", label: "Environment variable" },
   { value: "file", label: "Credential file" },
   { value: "ssh_key", label: "SSH key pair" },

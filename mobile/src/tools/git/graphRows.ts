@@ -23,7 +23,10 @@ export interface GraphRow {
   node: { cx: number; colour: number; current: boolean } | null;
 }
 
-type Point = { x: number; y: number };
+interface Point {
+  x: number;
+  y: number;
+}
 
 const fmt = (value: number) => Number(value.toFixed(1));
 

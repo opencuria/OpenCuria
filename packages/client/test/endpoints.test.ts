@@ -3,7 +3,7 @@ import { clientOptions, jsonResponse } from "./support";
 
 describe("REST endpoint wrappers", () => {
   it("uses authoritative routes and gate payloads", async () => {
-    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    const calls: { url: string; method: string; body?: string }[] = [];
     const fetch = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push({
@@ -92,7 +92,7 @@ describe("REST endpoint wrappers", () => {
   });
 
   it("manages workspaces, images and their catalogs over the webapp's REST contract", async () => {
-    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    const calls: { url: string; method: string; body?: string }[] = [];
     const fetch = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push({
@@ -161,12 +161,12 @@ describe("REST endpoint wrappers", () => {
   });
 
   it("manages scheduled tasks and their runs with encoded ids and the active organization", async () => {
-    const calls: Array<{
+    const calls: {
       url: string;
       method: string;
       body?: string;
       organization: string | null;
-    }> = [];
+    }[] = [];
     const fetch = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push({

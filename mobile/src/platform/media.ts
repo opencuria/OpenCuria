@@ -71,7 +71,7 @@ export interface PinnedWorkspaceMedia {
 }
 
 type CacheKind = "image" | "document";
-type CacheEntry = {
+interface CacheEntry {
   uri: string;
   mimeType: string;
   bytes: number;
@@ -80,12 +80,12 @@ type CacheEntry = {
   kind: CacheKind;
   /** Size and modification time of the workspace file it holds. */
   version?: string;
-};
-type TransferWaiter = {
+}
+interface TransferWaiter {
   generation: number;
   resolve: () => void;
   reject: (error: Error) => void;
-};
+}
 
 /**
  * Workspace files for one workspace and server/account scope. Images and

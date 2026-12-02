@@ -84,7 +84,7 @@ export function createTranscripts(state: HarnessState, harness: HarnessActions) 
   }
 
   /** Selected, viewed, gated and todo-loading sessions; the timeline owns the policy. */
-  function retainedTranscriptSessionIds(): Array<string | null> {
+  function retainedTranscriptSessionIds(): (string | null)[] {
     return [
       activeSessionId.value,
       viewingSessionId.value,

@@ -59,7 +59,7 @@ export interface HarnessQuestionPreviewRow {
   header?: string;
   question: string;
   answer?: string;
-  options?: Array<{ label: string; description?: string }>;
+  options?: { label: string; description?: string }[];
   multiple?: boolean;
 }
 

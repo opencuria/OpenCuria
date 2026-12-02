@@ -55,7 +55,7 @@ export interface TerminalSurfaceProps {
 }
 
 const MONO = Platform.OS === "ios" ? "Menlo" : "monospace";
-// eslint-disable-next-line no-control-regex
+
 const ANSI =
   /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
 

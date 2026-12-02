@@ -528,7 +528,7 @@ describe("ChatComposer dictation", () => {
       NonNullable<React.ComponentProps<typeof ChatComposer>["voice"]>
     > = {},
   ) {
-    const receivers: Array<(text: string, send: boolean) => void> = [];
+    const receivers: ((text: string, send: boolean) => void)[] = [];
     const value = {
       recording: null,
       clips: [],

@@ -14,7 +14,7 @@ const INK_KEYS = [
   "background",
   "controlFill",
   "primary",
-] as const satisfies ReadonlyArray<keyof OpenCuriaTheme>;
+] as const satisfies readonly (keyof OpenCuriaTheme)[];
 type InkKey = (typeof INK_KEYS)[number];
 
 /** Colors for content on a surface and the scheme its native hosts use. */

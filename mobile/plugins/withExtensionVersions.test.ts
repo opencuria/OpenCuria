@@ -8,12 +8,12 @@ const {
   PHASE_NAME,
 } = require("./withExtensionVersions.js");
 
-type Target = {
+interface Target {
   name: string;
   productType: string;
   buildConfigurationList: string;
   buildPhases: { comment: string }[];
-};
+}
 
 /** An Xcode project as expo prebuild leaves it: the app and the widget extension. */
 function project(appInfoPlist: string | null = "OpenCuria/Info.plist") {

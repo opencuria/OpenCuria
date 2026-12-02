@@ -44,7 +44,7 @@ import type { ChatControllerSnapshot } from "../chat/chatSnapshot";
 import type { DraftFollowRule } from "../useChatDraft";
 
 /** A sent prompt edited in the composer; the chat's own draft waits meanwhile. */
-type PromptEdit = {
+interface PromptEdit {
   messageId: string;
   /** The prompt's bubble; sending the edit shows the new text in it. */
   bubbleKey: string;
@@ -53,7 +53,7 @@ type PromptEdit = {
   attachments: ComposerAttachment[];
   /** Sent and waiting for the server; a failure gives the text back. */
   sending?: boolean;
-};
+}
 
 /**
  * What the composer submits: sending (or steering), editing a sent prompt,

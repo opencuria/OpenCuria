@@ -77,7 +77,7 @@ export function modelChoice({
   none,
 }: {
   title: string;
-  models: Array<Pick<ProviderModel, "id" | "name" | "provider">>;
+  models: Pick<ProviderModel, "id" | "name" | "provider">[];
   value: string;
   onSelect: (id: string) => void;
   /** Label of the empty choice; omitted when a model is required. */

@@ -25,11 +25,11 @@ import type {
 import { deviceTimeZone, timeZoneGroups } from "./scheduledTaskForm";
 import { formatRunClock, relativeRunTime } from "./scheduledTaskPresentation";
 
-const MODES: Array<{
+const MODES: {
   value: ScheduleMode;
   label: string;
   accessibilityLabel: string;
-}> = [
+}[] = [
   { value: "once", label: "Once", accessibilityLabel: "Once" },
   { value: "times", label: "At times", accessibilityLabel: "At set times" },
   { value: "interval", label: "Interval", accessibilityLabel: "Repeating" },

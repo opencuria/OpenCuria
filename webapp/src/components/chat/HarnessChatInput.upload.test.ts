@@ -35,7 +35,7 @@ function makeFileList(files: File[]): FileList {
   const list = {
     length: files.length,
     item: (index: number) => files[index] ?? null,
-  } as unknown as FileList & { [index: number]: File }
+  } as unknown as FileList & Record<number, File>
   for (let i = 0; i < files.length; i++) {
     list[i] = files[i]!
   }
@@ -55,10 +55,10 @@ describe('HarnessChatInput chat upload', () => {
 
   /** Keep uploads pending until the test settles them. */
   function holdUploads() {
-    const pending: Array<{
+    const pending: {
       input: { filename: string; signal?: AbortSignal }
       resolve: (path: string) => void
-    }> = []
+    }[] = []
     files.upload.mockImplementation(
       (_workspaceId, input) =>
         new Promise((resolve, reject) => {

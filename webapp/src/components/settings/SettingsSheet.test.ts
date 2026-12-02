@@ -187,7 +187,7 @@ async function settleAsyncComponents(): Promise<void> {
 
 // Gestoppte Instanzen abmelden, damit `opencuria:open-settings`-Listener
 // früherer Tests nicht in spätere Tests hineinfeuern.
-const mountedWrappers: Array<{ unmount: () => void }> = []
+const mountedWrappers: { unmount: () => void }[] = []
 
 afterEach(() => {
   while (mountedWrappers.length) mountedWrappers.pop()!.unmount()

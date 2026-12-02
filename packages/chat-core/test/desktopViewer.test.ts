@@ -28,7 +28,7 @@ function heldStatus(revision: number, extra: Partial<DesktopStatus> = {}) {
 
 function transport(status: (intent: number) => DesktopStatus) {
   let revision = 0;
-  const calls: Array<{ action: string; intent?: DesktopViewerIntent }> = [];
+  const calls: { action: string; intent?: DesktopViewerIntent }[] = [];
   return {
     calls,
     port: {

@@ -335,7 +335,7 @@ export function RunnerPage({
   };
 
   const generations = storage.data?.generations ?? [];
-  const groups: Array<[string, RunnerStorageGeneration[]]> = [
+  const groups: [string, RunnerStorageGeneration[]][] = [
     [
       "Base and build images",
       generations.filter((entry) => !entry.captured_image_id),

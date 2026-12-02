@@ -62,7 +62,7 @@ describe('bindDesktopClipboard', () => {
       copy,
       paste,
     })
-    const forwarded: Array<{ type: string; key: string; code: string; ctrl: boolean }> = []
+    const forwarded: { type: string; key: string; code: string; ctrl: boolean }[] = []
     canvas.addEventListener('keydown', (event) => {
       const key = event as KeyboardEvent
       forwarded.push({ type: 'keydown', key: key.key, code: key.code, ctrl: key.ctrlKey })
@@ -102,7 +102,7 @@ describe('bindDesktopClipboard', () => {
       copySelectionDuringGesture,
       paste: async () => true,
     })
-    const forwarded: Array<[string, string, string, boolean]> = []
+    const forwarded: [string, string, string, boolean][] = []
     canvas.addEventListener('keydown', (event) => {
       const key = event as KeyboardEvent
       forwarded.push(['keydown', key.key, key.code, key.ctrlKey])
@@ -182,7 +182,7 @@ describe('bindDesktopClipboard', () => {
       copy: vi.fn(),
       paste,
     })
-    const forwarded: Array<[string, string, boolean, boolean]> = []
+    const forwarded: [string, string, boolean, boolean][] = []
     for (const type of ['keydown', 'keyup'] as const) {
       canvas.addEventListener(type, (event) => {
         const key = event as KeyboardEvent

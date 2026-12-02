@@ -299,7 +299,7 @@ function mockComponents() {
       emptyText?: string;
       emptyContent?: React.ReactElement;
       resolveMedia?: (path: string) => Promise<unknown>;
-      messages: Array<{ content: string }>;
+      messages: { content: string }[];
       onEdit?: (message: unknown) => void;
       editingMessageId?: string | null;
       onPullUpAtEnd?: () => void;

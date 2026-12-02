@@ -134,7 +134,7 @@ export function enableCodex(defaultModel = 'chatgpt/gpt-6.1-sol'): void {
 class TestIntersectionObserver implements IntersectionObserver {
   root: Element | Document | null = null
   rootMargin = '0px'
-  thresholds: ReadonlyArray<number> = []
+  thresholds: readonly number[] = []
   observe(): void {}
   unobserve(): void {}
   disconnect(): void {}

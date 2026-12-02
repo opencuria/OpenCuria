@@ -103,9 +103,9 @@ describe("CompanionSheet", () => {
 
   const position = () =>
     (
-      getAnimatedStyle(screen.getByTestId("sheet")).transform as Array<{
+      getAnimatedStyle(screen.getByTestId("sheet")).transform as {
         translateY: number;
-      }>
+      }[]
     )[0]!.translateY;
 
   const drag = (translationY: number, velocityY: number) =>

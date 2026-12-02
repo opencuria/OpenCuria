@@ -30,7 +30,7 @@ export function toneColor(
 
 /** What a screen reader says for a row: its non-empty parts, comma separated. */
 export function spokenLabel(
-  ...parts: Array<string | null | undefined | false>
+  ...parts: (string | null | undefined | false)[]
 ): string {
   return parts.filter(Boolean).join(", ");
 }

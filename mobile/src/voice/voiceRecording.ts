@@ -124,7 +124,7 @@ export class VoiceRecording {
   /** Epoch milliseconds of the audio's start; timeline times count from it. */
   private origin = Date.now();
   private timer: ReturnType<typeof setInterval> | null = null;
-  private readonly cleanups: Array<() => unknown> = [];
+  private readonly cleanups: (() => unknown)[] = [];
   private stopInterrupted: (() => void) | null = null;
   private unsubscribeVisual: () => void;
   private elapsedMs = 0;

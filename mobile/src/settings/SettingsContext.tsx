@@ -15,7 +15,7 @@ export interface SettingsChoiceOption {
 export interface SettingsChoice {
   title: string;
   value: string;
-  groups: Array<{ title?: string; options: SettingsChoiceOption[] }>;
+  groups: { title?: string; options: SettingsChoiceOption[] }[];
   /** Called with the picked value; the page then goes back. */
   onSelect: (value: string) => void;
   /** Adds a search field, e.g. for model catalogs. */

@@ -21,11 +21,11 @@ const api = vi.hoisted(() => ({
   listScheduledTaskRuns: vi.fn(),
 }))
 const workspaceMocks = vi.hoisted(() => ({
-  workspaces: [] as Array<Record<string, unknown>>,
+  workspaces: [] as Record<string, unknown>[],
   fetchWorkspaces: vi.fn(),
 }))
 const skillMocks = vi.hoisted(() => ({
-  skills: [] as Array<Record<string, unknown>>,
+  skills: [] as Record<string, unknown>[],
   fetchSkills: vi.fn(),
 }))
 const notificationMocks = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), error: vi.fn() }))

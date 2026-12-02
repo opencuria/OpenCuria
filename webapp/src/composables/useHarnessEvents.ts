@@ -8,7 +8,7 @@ import { useHarnessStore } from '@/stores/harness'
 
 export function useHarnessEvents(workspaceId: () => string) {
   const harness = useHarnessStore()
-  const cleanupFns: Array<() => void> = []
+  const cleanupFns: (() => void)[] = []
 
   function reconcileActiveSession(): void {
     const sessionId = harness.activeSessionId

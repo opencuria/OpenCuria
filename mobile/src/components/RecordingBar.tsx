@@ -46,11 +46,11 @@ const BAR_HEIGHT = 56;
 const EDGE = 12;
 const MAX_WIDTH = 440;
 const MODES_WIDTH = 128;
-const MODES: Array<{
+const MODES: {
   value: PointerMode;
   label: string;
   accessibilityLabel: string;
-}> = [
+}[] = [
   {
     value: "use",
     label: "Use",

@@ -62,7 +62,7 @@ export class NotificationController {
     environment: "sandbox" | "production";
   } | null = null;
   private preferences: NotificationPreferences | null = null;
-  private cleanup: Array<() => void> = [];
+  private cleanup: (() => void)[] = [];
   private activity: LiveActivityHandle | null = null;
   private stopToken: (() => void) | null = null;
   // The handle last registered for the current activity; it is bound to the

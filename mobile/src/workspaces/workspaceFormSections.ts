@@ -29,7 +29,7 @@ import {
   memoryStep,
 } from "./workspacePresentation";
 
-const DESKTOP_PRESETS: Array<[number, number]> = [
+const DESKTOP_PRESETS: [number, number][] = [
   [1280, 800],
   [1440, 900],
   [1920, 1080],

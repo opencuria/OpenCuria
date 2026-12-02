@@ -92,7 +92,7 @@ function buildTree(commitFiles: GitCommitFile[]): TreeFolderNode {
     let parent = root
     let prefix = ''
     for (let i = 0; i < parts.length; i++) {
-      const part = parts[i] as string
+      const part = parts[i]!
       prefix = prefix ? `${prefix}/${part}` : part
       const last = i === parts.length - 1
       if (last) {
@@ -118,7 +118,7 @@ function compactNodes(nodes: TreeNode[]): TreeNode[] {
     if (node.kind !== 'folder') return node
     let current = node
     while (current.children.length === 1 && current.children[0]!.kind === 'folder') {
-      const child = current.children[0] as TreeFolderNode
+      const child = current.children[0]!
       current = {
         kind: 'folder',
         name: `${current.name}/${child.name}`,

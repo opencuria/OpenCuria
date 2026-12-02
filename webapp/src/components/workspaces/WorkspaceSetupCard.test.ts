@@ -6,13 +6,13 @@ import WorkspaceSetupCard from './WorkspaceSetupCard.vue'
 
 const authStore = reactive({ isAdmin: true })
 const runnerStore = reactive({
-  runners: [] as Array<{ id: string; name: string; status: string }>,
+  runners: [] as { id: string; name: string; status: string }[],
   error: null as string | null,
   fetchRunners: vi.fn(async () => undefined),
 })
 const imageStore = reactive({
-  imageDefinitions: [] as Array<Record<string, unknown>>,
-  runnerBuildsByDefinition: {} as Record<string, Array<Record<string, unknown>>>,
+  imageDefinitions: [] as Record<string, unknown>[],
+  runnerBuildsByDefinition: {} as Record<string, Record<string, unknown>[]>,
   capturedImages: [] as unknown[],
   error: null as string | null,
   definitionsError: null as string | null,
@@ -24,8 +24,8 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => authStore }))
 vi.mock('@/stores/runners', () => ({ useRunnerStore: () => runnerStore }))
 vi.mock('@/stores/images', () => ({ useImageStore: () => imageStore }))
 const providerCatalog = vi.hoisted(() => ({
-  models: [] as Array<{ id: string }>,
-  engines: [] as Array<{ id: string; connected: boolean }>,
+  models: [] as { id: string }[],
+  engines: [] as { id: string; connected: boolean }[],
 }))
 vi.mock('@/lib/providerCatalog', () => ({
   loadEngineModelsCached: vi.fn(async () => providerCatalog.models),
@@ -47,7 +47,7 @@ const readyBuild = {
   'def-1': [{ id: 'b1', runner_id: 'runner-1', status: 'active', image_instance_id: 'a1' }],
 }
 
-const mounted: Array<ReturnType<typeof mount>> = []
+const mounted: ReturnType<typeof mount>[] = []
 function mountCard() {
   const wrapper = mount(WorkspaceSetupCard)
   mounted.push(wrapper)

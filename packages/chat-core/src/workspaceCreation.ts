@@ -98,11 +98,9 @@ export interface WorkspaceImageOptions<
   A extends CapturedImageInstanceInput = CapturedImageInstanceInput,
 > {
   /** Organization images built from definitions. */
-  definitions: Array<
-    Extract<WorkspaceImageOption<B, A>, { kind: "definition" }>
-  >;
+  definitions: Extract<WorkspaceImageOption<B, A>, { kind: "definition" }>[];
   /** The user's captured images. */
-  captured: Array<Extract<WorkspaceImageOption<B, A>, { kind: "captured" }>>;
+  captured: Extract<WorkspaceImageOption<B, A>, { kind: "captured" }>[];
 }
 
 export interface QemuResourceLimits {
@@ -193,8 +191,8 @@ export function workspaceImageOptions<
 >(input: {
   definitions: ImageDefinitionOptionInput[];
   buildsByDefinition: Record<string, B[] | undefined>;
-  capturedImages: Array<CapturedImageOptionInput<A>>;
-  runners: Array<Pick<RunnerResourceInput, "id" | "status">>;
+  capturedImages: CapturedImageOptionInput<A>[];
+  runners: Pick<RunnerResourceInput, "id" | "status">[];
 }): WorkspaceImageOptions<B, A> {
   const online = input.runners.filter(isOnline);
   const definitions: WorkspaceImageOptions<B, A>["definitions"] = [];

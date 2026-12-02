@@ -201,7 +201,7 @@ export function summarizeActivity(parts: HarnessPart[]): ActivitySummary {
   ]
     .filter(Boolean)
     .join(", ");
-  const phrases: Array<[keyof typeof VERBS, string]> = [];
+  const phrases: [keyof typeof VERBS, string][] = [];
   if (explored) phrases.push(["explore", explored]);
   if (counts.edit) phrases.push(["edit", count(counts.edit, "file")]);
   if (counts.command)

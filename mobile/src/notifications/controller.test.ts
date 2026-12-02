@@ -48,7 +48,7 @@ function setup(
   preferences = { deviceId, notifications: false, liveActivities: false },
 ) {
   const listeners: Record<string, (...args: any[]) => void> = {};
-  const cleanups: Array<ReturnType<typeof vi.fn>> = [];
+  const cleanups: ReturnType<typeof vi.fn>[] = [];
   const listen = (name: string, listener: (...args: any[]) => void) => {
     listeners[name] = listener;
     const cleanup = vi.fn();

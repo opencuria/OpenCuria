@@ -120,7 +120,7 @@ describe("workspace tools", () => {
   });
 
   it("calls the desktop REST contract with this viewer's intent", async () => {
-    const calls: Array<{ method: string; url: string; body: unknown }> = [];
+    const calls: { method: string; url: string; body: unknown }[] = [];
     const fetch = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push({
@@ -173,7 +173,7 @@ describe("workspace tools", () => {
   });
 
   it("opens the KasmVNC viewer with a fresh single-use ticket", async () => {
-    const calls: Array<{ method: string; url: string }> = [];
+    const calls: { method: string; url: string }[] = [];
     const fetch = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push({ method: init?.method ?? "GET", url: String(input) });

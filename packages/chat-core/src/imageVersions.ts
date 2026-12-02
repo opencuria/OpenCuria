@@ -35,7 +35,7 @@ export interface CapturedImageInput {
   name: string;
   status: string;
   runner_id: string;
-  versions: Array<{ status: string; version?: number | null }>;
+  versions: { status: string; version?: number | null }[];
 }
 
 export interface RecreateWorkspaceInput {
@@ -160,7 +160,7 @@ export function nextImageVersion(
 
 /** Capture into the workspace's own captured image by default, else a new one. */
 export function defaultCaptureTarget(
-  candidates: Array<Pick<CapturedImageInput, "id">>,
+  candidates: Pick<CapturedImageInput, "id">[],
   workspace: { base_image?: ImageVersionRefInput | null } | null | undefined,
 ): string {
   const base = workspace?.base_image;

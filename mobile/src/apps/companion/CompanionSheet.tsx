@@ -293,7 +293,7 @@ export function CompanionSheet({
           runOnJS(changeDetent)(target);
         }),
     // Callbacks read the latest props through a ref.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
     [open, dragZone, geometry, hidden, restHalf, offset, start, touchStart],
   );
 

@@ -90,21 +90,21 @@ export interface DeletionGraph {
   fingerprint: string;
   blockers: string[];
   counts: { images: number; workspaces: number };
-  images: Array<{
+  images: {
     id: string;
     name: string;
     owner_id: string | null;
     owner_label?: string;
     runner_id: string;
-  }>;
-  workspaces: Array<{
+  }[];
+  workspaces: {
     id: string;
     /** Only the owner gets the workspace name; it is empty for everyone else. */
     name: string;
     owner_id: string | null;
     owner_label?: string;
     runner_id: string;
-  }>;
+  }[];
 }
 
 export interface DeletionRequest extends DeletionTarget {
@@ -158,13 +158,13 @@ export interface RunnerStorageRuntime {
   snapshot_id: number | null;
   collected_at: string | null;
   received_at: string | null;
-  filesystems: Array<{
+  filesystems: {
     filesystem_id?: string | null;
     path: string;
     capacity_bytes: number | null;
     used_bytes: number | null;
     available_bytes: number | null;
-  }>;
+  }[];
   resources: RunnerStorageResource[];
   diagnostics: {
     complete: boolean;
@@ -222,7 +222,7 @@ export interface RunnerStorage {
   runtimes: RunnerStorageRuntime[];
   generations: RunnerStorageGeneration[];
   activities: RunnerActivity[];
-  operations: Array<{
+  operations: {
     task_id: string;
     task__status: string;
     task__error: string;
@@ -231,15 +231,15 @@ export interface RunnerStorage {
     phase: string;
     target: string;
     deliveries: number;
-  }>;
-  capture_requests: Array<{
+  }[];
+  capture_requests: {
     id: string;
     workspace_id: string;
     image_id: string;
     phase: string;
     diagnostic: string;
     resume_suppressed: boolean;
-  }>;
+  }[];
 }
 
 export type OperationDisposition =

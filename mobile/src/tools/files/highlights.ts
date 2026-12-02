@@ -31,7 +31,7 @@ export interface TokenizedCode {
   readonly highlightLine: (
     index: number,
     scheme: HighlightScheme,
-  ) => ReadonlyArray<HighlightedToken> | undefined;
+  ) => readonly HighlightedToken[] | undefined;
 }
 
 /** Keep native records compact; expand only lines a client will display. */

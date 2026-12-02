@@ -27,13 +27,13 @@ import { WorkspaceFileIcon } from "./WorkspaceFileIcon";
 const ROW_HEIGHT = 44;
 const INDENT = 18;
 const treeCache = new WeakMap<
-  ReadonlyArray<ProjectEntry>,
-  ReadonlyArray<FileTreeNode>
+  readonly ProjectEntry[],
+  readonly FileTreeNode[]
 >();
 
 function cachedFileTree(
-  entries: ReadonlyArray<ProjectEntry>,
-): ReadonlyArray<FileTreeNode> {
+  entries: readonly ProjectEntry[],
+): readonly FileTreeNode[] {
   const cached = treeCache.get(entries);
   if (cached) return cached;
   const tree = buildFileTree(entries);
@@ -154,7 +154,7 @@ export function FileTreeBrowser({
   // List expanded directories that have not been loaded yet.
   useEffect(() => {
     if (state.searchResultPaths) return;
-    const visit = (nodes: ReadonlyArray<FileTreeNode>) => {
+    const visit = (nodes: readonly FileTreeNode[]) => {
       for (const node of nodes) {
         if (node.kind !== "directory" || !expandedPaths.has(node.path))
           continue;

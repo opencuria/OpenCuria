@@ -142,7 +142,7 @@ export function providerAccountInfo(
  */
 export function providerAccountsSummary(
   provider: ProviderAccountInfo,
-  accounts: Array<Pick<ProviderAccount, "label" | "scope" | "is_active">>,
+  accounts: Pick<ProviderAccount, "label" | "scope" | "is_active">[],
 ): string {
   if (!accounts.length) return provider.description;
   const active = accounts.find((account) => account.is_active);
@@ -154,7 +154,7 @@ export function providerAccountsSummary(
 /** Distinct catalog models of a provider across the engine catalogs. */
 export function providerModelCount(
   provider: ProviderAccountInfo,
-  catalogs: Array<Array<{ id: string; provider?: string }>>,
+  catalogs: { id: string; provider?: string }[][],
 ): number {
   const ids = new Set<string>();
   for (const catalog of catalogs)

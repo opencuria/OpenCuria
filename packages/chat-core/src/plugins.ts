@@ -204,7 +204,7 @@ export function boundCredentialKey(value: string): string | null {
 /** Variables (stdio) or headers (URL) of a server with what they hold. */
 export function serverVariableList(
   server: Pick<PluginMcpServer, "transport" | "env" | "headers">,
-): Array<{ name: string; secret: boolean }> {
+): { name: string; secret: boolean }[] {
   const mapping = server.transport === "stdio" ? server.env : server.headers;
   return Object.entries(mapping ?? {}).map(([name, value]) => ({
     name,

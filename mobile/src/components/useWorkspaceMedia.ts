@@ -29,10 +29,10 @@ export type WorkspaceMediaState =
   | { status: "failed" };
 
 /** A media element that shows its preview instead of its file. */
-export type MediaPlaceholderState = {
+export interface MediaPlaceholderState {
   status: "tap" | "too_large" | "loading";
   preview: ChatMediaPreview;
-};
+}
 
 /** The placeholder `state` shows, if any. */
 export function placeholderState(

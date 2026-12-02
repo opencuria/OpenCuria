@@ -265,9 +265,7 @@ function DiffView({
       new: tokenizeCode(modified, language),
     };
   }, [modified, original, path]);
-  const tokensFor = (
-    row: DiffRow,
-  ): ReadonlyArray<HighlightedToken> | undefined =>
+  const tokensFor = (row: DiffRow): readonly HighlightedToken[] | undefined =>
     row.kind === "del"
       ? sides.old.highlightLine((row.oldNo ?? 0) - 1, theme.scheme)
       : sides.new.highlightLine((row.newNo ?? 0) - 1, theme.scheme);
@@ -361,7 +359,7 @@ function DiffView({
 }
 
 function highlighted(
-  tokens: ReadonlyArray<HighlightedToken> | undefined,
+  tokens: readonly HighlightedToken[] | undefined,
   text: string,
   color: string,
 ): React.ReactNode {

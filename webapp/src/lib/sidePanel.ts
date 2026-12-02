@@ -61,8 +61,8 @@ export function loadPanelState(): SidePanelState {
     const raw = localStorage.getItem(PANEL_STATE_STORAGE_KEY)
     if (raw == null) return fallback
     const parsed = JSON.parse(raw) as Partial<SidePanelState>
-    const activeTab = SIDE_PANEL_TABS.includes(parsed.activeTab as SidePanelTab)
-      ? (parsed.activeTab as SidePanelTab)
+    const activeTab = SIDE_PANEL_TABS.includes(parsed.activeTab!)
+      ? parsed.activeTab!
       : DEFAULT_PANEL_TAB
     return { isOpen: parsed.isOpen === true, activeTab }
   } catch {

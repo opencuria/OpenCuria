@@ -12,7 +12,7 @@ export interface FileTreeNode {
   readonly name: string;
   readonly kind: ProjectEntry["kind"];
   readonly ignored?: boolean;
-  readonly children: ReadonlyArray<FileTreeNode>;
+  readonly children: readonly FileTreeNode[];
 }
 
 export interface VisibleFileTreeNode {
@@ -67,8 +67,8 @@ function compareNodes(
 }
 
 export function buildFileTree(
-  entries: ReadonlyArray<ProjectEntry>,
-): ReadonlyArray<FileTreeNode> {
+  entries: readonly ProjectEntry[],
+): readonly FileTreeNode[] {
   const root = createMutableNode("", "", "directory");
 
   for (const entry of entries) {
@@ -133,11 +133,11 @@ function flattenNode(
 }
 
 export function flattenFileTree(input: {
-  readonly nodes: ReadonlyArray<FileTreeNode>;
+  readonly nodes: readonly FileTreeNode[];
   readonly expanded: ReadonlySet<string>;
   // Null restores normal directory expansion; an empty set is a search with no results.
   readonly searchResultPaths?: ReadonlySet<string> | null;
-}): ReadonlyArray<VisibleFileTreeNode> {
+}): readonly VisibleFileTreeNode[] {
   const output: VisibleFileTreeNode[] = [];
   for (const node of input.nodes) {
     flattenNode(

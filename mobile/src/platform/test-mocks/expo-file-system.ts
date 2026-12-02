@@ -17,10 +17,9 @@ let download: DownloadHandler = () => {
 };
 let upload: UploadHandler = () => ({ status: 201, body: "{}", headers: {} });
 /** Every download as `[url, destination uri, options]`. */
-export const __downloads: Array<[string, string, DownloadOptions | undefined]> =
-  [];
+export const __downloads: [string, string, DownloadOptions | undefined][] = [];
 /** Every upload as `[url, file uri, options]`. */
-export const __uploads: Array<[string, string, UploadOptions | undefined]> = [];
+export const __uploads: [string, string, UploadOptions | undefined][] = [];
 export const __setDownload = (handler: DownloadHandler): void => {
   download = handler;
 };
@@ -55,7 +54,7 @@ function abortError(): Error {
   return error;
 }
 
-function uriOf(...parts: Array<string | Directory>): string {
+function uriOf(...parts: (string | Directory)[]): string {
   return parts
     .map((part) =>
       part instanceof Directory ? part.uri.replace(/\/$/, "") : part,
@@ -73,7 +72,7 @@ function addWithAncestors(uri: string): void {
 
 export class Directory {
   readonly uri: string;
-  constructor(...parts: Array<string | Directory>) {
+  constructor(...parts: (string | Directory)[]) {
     this.uri = uriOf(...parts);
   }
   get exists(): boolean {
@@ -94,7 +93,7 @@ export class Directory {
       if (key.startsWith(`${this.uri}/`)) files.delete(key);
   }
   /** Files and directories directly inside this one. */
-  list(): Array<File | Directory> {
+  list(): (File | Directory)[] {
     const inside = (key: string) =>
       key.startsWith(`${this.uri}/`) &&
       !key.slice(this.uri.length + 1).includes("/");
@@ -107,7 +106,7 @@ export class Directory {
 
 export class File {
   readonly uri: string;
-  constructor(...parts: Array<string | Directory>) {
+  constructor(...parts: (string | Directory)[]) {
     this.uri = uriOf(...parts);
   }
   /** Writes the handler's body to `destination`, like Android streaming into it. */

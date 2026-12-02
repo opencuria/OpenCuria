@@ -127,7 +127,7 @@ function setup(overrides: Partial<VoiceDictationOptions> = {}) {
       }),
     { initialProps: {} },
   );
-  const received: Array<[string, boolean]> = [];
+  const received: [string, boolean][] = [];
   act(() => {
     view.result.current!.receive((text, send) => received.push([text, send]));
   });

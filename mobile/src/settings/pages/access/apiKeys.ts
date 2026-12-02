@@ -10,7 +10,7 @@ const DAY_MS = 86_400_000;
 /** Permissions grouped as the server lists them, in first-seen group order. */
 export function groupPermissions(
   permissions: ApiKeyPermission[],
-): Array<{ group: string; permissions: ApiKeyPermission[] }> {
+): { group: string; permissions: ApiKeyPermission[] }[] {
   const groups = new Map<string, ApiKeyPermission[]>();
   for (const permission of permissions) {
     const list = groups.get(permission.group) ?? [];

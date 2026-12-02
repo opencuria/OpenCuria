@@ -4,7 +4,7 @@
 export interface VoiceSettings {
   available: boolean;
   reason?: string;
-  models: Array<{ id: string; name: string }>;
+  models: { id: string; name: string }[];
   default_model: string;
   cleanup_model: string;
   max_duration_ms: number;
@@ -100,7 +100,7 @@ export interface VoiceRecordingInput extends VoiceTranscript {
   recording_id: string;
   duration_ms: number;
   pointers: VoicePointer[];
-  frames: Array<{ t_ms: number; path: string; texts?: string[] }>;
+  frames: { t_ms: number; path: string; texts?: string[] }[];
   views?: VoiceView[];
   events?: VoiceAppEvent[];
   app?: {

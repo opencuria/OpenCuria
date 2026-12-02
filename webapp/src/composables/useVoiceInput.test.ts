@@ -55,7 +55,10 @@ class FakeMediaRecorder {
   }
 }
 
-type Track = { stop: ReturnType<typeof vi.fn>; onended: (() => void) | null }
+interface Track {
+  stop: ReturnType<typeof vi.fn>
+  onended: (() => void) | null
+}
 function makeStream() {
   const track: Track = { stop: vi.fn(), onended: null }
   const stream = {

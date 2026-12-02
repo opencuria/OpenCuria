@@ -23,13 +23,13 @@ export const HIDDEN_WORKSPACE_STATES = new Set([
   "pending_deletion",
 ]);
 
-export type ChatNavigationRequest = {
+export interface ChatNavigationRequest {
   revision: number;
   workspaceId: string;
   sessionId?: string;
   newChat?: boolean;
   notificationTarget?: NotificationTarget;
-};
+}
 
 /** A workspace whose chats can take a new message. */
 export function isChatReady(workspace: Workspace): boolean {

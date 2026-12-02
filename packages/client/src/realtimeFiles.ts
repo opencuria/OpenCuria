@@ -23,7 +23,7 @@ const RESULT_EVENTS: Record<FileRequestKind, string> = {
   find: "files:find_result",
 };
 
-type PendingFile = {
+interface PendingFile {
   requestId: string;
   workspaceId: string;
   path: string;
@@ -35,7 +35,7 @@ type PendingFile = {
   send?: () => void;
   releaseRoom: () => void;
   removeAbortListener?: () => void;
-};
+}
 
 function notConnected(): FileTransferError {
   return new FileTransferError("Socket is not connected", "disconnected");

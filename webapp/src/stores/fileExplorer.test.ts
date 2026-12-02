@@ -230,7 +230,7 @@ describe('fileExplorer editor integration and downloads', () => {
     store.selectFile(PATH_A, WS_ID)
     const pendingDownload = store.downloadFile(WS_ID, PATH_A)
     const readSignal = vi.mocked(readEditorFile).mock.calls[0]![2]!
-    const downloadSignal = files.link.mock.calls[0]![2] as AbortSignal
+    const downloadSignal = files.link.mock.calls[0]![2]!
     store.reset()
     expect(readSignal.aborted).toBe(false)
     expect(downloadSignal.aborted).toBe(true)

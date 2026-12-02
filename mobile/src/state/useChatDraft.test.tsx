@@ -106,7 +106,7 @@ it("shows saved drafts once loaded, unless something was typed", async () => {
 });
 
 it("saves when the app leaves the foreground and on unmount", async () => {
-  const listeners: Array<(state: string) => void> = [];
+  const listeners: ((state: string) => void)[] = [];
   jest
     .spyOn(AppState, "addEventListener")
     .mockImplementation((_type, listener) => {

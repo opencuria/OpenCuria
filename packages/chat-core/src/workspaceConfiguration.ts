@@ -44,10 +44,10 @@ export interface WorkspacePluginSelection<
   /** Services with more than one selected credential; they block saving. */
   duplicateServiceIds: string[];
   /** Required plugin credentials without a connected selection. */
-  missingRequired: Array<{
+  missingRequired: {
     plugin: P;
     requirement: P["credential_requirements"][number];
-  }>;
+  }[];
   /** Whether the selection can be saved. */
   valid: boolean;
 }
@@ -68,7 +68,7 @@ export function isCredentialConnected(
 export function toggleWorkspaceCredentialSelection(
   selectedIds: string[],
   nextCredential: Pick<WorkspaceCredentialInput, "id" | "service_id">,
-  allCredentials: Array<Pick<WorkspaceCredentialInput, "id" | "service_id">>,
+  allCredentials: Pick<WorkspaceCredentialInput, "id" | "service_id">[],
 ): string[] {
   if (selectedIds.includes(nextCredential.id)) {
     return selectedIds.filter((id) => id !== nextCredential.id);

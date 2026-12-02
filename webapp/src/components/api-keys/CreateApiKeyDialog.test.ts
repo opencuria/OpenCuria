@@ -8,7 +8,7 @@ import CreateApiKeyDialog from './CreateApiKeyDialog.vue'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const apiKeyStore = vi.hoisted(() => ({
-  availablePermissions: [] as Array<{ group: string; value: string; description: string }>,
+  availablePermissions: [] as { group: string; value: string; description: string }[],
   fetchAvailablePermissions: vi.fn(),
   createKey: vi.fn(),
 }))

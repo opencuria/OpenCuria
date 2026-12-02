@@ -31,7 +31,7 @@ const LINK_ERRORS: Record<string, string> = {
 
 /** Signed links as `files/links/` and `git/file-link/` return them. */
 export interface RawWorkspaceFileLinks {
-  files: Array<{
+  files: {
     path: string;
     name: string;
     type: "file" | "directory" | "";
@@ -44,7 +44,7 @@ export interface RawWorkspaceFileLinks {
     thumbnail_url: string;
     object_id?: string;
     error: string;
-  }>;
+  }[];
   expires_at: number;
 }
 
@@ -111,11 +111,11 @@ export interface WorkspaceFileBytes {
   truncated: boolean;
 }
 
-type Pending = {
+interface Pending {
   path: string;
   resolve: (link: WorkspaceFileLink) => void;
   reject: (error: Error) => void;
-};
+}
 
 function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
