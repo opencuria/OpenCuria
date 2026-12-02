@@ -78,6 +78,7 @@ def test_profile_returns_only_own_memberships_in_existing_order(
         organizations,
         [member_org, admin_org],
         [MembershipRole.MEMBER, MembershipRole.ADMIN],
+        strict=True,
     ):
         assert parse_datetime(actual.pop("created_at")) == org.created_at.replace(
             microsecond=org.created_at.microsecond // 1000 * 1000

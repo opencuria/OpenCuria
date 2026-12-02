@@ -1,3 +1,5 @@
+"""Django admin registrations for organizations and memberships."""
+
 from django.contrib import admin
 
 from .models import Membership, Organization

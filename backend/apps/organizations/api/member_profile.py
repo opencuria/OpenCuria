@@ -10,6 +10,7 @@ from __future__ import annotations
 from django.http import HttpRequest
 from ninja import Router
 
+from apps.accounts.api_auth import authenticated_user
 from apps.organizations.schemas import UserOrgOut, UserWithOrgsOut
 from apps.organizations.services import OrganizationService
 
@@ -25,7 +26,7 @@ member_profile_router = Router(tags=["auth"])
 )
 def me(request: HttpRequest) -> UserWithOrgsOut:
     """Return the authenticated user's profile with organization memberships."""
-    user = request.user
+    user = authenticated_user(request)
     org_list = OrganizationService().list_user_organizations(user)
 
     return UserWithOrgsOut(

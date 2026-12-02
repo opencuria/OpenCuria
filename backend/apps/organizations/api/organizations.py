@@ -11,7 +11,7 @@ import uuid
 from django.http import HttpRequest
 from ninja import Router, Status
 
-from apps.accounts.api_auth import check_api_key_permission
+from apps.accounts.api_auth import authenticated_user, check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Organization
 from apps.organizations.schemas import (
@@ -19,11 +19,14 @@ from apps.organizations.schemas import (
     OrganizationOut,
     OrganizationWorkspacePolicyUpdateIn,
 )
-from apps.organizations.services import OrganizationService
+from apps.organizations.services import UNSET, OrganizationService
 from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 
 org_router = Router(tags=["organizations"])
+
+#: Error responses carry a message and a machine-readable code.
+ErrorBody = dict[str, str]
 
 
 def _get_service() -> OrganizationService:
@@ -47,7 +50,9 @@ def _organization_out(org: Organization, role: str) -> OrganizationOut:
     response={201: OrganizationOut, 403: dict, 409: dict},
     summary="Create an organization",
 )
-def create_organization(request: HttpRequest, payload: OrganizationCreateIn):
+def create_organization(
+    request: HttpRequest, payload: OrganizationCreateIn
+) -> Status[OrganizationOut] | Status[ErrorBody]:
     """Create a new organization. The current user becomes admin."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_WRITE):
         return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE.value)
@@ -55,7 +60,7 @@ def create_organization(request: HttpRequest, payload: OrganizationCreateIn):
     try:
         org = service.create_organization(
             name=payload.name,
-            user=request.user,
+            user=authenticated_user(request),
         )
     except ConflictError as e:
         return Status(409, {"detail": e.message, "code": e.code})
@@ -68,14 +73,17 @@ def create_organization(request: HttpRequest, payload: OrganizationCreateIn):
     response={200: OrganizationOut, 403: dict, 404: dict},
     summary="Get organization detail",
 )
-def get_organization(request: HttpRequest, org_id: uuid.UUID):
+def get_organization(
+    request: HttpRequest, org_id: uuid.UUID
+) -> Status[OrganizationOut] | Status[ErrorBody]:
     """Return an organization by ID. User must be a member."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_READ):
         return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_READ.value)
     service = _get_service()
+    user = authenticated_user(request)
     try:
-        org = service.get_organization(org_id, request.user)
-        role = service.get_user_role(request.user, org_id) or "member"
+        org = service.get_organization(org_id, user)
+        role = service.get_user_role(user, org_id) or "member"
     except NotFoundError as e:
         return Status(404, {"detail": e.message, "code": e.code})
 
@@ -91,22 +99,25 @@ def update_workspace_policy(
     request: HttpRequest,
     org_id: uuid.UUID,
     payload: OrganizationWorkspacePolicyUpdateIn,
-):
+) -> Status[OrganizationOut] | Status[ErrorBody]:
     """Update org-wide workspace inactivity settings."""
     if not check_api_key_permission(request, APIKeyPermission.ORGANIZATIONS_WRITE):
         return api_key_permission_denied(APIKeyPermission.ORGANIZATIONS_WRITE.value)
 
     service = _get_service()
+    user = authenticated_user(request)
+    timeout_given = "workspace_auto_stop_timeout_minutes" in payload.model_fields_set
+    keep = payload.image_versions_to_keep
     try:
-        changes = payload.dict(exclude_unset=True)
-        if changes.get("image_versions_to_keep", 0) is None:
-            changes.pop("image_versions_to_keep")
         org = service.update_workspace_policy(
             org_id=org_id,
-            user=request.user,
-            **changes,
+            user=user,
+            workspace_auto_stop_timeout_minutes=(
+                payload.workspace_auto_stop_timeout_minutes if timeout_given else UNSET
+            ),
+            image_versions_to_keep=UNSET if keep is None else keep,
         )
-        role = service.get_user_role(request.user, org_id) or "member"
+        role = service.get_user_role(user, org_id) or "member"
     except NotFoundError as e:
         return Status(404, {"detail": e.message, "code": e.code})
     except ValueError as e:

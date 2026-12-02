@@ -10,6 +10,8 @@ import uuid
 
 from django.db.models import QuerySet
 
+from apps.accounts.models import User
+
 from .models import Membership, MembershipRole, Organization
 
 # ---------------------------------------------------------------------------
@@ -57,7 +59,7 @@ class OrganizationRepository:
         return organization
 
     @staticmethod
-    def list_for_user(user) -> QuerySet[Organization]:
+    def list_for_user(user: User) -> QuerySet[Organization]:
         """Return all organizations a user is a member of."""
         return Organization.objects.filter(
             memberships__user=user,
@@ -85,7 +87,7 @@ class MembershipRepository:
         return query.first()
 
     @staticmethod
-    def get(user, organization: Organization) -> Membership | None:
+    def get(user: User, organization: Organization) -> Membership | None:
         """Fetch a specific membership."""
         return Membership.objects.filter(
             user=user,
@@ -93,7 +95,7 @@ class MembershipRepository:
         ).first()
 
     @staticmethod
-    def get_active(user, organization: Organization) -> Membership | None:
+    def get_active(user: User, organization: Organization) -> Membership | None:
         """Fetch a membership only while its user account is active."""
         return Membership.objects.filter(
             user=user,
@@ -104,7 +106,7 @@ class MembershipRepository:
     @staticmethod
     def create(
         *,
-        user,
+        user: User,
         organization: Organization,
         role: MembershipRole = MembershipRole.MEMBER,
     ) -> Membership:
@@ -125,14 +127,14 @@ class MembershipRepository:
         )
 
     @staticmethod
-    def list_for_user(user) -> QuerySet[Membership]:
+    def list_for_user(user: User) -> QuerySet[Membership]:
         """List all memberships for a user."""
         return Membership.objects.filter(
             user=user,
         ).select_related("organization")
 
     @staticmethod
-    def is_admin(user, organization: Organization) -> bool:
+    def is_admin(user: User, organization: Organization) -> bool:
         """Check if a user is an admin of an organization."""
         return Membership.objects.filter(
             user=user,

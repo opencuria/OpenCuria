@@ -8,21 +8,48 @@ repositories are private to this context.
 
 from __future__ import annotations
 
-import logging
+import enum
 import re
 import uuid
+from datetime import datetime
+from typing import Final, TypedDict
 
+import structlog
+
+from apps.accounts.models import User
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 
 from .events import publish_organization_created
 from .models import Membership, MembershipRole, Organization
 from .repositories import MembershipRepository, OrganizationRepository
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
-UNSET = object()
 MIN_IMAGE_VERSIONS_TO_KEEP = 1
 MAX_IMAGE_VERSIONS_TO_KEEP = 20
+MIN_AUTO_STOP_MINUTES = 1
+MAX_AUTO_STOP_MINUTES = 10080
+
+
+class Unset(enum.Enum):
+    """Marks a policy field that an update leaves unchanged."""
+
+    UNSET = enum.auto()
+
+
+UNSET: Final = Unset.UNSET
+
+
+class UserOrganization(TypedDict):
+    """An organization of a user together with the user's role in it."""
+
+    id: uuid.UUID
+    name: str
+    slug: str
+    role: str
+    workspace_auto_stop_timeout_minutes: int | None
+    image_versions_to_keep: int
+    created_at: datetime
 
 
 class OrganizationService:
@@ -32,7 +59,7 @@ class OrganizationService:
         self.organizations = OrganizationRepository
         self.memberships = MembershipRepository
 
-    def create_organization(self, *, name: str, user) -> Organization:
+    def create_organization(self, *, name: str, user: User) -> Organization:
         """
         Create a new organization and make the user its admin.
 
@@ -54,37 +81,33 @@ class OrganizationService:
         publish_organization_created(org)
 
         logger.info(
-            "Organization created: %s (slug=%s, admin=%s)",
-            org.id,
-            slug,
-            user.email,
+            "organization_created",
+            organization_id=str(org.id),
+            slug=slug,
+            admin=user.email,
         )
         return org
 
-    def list_user_organizations(self, user) -> list[dict]:
-        """
-        List all organizations a user belongs to, with their role.
-        """
+    def list_user_organizations(self, user: User) -> list[UserOrganization]:
+        """List all organizations a user belongs to, with their role."""
         memberships = self.memberships.list_for_user(user)
         return [
-            {
-                "id": m.organization.id,
-                "name": m.organization.name,
-                "slug": m.organization.slug,
-                "role": m.role,
-                "workspace_auto_stop_timeout_minutes": (
+            UserOrganization(
+                id=m.organization.id,
+                name=m.organization.name,
+                slug=m.organization.slug,
+                role=m.role,
+                workspace_auto_stop_timeout_minutes=(
                     m.organization.workspace_auto_stop_timeout_minutes
                 ),
-                "image_versions_to_keep": m.organization.image_versions_to_keep,
-                "created_at": m.organization.created_at,
-            }
+                image_versions_to_keep=m.organization.image_versions_to_keep,
+                created_at=m.organization.created_at,
+            )
             for m in memberships
         ]
 
-    def get_organization(self, org_id, user) -> Organization:
-        """
-        Get an organization by ID. User must be a member.
-        """
+    def get_organization(self, org_id: uuid.UUID | str, user: User) -> Organization:
+        """Get an organization by ID. User must be a member."""
         org = self.organizations.get_by_id(uuid.UUID(str(org_id)))
         if org is None:
             raise NotFoundError("Organization", str(org_id))
@@ -98,24 +121,16 @@ class OrganizationService:
     def update_workspace_policy(
         self,
         *,
-        org_id,
-        user,
-        workspace_auto_stop_timeout_minutes: int | object | None = UNSET,
-        image_versions_to_keep: int | object = UNSET,
+        org_id: uuid.UUID | str,
+        user: User,
+        workspace_auto_stop_timeout_minutes: int | Unset | None = UNSET,
+        image_versions_to_keep: int | Unset = UNSET,
     ) -> Organization:
         """Update org-wide workspace settings; omitted fields stay unchanged."""
         org = self.require_admin(user, org_id)
 
         if workspace_auto_stop_timeout_minutes is not UNSET:
-            if workspace_auto_stop_timeout_minutes is not None:
-                if workspace_auto_stop_timeout_minutes < 1:
-                    raise ValueError(
-                        "workspace_auto_stop_timeout_minutes must be at least 1"
-                    )
-                if workspace_auto_stop_timeout_minutes > 10080:
-                    raise ValueError(
-                        "workspace_auto_stop_timeout_minutes must be at most 10080"
-                    )
+            _check_auto_stop_minutes(workspace_auto_stop_timeout_minutes)
             org = self.organizations.update_workspace_auto_stop_timeout(
                 org,
                 workspace_auto_stop_timeout_minutes,
@@ -123,7 +138,7 @@ class OrganizationService:
         if image_versions_to_keep is not UNSET:
             if not (
                 MIN_IMAGE_VERSIONS_TO_KEEP
-                <= int(image_versions_to_keep)
+                <= image_versions_to_keep
                 <= MAX_IMAGE_VERSIONS_TO_KEEP
             ):
                 raise ValueError(
@@ -131,11 +146,11 @@ class OrganizationService:
                     f"{MIN_IMAGE_VERSIONS_TO_KEEP} and {MAX_IMAGE_VERSIONS_TO_KEEP}"
                 )
             org = self.organizations.update_image_versions_to_keep(
-                org, int(image_versions_to_keep)
+                org, image_versions_to_keep
             )
         return org
 
-    def get_user_role(self, user, org_id) -> str | None:
+    def get_user_role(self, user: User, org_id: uuid.UUID | str) -> str | None:
         """Get the user's role in the given organization, or None."""
         org = self.organizations.get_by_id(uuid.UUID(str(org_id)))
         if org is None:
@@ -147,7 +162,7 @@ class OrganizationService:
 
         return membership.role
 
-    def require_membership(self, user, org_id) -> Organization:
+    def require_membership(self, user: User, org_id: uuid.UUID | str) -> Organization:
         """
         Validate that the user is an active member of the organization.
 
@@ -164,7 +179,7 @@ class OrganizationService:
 
         return org
 
-    def require_admin(self, user, org_id) -> Organization:
+    def require_admin(self, user: User, org_id: uuid.UUID | str) -> Organization:
         """
         Validate that the user is an admin of the organization.
 
@@ -224,3 +239,19 @@ class OrganizationService:
         slug = re.sub(r"[\s_]+", "-", slug)
         slug = re.sub(r"-+", "-", slug)
         return slug.strip("-")
+
+
+def _check_auto_stop_minutes(minutes: int | None) -> None:
+    """Refuse an inactivity timeout outside the supported range (None disables)."""
+    if minutes is None:
+        return
+    if minutes < MIN_AUTO_STOP_MINUTES:
+        raise ValueError(
+            "workspace_auto_stop_timeout_minutes must be at least "
+            f"{MIN_AUTO_STOP_MINUTES}"
+        )
+    if minutes > MAX_AUTO_STOP_MINUTES:
+        raise ValueError(
+            "workspace_auto_stop_timeout_minutes must be at most "
+            f"{MAX_AUTO_STOP_MINUTES}"
+        )
