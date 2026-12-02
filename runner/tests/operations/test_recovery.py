@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.config import RunnerSettings
-from src.operations.journal import Journal
 from src.service import WorkspaceService
+from src.services.operation_journal import Journal
 from tests.support.interface import (
     OPERATION,
     WORKSPACE,

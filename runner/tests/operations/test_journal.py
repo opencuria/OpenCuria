@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.operations.commands import CommandResult
-from src.operations.journal import Journal
+from src.services.operation_journal import Journal
 from tests.support.interface import make_executor
 
 

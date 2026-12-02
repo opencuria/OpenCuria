@@ -5,8 +5,9 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+from src.services.operation_journal import Journal
+
 from .context import current_operation_id
-from .journal import Journal
 
 if TYPE_CHECKING:
     from src.service import WorkspaceService

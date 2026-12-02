@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 
 from src.runtime.base import RuntimeBackend
-from src.services.capture_fence import live_interaction
+from src.runtime.fencing import live_interaction
 
 from .branches import GitBranchOps
 from .commands import build_git_env, github_askpass_context

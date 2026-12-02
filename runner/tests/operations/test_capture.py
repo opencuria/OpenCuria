@@ -10,9 +10,9 @@ import pytest
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.operations.executor import COMMANDS
-from src.operations.journal import Journal
 from src.service import WorkspaceService
 from src.services.capture_fence import CaptureFence
+from src.services.operation_journal import Journal
 from src.services.sessions.terminals import TerminalSession
 from tests.support.interface import make_executor, make_interface
 

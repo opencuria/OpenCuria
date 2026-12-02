@@ -23,7 +23,7 @@ import aiohttp
 import structlog
 
 from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
-from src.services.capture_fence import CaptureFence
+from src.runtime.fencing import InteractionFence
 
 from . import codex_artifact, computer_use_artifact
 from .spec import (
@@ -72,7 +72,7 @@ class ArtifactTransfers:
             raise ValueError("Invalid guest runtime root")
         self._guest_runtime_root = guest_runtime_root
         self._manifest_path = Path(manifest_path or ARTIFACT_MANIFEST_PATH)
-        self.capture_fence: CaptureFence | None = None
+        self.capture_fence: InteractionFence | None = None
         self._locks: dict[tuple[str, str, str], asyncio.Lock] = {}
         self._locks_guard = asyncio.Lock()
         self._background_guest_tasks: set[asyncio.Task] = set()

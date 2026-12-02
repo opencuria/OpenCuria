@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import ValidationError
 
-from src.config import RunnerSettings
+from src.config import RunnerSettings, parse_allowed_networks
 from src.runtime.qemu.host import build_domain_xml
 from src.runtime.qemu.network_filter import (
     BLOCKED_NETWORKS,
@@ -20,7 +20,6 @@ from src.runtime.qemu.network_filter import (
     GuestNetwork,
     ephemeral_port_range,
     interface_xml,
-    parse_allowed_networks,
     workspace_bridge_name,
     workspace_filter_xml,
 )

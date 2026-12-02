@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.operations.commands import LifecycleCommands
-from src.operations.journal import SECRET_FIELDS, Journal
 from src.runtime.diagnostics import WINDOWS_MEDIA_UNAVAILABLE, OperationRejectedError
 from src.runtime.qemu import windows_media
 from src.runtime.qemu.windows_media import (
@@ -26,6 +25,7 @@ from src.runtime.qemu.windows_media import (
     render_autounattend,
     windows_edition,
 )
+from src.services.operation_journal import SECRET_FIELDS, Journal
 from src.services.windows_activation import (
     WindowsActivationService,
     _parse_result,

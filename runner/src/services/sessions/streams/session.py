@@ -13,7 +13,8 @@ import structlog
 
 from src.models import WorkspaceInfo
 from src.runtime.base import ProcessHandle, RuntimeBackend
-from src.services.capture_fence import CaptureFence, live_interaction
+from src.runtime.fencing import live_interaction
+from src.services.capture_fence import CaptureFence
 
 from .intents import StreamIntentStore
 

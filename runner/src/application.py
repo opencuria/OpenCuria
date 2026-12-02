@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable
 
+from src.services.operation_journal import Journal
+
 from .config import RunnerSettings
 from .interfaces.websocket.connection import (
     SOCKETIO_MAX_FRAME_BYTES,
@@ -15,7 +17,6 @@ from .interfaces.websocket.interface import WebSocketInterface
 from .operations.commands import LifecycleCommands
 from .operations.evidence import WorkspaceEvidence
 from .operations.executor import OperationExecutor
-from .operations.journal import Journal
 from .service import WorkspaceService
 
 

@@ -10,7 +10,6 @@ import pytest
 
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
-from src.operations.journal import Journal
 from src.runtime.diagnostics import (
     DISK_SHRINK_UNSUPPORTED,
     IMAGE_UNAVAILABLE,
@@ -19,6 +18,7 @@ from src.runtime.diagnostics import (
     failure_code,
 )
 from src.service import WorkspaceService
+from src.services.operation_journal import Journal
 from tests.support.interface import make_interface
 
 INCARNATION = {"runtime": "qemu", "resource_id": "guest"}

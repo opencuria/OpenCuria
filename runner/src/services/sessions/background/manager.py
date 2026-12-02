@@ -8,8 +8,8 @@ from typing import Any
 import structlog
 
 from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
+from src.runtime.fencing import live_interaction
 from src.runtime.stream_wrapper import validated_env
-from src.services.capture_fence import live_interaction
 
 from .guest import (
     _BACKGROUND_STATUS_BATCH_SIZE,

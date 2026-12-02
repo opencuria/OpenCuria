@@ -159,8 +159,8 @@ async def test_mutation_cancellation_drains_thread_and_holds_lock():
 async def test_journal_recovers_exact_publication_without_rerun(tmp_path):
     from src.config import RunnerSettings
     from src.operations.executor import COMMANDS
-    from src.operations.journal import Journal
     from src.service import WorkspaceService
+    from src.services.operation_journal import Journal
 
     r = make_runtime(tmp_path)
     source = r._disk_dir / "workspace.qcow2"
@@ -213,8 +213,8 @@ async def test_source_scrub_survives_corrupt_output_but_not_external_disk_write(
     tmp_path,
 ):
     from src.config import RunnerSettings
-    from src.operations.journal import Journal
     from src.service import WorkspaceService
+    from src.services.operation_journal import Journal
 
     r = make_runtime(tmp_path)
     ws = str(uuid.uuid4())
@@ -254,8 +254,8 @@ async def test_source_scrub_survives_corrupt_output_but_not_external_disk_write(
 async def test_truncated_conversion_failure_retains_safe_source_evidence(tmp_path):
     from src.config import RunnerSettings
     from src.operations.executor import COMMANDS
-    from src.operations.journal import Journal
     from src.service import WorkspaceService
+    from src.services.operation_journal import Journal
 
     r = make_runtime(tmp_path)
     ws = str(uuid.uuid4())

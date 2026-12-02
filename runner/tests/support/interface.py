@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 from src.application import RunnerApplication
 from src.operations.executor import COMMANDS, OperationExecutor
-from src.operations.journal import Journal
+from src.services.operation_journal import Journal
 
 WORKSPACE = str(uuid.UUID(int=101))
 OPERATION = str(uuid.UUID(int=102))

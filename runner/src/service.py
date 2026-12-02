@@ -13,8 +13,9 @@ from functools import partial
 
 import structlog
 
+from src.services.operation_journal import Journal
+
 from .config import RunnerSettings
-from .operations.journal import Journal
 from .runtime.artifacts.manager import RuntimeArtifactManager
 from .runtime.base import RuntimeBackend
 from .runtime.recovery import disk_helpers_active

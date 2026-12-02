@@ -15,7 +15,7 @@ from typing import Any
 import structlog
 
 from src.runtime.base import COMMAND_OUTPUT_LIMIT
-from src.services.capture_fence import live_interaction
+from src.runtime.fencing import live_interaction
 
 from . import codex_artifact, computer_use_artifact
 from .spec import (

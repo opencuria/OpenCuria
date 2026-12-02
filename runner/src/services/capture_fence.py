@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from functools import wraps
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .workspace_registry import LifecycleMark, WorkspaceRegistry
-
-Method = TypeVar("Method", bound=Callable[..., Any])
 
 
 class CaptureFence:
@@ -103,42 +99,3 @@ class CaptureFence:
             await self._changed.wait_for(
                 lambda: not any(ws == workspace_id for ws, _ in self._users)
             )
-
-
-def live_interaction(method: Method) -> Method:
-    """Guard live runtime calls, including session-ID writes."""
-    signature = inspect.signature(method)
-
-    def workspace(
-        self: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
-    ) -> uuid.UUID | None:
-        bound = signature.bind(self, *args, **kwargs).arguments
-        if "workspace_id" in bound:
-            return bound["workspace_id"]
-        for argument, attribute in (
-            ("terminal_id", "_terminals"),
-            ("connection_id", "_streams"),
-        ):
-            if argument in bound:
-                entry = getattr(self, attribute).get(bound[argument])
-                return getattr(entry, "workspace_id", None)
-        return None
-
-    @asynccontextmanager
-    async def admission(
-        self: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
-    ) -> AsyncIterator[None]:
-        fence = self.capture_fence
-        ws = workspace(self, args, kwargs)
-        if fence is None or ws is None:
-            yield
-        else:
-            async with fence.interaction(ws):
-                yield
-
-    @wraps(method)
-    async def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
-        async with admission(self, args, kwargs):
-            return await method(self, *args, **kwargs)
-
-    return wrapped  # type: ignore[return-value]

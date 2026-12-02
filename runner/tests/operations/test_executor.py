@@ -16,10 +16,10 @@ from src.config import RunnerSettings
 from src.operations.commands import CommandResult, LifecycleCommands
 from src.operations.evidence import WorkspaceEvidence
 from src.operations.executor import OperationExecutor
-from src.operations.journal import Journal
 from src.runtime.base import RuntimeInventory, StorageResource
 from src.runtime.recovery import _disk_helper_active
 from src.service import WorkspaceService
+from src.services.operation_journal import Journal
 from tests.support.interface import Socket, make_executor
 
 

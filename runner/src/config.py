@@ -12,8 +12,6 @@ from urllib.parse import urlsplit
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from .runtime.qemu.network_filter import parse_allowed_networks
-
 #: Schemes the Socket.IO client accepts for the backend URL.
 _SECURE_SCHEMES = frozenset({"https", "wss"})
 _PLAIN_SCHEMES = frozenset({"http", "ws"})
@@ -27,6 +25,20 @@ def is_loopback_host(host: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def parse_allowed_networks(value: str) -> tuple[ipaddress.IPv4Network, ...]:
+    """Parse comma-separated IPv4 CIDRs; raise ``ValueError`` on anything else."""
+    networks: list[ipaddress.IPv4Network] = []
+    for item in value.split(","):
+        text = item.strip()
+        if not text:
+            continue
+        network = ipaddress.ip_network(text, strict=False)
+        if network.version != 4:
+            raise ValueError(f"Only IPv4 networks can be allowed: {text}")
+        networks.append(ipaddress.IPv4Network(network))
+    return tuple(dict.fromkeys(networks))
 
 
 class RunnerSettings(BaseSettings):

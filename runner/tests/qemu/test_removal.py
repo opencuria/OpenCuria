@@ -83,8 +83,8 @@ async def test_workspace_absence_never_hides_unavailable_observation(tmp_path, f
 async def test_restarted_partial_create_can_be_recovered_and_removed(
     builder, tmp_path, monkeypatch
 ):
-    from src.operations.journal import Journal
     from src.service import WorkspaceService
+    from src.services.operation_journal import Journal
     from tests.support.interface import Socket, command
 
     r = builder
@@ -124,8 +124,8 @@ async def test_restarted_partial_create_can_be_recovered_and_removed(
 
 
 async def test_unowned_partial_create_cannot_be_removed(builder, tmp_path):
-    from src.operations.journal import Journal
     from src.service import WorkspaceService
+    from src.services.operation_journal import Journal
 
     r = builder
     workspace_id = str(uuid.uuid4())
@@ -146,8 +146,8 @@ async def test_unowned_partial_create_cannot_be_removed(builder, tmp_path):
 async def test_owned_partial_create_removal_retries_failed_observation(
     builder, tmp_path
 ):
-    from src.operations.journal import Journal
     from src.service import WorkspaceService
+    from src.services.operation_journal import Journal
     from tests.support.interface import command
 
     r = builder
@@ -175,8 +175,8 @@ async def test_owned_partial_create_removal_retries_failed_observation(
 
 
 async def test_owned_guest_missing_registry_can_be_removed(builder, tmp_path):
-    from src.operations.journal import Journal
     from src.service import WorkspaceService
+    from src.services.operation_journal import Journal
     from tests.support.interface import command
 
     r = builder
@@ -290,8 +290,8 @@ async def test_unreadable_published_disk_keeps_dependency_fence(builder):
 async def test_stale_removed_lineage_cannot_delete_reallocated_partial_disk(
     builder, tmp_path
 ):
-    from src.operations.journal import Journal
     from src.service import WorkspaceService
+    from src.services.operation_journal import Journal
     from tests.support.interface import command
 
     r = builder

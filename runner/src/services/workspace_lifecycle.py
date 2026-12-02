@@ -25,8 +25,9 @@ from src.runtime.diagnostics import (
     INVALID_RESOURCES,
     OperationRejectedError,
 )
+from src.runtime.fencing import Method
 
-from .capture_fence import CaptureFence, Method
+from .capture_fence import CaptureFence
 from .sessions.desktop.process import WorkspaceEndedEvidence
 from .workspace_helpers import redact_credentials
 from .workspace_registry import WorkspaceRegistry

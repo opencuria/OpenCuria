@@ -27,8 +27,9 @@ from src.runtime.base import (
     RuntimeBackend,
     base64_output_limit,
 )
+from src.runtime.fencing import live_interaction
 
-from .capture_fence import CaptureFence, live_interaction
+from .capture_fence import CaptureFence
 from .editor_protocol import EDITOR_FILE_SCRIPT, EDITOR_MAX_BYTES, editor_command
 from .workspace_helpers import sanitize_path as _sanitize_path
 

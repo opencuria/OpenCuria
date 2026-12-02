@@ -10,7 +10,7 @@ import uuid
 
 from src.runtime.agent_env import ProcessProfile
 from src.runtime.base import ProcessHandle
-from src.services.capture_fence import live_interaction
+from src.runtime.fencing import live_interaction
 from src.services.workspace_helpers import sanitize_exec_workdir
 
 from .session import (
