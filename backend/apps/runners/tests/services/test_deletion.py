@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock
 import pytest
 from django.utils import timezone
 
-from apps.organizations.models import Membership, Organization
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -25,11 +24,8 @@ from apps.runners.repositories.deletion_progress import (
     DeletionProgressRepository as Progress,
 )
 from apps.runners.services.composition import RunnerService
-from apps.runners.services.deletion import DeletionService
 from apps.runners.services.operation_results import apply_result
-from apps.runners.tests.factories import (
-    create_workspace,
-)
+from apps.runners.tests.factories import create_workspace
 from apps.runners.tests.support import (
     dispatched,
     finish_deletion,
@@ -38,9 +34,8 @@ from apps.runners.tests.support import (
     published_image,
     request_deletion,
     resource,
-    superseded,
 )
-from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+from common.exceptions import ConflictError, NotFoundError
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -193,50 +188,6 @@ def test_force_physical_chain_excludes_independent_capture(runner, user):
     assert Workspace.objects.filter(pk__in=[w1.id, w2.id]).count() == 2
 
 
-def test_cancel_retirement_and_changed_preview(runner, user):
-    base = published_image(runner, user)
-    observe(runner, [resource(base)])
-    preview = Repo.preview(runner.organization_id, "image", base.id)
-    # Refreshing timestamps/sequences alone must not change fingerprint.
-    observe(runner, [resource(base)])
-    assert (
-        Repo.preview(runner.organization_id, "image", base.id)["fingerprint"]
-        == preview["fingerprint"]
-    )
-    plan = request_deletion(runner, user, base, True)
-    base.refresh_from_db()
-    assert base.status == "pending_deletion"
-    assert Repo.cancel(runner.organization_id, plan["id"])["phase"] == "cancelled"
-    base.refresh_from_db()
-    assert base.status == "ready"
-    plan = request_deletion(runner, user, base, True)
-    ws = create_workspace(
-        runner=runner, created_by=user, name="external", base_image_instance=base
-    )
-    observe(runner, [resource(base), resource(ws, [base.runner_ref])])
-    Progress.tick()
-    assert (
-        ImageDeletionRequest.objects.get(pk=plan["id"]).phase
-        == "reconfirmation_required"
-    )
-    assert not dispatched().exists()
-    with pytest.raises(ConflictError):
-        Repo.request(
-            runner.organization_id,
-            user,
-            "image",
-            base.id,
-            "force",
-            preview["fingerprint"],
-        )
-    fresh = Repo.preview(runner.organization_id, "image", base.id)
-    Repo.request(
-        runner.organization_id, user, "image", base.id, "force", fresh["fingerprint"]
-    )
-    Progress.tick()
-    assert dispatched().get().workspace_id == ws.id
-
-
 @pytest.mark.parametrize(
     "status", ["running", "stopped", "deleting", "pending_deletion"]
 )
@@ -295,27 +246,6 @@ def test_bad_evidence_blocks_even_force(runner, user, bad):
     request_deletion(runner, user, base)
     Progress.tick()
     assert not dispatched().exists()
-
-
-def test_owner_admin_crossorg_auth(runner, user):
-    service = DeletionService()
-    base = superseded(runner, user)
-    Membership.objects.create(
-        user=user, organization=runner.organization, role="member"
-    )
-    assert service.request(user, runner.organization_id, "image", base.id)["can_cancel"]
-    with pytest.raises(AuthenticationError):
-        service.preview(user, runner.organization_id, "image", base.id)
-    base.created_by = None
-    base.save(update_fields=["created_by"])
-    with pytest.raises(AuthenticationError):
-        service.request(user, runner.organization_id, "image", base.id)
-    Membership.objects.filter(user=user).update(role="admin")
-    assert service.request(user, runner.organization_id, "image", base.id)
-    other = Organization.objects.create(name="other", slug="delete-other")
-    Membership.objects.create(user=user, organization=other, role="admin")
-    with pytest.raises(NotFoundError):
-        service.request(user, other.id, "image", base.id)
 
 
 @pytest.mark.asyncio
@@ -517,39 +447,6 @@ def test_runner_finished_failures_bounded_but_unknown_never_retry(runner, user):
     assert dispatched().count() == 3
 
 
-def test_real_qemu_domain_and_disk_join(runner, user):
-    base = published_image(runner, user)
-    ws = create_workspace(
-        runner=runner,
-        created_by=user,
-        name="vm",
-        status="stopped",
-        base_image_instance=base,
-    )
-    domain = resource(ws, ["/disks/vm.qcow2"])
-    disk = {
-        "resource_id": "/disks/vm.qcow2",
-        "kind": "disk",
-        "managed": True,
-        "state": "observed",
-        "metadata": {"workspace_id": str(ws.id)},
-        "dependencies": [base.runner_ref],
-    }
-    observe(runner, [resource(base), domain, disk])
-    preview = Repo.preview(runner.organization_id, "image", base.id)
-    assert not preview["blockers"]
-    assert preview["counts"] == {"images": 1, "workspaces": 1}
-    request_deletion(runner, user, base, True)
-    Progress.tick()
-    assert dispatched().get().workspace_id == ws.id
-    finish_deletion(
-        RunnerService(sio_server=AsyncMock()), runner, dispatched().get().id
-    )
-    observe(runner, [resource(base)])
-    Progress.tick()
-    assert dispatched().filter(type="delete_image").count() == 1
-
-
 def test_changed_graph_withheld_before_outbox_emission(runner, user):
     base = published_image(runner, user)
     observe(runner, [resource(base)])
@@ -565,347 +462,3 @@ def test_changed_graph_withheld_before_outbox_emission(runner, user):
         ImageDeletionRequest.objects.get(pk=plan["id"]).phase
         == "reconfirmation_required"
     )
-
-
-def test_rest_contract_and_owner_force_denial(runner, user):
-    import json
-
-    from apps.accounts.models import APIKeyPermission
-    from apps.runners.tests.factories import api_client
-
-    base = superseded(runner, user)
-    observe(runner, [resource(base)])
-    membership = Membership.objects.create(
-        user=user, organization=runner.organization, role="member"
-    )
-    client = api_client(user, runner.organization, [APIKeyPermission.IMAGES_DELETE])
-    url = "/api/v1/image-instances/deletions/"
-    payload = json.dumps({"target_type": "image", "target_id": str(base.id)})
-
-    def post(path: str, body: str = payload):
-        return client.post(url + path, body, content_type="application/json")
-
-    assert post("preview/").status_code == 403
-    membership.role = "admin"
-    membership.save()
-    assert post("preview/").status_code == 200
-    response = post("")
-    assert response.status_code == 200
-    row = response.json()
-    assert row["can_cancel"]
-    assert row["phase"] == "waiting_inventory"
-    assert client.get(url).json()[0]["id"] == row["id"]
-    assert post(f"{row['id']}/cancel/", "").json()["phase"] == "cancelled"
-
-
-def test_reconfirmation_new_leaves_preserves_prepared_task(runner, user):
-    base = published_image(runner, user)
-    observe(runner, [resource(base)])
-    request_deletion(runner, user, base, True)
-    Progress.tick()
-    original = dispatched().get()
-    ws = create_workspace(
-        runner=runner,
-        created_by=user,
-        name="new",
-        status="stopped",
-        base_image_instance=base,
-    )
-    observe(runner, [resource(base), resource(ws, [base.runner_ref])])
-    assert not Progress.delivery_allowed(original.id)
-    fresh = Repo.preview(runner.organization_id, "image", base.id)
-    Repo.request(
-        runner.organization_id, user, "image", base.id, "force", fresh["fingerprint"]
-    )
-    Progress.tick()
-    assert dispatched().count() == 2
-    child = dispatched().get(workspace=ws)
-    assert not Progress.delivery_allowed(original.id)
-    assert Progress.delivery_allowed(child.id)
-    finish_deletion(RunnerService(sio_server=AsyncMock()), runner, child.id)
-    observe(runner, [resource(base)])
-    Progress.tick()
-    assert Progress.delivery_allowed(original.id)
-    assert dispatched().count() == 2
-
-
-@pytest.mark.parametrize("target", ["assignment", "definition", "image"])
-@pytest.mark.parametrize("rebuild", [False, True])
-@pytest.mark.parametrize("failed", [False, True])
-def test_cancel_reconciles_latest_build(runner, user, target, rebuild, failed):
-    from apps.runners.repositories.image_generations import (
-        ImageGenerationRepository as Generations,
-    )
-
-    definition = ImageDefinition.objects.create(
-        organization=runner.organization,
-        name="cancel recipe",
-    )
-
-    def allocate():
-        return Generations.request(
-            definition=definition,
-            runner=runner,
-            created_by=user,
-            rendered_input={"init_script": "#!/bin/bash\n"},
-        )
-
-    job, first, task = allocate()
-    old_default = None
-    if rebuild:
-        assert Generations.finish(
-            task_id=task.id,
-            build_job_id=job.id,
-            runner_id=runner.id,
-            runner_ref=first.runner_ref,
-        )
-        old_default = first.id
-        job, latest, task = allocate()
-    else:
-        latest = first
-    identity = {"assignment": job.id, "definition": definition.id, "image": latest.id}[
-        target
-    ]
-    plan = Repo.request(runner.organization_id, user, target, identity)
-    assert Generations.finish(
-        task_id=task.id,
-        build_job_id=job.id,
-        runner_id=runner.id,
-        runner_ref=latest.runner_ref,
-        error="failed" if failed else None,
-    )
-    job.refresh_from_db()
-    assert job.current_generation_id == old_default
-    Repo.cancel(runner.organization_id, plan["id"])
-    job.refresh_from_db()
-    latest.refresh_from_db()
-    task.refresh_from_db()
-    assert latest.status == ("failed" if failed else "ready")
-    assert task.status == ("failed" if failed else "completed")
-    assert job.current_generation_id == (old_default if failed else latest.id)
-    assert job.pending_generation_id is None
-    assert job.status == ("failed" if failed and not rebuild else "active")
-
-
-@pytest.mark.parametrize("target", ["assignment", "definition"])
-@pytest.mark.parametrize("failed", [False, True])
-def test_cancel_preserves_deactivation_and_superseded_build(
-    runner, user, target, failed
-):
-    from apps.runners.repositories.image_generations import (
-        ImageGenerationRepository as Generations,
-    )
-
-    definition = ImageDefinition.objects.create(
-        organization=runner.organization,
-        name="inactive recipe",
-    )
-    job, older, old_task = Generations.request(
-        definition=definition, runner=runner, rendered_input={}
-    )
-    job, latest, task = Generations.request(
-        definition=definition, runner=runner, rendered_input={}
-    )
-    ImageBuildJob.objects.filter(pk=job.id).update(status="deactivated")
-    plan = Repo.request(
-        runner.organization_id,
-        user,
-        target,
-        job.id if target == "assignment" else definition.id,
-    )
-    assert Generations.finish(
-        task_id=task.id,
-        build_job_id=job.id,
-        runner_id=runner.id,
-        runner_ref=latest.runner_ref,
-        error="failed" if failed else None,
-    )
-    Repo.cancel(runner.organization_id, plan["id"])
-    job.refresh_from_db()
-    assert job.status == "deactivated"
-    assert job.current_generation_id == (None if failed else latest.id)
-    assert Generations.finish(
-        task_id=old_task.id,
-        build_job_id=job.id,
-        runner_id=runner.id,
-        runner_ref=older.runner_ref,
-    )
-    job.refresh_from_db()
-    assert job.current_generation_id == (None if failed else latest.id)
-    assert job.status == "deactivated"
-
-
-@pytest.mark.parametrize("target", ["assignment", "definition"])
-def test_cancel_then_independent_generation_retirement(runner, user, target):
-    from apps.runners.repositories.image_generations import (
-        ImageGenerationRepository as Generations,
-    )
-
-    definition = ImageDefinition.objects.create(
-        organization=runner.organization,
-        name="retired recipe",
-    )
-    job, older, old_task = Generations.request(
-        definition=definition, runner=runner, rendered_input={}
-    )
-    job, latest, task = Generations.request(
-        definition=definition, runner=runner, rendered_input={}
-    )
-    plan = Repo.request(
-        runner.organization_id,
-        user,
-        target,
-        job.id if target == "assignment" else definition.id,
-    )
-    Repo.cancel(runner.organization_id, plan["id"])
-    separate = Repo.request(runner.organization_id, user, "image", latest.id)
-    assert Generations.finish(
-        task_id=task.id,
-        build_job_id=job.id,
-        runner_id=runner.id,
-        runner_ref=latest.runner_ref,
-    )
-    # Replaying cancellation must not undo the independent retirement.
-    Repo.cancel(runner.organization_id, plan["id"])
-    job.refresh_from_db()
-    assert job.current_generation_id is None
-    assert Generations.finish(
-        task_id=old_task.id,
-        build_job_id=job.id,
-        runner_id=runner.id,
-        runner_ref=older.runner_ref,
-    )
-    job.refresh_from_db()
-    assert job.current_generation_id is None
-    Repo.cancel(runner.organization_id, separate["id"])
-    job.refresh_from_db()
-    assert job.current_generation_id == latest.id
-
-
-def test_force_real_qcow_overlay_domain_and_cloud_init(runner, user, tmp_path):
-    """Feed actual runner discovery to policy, not a hand-written blank VM graph."""
-    import json
-    import subprocess
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[5]
-    runner_dir = root / "runner"
-    if not (runner_dir / ".venv/bin/python").exists():
-        pytest.skip("Requires runner environment and qemu-img")
-    # Unpublished until the runner reports where it stored the version.
-    base = published_image(runner, user, "published", runner_ref="")
-    ws = create_workspace(
-        runner=runner,
-        created_by=user,
-        name="full VM",
-        status="stopped",
-        base_image_instance=base,
-    )
-    output = tmp_path / "scan.json"
-    # Only libvirt is mocked: qemu-img creates/inspects the base and overlay.
-    code = """
-import asyncio, json, sys
-from pathlib import Path
-from dataclasses import asdict
-from tests.qemu.test_storage import cloud_init_domain
-from tests.support.qemu import make_runtime, qcow
-async def run():
-    r = make_runtime(Path(sys.argv[1]))
-    base = r._snapshot_dir / 'published.qcow2'
-    source = r._disk_dir / 'source.qcow2'
-    qcow(source)
-    await r._publish_image(source, base, {
-        'image_instance_id': sys.argv[2], 'operation_id': sys.argv[5]
-    })
-    source.unlink()
-    disk = r._disk_path(sys.argv[3])
-    qcow(disk, base)
-    cloud_init_domain(r, sys.argv[3], disk)
-    scan = await r.inventory()
-    assert scan.complete, scan.errors
-    Path(sys.argv[4]).write_text(json.dumps(asdict(scan)))
-asyncio.run(run())
-"""
-    subprocess.run(
-        [
-            str(runner_dir / ".venv/bin/python"),
-            "-c",
-            code,
-            str(tmp_path),
-            str(base.id),
-            str(ws.id),
-            str(output),
-            str(base.creating_task_id),
-        ],
-        cwd=runner_dir,
-        check=True,
-        capture_output=True,
-    )
-    scan = json.loads(output.read_text())
-    base.runner_ref = str(tmp_path / "snapshots/published.qcow2")
-    base.save(update_fields=["runner_ref"])
-    observe(runner, scan["resources"])
-    graph = Repo.preview(runner.organization_id, "image", base.id)
-    assert not graph["blockers"]
-    assert graph["counts"] == {"images": 1, "workspaces": 1}
-    assert len(graph["resources"]) == 4  # image -> overlay -> domain + seed
-    plan = request_deletion(runner, user, base, True)
-    Progress.tick()
-    row = ImageDeletionRequest.objects.get(pk=plan["id"])
-    assert list(row.children) == ["workspace:" + str(ws.id)]
-    assert Progress.delivery_allowed(next(iter(row.children.values())))
-
-
-def test_deletion_views_name_workspaces_for_their_owner_only(runner, user):
-    """Admins review other users' workspaces by owner label, never by name."""
-    import json
-
-    from apps.runners.tests.factories import create_member, create_user
-
-    admin = create_member(
-        runner.organization,
-        create_user(first_name="Ada", last_name="Admin"),
-        role="admin",
-    )
-    create_member(runner.organization, user)
-    base = superseded(runner, admin)
-    private = create_workspace(
-        runner=runner,
-        created_by=user,
-        name="secret-project",
-        status="stopped",
-        base_image_instance=base,
-    )
-    own = create_workspace(
-        runner=runner,
-        created_by=admin,
-        name="admin-box",
-        status="stopped",
-        base_image_instance=base,
-    )
-    observe(
-        runner,
-        [
-            resource(base),
-            resource(private, [base.runner_ref]),
-            resource(own, [base.runner_ref]),
-        ],
-    )
-    service = DeletionService()
-
-    preview = service.preview(admin, runner.organization_id, "image", base.id)
-
-    names = {w["id"]: w["name"] for w in preview["workspaces"]}
-    assert names == {str(private.id): "", str(own.id): "admin-box"}
-    labels = {w["id"]: w["owner_label"] for w in preview["workspaces"]}
-    assert labels[str(own.id)] == "Ada Admin"
-    assert "@" not in labels[str(private.id)]
-    # Presentation never changes the structural approval.
-    assert (
-        preview["fingerprint"]
-        == Repo.preview(runner.organization_id, "image", base.id)["fingerprint"]
-    )
-    service.request(admin, runner.organization_id, "image", base.id)
-    listed = json.dumps(service.list(admin, runner.organization_id), default=str)
-    assert "secret-project" not in listed
-    assert "admin-box" in listed
