@@ -1,0 +1,6 @@
+# Ranges for packages the runner only gets through its dependencies.
+# requirements.txt applies them with `-c`; they never install a package.
+
+# typer renders the CLI with rich; import-linter (requirements-dev.txt) needs
+# rich >= 14.2.
+rich>=14.2,<15.0

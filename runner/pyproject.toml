@@ -5,6 +5,15 @@ python_classes = ["Test*", "*Tests"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
 
+[tool.deptry]
+# Runtime dependencies are requirements.txt, test and lint tools
+# requirements-dev.txt (which includes requirements.txt first). Production
+# code only: the tests may use the dev tools.
+requirements_files = ["requirements.txt"]
+requirements_files_dev = ["requirements-dev.txt"]
+known_first_party = ["src"]
+extend_exclude = ["tests"]
+
 [tool.ruff]
 extend = "../ruff.toml"
 target-version = "py310"

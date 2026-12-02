@@ -2,8 +2,9 @@
 # requirements.txt only.
 -r requirements.txt
 
-# Tests
+# Tests (aiohttp: local test servers; its floor is in constraints.txt)
 pytest>=9.0.3
+aiohttp
 pytest-django>=4.0
 pytest-asyncio>=0.24
 pytest-xdist==3.8.0

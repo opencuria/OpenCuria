@@ -1,10 +1,3 @@
-[project]
-name = "opencuria-backend"
-version = "0.1.0"
-description = "Central control plane for opencuria coding agent platform"
-requires-python = ">=3.11"
-license = { text = "AGPL-3.0-only" }
-
 [tool.ruff]
 extend = "../ruff.toml"
 target-version = "py311"
@@ -12,6 +5,22 @@ extend-exclude = ["*/migrations/*"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["config", "apps", "common"]
+
+[tool.deptry]
+# Runtime dependencies are requirements.txt, test and lint tools
+# requirements-dev.txt (which includes requirements.txt first). Production
+# code only: tests and conftest.py may use the dev tools.
+requirements_files = ["requirements.txt"]
+requirements_files_dev = ["requirements-dev.txt"]
+known_first_party = ["apps", "common", "config"]
+extend_exclude = ["media", "systemd", ".*/tests/.*", "conftest\\.py"]
+
+[tool.deptry.per_rule_ignores]
+# Runtime dependencies loaded by name instead of imported: the ASGI server and
+# its WebSocket implementation start from entrypoint.sh (`uvicorn ... --ws
+# websockets-sansio`); Django loads psycopg2 for the PostgreSQL ENGINE and
+# WhiteNoise from MIDDLEWARE in config.settings.
+DEP002 = ["psycopg2-binary", "uvicorn", "websockets", "whitenoise"]
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings.development"

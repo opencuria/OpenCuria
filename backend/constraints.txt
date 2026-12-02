@@ -1,0 +1,9 @@
+# Floors for packages the backend only gets through its dependencies, above
+# every release with a known advisory. requirements.txt applies them with `-c`;
+# they never install a package by themselves.
+
+# aiobotocore (AWS Bedrock); tests also import it for local servers.
+aiohttp>=3.14.4,<4.0
+
+# mcp
+pydantic-settings>=2.14.2,<3.0
