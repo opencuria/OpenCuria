@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import EditWorkspaceDialog from './EditWorkspaceDialog.vue'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const mocks = vi.hoisted(() => ({
@@ -73,7 +73,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: 'workspace-1',
     runner_id: 'runner-1',
-    status: WorkspaceStatus.RUNNING,
+    status: 'running',
     active_operation: null,
     name: 'Workspace',
     qemu_vcpus: 2,

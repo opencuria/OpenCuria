@@ -3,7 +3,6 @@
 import { computed, watch } from 'vue'
 import { ChevronRight, Loader2 } from '@lucide/vue'
 import { useWorkspaceStore } from '@/stores/workspaces'
-import { WorkspaceStatus } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
@@ -56,7 +55,7 @@ const busy = computed(
     props.group.workspace?.has_active_session ||
     props.group.conversations.some((conversation) => conversation.status === 'busy'),
 )
-const stopped = computed(() => props.group.workspace?.status === WorkspaceStatus.STOPPED)
+const stopped = computed(() => props.group.workspace?.status === 'stopped')
 const statusLabel = computed(() =>
   runnerOffline.value
     ? 'Runner offline'

@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import ImageVersionBadge from './ImageVersionBadge.vue'
 import type { ImageVersionRef } from '@opencuria/client/types/workspaces'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 function base(patch: Partial<ImageVersionRef> = {}): ImageVersionRef {
   return {

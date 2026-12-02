@@ -31,8 +31,8 @@ function localSuffix(): string {
 export function createOptimisticPrompt(input: {
   sessionId: string;
   content: string;
-  skillIds?: string[];
-  harnessId?: HarnessId;
+  skillIds?: string[] | undefined;
+  harnessId?: HarnessId | undefined;
   now?: Date;
 }): HarnessMessage {
   const id = `local-user-${localSuffix()}`;

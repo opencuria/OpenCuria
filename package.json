@@ -23,6 +23,8 @@
     "lint:deps": "depcruise --config .dependency-cruiser.cjs webapp mobile packages eslint.shared.ts",
     "lint:dead": "knip && knip --production --include exports,nsExports,types,nsTypes,duplicates,files",
     "lint:fix": "npm run lint:fix --workspaces && npm run format",
+    "generate:openapi": "node scripts/contracts/openapi_types.mjs",
+    "check:openapi": "node scripts/contracts/openapi_types.mjs --check",
     "postinstall": "patch-package --error-on-fail"
   },
   "devDependencies": {
@@ -37,6 +39,7 @@
     "jsdom": "29.0.1",
     "json-schema-to-typescript": "16.0.0",
     "knip": "6.50.0",
+    "openapi-typescript": "7.13.0",
     "patch-package": "8.0.1",
     "prettier": "3.8.1",
     "typescript": "~5.9.3",

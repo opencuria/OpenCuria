@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { useWorkspaceStore } from './workspaces'
-import { WorkspaceOperation, WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
 import { toast } from 'vue-sonner'
 import { ApiRequestError } from '@opencuria/client/api'
@@ -34,7 +34,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: overrides.id ?? 'workspace-1',
     runner_id: overrides.runner_id ?? 'runner-1',
-    status: overrides.status ?? WorkspaceStatus.RUNNING,
+    status: overrides.status ?? 'running',
     active_operation: overrides.active_operation ?? null,
     name: overrides.name ?? 'Workspace',
     qemu_vcpus: overrides.qemu_vcpus ?? 2,
@@ -80,8 +80,8 @@ describe('workspace transition state', () => {
     vi.mocked(workspacesApi.listWorkspaces).mockResolvedValue([
       makeWorkspace({
         runner_online: false,
-        status: WorkspaceStatus.PENDING_DELETION,
-        active_operation: WorkspaceOperation.REMOVING,
+        status: 'pending_deletion',
+        active_operation: 'removing',
       }),
     ])
     await store.removeWorkspace('workspace-1')
@@ -98,10 +98,10 @@ describe('workspace transition state', () => {
     setActivePinia(createPinia())
     const store = useWorkspaceStore()
     for (const [status, label] of [
-      [WorkspaceStatus.CREATING, 'Creating…'],
-      [WorkspaceStatus.PENDING_DELETION, 'Removal queued'],
-      [WorkspaceStatus.DELETING, 'Removing…'],
-      [WorkspaceStatus.DELETED, null],
+      ['creating', 'Creating…'],
+      ['pending_deletion', 'Removal queued'],
+      ['deleting', 'Removing…'],
+      ['deleted', null],
     ] as const) {
       store.workspaces = [makeWorkspace({ status, active_operation: null })]
       expect(store.isWorkspaceTransitioning('workspace-1')).toBe(true)
@@ -141,13 +141,13 @@ describe('workspace transition state', () => {
     store.workspaces = [makeWorkspace({ id: 'workspace-remove' })]
     store.pendingWorkspaceOperations['workspace-remove'] = {
       operation: 'remove',
-      expectedStatus: WorkspaceStatus.DELETED,
+      expectedStatus: 'deleted',
     }
 
-    store.updateWorkspaceStatus('workspace-remove', WorkspaceStatus.DELETED)
+    store.updateWorkspaceStatus('workspace-remove', 'deleted')
 
     expect(store.pendingWorkspaceOperations['workspace-remove']).toBeUndefined()
-    expect(store.workspaces.map((workspace) => workspace.status)).toEqual([WorkspaceStatus.DELETED])
+    expect(store.workspaces.map((workspace) => workspace.status)).toEqual(['deleted'])
     expect(store.isWorkspaceTransitioning('workspace-remove')).toBe(true)
   })
 })
@@ -236,11 +236,11 @@ describe('automatic capture fence', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     vi.mocked(workspacesApi.getWorkspace).mockResolvedValue(
-      makeWorkspace({ active_operation: WorkspaceOperation.CAPTURING_IMAGE }),
+      makeWorkspace({ active_operation: 'capturing_image' }),
     )
   })
 
-  it.each([WorkspaceStatus.RUNNING, WorkspaceStatus.STOPPED])(
+  it.each(['running', 'stopped'])(
     'keeps Capturing through stop/resume from %s until authoritative completion',
     async (status) => {
       const store = useWorkspaceStore()
@@ -258,16 +258,16 @@ describe('automatic capture fence', () => {
       expect(store.canUseWorkspace('workspace-1')).toBe(false)
       expect(store.getWorkspaceTransitionLabel('workspace-1')).toBe('Capturing')
       store.updateWorkspaceOperation('workspace-1', null) // old event during POST
-      store.updateWorkspaceStatus('workspace-1', WorkspaceStatus.STOPPED)
+      store.updateWorkspaceStatus('workspace-1', 'stopped')
       expect(store.isWorkspaceTransitioning('workspace-1')).toBe(true)
-      store.updateWorkspaceOperation('workspace-1', WorkspaceOperation.CAPTURING_IMAGE)
+      store.updateWorkspaceOperation('workspace-1', 'capturing_image')
       store.updateWorkspaceStatus('workspace-1', status)
       accept()
       expect(await flight).toBe(true)
       expect(store.getWorkspaceTransitionLabel('workspace-1')).toBe('Capturing')
       store.updateWorkspaceOperation('workspace-1', null)
       expect(store.isWorkspaceTransitioning('workspace-1')).toBe(false)
-      expect(store.canUseWorkspace('workspace-1')).toBe(status === WorkspaceStatus.RUNNING)
+      expect(store.canUseWorkspace('workspace-1')).toBe(status === 'running')
     },
   )
 
@@ -319,10 +319,10 @@ it.each(['list', 'detail'])(
     setActivePinia(createPinia())
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace()]
-    for (const operation of [WorkspaceOperation.CAPTURING_IMAGE, null]) {
+    for (const operation of ['capturing_image', null]) {
       let resolve!: () => void
       const stale = makeWorkspace({
-        active_operation: operation === null ? WorkspaceOperation.CAPTURING_IMAGE : null,
+        active_operation: operation === null ? 'capturing_image' : null,
       })
       if (kind === 'list') {
         vi.mocked(workspacesApi.listWorkspaces).mockImplementationOnce(
@@ -384,9 +384,9 @@ it('resets completed on a newer capture while acceptance is pending', async () =
         accept = done
       }),
   )
-  store.updateWorkspaceOperation('workspace-1', WorkspaceOperation.CAPTURING_IMAGE)
+  store.updateWorkspaceOperation('workspace-1', 'capturing_image')
   store.updateWorkspaceOperation('workspace-1', null)
-  store.updateWorkspaceOperation('workspace-1', WorkspaceOperation.CAPTURING_IMAGE)
+  store.updateWorkspaceOperation('workspace-1', 'capturing_image')
   expect(store.pendingCaptures['workspace-1']?.completed).toBe(false)
   accept()
   await flight
@@ -400,7 +400,7 @@ it('releases Capturing on unknown completion but preserves intervention until ex
   const store = useWorkspaceStore()
   store.workspaces = [makeWorkspace()]
   vi.mocked(workspacesApi.getWorkspace).mockResolvedValue(
-    makeWorkspace({ active_operation: WorkspaceOperation.CAPTURING_IMAGE }),
+    makeWorkspace({ active_operation: 'capturing_image' }),
   )
   await store.captureImage('workspace-1', async () => {})
   store.updateWorkspaceOperation('workspace-1', null, true, 'Capture outcome unknown')
@@ -447,7 +447,7 @@ it('keeps an observed capture reserved after a child error until authoritative c
   setActivePinia(createPinia())
   const store = useWorkspaceStore()
   store.workspaces = [makeWorkspace()]
-  store.updateWorkspaceOperation('workspace-1', WorkspaceOperation.CAPTURING_IMAGE)
+  store.updateWorkspaceOperation('workspace-1', 'capturing_image')
   store.handleWorkspaceError('workspace-1', 'Resume failed')
   expect(store.getWorkspaceTransitionLabel('workspace-1')).toBe('Capturing')
   expect(store.isWorkspaceTransitioning('workspace-1')).toBe(true)
@@ -487,10 +487,10 @@ it('preserves pre-acceptance capture on error but clears the optimistic lock on 
 it('clears a failed non-capture operation on error', () => {
   setActivePinia(createPinia())
   const store = useWorkspaceStore()
-  store.workspaces = [makeWorkspace({ active_operation: WorkspaceOperation.STARTING })]
+  store.workspaces = [makeWorkspace({ active_operation: 'starting' })]
   store.pendingWorkspaceOperations['workspace-1'] = {
     operation: 'start',
-    expectedStatus: WorkspaceStatus.RUNNING,
+    expectedStatus: 'running',
   }
   store.handleWorkspaceError('workspace-1', 'Start failed')
   expect(store.workspaces[0]?.active_operation).toBeNull()
@@ -507,12 +507,12 @@ describe('recreateWorkspace', () => {
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace()]
     vi.mocked(workspacesApi.listWorkspaces).mockResolvedValue([
-      makeWorkspace({ active_operation: WorkspaceOperation.UPDATING }),
+      makeWorkspace({ active_operation: 'updating' }),
     ])
     vi.mocked(workspacesApi.recreateWorkspace).mockResolvedValue({
       workspace_id: 'workspace-1',
       task_id: 'task-1',
-      active_operation: WorkspaceOperation.UPDATING,
+      active_operation: 'updating',
     })
     expect(await store.recreateWorkspace('workspace-1', 'v2')).toBe(true)
     expect(workspacesApi.recreateWorkspace).toHaveBeenCalledWith('workspace-1', 'v2')
@@ -523,7 +523,7 @@ describe('recreateWorkspace', () => {
 
   it('reports conflicts and does nothing while another action runs', async () => {
     const store = useWorkspaceStore()
-    store.workspaces = [makeWorkspace({ active_operation: WorkspaceOperation.STOPPING })]
+    store.workspaces = [makeWorkspace({ active_operation: 'stopping' })]
     expect(await store.recreateWorkspace('workspace-1', 'v1')).toBe(false)
     expect(workspacesApi.recreateWorkspace).not.toHaveBeenCalled()
 
@@ -544,7 +544,7 @@ describe('Windows license refusals', () => {
 
   it('shows the server detail as is when creation or start is refused', async () => {
     const store = useWorkspaceStore()
-    store.workspaces = [makeWorkspace({ status: WorkspaceStatus.STOPPED })]
+    store.workspaces = [makeWorkspace({ status: 'stopped' })]
     const unavailable = 'All Windows licenses are in use.'
     vi.mocked(workspacesApi.createWorkspace).mockRejectedValue(
       new ApiRequestError(409, unavailable, 'windows_license_unavailable'),

@@ -21,6 +21,13 @@ export const TYPE_SCRIPT_PRESETS = [
 const TS_FILES = ["**/*.{ts,tsx,mts,cts}"];
 const JS_FILES = ["**/*.{js,mjs,cjs}"];
 
+/**
+ * Modules generated from `contracts/` (their drift checks regenerate them):
+ * the one glob formatters and linters skip. `.prettierignore` and `knip.json`
+ * list the same pattern.
+ */
+const GENERATED_FILES = "**/generated/**";
+
 /** Tests and test-only support code (fixtures, mocks, harness setup). */
 const TEST_FILES = [
   "**/*.test.{ts,tsx,mts,js,mjs,cjs}",
@@ -335,7 +342,12 @@ export function packageConfigs(
 ): Linter.Config[] {
   const hermes = runtime !== "node";
   return [
-    globalIgnores(["dist/**", "third_party/**", "coverage/**"]),
+    globalIgnores([
+      "dist/**",
+      "third_party/**",
+      "coverage/**",
+      GENERATED_FILES,
+    ]),
     ...baseConfigs,
     ...typeScriptConfigs({ projectService: true, tsconfigRootDir }),
     {

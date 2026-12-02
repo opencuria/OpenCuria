@@ -11,23 +11,12 @@
  * (immutable snapshots for React's `useSyncExternalStore`).
  */
 
-export interface DesktopViewerIntent {
-  viewer_client_id: string;
-  intent_revision: number;
-}
+import type { components } from "./generated/openapi";
 
-export interface DesktopStatus {
-  active: boolean;
-  proxy_url: string | null;
-  viewer_held: boolean;
-  computer_use_active: boolean;
-  mcp_active?: boolean;
-  holder_count?: number;
-  viewer_lease_state?: string;
-  revision?: number;
-  intent_revision?: number;
-  epoch?: string | null;
-}
+export type DesktopViewerIntent =
+  components["schemas"]["DesktopViewerIntentIn"];
+
+export type DesktopStatus = components["schemas"]["DesktopStatusOut"];
 
 /** REST port of the coordinator; `@opencuria/client/desktop` implements it. */
 export interface DesktopViewerTransport {
@@ -292,14 +281,13 @@ export function createDesktopViewerCoordinator(
     const startupFailed = Boolean(
       current.startupDeadline && !current.connecting && current.error,
     );
-    const observedRevision =
-      current.status?.revision ?? current.status?.intent_revision;
+    const observedRevision = current.status?.revision ?? null;
     const route =
       current.wanted &&
       !startupFailed &&
       current.status?.active &&
       current.status.proxy_url &&
-      (observedRevision === undefined || observedRevision === current.revision)
+      (observedRevision === null || observedRevision === current.revision)
         ? current.status.proxy_url
         : null;
     const next: DesktopViewerSnapshot = Object.freeze({
@@ -442,13 +430,13 @@ export function createDesktopViewerCoordinator(
       }
       const wasReady = isReady(current);
       current.status = status;
-      const remoteRevision = status.revision ?? status.intent_revision;
-      const state = status.viewer_lease_state ?? "unknown";
+      const remoteRevision = status.revision;
+      const state = status.viewer_lease_state;
       const epochChanged = Boolean(
         current.epoch && status.epoch && current.epoch !== status.epoch,
       );
       current.epoch = status.epoch ?? null;
-      if (remoteRevision !== undefined && remoteRevision > current.revision) {
+      if (remoteRevision !== null && remoteRevision > current.revision) {
         current.revision = remoteRevision;
       }
       // A global active/viewer_held summary is explicitly not our membership.
@@ -462,7 +450,7 @@ export function createDesktopViewerCoordinator(
       }
       const terminal = ["expired", "released"].includes(state);
       const olderEnded =
-        remoteRevision !== undefined && remoteRevision < revision && terminal;
+        remoteRevision !== null && remoteRevision < revision && terminal;
       // A 202 start is only dispatch acknowledgement. It may have been rejected
       // while the previous revision was closing. Retry only after its terminal
       // tombstone is conclusively observed, with a newer revision and a bound.

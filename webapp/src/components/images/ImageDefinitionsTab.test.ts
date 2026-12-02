@@ -3,7 +3,6 @@ import { defineComponent } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ImageDefinitionsTab from './ImageDefinitionsTab.vue'
-import { RunnerStatus } from '@/types'
 import { type ImageDefinition, type RunnerImageBuild } from '@opencuria/client/types/images'
 import { type Runner } from '@opencuria/client/types/runners'
 import * as workspacesApi from '@/services/workspaces.api'
@@ -90,7 +89,7 @@ function makeRunner(overrides: Partial<Runner> = {}): Runner {
   return {
     id: 'runner-1',
     name: 'edge-1',
-    status: RunnerStatus.ONLINE,
+    status: 'online',
     qemu_min_vcpus: 1,
     qemu_max_vcpus: 8,
     qemu_default_vcpus: 2,

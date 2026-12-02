@@ -8,7 +8,7 @@ import { readWorkspaceDraft, removeWorkspaceDraft } from '@/lib/workspaceDraft'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog.vue'
 import EditWorkspaceDialog from './EditWorkspaceDialog.vue'
 import type { WorkspaceDraft } from '@/lib/workspaceDraft'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const route = useRoute()
 const router = useRouter()

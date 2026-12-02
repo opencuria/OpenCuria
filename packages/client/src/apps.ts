@@ -3,8 +3,6 @@ import type {
   AppFileRequest,
   AppGatewaySession,
   AppManifest,
-  PublishedApp,
-  PublishedAppDetail,
 } from "./types/apps";
 
 /** Opening an app waits at most this long for its gateway session. */
@@ -18,13 +16,6 @@ function versionPath(appId: string, versionId: string, suffix: string): string {
   return appPath(appId, `versions/${encodeURIComponent(versionId)}/${suffix}`);
 }
 
-interface GatewaySessionResponse {
-  path: string;
-  token: string;
-  expires_at: string;
-  domain: string;
-}
-
 /**
  * Expo apps agents published to the signed-in user. Agents publish through
  * the `app_publish` MCP tool; clients list apps, read a version's install
@@ -35,26 +26,23 @@ interface GatewaySessionResponse {
 export function createAppsApi(api: () => ApiClient, wsBaseUrl: string) {
   const origin = wsBaseUrl.replace(/\/+$/, "").replace(/^ws(s?):/, "http$1:");
   return {
-    list: (signal?: AbortSignal) => api().get<PublishedApp[]>("/apps/", signal),
+    list: (signal?: AbortSignal) => api().get("/apps/", { signal }),
     get: (appId: string, signal?: AbortSignal) =>
-      api().get<PublishedAppDetail>(appPath(appId), signal),
+      api().get("/apps/{app_id}/", { path: { app_id: appId }, signal }),
     /** Remove the app from the server; installed copies keep working. */
     delete: (appId: string, signal?: AbortSignal) =>
-      api().delete<void>(appPath(appId), signal),
+      api().delete("/apps/{app_id}/", { path: { app_id: appId }, signal }),
     manifest: (
       appId: string,
       versionId: string,
       platform: AppManifest["platform"],
       signal?: AbortSignal,
     ) =>
-      api().get<AppManifest>(
-        versionPath(
-          appId,
-          versionId,
-          `manifest/?${new URLSearchParams({ platform })}`,
-        ),
+      api().get("/apps/{app_id}/versions/{version_id}/manifest/", {
+        path: { app_id: appId, version_id: versionId },
+        query: { platform },
         signal,
-      ),
+      }),
     /**
      * Session that routes the app's `http://<process>.opencuria.local`
      * requests to its workspace. Requesting a backend can start its process
@@ -64,12 +52,11 @@ export function createAppsApi(api: () => ApiClient, wsBaseUrl: string) {
       appId: string,
       signal?: AbortSignal,
     ): Promise<AppGatewaySession> => {
-      const session = await api().post<GatewaySessionResponse>(
-        appPath(appId, "gateway-session/"),
-        undefined,
+      const session = await api().post("/apps/{app_id}/gateway-session/", {
+        path: { app_id: appId },
         signal,
-        GATEWAY_SESSION_TIMEOUT_MS,
-      );
+        timeoutMs: GATEWAY_SESSION_TIMEOUT_MS,
+      });
       return {
         url: `${origin}${session.path}`,
         token: session.token,

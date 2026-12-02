@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import WorkspaceCard from './WorkspaceCard.vue'
 
 defineProps<{

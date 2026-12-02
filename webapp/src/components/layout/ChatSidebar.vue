@@ -51,7 +51,7 @@ import {
   onReconnect,
   subscribeToWorkspace,
 } from '@/services/socket'
-import { WorkspaceOperation, WorkspaceStatus } from '@/types'
+import type { WorkspaceOperation, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 
 // Mounted on first use: the dialog loads runners and images when it mounts.
@@ -83,7 +83,7 @@ const runningWorkspaceIds = computed(
   () =>
     new Set(
       workspaceStore.workspaces
-        .filter((workspace) => workspace.status === WorkspaceStatus.RUNNING)
+        .filter((workspace) => workspace.status === 'running')
         .map((workspace) => workspace.id),
     ),
 )

@@ -1,69 +1,44 @@
 import { ApiRequestError, type ApiClient } from "./api";
 import type {
-  ApiKey,
-  ApiKeyCreateInput,
-  ApiKeyCreated,
-  ApiKeyPermission,
-  Credential,
   CredentialCreateInput,
-  CredentialPublicKey,
   CredentialServiceCreateInput,
   CredentialUpdateInput,
+  ApiKeyCreateInput,
 } from "./types/credentials";
 import type {
-  CapturedImage,
-  ImageDefinition,
   ImageDefinitionInput,
-  RunnerImageBuild,
+  RunnerBuildCreateInput,
+  RunnerBuildUpdateInput,
 } from "./types/images";
+import type { CapturedImageWorkspaceInput } from "./types/workspaces";
 import type {
-  CapturedImageWorkspaceInput,
-  WorkspaceCreateResult,
-} from "./types/workspaces";
-import type {
-  ChatGptOAuthStart,
   ChatGptOAuthStartInput,
   ComputerUseConfig,
   SubagentConfig,
 } from "./types/harness";
 import type {
   ChatGptOAuthStatus,
-  ProviderAccount,
   ProviderAccountInput,
   ProviderAccountProvider,
 } from "@opencuria/chat-core/providerAccounts";
 import type {
-  CredentialService,
-  Plugin,
   PluginCreateIn,
   PluginUpdateIn,
-  SelectableSkill,
 } from "@opencuria/chat-core/plugins";
 import type {
-  DeletionGraph,
-  DeletionRequest,
+  DeletionMode,
   DeletionTarget,
   OperationDisposition,
-  OperationInspection,
   RunnerCreateInput,
-  RunnerCreateResult,
-  Runner,
-  RunnerStorage,
-  RunnerSystemMetrics,
   RunnerUpdateInput,
 } from "./types/runners";
-import type { Organization, WorkspacePolicyInput } from "./types/account";
+import type { WorkspacePolicyInput } from "./types/account";
 import type {
-  ScheduledTask,
   ScheduledTaskInput,
   ScheduledTaskPatch,
-  ScheduledTaskRun,
 } from "@opencuria/chat-core/scheduledTasks";
-import type { VoiceSettings } from "./types/voice";
 import type {
-  WindowsLicensing,
   WindowsLicensingInput,
-  WindowsProductKey,
   WindowsProductKeyCreateInput,
   WindowsProductKeyUpdateInput,
 } from "./types/windowsLicensing";
@@ -73,10 +48,6 @@ import type {
  * minutes, and a dropped request would cancel the run.
  */
 const RUN_NOW_TIMEOUT_MS = 150_000;
-
-function segment(value: string): string {
-  return encodeURIComponent(value);
-}
 
 function errorDetail(data: unknown, fallback: string): [string, string] {
   const payload =
@@ -91,141 +62,153 @@ function errorDetail(data: unknown, fallback: string): [string, string] {
 export function createOrganizationsApi(getApi: () => ApiClient) {
   return {
     get: (organizationId: string, signal?: AbortSignal) =>
-      getApi().get<Organization>(
-        `/organizations/${segment(organizationId)}/`,
+      getApi().get("/organizations/{org_id}/", {
+        path: { org_id: organizationId },
         signal,
-      ),
+      }),
     create: (name: string, signal?: AbortSignal) =>
-      getApi().post<Organization>("/organizations/", { name }, signal),
+      getApi().post("/organizations/", { body: { name }, signal }),
     updateWorkspacePolicy: (
       organizationId: string,
       input: WorkspacePolicyInput,
       signal?: AbortSignal,
     ) =>
-      getApi().patch<Organization>(
-        `/organizations/${segment(organizationId)}/workspace-policy/`,
-        input,
+      getApi().patch("/organizations/{org_id}/workspace-policy/", {
+        path: { org_id: organizationId },
+        body: input,
         signal,
-      ),
+      }),
   };
 }
 
 /** Windows license model, product key pool and licensed members (admins only). */
 export function createWindowsLicensingApi(getApi: () => ApiClient) {
-  const base = (organizationId: string) =>
-    `/licensing/organizations/${segment(organizationId)}/windows/`;
-  const key = (organizationId: string, keyId: string) =>
-    `${base(organizationId)}keys/${segment(keyId)}/`;
-  const user = (organizationId: string, userId: string) =>
-    `${base(organizationId)}users/${segment(userId)}/`;
+  const base = "/licensing/organizations/{org_id}/windows/" as const;
+  const key = `${base}keys/{key_id}/` as const;
+  const user = `${base}users/{user_id}/` as const;
   return {
     get: (organizationId: string, signal?: AbortSignal) =>
-      getApi().get<WindowsLicensing>(base(organizationId), signal),
+      getApi().get(base, { path: { org_id: organizationId }, signal }),
     update: (
       organizationId: string,
       input: WindowsLicensingInput,
       signal?: AbortSignal,
-    ) => getApi().patch<WindowsLicensing>(base(organizationId), input, signal),
+    ) =>
+      getApi().patch(base, {
+        path: { org_id: organizationId },
+        body: input,
+        signal,
+      }),
     /** The key is sent once and never returned; only its suffix is listed. */
     addKey: (
       organizationId: string,
       input: WindowsProductKeyCreateInput,
       signal?: AbortSignal,
     ) =>
-      getApi().post<WindowsProductKey>(
-        `${base(organizationId)}keys/`,
-        input,
+      getApi().post(`${base}keys/`, {
+        path: { org_id: organizationId },
+        body: input,
         signal,
-      ),
+      }),
     updateKey: (
       organizationId: string,
       keyId: string,
       input: WindowsProductKeyUpdateInput,
       signal?: AbortSignal,
     ) =>
-      getApi().patch<WindowsProductKey>(
-        key(organizationId, keyId),
-        input,
+      getApi().patch(key, {
+        path: { org_id: organizationId, key_id: keyId },
+        body: input,
         signal,
-      ),
+      }),
     /** Rejected (409) while workspaces hold seats of the key. */
-    deleteKey: (organizationId: string, keyId: string, signal?: AbortSignal) =>
-      getApi().delete<void>(key(organizationId, keyId), signal),
+    deleteKey: async (
+      organizationId: string,
+      keyId: string,
+      signal?: AbortSignal,
+    ) => {
+      await getApi().delete(key, {
+        path: { org_id: organizationId, key_id: keyId },
+        signal,
+      });
+    },
     /** Grant or revoke a member's Windows user license. */
     setUserLicensed: (
       organizationId: string,
       userId: string,
       licensed: boolean,
       signal?: AbortSignal,
-    ) =>
-      licensed
-        ? getApi().put<WindowsLicensing>(
-            user(organizationId, userId),
-            undefined,
-            signal,
-          )
-        : getApi().delete<WindowsLicensing>(
-            user(organizationId, userId),
-            signal,
-          ),
+    ) => {
+      // Members list their id as a string; the route takes the integer.
+      const options = {
+        path: { org_id: organizationId, user_id: Number(userId) },
+        signal,
+      };
+      return licensed
+        ? getApi().put(user, options)
+        : getApi().delete(user, options);
+    },
   };
 }
 
 /** Named provider accounts, the active selection and ChatGPT device login. */
 export function createProviderAccountsApi(getApi: () => ApiClient) {
-  const accountPath = (provider: ProviderAccountProvider, id?: string) =>
-    `/provider-config/accounts/${segment(provider)}/${id ? `${segment(id)}/` : ""}`;
+  const accounts = "/provider-config/accounts/{provider}/" as const;
+  const account = `${accounts}{account_id}/` as const;
   return {
     list: (signal?: AbortSignal) =>
-      getApi().get<ProviderAccount[]>("/provider-config/accounts/", signal),
+      getApi().get("/provider-config/accounts/", { signal }),
     create: (
       provider: ProviderAccountProvider,
       input: ProviderAccountInput,
       signal?: AbortSignal,
-    ) => getApi().post<ProviderAccount>(accountPath(provider), input, signal),
+    ) => getApi().post(accounts, { path: { provider }, body: input, signal }),
     update: (
       provider: ProviderAccountProvider,
       accountId: string,
       input: ProviderAccountInput,
       signal?: AbortSignal,
     ) =>
-      getApi().put<ProviderAccount>(
-        accountPath(provider, accountId),
-        input,
+      getApi().put(account, {
+        path: { provider, account_id: accountId },
+        body: input,
         signal,
-      ),
-    delete: (
+      }),
+    delete: async (
       provider: ProviderAccountProvider,
       accountId: string,
       signal?: AbortSignal,
-    ) => getApi().delete<void>(accountPath(provider, accountId), signal),
+    ) => {
+      await getApi().delete(account, {
+        path: { provider, account_id: accountId },
+        signal,
+      });
+    },
     /** Use this account for new responses, or explicitly none (`null`). */
-    select: (
+    select: async (
       provider: ProviderAccountProvider,
       accountId: string | null,
       signal?: AbortSignal,
-    ) =>
-      getApi().put<void>(
-        `/provider-config/selection/${segment(provider)}/`,
-        { account_id: accountId },
+    ) => {
+      await getApi().put("/provider-config/selection/{provider}/", {
+        path: { provider },
+        body: { account_id: accountId },
         signal,
-      ),
+      });
+    },
     startChatGptOAuth: (input: ChatGptOAuthStartInput, signal?: AbortSignal) =>
-      getApi().post<ChatGptOAuthStart>(
-        "/provider-config/providers/chatgpt/oauth/start/",
-        input,
+      getApi().post("/provider-config/providers/chatgpt/oauth/start/", {
+        body: input,
         signal,
-      ),
+      }),
     /** Maps an expired (410) or unknown (404) flow to a status instead of throwing. */
     async chatGptOAuthStatus(
       flowId: string,
       signal?: AbortSignal,
     ): Promise<ChatGptOAuthStatus> {
-      const result = await getApi().requestWithStatus<ChatGptOAuthStatus>(
-        "GET",
-        `/provider-config/providers/chatgpt/oauth/status/?flow_id=${segment(flowId)}`,
-        undefined,
-        signal,
+      const result = await getApi().getWithStatus(
+        "/provider-config/providers/chatgpt/oauth/status/",
+        { query: { flow_id: flowId }, signal },
       );
       const accountId = result.data?.account_id ?? "";
       if (result.status === 404)
@@ -235,7 +218,7 @@ export function createProviderAccountsApi(getApi: () => ApiClient) {
           status: result.data?.status === "denied" ? "denied" : "expired",
           account_id: accountId,
         };
-      if (!result.ok) {
+      if (!result.ok || !result.data) {
         const [detail, code] = errorDetail(
           result.data,
           "OAuth status request failed",
@@ -244,12 +227,12 @@ export function createProviderAccountsApi(getApi: () => ApiClient) {
       }
       return result.data;
     },
-    cancelChatGptOAuth: (flowId: string, signal?: AbortSignal) =>
-      getApi().post<void>(
-        "/provider-config/providers/chatgpt/oauth/cancel/",
-        { flow_id: flowId },
+    cancelChatGptOAuth: async (flowId: string, signal?: AbortSignal) => {
+      await getApi().post("/provider-config/providers/chatgpt/oauth/cancel/", {
+        body: { flow_id: flowId },
         signal,
-      ),
+      });
+    },
   };
 }
 
@@ -257,55 +240,59 @@ export function createProviderAccountsApi(getApi: () => ApiClient) {
 export function createAgentSettingsApi(getApi: () => ApiClient) {
   return {
     getSubagentConfig: (signal?: AbortSignal) =>
-      getApi().get<SubagentConfig>("/subagent-config/", signal),
+      getApi().get("/subagent-config/", { signal }),
     saveSubagentConfig: (input: SubagentConfig, signal?: AbortSignal) =>
-      getApi().put<SubagentConfig>("/subagent-config/", input, signal),
+      getApi().put("/subagent-config/", { body: input, signal }),
     getComputerUseConfig: (signal?: AbortSignal) =>
-      getApi().get<ComputerUseConfig>("/computer-use-config/", signal),
+      getApi().get("/computer-use-config/", { signal }),
     /** Partial updates are merged over the stored values. */
     saveComputerUseConfig: (
       input: Partial<ComputerUseConfig>,
       signal?: AbortSignal,
-    ) =>
-      getApi().put<ComputerUseConfig>("/computer-use-config/", input, signal),
+    ) => getApi().put("/computer-use-config/", { body: input, signal }),
     getVoiceSettings: (signal?: AbortSignal) =>
-      getApi().get<VoiceSettings>("/voice/config/", signal),
+      getApi().get("/voice/config/", { signal }),
   };
 }
 
 /** Credentials, their services and OAuth grants. */
 export function createCredentialsApi(getApi: () => ApiClient) {
+  const credential = "/credentials/{credential_id}/" as const;
   return {
-    list: (signal?: AbortSignal) =>
-      getApi().get<Credential[]>("/credentials/", signal),
+    list: (signal?: AbortSignal) => getApi().get("/credentials/", { signal }),
     create: (input: CredentialCreateInput, signal?: AbortSignal) =>
-      getApi().post<Credential>("/credentials/", input, signal),
+      getApi().post("/credentials/", { body: input, signal }),
     update: (
       credentialId: string,
       input: CredentialUpdateInput,
       signal?: AbortSignal,
     ) =>
-      getApi().patch<Credential>(
-        `/credentials/${segment(credentialId)}/`,
-        input,
+      getApi().patch(credential, {
+        path: { credential_id: credentialId },
+        body: input,
         signal,
-      ),
-    delete: (credentialId: string, signal?: AbortSignal) =>
-      getApi().delete<void>(`/credentials/${segment(credentialId)}/`, signal),
+      }),
+    delete: async (credentialId: string, signal?: AbortSignal) => {
+      await getApi().delete(credential, {
+        path: { credential_id: credentialId },
+        signal,
+      });
+    },
     publicKey: (credentialId: string, signal?: AbortSignal) =>
-      getApi().get<CredentialPublicKey>(
-        `/credentials/${segment(credentialId)}/public-key/`,
+      getApi().get(`${credential}public-key/`, {
+        path: { credential_id: credentialId },
         signal,
-      ),
+      }),
     /** Removes the OAuth grant; workspace attachments are kept. */
-    disconnectOAuth: (credentialId: string, signal?: AbortSignal) =>
-      getApi().delete<void>(
-        `/credentials/${segment(credentialId)}/oauth/disconnect/`,
+    disconnectOAuth: async (credentialId: string, signal?: AbortSignal) => {
+      await getApi().delete(`${credential}oauth/disconnect/`, {
+        path: { credential_id: credentialId },
         signal,
-      ),
+      });
+    },
     /** Services the active organization can create credentials for. */
     listServices: (signal?: AbortSignal) =>
-      getApi().get<CredentialService[]>("/credential-services/", signal),
+      getApi().get("/credential-services/", { signal }),
   };
 }
 
@@ -313,277 +300,270 @@ export function createCredentialsApi(getApi: () => ApiClient) {
 export function createCredentialServicesApi(getApi: () => ApiClient) {
   return {
     list: (signal?: AbortSignal) =>
-      getApi().get<CredentialService[]>("/org-credential-services/", signal),
+      getApi().get("/org-credential-services/", { signal }),
     create: (input: CredentialServiceCreateInput, signal?: AbortSignal) =>
-      getApi().post<CredentialService>(
-        "/org-credential-services/",
-        input,
-        signal,
-      ),
+      getApi().post("/org-credential-services/", { body: input, signal }),
     setActive: (serviceId: string, active: boolean, signal?: AbortSignal) =>
-      getApi().post<CredentialService>(
-        `/org-credential-services/${segment(serviceId)}/activation/`,
-        { active },
+      getApi().post("/org-credential-services/{service_id}/activation/", {
+        path: { service_id: serviceId },
+        body: { active },
         signal,
-      ),
+      }),
   };
 }
 
 /** The plugin catalog; edits and activation are for organization admins. */
 export function createPluginsApi(getApi: () => ApiClient) {
+  const plugin = "/plugins/{plugin_id}/" as const;
   return {
-    list: (signal?: AbortSignal) => getApi().get<Plugin[]>("/plugins/", signal),
+    list: (signal?: AbortSignal) => getApi().get("/plugins/", { signal }),
     create: (input: PluginCreateIn, signal?: AbortSignal) =>
-      getApi().post<Plugin>("/plugins/", input, signal),
+      getApi().post("/plugins/", { body: input, signal }),
     update: (pluginId: string, input: PluginUpdateIn, signal?: AbortSignal) =>
-      getApi().patch<Plugin>(`/plugins/${segment(pluginId)}/`, input, signal),
-    delete: (pluginId: string, signal?: AbortSignal) =>
-      getApi().delete<void>(`/plugins/${segment(pluginId)}/`, signal),
-    setActive: (pluginId: string, active: boolean, signal?: AbortSignal) =>
-      getApi().post<Plugin>(
-        `/plugins/${segment(pluginId)}/activation/`,
-        { active },
+      getApi().patch(plugin, {
+        path: { plugin_id: pluginId },
+        body: input,
         signal,
-      ),
+      }),
+    delete: async (pluginId: string, signal?: AbortSignal) => {
+      await getApi().delete(plugin, { path: { plugin_id: pluginId }, signal });
+    },
+    setActive: (pluginId: string, active: boolean, signal?: AbortSignal) =>
+      getApi().post(`${plugin}activation/`, {
+        path: { plugin_id: pluginId },
+        body: { active },
+        signal,
+      }),
   };
 }
 
 /** The signed-in user's API keys (JWT sessions only). */
 export function createApiKeysApi(getApi: () => ApiClient) {
+  const apiKey = "/auth/api-keys/{key_id}/" as const;
   return {
-    list: (signal?: AbortSignal) =>
-      getApi().get<ApiKey[]>("/auth/api-keys/", signal),
+    list: (signal?: AbortSignal) => getApi().get("/auth/api-keys/", { signal }),
     create: (input: ApiKeyCreateInput, signal?: AbortSignal) =>
-      getApi().post<ApiKeyCreated>("/auth/api-keys/", input, signal),
+      getApi().post("/auth/api-keys/", { body: input, signal }),
     updatePermissions: (
       keyId: string,
       permissions: string[],
       signal?: AbortSignal,
     ) =>
-      getApi().patch<ApiKey>(
-        `/auth/api-keys/${segment(keyId)}/`,
-        { permissions },
+      getApi().patch(apiKey, {
+        path: { key_id: keyId },
+        body: { permissions },
         signal,
-      ),
+      }),
     /** Revocation is permanent; the key stays listed as revoked. */
-    revoke: (keyId: string, signal?: AbortSignal) =>
-      getApi().delete<void>(`/auth/api-keys/${segment(keyId)}/`, signal),
+    revoke: async (keyId: string, signal?: AbortSignal) => {
+      await getApi().delete(apiKey, { path: { key_id: keyId }, signal });
+    },
     permissions: (signal?: AbortSignal) =>
-      getApi().get<ApiKeyPermission[]>("/auth/api-key-permissions/", signal),
+      getApi().get("/auth/api-key-permissions/", { signal }),
   };
 }
 
 /** Captured images, image definitions and their builds on runners. */
 export function createImagesApi(getApi: () => ApiClient) {
-  const builds = (definitionId: string, runnerId?: string) =>
-    `/image-definitions/${segment(definitionId)}/runner-builds/${runnerId ? `${segment(runnerId)}/` : ""}`;
+  const definition = "/image-definitions/{definition_id}/" as const;
+  const builds = `${definition}runner-builds/` as const;
+  const build = `${builds}{runner_id}/` as const;
   return {
     listCaptured: (signal?: AbortSignal) =>
-      getApi().get<CapturedImage[]>("/captured-images/", signal),
+      getApi().get("/captured-images/", { signal }),
     renameCaptured: (imageId: string, name: string, signal?: AbortSignal) =>
-      getApi().patch<CapturedImage>(
-        `/captured-images/${segment(imageId)}/`,
-        { name },
+      getApi().patch("/captured-images/{captured_image_id}/", {
+        path: { captured_image_id: imageId },
+        body: { name },
         signal,
-      ),
+      }),
     /** New workspaces always start from the latest captured version. */
     createWorkspace: (
       capturedImageId: string,
       input: CapturedImageWorkspaceInput,
       signal?: AbortSignal,
     ) =>
-      getApi().post<WorkspaceCreateResult>(
-        `/captured-images/${segment(capturedImageId)}/workspaces/`,
-        input,
+      getApi().post("/captured-images/{captured_image_id}/workspaces/", {
+        path: { captured_image_id: capturedImageId },
+        body: input,
         signal,
-      ),
+      }),
     listDefinitions: (signal?: AbortSignal) =>
-      getApi().get<ImageDefinition[]>("/image-definitions/", signal),
+      getApi().get("/image-definitions/", { signal }),
     createDefinition: (input: ImageDefinitionInput, signal?: AbortSignal) =>
-      getApi().post<ImageDefinition>("/image-definitions/", input, signal),
+      getApi().post("/image-definitions/", { body: input, signal }),
     updateDefinition: (
       definitionId: string,
       input: ImageDefinitionInput,
       signal?: AbortSignal,
     ) =>
-      getApi().patch<ImageDefinition>(
-        `/image-definitions/${segment(definitionId)}/`,
-        input,
+      getApi().patch(definition, {
+        path: { definition_id: definitionId },
+        body: input,
         signal,
-      ),
+      }),
     /** The server picks a unique copy name when none is given. */
     duplicateDefinition: (
       definitionId: string,
       name?: string,
       signal?: AbortSignal,
     ) =>
-      getApi().post<ImageDefinition>(
-        `/image-definitions/${segment(definitionId)}/duplicate/`,
-        name ? { name } : {},
+      getApi().post(`${definition}duplicate/`, {
+        path: { definition_id: definitionId },
+        body: name ? { name } : {},
         signal,
-      ),
+      }),
     /** Restores a definition whose deletion failed. */
     activateDefinition: (definitionId: string, signal?: AbortSignal) =>
-      getApi().post<ImageDefinition>(
-        `/image-definitions/${segment(definitionId)}/activate/`,
-        undefined,
+      getApi().post(`${definition}activate/`, {
+        path: { definition_id: definitionId },
         signal,
-      ),
+      }),
     listRunnerBuilds: (definitionId: string, signal?: AbortSignal) =>
-      getApi().get<RunnerImageBuild[]>(builds(definitionId), signal),
+      getApi().get(builds, { path: { definition_id: definitionId }, signal }),
     /** Build (or retry) the definition on a runner. */
     createRunnerBuild: (
       definitionId: string,
-      input: { runner_id: string; activate?: boolean; message?: string },
+      input: RunnerBuildCreateInput,
       signal?: AbortSignal,
-    ) => getApi().post<RunnerImageBuild>(builds(definitionId), input, signal),
+    ) =>
+      getApi().post(builds, {
+        path: { definition_id: definitionId },
+        body: input,
+        signal,
+      }),
     updateRunnerBuild: (
       definitionId: string,
       runnerId: string,
-      input: {
-        action: "activate" | "deactivate" | "rebuild";
-        message?: string;
-      },
+      input: RunnerBuildUpdateInput,
       signal?: AbortSignal,
     ) =>
-      getApi().patch<RunnerImageBuild>(
-        builds(definitionId, runnerId),
-        input,
+      getApi().patch(build, {
+        path: { definition_id: definitionId, runner_id: runnerId },
+        body: input,
         signal,
-      ),
+      }),
     runnerBuildLog: (
       definitionId: string,
       runnerId: string,
       signal?: AbortSignal,
     ) =>
-      getApi().get<{ build_log: string }>(
-        `${builds(definitionId, runnerId)}log/`,
+      getApi().get(`${build}log/`, {
+        path: { definition_id: definitionId, runner_id: runnerId },
         signal,
-      ),
+      }),
   };
 }
 
 /** Runner registration, limits, metrics, storage inventory and operations. */
 export function createRunnersApi(getApi: () => ApiClient) {
-  const runner = (id: string) => `/runners/${segment(id)}/`;
+  const runner = "/runners/{runner_id}/" as const;
+  const at = (runnerId: string) => ({ runner_id: runnerId });
   return {
-    list: (signal?: AbortSignal) => getApi().get<Runner[]>("/runners/", signal),
+    list: (signal?: AbortSignal) => getApi().get("/runners/", { signal }),
     create: (input: RunnerCreateInput, signal?: AbortSignal) =>
-      getApi().post<RunnerCreateResult>("/runners/", input, signal),
+      getApi().post("/runners/", { body: input, signal }),
     update: (
       runnerId: string,
       input: RunnerUpdateInput,
       signal?: AbortSignal,
-    ) => getApi().patch<Runner>(runner(runnerId), input, signal),
+    ) => getApi().patch(runner, { path: at(runnerId), body: input, signal }),
     /** Revokes the current token and closes the runner's connection. */
     rotateToken: (runnerId: string, signal?: AbortSignal) =>
-      getApi().post<RunnerCreateResult>(
-        `${runner(runnerId)}rotate-token/`,
-        undefined,
-        signal,
-      ),
+      getApi().post(`${runner}rotate-token/`, { path: at(runnerId), signal }),
     /** Refused (409) once the runner hosted a workspace. */
-    remove: (runnerId: string, signal?: AbortSignal) =>
-      getApi().delete<void>(runner(runnerId), signal),
+    remove: async (runnerId: string, signal?: AbortSignal) => {
+      await getApi().delete(runner, { path: at(runnerId), signal });
+    },
     /** Resolves `null` while the runner has not reported metrics yet. */
     latestMetrics: (runnerId: string, signal?: AbortSignal) =>
-      getApi().get<RunnerSystemMetrics | null>(
-        `${runner(runnerId)}metrics/latest/`,
-        signal,
-      ),
+      getApi().get(`${runner}metrics/latest/`, { path: at(runnerId), signal }),
     metricsHistory: (runnerId: string, hours = 24, signal?: AbortSignal) =>
-      getApi().get<RunnerSystemMetrics[]>(
-        `${runner(runnerId)}metrics/history/?hours=${hours}`,
+      getApi().get(`${runner}metrics/history/`, {
+        path: at(runnerId),
+        query: { hours },
         signal,
-      ),
+      }),
     storage: (runnerId: string, signal?: AbortSignal) =>
-      getApi().get<RunnerStorage>(`${runner(runnerId)}storage/`, signal),
+      getApi().get(`${runner}storage/`, { path: at(runnerId), signal }),
     refreshStorage: (runnerId: string, signal?: AbortSignal) =>
-      getApi().post<{ requested_at: string }>(
-        `${runner(runnerId)}storage/refresh/`,
-        undefined,
+      getApi().post(`${runner}storage/refresh/`, {
+        path: at(runnerId),
         signal,
-      ),
+      }),
     inspectOperation: (operationId: string, signal?: AbortSignal) =>
-      getApi().get<OperationInspection>(
-        `/runners/operations/${segment(operationId)}/`,
+      getApi().get("/runners/operations/{operation_id}/", {
+        path: { operation_id: operationId },
         signal,
-      ),
+      }),
     disposeOperation: (
       operationId: string,
       action: OperationDisposition,
       signal?: AbortSignal,
     ) =>
-      getApi().post<unknown>(
-        `/runners/operations/${segment(operationId)}/${segment(action)}/`,
-        undefined,
+      getApi().post("/runners/operations/{operation_id}/{action}/", {
+        path: { operation_id: operationId, action },
         signal,
-      ),
+      }),
   };
 }
 
 /** Deferred or forced removal of images, builds and definitions. */
 export function createDeletionsApi(getApi: () => ApiClient) {
-  const base = "/image-instances/deletions/";
+  const base = "/image-instances/deletions/" as const;
   return {
-    list: (signal?: AbortSignal) =>
-      getApi().get<DeletionRequest[]>(base, signal),
+    list: (signal?: AbortSignal) => getApi().get(base, { signal }),
     /** Everything a forced deletion would remove (admins only). */
     preview: (target: DeletionTarget, signal?: AbortSignal) =>
-      getApi().post<DeletionGraph>(`${base}preview/`, target, signal),
+      getApi().post(`${base}preview/`, { body: target, signal }),
     request: (
       target: DeletionTarget,
-      mode: "deferred" | "force" = "deferred",
+      mode: DeletionMode = "deferred",
       fingerprint = "",
       signal?: AbortSignal,
     ) =>
-      getApi().post<DeletionRequest>(
-        base,
-        { ...target, mode, fingerprint },
-        signal,
-      ),
+      getApi().post(base, { body: { ...target, mode, fingerprint }, signal }),
     cancel: (requestId: string, signal?: AbortSignal) =>
-      getApi().post<DeletionRequest>(
-        `${base}${segment(requestId)}/cancel/`,
-        undefined,
+      getApi().post(`${base}{request_id}/cancel/`, {
+        path: { request_id: requestId },
         signal,
-      ),
+      }),
   };
 }
 
 /** Skills of the plugins the user can use; edit them in their plugin. */
 export function createSkillsApi(getApi: () => ApiClient) {
   return {
-    list: (signal?: AbortSignal) =>
-      getApi().get<SelectableSkill[]>("/skills/", signal),
+    list: (signal?: AbortSignal) => getApi().get("/skills/", { signal }),
   };
 }
 
 /** The signed-in user's scheduled tasks in the active organization. */
 export function createScheduledTasksApi(getApi: () => ApiClient) {
-  const task = (id: string) => `/scheduled-tasks/${segment(id)}/`;
+  const task = "/scheduled-tasks/{task_id}/" as const;
+  const at = (taskId: string) => ({ task_id: taskId });
   return {
     list: (signal?: AbortSignal) =>
-      getApi().get<ScheduledTask[]>("/scheduled-tasks/", signal),
+      getApi().get("/scheduled-tasks/", { signal }),
     create: (input: ScheduledTaskInput, signal?: AbortSignal) =>
-      getApi().post<ScheduledTask>("/scheduled-tasks/", input, signal),
+      getApi().post("/scheduled-tasks/", { body: input, signal }),
     update: (taskId: string, input: ScheduledTaskPatch, signal?: AbortSignal) =>
-      getApi().patch<ScheduledTask>(task(taskId), input, signal),
-    delete: (taskId: string, signal?: AbortSignal) =>
-      getApi().delete<void>(task(taskId), signal),
+      getApi().patch(task, { path: at(taskId), body: input, signal }),
+    delete: async (taskId: string, signal?: AbortSignal) => {
+      await getApi().delete(task, { path: at(taskId), signal });
+    },
     /**
      * Start a run outside the schedule; each run opens a new chat. Resolves
      * once the run starts, after a stopped workspace has resumed.
      */
     run: (taskId: string, signal?: AbortSignal) =>
-      getApi().post<ScheduledTaskRun>(
-        `${task(taskId)}run/`,
-        undefined,
+      getApi().post(`${task}run/`, {
+        path: at(taskId),
         signal,
-        RUN_NOW_TIMEOUT_MS,
-      ),
+        timeoutMs: RUN_NOW_TIMEOUT_MS,
+      }),
     /** Recent runs, newest first. */
     runs: (taskId: string, signal?: AbortSignal) =>
-      getApi().get<ScheduledTaskRun[]>(`${task(taskId)}runs/`, signal),
+      getApi().get(`${task}runs/`, { path: at(taskId), signal }),
   };
 }

@@ -175,10 +175,6 @@ export interface OpenCuriaClient {
     WorkspaceFilesApi;
 }
 
-function segment(value: string): string {
-  return encodeURIComponent(value);
-}
-
 /** Create an isolated API/realtime client instance without browser storage or framework state. */
 export function createClient(options: CreateClientOptions): OpenCuriaClient {
   const apiOptions: ApiClientOptions = {
@@ -219,90 +215,94 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
     api,
     notifications: {
       capabilities: (signal) =>
-        api.get<PushCapabilities>("/notifications/capabilities/", signal),
+        api.get("/notifications/capabilities/", { signal }),
       registerDevice: (id, input, signal) =>
-        api.put<MobileDevice>(
-          `/notifications/devices/${segment(id)}/`,
-          input,
+        api.put("/notifications/devices/{device_id}/", {
+          path: { device_id: id },
+          body: input,
           signal,
-        ),
-      unregisterDevice: (id, signal) =>
-        api.delete<void>(`/notifications/devices/${segment(id)}/`, signal),
-      registerActivity: (id, pushHandle, signal) =>
-        api.put<void>(
-          `/notifications/devices/${segment(id)}/activity/`,
-          { push_handle: pushHandle },
+        }),
+      unregisterDevice: async (id, signal) => {
+        await api.delete("/notifications/devices/{device_id}/", {
+          path: { device_id: id },
           signal,
-        ),
+        });
+      },
+      registerActivity: async (id, pushHandle, signal) => {
+        await api.put("/notifications/devices/{device_id}/activity/", {
+          path: { device_id: id },
+          body: { push_handle: pushHandle },
+          signal,
+        });
+      },
       activity: (id, signal) =>
-        api.get<AgentActivitySnapshot>(
-          `/notifications/devices/${segment(id)}/activity/`,
+        api.get("/notifications/devices/{device_id}/activity/", {
+          path: { device_id: id },
           signal,
-        ),
+        }),
     },
     auth: {
       async login(email, password) {
-        const tokens = await api.post<TokenPair>("/auth/login/", {
-          email,
-          password,
+        const tokens = await api.post("/auth/login/", {
+          body: { email, password },
         });
         await options.setTokens(tokens);
         api.notifyTokensChanged();
         return tokens;
       },
-      me: (signal) => api.get<AuthUser>("/auth/me/", signal),
+      me: (signal) => api.get("/auth/me/", { signal }),
     },
     workspaces: {
       list: (runnerId, signal) =>
-        api.get<Workspace[]>(
-          `/workspaces/${runnerId ? `?runner_id=${encodeURIComponent(runnerId)}` : ""}`,
+        api.get("/workspaces/", {
+          query: runnerId ? { runner_id: runnerId } : {},
           signal,
-        ),
+        }),
       get: (workspaceId, signal) =>
-        api.get<Workspace>(`/workspaces/${segment(workspaceId)}/`, signal),
+        api.get("/workspaces/{workspace_id}/", {
+          path: { workspace_id: workspaceId },
+          signal,
+        }),
       create: (data, signal) => {
         const { image_id: imageId, ...rest } = data;
-        return api.post<WorkspaceCreateResult>(
-          "/workspaces/",
-          { ...rest, image_instance_id: imageId },
+        return api.post("/workspaces/", {
+          body: { ...rest, image_instance_id: imageId },
           signal,
-        );
+        });
       },
       update: (workspaceId, data, signal) =>
-        api.patch<WorkspaceUpdateResult>(
-          `/workspaces/${segment(workspaceId)}/`,
-          data,
+        api.patch("/workspaces/{workspace_id}/", {
+          path: { workspace_id: workspaceId },
+          body: data,
           signal,
-        ),
+        }),
       delete: (workspaceId, signal) =>
-        api.delete<WorkspaceTask>(
-          `/workspaces/${segment(workspaceId)}/`,
+        api.delete("/workspaces/{workspace_id}/", {
+          path: { workspace_id: workspaceId },
           signal,
-        ),
+        }),
       stop: (workspaceId, signal) =>
-        api.post<WorkspaceTask>(
-          `/workspaces/${segment(workspaceId)}/stop/`,
-          undefined,
+        api.post("/workspaces/{workspace_id}/stop/", {
+          path: { workspace_id: workspaceId },
           signal,
-        ),
+        }),
       resume: (workspaceId, signal) =>
-        api.post<WorkspaceTask>(
-          `/workspaces/${segment(workspaceId)}/resume/`,
-          undefined,
+        api.post("/workspaces/{workspace_id}/resume/", {
+          path: { workspace_id: workspaceId },
           signal,
-        ),
+        }),
       recreate: (workspaceId, imageId, signal) =>
-        api.post<WorkspaceRecreateResult>(
-          `/workspaces/${segment(workspaceId)}/recreate/`,
-          { image_id: imageId },
+        api.post("/workspaces/{workspace_id}/recreate/", {
+          path: { workspace_id: workspaceId },
+          body: { image_id: imageId },
           signal,
-        ),
+        }),
       captureImage: (workspaceId, data, signal) =>
-        api.post<ImageCaptureResult>(
-          `/workspaces/${segment(workspaceId)}/image-instances/`,
-          data,
+        api.post("/workspaces/{workspace_id}/image-instances/", {
+          path: { workspace_id: workspaceId },
+          body: data,
           signal,
-        ),
+        }),
     },
     runners: createRunnersApi(() => api),
     plugins: createPluginsApi(() => api),

@@ -19,7 +19,6 @@ import type {
   DeletionTarget,
   RunnerStorageGeneration,
 } from '@opencuria/client/types/runners'
-import { RunnerStatus } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 import { useRunnerStorage } from '@/composables/useRunnerStorage'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
@@ -72,7 +71,7 @@ const busy = ref(false)
 const cockpit = ref<HTMLElement | null>(null)
 const scanBusy = ref(false)
 const actionError = ref('')
-const online = computed(() => props.runner.status === RunnerStatus.ONLINE)
+const online = computed(() => props.runner.status === 'online')
 const now = useNow({ interval: 15_000 })
 const confirmedRuntimes = computed(() =>
   (data.value?.runtimes ?? []).map((runtime) => {

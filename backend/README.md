@@ -26,6 +26,11 @@ Each app keeps `api` (routing, validation) → services → repositories (ORM on
 .venv/bin/pyright --pythonpath .venv/bin/python
 ```
 
+The REST contract `../contracts/openapi.json` is generated from the Ninja API and
+checked by `config/tests/test_openapi.py`; after changing an endpoint or schema run
+`.venv/bin/python manage.py export_openapi`, then `npm run generate:openapi` at the
+repository root for the client types.
+
 PostgreSQL-only concurrency tests skip on SQLite. Codex engine tests against the
 pinned runtime (Linux, from the repository root) skip without its artifacts:
 

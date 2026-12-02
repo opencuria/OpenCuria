@@ -6,8 +6,7 @@ import { Button } from '@/components/ui/button'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 import { useProcessesStore } from '@/stores/processes'
-import { ProcessKind, ProcessStatus } from '@/types'
-import type { WorkspaceProcess } from '@/types'
+import type { WorkspaceProcess } from '@opencuria/client/types/workspaces'
 
 const emit = defineEmits<{
   close: []
@@ -25,12 +24,12 @@ function statusVariant(
   status: WorkspaceProcess['status'],
 ): 'secondary' | 'outline' | 'destructive' | 'default' {
   switch (status) {
-    case ProcessStatus.RUNNING:
+    case 'running':
       return 'secondary'
-    case ProcessStatus.EXITED:
+    case 'exited':
       return 'outline'
-    case ProcessStatus.KILLED:
-    case ProcessStatus.FAILED:
+    case 'killed':
+    case 'failed':
       return 'destructive'
     default:
       return 'outline'
@@ -38,7 +37,7 @@ function statusVariant(
 }
 
 function isRunning(process: WorkspaceProcess): boolean {
-  return process.status === ProcessStatus.RUNNING
+  return process.status === 'running'
 }
 
 function displayStatus(process: WorkspaceProcess): string {
@@ -50,7 +49,7 @@ function hasStarted(process: WorkspaceProcess): boolean {
 }
 
 function isTemp(process: WorkspaceProcess): boolean {
-  return process.kind === ProcessKind.TEMP
+  return process.kind === 'temp'
 }
 
 function displayName(process: WorkspaceProcess): string {

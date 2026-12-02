@@ -3,7 +3,11 @@
 import { ref } from 'vue'
 
 import { activeOrganizationId } from '@/lib/storedSession'
-import type { Workspace, WorkspaceDetail, WorkspaceOperation, WorkspaceStatus } from '@/types'
+import type {
+  Workspace,
+  WorkspaceOperation,
+  WorkspaceStatus,
+} from '@opencuria/client/types/workspaces'
 
 export type PendingWorkspaceOperationType = 'create' | 'start' | 'stop' | 'remove'
 
@@ -27,7 +31,7 @@ export function requestContext(): string {
 
 export function createWorkspaceState() {
   const workspaces = ref<Workspace[]>([])
-  const activeWorkspace = ref<WorkspaceDetail | null>(null)
+  const activeWorkspace = ref<Workspace | null>(null)
   const loading = ref(false)
   /** True once the list loaded for the active organization; polls then refresh silently. */
   const loaded = ref(false)

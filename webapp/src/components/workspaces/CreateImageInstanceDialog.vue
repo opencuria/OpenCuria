@@ -25,7 +25,6 @@ import {
 import CaptureTargetFields from '@/components/images/CaptureTargetFields.vue'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
-import { WorkspaceStatus } from '@/types'
 import { NEW_IMAGE } from '@opencuria/chat-core/imageVersions'
 
 const workspaceStore = useWorkspaceStore()
@@ -44,17 +43,15 @@ const snappableWorkspaces = computed(() =>
     return (
       !w.intervention_required &&
       !workspaceStore.isWorkspaceTransitioning(w.id) &&
-      (w.status === WorkspaceStatus.RUNNING || !w.credentials_present) &&
-      (w.status === WorkspaceStatus.RUNNING || w.status === WorkspaceStatus.STOPPED)
+      (w.status === 'running' || !w.credentials_present) &&
+      (w.status === 'running' || w.status === 'stopped')
     )
   }),
 )
 
 const blockedByCredentials = computed(() =>
   workspaceStore.workspaces.some(
-    (w) =>
-      w.credentials_present &&
-      (w.status === WorkspaceStatus.RUNNING || w.status === WorkspaceStatus.STOPPED),
+    (w) => w.credentials_present && (w.status === 'running' || w.status === 'stopped'),
   ),
 )
 

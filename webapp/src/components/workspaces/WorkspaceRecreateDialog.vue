@@ -29,7 +29,7 @@ import {
   workspaceRecreateOptions,
 } from '@opencuria/chat-core/imageVersions'
 import { useWorkspaceStore } from '@/stores/workspaces'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const props = defineProps<{
   workspace: Workspace

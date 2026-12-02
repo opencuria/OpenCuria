@@ -90,7 +90,7 @@ describe("API authentication and errors", () => {
         jsonResponse({ detail: "conflict", code: "conflict" }, 409),
       ),
     );
-    await expect(client.api.get("/thing")).rejects.toMatchObject({
+    await expect(client.api.get("/runners/")).rejects.toMatchObject({
       name: "ApiRequestError",
       status: 409,
       code: "conflict",
@@ -167,7 +167,7 @@ describe("API authentication and errors", () => {
             refresh_token: "new-refresh",
           });
         }
-        if (url.endsWith("/slow/")) {
+        if (url.endsWith("/runners/")) {
           oldRequestCount += 1;
           return oldRequestCount === 1
             ? delayed.promise
@@ -181,10 +181,10 @@ describe("API authentication and errors", () => {
     ) as typeof globalThis.fetch;
     const setup = clientOptions();
     const client = setup.create(fetch);
-    const late401 = client.api.get("/slow/");
+    const late401 = client.api.get("/runners/");
     await Promise.resolve();
     await Promise.resolve();
-    await expect(client.api.get("/refresh-trigger/")).resolves.toEqual({
+    await expect(client.api.get("/workspaces/")).resolves.toEqual({
       ok: true,
     });
     delayed.resolve(jsonResponse({ detail: "old token expired" }, 401));
@@ -227,12 +227,14 @@ describe("API authentication and errors", () => {
       jsonResponse({}),
     ) as typeof globalThis.fetch;
     const client = clientOptions().create(fetch);
+    // Typed callers cannot name such paths; untyped JavaScript still can.
+    const untyped = (path: string) => client.api.get(path as "/workspaces/");
     await expect(
-      client.api.get("https://attacker.example/steal"),
+      untyped("https://attacker.example/steal"),
     ).rejects.toMatchObject({ code: "invalid_path" });
-    await expect(
-      client.api.get("//attacker.example/steal"),
-    ).rejects.toMatchObject({ code: "invalid_path" });
+    await expect(untyped("//attacker.example/steal")).rejects.toMatchObject({
+      code: "invalid_path",
+    });
     expect(fetch).not.toHaveBeenCalled();
   });
 

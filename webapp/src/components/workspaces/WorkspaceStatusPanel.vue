@@ -10,8 +10,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { HardDrive } from '@lucide/vue'
 import type { VmSystemMetrics } from '@opencuria/client/types/runners'
-import type { Workspace } from '@/types'
-import { WorkspaceStatus } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { Button } from '@/components/ui/button'
 import UsageMeter from '@/components/common/UsageMeter.vue'
 import WorkspaceGuestBadge from './WorkspaceGuestBadge.vue'
@@ -44,9 +43,7 @@ const LIVE_METRICS_MAX_AGE_MS = 3 * 60 * 1000
 
 const vmMetrics = ref<VmSystemMetrics | null>(null)
 
-const isRunning = computed(
-  () => props.workspace.status === WorkspaceStatus.RUNNING && !props.runnerOffline,
-)
+const isRunning = computed(() => props.workspace.status === 'running' && !props.runnerOffline)
 const disk = computed(() => {
   if (!props.workspace.disk_usage) return null
   const view = describeDiskUsage(props.workspace.disk_usage)

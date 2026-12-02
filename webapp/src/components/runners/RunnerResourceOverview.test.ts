@@ -5,7 +5,6 @@ import type {
   RunnerSystemMetrics,
   RunnerStorageRuntime,
 } from '@opencuria/client/types/runners'
-import { RunnerStatus } from '@/types'
 import { getRunnerMetricsHistory, getRunnerMetricsLatest } from '@/services/runners.api'
 import RunnerResourceOverview from './RunnerResourceOverview.vue'
 
@@ -16,7 +15,7 @@ vi.mock('@/services/runners.api', () => ({
 const timestamp = '2026-10-03T00:00:00Z'
 const runner = {
   id: 'a',
-  status: RunnerStatus.ONLINE,
+  status: 'online',
   qemu_max_active_vcpus: 8,
   qemu_max_active_memory_mb: null,
   qemu_max_active_disk_size_gb: 50,
@@ -100,7 +99,7 @@ describe('RunnerResourceOverview', () => {
   })
 
   it('fetches last-known samples offline and mutes their utilization', async () => {
-    const wrapper = overview({ ...runner, status: RunnerStatus.OFFLINE })
+    const wrapper = overview({ ...runner, status: 'offline' })
     await flushPromises()
     expect(latest).toHaveBeenCalledWith('a')
     expect(wrapper.text()).toContain('70.0%')
@@ -123,7 +122,7 @@ describe('RunnerResourceOverview', () => {
     expect(wrapper.emitted('sample')?.slice(-1)[0]).toEqual([sample])
     await vi.advanceTimersByTimeAsync(60_000)
     expect(wrapper.emitted('sample')?.slice(-1)[0]).toEqual([null])
-    await wrapper.setProps({ runner: { ...runner, status: RunnerStatus.OFFLINE } })
+    await wrapper.setProps({ runner: { ...runner, status: 'offline' } })
     expect(wrapper.emitted('sample')?.slice(-1)[0]).toEqual([null])
   })
 

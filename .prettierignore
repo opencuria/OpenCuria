@@ -4,3 +4,5 @@ mobile/expo-env.d.ts
 mobile/modules/*/android/build/
 mobile/modules/*/android/.gradle/
 **/coverage/
+# Generated contract modules (the generated-files glob of eslint.shared.ts).
+**/generated/**

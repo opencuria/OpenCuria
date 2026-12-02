@@ -1,6 +1,6 @@
 /** The signed-in session as kept in browser storage, shared by the auth store and the transports. */
 
-import type { TokenPair } from '@/types'
+import type { TokenPair } from '@opencuria/client/types/account'
 import { STORED, readStored, removeStored, writeStored } from '@/lib/browserStorage'
 
 export function accessToken(): string | null {

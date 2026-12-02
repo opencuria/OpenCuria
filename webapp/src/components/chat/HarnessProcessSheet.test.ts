@@ -6,7 +6,7 @@ import { ref } from 'vue'
 import HarnessProcessSheet from './HarnessProcessSheet.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 import { useProcessesStore } from '@/stores/processes'
-import { ProcessKind, ProcessStatus, type WorkspaceProcess } from '@/types'
+import type { WorkspaceProcess } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
 
 vi.mock('vue-sonner', () => ({
@@ -39,10 +39,10 @@ function makeProcess(overrides: Partial<WorkspaceProcess> = {}): WorkspaceProces
     workdir: overrides.workdir ?? '/workspace',
     pid: overrides.pid ?? 4242,
     log_path: overrides.log_path ?? '.opencuria/processes/process-1.log',
-    status: overrides.status ?? ProcessStatus.RUNNING,
+    status: overrides.status ?? 'running',
     exit_code: overrides.exit_code ?? null,
     run_count: overrides.run_count ?? 1,
-    kind: overrides.kind ?? ProcessKind.PERSISTENT,
+    kind: overrides.kind ?? 'persistent',
     started_at: overrides.started_at ?? '2026-09-06T10:00:00.000Z',
     ended_at: overrides.ended_at ?? null,
     updated_at: overrides.updated_at ?? '2026-09-06T10:00:00.000Z',
@@ -83,7 +83,7 @@ describe('HarnessProcessSheet', () => {
   it('shows Not started and only start/delete for imported process definitions', () => {
     const store = useProcessesStore()
     store.processesByWorkspace['workspace-1'] = [
-      makeProcess({ status: ProcessStatus.EXITED, run_count: 0, pid: null, log_path: '' }),
+      makeProcess({ status: 'exited', run_count: 0, pid: null, log_path: '' }),
     ]
     const wrapper = mountSheet()
     expect(wrapper.text()).toContain('Not started')
@@ -97,7 +97,7 @@ describe('HarnessProcessSheet', () => {
 
   it('shows restart + stop + delete and hides start for running processes', () => {
     const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess({ status: ProcessStatus.RUNNING })]
+    store.processesByWorkspace['workspace-1'] = [makeProcess({ status: 'running' })]
     const wrapper = mountSheet()
     expect(wrapper.find('[data-testid="composer-process-start"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="composer-process-stop"]').exists()).toBe(true)
@@ -107,9 +107,7 @@ describe('HarnessProcessSheet', () => {
 
   it('marks temp processes and allows only stop for them', () => {
     const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [
-      makeProcess({ kind: ProcessKind.TEMP, status: ProcessStatus.RUNNING }),
-    ]
+    store.processesByWorkspace['workspace-1'] = [makeProcess({ kind: 'temp', status: 'running' })]
     const wrapper = mountSheet()
     expect(wrapper.find('[data-testid="composer-process-temp"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="composer-process-stop"]').exists()).toBe(true)
@@ -121,10 +119,10 @@ describe('HarnessProcessSheet', () => {
   it('starts a not-yet-run process via the restart endpoint', async () => {
     const store = useProcessesStore()
     store.processesByWorkspace['workspace-1'] = [
-      makeProcess({ status: ProcessStatus.EXITED, run_count: 0, pid: null, log_path: '' }),
+      makeProcess({ status: 'exited', run_count: 0, pid: null, log_path: '' }),
     ]
     vi.mocked(workspacesApi.restartProcess).mockResolvedValue(
-      makeProcess({ status: ProcessStatus.RUNNING, run_count: 1 }),
+      makeProcess({ status: 'running', run_count: 1 }),
     )
     const wrapper = mountSheet()
     await wrapper.find('[data-testid="composer-process-start"]').trigger('click')

@@ -1,18 +1,18 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { WorkspaceOperation, WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { getWorkspaceActionAvailability } from '@opencuria/chat-core/workspaceLifecycle'
 
 const states: [WorkspaceStatus, string[]][] = [
-  [WorkspaceStatus.CREATING, []],
-  [WorkspaceStatus.RUNNING, ['stop', 'edit', 'capture', 'reset', 'remove']],
-  [WorkspaceStatus.STOPPED, ['start', 'edit', 'capture', 'reset', 'remove']],
-  [WorkspaceStatus.FAILED, ['edit', 'reset', 'remove']],
-  [WorkspaceStatus.PENDING_DELETION, []],
-  [WorkspaceStatus.DELETING, []],
-  [WorkspaceStatus.DELETED, []],
-  [WorkspaceStatus.DELETE_FAILED, ['remove']],
+  ['creating', []],
+  ['running', ['stop', 'edit', 'capture', 'reset', 'remove']],
+  ['stopped', ['start', 'edit', 'capture', 'reset', 'remove']],
+  ['failed', ['edit', 'reset', 'remove']],
+  ['pending_deletion', []],
+  ['deleting', []],
+  ['deleted', []],
+  ['delete_failed', ['remove']],
 ]
 let index = 0
 const cases = states.flatMap(([status, onlineActions]) =>
@@ -54,26 +54,26 @@ describe('canonical lifecycle state/action matrix', () => {
         .map(([action]) => action),
     ).toEqual(row.enabled)
     expect(store.canUseWorkspace(workspace.id)).toBe(
-      row.status === WorkspaceStatus.RUNNING && row.runner_online && !row.intervention_required,
+      row.status === 'running' && row.runner_online && !row.intervention_required,
     )
     if (row.intervention_required)
       expect(store.getWorkspaceTransitionLabel(workspace.id)).toBe('Checking state')
   })
 
   it.each([
-    ['F033', WorkspaceOperation.CREATING, 'Creating…'],
-    ['F034', WorkspaceOperation.STARTING, 'Starting…'],
-    ['F035', WorkspaceOperation.STOPPING, 'Stopping…'],
-    ['F036', WorkspaceOperation.RESTARTING, 'Restarting…'],
-    ['F037', WorkspaceOperation.REMOVING, 'Removing…'],
-    ['F038', WorkspaceOperation.CAPTURING_IMAGE, 'Capturing'],
-    ['F039', WorkspaceOperation.RESETTING, 'Resetting…'],
-    ['F040', WorkspaceOperation.UPDATING, 'Updating…'],
-    ['F041', WorkspaceOperation.SYNCHRONIZING_CREDENTIALS, 'Syncing credentials…'],
+    ['F033', 'creating', 'Creating…'],
+    ['F034', 'starting', 'Starting…'],
+    ['F035', 'stopping', 'Stopping…'],
+    ['F036', 'restarting', 'Restarting…'],
+    ['F037', 'removing', 'Removing…'],
+    ['F038', 'capturing_image', 'Capturing'],
+    ['F039', 'resetting', 'Resetting…'],
+    ['F040', 'updating', 'Updating…'],
+    ['F041', 'synchronizing_credentials', 'Syncing credentials…'],
   ] as const)('%s active %s blocks every mutation', (_id, active_operation, label) => {
     const workspace = {
       id: 'workspace-operation',
-      status: WorkspaceStatus.RUNNING,
+      status: 'running',
       runner_online: true,
       active_operation,
       base_image: { id: 'image-1' },

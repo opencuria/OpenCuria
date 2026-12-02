@@ -11,7 +11,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),

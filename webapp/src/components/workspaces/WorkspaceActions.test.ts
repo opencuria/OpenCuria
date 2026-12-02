@@ -1,7 +1,7 @@
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceActions from './WorkspaceActions.vue'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const mocks = vi.hoisted(() => ({
   isWorkspaceTransitioning: vi.fn(),
@@ -28,7 +28,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: 'workspace-1',
     runner_id: 'runner-1',
-    status: WorkspaceStatus.RUNNING,
+    status: 'running',
     active_operation: null,
     name: 'Workspace',
     qemu_vcpus: 2,
@@ -101,7 +101,7 @@ describe('WorkspaceActions menu', () => {
   it('F075 offers failed-deletion retry to ordinary users', async () => {
     mocks.auth.isAdmin = false
     vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const { wrapper } = mountActions({ status: WorkspaceStatus.DELETE_FAILED })
+    const { wrapper } = mountActions({ status: 'delete_failed' })
     await openMenu(wrapper)
     const retry = menuItem('Retry removal')
     expect(retry.attributes('data-disabled')).toBeUndefined()
@@ -122,7 +122,7 @@ describe('WorkspaceActions menu', () => {
   })
   it('F077 hides controls for a fully deleted workspace', () => {
     mocks.isWorkspaceTransitioning.mockReturnValue(true)
-    const { wrapper } = mountActions({ status: WorkspaceStatus.DELETED })
+    const { wrapper } = mountActions({ status: 'deleted' })
     expect(wrapper.find('button').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Working')
   })
@@ -147,7 +147,7 @@ describe('WorkspaceActions menu', () => {
     expect(mocks.removeWorkspace).toHaveBeenCalledWith('workspace-1')
   })
   it('blocks capture when stopped credentials remain on disk', async () => {
-    const { wrapper } = mountActions({ status: WorkspaceStatus.STOPPED, credentials_present: true })
+    const { wrapper } = mountActions({ status: 'stopped', credentials_present: true })
     await openMenu(wrapper)
     const capture = menuItem('Capture image')
     expect(capture.attributes('data-disabled')).toBeDefined()
@@ -156,7 +156,7 @@ describe('WorkspaceActions menu', () => {
     expect(wrapper.emitted('captureImage')).toBeUndefined()
   })
   it('allows capture of a stopped workspace after credentials have been removed', async () => {
-    const { wrapper } = mountActions({ status: WorkspaceStatus.STOPPED })
+    const { wrapper } = mountActions({ status: 'stopped' })
     await openMenu(wrapper)
     expect(menuItem('Capture image').attributes('data-disabled')).toBeUndefined()
     await menuItem('Capture image').trigger('click')

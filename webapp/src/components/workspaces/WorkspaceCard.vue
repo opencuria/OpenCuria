@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { WorkspaceStatus } from '@/types'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { AlertTriangle, Container, Loader2, WifiOff } from '@lucide/vue'
@@ -52,7 +51,7 @@ const transitionLabel = computed(() =>
   workspaceStore.getWorkspaceTransitionLabel(props.workspace.id),
 )
 const isRunnerOfflineState = computed(
-  () => !props.workspace.runner_online && props.workspace.status !== WorkspaceStatus.DELETED,
+  () => !props.workspace.runner_online && props.workspace.status !== 'deleted',
 )
 
 const statusVariant = computed(() => {
@@ -64,16 +63,16 @@ const statusVariant = computed(() => {
     return 'secondary'
   }
   switch (props.workspace.status) {
-    case WorkspaceStatus.RUNNING:
+    case 'running':
       return 'secondary'
-    case WorkspaceStatus.CREATING:
+    case 'creating':
       return 'outline'
-    case WorkspaceStatus.STOPPED:
+    case 'stopped':
       return 'secondary'
-    case WorkspaceStatus.FAILED:
-    case WorkspaceStatus.DELETE_FAILED:
+    case 'failed':
+    case 'delete_failed':
       return 'destructive'
-    case WorkspaceStatus.DELETED:
+    case 'deleted':
       return 'secondary'
     default:
       return 'secondary'
@@ -86,10 +85,10 @@ const showStatusSpinner = computed(
     !isRunnerOfflineState.value &&
     !props.workspace.intervention_required &&
     (Boolean(transitionLabel.value) ||
-      (props.workspace.status === WorkspaceStatus.RUNNING && props.workspace.has_active_session)),
+      (props.workspace.status === 'running' && props.workspace.has_active_session)),
 )
 const imminentAutoStopLabel = computed(() => {
-  if (!props.workspace.auto_stop_at || props.workspace.status !== WorkspaceStatus.RUNNING) {
+  if (!props.workspace.auto_stop_at || props.workspace.status !== 'running') {
     return null
   }
   const remainingMs = new Date(props.workspace.auto_stop_at).getTime() - Date.now()
@@ -101,12 +100,12 @@ const imminentAutoStopLabel = computed(() => {
 
 const disk = computed(() => {
   const usage = props.workspace.disk_usage
-  if (!usage || props.workspace.status === WorkspaceStatus.DELETED) {
+  if (!usage || props.workspace.status === 'deleted') {
     return null
   }
   const view = describeDiskUsage(usage)
   const measured =
-    props.workspace.status !== WorkspaceStatus.RUNNING || isDiskUsageStale(usage)
+    props.workspace.status !== 'running' || isDiskUsageStale(usage)
       ? ` · measured ${formatRelativeTime(usage.observed_at)}`
       : ''
   return {
@@ -133,14 +132,13 @@ const disk = computed(() => {
               'flex size-10 shrink-0 items-center justify-center rounded-xl',
               isRunnerOfflineState
                 ? 'bg-muted text-muted-foreground'
-                : workspace.status === WorkspaceStatus.RUNNING
+                : workspace.status === 'running'
                   ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                  : workspace.status === WorkspaceStatus.CREATING
+                  : workspace.status === 'creating'
                     ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                    : workspace.status === WorkspaceStatus.FAILED ||
-                        workspace.status === WorkspaceStatus.DELETE_FAILED
+                    : workspace.status === 'failed' || workspace.status === 'delete_failed'
                       ? 'bg-destructive/10 text-destructive'
-                      : workspace.status === WorkspaceStatus.DELETED
+                      : workspace.status === 'deleted'
                         ? 'bg-muted/50 text-muted-foreground/50'
                         : 'bg-muted text-muted-foreground',
             ]"
@@ -204,7 +202,7 @@ const disk = computed(() => {
             :class="
               !isRunnerOfflineState &&
               !workspace.intervention_required &&
-              workspace.status === WorkspaceStatus.RUNNING &&
+              workspace.status === 'running' &&
               !transitionLabel
                 ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
                 : ''
@@ -215,7 +213,7 @@ const disk = computed(() => {
             <WifiOff v-else-if="isRunnerOfflineState" :size="10" />
             <Loader2 v-else-if="showStatusSpinner" :size="10" class="animate-spin" />
             <span
-              v-else-if="workspace.status === WorkspaceStatus.RUNNING"
+              v-else-if="workspace.status === 'running'"
               class="size-1.5 shrink-0 rounded-full bg-current"
             />
             <span class="truncate">{{ statusLabel }}</span>

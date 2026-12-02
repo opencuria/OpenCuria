@@ -4,7 +4,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ChatHomeView from './ChatHomeView.vue'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { clearComposerTransition, isComposerTransitionPending } from '@/lib/composerTransition'
 import { subscribeToWorkspace } from '@/services/socket'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
@@ -15,11 +15,7 @@ const workspaceStore = {
   },
   canUseWorkspace(id: string): boolean {
     const w = this.workspaces.find((w) => w.id === id)
-    return Boolean(
-      w?.status === WorkspaceStatus.RUNNING &&
-      w.runner_online &&
-      !this.isWorkspaceTransitioning(id),
-    )
+    return Boolean(w?.status === 'running' && w.runner_online && !this.isWorkspaceTransitioning(id))
   },
   workspaces: [] as Workspace[],
   loaded: true,
@@ -132,7 +128,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: 'ws-1',
     runner_id: 'runner-1',
-    status: WorkspaceStatus.RUNNING,
+    status: 'running',
     active_operation: null,
     name: 'Alpha',
     qemu_vcpus: 2,

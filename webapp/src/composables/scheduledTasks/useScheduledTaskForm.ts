@@ -16,7 +16,7 @@ import {
   type ScheduleDraft,
 } from '@opencuria/chat-core/scheduleDrafts'
 import type { ScheduledTaskPrefill } from '@/stores/scheduledTasks'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 /** Editable fields of a scheduled task; the schedule is a draft. */
 export interface ScheduledTaskForm {

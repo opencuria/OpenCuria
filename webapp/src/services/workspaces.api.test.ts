@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { apiUrl, type UntypedCallOptions } from '@opencuria/client/restContract'
 import { get, post } from './api'
 import {
   copyDesktopSelectionDuringGesture,
@@ -30,23 +31,31 @@ vi.mock('./api', () => {
 })
 
 beforeEach(() => vi.clearAllMocks())
+
+/** The request URL and body of the `index`-th call of a mocked transport method. */
+function sent(method: typeof get | typeof post, index = 0) {
+  const call: unknown[] = vi.mocked(method).mock.calls[index] ?? []
+  const [path, options = {}] = call as [string, UntypedCallOptions | undefined]
+  return { url: apiUrl(path, options), body: options.body, signal: options.signal }
+}
+
 describe('workspace paths', () => {
   it('keeps plain ids readable', () => {
     getWorkspace('ws-1')
     stopProcess('ws-1', 'proc-1')
-    expect(get).toHaveBeenCalledWith('/workspaces/ws-1/')
-    expect(post).toHaveBeenCalledWith('/workspaces/ws-1/processes/proc-1/stop/')
+    expect(sent(get).url).toBe('/workspaces/ws-1/')
+    expect(sent(post).url).toBe('/workspaces/ws-1/processes/proc-1/stop/')
   })
 
   it('cannot be steered to other API paths by a crafted route id', () => {
     // `/workspaces/..%2Fapi-keys%2F%3F` reaches the view as this id.
     getWorkspace('../api-keys/?')
     startTerminal('../workspaces/other/stop/?', 80, 24)
-    expect(get).toHaveBeenCalledWith('/workspaces/..%2Fapi-keys%2F%3F/')
-    expect(post).toHaveBeenCalledWith(
-      '/workspaces/..%2Fworkspaces%2Fother%2Fstop%2F%3F/terminal/',
-      { cols: 80, rows: 24, client_id: undefined },
-    )
+    expect(sent(get).url).toBe('/workspaces/..%2Fapi-keys%2F%3F/')
+    expect(sent(post)).toMatchObject({
+      url: '/workspaces/..%2Fworkspaces%2Fother%2Fstop%2F%3F/terminal/',
+      body: { cols: 80, rows: 24 },
+    })
   })
 })
 
@@ -56,19 +65,17 @@ describe('desktop viewer transport', () => {
     startDesktop('ws', intent)
     stopDesktop('ws', intent)
     renewDesktop('ws', intent)
-    expect(post).toHaveBeenNthCalledWith(1, '/workspaces/ws/desktop/', intent, undefined)
-    expect(post).toHaveBeenNthCalledWith(2, '/workspaces/ws/desktop/stop/', intent, undefined)
-    expect(post).toHaveBeenNthCalledWith(3, '/workspaces/ws/desktop/renew/', intent, undefined)
+    expect([0, 1, 2].map((index) => sent(post, index))).toEqual([
+      { url: '/workspaces/ws/desktop/', body: intent, signal: undefined },
+      { url: '/workspaces/ws/desktop/stop/', body: intent, signal: undefined },
+      { url: '/workspaces/ws/desktop/renew/', body: intent, signal: undefined },
+    ])
   })
   it('associates own status but allows unaffiliated observers', () => {
     getDesktopStatus('ws', intent.viewer_client_id)
     getDesktopStatus('ws')
-    expect(get).toHaveBeenNthCalledWith(
-      1,
-      '/workspaces/ws/desktop/status/?viewer_client_id=client-id',
-      undefined,
-    )
-    expect(get).toHaveBeenNthCalledWith(2, '/workspaces/ws/desktop/status/', undefined)
+    expect(sent(get, 0).url).toBe('/workspaces/ws/desktop/status/?viewer_client_id=client-id')
+    expect(sent(get, 1).url).toBe('/workspaces/ws/desktop/status/')
   })
 })
 

@@ -251,12 +251,11 @@ function formRequirements(
   return [...byKey.values()];
 }
 
-/** Normalize the form into a create payload. */
-export function formToCreateIn(form: PluginFormModel): PluginCreateIn {
+/** The fields a create and an update payload share. */
+function formPayload(form: PluginFormModel) {
   return {
     name: form.name.trim(),
     slug: "",
-    scope: form.scope,
     description: form.description.trim(),
     skills: form.skills.map(skillToIn),
     mcp_servers: form.mcps.map(mcpToIn),
@@ -264,15 +263,12 @@ export function formToCreateIn(form: PluginFormModel): PluginCreateIn {
   };
 }
 
+/** Normalize the form into a create payload. */
+export function formToCreateIn(form: PluginFormModel): PluginCreateIn {
+  return { ...formPayload(form), scope: form.scope };
+}
+
 /** Normalize the form into an update payload (lists replace fully). */
 export function formToUpdateIn(form: PluginFormModel): PluginUpdateIn {
-  const create = formToCreateIn(form);
-  return {
-    name: create.name,
-    slug: create.slug,
-    description: create.description,
-    skills: create.skills,
-    mcp_servers: create.mcp_servers,
-    credential_requirements: create.credential_requirements,
-  };
+  return formPayload(form);
 }

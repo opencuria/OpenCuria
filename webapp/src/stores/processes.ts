@@ -9,8 +9,8 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-import type { ProcessRemovedEvent, ProcessStatusChangedEvent, WorkspaceProcess } from '@/types'
-import { ProcessKind } from '@/types'
+import type { ProcessRemovedEvent, ProcessStatusChangedEvent } from '@/types'
+import type { WorkspaceProcess } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
 import { useWorkspaceStore } from './workspaces'
 import { useNotificationStore } from './notifications'
@@ -298,7 +298,7 @@ export const useProcessesStore = defineStore('processes', () => {
             : (current.ended_at ?? new Date().toISOString()),
         updated_at: new Date().toISOString(),
       }
-      if (next.kind === ProcessKind.TEMP && nextStatus !== 'running') {
+      if (next.kind === 'temp' && nextStatus !== 'running') {
         // Finished temps vanish from the user list at once (DB rows are
         // kept for the agent); the agent cleanup also stops them.
         removeFromList(event.workspace_id, event.process_id)

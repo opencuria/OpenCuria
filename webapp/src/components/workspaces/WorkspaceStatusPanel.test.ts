@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import WorkspaceStatusPanel from './WorkspaceStatusPanel.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { type RunnerSystemMetrics } from '@opencuria/client/types/runners'
 
 vi.mock('@/services/runners.api', () => ({ getRunnerMetricsLatest: vi.fn() }))
@@ -15,7 +15,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: 'ws-1',
     runner_id: 'runner-1',
-    status: WorkspaceStatus.RUNNING,
+    status: 'running',
     qemu_vcpus: 2,
     qemu_memory_mb: 4096,
     qemu_disk_size_gb: 20,

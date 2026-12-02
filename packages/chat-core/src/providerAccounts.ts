@@ -5,60 +5,24 @@
  * stored values on update.
  */
 
+import type { components } from "./generated/openapi";
+
+type Schemas = components["schemas"];
+
 /** Providers with named accounts; `claude-agent` runs the Claude engine. */
-export type ProviderAccountProvider =
-  | "openrouter"
-  | "chatgpt"
-  | "amazon-bedrock"
-  | "openai-compatible"
-  | "claude-agent";
+export type ProviderAccountProvider = Schemas["ProviderAccountOut"]["provider"];
 
 /** Account metadata visible to the caller; secrets are never included. */
-export interface ProviderAccount {
-  id: string;
-  provider: ProviderAccountProvider;
-  label: string;
-  scope: "personal" | "organization";
-  connected: boolean;
-  is_active: boolean;
-  can_manage: boolean;
-  base_url?: string;
-  api_key_hint?: string;
-  account_id?: string;
-  region?: string;
-  auth_method?: string;
-  models?: string[];
-  auth_type?: "api_token" | "subscription_token" | string;
-}
+export type ProviderAccount = Schemas["ProviderAccountOut"];
 
 /** Create/update body; empty secrets keep the stored values on update. */
-export interface ProviderAccountInput {
-  label: string;
-  shared: boolean;
-  api_key?: string;
-  base_url?: string;
-  /** Manual model ids (OpenAI-compatible only); `[]` clears the list. */
-  models?: string[];
-  auth_method?: string;
-  region?: string;
-  access_key_id?: string;
-  secret_access_key?: string;
-  session_token?: string;
-  bearer_token?: string;
-  token?: string;
-  auth_type?: "api_token" | "subscription_token";
-}
+export type ProviderAccountInput = Schemas["ProviderAccountIn"];
 
-export interface ChatGptOAuthStatus {
-  status:
-    | "pending"
-    | "connected"
-    | "expired"
-    | "denied"
-    | "cancelled"
-    | "no_flow";
-  account_id?: string;
-}
+/** Device login state; `no_flow` when the server no longer knows the flow. */
+export type ChatGptOAuthStatus = Omit<
+  Schemas["ChatGPTOAuthStatusOut"],
+  "status"
+> & { status: Schemas["ChatGPTOAuthStatusOut"]["status"] | "no_flow" };
 
 export interface ProviderAccountInfo {
   id: ProviderAccountProvider;

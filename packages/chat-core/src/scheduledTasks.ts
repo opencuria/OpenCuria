@@ -2,81 +2,18 @@
  * Scheduled tasks shared by web and mobile: the REST DTOs, task validation,
  * one-time occurrences and run states. Editor drafts live in `scheduleDrafts`.
  */
-import type { HarnessId } from "./harness";
+import type { components } from "./generated/openapi";
 import { cronOccurrencesBetween, nextCronOccurrences } from "./scheduleCron";
 
-type ScheduleRecurrence = "once" | "daily" | "weekly" | "cron";
+type Schemas = components["schemas"];
 
-export interface ScheduledTask {
-  id: string;
-  name: string;
-  workspace_id: string;
-  prompt: string;
-  mode: "plan" | "build";
-  harness_id: HarnessId;
-  model: string;
-  reasoning_effort: string;
-  skill_ids: string[];
-  recurrence: ScheduleRecurrence;
-  weekdays: number[];
-  /** `;`-separated five-field cron expressions; only used by `cron`. */
-  cron_expression?: string;
-  /** Local YYYY-MM-DD date of the single run; only used by `once`. */
-  run_date?: string | null;
-  local_time: string;
-  timezone_name: string;
-  /** A `once` task turns itself off after its run. */
-  enabled: boolean;
-  /** A claimed or running dispatch, including a one-time task already disabled. */
-  is_running?: boolean;
-  next_run_at: string;
-  created_at: string;
-  updated_at: string;
-}
+export type ScheduledTask = Schemas["ScheduledTaskOut"];
 
-export interface ScheduledTaskInput {
-  name: string;
-  workspace_id: string;
-  prompt: string;
-  mode: "plan" | "build";
-  harness_id: HarnessId;
-  model: string;
-  reasoning_effort: string;
-  skill_ids: string[];
-  recurrence: ScheduleRecurrence;
-  weekdays: number[];
-  cron_expression?: string;
-  run_date?: string | null;
-  local_time: string;
-  timezone_name: string;
-  enabled: boolean;
-}
+export type ScheduledTaskInput = Schemas["ScheduledTaskIn"];
 
-export type ScheduledTaskPatch = Partial<ScheduledTaskInput>;
+export type ScheduledTaskPatch = Schemas["ScheduledTaskPatchIn"];
 
-export interface ScheduledTaskRun {
-  id: string;
-  scheduled_for: string;
-  /** `scheduled` or `manual` (Run now). */
-  trigger?: string;
-  /** The task's settings when the run was claimed. */
-  configuration_snapshot?: { workspace_id?: string; [key: string]: unknown };
-  status:
-    | "claimed"
-    | "running"
-    | "succeeded"
-    | "error"
-    | "skipped"
-    | "interrupted"
-    | string;
-  session_id: string | null;
-  started_at: string | null;
-  finished_at: string | null;
-  error: string;
-  reason: string;
-  assistant_finish: string;
-  assistant_error: string;
-}
+export type ScheduledTaskRun = Schemas["ScheduledTaskRunOut"];
 
 export const WEEKDAYS = [
   { value: 0, label: "Mon", full: "Monday" },
@@ -118,14 +55,16 @@ export function isValidTimeZone(value: string): boolean {
 }
 
 export function validateSchedule(
-  input: Pick<
-    ScheduledTaskInput,
-    | "name"
-    | "workspace_id"
-    | "prompt"
-    | "recurrence"
-    | "weekdays"
-    | "timezone_name"
+  input: Required<
+    Pick<
+      ScheduledTaskInput,
+      | "name"
+      | "workspace_id"
+      | "prompt"
+      | "recurrence"
+      | "weekdays"
+      | "timezone_name"
+    >
   >,
 ): ScheduleValidation {
   const errors: ScheduleValidation["errors"] = {};
@@ -289,7 +228,7 @@ export function scheduleRunWorkspaceId(
   run: Pick<ScheduledTaskRun, "configuration_snapshot">,
   task: Pick<ScheduledTask, "workspace_id">,
 ): string {
-  const snapshot = run.configuration_snapshot?.workspace_id;
+  const snapshot = run.configuration_snapshot["workspace_id"];
   return typeof snapshot === "string" && snapshot
     ? snapshot
     : task.workspace_id;

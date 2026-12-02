@@ -3,7 +3,6 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import CommandPalette from './CommandPalette.vue'
-import { WorkspaceStatus } from '@/types'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const routerPush = vi.fn()
@@ -51,7 +50,7 @@ const workspaceStore = {
     {
       id: 'ws-1',
       name: 'Alpha workspace',
-      status: WorkspaceStatus.RUNNING,
+      status: 'running',
       runner_online: true,
       last_activity_at: new Date().toISOString(),
       has_active_session: false,
@@ -60,7 +59,7 @@ const workspaceStore = {
     {
       id: 'ws-2',
       name: 'Beta workspace',
-      status: WorkspaceStatus.RUNNING,
+      status: 'running',
       runner_online: true,
       last_activity_at: new Date().toISOString(),
       has_active_session: false,

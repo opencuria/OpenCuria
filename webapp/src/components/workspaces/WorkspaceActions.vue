@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { WorkspaceStatus } from '@/types'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { Button } from '@/components/ui/button'
 import {
   Square,
@@ -55,44 +54,32 @@ const transitionLabel = computed(() =>
   workspaceStore.getWorkspaceTransitionLabel(props.workspace.id),
 )
 const isRunnerOfflineState = computed(
-  () => !props.workspace.runner_online && props.workspace.status !== WorkspaceStatus.DELETED,
+  () => !props.workspace.runner_online && props.workspace.status !== 'deleted',
 )
 const actions = computed(() =>
   getWorkspaceActionAvailability(props.workspace, isTransitioning.value),
 )
 
-const canStop = computed(
-  () => !isRunnerOfflineState.value && props.workspace.status === WorkspaceStatus.RUNNING,
-)
-const canResume = computed(
-  () => isRunnerOfflineState.value || props.workspace.status === WorkspaceStatus.STOPPED,
-)
+const canStop = computed(() => !isRunnerOfflineState.value && props.workspace.status === 'running')
+const canResume = computed(() => isRunnerOfflineState.value || props.workspace.status === 'stopped')
 const canRemove = computed(() =>
-  [
-    WorkspaceStatus.RUNNING,
-    WorkspaceStatus.STOPPED,
-    WorkspaceStatus.FAILED,
-    WorkspaceStatus.DELETE_FAILED,
-  ].includes(props.workspace.status),
+  ['running', 'stopped', 'failed', 'delete_failed'].includes(props.workspace.status),
 )
 const canCaptureImage = computed(
   () =>
     !isRunnerOfflineState.value &&
-    (props.workspace.status === WorkspaceStatus.RUNNING ||
-      props.workspace.status === WorkspaceStatus.STOPPED),
+    (props.workspace.status === 'running' || props.workspace.status === 'stopped'),
 )
 const canRecreate = computed(
   () =>
     !isRunnerOfflineState.value &&
     !!(props.workspace.base_image || props.workspace.pending_base_image) &&
-    [WorkspaceStatus.RUNNING, WorkspaceStatus.STOPPED, WorkspaceStatus.FAILED].includes(
-      props.workspace.status,
-    ),
+    ['running', 'stopped', 'failed'].includes(props.workspace.status),
 )
 const captureBlockedByCredentials = computed(
   () =>
     canCaptureImage.value &&
-    props.workspace.status === WorkspaceStatus.STOPPED &&
+    props.workspace.status === 'stopped' &&
     props.workspace.credentials_present,
 )
 const captureTitle = computed(() =>
@@ -135,11 +122,7 @@ function handleRecreate(e: Event): void {
 </script>
 
 <template>
-  <div
-    v-if="workspace.status !== WorkspaceStatus.DELETED"
-    class="flex shrink-0 items-center gap-1"
-    @click.stop
-  >
+  <div v-if="workspace.status !== 'deleted'" class="flex shrink-0 items-center gap-1" @click.stop>
     <Button
       v-if="isTransitioning && !workspace.intervention_required"
       variant="ghost"
@@ -232,11 +215,7 @@ function handleRecreate(e: Event): void {
             @select="handleRemove"
           >
             <Trash2 />
-            {{
-              workspace.status === WorkspaceStatus.DELETE_FAILED
-                ? 'Retry removal'
-                : 'Remove workspace'
-            }}
+            {{ workspace.status === 'delete_failed' ? 'Retry removal' : 'Remove workspace' }}
           </DropdownMenuItem>
         </template>
       </DropdownMenuContent>

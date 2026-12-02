@@ -2,18 +2,11 @@
  * Multi-provider catalog helpers for the composer model/effort picker.
  */
 
+import type { components } from "./generated/openapi";
 import type { HarnessId, HarnessSession } from "./harness";
 
-export interface ProviderModel {
-  id: string;
-  name: string;
-  provider?: string;
-  reasoning_efforts: string[];
-  default_effort: string;
-  supports_tools: boolean;
-  context_length: number;
-  max_output_tokens: number;
-}
+/** A model of an engine's catalog (`GET /harness/engines/{id}/models/`). */
+export type ProviderModel = components["schemas"]["EngineModelOut"];
 
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   openrouter: "OpenRouter",
@@ -121,14 +114,7 @@ export function formatHarnessModelEffort(
 }
 
 /** Engine discovery DTO shared by web and mobile. Native uses agent defaults. */
-export interface HarnessEngine {
-  id: HarnessId;
-  name: string;
-  modes: string[];
-  connected: boolean;
-  default_model: string | null;
-  default_effort: string | null;
-}
+export type HarnessEngine = components["schemas"]["HarnessEngineOut"];
 
 export function harnessEngineLabel(
   id: string,

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspacesView from './WorkspacesView.vue'
 import WorkspaceCard from '@/components/workspaces/WorkspaceCard.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { type Runner, type RunnerSystemMetrics } from '@opencuria/client/types/runners'
 
 const workspaceStore = {
@@ -30,7 +30,7 @@ function makeWorkspace(id: string, overrides: Partial<Workspace> = {}): Workspac
     id,
     runner_id: 'runner-1',
     name: id,
-    status: WorkspaceStatus.RUNNING,
+    status: 'running',
     active_operation: null,
     qemu_vcpus: 2,
     qemu_memory_mb: 4096,
@@ -116,7 +116,7 @@ describe('WorkspacesView workspace storage', () => {
     workspaceStore.workspaces = [
       makeWorkspace('running', { disk_usage: diskUsage(4, 12) }),
       makeWorkspace('stopped', {
-        status: WorkspaceStatus.STOPPED,
+        status: 'stopped',
         disk_usage: diskUsage(19, 1, new Date(Date.now() - 3 * 3600_000).toISOString()),
       }),
       makeWorkspace('unknown', { runner_id: 'runner-2', disk_usage: null }),

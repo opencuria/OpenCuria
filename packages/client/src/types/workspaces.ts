@@ -1,149 +1,58 @@
 /** Workspaces, their files and image captures. */
 
-import type { ImageInstance } from "./images";
-import type { WorkspaceWindowsLicense } from "./windowsLicensing";
+import type { components } from "@opencuria/chat-core/generated/openapi";
+
+type Schemas = components["schemas"];
 
 /** Last observed filesystem usage inside a workspace (`/workspace`). */
-export interface WorkspaceDiskUsage {
-  used_bytes: number;
-  free_bytes: number;
-  total_bytes: number;
-  observed_at: string;
-}
+export type WorkspaceDiskUsage = Schemas["WorkspaceDiskUsageOut"];
 
-/** The image version a workspace is (or is being) based on. */
-export interface ImageVersionRef {
-  id: string;
-  line_kind: "captured" | "definition" | null;
-  line_id: string | null;
-  name: string;
-  version: number | null;
-  message: string;
-  status: ImageInstance["status"];
-  latest_id: string | null;
-  latest_version: number | null;
-  update_available: boolean;
-}
+/**
+ * The image version a workspace is (or is being) based on.
+ * @internal Production code reads it through `Workspace`; tests build it.
+ */
+export type ImageVersionRef = Schemas["ImageVersionRefOut"];
 
 /** Workspace as returned by `GET /workspaces/`. */
-export interface Workspace {
-  id: string;
-  name: string;
-  status: string;
-  runner_id: string;
-  active_operation: string | null;
-  runner_online: boolean;
-  has_active_session: boolean;
-  created_at: string;
-  updated_at: string;
-  intervention_required: boolean;
-  lifecycle_diagnostic: string;
-  qemu_vcpus: number;
-  qemu_memory_mb: number;
-  qemu_disk_size_gb: number;
-  disk_usage: WorkspaceDiskUsage | null;
-  desktop_width: number;
-  desktop_height: number;
-  last_activity_at: string;
-  auto_stop_at: string | null;
-  delete_last_error: string;
-  credential_ids: string[];
-  plugin_ids: string[];
-  credentials_present: boolean;
-  base_image_name: string | null;
-  base_image: ImageVersionRef | null;
-  pending_base_image: ImageVersionRef | null;
-  repos: string[];
-  /** Guest OS of the workspace's image. */
-  guest_os: "linux" | "windows";
-  /** License state of a Windows workspace; `null` for Linux. */
-  windows_license: WorkspaceWindowsLicense | null;
-  [key: string]: unknown;
-}
+export type Workspace = Schemas["WorkspaceOut"];
 
-export interface WorkspaceCreateInput {
-  name: string;
+/** Control-plane workspace state; separate from observed guest power state. */
+export type WorkspaceStatus = Schemas["WorkspaceStatus"];
+
+/** The blocking lifecycle operation running against a workspace. */
+export type WorkspaceOperation = Schemas["WorkspaceOperation"];
+
+/** A background process of a workspace. */
+export type WorkspaceProcess = Schemas["ProcessOut"];
+
+/** Create input; the client sends `image_id` as `image_instance_id`. */
+export type WorkspaceCreateInput = Omit<
+  Schemas["WorkspaceCreateIn"],
+  "image_instance_id"
+> & {
   /** Image instance to start from; sent as `image_instance_id`. */
   image_id: string;
-  repos?: string[];
-  credential_ids?: string[];
-  plugin_ids?: string[];
-  runner_id?: string | null;
-  qemu_vcpus?: number;
-  qemu_memory_mb?: number;
-  qemu_disk_size_gb?: number;
-  desktop_width?: number;
-  desktop_height?: number;
-}
+};
 
-export interface WorkspaceCreateResult {
-  workspace_id: string;
-  task_id: string;
-  status: string;
-  plugin_ids: string[];
-}
+export type WorkspaceCreateResult = Schemas["WorkspaceCreateOut"];
 
-export interface WorkspaceUpdateInput {
-  name?: string;
-  credential_ids?: string[];
-  plugin_ids?: string[];
-  qemu_vcpus?: number;
-  qemu_memory_mb?: number;
-  qemu_disk_size_gb?: number;
-  desktop_width?: number;
-  desktop_height?: number;
-}
+export type WorkspaceUpdateInput = Schemas["WorkspaceUpdateIn"];
 
 /** PATCH result; credential sync may still be pending on the runner. */
-export interface WorkspaceUpdateResult {
-  id: string;
-  name: string;
-  updated_at: string;
-  active_operation: string | null;
-  credential_ids: string[];
-  plugin_ids: string[];
-  credentials_present: boolean;
-  credential_sync_status: "synced" | "pending" | "failed" | "not_required";
-  credential_sync_detail?: string | null;
-  qemu_vcpus: number;
-  qemu_memory_mb: number;
-  qemu_disk_size_gb: number;
-  desktop_width: number;
-  desktop_height: number;
-}
+export type WorkspaceUpdateResult = Schemas["WorkspaceUpdateOut"];
 
-export interface WorkspaceTask {
-  id: string;
-  workspace_id: string | null;
-  type: string;
-  status: string;
-  error: string;
-}
+export type WorkspaceTask = Schemas["TaskOut"];
 
-export interface WorkspaceRecreateResult {
-  workspace_id: string;
-  task_id: string;
-  active_operation: string | null;
-}
+export type WorkspaceRecreateResult = Schemas["WorkspaceRecreateOut"];
 
 /** Capture as a new image (`name`) or as the next version of `captured_image_id`. */
-export interface ImageCaptureInput {
-  name?: string;
-  captured_image_id?: string | null;
-  message?: string;
-}
+export type ImageCaptureInput = Schemas["ImageInstanceCreateIn"];
 
-export interface ImageCaptureResult {
-  task_id: string;
-  workspace_id: string;
-}
+export type ImageCaptureResult = Schemas["ImageInstanceCreateOut"];
 
 /** Workspace from the latest version of a captured image; runner and resources come from it. */
-export interface CapturedImageWorkspaceInput {
-  name?: string;
-  credential_ids?: string[];
-  plugin_ids?: string[];
-}
+export type CapturedImageWorkspaceInput =
+  Schemas["WorkspaceFromImageInstanceIn"];
 
 export interface FileEntry {
   name: string;

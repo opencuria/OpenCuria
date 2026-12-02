@@ -271,7 +271,7 @@ export function applyPartDelta(
         session_id: sessionId,
         type: "tool",
         state: delta.state,
-        call_id: delta.call_id,
+        ...(delta.call_id === undefined ? {} : { call_id: delta.call_id }),
         tool: delta.tool_started,
         title: delta.title ?? delta.tool_started,
         input: { tool: delta.tool_started },

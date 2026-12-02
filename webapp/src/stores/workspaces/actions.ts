@@ -5,9 +5,12 @@
  * that `transitions` resolves when the workspace reaches its status.
  */
 
-import type { WorkspaceCreateIn, WorkspaceUpdateIn, WorkspaceUpdateOut } from '@/types'
+import type {
+  WorkspaceCreateInput,
+  WorkspaceUpdateInput,
+  WorkspaceUpdateResult,
+} from '@opencuria/client/types/workspaces'
 import type { ImageCaptureInput } from '@opencuria/client/types/workspaces'
-import { WorkspaceOperation, WorkspaceStatus } from '@/types'
 import * as workspacesApi from '@/services/workspaces.api'
 import { useImageStore } from '../images'
 import { useNotificationStore } from '../notifications'
@@ -33,11 +36,11 @@ export function createActions(
     return true
   }
 
-  async function createWorkspace(data: WorkspaceCreateIn): Promise<boolean> {
+  async function createWorkspace(data: WorkspaceCreateInput): Promise<boolean> {
     const notifications = useNotificationStore()
     try {
       const result = await workspacesApi.createWorkspace(data)
-      setPendingWorkspaceOperation(result.workspace_id, 'create', WorkspaceStatus.RUNNING)
+      setPendingWorkspaceOperation(result.workspace_id, 'create', 'running')
       notifications.info('Workspace creating', 'Provisioning started. This can take a moment.')
       await fetchWorkspaces()
       return true
@@ -48,7 +51,7 @@ export function createActions(
     }
   }
 
-  function applyWorkspaceUpdate(id: string, updated: WorkspaceUpdateOut): void {
+  function applyWorkspaceUpdate(id: string, updated: WorkspaceUpdateResult): void {
     patchWorkspace(id, (workspace) => {
       workspace.name = updated.name
       workspace.updated_at = updated.updated_at
@@ -66,7 +69,7 @@ export function createActions(
 
   async function updateWorkspace(
     id: string,
-    data: WorkspaceUpdateIn,
+    data: WorkspaceUpdateInput,
     opts: { notify?: boolean } = {},
   ): Promise<boolean> {
     const notifications = useNotificationStore()
@@ -80,7 +83,7 @@ export function createActions(
     }
 
     try {
-      const payload: WorkspaceUpdateIn = {
+      const payload: WorkspaceUpdateInput = {
         ...(data.name !== undefined ? { name: data.name.trim() } : {}),
         ...(data.credential_ids !== undefined ? { credential_ids: data.credential_ids } : {}),
         ...(data.plugin_ids !== undefined ? { plugin_ids: data.plugin_ids } : {}),
@@ -105,14 +108,14 @@ export function createActions(
             updated.credential_sync_detail ||
               'The workspace configuration was saved, but runner credential synchronization is pending.',
           )
-        } else if (updated.active_operation === WorkspaceOperation.RESTARTING) {
+        } else if (updated.active_operation === 'restarting') {
           notifications.info(
             'Workspace restarting',
             `${getWorkspaceName(id)} is restarting to apply the new resources.`,
           )
         } else if (data.credential_ids !== undefined) {
           const ws = workspaces.value.find((entry) => entry.id === id) ?? activeWorkspace.value
-          if (ws?.status === WorkspaceStatus.RUNNING) {
+          if (ws?.status === 'running') {
             notifications.success(
               'Credentials updated',
               'Secrets were applied to the running workspace.',
@@ -153,7 +156,7 @@ export function createActions(
     if (lifecycleActionRunning(id)) return
     try {
       await workspacesApi.stopWorkspace(id)
-      setPendingWorkspaceOperation(id, 'stop', WorkspaceStatus.STOPPED)
+      setPendingWorkspaceOperation(id, 'stop', 'stopped')
       notifications.info('Stopping workspace', `${getWorkspaceName(id)} is stopping…`)
       await fetchWorkspaces()
     } catch (e: unknown) {
@@ -166,7 +169,7 @@ export function createActions(
     if (lifecycleActionRunning(id)) return
     try {
       await workspacesApi.resumeWorkspace(id)
-      setPendingWorkspaceOperation(id, 'start', WorkspaceStatus.RUNNING)
+      setPendingWorkspaceOperation(id, 'start', 'running')
       notifications.info('Starting workspace', `${getWorkspaceName(id)} is starting…`)
       await fetchWorkspaces()
     } catch (e: unknown) {
@@ -179,7 +182,7 @@ export function createActions(
     if (lifecycleActionRunning(id)) return
     try {
       await workspacesApi.deleteWorkspace(id)
-      setPendingWorkspaceOperation(id, 'remove', WorkspaceStatus.DELETED)
+      setPendingWorkspaceOperation(id, 'remove', 'deleted')
       const workspace = workspaces.value.find((entry) => entry.id === id) ?? activeWorkspace.value
       if (workspace?.runner_online === false) {
         notifications.info('Removal queued', 'Removal continues when the runner reconnects.')
@@ -198,7 +201,7 @@ export function createActions(
     if (lifecycleActionRunning(id)) return false
     try {
       const result = await workspacesApi.recreateWorkspace(id, imageId)
-      const updating = result.active_operation === WorkspaceOperation.UPDATING
+      const updating = result.active_operation === 'updating'
       notifications.info(
         updating ? 'Updating workspace' : 'Resetting workspace',
         `${getWorkspaceName(id)} is being recreated from its image…`,

@@ -1,3 +1,4 @@
+import type { components } from "@opencuria/chat-core/generated/openapi";
 import type { ApiClient, FetchLike } from "./api";
 import { ApiRequestError } from "./api";
 import {
@@ -30,23 +31,7 @@ const LINK_ERRORS: Record<string, string> = {
 };
 
 /** Signed links as `files/links/` and `git/file-link/` return them. */
-export interface RawWorkspaceFileLinks {
-  files: {
-    path: string;
-    name: string;
-    type: "file" | "directory" | "";
-    size: number;
-    modified_at: number;
-    kind: string;
-    mime_type: string;
-    content_url: string;
-    download_url: string;
-    thumbnail_url: string;
-    object_id?: string;
-    error: string;
-  }[];
-  expires_at: number;
-}
+export type RawWorkspaceFileLinks = components["schemas"]["FileLinksOut"];
 
 /** The refusal behind a link's `error` code. */
 export function fileLinkError(code: string): FileTransferError {
@@ -76,12 +61,6 @@ export function workspaceFileLink(
   };
 }
 
-interface UploadResponse {
-  upload_url: string;
-  expires_at: number;
-  max_bytes: number;
-}
-
 /** Where one upload goes; `uploadUrl` is absolute and accepts one `PUT`. */
 export interface WorkspaceFileUploadTarget {
   uploadUrl: string;
@@ -95,13 +74,8 @@ export interface WorkspaceFileUploadResult {
   size: number;
 }
 
-export interface WorkspaceFileUploadInput {
-  directory: string;
-  filename: string;
-  size: number;
-  /** `rename` (default) keeps existing files as `name_1.ext`; `replace` overwrites. */
-  conflict?: "rename" | "replace";
-}
+/** `conflict: "rename"` (default) keeps existing files as `name_1.ext`; `replace` overwrites. */
+export type WorkspaceFileUploadInput = components["schemas"]["FileUploadIn"];
 
 /** Bytes from the start of a file (a `Range` request). */
 export interface WorkspaceFileBytes {
@@ -209,9 +183,12 @@ export function createWorkspaceFilesApi(
   async function request(workspaceId: string, batch: Pending[]): Promise<void> {
     const started = generation;
     try {
-      const response = await api().post<RawWorkspaceFileLinks>(
-        `/workspaces/${encodeURIComponent(workspaceId)}/files/links/`,
-        { paths: batch.map((item) => item.path) },
+      const response = await api().post(
+        "/workspaces/{workspace_id}/files/links/",
+        {
+          path: { workspace_id: workspaceId },
+          body: { paths: batch.map((item) => item.path) },
+        },
       );
       const byPath = new Map(
         response.files.map((entry) => [entry.path, entry]),
@@ -312,15 +289,18 @@ export function createWorkspaceFilesApi(
     if (input.size > FILE_TRANSFER_MAX_BYTES)
       throw new FileTransferError(fileTransferLimitMessage(), "file_too_large");
     try {
-      const response = await api().post<UploadResponse>(
-        `/workspaces/${encodeURIComponent(workspaceId)}/files/uploads/`,
+      const response = await api().post(
+        "/workspaces/{workspace_id}/files/uploads/",
         {
-          directory: input.directory,
-          filename: input.filename,
-          size: input.size,
-          conflict: input.conflict ?? "rename",
+          path: { workspace_id: workspaceId },
+          body: {
+            directory: input.directory,
+            filename: input.filename,
+            size: input.size,
+            conflict: input.conflict ?? "rename",
+          },
+          signal,
         },
-        signal,
       );
       return {
         uploadUrl: absolute(response.upload_url),

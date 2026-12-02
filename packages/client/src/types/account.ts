@@ -1,87 +1,51 @@
 /** Accounts, devices, organizations and their agent activity. */
 
-export interface TokenPair {
-  access_token: string;
-  refresh_token: string;
-}
+import type { components } from "@opencuria/chat-core/generated/openapi";
+
+type Schemas = components["schemas"];
+
+export type TokenPair = Schemas["TokenOut"];
+
+export type LoginInput = Schemas["LoginIn"];
+
+export type RefreshInput = Schemas["RefreshIn"];
+
+export type SsoCallbackInput = Schemas["SsoCallbackIn"];
+
+/** The organization's single sign-on provider, when configured. */
+export type SsoProvider = Schemas["SsoProviderOut"];
+
+/** Sign-in methods the server offers. */
+export type AuthProviders = Schemas["AuthProvidersOut"];
 
 /** The push proxy a server sends through and the key it signs with; null: off. */
-export interface PushCapabilities {
-  proxy_url: string | null;
-  server_key: string | null;
-}
+export type PushCapabilities = Schemas["PushCapabilitiesOut"];
 
 /** A push proxy handle (never a native token) and the device's RFC 8291 key. */
-export interface MobileDeviceRegistration {
-  platform: "ios" | "android";
-  push_handle: string;
-  encryption_key: string;
-  auth_secret: string;
-  notifications_enabled: boolean;
-  live_activities_enabled: boolean;
-}
+export type MobileDeviceRegistration = Schemas["DeviceRegistrationIn"];
 
-export interface MobileDevice {
-  id: string;
-  notifications_enabled: boolean;
-  live_activities_enabled: boolean;
-}
+export type MobileDevice = Schemas["DeviceOut"];
 
 /** One run on the Live Activity: running, waiting or checked off. */
-export interface AgentActivityRow {
-  sessionId: string;
-  workspaceId: string;
-  title: string;
-  workspaceName: string;
-  phase:
-    | "running"
-    | "waiting_for_approval"
-    | "waiting_for_input"
-    | "completed"
-    | "error"
-    | "interrupted";
-  /** ISO 8601 time a checked-off run finished; `null` while it runs or waits. */
-  finishedAt: string | null;
-}
+export type AgentActivityRow = Schemas["ActivityRowOut"];
 
 /**
  * The single Live Activity of a device. Rows list running and waiting runs
  * first (attention first), then runs that finished in the last 30 minutes and
  * are still unread, most recent first; the counts include rows left out.
  */
-export interface AgentActivitySnapshot {
-  organizationId: string;
-  deviceId: string;
-  /** Running and waiting runs. */
-  activeCount: number;
-  /** Checked-off runs. */
-  finishedCount: number;
-  activities: AgentActivityRow[];
-  updatedAt: string;
-}
+export type AgentActivitySnapshot = Schemas["ActivitySnapshotOut"];
 
-export interface Organization {
-  id: string;
-  name: string;
-  slug: string;
-  /** "admin" or "member" in this organization. */
-  role: string;
-  created_at: string;
-  /** Workspace policy; returned by `GET /organizations/{id}/`. */
-  workspace_auto_stop_timeout_minutes?: number | null;
-  image_versions_to_keep?: number;
-}
+/** An organization of the signed-in user and their role in it. */
+export type Organization = Schemas["UserOrgOut"];
 
-export interface WorkspacePolicyInput {
-  /** `null` keeps inactive workspaces running. */
-  workspace_auto_stop_timeout_minutes: number | null;
-  image_versions_to_keep: number;
-}
+/** An organization with its workspace policy (`GET /organizations/{id}/`). */
+export type OrganizationDetail = Schemas["OrganizationOut"];
 
-export interface AuthUser {
-  id: number;
-  email: string;
-  first_name: string;
-  last_name: string;
-  organizations: Organization[];
-}
+export type WorkspacePolicyInput =
+  Schemas["OrganizationWorkspacePolicyUpdateIn"];
+
+export type AuthUser = Schemas["UserWithOrgsOut"];
+
+/** The signed-in user without their organizations. */
+export type User = Omit<AuthUser, "organizations">;

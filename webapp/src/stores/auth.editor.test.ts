@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from './auth'
 import { useEditorStore } from './editor'
 import { getMe } from '@/services/auth.api'
-import type { UserOrg } from '@/types'
+import type { Organization } from '@opencuria/client/types/account'
 
 vi.mock('@/services/editor.api', () => ({
   readEditorFile: vi.fn(async (_workspace: string, path: string) => ({
@@ -18,8 +18,8 @@ vi.mock('@/services/auth.api', async () => {
 })
 
 const user = { id: 17, email: 'user@example.com', first_name: '', last_name: '' }
-const org: UserOrg = { id: 'org-a', name: 'A', slug: 'a', role: 'admin', created_at: '' }
-const nextOrg: UserOrg = { ...org, id: 'org-b' }
+const org: Organization = { id: 'org-a', name: 'A', slug: 'a', role: 'admin', created_at: '' }
+const nextOrg: Organization = { ...org, id: 'org-b' }
 
 beforeEach(() => {
   setActivePinia(createPinia())

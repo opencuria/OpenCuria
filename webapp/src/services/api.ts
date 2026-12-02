@@ -5,6 +5,7 @@
  * `@opencuria/client`; the Socket.IO adapter shares its auth context.
  */
 import { ApiClient, ApiRequestError, type FetchLike } from '@opencuria/client/api'
+import type { ApiPath, CallArgs, Operation, SuccessBody } from '@opencuria/client/restContract'
 import {
   accessToken,
   activeOrganizationId,
@@ -78,22 +79,37 @@ export function postDuringClipboardGesture<T>(path: string, body: unknown, conte
   return JSON.parse(xhr.responseText) as T
 }
 
-export function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  return getApiClient().get<T>(path, signal)
+export function get<P extends ApiPath<'get'>>(
+  path: P,
+  ...options: CallArgs<Operation<'get', P>>
+): Promise<SuccessBody<Operation<'get', P>>> {
+  return getApiClient().get(path, ...options)
 }
 
-export function post<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  return getApiClient().post<T>(path, body, signal)
+export function post<P extends ApiPath<'post'>>(
+  path: P,
+  ...options: CallArgs<Operation<'post', P>>
+): Promise<SuccessBody<Operation<'post', P>>> {
+  return getApiClient().post(path, ...options)
 }
 
-export function del<T>(path: string): Promise<T> {
-  return getApiClient().delete<T>(path)
+export function del<P extends ApiPath<'delete'>>(
+  path: P,
+  ...options: CallArgs<Operation<'delete', P>>
+): Promise<SuccessBody<Operation<'delete', P>>> {
+  return getApiClient().delete(path, ...options)
 }
 
-export function patch<T>(path: string, body?: unknown): Promise<T> {
-  return getApiClient().patch<T>(path, body)
+export function patch<P extends ApiPath<'patch'>>(
+  path: P,
+  ...options: CallArgs<Operation<'patch', P>>
+): Promise<SuccessBody<Operation<'patch', P>>> {
+  return getApiClient().patch(path, ...options)
 }
 
-export function put<T>(path: string, body?: unknown): Promise<T> {
-  return getApiClient().put<T>(path, body)
+export function put<P extends ApiPath<'put'>>(
+  path: P,
+  ...options: CallArgs<Operation<'put', P>>
+): Promise<SuccessBody<Operation<'put', P>>> {
+  return getApiClient().put(path, ...options)
 }

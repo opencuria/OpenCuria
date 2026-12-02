@@ -68,8 +68,8 @@ export function useDesktopSession(workspaceId: Ref<string>, options?: DesktopSes
         desktopStore.setComputerUseActive(Boolean(state.status.computer_use_active))
         if (state.status.active && state.status.proxy_url) {
           if (state.connecting) {
-            const observedRevision = state.status.revision ?? state.status.intent_revision
-            if (observedRevision !== undefined && observedRevision !== state.revision) {
+            const observedRevision = state.status.revision
+            if (observedRevision !== null && observedRevision !== state.revision) {
               // The old route does not authorize the replacement intent yet.
               // Withdraw its viewer until the new lease is confirmed.
               desktopStore.setDisconnected()

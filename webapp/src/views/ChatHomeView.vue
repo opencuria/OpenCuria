@@ -30,7 +30,7 @@ import { useChatDropZone, useMentionMirror } from '@/composables/composer/useCom
 import { scheduleNewChat } from '@/stores/scheduledChat'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
-import { WorkspaceStatus } from '@/types'
+import type { WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import { useAuthStore } from '@/stores/auth'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { useHarnessStore } from '@/stores/harness'
@@ -158,7 +158,7 @@ const busyMessage = computed(() => {
   if (!workspace) return 'Select a running workspace'
   if (workspaceStore.isWorkspaceTransitioning(workspace.id))
     return workspaceStore.getWorkspaceTransitionLabel(workspace.id) ?? 'Workspace is busy…'
-  if (workspace.status !== WorkspaceStatus.RUNNING || !workspace.runner_online) {
+  if (workspace.status !== 'running' || !workspace.runner_online) {
     return 'Workspace is not ready — runner offline or stopped'
   }
   if (workspace.active_operation) {
@@ -194,9 +194,7 @@ function pickInitialWorkspace(): void {
     selectedWorkspaceId.value = firstAvailable.id
     return
   }
-  const firstReady = workspaces.find(
-    (entry) => entry.status === WorkspaceStatus.RUNNING && entry.runner_online,
-  )
+  const firstReady = workspaces.find((entry) => entry.status === 'running' && entry.runner_online)
   selectedWorkspaceId.value = firstReady?.id ?? workspaces[0]?.id ?? null
 }
 

@@ -3,7 +3,7 @@
 import { computed } from 'vue'
 import { Layers } from '@lucide/vue'
 import { versionLabel } from '@opencuria/chat-core/imageVersions'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const props = defineProps<{ workspace: Workspace }>()
 

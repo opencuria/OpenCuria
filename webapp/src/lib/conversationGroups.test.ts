@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { WorkspaceOperation, WorkspaceStatus } from '@/types'
-import type { Workspace } from '@/types'
+import type {
+  Workspace,
+  WorkspaceOperation,
+  WorkspaceStatus,
+} from '@opencuria/client/types/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import {
   extractActiveConversations,
@@ -10,6 +13,30 @@ import {
   isConversationWorkspaceEligible,
   selectSidebarWorkspaces,
 } from '@opencuria/chat-core/conversationGroups'
+
+/** Every value of a contract enum; `satisfies` fails when the contract adds one. */
+const WORKSPACE_STATUSES = Object.keys({
+  creating: true,
+  running: true,
+  stopped: true,
+  failed: true,
+  pending_deletion: true,
+  deleting: true,
+  deleted: true,
+  delete_failed: true,
+} satisfies Record<WorkspaceStatus, true>) as WorkspaceStatus[]
+
+const WORKSPACE_OPERATIONS = Object.keys({
+  creating: true,
+  starting: true,
+  stopping: true,
+  restarting: true,
+  removing: true,
+  capturing_image: true,
+  resetting: true,
+  updating: true,
+  synchronizing_credentials: true,
+} satisfies Record<WorkspaceOperation, true>) as WorkspaceOperation[]
 
 const NOW = new Date('2026-03-15T15:00:00').getTime()
 
@@ -34,7 +61,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: 'ws-1',
     runner_id: 'r-1',
-    status: WorkspaceStatus.RUNNING,
+    status: 'running',
     active_operation: null,
     name: 'Alpha',
     qemu_vcpus: 2,
@@ -211,7 +238,7 @@ describe('groupConversationsByWorkspace', () => {
     const groups = groupConversationsByWorkspace(
       [
         workspace({ id: 'running-online' }),
-        workspace({ id: 'stopped-online', status: WorkspaceStatus.STOPPED }),
+        workspace({ id: 'stopped-online', status: 'stopped' }),
         workspace({ id: 'running-offline', runner_online: false }),
       ],
       [conversation({ workspace_id: 'stopped-online' })],
@@ -225,8 +252,8 @@ describe('groupConversationsByWorkspace', () => {
   it('includes only the currently open stopped workspace until selection changes', () => {
     const workspaces = [
       workspace({ id: 'running', name: 'Zebra' }),
-      workspace({ id: 'stopped-a', name: 'Alpha', status: WorkspaceStatus.STOPPED }),
-      workspace({ id: 'stopped-b', name: 'Beta', status: WorkspaceStatus.STOPPED }),
+      workspace({ id: 'stopped-a', name: 'Alpha', status: 'stopped' }),
+      workspace({ id: 'stopped-b', name: 'Beta', status: 'stopped' }),
     ]
     const conversations = workspaces.map(({ id }) =>
       conversation({ workspace_id: id, session_id: `${id}-chat` }),
@@ -254,9 +281,7 @@ describe('groupConversationsByWorkspace', () => {
   })
 
   it.each([
-    ...Object.values(WorkspaceStatus).filter(
-      (status) => status !== WorkspaceStatus.RUNNING && status !== WorkspaceStatus.STOPPED,
-    ),
+    ...WORKSPACE_STATUSES.filter((status) => status !== 'running' && status !== 'stopped'),
     'unknown' as WorkspaceStatus,
   ])('does not reveal an active ordinary %s workspace', (status) => {
     const active = workspace({ id: 'active', status })
@@ -267,9 +292,7 @@ describe('groupConversationsByWorkspace', () => {
     expect(groupConversationsByWorkspace([], conversations, 'active')).toEqual([])
   })
 
-  const nonRunningStatuses = Object.values(WorkspaceStatus).filter(
-    (status) => status !== WorkspaceStatus.RUNNING,
-  )
+  const nonRunningStatuses = WORKSPACE_STATUSES.filter((status) => status !== 'running')
 
   it.each(nonRunningStatuses)(
     'excludes ordinary %s workspaces with chats during non-capture operations',
@@ -277,12 +300,12 @@ describe('groupConversationsByWorkspace', () => {
       const workspaces = [
         workspace({ id: 'running' }),
         workspace({ id: `${status}-history`, status }),
-        ...Object.values(WorkspaceOperation)
-          .filter((operation) => operation !== WorkspaceOperation.CAPTURING_IMAGE)
-          .flatMap((active_operation) => [
+        ...WORKSPACE_OPERATIONS.filter((operation) => operation !== 'capturing_image').flatMap(
+          (active_operation) => [
             workspace({ id: `${status}-${active_operation}-history`, status, active_operation }),
             workspace({ id: `${status}-${active_operation}-empty`, status, active_operation }),
-          ]),
+          ],
+        ),
       ]
       const conversations = workspaces
         .filter(({ id }) => !id.endsWith('-empty'))
@@ -303,40 +326,33 @@ describe('groupConversationsByWorkspace', () => {
     },
   )
 
-  it.each([
-    { active_operation: WorkspaceOperation.CAPTURING_IMAGE },
-    { intervention_required: true },
-  ])('retains stopped reserved history but never deletion states: %j', (reservation) => {
-    const workspaces = Object.values(WorkspaceStatus).map((status) =>
-      workspace({ id: status, status, ...reservation }),
-    )
-    const groups = groupConversationsByWorkspace(
-      workspaces,
-      workspaces.map(({ id }) => conversation({ workspace_id: id })),
-    )
-    expect(groups.map((group) => group.workspaceId)).toContain(WorkspaceStatus.STOPPED)
-    for (const status of [
-      WorkspaceStatus.DELETED,
-      WorkspaceStatus.DELETING,
-      WorkspaceStatus.PENDING_DELETION,
-    ]) {
-      expect(groups.map((group) => group.workspaceId)).not.toContain(status)
+  it.each([{ active_operation: 'capturing_image' }, { intervention_required: true }])(
+    'retains stopped reserved history but never deletion states: %j',
+    (reservation) => {
+      const workspaces = WORKSPACE_STATUSES.map((status) =>
+        workspace({ id: status, status, ...reservation }),
+      )
+      const groups = groupConversationsByWorkspace(
+        workspaces,
+        workspaces.map(({ id }) => conversation({ workspace_id: id })),
+      )
+      expect(groups.map((group) => group.workspaceId)).toContain('stopped')
+      for (const status of ['deleted', 'deleting', 'pending_deletion']) {
+        expect(groups.map((group) => group.workspaceId)).not.toContain(status)
+        expect(
+          groupConversationsByWorkspace(
+            workspaces,
+            workspaces.map(({ id }) => conversation({ workspace_id: id })),
+            status,
+          ).map((group) => group.workspaceId),
+        ).not.toContain(status)
+      }
+      expect(groups.every((group) => group.conversations.length === 1)).toBe(true)
       expect(
-        groupConversationsByWorkspace(
-          workspaces,
-          workspaces.map(({ id }) => conversation({ workspace_id: id })),
-          status,
-        ).map((group) => group.workspaceId),
-      ).not.toContain(status)
-    }
-    expect(groups.every((group) => group.conversations.length === 1)).toBe(true)
-    expect(
-      groupConversationsByWorkspace(
-        [workspace({ status: WorkspaceStatus.STOPPED })],
-        [conversation()],
-      ),
-    ).toEqual([])
-  })
+        groupConversationsByWorkspace([workspace({ status: 'stopped' })], [conversation()]),
+      ).toEqual([])
+    },
+  )
 })
 
 describe('selectSidebarWorkspaces', () => {
@@ -346,7 +362,7 @@ describe('selectSidebarWorkspaces', () => {
         workspace({
           id: 'stopped-empty',
           name: 'Idle',
-          status: WorkspaceStatus.STOPPED,
+          status: 'stopped',
           runner_online: false,
           last_activity_at: new Date(NOW).toISOString(),
         }),
@@ -358,16 +374,16 @@ describe('selectSidebarWorkspaces', () => {
         workspace({
           id: 'stopped-with-chat',
           name: 'Archive',
-          status: WorkspaceStatus.STOPPED,
+          status: 'stopped',
           runner_online: false,
           last_activity_at: new Date(NOW - 10_000).toISOString(),
         }),
         workspace({
           id: 'creating',
           name: 'Booting',
-          status: WorkspaceStatus.CREATING,
+          status: 'creating',
           runner_online: false,
-          active_operation: WorkspaceOperation.CREATING,
+          active_operation: 'creating',
           last_activity_at: new Date(NOW - 5_000).toISOString(),
         }),
       ],

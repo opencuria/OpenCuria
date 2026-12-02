@@ -6,7 +6,6 @@ import type {
   RunnerSystemMetrics,
   RunnerStorageRuntime,
 } from '@opencuria/client/types/runners'
-import { RunnerStatus } from '@/types'
 import { useRunnerMetrics, resourcePercent, sampleOutdated } from '@/composables/useRunnerMetrics'
 import { formatStorageBytes } from '@opencuria/chat-core/workspaceDisk'
 import { Button } from '@/components/ui/button'
@@ -19,7 +18,7 @@ const runnerId = computed(() => props.runner.id)
 const { metrics, history, loading, error, latestError, now, load } = useRunnerMetrics(
   toRef(runnerId),
 )
-const offline = computed(() => props.runner.status !== RunnerStatus.ONLINE)
+const offline = computed(() => props.runner.status !== 'online')
 const outdated = computed(
   () => offline.value || !!latestError.value || sampleOutdated(metrics.value?.timestamp, now.value),
 )

@@ -1,7 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Runner } from '@opencuria/client/types/runners'
-import { RunnerStatus } from '@/types'
 import { useRunnerStore } from './runners'
 
 const api = vi.hoisted(() => ({ list: vi.fn(), rotate: vi.fn(), remove: vi.fn() }))
@@ -39,12 +38,12 @@ describe('runner store', () => {
 
   it('shows a runner offline once its token is rotated', async () => {
     const store = useRunnerStore()
-    store.runners = [{ id: 'r1', status: RunnerStatus.ONLINE } as Runner]
+    store.runners = [{ id: 'r1', status: 'online' } as Runner]
     const result = { id: 'r1', name: '', api_token: 'new', control_plane_version: '' }
     api.rotate.mockResolvedValueOnce(result)
 
     await expect(store.rotateRunnerToken('r1')).resolves.toEqual(result)
-    expect(store.runners[0]!.status).toBe(RunnerStatus.OFFLINE)
+    expect(store.runners[0]!.status).toBe('offline')
   })
 
   it('keeps a runner the server refused to delete and says why', async () => {

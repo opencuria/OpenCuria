@@ -23,7 +23,7 @@ import {
 import { useHarnessConversationStore } from '@/stores/harnessConversations'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const props = withDefaults(
   defineProps<{

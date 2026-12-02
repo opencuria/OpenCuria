@@ -6,7 +6,7 @@ import { useHarnessStore } from '@/stores/harness'
 import { useHarnessConversationStore } from '@/stores/harnessConversations'
 import { useProcessesStore } from '@/stores/processes'
 import { subscribeToWorkspace, onEvent, onReconnect } from '@/services/socket'
-import { WorkspaceOperation, WorkspaceStatus } from '@/types'
+import type { WorkspaceOperation, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import { formatRelativeTime } from '@/lib/utils'
 import { isComposerTransitionPending } from '@/lib/composerTransition'
 import { resolveActiveChatTitle } from '@/lib/activeChatTitle'
@@ -41,7 +41,7 @@ const animateEntrance = ref(isComposerTransitionPending())
 
 const canPrompt = computed(() => workspaceStore.canUseWorkspace(workspaceId.value))
 const isRunnerOfflineState = computed(
-  () => !workspace.value?.runner_online && workspace.value?.status !== WorkspaceStatus.DELETED,
+  () => !workspace.value?.runner_online && workspace.value?.status !== 'deleted',
 )
 const workspaceTransitionLabel = computed(() =>
   workspaceStore.getWorkspaceTransitionLabel(workspaceId.value),
@@ -56,7 +56,7 @@ const navbarStatusLabel = computed(() => {
   return autoStopCountdownLabel.value
 })
 const showImminentAutoStop = computed(() => {
-  if (!workspace.value?.auto_stop_at || workspace.value.status !== WorkspaceStatus.RUNNING) {
+  if (!workspace.value?.auto_stop_at || workspace.value.status !== 'running') {
     return false
   }
   const remainingMs = new Date(workspace.value.auto_stop_at).getTime() - Date.now()

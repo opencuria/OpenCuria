@@ -5,8 +5,8 @@
  * both. Socket revisions keep older REST snapshots from rolling them back.
  */
 
-import type { Workspace } from '@/types'
-import { WorkspaceOperation, WorkspaceStatus } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
+import type { WorkspaceOperation, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
 import { isWorkspaceReadyForChat } from '@opencuria/chat-core/workspaceReadiness'
 import {
@@ -122,7 +122,7 @@ export function createTransitions(state: WorkspaceState) {
   ): void {
     const pending = pendingCaptures.value[workspaceId]
     if (!pending) return
-    if (operation === WorkspaceOperation.CAPTURING_IMAGE) {
+    if (operation === 'capturing_image') {
       pending.observed = true
       pending.completed = false
     } else if (operation === null && (pending.observed || authoritativeNull)) {
@@ -193,7 +193,7 @@ export function createTransitions(state: WorkspaceState) {
       return
     }
 
-    if (status === WorkspaceStatus.FAILED || status === WorkspaceStatus.DELETE_FAILED) {
+    if (status === 'failed' || status === 'delete_failed') {
       const workspaceName = getWorkspaceName(workspaceId)
       switch (pending.operation) {
         case 'create':

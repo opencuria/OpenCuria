@@ -9,7 +9,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
 import type { Runner, RunnerCreateResult, RunnerUpdateInput } from '@opencuria/client/types/runners'
-import { RunnerStatus } from '@/types'
+import type { RunnerStatus } from '@opencuria/client/types/runners'
 import * as runnersApi from '@/services/runners.api'
 import { useNotificationStore } from './notifications'
 
@@ -22,13 +22,9 @@ export const useRunnerStore = defineStore('runners', () => {
   const error = ref<string | null>(null)
 
   // --- Getters ---
-  const onlineRunners = computed(() =>
-    runners.value.filter((r) => r.status === RunnerStatus.ONLINE),
-  )
+  const onlineRunners = computed(() => runners.value.filter((r) => r.status === 'online'))
 
-  const offlineRunners = computed(() =>
-    runners.value.filter((r) => r.status === RunnerStatus.OFFLINE),
-  )
+  const offlineRunners = computed(() => runners.value.filter((r) => r.status === 'offline'))
 
   function runnerById(id: string): Runner | undefined {
     return runners.value.find((r) => r.id === id)
@@ -93,7 +89,7 @@ export const useRunnerStore = defineStore('runners', () => {
     const notifications = useNotificationStore()
     try {
       const result = await runnersApi.rotateRunnerToken(id)
-      updateRunnerStatus(id, RunnerStatus.OFFLINE)
+      updateRunnerStatus(id, 'offline')
       return result
     } catch (e: unknown) {
       notifications.error('Token not rotated', e instanceof Error ? e.message : 'Please try again.')

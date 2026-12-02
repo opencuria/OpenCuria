@@ -4,9 +4,8 @@ import { useRouter } from 'vue-router'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
 import { usePolling } from '@/composables/usePolling'
-import { WorkspaceStatus } from '@/types'
 import type { VmSystemMetrics } from '@opencuria/client/types/runners'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import WorkspaceList from '@/components/workspaces/WorkspaceList.vue'
 import CreateWorkspaceDialog from '@/components/workspaces/CreateWorkspaceDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -75,7 +74,7 @@ const filteredWorkspaces = computed(() => {
   let workspaces = workspaceStore.workspaces
 
   if (!showDeleted.value) {
-    workspaces = workspaces.filter((w) => w.status !== WorkspaceStatus.DELETED)
+    workspaces = workspaces.filter((w) => w.status !== 'deleted')
   }
 
   // Apply search filter

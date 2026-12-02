@@ -16,8 +16,7 @@
  * there.
  */
 import { computed, ref, watch } from 'vue'
-import type { WorkspaceDetail } from '@/types'
-import { WorkspaceStatus } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import {
   getWorkspaceActionAvailability,
   isWorkspaceLifecycleBusy,
@@ -59,7 +58,7 @@ import {
 } from '@lucide/vue'
 
 const props = defineProps<{
-  workspace: WorkspaceDetail
+  workspace: Workspace
   activeChatTitle: string | null
   transitionLabel: string | null
   autoStopLabel: string | null
@@ -147,9 +146,8 @@ const workspaceNameInput = ref('')
 const statusDotClass = computed(() => {
   if (props.runnerOffline) return 'bg-muted-foreground/40'
   if (props.workspace.intervention_required || props.transitionLabel) return 'bg-amber-500'
-  if ([WorkspaceStatus.FAILED, WorkspaceStatus.DELETE_FAILED].includes(props.workspace.status))
-    return 'bg-destructive'
-  if (props.workspace.status !== WorkspaceStatus.RUNNING) return 'bg-muted-foreground/40'
+  if (['failed', 'delete_failed'].includes(props.workspace.status)) return 'bg-destructive'
+  if (props.workspace.status !== 'running') return 'bg-muted-foreground/40'
   if (props.hasActiveSession) return 'bg-amber-500'
   return 'bg-green-500'
 })
@@ -188,13 +186,9 @@ const actions = computed(() =>
     isTransitioning.value,
   ),
 )
-const showStopButton = computed(
-  () => !props.runnerOffline && props.workspace.status === WorkspaceStatus.RUNNING,
-)
+const showStopButton = computed(() => !props.runnerOffline && props.workspace.status === 'running')
 const showStartButton = computed(
-  () =>
-    !showStopButton.value &&
-    (props.runnerOffline || props.workspace.status === WorkspaceStatus.STOPPED),
+  () => !showStopButton.value && (props.runnerOffline || props.workspace.status === 'stopped'),
 )
 const powerDisabled = computed(() => !actions.value.stop && !actions.value.start)
 const powerTitle = computed(() => {
@@ -533,11 +527,7 @@ watch(
             @select="emit('delete-workspace')"
           >
             <Trash2 :size="14" />
-            {{
-              workspace.status === WorkspaceStatus.DELETE_FAILED
-                ? 'Retry removal'
-                : 'Delete workspace'
-            }}
+            {{ workspace.status === 'delete_failed' ? 'Retry removal' : 'Delete workspace' }}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

@@ -58,7 +58,7 @@ describe("REST endpoint wrappers", () => {
       ]),
     ).toEqual([
       ["/auth/me/", "GET"],
-      ["/workspaces/?runner_id=runner%20x", "GET"],
+      ["/workspaces/?runner_id=runner+x", "GET"],
       ["/workspaces/workspace-id/harness/sessions/", "GET"],
       ["/harness/sessions/session-id/permissions/gate-id", "POST"],
       ["/harness/sessions/session-id/questions/question-id", "POST"],

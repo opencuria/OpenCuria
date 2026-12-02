@@ -2,6 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "treatConfigHintsAsErrors": true,
   "treatTagHintsAsErrors": true,
+  "ignore": ["**/generated/**"],
   "workspaces": {
     ".": {
       "includeEntryExports": true,

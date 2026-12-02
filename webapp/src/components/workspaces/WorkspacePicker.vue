@@ -10,8 +10,7 @@
 import { computed, ref } from 'vue'
 import { ChevronDown, Container, Plus } from '@lucide/vue'
 import { useWorkspaceStore } from '@/stores/workspaces'
-import { WorkspaceStatus } from '@/types'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog.vue'
 import { Input } from '@/components/ui/input'
 import {
@@ -37,11 +36,7 @@ const workspaceStore = useWorkspaceStore()
 const searchQuery = ref('')
 const createOpen = ref(false)
 
-const HIDDEN_STATUSES = new Set<string>([
-  WorkspaceStatus.DELETED,
-  WorkspaceStatus.DELETING,
-  WorkspaceStatus.PENDING_DELETION,
-])
+const HIDDEN_STATUSES = new Set<string>(['deleted', 'deleting', 'pending_deletion'])
 
 const selectableWorkspaces = computed<Workspace[]>(() =>
   workspaceStore.workspaces.filter((workspace) => !HIDDEN_STATUSES.has(workspace.status)),
@@ -85,7 +80,7 @@ function statusLabel(workspace: Workspace): string {
   if (workspace.has_active_session) {
     return 'Busy'
   }
-  if (workspace.status === WorkspaceStatus.RUNNING) {
+  if (workspace.status === 'running') {
     return workspace.runner_online ? 'Running' : 'Runner offline'
   }
   return workspace.status

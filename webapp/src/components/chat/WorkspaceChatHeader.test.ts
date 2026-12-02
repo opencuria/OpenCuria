@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 import WorkspaceChatHeader from './WorkspaceChatHeader.vue'
-import { WorkspaceStatus } from '@/types'
-import type { WorkspaceDetail } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
@@ -21,16 +20,16 @@ const dropdownStubs = {
   },
 }
 
-function makeWorkspace(): WorkspaceDetail {
+function makeWorkspace(): Workspace {
   return {
     id: 'ws-1',
     name: 'Alpha workspace',
-    status: WorkspaceStatus.RUNNING,
+    status: 'running',
     runner_online: true,
     active_operation: null,
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
-  } as WorkspaceDetail
+  } as Workspace
 }
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
@@ -96,7 +95,7 @@ describe('WorkspaceChatHeader', () => {
 
   it('shows a start action in the overflow menu for a stopped workspace', async () => {
     const stopped = makeWorkspace()
-    stopped.status = WorkspaceStatus.STOPPED
+    stopped.status = 'stopped'
     const wrapper = mountHeader({ workspace: stopped })
     expect(wrapper.find('[data-testid="workspace-chat-header-stop"]').exists()).toBe(false)
     const start = wrapper.find('[data-testid="workspace-chat-header-start"]')
@@ -107,7 +106,7 @@ describe('WorkspaceChatHeader', () => {
   it('F079 captures a clean stopped workspace even though chat cannot run', async () => {
     const workspace = {
       ...makeWorkspace(),
-      status: WorkspaceStatus.STOPPED,
+      status: 'stopped',
       credentials_present: false,
     }
     const wrapper = mountHeader({ workspace, canPrompt: false })
@@ -130,17 +129,13 @@ describe('WorkspaceChatHeader', () => {
     wrapper.unmount()
   })
   it('F081 never shows a green running indicator for failed or stopped workspaces', () => {
-    for (const status of [
-      WorkspaceStatus.STOPPED,
-      WorkspaceStatus.FAILED,
-      WorkspaceStatus.DELETE_FAILED,
-    ]) {
+    for (const status of ['stopped', 'failed', 'delete_failed']) {
       const wrapper = mountHeader({ workspace: { ...makeWorkspace(), status } })
       const dot = wrapper.get('[data-testid="workspace-chat-header-status"] span.rounded-full')
       expect(dot.classes()).not.toContain('bg-green-500')
       expect(
         wrapper.get('[data-testid="workspace-chat-header-capture-image"]').attributes('disabled'),
-      )[status === WorkspaceStatus.STOPPED ? 'toBeUndefined' : 'toBeDefined']()
+      )[status === 'stopped' ? 'toBeUndefined' : 'toBeDefined']()
       wrapper.unmount()
     }
   })

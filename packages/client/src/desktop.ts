@@ -3,10 +3,16 @@ import type {
   DesktopViewerIntent,
   DesktopViewerTransport,
 } from "@opencuria/chat-core/desktopViewer";
+import type { components } from "@opencuria/chat-core/generated/openapi";
 import type { ApiClient } from "./api";
 
-function desktopPath(workspaceId: string, suffix = ""): string {
-  return `/workspaces/${encodeURIComponent(workspaceId)}/desktop/${suffix}`;
+/** The viewer lease after a renewal. */
+export type DesktopRenewal = components["schemas"]["DesktopRenewOut"];
+
+const DESKTOP = "/workspaces/{workspace_id}/desktop/" as const;
+
+function at(workspaceId: string) {
+  return { workspace_id: workspaceId };
 }
 
 /**
@@ -21,69 +27,56 @@ export function createDesktopApi(api: () => ApiClient) {
       workspaceId: string,
       intent: DesktopViewerIntent,
       signal?: AbortSignal,
-    ) =>
-      api().post<{ task_id: string }>(desktopPath(workspaceId), intent, signal),
+    ) => api().post(DESKTOP, { path: at(workspaceId), body: intent, signal }),
     /** Release this viewer intent; the desktop stops once nobody holds it. */
     stop: (
       workspaceId: string,
       intent: DesktopViewerIntent,
       signal?: AbortSignal,
     ) =>
-      api().post<{ task_id: string }>(
-        desktopPath(workspaceId, "stop/"),
-        intent,
+      api().post(`${DESKTOP}stop/`, {
+        path: at(workspaceId),
+        body: intent,
         signal,
-      ),
+      }),
     renew: (
       workspaceId: string,
       intent: DesktopViewerIntent,
       signal?: AbortSignal,
     ) =>
-      api().post<DesktopStatus>(
-        desktopPath(workspaceId, "renew/"),
-        intent,
+      api().post(`${DESKTOP}renew/`, {
+        path: at(workspaceId),
+        body: intent,
         signal,
-      ),
+      }),
     /** Desktop state; lease fields describe `viewerClientId`'s own intent. */
     status: (
       workspaceId: string,
       viewerClientId?: string,
       signal?: AbortSignal,
-    ) => {
-      const query = viewerClientId
-        ? `?${new URLSearchParams({ viewer_client_id: viewerClientId })}`
-        : "";
-      return api().get<DesktopStatus>(
-        desktopPath(workspaceId, `status/${query}`),
+    ): Promise<DesktopStatus> =>
+      api().get(`${DESKTOP}status/`, {
+        path: at(workspaceId),
+        query: viewerClientId ? { viewer_client_id: viewerClientId } : {},
         signal,
-      );
-    },
+      }),
     /** Single-use ticket for the viewer URL; access tokens never enter URLs. */
     ticket: (workspaceId: string, signal?: AbortSignal) =>
-      api().post<{ ticket: string; expires_in: number }>(
-        desktopPath(workspaceId, "ticket/"),
-        undefined,
-        signal,
-      ),
+      api().post(`${DESKTOP}ticket/`, { path: at(workspaceId), signal }),
     /** Abort the Computer Use agent driving the desktop. */
     takeControl: (workspaceId: string, signal?: AbortSignal) =>
-      api().post<{ aborted_session_ids: string[] }>(
-        desktopPath(workspaceId, "take-control/"),
-        undefined,
-        signal,
-      ),
+      api().post(`${DESKTOP}take-control/`, { path: at(workspaceId), signal }),
     readClipboard: (workspaceId: string, signal?: AbortSignal) =>
-      api().post<{ text: string }>(
-        desktopPath(workspaceId, "clipboard/read/"),
-        undefined,
+      api().post(`${DESKTOP}clipboard/read/`, {
+        path: at(workspaceId),
         signal,
-      ),
+      }),
     writeClipboard: (workspaceId: string, text: string, signal?: AbortSignal) =>
-      api().post<{ text: string }>(
-        desktopPath(workspaceId, "clipboard/write/"),
-        { text },
+      api().post(`${DESKTOP}clipboard/write/`, {
+        path: at(workspaceId),
+        body: { text },
         signal,
-      ),
+      }),
   };
 }
 

@@ -3,8 +3,7 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import WorkspacePicker from './WorkspacePicker.vue'
-import { WorkspaceStatus } from '@/types'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 const workspaceStore = {
@@ -13,11 +12,7 @@ const workspaceStore = {
   },
   canUseWorkspace(id: string): boolean {
     const w = this.workspaces.find((w) => w.id === id)
-    return Boolean(
-      w?.status === WorkspaceStatus.RUNNING &&
-      w.runner_online &&
-      !this.isWorkspaceTransitioning(id),
-    )
+    return Boolean(w?.status === 'running' && w.runner_online && !this.isWorkspaceTransitioning(id))
   },
   workspaces: [] as Workspace[],
   fetchWorkspaces: vi.fn(),
@@ -49,7 +44,7 @@ function runningWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     id: 'ws-1',
     runner_id: 'runner-1',
     name: 'Alpha',
-    status: WorkspaceStatus.RUNNING,
+    status: 'running',
     runner_online: true,
     active_operation: null,
     qemu_vcpus: 2,

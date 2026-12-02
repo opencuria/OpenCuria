@@ -1,12 +1,12 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import WorkspaceGuestBadge from './WorkspaceGuestBadge.vue'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 function render(patch: Partial<Workspace>, compact = false) {
   return mount(WorkspaceGuestBadge, {
     props: {
-      workspace: { id: 'ws', status: WorkspaceStatus.RUNNING, ...patch } as Workspace,
+      workspace: { id: 'ws', status: 'running', ...patch } as Workspace,
       compact,
     },
   })

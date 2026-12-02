@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import type { Runner, RunnerSystemMetrics } from '@opencuria/client/types/runners'
-import { RunnerStatus } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Server, Wifi, WifiOff, Clock, Cpu, MemoryStick, HardDrive } from '@lucide/vue'
@@ -38,7 +37,7 @@ const diskPercent = computed(() => {
   return Math.round((metrics.value.disk_used_bytes / metrics.value.disk_total_bytes) * 100)
 })
 
-const isOnline = computed(() => props.runner.status === RunnerStatus.ONLINE)
+const isOnline = computed(() => props.runner.status === 'online')
 
 function barColor(pct: number): string {
   if (pct >= 90) return 'bg-destructive'
@@ -60,7 +59,7 @@ async function fetchMetrics() {
 }
 
 onMounted(() => {
-  if (props.runner.status === RunnerStatus.ONLINE) {
+  if (props.runner.status === 'online') {
     fetchMetrics()
     pollInterval = setInterval(fetchMetrics, 60_000)
   }

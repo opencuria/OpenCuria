@@ -4,9 +4,9 @@
  * pushed over the socket.
  */
 
-import type { Workspace, WorkspaceDetail } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { WorkspaceDiskUsage } from '@opencuria/client/types/workspaces'
-import { WorkspaceOperation, WorkspaceStatus } from '@/types'
+import type { WorkspaceOperation, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
 import { useNotificationStore } from '../notifications'
 import { requestContext, type WorkspaceState } from './state'
@@ -36,7 +36,7 @@ export function createSync(state: WorkspaceState, transitions: WorkspaceTransiti
 
   // Keep duplicate loads single-flight while isolating organization contexts.
   const workspaceListFlights = new Map<string, Promise<Workspace[]>>()
-  const workspaceDetailFlights = new Map<string, Promise<WorkspaceDetail>>()
+  const workspaceDetailFlights = new Map<string, Promise<Workspace>>()
   let workspaceListGeneration = 0
   let workspaceListContext = requestContext()
   let activeListRequestKey: string | null = null
@@ -198,7 +198,7 @@ export function createSync(state: WorkspaceState, transitions: WorkspaceTransiti
     patchWorkspace(workspaceId, (workspace) => {
       workspace.status = status
       if (credentialsPresent !== undefined) workspace.credentials_present = credentialsPresent
-      if (status === WorkspaceStatus.STOPPED) workspace.auto_stop_at = null
+      if (status === 'stopped') workspace.auto_stop_at = null
     })
     reconcilePendingWorkspaceOperation(workspaceId, status, previousStatus)
   }
@@ -251,11 +251,10 @@ export function createSync(state: WorkspaceState, transitions: WorkspaceTransiti
       pendingCaptures.value[workspaceId] ||
       workspaces.value.some(
         (workspace) =>
-          workspace.id === workspaceId &&
-          workspace.active_operation === WorkspaceOperation.CAPTURING_IMAGE,
+          workspace.id === workspaceId && workspace.active_operation === 'capturing_image',
       ) ||
       (activeWorkspace.value?.id === workspaceId &&
-        activeWorkspace.value.active_operation === WorkspaceOperation.CAPTURING_IMAGE)
+        activeWorkspace.value.active_operation === 'capturing_image')
     )
       return
     updateWorkspaceOperation(workspaceId, null)

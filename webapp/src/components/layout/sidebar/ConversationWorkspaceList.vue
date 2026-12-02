@@ -8,7 +8,7 @@ import {
   groupConversationsByWorkspace,
   WORKSPACE_CONVERSATION_PAGE_SIZE,
 } from '@opencuria/chat-core/conversationGroups'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import ConversationWorkspaceGroup from './ConversationWorkspaceGroup.vue'
 import SidebarPlaceholderRow from './SidebarPlaceholderRow.vue'

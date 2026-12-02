@@ -104,6 +104,5 @@ describe("schedule labels", () => {
     expect(scheduleRunWorkspaceId({ configuration_snapshot: {} }, task)).toBe(
       "ws-now",
     );
-    expect(scheduleRunWorkspaceId({}, task)).toBe("ws-now");
   });
 });

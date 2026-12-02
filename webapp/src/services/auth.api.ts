@@ -2,33 +2,33 @@
 
 import { createApiKeysApi } from '@opencuria/client/settings'
 import type {
-  LoginRequest,
-  TokenPair,
-  RefreshRequest,
-  SsoCallbackRequest,
   AuthProviders,
-  UserWithOrgs,
-} from '@/types'
+  AuthUser,
+  LoginInput,
+  RefreshInput,
+  SsoCallbackInput,
+  TokenPair,
+} from '@opencuria/client/types/account'
 import { get, getApiClient, post } from './api'
 
-export function login(data: LoginRequest): Promise<TokenPair> {
-  return post<TokenPair>('/auth/login/', data)
+export function login(data: LoginInput): Promise<TokenPair> {
+  return post('/auth/login/', { body: data })
 }
 
-export function refresh(data: RefreshRequest): Promise<TokenPair> {
-  return post<TokenPair>('/auth/refresh/', data)
+export function refresh(data: RefreshInput): Promise<TokenPair> {
+  return post('/auth/refresh/', { body: data })
 }
 
 export function getAuthProviders(): Promise<AuthProviders> {
-  return get<AuthProviders>('/auth/providers/')
+  return get('/auth/providers/')
 }
 
-export function exchangeSsoCode(data: SsoCallbackRequest): Promise<TokenPair> {
-  return post<TokenPair>('/auth/sso/callback/', data)
+export function exchangeSsoCode(data: SsoCallbackInput): Promise<TokenPair> {
+  return post('/auth/sso/callback/', { body: data })
 }
 
-export function getMe(): Promise<UserWithOrgs> {
-  return get<UserWithOrgs>('/auth/me/')
+export function getMe(): Promise<AuthUser> {
+  return get('/auth/me/')
 }
 
 export const {

@@ -6,7 +6,7 @@
 import { computed } from 'vue'
 import { Badge } from '@/components/ui/badge'
 import { workspaceWindowsView, type WindowsLicenseTone } from '@opencuria/chat-core/windowsLicense'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const props = defineProps<{ workspace: Workspace; compact?: boolean }>()
 

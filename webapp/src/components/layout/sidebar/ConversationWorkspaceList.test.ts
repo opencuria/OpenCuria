@@ -4,8 +4,7 @@ import { beforeEach, afterEach, describe, expect, it } from 'vitest'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import ConversationWorkspaceList from './ConversationWorkspaceList.vue'
-import { WorkspaceOperation, WorkspaceStatus } from '@/types'
-import type { Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
@@ -29,7 +28,7 @@ function workspace(id: string, overrides: Partial<Workspace> = {}): Workspace {
     id,
     name: id,
     runner_id: 'runner',
-    status: WorkspaceStatus.RUNNING,
+    status: 'running',
     runner_online: true,
     active_operation: null,
     has_active_session: false,
@@ -103,26 +102,26 @@ const rows = '[data-testid="conversation-row"]'
 const more = '[data-testid="show-more-chats"]'
 
 describe('ConversationWorkspaceList', () => {
-  it.each([
-    { active_operation: WorkspaceOperation.CAPTURING_IMAGE },
-    { intervention_required: true },
-  ])('F080 reports offline instead of stale activity in sidebar: %j', (operation) => {
-    const workspaces = [workspace('Alpha', { runner_online: false, ...operation })]
-    useWorkspaceStore().workspaces = workspaces
-    const wrapper = mountList({ workspaces, conversations: chats('Alpha', 1) })
-    const alpha = wrapper.get(groupSelector('Alpha'))
-    expect(alpha.get('[data-testid="workspace-row"]').attributes('title')).toBe(
-      'Alpha — Runner offline',
-    )
-    expect(alpha.get('[data-testid="workspace-row"]').text()).toContain('Runner offline')
-    expect(alpha.find('[data-testid="workspace-busy"]').exists()).toBe(false)
-    expect(
-      alpha
-        .findAll('button')
-        .find((button) => button.text() === 'Rename')!
-        .attributes('disabled'),
-    ).toBeDefined()
-  })
+  it.each([{ active_operation: 'capturing_image' }, { intervention_required: true }])(
+    'F080 reports offline instead of stale activity in sidebar: %j',
+    (operation) => {
+      const workspaces = [workspace('Alpha', { runner_online: false, ...operation })]
+      useWorkspaceStore().workspaces = workspaces
+      const wrapper = mountList({ workspaces, conversations: chats('Alpha', 1) })
+      const alpha = wrapper.get(groupSelector('Alpha'))
+      expect(alpha.get('[data-testid="workspace-row"]').attributes('title')).toBe(
+        'Alpha — Runner offline',
+      )
+      expect(alpha.get('[data-testid="workspace-row"]').text()).toContain('Runner offline')
+      expect(alpha.find('[data-testid="workspace-busy"]').exists()).toBe(false)
+      expect(
+        alpha
+          .findAll('button')
+          .find((button) => button.text() === 'Rename')!
+          .attributes('disabled'),
+      ).toBeDefined()
+    },
+  )
   it('shows four newest chats per workspace without a global cap', async () => {
     const wrapper = mountList()
     const alpha = wrapper.get(groupSelector('Alpha'))
@@ -178,7 +177,7 @@ describe('ConversationWorkspaceList', () => {
     const history = chats('Stopped', 2)
     history[0]!.unread = true
     const wrapper = mountList({
-      workspaces: [workspace('Stopped', { status: WorkspaceStatus.STOPPED })],
+      workspaces: [workspace('Stopped', { status: 'stopped' })],
       conversations: history,
     })
     expect(wrapper.find('[data-testid="workspace-conversation-group"]').exists()).toBe(false)
@@ -190,8 +189,8 @@ describe('ConversationWorkspaceList', () => {
     const wrapper = mountList({
       workspaces: [
         workspace('Alpha'),
-        workspace('Stopped', { status: WorkspaceStatus.STOPPED }),
-        workspace('Other', { status: WorkspaceStatus.STOPPED }),
+        workspace('Stopped', { status: 'stopped' }),
+        workspace('Other', { status: 'stopped' }),
       ],
       conversations: [...chats('Stopped', 6), ...chats('Other', 1)],
       activeWorkspaceId: 'Stopped',
@@ -220,24 +219,24 @@ describe('ConversationWorkspaceList', () => {
     expect(wrapper.find(groupSelector('Alpha')).exists()).toBe(true)
   })
 
-  it.each([
-    { active_operation: WorkspaceOperation.CAPTURING_IMAGE },
-    { intervention_required: true },
-  ])('disables only transitioning workspace chat mutations: %j', async (transition) => {
-    const workspaces = [workspace('Alpha', transition), workspace('Beta')]
-    useWorkspaceStore().workspaces = workspaces
-    const wrapper = mountList({
-      workspaces,
-      conversations: [...chats('Alpha', 1), ...chats('Beta', 1)],
-    })
-    for (const id of ['Alpha', 'Beta']) {
-      const group = wrapper.get(groupSelector(id))
-      for (const label of ['Rename', 'Delete']) {
-        const action = group.findAll('button').find((button) => button.text() === label)!
-        expect(action.attributes('disabled') !== undefined).toBe(id === 'Alpha')
+  it.each([{ active_operation: 'capturing_image' }, { intervention_required: true }])(
+    'disables only transitioning workspace chat mutations: %j',
+    async (transition) => {
+      const workspaces = [workspace('Alpha', transition), workspace('Beta')]
+      useWorkspaceStore().workspaces = workspaces
+      const wrapper = mountList({
+        workspaces,
+        conversations: [...chats('Alpha', 1), ...chats('Beta', 1)],
+      })
+      for (const id of ['Alpha', 'Beta']) {
+        const group = wrapper.get(groupSelector(id))
+        for (const label of ['Rename', 'Delete']) {
+          const action = group.findAll('button').find((button) => button.text() === label)!
+          expect(action.attributes('disabled') !== undefined).toBe(id === 'Alpha')
+        }
       }
-    }
-    await wrapper.get(groupSelector('Alpha')).get(rows).trigger('click')
-    expect(wrapper.emitted('select')?.[0]?.[0]).toMatchObject({ session_id: 'Alpha-0' })
-  })
+      await wrapper.get(groupSelector('Alpha')).get(rows).trigger('click')
+      expect(wrapper.emitted('select')?.[0]?.[0]).toMatchObject({ session_id: 'Alpha-0' })
+    },
+  )
 })

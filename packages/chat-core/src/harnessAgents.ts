@@ -4,7 +4,8 @@
  * a save has to send.
  */
 
-type AgentMode = "primary" | "subagent";
+import type { components } from "./generated/openapi";
+
 export type EffortStrategy =
   | "fixed"
   | "inherit"
@@ -13,24 +14,9 @@ export type EffortStrategy =
   | "highest";
 
 /** Stored defaults of one agent, as returned by `GET /agent-configs/`. */
-export interface AgentConfig {
-  agent: string;
-  mode: AgentMode;
-  description: string;
-  model: string;
-  effort: string;
-  inherit_model: boolean;
-  effort_strategy: EffortStrategy;
-}
+export type AgentConfig = components["schemas"]["AgentConfigOut"];
 
-export interface AgentConfigInput {
-  agent: string;
-  description?: string;
-  model?: string;
-  effort?: string;
-  inherit_model?: boolean;
-  effort_strategy?: string;
-}
+export type AgentConfigInput = components["schemas"]["AgentConfigIn"];
 
 export type AgentConfigId =
   | "build"

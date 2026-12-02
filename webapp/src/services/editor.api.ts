@@ -8,27 +8,27 @@ export interface EditorFileContent {
   exists?: boolean
 }
 
-export function readEditorFile(
+/** The runner protocol owns the editor payload; the backend passes it through. */
+export async function readEditorFile(
   workspaceId: string,
   path: string,
   signal?: AbortSignal,
 ): Promise<EditorFileContent> {
-  const params = new URLSearchParams({ path })
-  return get<EditorFileContent>(
-    `/workspaces/${encodeURIComponent(workspaceId)}/files/content/?${params}`,
+  return (await get('/workspaces/{workspace_id}/files/content/', {
+    path: { workspace_id: workspaceId },
+    query: { path },
     signal,
-  )
+  })) as EditorFileContent
 }
 
-export function saveEditorFile(
+export async function saveEditorFile(
   workspaceId: string,
   path: string,
   content: string,
   expectedRevision: string,
 ): Promise<EditorFileContent> {
-  return put<EditorFileContent>(`/workspaces/${encodeURIComponent(workspaceId)}/files/content/`, {
-    path,
-    content,
-    expected_revision: expectedRevision,
-  })
+  return (await put('/workspaces/{workspace_id}/files/content/', {
+    path: { workspace_id: workspaceId },
+    body: { path, content, expected_revision: expectedRevision },
+  })) as EditorFileContent
 }

@@ -22,7 +22,7 @@ import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelec
 import { useCredentialStore } from '@/stores/credentials'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
-import { WorkspaceStatus, type Workspace, type WorkspaceUpdateIn } from '@/types'
+import type { Workspace, WorkspaceUpdateInput } from '@opencuria/client/types/workspaces'
 import {
   DEFAULT_DESKTOP_HEIGHT,
   DEFAULT_DESKTOP_WIDTH,
@@ -188,7 +188,7 @@ const resourceSelectionValid = computed(
       qemuLimits.value,
     ),
 )
-function buildPayload(): WorkspaceUpdateIn {
+function buildPayload(): WorkspaceUpdateInput {
   return workspaceUpdatePayload(props.workspace, form.value)
 }
 async function handleSubmit(): Promise<void> {
@@ -273,7 +273,7 @@ const limitsHint = computed(() => {
 })
 /** Resource changes restart a running workspace; say so before saving. */
 const restartsOnSave = computed(() => {
-  if (props.workspace.status !== WorkspaceStatus.RUNNING) return false
+  if (props.workspace.status !== 'running') return false
   return (
     props.workspace.qemu_vcpus !== qemuVcpus.value ||
     props.workspace.qemu_memory_mb !== qemuMemoryMb.value ||

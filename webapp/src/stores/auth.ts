@@ -8,7 +8,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
-import type { User, UserOrg, TokenPair } from '@/types'
+import type { Organization, TokenPair, User } from '@opencuria/client/types/account'
 import * as authApi from '@/services/auth.api'
 import * as orgApi from '@/services/organizations.api'
 import { ApiRequestError } from '@opencuria/client/api'
@@ -45,7 +45,9 @@ export const useAuthStore = defineStore('auth', () => {
   const accessToken = ref<string | null>(storedAccessToken())
   const refreshToken = ref<string | null>(storedRefreshToken())
   const user = ref<User | null>(loadStoredJson<User>(STORED.user))
-  const organizations = ref<UserOrg[]>(loadStoredJson<UserOrg[]>(STORED.organizations) ?? [])
+  const organizations = ref<Organization[]>(
+    loadStoredJson<Organization[]>(STORED.organizations) ?? [],
+  )
   const activeOrganizationId = ref<string | null>(storedOrganizationId())
   const loading = ref(false)
   const initialized = ref(false)
@@ -70,7 +72,7 @@ export const useAuthStore = defineStore('auth', () => {
     storeTokens(tokens)
   }
 
-  function _saveProfile(userData: User | null, organizationData: UserOrg[]): void {
+  function _saveProfile(userData: User | null, organizationData: Organization[]): void {
     user.value = userData
     organizations.value = organizationData
 

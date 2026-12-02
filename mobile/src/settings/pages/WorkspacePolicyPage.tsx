@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import type { Organization } from "@opencuria/client/types/account";
+import type { OrganizationDetail } from "@opencuria/client/types/account";
 import { formatMinutesAsDuration } from "@opencuria/chat-core/workspaceLifecycle";
 import type {
   NativeFormRow,
@@ -23,7 +23,7 @@ interface PolicyForm {
   versions: number;
 }
 
-function toForm(organization: Organization): PolicyForm {
+function toForm(organization: OrganizationDetail): PolicyForm {
   const minutes = organization.workspace_auto_stop_timeout_minutes;
   return {
     stopInactive: minutes != null,

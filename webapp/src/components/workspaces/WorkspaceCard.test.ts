@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceCard from './WorkspaceCard.vue'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const store = vi.hoisted(() => ({ getWorkspaceTransitionLabel: vi.fn() }))
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => store }))
@@ -9,7 +9,7 @@ vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => store }))
 const windows = {
   id: 'ws',
   name: 'Windows',
-  status: WorkspaceStatus.STOPPED,
+  status: 'stopped',
   runner_online: true,
   guest_os: 'windows',
   windows_license: { kind: 'device_key', activation_status: 'pending', activation_code: '' },
@@ -30,7 +30,7 @@ describe('WorkspaceCard', () => {
 
   it('shows only the status while the workspace is in transition', () => {
     store.getWorkspaceTransitionLabel.mockReturnValue('Creating…')
-    const wrapper = render({ status: WorkspaceStatus.CREATING })
+    const wrapper = render({ status: 'creating' })
     expect(statusBadge(wrapper).text()).toBe('Creating…')
     expect(wrapper.find('[data-testid="workspace-guest-badge"]').exists()).toBe(false)
   })

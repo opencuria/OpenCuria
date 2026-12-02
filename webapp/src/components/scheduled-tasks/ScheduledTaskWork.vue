@@ -12,7 +12,7 @@ import {
 import HarnessChatInput from '@/components/chat/HarnessChatInput.vue'
 import type { ScheduledTaskForm } from '@/composables/scheduledTasks/useScheduledTaskForm'
 import type { SelectableSkill } from '@opencuria/chat-core/plugins'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 type WorkField =
   | 'name'
@@ -44,7 +44,7 @@ const chosenWorkspace = computed(
 )
 const workspaceCanManageFiles = computed(
   () =>
-    chosenWorkspace.value?.status === WorkspaceStatus.RUNNING &&
+    chosenWorkspace.value?.status === 'running' &&
     chosenWorkspace.value.runner_online &&
     !chosenWorkspace.value.active_operation,
 )
@@ -91,9 +91,7 @@ const workspaceCanManageFiles = computed(
       <span v-if="errors.workspace_id" class="text-xs text-destructive">{{
         errors.workspace_id
       }}</span>
-      <span
-        v-else-if="chosenWorkspace?.status === WorkspaceStatus.STOPPED"
-        class="text-xs text-muted-foreground"
+      <span v-else-if="chosenWorkspace?.status === 'stopped'" class="text-xs text-muted-foreground"
         >Stopped workspace resumes automatically at run time.</span
       >
     </label>

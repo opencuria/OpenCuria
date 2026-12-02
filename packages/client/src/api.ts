@@ -1,4 +1,13 @@
 import type { TokenPair } from "./types/account";
+import {
+  apiUrl,
+  type ApiPath,
+  type CallArgs,
+  type HttpMethod,
+  type Operation,
+  type SuccessBody,
+  type UntypedCallOptions,
+} from "./restContract";
 
 export type FetchLike = typeof fetch;
 
@@ -144,6 +153,7 @@ export class ApiClient {
     this.put = this.put.bind(this);
     this.patch = this.patch.bind(this);
     this.delete = this.delete.bind(this);
+    this.getWithStatus = this.getWithStatus.bind(this);
   }
 
   /** Current auth/org/base context; also advances generation on external context changes. */
@@ -174,7 +184,7 @@ export class ApiClient {
    * Request with the client's cookie policy, overridable for OAuth actions.
    * `timeoutMs` extends the deadline for actions the server holds open.
    */
-  request<T>(
+  private request<T>(
     method: string,
     path: string,
     body?: unknown,
@@ -202,7 +212,7 @@ export class ApiClient {
   }
 
   /** Execute with the same auth/retry behavior but preserve non-2xx payloads. */
-  requestWithStatus<T>(
+  private requestWithStatus<T>(
     method: string,
     path: string,
     body?: unknown,
@@ -265,29 +275,82 @@ export class ApiClient {
     }
   }
 
-  get<T>(path: string, signal?: AbortSignal): Promise<T> {
-    return this.request<T>("GET", path, undefined, signal);
+  /** GET a contract path; parameters and response follow `contracts/openapi.json`. */
+  get<P extends ApiPath<"get">>(
+    path: P,
+    ...options: CallArgs<Operation<"get", P>>
+  ): Promise<SuccessBody<Operation<"get", P>>>;
+  get(path: string, options?: UntypedCallOptions): Promise<unknown> {
+    return this.call("get", path, options);
   }
 
-  post<T>(
+  /** POST to a contract path. */
+  post<P extends ApiPath<"post">>(
+    path: P,
+    ...options: CallArgs<Operation<"post", P>>
+  ): Promise<SuccessBody<Operation<"post", P>>>;
+  post(path: string, options?: UntypedCallOptions): Promise<unknown> {
+    return this.call("post", path, options);
+  }
+
+  /** PUT to a contract path. */
+  put<P extends ApiPath<"put">>(
+    path: P,
+    ...options: CallArgs<Operation<"put", P>>
+  ): Promise<SuccessBody<Operation<"put", P>>>;
+  put(path: string, options?: UntypedCallOptions): Promise<unknown> {
+    return this.call("put", path, options);
+  }
+
+  /** PATCH a contract path. */
+  patch<P extends ApiPath<"patch">>(
+    path: P,
+    ...options: CallArgs<Operation<"patch", P>>
+  ): Promise<SuccessBody<Operation<"patch", P>>>;
+  patch(path: string, options?: UntypedCallOptions): Promise<unknown> {
+    return this.call("patch", path, options);
+  }
+
+  /** DELETE a contract path. */
+  delete<P extends ApiPath<"delete">>(
+    path: P,
+    ...options: CallArgs<Operation<"delete", P>>
+  ): Promise<SuccessBody<Operation<"delete", P>>>;
+  delete(path: string, options?: UntypedCallOptions): Promise<unknown> {
+    return this.call("delete", path, options);
+  }
+
+  /** {@link get} that keeps non-2xx payloads instead of throwing. */
+  getWithStatus<P extends ApiPath<"get">>(
+    path: P,
+    ...options: CallArgs<Operation<"get", P>>
+  ): Promise<ApiResponse<SuccessBody<Operation<"get", P>> | undefined>>;
+  getWithStatus(
     path: string,
-    body?: unknown,
-    signal?: AbortSignal,
-    timeoutMs?: number,
-  ): Promise<T> {
-    return this.request<T>("POST", path, body, signal, undefined, timeoutMs);
+    options: UntypedCallOptions = {},
+  ): Promise<ApiResponse<unknown>> {
+    return this.requestWithStatus(
+      "GET",
+      apiUrl(path, options),
+      undefined,
+      options.signal,
+      options.credentials,
+    );
   }
 
-  put<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    return this.request<T>("PUT", path, body, signal);
-  }
-
-  patch<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    return this.request<T>("PATCH", path, body, signal);
-  }
-
-  delete<T>(path: string, signal?: AbortSignal): Promise<T> {
-    return this.request<T>("DELETE", path, undefined, signal);
+  private call(
+    method: HttpMethod,
+    path: string,
+    options: UntypedCallOptions = {},
+  ): Promise<unknown> {
+    return this.request(
+      method.toUpperCase(),
+      apiUrl(path, options),
+      options.body,
+      options.signal,
+      options.credentials,
+      options.timeoutMs,
+    );
   }
 
   /** Call after a caller changes tokens outside this client's refresh/login flows. */

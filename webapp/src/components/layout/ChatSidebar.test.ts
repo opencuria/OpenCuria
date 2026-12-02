@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatSidebar from './ChatSidebar.vue'
 
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { WorkspaceStatus } from '@/types'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
@@ -31,7 +30,7 @@ const workspaceStore = {
     {
       id: 'ws-1',
       name: 'Alpha',
-      status: WorkspaceStatus.RUNNING,
+      status: 'running',
       runner_online: true,
       last_activity_at: new Date().toISOString(),
       has_active_session: false,
@@ -40,7 +39,7 @@ const workspaceStore = {
     {
       id: 'ws-2',
       name: 'Beta',
-      status: WorkspaceStatus.STOPPED,
+      status: 'stopped',
       runner_online: false,
       last_activity_at: new Date().toISOString(),
       has_active_session: false,
@@ -187,7 +186,7 @@ describe('ChatSidebar', () => {
       {
         id: 'ws-1',
         name: 'Alpha',
-        status: WorkspaceStatus.RUNNING,
+        status: 'running',
         runner_online: true,
         last_activity_at: new Date().toISOString(),
         has_active_session: false,
@@ -196,7 +195,7 @@ describe('ChatSidebar', () => {
       {
         id: 'ws-2',
         name: 'Beta',
-        status: WorkspaceStatus.STOPPED,
+        status: 'stopped',
         runner_online: false,
         last_activity_at: new Date().toISOString(),
         has_active_session: false,

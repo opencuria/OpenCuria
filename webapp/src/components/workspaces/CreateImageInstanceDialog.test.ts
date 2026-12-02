@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import CreateImageInstanceDialog from './CreateImageInstanceDialog.vue'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
-import { WorkspaceStatus, type Workspace } from '@/types'
+import type { Workspace } from '@opencuria/client/types/workspaces'
 
 vi.mock('@/services/workspaces.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/workspaces.api')>()),
@@ -12,7 +12,7 @@ vi.mock('@/services/workspaces.api', async (importOriginal) => ({
 }))
 
 beforeEach(() => setActivePinia(createPinia()))
-it.each([WorkspaceStatus.RUNNING, WorkspaceStatus.STOPPED])(
+it.each(['running', 'stopped'])(
   'captures %s without approval as a new image of the workspace',
   async (status) => {
     const workspaces = useWorkspaceStore()

@@ -8,7 +8,6 @@ import type {
   RunnerStorageResource,
   DeletionRequest,
 } from '@opencuria/client/types/runners'
-import { RunnerStatus } from '@/types'
 import RunnerStorageDetail from './RunnerStorageDetail.vue'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import { buildRunnerTopology } from '@/lib/runnerTopology'
@@ -114,7 +113,7 @@ function resource(patch: Partial<RunnerStorageResource> = {}): RunnerStorageReso
 const runner: Runner = {
   id: 'r',
   name: 'Runner',
-  status: RunnerStatus.OFFLINE,
+  status: 'offline',
   qemu_min_vcpus: 1,
   qemu_max_vcpus: 8,
   qemu_default_vcpus: 2,
@@ -399,7 +398,7 @@ describe('effective cached inventory freshness', () => {
 
   async function onlineSetup() {
     await setup()
-    await w.setProps({ runner: { ...runner, status: RunnerStatus.ONLINE } })
+    await w.setProps({ runner: { ...runner, status: 'online' } })
   }
   function effectiveRuntime() {
     return w.findComponent(RunnerDependencyMap).props('runtimes')[0]!

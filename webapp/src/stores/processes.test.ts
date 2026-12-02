@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { useProcessesStore } from './processes'
-import { ProcessKind, ProcessStatus, type WorkspaceProcess } from '@/types'
+import type { WorkspaceProcess } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
 import { toast } from 'vue-sonner'
 
@@ -36,10 +36,10 @@ function makeProcess(overrides: Partial<WorkspaceProcess> = {}): WorkspaceProces
     workdir: overrides.workdir ?? '/workspace',
     pid: overrides.pid ?? 4242,
     log_path: overrides.log_path ?? '.opencuria/processes/process-1.log',
-    status: overrides.status ?? ProcessStatus.RUNNING,
+    status: overrides.status ?? 'running',
     exit_code: overrides.exit_code ?? null,
     run_count: overrides.run_count ?? 1,
-    kind: overrides.kind ?? ProcessKind.PERSISTENT,
+    kind: overrides.kind ?? 'persistent',
     started_at: overrides.started_at ?? '2026-09-06T10:00:00.000Z',
     ended_at: overrides.ended_at ?? null,
     updated_at: overrides.updated_at ?? '2026-09-06T10:00:00.000Z',
@@ -100,27 +100,27 @@ describe('processes store', () => {
     store.handleStatusChanged({
       workspace_id: 'workspace-1',
       process_id: original.id,
-      status: ProcessStatus.EXITED,
+      status: 'exited',
       exit_code: 0,
       pid: original.pid,
     })
     resolve([original])
     await fetch
-    expect(store.processesFor('workspace-1')[0]?.status).toBe(ProcessStatus.EXITED)
+    expect(store.processesFor('workspace-1')[0]?.status).toBe('exited')
   })
 
   it('stops a process and upserts the returned record', async () => {
     const store = useProcessesStore()
     const running = makeProcess()
     store.processesByWorkspace['workspace-1'] = [running]
-    const stopped = makeProcess({ status: ProcessStatus.KILLED, exit_code: 143 })
+    const stopped = makeProcess({ status: 'killed', exit_code: 143 })
     vi.mocked(workspacesApi.stopProcess).mockResolvedValue(stopped)
 
     const ok = await store.stopProcess('workspace-1', 'process-1')
 
     expect(ok).toBe(true)
     expect(workspacesApi.stopProcess).toHaveBeenCalledWith('workspace-1', 'process-1')
-    expect(store.processesFor('workspace-1')[0]?.status).toBe(ProcessStatus.KILLED)
+    expect(store.processesFor('workspace-1')[0]?.status).toBe('killed')
     expect(store.isStopping('process-1')).toBe(false)
     expect(toast.success).toHaveBeenCalledWith(
       'Process stopped',
@@ -138,7 +138,7 @@ describe('processes store', () => {
     expect(ok).toBe(false)
     expect(workspacesApi.stopProcess).toHaveBeenCalledWith('workspace-1', 'process-1')
     // Failed stop keeps the local record untouched.
-    expect(store.processesFor('workspace-1')[0]?.status).toBe(ProcessStatus.RUNNING)
+    expect(store.processesFor('workspace-1')[0]?.status).toBe('running')
     expect(toast.error).toHaveBeenCalledWith(
       'Stop failed',
       expect.objectContaining({ description: 'boom' }),
@@ -153,13 +153,13 @@ describe('processes store', () => {
     await store.handleStatusChanged({
       workspace_id: 'workspace-1',
       process_id: 'process-1',
-      status: ProcessStatus.EXITED,
+      status: 'exited',
       exit_code: 0,
       pid: 4242,
     })
 
     const updated = store.processesFor('workspace-1')[0]
-    expect(updated?.status).toBe(ProcessStatus.EXITED)
+    expect(updated?.status).toBe('exited')
     expect(updated?.exit_code).toBe(0)
     expect(store.runningCountFor('workspace-1')).toBe(0)
     // Known process: no refetch needed.
@@ -175,7 +175,7 @@ describe('processes store', () => {
     await store.handleStatusChanged({
       workspace_id: 'workspace-1',
       process_id: 'process-9',
-      status: ProcessStatus.RUNNING,
+      status: 'running',
       exit_code: null,
       pid: 9999,
     })
@@ -186,15 +186,15 @@ describe('processes store', () => {
 
   it('restarts a process and upserts the returned record', async () => {
     const store = useProcessesStore()
-    store.processesByWorkspace['workspace-1'] = [makeProcess({ status: ProcessStatus.EXITED })]
-    const restarted = makeProcess({ status: ProcessStatus.RUNNING, run_count: 2 })
+    store.processesByWorkspace['workspace-1'] = [makeProcess({ status: 'exited' })]
+    const restarted = makeProcess({ status: 'running', run_count: 2 })
     vi.mocked(workspacesApi.restartProcess).mockResolvedValue(restarted)
 
     const ok = await store.restartProcess('workspace-1', 'process-1')
 
     expect(ok).toBe(true)
     expect(workspacesApi.restartProcess).toHaveBeenCalledWith('workspace-1', 'process-1')
-    expect(store.processesFor('workspace-1')[0]?.status).toBe(ProcessStatus.RUNNING)
+    expect(store.processesFor('workspace-1')[0]?.status).toBe('running')
     expect(store.processesFor('workspace-1')[0]?.run_count).toBe(2)
     expect(store.isRestarting('process-1')).toBe(false)
     expect(toast.success).toHaveBeenCalledWith(
@@ -242,7 +242,7 @@ describe('processes store', () => {
     await store.handleStatusChanged({
       workspace_id: 'workspace-unknown',
       process_id: 'process-1',
-      status: ProcessStatus.EXITED,
+      status: 'exited',
       exit_code: 1,
       pid: null,
     })

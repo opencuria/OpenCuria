@@ -67,6 +67,8 @@ const task: ScheduledTask = {
 const run: ScheduledTaskRun = {
   id: 'run-1',
   scheduled_for: '2026-10-08T07:30:00Z',
+  trigger: 'scheduled',
+  configuration_snapshot: {},
   status: 'running',
   session_id: 'session-1',
   started_at: '2026-10-08T07:31:00Z',

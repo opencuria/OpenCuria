@@ -9,6 +9,10 @@
  * `harness.subtask_started/finished`).
  */
 
+import type { components } from "./generated/openapi";
+
+type Schemas = components["schemas"];
+
 // --- Block model -----------------------------------------------------------
 
 /** Persisted part types (`HarnessPartType` in the backend). */
@@ -114,43 +118,21 @@ export interface HarnessMessage {
 }
 
 /** Harness engine selected for a conversation. */
-export type HarnessId = "native" | "claude" | "codex";
+export type HarnessId = Schemas["HarnessSessionOut"]["harness_id"];
 
 /** Execution mode of a harness session. */
-export type HarnessSessionMode = "plan" | "build";
+export type HarnessSessionMode = Schemas["HarnessSessionMode"];
 
 /** Lifecycle state of a harness session. */
-export type HarnessSessionStatus = "busy" | "idle";
+export type HarnessSessionStatus = Schemas["HarnessSessionStatus"];
 
 /** Pending user-gate kind on a conversation (permission / question). */
-export type HarnessAttentionKind = "permission" | "question" | "both" | "";
+export type HarnessAttentionKind =
+  Schemas["HarnessSessionOut"]["attention_kind"];
 
 /** One persistent agent conversation bound to a workspace. */
-export interface HarnessSession {
-  id: string;
-  workspace_id: string;
-  parent_id?: string | null;
-  /** Fixed execution engine for the session. */
-  harness_id: HarnessId;
-  connection_id?: string | null;
-  title: string;
-  /** Brief recap of the user's conversation goal (empty while busy). */
-  summary?: string;
-  mode: HarnessSessionMode;
-  agent_name: string;
-  model: string;
-  reasoning_effort?: string;
-  status: HarnessSessionStatus;
-  skill_ids?: string[];
-  unread?: boolean;
-  manual_unread?: boolean;
-  needs_attention?: boolean;
-  attention_kind?: HarnessAttentionKind;
-  cost: number;
-  tokens: Record<string, number>;
-  created_at?: string;
-  updated_at?: string;
-}
+/** A chat session as the REST API returns it. */
+export type HarnessSession = Schemas["HarnessSessionOut"];
 
 /** One persistent todo entry of a harness session. */
 export interface HarnessTodo {
@@ -205,56 +187,20 @@ export interface HarnessQuestionRequest {
 
 // --- REST payloads -----------------------------------------------------------
 
-export interface HarnessSessionCreateIn {
-  prompt: string;
-  agent_name?: string;
-  mode?: HarnessSessionMode;
-  model?: string;
-  reasoning_effort?: string;
-  skill_ids?: string[];
-  harness_id?: HarnessId;
-}
+export type HarnessSessionCreateIn = Schemas["HarnessSessionCreateIn"];
 
-export interface HarnessSessionPatchIn {
-  title: string;
-}
+export type HarnessSessionPatchIn = Schemas["HarnessSessionPatchIn"];
 
-export interface HarnessMessageIn {
-  prompt: string;
-  mode?: HarnessSessionMode | "";
-  model?: string;
-  reasoning_effort?: string;
-  skill_ids?: string[];
-}
+export type HarnessMessageIn = Schemas["HarnessMessageIn"];
 
-/**
- * Schedule payload (`HarnessScheduledMessageIn` in the backend). Run options
- * apply when the message starts a new turn.
- */
-export interface HarnessScheduledMessageIn {
-  prompt: string;
-  /** ISO timestamp in the future, at most a year ahead. */
-  send_at: string;
-  mode?: HarnessSessionMode | "";
-  model?: string;
-  reasoning_effort?: string;
-  skill_ids?: string[];
-}
+/** Schedule payload. Run options apply when the message starts a new turn. */
+export type HarnessScheduledMessageIn = Schemas["HarnessScheduledMessageIn"];
 
-/** Fork payload (`HarnessForkIn` in the backend). Omit message_id for full-session fork. */
-export interface HarnessForkIn {
-  /** Include this assistant answer; omit to copy the entire session. */
-  message_id?: string;
-}
+/** Fork payload. Omit message_id for full-session fork. */
+export type HarnessForkIn = Schemas["HarnessForkIn"];
 
-/** Edit payload (`HarnessMessageEditIn` in the backend): rerun from a user message. */
-export interface HarnessMessageEditIn {
-  prompt: string;
-  mode?: HarnessSessionMode | "";
-  model?: string;
-  reasoning_effort?: string;
-  skill_ids?: string[];
-}
+/** Edit payload: rerun from a user message. */
+export type HarnessMessageEditIn = Schemas["HarnessMessageEditIn"];
 
 /**
  * A user message sent while the agent runs ("steering"). Queued entries are
@@ -289,24 +235,8 @@ export interface HarnessScheduledMessage {
 }
 
 /** Org-wide harness conversation row for the dashboard feed. */
-export interface HarnessConversation {
-  session_id: string;
-  harness_id?: HarnessId;
-  workspace_id: string;
-  workspace_name: string;
-  title: string;
-  status: HarnessSessionStatus;
-  mode: HarnessSessionMode;
-  agent_name: string;
-  model: string;
-  reasoning_effort?: string;
-  unread: boolean;
-  manual_unread?: boolean;
-  needs_attention?: boolean;
-  attention_kind?: HarnessAttentionKind;
-  updated_at: string;
-  last_message_at: string;
-}
+/** One chat of the conversation list (`GET /harness/conversations/`). */
+export type HarnessConversation = Schemas["HarnessConversationOut"];
 
 // --- Socket event payloads ---------------------------------------------------
 
