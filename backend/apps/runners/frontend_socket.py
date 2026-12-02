@@ -114,7 +114,9 @@ def register_frontend_handlers(sio: socketio.AsyncServer) -> None:
     """Register Socket.IO event handlers for the /frontend namespace."""
 
     @sio.on("connect", namespace="/frontend")
-    async def frontend_connect(sid: str, environ: dict, auth: dict | None = None):
+    async def frontend_connect(
+        sid: str, environ: dict, auth: dict | None = None
+    ) -> None:
         """
         Handle frontend client connection with JWT authentication.
 
@@ -153,7 +155,7 @@ def register_frontend_handlers(sio: socketio.AsyncServer) -> None:
             raise ConnectionRefusedError("Invalid or expired token")
 
     @sio.on("disconnect", namespace="/frontend")
-    async def frontend_disconnect(sid: str):
+    async def frontend_disconnect(sid: str) -> None:
         """Clean up subscriptions and terminals when a frontend disconnects."""
         drop_frontend(sid)
         try:
@@ -163,7 +165,7 @@ def register_frontend_handlers(sio: socketio.AsyncServer) -> None:
         logger.info("Frontend client disconnected (sid=%s)", sid)
 
     @sio.on("frontend:subscribe_workspace", namespace="/frontend")
-    async def on_subscribe_workspace(sid: str, data: dict):
+    async def on_subscribe_workspace(sid: str, data: dict) -> None:
         """Subscribe a frontend client to events for a specific workspace."""
         workspace_id = data.get("workspace_id")
         if not workspace_id or not await _ensure_frontend_workspace_access(
@@ -176,7 +178,7 @@ def register_frontend_handlers(sio: socketio.AsyncServer) -> None:
         logger.debug("Frontend %s subscribed to workspace %s", sid, workspace_id)
 
     @sio.on("frontend:unsubscribe_workspace", namespace="/frontend")
-    async def on_unsubscribe_workspace(sid: str, data: dict):
+    async def on_unsubscribe_workspace(sid: str, data: dict) -> None:
         """Unsubscribe a frontend client from workspace events."""
         workspace_id = data.get("workspace_id")
         if not workspace_id:
@@ -196,7 +198,7 @@ def register_frontend_handlers(sio: socketio.AsyncServer) -> None:
 
     @sio.on("frontend:terminal_input", namespace="/frontend")
     @_frontend_conflict_response(sio, "terminal:error")
-    async def on_frontend_terminal_input(sid: str, data: dict):
+    async def on_frontend_terminal_input(sid: str, data: dict) -> None:
         """Forward terminal input from frontend to the runner."""
         if not await _ensure_frontend_workspace_access(
             sio, sid, data.get("workspace_id")
@@ -212,7 +214,7 @@ def register_frontend_handlers(sio: socketio.AsyncServer) -> None:
 
     @sio.on("frontend:terminal_resize", namespace="/frontend")
     @_frontend_conflict_response(sio, "terminal:error")
-    async def on_frontend_terminal_resize(sid: str, data: dict):
+    async def on_frontend_terminal_resize(sid: str, data: dict) -> None:
         """Forward terminal resize from frontend to the runner."""
         if not await _ensure_frontend_workspace_access(
             sio, sid, data.get("workspace_id")
@@ -229,7 +231,7 @@ def register_frontend_handlers(sio: socketio.AsyncServer) -> None:
 
     @sio.on("frontend:terminal_close", namespace="/frontend")
     @_frontend_conflict_response(sio, "terminal:error")
-    async def on_frontend_terminal_close(sid: str, data: dict):
+    async def on_frontend_terminal_close(sid: str, data: dict) -> None:
         """Forward terminal close from frontend to the runner."""
         if not await _ensure_frontend_workspace_access(
             sio, sid, data.get("workspace_id")
@@ -248,7 +250,7 @@ def register_frontend_handlers(sio: socketio.AsyncServer) -> None:
     @_frontend_conflict_response(
         sio, "files:list_result", entries=[], path="/workspace", request_id=""
     )
-    async def on_frontend_files_list(sid: str, data: dict):
+    async def on_frontend_files_list(sid: str, data: dict) -> None:
         """Forward file list request from frontend to the runner."""
         if not await _ensure_frontend_workspace_access(
             sio, sid, data.get("workspace_id")
@@ -266,7 +268,7 @@ def register_frontend_handlers(sio: socketio.AsyncServer) -> None:
     @_frontend_conflict_response(
         sio, "files:find_result", paths=[], truncated=False, query="", request_id=""
     )
-    async def on_frontend_files_find(sid: str, data: dict):
+    async def on_frontend_files_find(sid: str, data: dict) -> None:
         """Forward workspace file search from frontend to the runner."""
         if not await _ensure_frontend_workspace_access(
             sio, sid, data.get("workspace_id")

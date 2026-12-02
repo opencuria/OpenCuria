@@ -181,7 +181,7 @@ def _user_can_access_workspace(user_id: str, workspace_id: str) -> bool:
     )
 
 
-async def desktop_proxy_app(scope, receive, send):
+async def desktop_proxy_app(scope, receive, send) -> None:
     """ASGI application that proxies HTTP and WebSocket traffic to KasmVNC."""
     path = scope.get("path", "")
     match = _PATH_RE.match(path)
@@ -323,7 +323,7 @@ async def _proxy_http(
     query_string,
     cookie_header,
     viewer_client=KASMVNC,
-):
+) -> None:
     """Serve the entry redirect and the pinned desktop client files."""
     if not await desktop_workspace_available(workspace_id):
         await reject_unavailable_desktop(scope, send)

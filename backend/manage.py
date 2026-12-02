@@ -6,7 +6,7 @@ from __future__ import annotations
 import sys
 
 
-def main():
+def main() -> None:
     """Run administrative tasks."""
     try:
         from django.core.management import execute_from_command_line

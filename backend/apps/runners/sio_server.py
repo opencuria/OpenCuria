@@ -78,13 +78,13 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
     """Register all Socket.IO event handlers."""
 
     @sio.on("runner:inventory")
-    async def runner_inventory(sid: str, data: dict):
+    async def runner_inventory(sid: str, data: dict) -> None:
         runner_id = await _require_runner_id(sio, sid, "runner:inventory")
         if runner_id:
             await sync_to_async(StorageService.record_inventory)(runner_id, sid, data)
 
     @sio.on("operation:heartbeat")
-    async def operation_heartbeat(sid: str, data: dict):
+    async def operation_heartbeat(sid: str, data: dict) -> None:
         runner_id = await _require_runner_id(sio, sid, "operation:heartbeat")
         if not runner_id:
             return
@@ -93,7 +93,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )(runner_id, data)
 
     @sio.on("operation:inspection")
-    async def operation_inspection(sid: str, evidence: dict):
+    async def operation_inspection(sid: str, evidence: dict) -> None:
         """Reconcile terminal outcomes and safely close verified interruptions."""
         from .services.disposition import DispositionService
 
@@ -105,7 +105,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )
 
     @sio.on("operation:result")
-    async def operation_result(sid: str, packet: dict):
+    async def operation_result(sid: str, packet: dict) -> None:
         runner_id = await _require_runner_id(sio, sid, "operation:result")
         if not runner_id:
             return
@@ -124,7 +124,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
             )
 
     @sio.event
-    async def connect(sid: str, environ: dict, auth: dict | None = None):
+    async def connect(sid: str, environ: dict, auth: dict | None = None) -> None:
         """Authenticate a runner by its Bearer header or ``auth.token``."""
         service = get_runner_service()
         token = _extract_bearer_token(environ)
@@ -150,7 +150,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         logger.info("Runner connected: %s (sid=%s)", runner.id, sid)
 
     @sio.event
-    async def disconnect(sid: str):
+    async def disconnect(sid: str) -> None:
         """Handle runner disconnection."""
         await close_runner_ws_tunnels(sid)
         service = get_runner_service()
@@ -162,7 +162,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
     # --- Runner → Backend events ---
 
     @sio.on("runner:register")
-    async def on_runner_register(sid: str, data: dict):
+    async def on_runner_register(sid: str, data: dict) -> None:
         """Handle runner registration with runtime capabilities."""
         service = get_runner_service()
         if not await _require_runner_id(sio, sid, "runner:register"):
@@ -195,7 +195,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         # before its first heartbeat; reconnect never authorizes cleanup.
 
     @sio.on("workspace:error")
-    async def on_workspace_error(sid: str, data: dict):
+    async def on_workspace_error(sid: str, data: dict) -> None:
         """Handle direct RPC errors; lifecycle failures require operation:result."""
         runner_id = await _require_runner_id(sio, sid, "workspace:error")
         if not runner_id:
@@ -225,7 +225,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
     # --- Terminal events from runner ---
 
     @sio.on("terminal:started")
-    async def on_terminal_started(sid: str, data: dict):
+    async def on_terminal_started(sid: str, data: dict) -> None:
         """Handle terminal:started event from runner."""
         runner_id = await _require_runner_id(sio, sid, "terminal:started")
         if not runner_id:
@@ -239,7 +239,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )
 
     @sio.on("terminal:output")
-    async def on_terminal_output(sid: str, data: dict):
+    async def on_terminal_output(sid: str, data: dict) -> None:
         """Handle terminal:output event from runner — forward to frontend."""
         runner_id = await _require_runner_id(sio, sid, "terminal:output")
         if not runner_id:
@@ -253,7 +253,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )
 
     @sio.on("terminal:closed")
-    async def on_terminal_closed(sid: str, data: dict):
+    async def on_terminal_closed(sid: str, data: dict) -> None:
         """Handle terminal:closed event from runner."""
         runner_id = await _require_runner_id(sio, sid, "terminal:closed")
         if not runner_id:
@@ -270,7 +270,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
     # --- Desktop session events from runner ---
 
     @sio.on("desktop:started")
-    async def on_desktop_started(sid: str, data: dict):
+    async def on_desktop_started(sid: str, data: dict) -> None:
         """Handle desktop:started event from runner."""
         runner_id = await _require_runner_id(sio, sid, "desktop:started")
         if not runner_id:
@@ -291,7 +291,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )
 
     @sio.on("desktop:process")
-    async def on_desktop_process(sid: str, data: dict):
+    async def on_desktop_process(sid: str, data: dict) -> None:
         """Handle desktop process announcement used for proxy routing."""
         runner_id = await _require_runner_id(sio, sid, "desktop:process")
         if not runner_id:
@@ -311,7 +311,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )
 
     @sio.on("desktop:stopped")
-    async def on_desktop_stopped(sid: str, data: dict):
+    async def on_desktop_stopped(sid: str, data: dict) -> None:
         """Handle desktop:stopped event from runner."""
         runner_id = await _require_runner_id(sio, sid, "desktop:stopped")
         if not runner_id:
@@ -326,7 +326,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )
 
     @sio.on("desktop:viewer_released")
-    async def on_desktop_viewer_released(sid: str, data: dict):
+    async def on_desktop_viewer_released(sid: str, data: dict) -> None:
         """Handle viewer lease release while computer-use still holds the display."""
         runner_id = await _require_runner_id(sio, sid, "desktop:viewer_released")
         if not runner_id:
@@ -345,7 +345,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )
 
     @sio.on("desktop:proxy_ws_frame")
-    async def on_desktop_proxy_ws_frame(sid: str, data: dict):
+    async def on_desktop_proxy_ws_frame(sid: str, data: dict) -> None:
         """Forward runner-originated desktop WebSocket frames to the proxy app."""
         runner_id = await _require_runner_id(sio, sid, "desktop:proxy_ws_frame")
         if not runner_id:
@@ -360,7 +360,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )
 
     @sio.on("desktop:proxy_ws_closed")
-    async def on_desktop_proxy_ws_closed(sid: str, data: dict):
+    async def on_desktop_proxy_ws_closed(sid: str, data: dict) -> None:
         """Forward runner-originated desktop tunnel close notifications."""
         runner_id = await _require_runner_id(sio, sid, "desktop:proxy_ws_closed")
         if not runner_id:
@@ -375,7 +375,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
     # --- File explorer events from runner ---
 
     @sio.on("files:list_result")
-    async def on_files_list_result(sid: str, data: dict):
+    async def on_files_list_result(sid: str, data: dict) -> None:
         """Forward files:list_result from runner to frontend."""
         runner_id = await _require_runner_id(sio, sid, "files:list_result")
         if not runner_id:
@@ -386,7 +386,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )
 
     @sio.on("files:find_result")
-    async def on_files_find_result(sid: str, data: dict):
+    async def on_files_find_result(sid: str, data: dict) -> None:
         """Forward files:find_result from runner to frontend."""
         runner_id = await _require_runner_id(sio, sid, "files:find_result")
         if not runner_id:
@@ -399,7 +399,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
     # --- Image build progress from runner ---
 
     @sio.on("image:build_progress")
-    async def on_image_build_progress(sid: str, data: dict):
+    async def on_image_build_progress(sid: str, data: dict) -> None:
         """Handle streamed image build logs from runner."""
         runner_id = await _require_runner_id(sio, sid, "image:build_progress")
         if not runner_id:
@@ -413,7 +413,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
         )
 
     @sio.on("runner:system_metrics")
-    async def on_runner_system_metrics(sid: str, data: dict):
+    async def on_runner_system_metrics(sid: str, data: dict) -> None:
         """Persist host system metrics reported by a runner once per minute."""
         service = get_runner_service()
         if not await _require_runner_id(sio, sid, "runner:system_metrics"):
@@ -449,7 +449,7 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
             logger.exception("Failed to store system metrics for runner %s", runner_id)
 
     @sio.on("runner:heartbeat")
-    async def on_runner_heartbeat(sid: str, data: dict):
+    async def on_runner_heartbeat(sid: str, data: dict) -> None:
         """Handle periodic heartbeat from a runner.
 
         Reconciles workspace states between the runner's actual

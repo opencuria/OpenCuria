@@ -74,7 +74,7 @@ async def proxy_websocket(
     runner_id,
     query_string,
     user_id=None,
-):
+) -> None:
     """Reverse-proxy WebSocket connections to KasmVNC through the runner."""
     if not await desktop_workspace_available(workspace_id):
         await reject_unavailable_desktop(scope, send)
@@ -191,12 +191,12 @@ async def ws_proxy_loop(
     workspace_id=None,
     query_string="",
     user_id=None,
-):
+) -> None:
     """Bidirectional proxy between client ASGI WebSocket and the runner tunnel."""
     runner_close_task: asyncio.Task | None = None
     client_close_sent = False
 
-    async def close_runner_tunnel():
+    async def close_runner_tunnel() -> None:
         nonlocal runner_close_task
         if runner_close_task is None:
             runner_close_task = asyncio.create_task(
@@ -205,14 +205,14 @@ async def ws_proxy_loop(
         # Shield the close emit from cancellation of either forwarding task.
         await asyncio.shield(runner_close_task)
 
-    async def close_client(code: int = 4009):
+    async def close_client(code: int = 4009) -> None:
         """Close the browser once; 4009 means the workspace became unavailable."""
         nonlocal client_close_sent
         if not client_close_sent:
             client_close_sent = True
             await send({"type": "websocket.close", "code": code})
 
-    async def client_to_upstream():
+    async def client_to_upstream() -> None:
         """Forward messages from the browser to KasmVNC."""
         try:
             while True:
@@ -259,7 +259,7 @@ async def ws_proxy_loop(
         except Exception:
             logger.error("Desktop WebSocket client-to-runner proxy failed")
 
-    async def upstream_to_client():
+    async def upstream_to_client() -> None:
         """Forward messages from KasmVNC to the browser."""
         try:
             while True:
@@ -289,7 +289,7 @@ async def ws_proxy_loop(
         except Exception:
             logger.error("Desktop WebSocket runner-to-client proxy failed")
 
-    async def monitor_workspace():
+    async def monitor_workspace() -> None:
         """Retire an idle tunnel promptly when Capture acquires the workspace."""
         try:
             while await desktop_workspace_available(workspace_id):
@@ -299,7 +299,7 @@ async def ws_proxy_loop(
             logger.error("Desktop WebSocket lifecycle check failed")
         await close_client()
 
-    async def renew_viewer():
+    async def renew_viewer() -> None:
         """Tunnel liveness extends existing ownership, independent of tab visibility."""
         association = viewer_query(query_string)
         if not association or not user_id:
@@ -335,7 +335,7 @@ async def ws_proxy_loop(
     if user_id and viewer_query(query_string):
         tasks.append(asyncio.create_task(renew_viewer()))
 
-    async def cleanup():
+    async def cleanup() -> None:
         for task in tasks:
             if not task.done():
                 task.cancel()

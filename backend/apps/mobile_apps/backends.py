@@ -144,7 +144,9 @@ async def _runner_accessor(workspace_id: str) -> Any:
 class _BudgetedStream(WorkspaceByteStream):
     """A workspace stream that returns its connection budget when closed."""
 
-    def __init__(self, stream: WorkspaceByteStream, release: Callable[[], None]):
+    def __init__(
+        self, stream: WorkspaceByteStream, release: Callable[[], None]
+    ) -> None:
         super().__init__(stream.workspace_id, stream.connection_id)
         self._stream = stream
         self._release: Callable[[], None] | None = release

@@ -419,7 +419,7 @@ class McpOAuthHTTPAuth(httpx.Auth):
 
     requires_response_body = True
 
-    def __init__(self, credential_id, service_id, server_url):
+    def __init__(self, credential_id, service_id, server_url) -> None:
         self.credential_id, self.service_id, self.server_url = (
             credential_id,
             service_id,

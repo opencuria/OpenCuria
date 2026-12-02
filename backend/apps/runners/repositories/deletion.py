@@ -103,7 +103,7 @@ class DeletionRepository:
             return DeletionRepository.output(plan)
 
     @staticmethod
-    def _retire(plan, graph):
+    def _retire(plan, graph) -> None:
         _, roots, jobs = DeletionGraphRepository.target(
             plan.organization_id, plan.target_type, plan.target_id
         )

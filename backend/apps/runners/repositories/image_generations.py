@@ -253,7 +253,7 @@ class ImageGenerationRepository:
         return image
 
     @staticmethod
-    def progress(*, build_job_id, task_id, runner_id, line, max_chars):
+    def progress(*, build_job_id, task_id, runner_id, line, max_chars) -> None:
         """Progress is bound to the latest live attempt, never a completed job."""
         from django.db.models.functions import Concat, Right
 

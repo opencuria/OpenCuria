@@ -29,7 +29,7 @@ django_asgi = get_asgi_application()
 sio_asgi = create_sio_app(register_frontend_handlers)
 
 
-async def application(scope, receive, send):
+async def application(scope, receive, send) -> None:
     """Route API traffic; only transport infrastructure shares this lifetime."""
     if scope["type"] == "lifespan":
         from apps.runners.reply_routing import (

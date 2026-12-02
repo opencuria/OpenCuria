@@ -344,7 +344,7 @@ class DeletionGraphRepository:
         return result
 
     @staticmethod
-    def lock_runners(org_id, kind, target_id):
+    def lock_runners(org_id, kind, target_id) -> None:
         target, images, jobs = DeletionGraphRepository.target(org_id, kind, target_id)
         ids = {i.runner_id for i in images} | {j.runner_id for j in jobs}
         if kind in ["image", "assignment", "captured_image"]:

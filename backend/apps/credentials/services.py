@@ -411,7 +411,7 @@ class CredentialSvc:
             elif credential.organization_id != org_id:
                 raise NotFoundError("Credential", str(credential.id))
 
-    def _validate_oauth_bindings(self, credentials, *, user, org_id):
+    def _validate_oauth_bindings(self, credentials, *, user, org_id) -> None:
         """Validate OAuth ownership and grant integrity without plugin lookups."""
         if org_id is None or user is None:
             raise ConflictError("Workspace owner and organization are required")

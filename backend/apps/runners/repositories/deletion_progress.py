@@ -30,7 +30,7 @@ class DeletionProgressRepository:
     """Advance approved deletions one evidence-gated child task at a time."""
 
     @staticmethod
-    def tick():
+    def tick() -> None:
         """Independent progression; waiting creates no Task and no busy spinner."""
         for identity in ImageDeletionRequest.objects.exclude(
             phase__in=DONE
@@ -43,7 +43,7 @@ class DeletionProgressRepository:
                 )
 
     @staticmethod
-    def advance(identity):
+    def advance(identity) -> None:
         with transaction.atomic():
             plan = ImageDeletionRequest.objects.get(pk=identity)
             DeletionGraphRepository.lock_runners(
@@ -56,7 +56,7 @@ class DeletionProgressRepository:
                 plan.organization_id, plan.target_type, plan.target_id
             )
 
-            def wait(phase, diagnostic):
+            def wait(phase, diagnostic) -> None:
                 plan.phase, plan.diagnostic = phase, diagnostic
                 plan.save(update_fields=["phase", "diagnostic", "updated_at"])
 

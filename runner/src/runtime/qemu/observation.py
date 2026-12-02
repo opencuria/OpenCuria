@@ -392,7 +392,7 @@ class QemuObservation(QemuLifecycle):
             scan.errors.append("Runtime/directory enumeration failed")
         visited: dict[str, StorageResource] = {}
 
-        async def inspect(path: Path, chain: set[str]):
+        async def inspect(path: Path, chain: set[str]) -> None:
             key = str(path.absolute())
             if key in chain:
                 scan.errors.append("Backing cycle: " + key)

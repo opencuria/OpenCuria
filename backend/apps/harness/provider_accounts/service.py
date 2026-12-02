@@ -48,7 +48,9 @@ class WorkspaceAccountRequiredError(AuthenticationError):
 class ProviderAccountService:
     """Manage provider account lifecycle, visibility, secrets, and selection."""
 
-    def __init__(self, repository: type[ProviderAccountRepository] | None = None):
+    def __init__(
+        self, repository: type[ProviderAccountRepository] | None = None
+    ) -> None:
         self.repository = repository or ProviderAccountRepository
         self.secret_service = ProviderSecretService()
         self.organizations = OrganizationService()
