@@ -76,6 +76,11 @@ OUT_OF_SCOPE: tuple[ScopeEntry, ...] = (
         "Realtime contract modules written by scripts/contracts/realtime.py.",
     ),
     ScopeEntry(
+        "packages/chat-core/src/generated/*.ts",
+        "generated",
+        "Client contract types written by scripts/contracts from contracts/.",
+    ),
+    ScopeEntry(
         "runner/src/runtime/assets/**",
         "generated",
         "Built runtime artifacts (packages/computer-use pack.py, noVNC) and notices.",
