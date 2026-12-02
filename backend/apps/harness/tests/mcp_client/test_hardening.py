@@ -41,7 +41,6 @@ from apps.harness.mcp_client.discovery import (
     build_mcp_tool_title,
     check_input_schema,
 )
-from apps.harness.mcp_client.naming import mcp_tool_name
 from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.mcp_client.stdio import (
@@ -53,6 +52,7 @@ from apps.harness.mcp_client.workspace_http import (
     parse_mcp_http_url,
     validate_header_items,
 )
+from apps.harness.tool_names import mcp_tool_name
 from apps.harness.tools.invocation import (
     _action_for_registered_tool,
     _action_for_tool,

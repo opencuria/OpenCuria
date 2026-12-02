@@ -14,17 +14,17 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.harness_service import HarnessService
-from apps.harness.interactions.repositories import QuestionRequestRepository
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.providers.base import (
     Delta,
     Usage,
 )
+from apps.harness.repositories.interactions import QuestionRequestRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.conversations import ConversationService
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.part_repository import HarnessPartRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeProvider, text_step
 from apps.harness.tests.helpers import acreate_session, make_service, parts_for_session
 from apps.harness.todos.models import Todo
@@ -372,7 +372,7 @@ async def test_edit_rejects_suffix_permission_and_question(harness_workspace) ->
     assert (
         await sync_to_async(PermissionRequest.objects.get)(id=unscoped_perm.id)
     ).status == "rejected"
-    from apps.harness.interactions.models import QuestionRequest
+    from apps.harness.models.interactions import QuestionRequest
 
     assert (
         await sync_to_async(QuestionRequest.objects.get)(id=suffix_question.id)

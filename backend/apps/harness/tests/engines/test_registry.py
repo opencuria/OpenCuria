@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from apps.harness.engines.base import HarnessEngine
+from apps.harness.contracts.engine import HarnessEngine
 from apps.harness.engines.service_runtime import (
     DefaultEngineRegistry,
     default_engine_registry,
@@ -53,7 +53,7 @@ def test_unknown_engine_is_rejected() -> None:
 def test_native_factory_preserves_runner_injection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from apps.harness import runner as runner_module
+    from apps.harness.native import runner as runner_module
 
     runner_args: dict[str, Any] = {}
     expected = StubEngine()

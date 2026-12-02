@@ -210,7 +210,7 @@ def test_cancel_and_build_completion_reconcile_under_runner_lock(runner, user):
 def test_capture_allocation_vs_harness_admission(runner, workspace, launch):
     """Capture and every harness admission contend on real PostgreSQL locks."""
     from apps.harness.harness_service import HarnessService
-    from apps.harness.models import HarnessSession
+    from apps.harness.models.sessions import HarnessSession
     from apps.runners.models.workspaces import CaptureRequest
     from apps.runners.services.capture import CaptureService as Capture
 

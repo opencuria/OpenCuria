@@ -12,7 +12,7 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.runners.services import RunnerService
 from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun

@@ -15,7 +15,8 @@ from django.utils import timezone
 
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
-from apps.harness.models import HarnessScheduledMessage, HarnessSession
+from apps.harness.models.scheduled_messages import HarnessScheduledMessage
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.scheduled_messages.service import (
     FRONTEND_EVENT_SCHEDULED_MESSAGES,
     INTERRUPTED_ERROR,

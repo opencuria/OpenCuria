@@ -12,23 +12,27 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.harness.engines.models import HarnessRunStatus
-from apps.harness.models import HarnessMessage, HarnessSession, HarnessSessionStatus
+from apps.harness.contracts.steering import SteeringChannel
+from apps.harness.models.engine_runs import HarnessRunStatus
+from apps.harness.models.sessions import (
+    HarnessMessage,
+    HarnessSession,
+    HarnessSessionStatus,
+)
 from apps.harness.provider_accounts.events import (
     register_revocation_listener,
     unregister_revocation_listener,
 )
 from apps.harness.provider_turns.service import ProviderTurnService
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.history import ProviderHistoryService
-from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.metadata import SessionMetadataService
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common.exceptions import ConflictError, NotFoundError
 
 from .events import FRONTEND_EVENT_STATUS
 from .preparation import PreparedRun, RunPreparation
 from .state import RunRegistry
-from .steering import SteeringChannel
 
 log = structlog.get_logger(__name__)
 

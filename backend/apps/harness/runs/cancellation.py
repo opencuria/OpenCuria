@@ -12,9 +12,9 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.interactions.service import InteractionService
-from apps.harness.models import HarnessSession, HarnessSessionStatus
+from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.conversations import ConversationService
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common.exceptions import ConflictError
 
 from .state import RunRegistry

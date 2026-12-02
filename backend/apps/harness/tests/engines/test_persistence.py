@@ -14,8 +14,8 @@ from apps.harness.engines.catalog import (
     normalize_claude_model,
     resolve_claude_sdk_model,
 )
-from apps.harness.engines.repositories import HarnessEngineRepository
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 
 
 def test_claude_catalog_is_separate_and_constrained() -> None:

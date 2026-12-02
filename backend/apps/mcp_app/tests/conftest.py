@@ -72,12 +72,13 @@ def _build_world() -> World:
 @pytest.fixture
 async def world(transactional_db, monkeypatch) -> World:
     """Organization member with one online runner and one running workspace."""
-    from apps.harness import harness_service as application
+    from apps.harness.execution import service as process_service
+    from apps.harness.harness_service import HarnessService
 
     # Domain adapter tests inject an execution service explicitly. Cross-process
     # production composition has its own durable-command integration tests.
-    service = application.HarnessService()
-    monkeypatch.setattr(application, "_default_harness_service", service)
+    service = HarnessService()
+    monkeypatch.setattr(process_service, "_default_harness_service", service)
     yield await sync_to_async(_build_world)()
     await service.shutdown_runs()
 

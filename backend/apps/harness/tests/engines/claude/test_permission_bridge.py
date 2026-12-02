@@ -15,13 +15,13 @@ from claude_agent_sdk import (
 )
 
 from apps.harness.agents.definitions import get_agent
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.engines.claude.policy import native_tools_for_claude
+from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import permission_scope_matches
-from apps.harness.runner import HarnessRunner
 from apps.harness.tests.engines.claude.support import (
     PersistNoteTool,
     bridge_case,

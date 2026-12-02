@@ -8,8 +8,8 @@ import pytest
 
 from apps.accounts.models import User
 from apps.harness.harness_service import HarnessService
-from apps.harness.interactions.models import QuestionRequest
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.runs.events import publish_assistant_run_finished
 from apps.harness.sessions.activity import ConversationActivityService

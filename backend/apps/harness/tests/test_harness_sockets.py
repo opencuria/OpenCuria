@@ -13,6 +13,8 @@ from apps.harness.harness_service import HarnessService
 from apps.harness.interactions.service import FRONTEND_EVENT_PERMISSION
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS
 from apps.harness.runs.timeline import (
     FRONTEND_EVENT_PART,
@@ -22,8 +24,6 @@ from apps.harness.runs.timeline import (
 )
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import FRONTEND_EVENT_CONVERSATIONS_CHANGED
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeProvider, text_step
 from apps.harness.tests.helpers import parts_for_session
 

@@ -7,11 +7,11 @@ from typing import Any
 
 import pytest
 
-from apps.harness.interactions.repositories import QuestionRequestRepository
 from apps.harness.interactions.service import InteractionService
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.interactions import QuestionRequestRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from common.exceptions import NotFoundError
 
 pytestmark = pytest.mark.django_db

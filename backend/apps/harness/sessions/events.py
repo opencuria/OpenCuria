@@ -16,7 +16,7 @@ import structlog
 from asgiref.sync import async_to_sync
 from django.dispatch import Signal
 
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from common import realtime
 
 FRONTEND_EVENT_CONVERSATIONS_CHANGED = "harness.conversations_changed"

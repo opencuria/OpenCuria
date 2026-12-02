@@ -3,7 +3,7 @@
 import pytest
 from django.contrib.auth import get_user_model
 
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.models.images import (
     CapturedImage,

@@ -15,15 +15,19 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.harness.execution.command_repository import SteeringSnapshotRepository
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.contracts.steering import (
+    NO_ACTIVE_RUN_CODE,
+    SteerEntry,
+    SteeringChannel,
+)
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.repositories.commands import SteeringSnapshotRepository
+from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
-from apps.harness.sessions.part_repository import HarnessPartRepository
 from common.exceptions import ConflictError, NotFoundError
 
 from .state import RunRegistry
-from .steering import NO_ACTIVE_RUN_CODE, SteerEntry, SteeringChannel
 from .timeline import FRONTEND_EVENT_PART, RunTimeline
 
 log = structlog.get_logger(__name__)

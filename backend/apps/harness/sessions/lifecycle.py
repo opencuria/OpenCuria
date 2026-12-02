@@ -15,10 +15,17 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.agents.definitions import get_agent, normalize_mode
-from apps.harness.computer_use.session_host import session_hosts
+from apps.harness.engines.codex.catalog import codex_provider
 from apps.harness.interactions.service import InteractionService
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.mcp_client.session_host import session_hosts
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import (
+    EditedRunOptions,
+    HarnessSessionRepository,
+)
 from apps.harness.services import AgentConfigService
 from apps.plugins.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
@@ -27,10 +34,7 @@ from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from .access import SessionAccessService
 from .conversations import ConversationService
 from .events import ConversationEvents
-from .message_repository import HarnessMessageRepository
 from .metadata import title_from_prompt
-from .part_repository import HarnessPartRepository
-from .session_repository import HarnessSessionRepository
 from .settings import SessionSettingsService
 
 log = structlog.get_logger(__name__)
@@ -152,7 +156,6 @@ class SessionLifecycle:
             )
         codex_provider_id = None
         if engine_id == "codex":
-            from apps.harness.engines.codex.catalog import codex_provider
             from apps.harness.engines.service import EngineCatalogService
 
             if user_id is None:
@@ -458,25 +461,24 @@ class SessionLifecycle:
         for child_id in child_ids:
             aborted_child = await ports.abort_run(child_id)
             await ports.ensure_external_attempt_reconciled(aborted_child, force=True)
+        harness_id = getattr(session, "harness_id", "native")
+        restart_state = (
+            {"provider_id": codex_provider(session.model, session.engine_state)}
+            if harness_id == "codex"
+            else {}
+        )
         permission_ids, question_ids = await sync_to_async(
             ports.sessions.commit_message_edit
         )(
             session,
             suffix_ids=suffix_ids,
             child_ids=child_ids,
-            model=model,
-            reasoning_effort=reasoning_effort,
+            options=EditedRunOptions(model, reasoning_effort, restart_state),
         )
         ports.interactions.cancel_waiters(permission_ids, question_ids)
-        if getattr(session, "harness_id", "native") != "native":
-            from apps.harness.engines.codex.catalog import codex_provider
-
+        if harness_id != "native":
             session.external_session_id = ""
-            session.engine_state = (
-                {"provider_id": codex_provider(session.model, session.engine_state)}
-                if session.harness_id == "codex"
-                else {}
-            )
+            session.engine_state = restart_state
 
     async def delete(self, session_id: uuid.UUID) -> None:
         """Delete a session only after external process ownership is settled."""

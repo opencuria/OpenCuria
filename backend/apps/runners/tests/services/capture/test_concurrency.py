@@ -6,8 +6,8 @@ from unittest.mock import Mock
 import pytest
 from asgiref.sync import async_to_sync
 
-from apps.harness.interactions.models import QuestionRequest
-from apps.harness.models import HarnessSession
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import (

@@ -12,10 +12,10 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
 from apps.harness.tools.subagents import TaskArgs, validate_subagent_delegation
 from common.exceptions import AuthenticationError, NotFoundError

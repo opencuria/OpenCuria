@@ -11,14 +11,13 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from apps.harness.engines.base import RunOptions
-from apps.harness.engines.models import HarnessRunStatus
-from apps.harness.engines.repositories import HarnessEngineRepository
-from apps.harness.engines.run_repository import HarnessRunRepository
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.runs import HarnessRunService, RunOwnership
 from apps.harness.harness_service import HarnessService
-from apps.harness.interactions.models import QuestionRequest
-from apps.harness.models import (
+from apps.harness.models.engine_runs import HarnessRunStatus
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.provider_turns import ProviderTurn
+from apps.harness.models.sessions import (
     HarnessMessage,
     HarnessMessageRole,
     HarnessPart,
@@ -26,10 +25,11 @@ from apps.harness.models import (
     HarnessSessionStatus,
 )
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.provider_turns.models import ProviderTurn
 from apps.harness.providers.base import LLMMessage
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.engine_runs import HarnessRunRepository
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeAccessor
 from common.exceptions import ConflictError
 

@@ -25,7 +25,7 @@ Follow SOLID, separation of concerns and DRY. Extend existing structures:
   Never return, log or embed plaintext secrets.
 - Integrations: `backend/apps/plugins/` (skills, MCP servers, credential requirements).
 - Agent capabilities: `backend/apps/harness/` (`providers/`, `tools/` registry,
-  `permissions/`, `agents/`, `prompts/`, `runner.py`), not one-off endpoints.
+  `permissions/`, `agents/`, `prompts/`, `native/`), not one-off endpoints.
 - Runtimes: ABCs in `runner/src/runtime/` and `runner/src/interfaces/`.
 - MCP server: `backend/apps/mcp_app/`, an adapter over the same services as REST.
   Keep about 30 task-oriented `<resource>_<verb>` tools with precise descriptions;

@@ -15,17 +15,17 @@ import pytest
 from aiohttp import web
 from PIL import Image
 
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.media.image_preview import (
     MAX_IMAGE_EDGE,
     MAX_IMAGE_PREVIEW_BYTES,
 )
+from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import LLMMessage
 from apps.harness.providers.openai_compatible import OpenAICompatibleAdapter
-from apps.harness.providers.resolver import StaticModelResolver
-from apps.harness.runner import HarnessRunner
-from apps.harness.runs.steering import SteeringChannel
 from apps.harness.tests.engines.claude.support import (
     require_pinned_cli,
     run_local_cli_fixture,

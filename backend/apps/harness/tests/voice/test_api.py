@@ -38,7 +38,7 @@ def test_full_length_requests_pass_http_body_limits(
         ),
         save_recording=AsyncMock(return_value="/workspace/test.json"),
     )
-    monkeypatch.setattr("apps.harness.voice.api.VoiceService", lambda: service)
+    monkeypatch.setattr("apps.harness.api.voice.VoiceService", lambda: service)
     token = "voice-long-recording-key"
     APIKey.objects.create(
         user=harness_workspace.created_by,
@@ -99,7 +99,7 @@ def test_voice_api_permission_boundaries(
         ),
         save_recording=AsyncMock(return_value="/workspace/test.json"),
     )
-    monkeypatch.setattr("apps.harness.voice.api.VoiceService", lambda: service)
+    monkeypatch.setattr("apps.harness.api.voice.VoiceService", lambda: service)
     token = "voice-test-key"
     APIKey.objects.create(
         user=harness_workspace.created_by,
@@ -168,7 +168,7 @@ def test_voice_api_rejects_other_owners(harness_workspace, monkeypatch) -> None:
         permissions=[APIKeyPermission.HARNESS_RUN.value],
     )
     service = SimpleNamespace(config=AsyncMock())
-    monkeypatch.setattr("apps.harness.voice.api.VoiceService", lambda: service)
+    monkeypatch.setattr("apps.harness.api.voice.VoiceService", lambda: service)
     response = Client().get(
         f"/api/v1/workspaces/{harness_workspace.id}/voice/config/",
         HTTP_X_API_KEY=token,
@@ -220,7 +220,7 @@ def test_voice_settings_config_permission_boundary(
     service = SimpleNamespace(
         config=AsyncMock(return_value=VoiceConfig(available=True))
     )
-    monkeypatch.setattr("apps.harness.voice.api.VoiceService", lambda: service)
+    monkeypatch.setattr("apps.harness.api.voice.VoiceService", lambda: service)
     token = "voice-settings-key"
     APIKey.objects.create(
         user=harness_workspace.created_by,

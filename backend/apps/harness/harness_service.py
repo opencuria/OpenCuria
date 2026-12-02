@@ -11,13 +11,20 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.steering import SteerEntry
+from apps.harness.mcp_client.session_host import session_hosts
+from apps.harness.models.engine_runs import HarnessRunStatus
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.native.runner import HarnessRunner
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.plugins.skills import PluginSkillService
-from apps.runners.services import get_runner_service
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
@@ -25,17 +32,12 @@ from apps.runners.services.workspace_plugin_runtime import (
 from common import realtime
 from common.exceptions import ConflictError
 
-from .computer_use.session_host import session_hosts
-from .engines.models import HarnessRunStatus
 from .interactions.service import InteractionService
 from .media.tool_media import ToolMediaStore
-from .models import HarnessMessage, HarnessSession
 from .permissions.service import PermissionService
 from .providers.base import LLMMessage, ProviderAdapter
-from .runner import HarnessRunner
 from .runs.composition import HarnessCollaborators
 from .runs.events import publish_session_activity, session_status_payload
-from .runs.steering import SteerEntry
 from .runs.timeline import (
     FRONTEND_EVENT_PART,
     FRONTEND_EVENT_SUBTASK_STARTED,
@@ -45,16 +47,10 @@ from .scheduled_messages.service import ScheduledMessageService
 from .sessions.conversations import ConversationService
 from .sessions.events import ConversationEvents
 from .sessions.history import ProviderHistoryService
-from .sessions.message_repository import HarnessMessageRepository
 from .sessions.metadata import SessionMetadataService
-from .sessions.part_repository import HarnessPartRepository
-from .sessions.session_repository import HarnessSessionRepository
 from .sessions.settings import SessionSettingsService
 from .todos.repositories import TodoRepository
 from .tools.subagents import TaskArgs
-
-if TYPE_CHECKING:
-    from .execution.commands import RemoteHarnessService
 
 log = structlog.get_logger(__name__)
 
@@ -140,7 +136,7 @@ class HarnessService:
         from .runs.state import RunRegistry
 
         self.run_registry = RunRegistry()
-        from .execution.background_tasks import BackgroundTaskSupervisor
+        from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
 
         self._background = BackgroundTaskSupervisor()
         self._process_cleanup = process_cleanup
@@ -538,7 +534,7 @@ class HarnessService:
         max_depth: int,
     ) -> None:
         """Delegate external engine lifecycle work to its execution module."""
-        from .engines.execution import execute_external_run
+        from apps.harness.runs.external_execution import execute_external_run
 
         await execute_external_run(
             self.collaborators.external_execution(session),
@@ -686,57 +682,3 @@ class HarnessService:
             organization_id=organization_id,
             agent_configs=agent_configs,
         )
-
-
-_default_harness_service: HarnessService | RemoteHarnessService | None = None
-
-
-def create_default_harness_service() -> HarnessService:
-    """Build the production service with runner-backed workspace access.
-
-    Only the execution process installs this live service. API adapters use
-    the remote facade and persist commands instead of creating local tasks.
-    """
-    from .access.runner_accessor import create_harness_accessor
-
-    runner_service = get_runner_service()
-
-    async def accessor_factory(workspace_id: str) -> Any:
-        return await create_harness_accessor(runner_service, workspace_id)
-
-    async def process_cleanup(
-        workspace_id: uuid.UUID, session_id: uuid.UUID, *, reason: str = ""
-    ) -> Any:
-        return await runner_service.process_manager.stop_session_processes(
-            workspace_id, session_id, reason=reason or "run_finished"
-        )
-
-    return HarnessService(
-        accessor_factory=accessor_factory, process_cleanup=process_cleanup
-    )
-
-
-def get_harness_service() -> HarnessService | RemoteHarnessService:
-    """Resolve API command submission or the explicitly installed execution owner."""
-    global _default_harness_service
-    if _default_harness_service is None:
-        from .execution.commands import RemoteHarnessService
-
-        _default_harness_service = RemoteHarnessService(
-            create_default_harness_service()
-        )
-    return _default_harness_service
-
-
-def configure_execution_service(service: HarnessService) -> None:
-    """Install live orchestration only in the independent execution process."""
-    global _default_harness_service
-    if _default_harness_service is not None and _default_harness_service is not service:
-        raise RuntimeError("Harness service already configured in this process")
-    _default_harness_service = service
-
-
-def reset_default_harness_service() -> None:
-    """Drop the process singleton (tests)."""
-    global _default_harness_service
-    _default_harness_service = None

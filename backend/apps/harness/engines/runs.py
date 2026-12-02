@@ -13,10 +13,9 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
+from apps.harness.models.engine_runs import HarnessRun, HarnessRunStatus
+from apps.harness.repositories.engine_runs import HarnessRunRepository
 from common.exceptions import ConflictError
-
-from .models import HarnessRun, HarnessRunStatus
-from .run_repository import HarnessRunRepository
 
 RUN_HEARTBEAT_SECONDS = 30
 RUN_HEARTBEAT_GRACE_SECONDS = 240
@@ -58,7 +57,7 @@ class RunOwnership:
         engine_meta: dict | None = None,
     ) -> bool:
         """Persist a fenced terminal-looking shell without releasing admission."""
-        from .repositories import HarnessEngineRepository
+        from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 
         return await sync_to_async(
             HarnessEngineRepository.settle_owned_shell,
@@ -86,7 +85,7 @@ class RunOwnership:
         engine_state_updates: dict | None = None,
     ) -> bool:
         """Atomically commit this attempt and its assistant/session state."""
-        from .repositories import HarnessEngineRepository
+        from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 
         return await sync_to_async(
             HarnessEngineRepository.finalize_owned_turn,

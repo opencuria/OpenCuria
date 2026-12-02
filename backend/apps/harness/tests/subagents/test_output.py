@@ -8,9 +8,9 @@ from collections.abc import AsyncIterator
 import pytest
 
 from apps.harness.access.file_types import FileContent
+from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import ChatOptions, Delta, LLMMessage, ToolSchema
-from apps.harness.runner import HarnessRunner
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, tool_step
 from apps.harness.tests.helpers import acreate_session, make_service
 from apps.harness.tests.subagents.support import (

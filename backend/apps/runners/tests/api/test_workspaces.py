@@ -13,7 +13,7 @@ from django.test.utils import CaptureQueriesContext
 
 from apps.accounts.models import APIKeyPermission
 from apps.credentials.models import Credential, CredentialService
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from apps.organizations.models import Membership
 from apps.plugins.models import Plugin, WorkspacePluginActivation
 from apps.runners.models.images import ImageDefinition, ImageInstance

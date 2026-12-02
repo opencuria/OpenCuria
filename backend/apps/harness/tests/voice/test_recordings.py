@@ -259,7 +259,7 @@ def test_fractional_app_recording_times_are_saved_whole(
     app_recording["pointers"][1]["t_ms"] = 1000.25
     app_recording["events"][0]["t_ms"] = 2550.7
     service = SimpleNamespace(save_recording=AsyncMock(return_value="/workspace/t.md"))
-    monkeypatch.setattr("apps.harness.voice.api.VoiceService", lambda: service)
+    monkeypatch.setattr("apps.harness.api.voice.VoiceService", lambda: service)
     token = "voice-fractional-key"
     APIKey.objects.create(
         user=harness_workspace.created_by,

@@ -11,16 +11,16 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from django.utils import timezone
 
-from apps.harness.engines.run_repository import HarnessRunRepository
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
-from apps.harness.interactions.models import QuestionRequest
-from apps.harness.models import HarnessPart
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.provider_turns import ProviderTurn
+from apps.harness.models.sessions import HarnessPart
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.provider_turns.models import ProviderTurn
+from apps.harness.repositories.engine_runs import HarnessRunRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.recovery import RunRecoveryService
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 
 @pytest.mark.django_db(transaction=True)
@@ -200,7 +200,7 @@ async def test_recovery_publication_preserves_a_newly_admitted_turn(
         conversation_events=SimpleNamespace(emit=AsyncMock()),
     )
     monkeypatch.setattr(
-        "apps.harness.harness_service.get_harness_service", lambda: service
+        "apps.harness.execution.service.get_harness_service", lambda: service
     )
     workspace_id = uuid.uuid4()
     row = SimpleNamespace(
@@ -340,7 +340,7 @@ async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
     registry.begin_admission(str(session_id), asyncio.current_task())
     registry.attach_context(str(session_id), {"message_id": str(fresh_message_id)})
     monkeypatch.setattr(
-        "apps.harness.harness_service.get_harness_service",
+        "apps.harness.execution.service.get_harness_service",
         lambda: service,
     )
     # The repository snapshot was read before the fresh local admission began.

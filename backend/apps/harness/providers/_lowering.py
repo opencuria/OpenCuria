@@ -175,7 +175,7 @@ def wrap_system_update(text: str) -> str:
 _TOOL_ERROR_PATTERNS = (
     re.compile(r"^Error:"),
     # Runner emits "Permission {reason}: {title}" for denied tool calls
-    # (runner.py ``_tool_error_outcome`` via ``_dispatch_tool_call``).
+    # (native/runner.py ``_tool_error_outcome`` via ``_dispatch_tool_call``).
     re.compile(r"^Permission\s+\S[^:]*:"),
     # Runner emits "Unknown tool 'x': ..." for unknown tools.
     re.compile(r"^Unknown tool\b"),

@@ -30,7 +30,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from django.core.exceptions import ImproperlyConfigured
 
-from apps.harness.models import HarnessMessage
+from apps.harness.models.sessions import HarnessMessage
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import ConversationEvents
 from apps.notifications.configuration import get_push_settings, normalize_proxy_url

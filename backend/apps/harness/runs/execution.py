@@ -13,15 +13,15 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.reload import PluginChange, PluginReloader
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.providers.base import ChatOptions, LLMMessage, ProviderError
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.skill import SkillCatalog, SkillTool
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
@@ -98,7 +98,7 @@ class RunExecution:
     ) -> None:
         """Run the loop, persist events, and finalize the assistant message."""
         from apps.harness.access.guest import guest_of
-        from apps.harness.providers.resolver import StaticModelResolver
+        from apps.harness.provider_accounts.resolver import StaticModelResolver
         from apps.harness.services import ProviderConfigService
         from apps.harness.tools import default_tool_registry
 

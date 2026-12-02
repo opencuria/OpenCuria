@@ -14,8 +14,8 @@ from django.db import connection, connections
 
 from apps.accounts.models import User
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessSession
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner

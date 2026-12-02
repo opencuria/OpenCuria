@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.organizations.models import Membership, Organization
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import (

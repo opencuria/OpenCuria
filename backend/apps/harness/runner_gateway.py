@@ -10,13 +10,13 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from apps.harness.execution.service import get_harness_service
+from apps.harness.mcp_client.session_host import session_hosts
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.runners.exceptions import HarnessActionError
 
 from .access import runner_accessor, runner_streams
 from .access.base import RunnerAccessorError
-from .computer_use.session_host import session_hosts
-from .harness_service import get_harness_service
-from .sessions.session_repository import HarnessSessionRepository
 
 
 class RunnerHarnessGateway:

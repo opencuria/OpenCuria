@@ -23,7 +23,7 @@ def runner_service():  # type: ignore[no-untyped-def]
 
 def resolve_harness_service():  # type: ignore[no-untyped-def]
     """Resolve persisted command submission for the API process."""
-    from apps.harness.harness_service import get_harness_service
+    from apps.harness.execution.service import get_harness_service
 
     return get_harness_service()
 

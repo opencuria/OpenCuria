@@ -10,16 +10,16 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import ProviderTurn
+from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.providers.base import Delta, ProviderAdapter
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.finalization import RunFinalization
 from apps.harness.services import ProviderConfigService
-from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.metadata import (
     SessionMetadataService,
     title_from_prompt,
 )
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

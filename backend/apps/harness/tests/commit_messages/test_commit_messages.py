@@ -210,7 +210,7 @@ def test_commit_message_rest_uses_the_real_commit_service(
     provider = CommitProvider('"fix(auth): return the right login code"\n')
     service = _service(provider)
     monkeypatch.setattr(
-        "apps.harness.commit_messages.api.CommitMessageService", lambda: service
+        "apps.harness.api.commit_messages.CommitMessageService", lambda: service
     )
     token = "commit-message-test-key"
     APIKey.objects.create(

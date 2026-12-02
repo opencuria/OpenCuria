@@ -19,7 +19,8 @@ import pytest
 from aiohttp import web
 
 from apps.harness.access.file_types import FileContent
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
 from apps.harness.engines.codex.engine import CodexEngine
 from apps.harness.engines.codex.session_store import (
@@ -28,7 +29,6 @@ from apps.harness.engines.codex.session_store import (
 )
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
-from apps.harness.runs.steering import SteeringChannel
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.files import WriteTool

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex import app_server, session_store
 from apps.harness.engines.codex import engine as codex_engine
 from apps.harness.engines.codex.configuration import runtime_settings

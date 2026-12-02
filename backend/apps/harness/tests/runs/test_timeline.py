@@ -12,12 +12,12 @@ from typing import Any
 import pytest
 
 from apps.harness.media.tool_media import ToolMediaStore
-from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.timeline import RunTimeline
 from apps.harness.runs.tool_call_parts import ToolCallParts
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.part_repository import HarnessPartRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeAccessor
 
 pytestmark = pytest.mark.django_db(transaction=True)

@@ -7,20 +7,44 @@ are built on use and always see the service's current seams.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import asyncio
+import uuid
+from collections.abc import Awaitable, Callable
+from typing import Any, Protocol
 
-from apps.harness.engines.child_projection import (
+from apps.harness.interactions.service import InteractionService
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.native.runner import HarnessRunner
+from apps.harness.permissions.service import PermissionService
+from apps.harness.provider_turns.service import ProviderTurnService
+from apps.harness.providers.base import ProviderAdapter
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
+from apps.harness.runs.child_projection import (
     ExternalChildProjection,
     ExternalChildProjectionPorts,
 )
-from apps.harness.engines.execution import ExternalExecutionPorts
-from apps.harness.models import HarnessSession
-from apps.harness.provider_turns.lifecycle import (
+from apps.harness.runs.external_execution import ExternalExecutionPorts
+from apps.harness.runs.provider_turns import (
     ProviderTurnLifecycle,
     ProviderTurnLifecyclePorts,
 )
+from apps.harness.runs.state import RunRegistry
+from apps.harness.runs.timeline import RunTimeline
 from apps.harness.services import AgentConfigService, ProviderConfigService
+from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.events import ConversationEvents
+from apps.harness.sessions.history import ProviderHistoryService
 from apps.harness.sessions.lifecycle import SessionLifecycle, SessionLifecyclePorts
+from apps.harness.sessions.metadata import SessionMetadataService
+from apps.harness.sessions.settings import SessionSettingsService
+from apps.plugins.skills import PluginSkillService
+from apps.runners.services.workspace_admission import WorkspaceAdmissionService
+from apps.runners.services.workspace_plugin_runtime import (
+    WorkspacePluginRuntimeService,
+)
 
 from .admission import RunAdmission, RunAdmissionPorts
 from .cancellation import RunCancellation, RunCancellationPorts
@@ -30,14 +54,187 @@ from .preparation import RunPreparation, RunPreparationPorts
 from .steering_service import SteeringPorts, SteeringService
 from .subagent_coordinator import SubagentCoordinator, SubagentCoordinatorPorts
 
-if TYPE_CHECKING:
-    from apps.harness.harness_service import HarnessService
+
+class ComposedHarness(Protocol):
+    """State and operations of :class:`HarnessService` its run collaborators use."""
+
+    conversation_events: ConversationEvents
+    conversations: ConversationService
+    history: ProviderHistoryService
+    interactions: InteractionService
+    messages: type[HarnessMessageRepository]
+    metadata: SessionMetadataService
+    parts: type[HarnessPartRepository]
+    permissions: PermissionService
+    plugin_runtime: WorkspacePluginRuntimeService
+    run_registry: RunRegistry
+    session_settings: SessionSettingsService
+    sessions: type[HarnessSessionRepository]
+    skills: PluginSkillService
+    timeline: RunTimeline
+    workspace_admission: WorkspaceAdmissionService
+    _accessor_factory: Callable[[str], Any] | None
+    _background: BackgroundTaskSupervisor
+    _process_cleanup: Callable[..., Any] | None
+    _provider_factory: Callable[[uuid.UUID], ProviderAdapter] | None
+    _provider_turn_roots: dict[str, dict[str, Any]]
+    _runner_factory: Callable[..., HarnessRunner] | None
+
+    @property
+    def abort_run(self) -> Callable[..., Awaitable[HarnessSession]]:
+        """Cancel the active run tree, reject pending user gates, and mark aborted."""
+        ...
+
+    @property
+    def create_session(self) -> Callable[..., HarnessSession]:
+        """Create a session row (prompt persisted on run start)."""
+        ...
+
+    @property
+    def is_running(self) -> Callable[..., bool]:
+        """Return True when a run task is active for *session_id*."""
+        ...
+
+    @property
+    def reconcile_recovered_run(self) -> Callable[..., None]:
+        """Reconcile local stop/projection state after confirmed durable recovery."""
+        ...
+
+    @property
+    def reserve_run(self) -> Callable[..., bool]:
+        """Mark *session* busy under the workspace admission locks and fence (sync)."""
+        ...
+
+    @property
+    def start_run(self) -> Callable[..., Awaitable[HarnessMessage]]:
+        """Admit and start a run of *session* with *prompt*."""
+        ...
+
+    @property
+    def validate_provider_for_run(self) -> Callable[..., str]:
+        """Ensure provider config and model are present before starting a run."""
+        ...
+
+    @property
+    def _drop_run_tracking(self) -> Callable[..., None]:
+        """Release local tracking of a settled run."""
+        ...
+
+    @property
+    def _emit_frontend(self) -> Callable[..., Awaitable[None]]:
+        """Forward an event to subscribed frontend clients (never breaks)."""
+        ...
+
+    @property
+    def _engine_registry_for_run(self) -> Callable[..., Any]:
+        """Return the configured factory or the default native/Claude adapter."""
+        ...
+
+    @property
+    def _ensure_external_attempt_reconciled(self) -> Callable[..., Awaitable[bool]]:
+        """Reject mutations that could erase a durable external process owner."""
+        ...
+
+    @property
+    def _execute_external_run(self) -> Callable[..., Awaitable[None]]:
+        """Delegate external engine lifecycle work to its execution module."""
+        ...
+
+    @property
+    def _execute_run(self) -> Callable[..., Awaitable[None]]:
+        """Execute one admitted run (native loop or external engine)."""
+        ...
+
+    @property
+    def _finalize_owned_claude_error(self) -> Callable[..., Awaitable[None]]:
+        """Delegate to :class:`RunFinalization`."""
+        ...
+
+    @property
+    def _finalize_run(self) -> Callable[..., Awaitable[None]]:
+        """Delegate to :class:`RunFinalization`."""
+        ...
+
+    @property
+    def _finalize_unstarted_run(self) -> Callable[..., Awaitable[None]]:
+        """Delegate to :class:`RunFinalization`."""
+        ...
+
+    @property
+    def _finish_provider_hold(self) -> Callable[..., Awaitable[None]]:
+        """Release a follower's hold on the provider turn."""
+        ...
+
+    @property
+    def _on_run_task_done(self) -> Callable[..., None]:
+        """Settle tracking when a run task ends (done callback)."""
+        ...
+
+    @property
+    def _on_runner_event(self) -> Callable[..., Awaitable[None]]:
+        """Persist a runner event; preflight and monitor own account revocation."""
+        ...
+
+    @property
+    def _provider_turn_context(self) -> Callable[..., dict[str, Any]]:
+        """Return the run's provider-turn context (accounts, turn id)."""
+        ...
+
+    @property
+    def _provider_turn_service(self) -> ProviderTurnService:
+        """Lazily construct and cache the per-answer domain service."""
+        ...
+
+    @property
+    def _record_run_interruption(self) -> Callable[..., Awaitable[None]]:
+        """Delegate to :class:`RunFinalization`."""
+        ...
+
+    @property
+    def _register_provider_use(self) -> Callable[..., Awaitable[None]]:
+        """Record that the turn used *account_id* (revocation monitoring)."""
+        ...
+
+    @property
+    def _resolve_engine_auth(self) -> Callable[..., Any]:
+        """Resolve owned personal authorization without persisting credentials."""
+        ...
+
+    @property
+    def _run_service_for_engine(self) -> Callable[..., Any]:
+        """See :class:`HarnessService`."""
+        ...
+
+    @property
+    def _run_subagent_tool(self) -> Callable[..., Awaitable[Any]]:
+        """Run a ``task`` tool call as a child session (native runner port)."""
+        ...
+
+    @property
+    def _session_status_payload(self) -> Callable[..., dict[str, Any]]:
+        """Shape a ``harness.session_status`` frontend payload."""
+        ...
+
+    @property
+    def _spawn_background(self) -> Callable[..., asyncio.Task[None]]:
+        """Start *coro* as supervised work detached from the request context."""
+        ...
+
+    @property
+    def _user_abort_requested(self) -> Callable[..., bool]:
+        """Return True when a user stop is pending for the session's run tree."""
+        ...
+
+    @property
+    def _watch_provider_followup(self) -> Callable[..., None]:
+        """Cancel the follower task when its provider turn is revoked."""
+        ...
 
 
 class HarnessCollaborators:
     """Build the run collaborators wired to one :class:`HarnessService`."""
 
-    def __init__(self, service: HarnessService) -> None:
+    def __init__(self, service: ComposedHarness) -> None:
         self._service = service
 
     def cancellation(self) -> RunCancellation:

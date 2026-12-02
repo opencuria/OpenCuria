@@ -336,7 +336,7 @@ async def test_task_started_keeps_only_strictly_canonical_child_identity(
     engine_events, hook_type, task_type, requested_type, expected
 ) -> None:
     from apps.harness.agents.definitions import canonical_subagent_type, get_agent
-    from apps.harness.engines.base import RunOptions
+    from apps.harness.contracts.engine import RunOptions
     from apps.harness.engines.claude.permissionbridge import PermissionBridge
     from apps.harness.permissions.evaluator import PermissionEvaluator
 
@@ -603,7 +603,7 @@ def _policy_engine(
 ) -> tuple[ClaudeEngine, list[dict[str, Any]]]:
     """Build an engine with the per-run permission bridge but no SDK process."""
     from apps.harness.agents.definitions import get_agent
-    from apps.harness.engines.base import RunOptions
+    from apps.harness.contracts.engine import RunOptions
     from apps.harness.engines.claude.permissionbridge import PermissionBridge
     from apps.harness.permissions.evaluator import PermissionEvaluator
 
@@ -790,7 +790,7 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
     engine_events, hook_first: bool, source: str
 ) -> None:
     from apps.harness.agents.definitions import get_agent
-    from apps.harness.engines.base import RunOptions
+    from apps.harness.contracts.engine import RunOptions
     from apps.harness.engines.claude.permissionbridge import PermissionBridge
     from apps.harness.permissions.evaluator import PermissionEvaluator
 

@@ -16,7 +16,7 @@ import structlog
 from apps.harness.access.environment import ExecutionEnvironmentAccessor
 from apps.harness.access.guest import guest_of
 from apps.harness.computer_use.desktop import AgentDesktop
-from apps.harness.computer_use.session_host import (
+from apps.harness.mcp_client.session_host import (
     HostAttachment,
     connection_fingerprint,
     session_hosts,
@@ -78,7 +78,7 @@ class McpRuntime:
     """Owns one harness run's MCP connections (no cross-workspace pool).
 
     The chat's Computer Use connection and desktop are borrowed from its kept
-    host (:mod:`apps.harness.computer_use.session_host`) when *session_host*
+    host (:mod:`apps.harness.mcp_client.session_host`) when *session_host*
     is set; the run detaches instead of closing them.
     """
 

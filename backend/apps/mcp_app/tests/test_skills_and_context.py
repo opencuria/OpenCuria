@@ -9,7 +9,7 @@ from asgiref.sync import sync_to_async
 
 from apps.accounts.models import User
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from apps.mcp_app import resolve
 from apps.mcp_app.errors import ToolError
 from apps.organizations.models import Membership, MembershipRole

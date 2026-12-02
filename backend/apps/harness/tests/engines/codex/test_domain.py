@@ -13,16 +13,20 @@ from apps.harness.engines.codex.auth import resolve_codex_auth
 from apps.harness.engines.codex.catalog import (
     DEFAULT_CODEX_MODEL,
     chatgpt_models,
+    codex_provider,
     normalize_codex_effort,
     normalize_codex_model,
 )
-from apps.harness.engines.repositories import HarnessEngineRepository
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.engines.service import EngineCatalogService
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.engine_transcripts import (
+    ExternalBinding,
+    HarnessEngineRepository,
+)
+from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
-from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.tests.engines.codex.support import create_codex_session
 from apps.organizations.models import Membership
 from apps.scheduled_tasks.services import ScheduledTaskService
@@ -228,8 +232,8 @@ async def test_fork_and_binding_preserve_provider_and_nonsecret_state(codex_setu
         owner.run_id,
         owner.owner_token,
         root.id,
-        external_session_id="thread-test",
-        engine_state={"cwd": "/workspace"},
+        ExternalBinding("thread-test", {"cwd": "/workspace"}),
+        codex_provider=codex_provider,
     )
     await sync_to_async(root.refresh_from_db)()
     assert root.engine_state == {
@@ -242,8 +246,8 @@ async def test_fork_and_binding_preserve_provider_and_nonsecret_state(codex_setu
             owner.run_id,
             owner.owner_token,
             root.id,
-            external_session_id="thread-test",
-            engine_state={"provider_id": "openrouter"},
+            ExternalBinding("thread-test", {"provider_id": "openrouter"}),
+            codex_provider=codex_provider,
         )
 
 

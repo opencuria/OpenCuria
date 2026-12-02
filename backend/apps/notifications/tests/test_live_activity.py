@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock
 import pytest
 from django.utils import timezone
 
-from apps.harness.computer_use.session_host import session_hosts
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.mcp_client.session_host import session_hosts
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.sessions.activity import ActivityRow, ConversationActivity
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import ConversationEvents

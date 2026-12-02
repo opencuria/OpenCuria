@@ -10,9 +10,8 @@ import mcp.types as types
 from mcp.client.session import ClientSession
 from pydantic import BaseModel, ConfigDict
 
+from apps.harness.tool_names import TOOL_NAME_RE, mcp_tool_name
 from apps.harness.tools.base import Tool, ToolContext, ToolError, ToolResult
-
-from .naming import TOOL_NAME_RE, mcp_tool_name
 
 #: Discovery caps (fail-closed, bounded memory).
 MAX_DISCOVERY_PAGES = 1000

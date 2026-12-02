@@ -172,18 +172,18 @@ def test_take_control_without_execution_worker_answers_unavailable(
     desktop, workspace, owner, organization, monkeypatch
 ):
     """A missing execution worker fails fast and leaves no request to run later."""
-    from apps.harness.execution.command_models import HarnessCommand
     from apps.harness.execution.commands import (
         HarnessCommandClient,
         RemoteHarnessService,
     )
     from apps.harness.harness_service import HarnessService
+    from apps.harness.models.commands import HarnessCommand
     from apps.harness.runner_gateway import RunnerHarnessGateway
 
     service, _ = desktop
     service._harness_gateway = RunnerHarnessGateway()
     monkeypatch.setattr(
-        "apps.harness.harness_service._default_harness_service",
+        "apps.harness.execution.service._default_harness_service",
         RemoteHarnessService(
             HarnessService(),
             client=HarnessCommandClient(interval=0.001, liveness_interval=0.01),

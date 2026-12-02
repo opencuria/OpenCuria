@@ -19,6 +19,7 @@ from .base import (
     sanitize_exec_workdir,
 )
 from .guest import GuestPlatform
+from .shielding import cleanup_rpc
 from .stream_state import (
     STREAM_PACE_TIMEOUT,
     STREAM_QUEUE_BYTES,
@@ -546,8 +547,6 @@ class RunnerStreamMux:
 
     async def close(self, connection_id: str) -> None:
         """Join remote cleanup; retain managed identity on unverified closure."""
-        from apps.harness.computer_use.desktop_leases import cleanup_rpc
-
         state = self._byte_streams.get(connection_id)
         managed = bool(state is not None and state.managed)
         try:

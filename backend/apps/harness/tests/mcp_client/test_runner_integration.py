@@ -16,9 +16,10 @@ from typing import Any
 import pytest
 
 from apps.harness.agents.definitions import get_agent
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.harness_service import HarnessService
 from apps.harness.mcp_client.discovery import McpTool
+from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import (
     Delta,
@@ -26,7 +27,6 @@ from apps.harness.providers.base import (
     ToolSchema,
     Usage,
 )
-from apps.harness.runner import HarnessRunner
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolRegistry, ToolResult
 
@@ -136,7 +136,7 @@ async def test_runner_run_with_fake_mcp_tool_round_trip():
     registry = default_tool_registry()
     registry.register(fake_tool)
     provider = FakeProvider()
-    from apps.harness.providers.resolver import ResolvedModel
+    from apps.harness.provider_accounts.resolver import ResolvedModel
 
     runner = HarnessRunner(
         model_resolver=lambda ref: ResolvedModel(
@@ -258,7 +258,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
 
 
 def _create_harness_session(harness_workspace):  # type: ignore[no-untyped-def]
-    from apps.harness.sessions.session_repository import HarnessSessionRepository
+    from apps.harness.repositories.sessions import HarnessSessionRepository
 
     return HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,

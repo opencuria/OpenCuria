@@ -13,7 +13,7 @@ from typing import Any
 from apps.harness.access.base import WorkspaceAccessor, sanitize_harness_path
 from apps.harness.access.file_types import guess_mime_type
 from apps.harness.access.guest import guest_of
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.media.budget import read_media_no_follow
 from apps.harness.media.context import build_user_content
 from apps.harness.media.formats import content_blocks, data_url_block

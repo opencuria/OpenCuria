@@ -11,7 +11,7 @@ import pytest
 from asgiref.sync import async_to_sync
 
 from apps.harness.agents.definitions import get_agent
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
 from apps.harness.engines.codex.engine import CodexEngine
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
@@ -282,9 +282,9 @@ def test_checkpoint_rejects_corruption_duplicate_and_wrong_home():
 
 @pytest.mark.django_db(transaction=True)
 def test_encrypted_checkpoint_replacement_and_ownership_fence(harness_workspace):
-    from apps.harness.engines.models import HarnessRun, HarnessTranscriptBatch
-    from apps.harness.models import HarnessMessage
-    from apps.harness.sessions.session_repository import HarnessSessionRepository
+    from apps.harness.models.engine_runs import HarnessRun, HarnessTranscriptBatch
+    from apps.harness.models.sessions import HarnessMessage
+    from apps.harness.repositories.sessions import HarnessSessionRepository
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
@@ -323,8 +323,8 @@ def test_encrypted_checkpoint_replacement_and_ownership_fence(harness_workspace)
 
 
 async def test_steering_delivery_waits_for_upstream_ack_and_keeps_rejection_pending():
+    from apps.harness.contracts.steering import SteeringChannel
     from apps.harness.engines.codex.protocol import CodexRPCError
-    from apps.harness.runs.steering import SteeringChannel
 
     delivered = []
 

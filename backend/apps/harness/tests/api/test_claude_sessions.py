@@ -16,14 +16,18 @@ from django.test import AsyncClient
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.engines.connections import EngineConnectionService
-from apps.harness.engines.models import HarnessRunStatus
-from apps.harness.engines.run_repository import HarnessRunRepository
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessMessage, HarnessSession, HarnessSessionStatus
+from apps.harness.models.engine_runs import HarnessRunStatus
+from apps.harness.models.sessions import (
+    HarnessMessage,
+    HarnessSession,
+    HarnessSessionStatus,
+)
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Usage
-from apps.harness.sessions.message_repository import HarnessMessageRepository
+from apps.harness.repositories.engine_runs import HarnessRunRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.tests.fakes import FakeAccessor
 from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
@@ -54,7 +58,7 @@ class _FakeClaudeEngine:
             await self.kwargs["emit"](
                 {"type": "part_updated", "step": 1, "delta": {"text": answer}}
             )
-            from apps.harness.engines.base import RunResult
+            from apps.harness.contracts.engine import RunResult
 
             return RunResult(
                 output=answer,

@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
+from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.providers.resolver import StaticModelResolver
-from apps.harness.runner import HarnessRunner
+from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, text_step, tool_step
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolError, ToolResult

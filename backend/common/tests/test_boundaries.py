@@ -653,7 +653,7 @@ def test_every_api_key_route_checks_an_api_key_scope_first(trees) -> None:
         "apps.credentials.api",
         "apps.credentials.oauth.api",
         "apps.harness.api.sessions",
-        "apps.harness.voice.api",
+        "apps.harness.api.voice",
         "apps.mobile_apps.api",
         "apps.plugins.api",
         "apps.runners.api.workspaces",

@@ -14,8 +14,8 @@ from apps.harness.permissions.models import PermissionAllowlist, PermissionReque
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.permissions.scopes import permission_scope
 from apps.harness.permissions.service import PermissionService
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 
 
 def _service() -> PermissionService:

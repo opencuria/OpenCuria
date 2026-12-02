@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from django.contrib.auth import get_user_model
 
-from apps.harness.provider_accounts.models import ProviderOAuthFlow
+from apps.harness.models.provider_accounts import ProviderOAuthFlow
 from apps.harness.provider_accounts.oauth import ProviderOAuthService
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.chatgpt_oauth import (
@@ -120,7 +120,7 @@ async def test_oauth_shared_flow_requires_admin(oauth_users):
 
 async def test_poll_claims_are_independent_and_cancellation_wins(oauth_users):
     """Parallel flows never release each other's claims or save cancelled tokens."""
-    from apps.harness.provider_accounts.oauth_repository import ProviderOAuthRepository
+    from apps.harness.repositories.provider_oauth import ProviderOAuthRepository
 
     org, _admin, member, _other = oauth_users
     service = ProviderOAuthService()
@@ -156,7 +156,7 @@ async def test_poll_recovery_fences_old_generation(oauth_users):
 
     from django.utils import timezone
 
-    from apps.harness.provider_accounts.oauth_repository import ProviderOAuthRepository
+    from apps.harness.repositories.provider_oauth import ProviderOAuthRepository
 
     org, _admin, member, _other = oauth_users
     service = ProviderOAuthService()

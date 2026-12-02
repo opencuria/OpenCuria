@@ -12,11 +12,11 @@ from asgiref.sync import async_to_sync, sync_to_async
 from django.db import connection, connections
 
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessMessage, HarnessPart
+from apps.harness.models.sessions import HarnessMessage, HarnessPart
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.part_repository import HarnessPartRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.helpers import parts_for_message
 
 pytestmark = pytest.mark.django_db(transaction=True)

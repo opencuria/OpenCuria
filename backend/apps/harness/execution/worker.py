@@ -11,20 +11,20 @@ from typing import TYPE_CHECKING, Protocol
 import structlog
 from asgiref.sync import sync_to_async
 
-from common.exceptions import ServiceError
-from common.process_ownership import ExecutionProcessGuard, execution_process_lock_path
-
-from .command_models import (
+from apps.harness.models.commands import (
     ADMISSION_COMMAND_KINDS,
     CONTROL_COMMAND_KINDS,
     EXECUTION_HEARTBEAT_SECONDS,
     HarnessCommand,
 )
-from .command_repository import (
+from apps.harness.repositories.commands import (
     ExecutionHeartbeatRepository,
     HarnessCommandRepository,
     SteeringSnapshotRepository,
 )
+from common.exceptions import ServiceError
+from common.process_ownership import ExecutionProcessGuard, execution_process_lock_path
+
 from .commands import HarnessCommandDispatcher
 
 if TYPE_CHECKING:

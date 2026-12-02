@@ -2,7 +2,7 @@
 Service layer for the harness provider configuration.
 
 Handles org-wide small-model defaults and resolves account-bound
-provider adapters via :class:`~apps.harness.providers.resolver.ProviderResolver`.
+provider adapters via :class:`~apps.harness.provider_accounts.resolver.ProviderResolver`.
 """
 
 from __future__ import annotations
@@ -12,31 +12,31 @@ from typing import Any
 
 import structlog
 
-from apps.organizations.services import OrganizationService
-from common.exceptions import NotFoundError
-
-from .agents.definitions import AGENT_DEFINITIONS
-from .constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
-from .models import RecentModel
-from .provider_accounts.catalog import (
-    clear_models_cache,
-    list_merged_provider_models,
-    selected_catalog_connections,
-)
-from .provider_accounts.models import ProviderConfig
-from .provider_accounts.service import ProviderAccountService
-from .providers.model_ref import namespaced_model_id, parse_model_ref
-from .providers.models_catalog import (
-    ProviderModel,
-    normalize_reasoning_effort,
-)
-from .providers.resolver import ProviderResolver
-from .repositories import (
+from apps.harness.models.agent_settings import RecentModel
+from apps.harness.models.provider_accounts import ProviderConfig
+from apps.harness.provider_accounts.resolver import ProviderResolver
+from apps.harness.repositories.agent_settings import (
     AgentConfigRepository,
     ComputerUseConfigRepository,
     ProviderConfigRepository,
     RecentModelRepository,
     SubagentConfigRepository,
+)
+from apps.organizations.services import OrganizationService
+from common.exceptions import NotFoundError
+
+from .agents.definitions import AGENT_DEFINITIONS
+from .constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
+from .provider_accounts.catalog import (
+    clear_models_cache,
+    list_merged_provider_models,
+    selected_catalog_connections,
+)
+from .provider_accounts.service import ProviderAccountService
+from .providers.model_ref import namespaced_model_id, parse_model_ref
+from .providers.models_catalog import (
+    ProviderModel,
+    normalize_reasoning_effort,
 )
 
 log = structlog.get_logger(__name__)

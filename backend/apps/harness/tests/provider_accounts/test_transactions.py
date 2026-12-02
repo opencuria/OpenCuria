@@ -9,17 +9,18 @@ import pytest
 from django.db import connection
 
 from apps.credentials.models import Credential
-from apps.harness.models import HarnessMessage, ProviderTurn
-from apps.harness.provider_accounts.models import (
+from apps.harness.models.provider_accounts import (
     ProviderConnection,
     ProviderOAuthFlow,
     ProviderSelection,
 )
+from apps.harness.models.provider_turns import ProviderTurn
+from apps.harness.models.sessions import HarnessMessage
 from apps.harness.provider_accounts.oauth import ProviderOAuthService
-from apps.harness.provider_accounts.oauth_repository import ProviderOAuthRepository
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.harness.provider_turns.repositories import ProviderTurnRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.provider_oauth import ProviderOAuthRepository
+from apps.harness.repositories.provider_turns import ProviderTurnRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 
 
 @pytest.mark.django_db(transaction=True)

@@ -10,7 +10,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.sessions.activity import ConversationActivityService
 from apps.runners.models.workspaces import Workspace
 

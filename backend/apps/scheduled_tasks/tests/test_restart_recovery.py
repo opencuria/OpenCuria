@@ -4,8 +4,8 @@ from datetime import UTC, datetime
 import pytest
 
 from apps.accounts.models import User
-from apps.harness.interactions.models import QuestionRequest
-from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus

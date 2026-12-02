@@ -9,14 +9,14 @@ import pytest
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import (
     ConversationEvents,
     conversation_deleted,
     conversation_read,
 )
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common import realtime
 from common.exceptions import NotFoundError
 
@@ -132,8 +132,8 @@ async def test_deleting_a_root_tells_the_apps_built_on_the_harness(
     harness_workspace, monkeypatch
 ) -> None:
     """Consumers learn of deleted root chats, with their owner, once gone."""
-    from apps.harness.computer_use.session_host import session_hosts
     from apps.harness.harness_service import HarnessService
+    from apps.harness.mcp_client.session_host import session_hosts
 
     org_id = harness_workspace.runner.organization_id
     root = await sync_to_async(HarnessSessionRepository.create)(

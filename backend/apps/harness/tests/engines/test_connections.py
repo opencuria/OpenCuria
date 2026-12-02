@@ -10,11 +10,13 @@ from django.contrib.auth import get_user_model
 from apps.harness.engines.codex.auth import resolve_codex_auth
 from apps.harness.engines.connections import EngineConnectionService
 from apps.harness.engines.service import EngineCatalogService
+from apps.harness.provider_accounts.chatgpt_credentials import (
+    get_fresh_chatgpt_credentials,
+)
 from apps.harness.provider_accounts.service import (
     ProviderAccountService,
     WorkspaceAccountRequiredError,
 )
-from apps.harness.providers.chatgpt_credentials import get_fresh_chatgpt_credentials
 from apps.organizations.repositories import MembershipRepository
 from common.exceptions import NotFoundError
 

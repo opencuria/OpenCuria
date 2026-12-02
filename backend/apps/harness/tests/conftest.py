@@ -10,9 +10,9 @@ from typing import Any
 import pytest
 from django.contrib.auth import get_user_model
 
-from apps.harness.models import HarnessSession
-from apps.harness.provider_accounts.models import ProviderConnection
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.models.provider_accounts import ProviderConnection
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeAccessor
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.tests.factories import create_workspace

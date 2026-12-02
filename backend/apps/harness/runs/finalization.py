@@ -17,12 +17,16 @@ import anyio
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.harness.engines.models import HarnessRunStatus
-from apps.harness.models import HarnessMessage, HarnessSession, HarnessSessionStatus
+from apps.harness.models.engine_runs import HarnessRunStatus
+from apps.harness.models.sessions import (
+    HarnessMessage,
+    HarnessSession,
+    HarnessSessionStatus,
+)
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.events import ConversationEvents
-from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.metadata import SessionMetadataService
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 from .events import FRONTEND_EVENT_STATUS, publish_assistant_run_finished
 from .state import RunRegistry

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from apps.harness.native.runner import HarnessRunner
+from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import (
     Delta,
 )
-from apps.harness.providers.resolver import StaticModelResolver
-from apps.harness.runner import HarnessRunner
 from apps.harness.tests.fakes import (
     FakeAccessor,
     FakeProvider,

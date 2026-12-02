@@ -13,18 +13,7 @@ from asgiref.sync import sync_to_async
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.harness import harness_service as application
-from apps.harness.execution.command_models import (
-    EXECUTION_HEARTBEAT_TTL_SECONDS,
-    HarnessCommand,
-    HarnessExecutionHeartbeat,
-)
-from apps.harness.execution.command_repository import (
-    ExecutionHeartbeatRepository as Heartbeats,
-)
-from apps.harness.execution.command_repository import (
-    HarnessCommandRepository as Commands,
-)
+from apps.harness.execution import service as application
 from apps.harness.execution.commands import (
     HarnessCommandClient,
     HarnessCommandDispatcher,
@@ -32,6 +21,17 @@ from apps.harness.execution.commands import (
 )
 from apps.harness.execution.worker import ExecutionWorker
 from apps.harness.harness_service import HarnessService
+from apps.harness.models.commands import (
+    EXECUTION_HEARTBEAT_TTL_SECONDS,
+    HarnessCommand,
+    HarnessExecutionHeartbeat,
+)
+from apps.harness.repositories.commands import (
+    ExecutionHeartbeatRepository as Heartbeats,
+)
+from apps.harness.repositories.commands import (
+    HarnessCommandRepository as Commands,
+)
 from apps.harness.tests.fakes import FakeProvider
 from apps.harness.tests.helpers import create_session
 from common.exceptions import NotFoundError, ServiceUnavailableError
@@ -692,7 +692,7 @@ async def test_control_marks_registered_native_admission_as_explicit_user_stop(
     harness_workspace, execution_guards
 ):
     """Cancelling an admitted reply must retain the user's abort provenance."""
-    from apps.harness.models import HarnessMessage
+    from apps.harness.models.sessions import HarnessMessage
 
     busy = asyncio.Event()
     release_busy = asyncio.Event()

@@ -8,9 +8,9 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.engines.claude.session_store import HarnessClaudeSessionStore
-from apps.harness.engines.repositories import HarnessEngineRepository
-from apps.harness.models import HarnessSession
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

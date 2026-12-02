@@ -15,7 +15,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.credentials.models import CredentialService
 from apps.credentials.provider_secrets import ProviderSecretService
-from apps.harness.provider_accounts.models import ProviderConnection, ProviderSelection
+from apps.harness.models.provider_accounts import ProviderConnection, ProviderSelection
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.organizations.models import Membership, Organization
 from common.exceptions import AuthenticationError, NotFoundError

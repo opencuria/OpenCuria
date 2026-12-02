@@ -7,7 +7,7 @@ import signal
 
 from django.core.management.base import BaseCommand
 
-from apps.harness.harness_service import (
+from apps.harness.execution.service import (
     configure_execution_service,
     create_default_harness_service,
 )

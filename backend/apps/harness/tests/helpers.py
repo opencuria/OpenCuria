@@ -11,12 +11,12 @@ from asgiref.sync import sync_to_async
 from django.test import Client
 
 from apps.accounts.models import APIKey
-from apps.harness.engines.base import RunOptions
-from apps.harness.models import HarnessPart
+from apps.harness.contracts.engine import RunOptions
+from apps.harness.models.sessions import HarnessPart
+from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.providers.resolver import StaticModelResolver
-from apps.harness.runner import HarnessRunner
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.provider_accounts.resolver import StaticModelResolver
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.tests.fakes import (
     FakeAccessor,
     FakeProvider,
@@ -27,7 +27,7 @@ from common.utils import generate_api_token, hash_token
 
 if TYPE_CHECKING:
     from apps.harness.harness_service import HarnessService
-    from apps.harness.models import HarnessMessage, HarnessSession
+    from apps.harness.models.sessions import HarnessMessage, HarnessSession
 
 
 def attach_run_context(

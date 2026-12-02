@@ -11,15 +11,15 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.media.tool_media import tool_media_path
-from apps.harness.models import HarnessPart
+from apps.harness.models.sessions import HarnessPart
 from apps.harness.providers.base import (
     Delta,
     Usage,
 )
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART, tail_remainder
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.part_repository import HarnessPartRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, text_step
 from apps.harness.tests.helpers import (
     acreate_session,
@@ -445,7 +445,7 @@ def test_part_positions_sequential_with_tied_timestamps(harness_workspace) -> No
         message_id=assistant.id, type="text", state="completed", output="b"
     )
     stamp = timezone.now()
-    from apps.harness.models import HarnessPart as _Part
+    from apps.harness.models.sessions import HarnessPart as _Part
 
     _Part.objects.filter(id__in=[p1.id, p2.id, p3.id]).update(created_at=stamp)
     ordered = parts_for_message(assistant.id)

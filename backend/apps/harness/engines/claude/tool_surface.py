@@ -12,7 +12,7 @@ import structlog
 from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import AgentDefinition, get_agent
 from apps.harness.constants import DEFAULT_MAX_DEPTH
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.media.context import mcp_content_blocks
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.providers.base import ToolSchema

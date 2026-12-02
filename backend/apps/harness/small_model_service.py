@@ -7,12 +7,12 @@ from collections.abc import Callable
 
 from asgiref.sync import sync_to_async
 
+from apps.harness.native.runner import HarnessRunner
+from apps.harness.provider_accounts.resolver import StaticModelResolver
 from common.exceptions import NotFoundError
 
 from .providers.base import ChatOptions, ProviderAdapter
 from .providers.models_catalog import normalize_reasoning_effort
-from .providers.resolver import StaticModelResolver
-from .runner import HarnessRunner
 from .services import ProviderConfigService
 from .tools import default_tool_registry
 

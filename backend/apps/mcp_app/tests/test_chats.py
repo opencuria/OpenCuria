@@ -10,8 +10,8 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.harness.harness_service import HarnessService
-from apps.harness.interactions.models import QuestionRequest
-from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.mcp_app.tools import chat_transcripts, chats

@@ -10,8 +10,8 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.harness.interactions.models import QuestionRequest
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.sessions.activity import ConversationActivityService
 from apps.notifications.models import PushDelivery

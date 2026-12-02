@@ -7,16 +7,16 @@ from typing import Any
 
 import pytest
 
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.harness_service import HarnessService
-from apps.harness.interactions.models import QuestionRequest
-from apps.harness.interactions.repositories import QuestionRequestRepository
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.native.runner import HarnessRunner
+from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import (
     Delta,
     Usage,
 )
-from apps.harness.providers.resolver import StaticModelResolver
-from apps.harness.runner import HarnessRunner
+from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.tests.fakes import FakeProvider, tool_step
 from apps.harness.tools import default_tool_registry
 

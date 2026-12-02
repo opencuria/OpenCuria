@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from apps.harness.execution.background_tasks import BackgroundTaskSupervisor
 from apps.harness.harness_service import HarnessService
+from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
 from apps.harness.runs.state import RunPhase
 from common.exceptions import ConflictError
 
@@ -236,8 +236,8 @@ async def test_shutdown_persists_native_interruption_and_releases_real_provider_
     from asgiref.sync import sync_to_async
 
     from apps.harness.providers.base import Delta, ProviderAdapter
-    from apps.harness.sessions.message_repository import HarnessMessageRepository
-    from apps.harness.sessions.session_repository import HarnessSessionRepository
+    from apps.harness.repositories.messages import HarnessMessageRepository
+    from apps.harness.repositories.sessions import HarnessSessionRepository
 
     running, title_running = asyncio.Event(), asyncio.Event()
 

@@ -140,7 +140,7 @@ def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
 
 
 async def test_run_rejects_oversized_skills_before_managed_processes() -> None:
-    from apps.harness.engines.base import RunOptions
+    from apps.harness.contracts.engine import RunOptions
     from apps.harness.engines.claude.runtime_state import MAX_SKILL_BODY_BYTES
 
     class RecordingAccessor:
@@ -529,7 +529,7 @@ async def test_real_sdk_cli_mcp_ask_is_approved_once_before_dispatch(
 async def test_real_sdk_cli_folds_steer_into_the_running_turn(tmp_path: Path) -> None:
     """A message queued while a tool runs reaches the model with the tool result."""
     require_pinned_cli()
-    from apps.harness.runs.steering import SteeringChannel
+    from apps.harness.contracts.steering import SteeringChannel
 
     delivered: list[str] = []
 
@@ -591,7 +591,7 @@ async def test_claude_mcp_child_scope_uses_approved_parent_identity(
 ):
     from unittest.mock import AsyncMock
 
-    from apps.harness.engines.base import RunOptions
+    from apps.harness.contracts.engine import RunOptions
 
     tools = default_tool_registry()
     tools.execute = AsyncMock(return_value=ToolResult(output="ok"))

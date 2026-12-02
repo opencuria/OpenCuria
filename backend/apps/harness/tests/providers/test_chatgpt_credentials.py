@@ -15,17 +15,17 @@ from django.contrib.auth import get_user_model
 from django.db import close_old_connections
 from django.utils import timezone
 
-from apps.harness.provider_accounts.models import ProviderRefreshLease
-from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.harness.providers import chatgpt_credentials as module
-from apps.harness.providers.base import ProviderAuthError, ProviderTimeoutError
-from apps.harness.providers.chatgpt import ChatGPTAdapter
-from apps.harness.providers.chatgpt_credentials import (
+from apps.harness.models.provider_accounts import ProviderRefreshLease
+from apps.harness.provider_accounts import chatgpt_credentials as module
+from apps.harness.provider_accounts.chatgpt_credentials import (
     ChatGPTCredentialService,
     get_fresh_chatgpt_credentials,
 )
+from apps.harness.provider_accounts.resolver import ProviderResolver
+from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.providers.base import ProviderAuthError, ProviderTimeoutError
+from apps.harness.providers.chatgpt import ChatGPTAdapter
 from apps.harness.providers.chatgpt_oauth import OAuthTokens
-from apps.harness.providers.resolver import ProviderResolver
 from apps.organizations.models import Membership, MembershipRole
 from common.exceptions import AuthenticationError, NotFoundError
 
@@ -301,7 +301,7 @@ async def test_resolver_captures_exact_authority(refresh_account, monkeypatch):
         return {"access": "live"}
 
     monkeypatch.setattr(
-        "apps.harness.providers.resolver.get_fresh_chatgpt_credentials", fresh
+        "apps.harness.provider_accounts.resolver.get_fresh_chatgpt_credentials", fresh
     )
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(

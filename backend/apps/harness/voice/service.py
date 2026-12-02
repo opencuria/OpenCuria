@@ -21,7 +21,10 @@ from apps.harness.provider_accounts.validation import provider_private_hosts
 from apps.harness.providers.base import ChatOptions, LLMMessage
 from apps.harness.providers.model_ref import parse_model_ref
 from apps.harness.providers.openrouter import DEFAULT_BASE_URL
-from apps.harness.repositories import AgentConfigRepository, ProviderConfigRepository
+from apps.harness.repositories.agent_settings import (
+    AgentConfigRepository,
+    ProviderConfigRepository,
+)
 from apps.harness.services import ProviderConfigService
 from apps.runners.services import get_runner_service
 from common.exceptions import ConflictError

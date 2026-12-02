@@ -9,7 +9,7 @@ import pytest
 import structlog
 from django.utils import timezone
 
-from apps.harness.models import HarnessMessage
+from apps.harness.models.sessions import HarnessMessage
 from apps.notifications.delivery import NotificationDelivery
 from apps.notifications.models import MobileDevice, PushDelivery
 from apps.notifications.outbox import NotificationOutbox

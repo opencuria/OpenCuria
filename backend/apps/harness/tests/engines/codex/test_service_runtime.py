@@ -16,14 +16,10 @@ import pytest
 
 from apps.harness import tools as harness_tools
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
-from apps.harness.engines.models import HarnessTranscriptBatch
-from apps.harness.engines.run_repository import HarnessRunRepository
-from apps.harness.models import (
-    HarnessMessage,
-    HarnessPart,
-    HarnessSession,
-    ProviderTurn,
-)
+from apps.harness.models.engine_runs import HarnessTranscriptBatch
+from apps.harness.models.provider_turns import ProviderTurn
+from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.tests.engines.codex.service_support import (
     Responses,
     assert_settled,
@@ -162,16 +158,16 @@ async def test_user_stop_checkpoint_and_cold_same_thread_followup(
             raise RuntimeError("Checkpoint encryption unavailable")
 
         monkeypatch.setattr(
-            "apps.harness.engines.repositories.encrypt_value", fail_encrypt
+            "apps.harness.repositories.engine_transcripts.encrypt_value", fail_encrypt
         )
     if failure == "binding":
         # Fail binding after the real encrypted owner-fenced checkpoint save.
-        from apps.harness.engines.repositories import HarnessEngineRepository
+        from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 
         bind = HarnessEngineRepository.bind_external_session_if_owner
 
         def reject_clean(*args, **kwargs):
-            if kwargs["engine_state"].get("codex_dirty") is False:
+            if args[3].engine_state.get("codex_dirty") is False:
                 return False
             return bind(*args, **kwargs)
 
@@ -547,7 +543,7 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
         return None
 
     monkeypatch.setattr(
-        "apps.harness.providers.chatgpt_credentials.get_fresh_chatgpt_credentials",
+        "apps.harness.provider_accounts.chatgpt_credentials.get_fresh_chatgpt_credentials",
         fresh,
     )
     data.service._register_provider_use = use

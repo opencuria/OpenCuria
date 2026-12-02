@@ -28,7 +28,7 @@ from apps.harness.todos.service import TodoService
 from .base import ToolContext, ToolError, ToolRegistry, ToolResult
 
 if TYPE_CHECKING:
-    from apps.harness.engines.base import RunOptions
+    from apps.harness.contracts.engine import RunOptions
 
 log = structlog.get_logger(__name__)
 EXTERNAL_PATH_TOOLS = frozenset({"bash", "process_start"})

@@ -14,18 +14,20 @@ from typing import TYPE_CHECKING, Any, Literal
 from ninja import Schema
 from pydantic import ConfigDict, Field
 
-from .constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
-from .sessions.part_display import (
+from apps.harness.repositories.part_display import (
     TIMELINE_MAX_LIMIT,
     TIMELINE_TEXT_PART_TYPES,
     project_question_definitions,
     timeline_part_payload,
 )
 
+from .constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
+
 if TYPE_CHECKING:
+    from apps.harness.contracts.steering import SteerEntry
+    from apps.harness.models.sessions import HarnessPart, HarnessSession
+
     from .interactions.service import InteractionService
-    from .models import HarnessPart, HarnessSession
-    from .runs.steering import SteerEntry
     from .sessions.conversations import ConversationService
 
 # ---------------------------------------------------------------------------

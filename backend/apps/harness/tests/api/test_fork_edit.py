@@ -12,11 +12,11 @@ from django.db.models.signals import pre_delete
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.harness_service import HarnessService
-from apps.harness.interactions.repositories import QuestionRequestRepository
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.part_repository import HarnessPartRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.interactions import QuestionRequestRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.tests.fakes import drop_emit
 from apps.harness.tests.helpers import api_client
 from apps.organizations.models import Membership

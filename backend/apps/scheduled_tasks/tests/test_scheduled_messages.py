@@ -12,7 +12,8 @@ from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from apps.harness.models import HarnessScheduledMessage, HarnessSession
+from apps.harness.models.scheduled_messages import HarnessScheduledMessage
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.scheduled_messages.service import ScheduledMessageService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus

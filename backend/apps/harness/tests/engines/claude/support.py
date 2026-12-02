@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from apps.harness.access.file_types import FileContent
 from apps.harness.agents.definitions import get_agent
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
     CLAUDE_CODE_CLI_VERSION,
@@ -600,7 +600,7 @@ async def run_local_cli_fixture(
             },
         ),
     )
-    from apps.harness.engines.base import RunOptions
+    from apps.harness.contracts.engine import RunOptions
 
     options = RunOptions(
         session_id=session_id or str(uuid.uuid4()),

@@ -20,7 +20,7 @@ from apps.harness.access.base import (
 from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import AgentDefinition, get_agent
 from apps.harness.constants import DEFAULT_MAX_DEPTH
-from apps.harness.engines.base import RunOptions, RunResult
+from apps.harness.contracts.engine import RunOptions, RunResult
 from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
     CLAUDE_CODE_CLI_VERSION,

@@ -8,7 +8,7 @@ import pytest
 
 from apps.harness.access.file_types import FileContent
 from apps.harness.agents.definitions import get_agent
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.engine import CodexEngine
 from apps.harness.tests.engines.codex.support import auth
 from apps.harness.tests.fakes import TINY_PNG

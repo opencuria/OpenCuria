@@ -12,7 +12,7 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from apps.harness.access.base import WorkspaceAccessor
-from apps.harness.engines.repositories import HarnessEngineRepository
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 
 from .errors import CodexRecoveryError
 from .rollout_media import strip_snapshot_media

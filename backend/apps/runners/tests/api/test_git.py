@@ -340,7 +340,7 @@ COMMIT_MESSAGE = [GIT_READ, APIKeyPermission.HARNESS_RUN]
 @pytest.fixture
 def generate(monkeypatch) -> AsyncMock:
     """The commit suggestion service behind POST /git/commit-message/."""
-    import apps.harness.commit_messages.api as commit_message_api
+    import apps.harness.api.commit_messages as commit_message_api
 
     generate = AsyncMock(return_value="feat: add login")
     monkeypatch.setattr(

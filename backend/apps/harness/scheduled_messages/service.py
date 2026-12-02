@@ -19,16 +19,15 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.harness.models import HarnessSession
-from apps.harness.runs.steering import MAX_STEER_CHARS, NO_ACTIVE_RUN_CODE
+from apps.harness.contracts.steering import MAX_STEER_CHARS, NO_ACTIVE_RUN_CODE
+from apps.harness.models.scheduled_messages import HarnessScheduledMessage
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.scheduled_messages import ScheduledMessageRepository
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.settings import SessionSettingsService
 from common import realtime
 from common.exceptions import ConflictError, NotFoundError, ServiceError
-
-from .models import HarnessScheduledMessage
-from .repositories import ScheduledMessageRepository
 
 log = structlog.get_logger(__name__)
 

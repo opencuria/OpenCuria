@@ -7,8 +7,8 @@ from uuid import uuid4
 
 import pytest
 
-from apps.harness.computer_use.session_host import session_hosts
 from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.mcp_client.session_host import session_hosts
 from apps.harness.tools.base import ToolContext, ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.bundled.computer_use import PLUGIN_ID, TOOL_POLICY
@@ -399,7 +399,7 @@ async def test_chat_deletion_closes_hosts_of_the_chat_and_its_subagents(
     from asgiref.sync import sync_to_async
 
     from apps.harness.harness_service import HarnessService
-    from apps.harness.models import HarnessSession
+    from apps.harness.models.sessions import HarnessSession
 
     def create(parent=None):
         return HarnessSession.objects.create(

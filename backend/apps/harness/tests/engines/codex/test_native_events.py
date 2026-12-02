@@ -14,7 +14,7 @@ import pytest
 
 from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.agents.definitions import get_agent
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.configuration import runtime_settings
 from apps.harness.engines.codex.engine import CodexEngine
 from apps.harness.engines.codex.media import image_attachments

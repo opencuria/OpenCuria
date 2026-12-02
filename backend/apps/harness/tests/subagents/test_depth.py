@@ -9,10 +9,10 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.constants import DEFAULT_MAX_DEPTH
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.providers.base import Delta, LLMMessage, ToolSchema
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import SubagentConfigService
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, text_step, tool_step
 from apps.harness.tests.subagents.support import recording_service, subagent_session
 from apps.harness.todos.models import Todo

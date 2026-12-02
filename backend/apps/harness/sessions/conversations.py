@@ -18,23 +18,23 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.engines.codex.catalog import codex_provider
-from apps.harness.interactions.repositories import QuestionRequestRepository
-from apps.harness.models import (
+from apps.harness.models.sessions import (
     HarnessMessage,
     HarnessPart,
     HarnessSession,
     HarnessSessionStatus,
 )
 from apps.harness.permissions.repositories import PermissionRequestRepository
+from apps.harness.repositories.interactions import QuestionRequestRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.todos.repositories import TodoRepository
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import NotFoundError
 
 from .access import SessionAccessService
 from .events import ConversationEvents
-from .message_repository import HarnessMessageRepository
-from .part_repository import HarnessPartRepository
-from .session_repository import HarnessSessionRepository
 
 log = structlog.get_logger(__name__)
 

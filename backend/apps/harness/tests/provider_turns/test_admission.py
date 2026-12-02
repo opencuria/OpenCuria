@@ -10,11 +10,12 @@ from django.contrib.auth import get_user_model
 from django.db import connection
 from django.utils import timezone
 
-from apps.harness.models import HarnessMessage, ProviderTurn
-from apps.harness.provider_accounts.models import ProviderConnection
-from apps.harness.provider_turns.repositories import ProviderTurnRepository
+from apps.harness.models.provider_accounts import ProviderConnection
+from apps.harness.models.provider_turns import ProviderTurn
+from apps.harness.models.sessions import HarnessMessage
 from apps.harness.provider_turns.service import ProviderTurnService
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.provider_turns import ProviderTurnRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.organizations.models import Membership
 
 

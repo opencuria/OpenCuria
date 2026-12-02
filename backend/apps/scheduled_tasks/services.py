@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from django.utils import timezone
 
-from apps.harness.harness_service import HarnessService, get_harness_service
+from apps.harness.execution.service import get_harness_service
+from apps.harness.harness_service import HarnessService
 from apps.harness.runs.settings import RunSettingsService
 from apps.harness.sessions.conversations import ConversationService
 from apps.plugins.skills import PluginSkillService

@@ -8,7 +8,7 @@ import pytest
 
 from apps.harness.access.base import ExecResult
 from apps.harness.agents.definitions import get_agent
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry

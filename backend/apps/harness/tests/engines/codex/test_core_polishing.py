@@ -13,14 +13,14 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from apps.harness.agents.definitions import get_agent
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex import media
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
 from apps.harness.engines.codex.tools import ManagedToolInvoker
-from apps.harness.engines.repositories import HarnessEngineRepository
+from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import permission_scope_matches
-from apps.harness.runner import HarnessRunner
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.tests.engines.codex.support import snapshot
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.invocation import AuthorizedToolDispatcher
@@ -247,9 +247,9 @@ def test_repository_checkpoint_rollback_closing_and_missing_generation(
     """Atomic repository writes preserve the last generation on encryption failure."""
     from asgiref.sync import async_to_sync
 
-    from apps.harness.engines.models import HarnessRun, HarnessRunStatus
-    from apps.harness.models import HarnessMessage
-    from apps.harness.sessions.session_repository import HarnessSessionRepository
+    from apps.harness.models.engine_runs import HarnessRun, HarnessRunStatus
+    from apps.harness.models.sessions import HarnessMessage
+    from apps.harness.repositories.sessions import HarnessSessionRepository
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
@@ -275,7 +275,9 @@ def test_repository_checkpoint_rollback_closing_and_missing_generation(
         raise RuntimeError("encryption unavailable")
 
     with monkeypatch.context() as patch:
-        patch.setattr("apps.harness.engines.repositories.encrypt_value", fail_encrypt)
+        patch.setattr(
+            "apps.harness.repositories.engine_transcripts.encrypt_value", fail_encrypt
+        )
         with pytest.raises(RuntimeError, match="encryption unavailable"):
             async_to_sync(store.save)(external, str(uuid.uuid4()), snapshot(session.id))
     assert (

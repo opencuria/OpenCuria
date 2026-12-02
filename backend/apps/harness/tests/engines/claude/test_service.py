@@ -9,8 +9,7 @@ import uuid
 import pytest
 
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
-from apps.harness.engines.run_repository import HarnessRunRepository
-from apps.harness.models import (
+from apps.harness.models.sessions import (
     HarnessMessage,
     HarnessPart,
     HarnessSession,
@@ -18,9 +17,10 @@ from apps.harness.models import (
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionAllowlist, PermissionRequest
 from apps.harness.permissions.service import PermissionService
+from apps.harness.repositories.engine_runs import HarnessRunRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.sessions.conversations import ConversationService
-from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.tests.engines.claude.fake_service import (
     FakeClaudeEngine,
     claude_service,
@@ -546,7 +546,7 @@ async def test_account_revocation_stops_claude_owner_and_releases_attempt(
     harness_workspace,
 ):
     """A deleted Claude account cancels the engine through its lease cleanup."""
-    from apps.harness.models import ProviderTurn
+    from apps.harness.models.provider_turns import ProviderTurn
     from apps.harness.provider_accounts.service import ProviderAccountService
 
     service, registry, _connections, _events = claude_service(
@@ -632,7 +632,7 @@ async def test_late_claude_steer_uses_a_new_provider_turn_after_settlement(
 ):
     """Late input survives success/error cleanup without inheriting old accounts."""
     from apps.harness.engines.connections import EngineConnectionService
-    from apps.harness.models import ProviderTurn
+    from apps.harness.models.provider_turns import ProviderTurn
     from apps.harness.provider_accounts.service import ProviderAccountService
 
     service, registry, _connections, _events = claude_service(

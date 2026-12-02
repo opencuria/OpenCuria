@@ -8,7 +8,7 @@ import pytest
 from django.contrib.auth import get_user_model
 
 from apps.credentials.services import CredentialSvc
-from apps.harness.provider_accounts.models import ProviderConnection, ProviderSelection
+from apps.harness.models.provider_accounts import ProviderConnection, ProviderSelection
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.provider_accounts.validation import validate_credentials
 from apps.organizations.models import Membership, MembershipRole
@@ -315,7 +315,7 @@ def test_scope_unshare_revoke_notify_is_post_commit_and_revokes_before_secret_mo
         payload={"shared": True, "label": "Shared", "api_key": "key"},
     )
     calls = []
-    from apps.harness.provider_turns.repositories import ProviderTurnRepository
+    from apps.harness.repositories.provider_turns import ProviderTurnRepository
 
     monkeypatch.setattr(
         ProviderTurnRepository,

@@ -17,7 +17,7 @@ from apps.harness.access.base import WorkspaceAccessor, sanitize_exec_workdir
 from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import get_agent
 from apps.harness.computer_use.desktop_leases import DesktopLease
-from apps.harness.engines.base import RunOptions, RunResult
+from apps.harness.contracts.engine import RunOptions, RunResult
 from apps.harness.mcp_client.scopes import close_desktop_agent_scope
 from apps.harness.media.context import mcp_content_blocks
 from apps.harness.permissions.evaluator import PermissionEvaluator

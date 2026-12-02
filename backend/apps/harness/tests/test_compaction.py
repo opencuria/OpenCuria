@@ -22,7 +22,9 @@ from apps.harness.compaction import (
     strip_media,
     usable,
 )
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
+from apps.harness.native.runner import HarnessRunner
+from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import (
     Delta,
     LLMMessage,
@@ -31,8 +33,6 @@ from apps.harness.providers.base import (
     ToolSchema,
     Usage,
 )
-from apps.harness.providers.resolver import StaticModelResolver
-from apps.harness.runner import HarnessRunner
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, tool_exchange
 from apps.harness.tools import default_tool_registry
 

@@ -7,9 +7,10 @@ import uuid
 import pytest
 from django.contrib.auth import get_user_model
 
-from apps.harness.models import HarnessMessage, ProviderTurn
+from apps.harness.models.provider_turns import ProviderTurn
+from apps.harness.models.sessions import HarnessMessage
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.organizations.models import Membership, MembershipRole
 
 
@@ -149,7 +150,7 @@ def test_user_delete_uses_fence_and_revokes_before_account_cascade(
 ):
     """Owner deletion acquires the common fence before cascading provider rows."""
     from apps.harness import signals
-    from apps.harness.provider_turns.repositories import ProviderTurnRepository
+    from apps.harness.repositories.provider_turns import ProviderTurnRepository
 
     user = get_user_model().objects.create_user(
         email=f"owner-revocation-{uuid.uuid4().hex[:8]}@example.test", password="secret"

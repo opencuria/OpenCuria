@@ -17,7 +17,7 @@ from apps.harness.access.runner_accessor import (
     route_harness_file_chunk,
     route_harness_result,
 )
-from apps.harness.providers.resolver import StaticModelResolver
+from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.tests.fakes import RecordingRunnerService
 from apps.runners.protocol import FILE_CHUNK_B64_SIZE
 
@@ -338,7 +338,7 @@ async def test_cancel_during_retry_sleep_propagates() -> None:
     """Cancel during the provider retry sleep is not swallowed as a retry."""
     import asyncio as _asyncio
 
-    from apps.harness.runner import HarnessRunner
+    from apps.harness.native.runner import HarnessRunner
 
     calls = {"n": 0}
 

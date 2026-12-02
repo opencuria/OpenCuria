@@ -11,7 +11,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.mcp_app.tools.scheduled_tasks import _run as mcp_run
 from apps.organizations.models import Organization
 from apps.runners.models.runners import Runner

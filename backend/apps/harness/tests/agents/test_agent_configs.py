@@ -76,8 +76,8 @@ async def test_run_subagent_inherit_uses_parent_model(
         ProviderAdapter,
         Usage,
     )
+    from apps.harness.repositories.sessions import HarnessSessionRepository
     from apps.harness.services import AgentConfigService, ProviderConfigService
-    from apps.harness.sessions.session_repository import HarnessSessionRepository
     from apps.harness.tools.subagents import TaskArgs
 
     class FakeProvider(ProviderAdapter):
@@ -164,7 +164,7 @@ async def test_run_subagent_inherit_uses_parent_model(
         parent=parent, args=args, ctx=ctx, subtask_id="s1", organization_id=org_id
     )
     assert "child output" in result.output
-    from apps.harness.models import HarnessSession
+    from apps.harness.models.sessions import HarnessSession
 
     child = (
         HarnessSession.objects.filter(parent_id=parent.id).order_by("created_at").last()

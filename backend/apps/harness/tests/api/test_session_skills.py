@@ -11,11 +11,11 @@ import pytest
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.conversations import ConversationService
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeProvider, drop_emit, text_step
 from apps.harness.tests.helpers import api_client, attach_run_context
 from apps.plugins.models import OrgPluginActivation, Plugin, PluginSkill
@@ -78,7 +78,7 @@ def test_create_session_invalid_skill_is_400(session_setup, fake_harness_service
 
 def test_timeline_returns_per_message_skill_ids(session_setup, fake_harness_service):
     """Timeline echoes the per-turn skill snapshot on each user message."""
-    from apps.harness.sessions.message_repository import HarnessMessageRepository
+    from apps.harness.repositories.messages import HarnessMessageRepository
 
     org_skill_id = str(session_setup["org_skill"].id)
     personal_skill_id = str(session_setup["personal_skill"].id)
@@ -127,7 +127,7 @@ def test_followup_drops_deleted_skill_from_inherited_selection(
     session_setup, fake_harness_service
 ):
     """A skill deleted after selection must not reject every later prompt."""
-    from apps.harness.sessions.message_repository import HarnessMessageRepository
+    from apps.harness.repositories.messages import HarnessMessageRepository
 
     org_skill_id = str(session_setup["org_skill"].id)
     personal_skill_id = str(session_setup["personal_skill"].id)
@@ -193,7 +193,7 @@ def test_followup_still_rejects_explicit_unavailable_skill(
 
 async def test_fork_copies_per_message_skill_ids(session_setup, fake_harness_service):
     """Fork keeps the per-message skill snapshot of the copied prefix."""
-    from apps.harness.sessions.message_repository import HarnessMessageRepository
+    from apps.harness.repositories.messages import HarnessMessageRepository
 
     skill_id = str(session_setup["org_skill"].id)
     owner = session_setup["owner"]

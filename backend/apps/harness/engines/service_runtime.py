@@ -5,16 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from apps.harness.contracts.engine import HarnessEngine
 from apps.harness.providers.base import ChatOptions
-
-from .base import HarnessEngine
 
 EngineFactory = Callable[..., HarnessEngine]
 
 
 def _create_native_engine(**kwargs: Any) -> HarnessEngine:
     """Lazily construct the built-in harness loop with its existing ports."""
-    from apps.harness.runner import HarnessRunner
+    from apps.harness.native.runner import HarnessRunner
 
     return HarnessRunner(
         model_resolver=kwargs["model_resolver"],

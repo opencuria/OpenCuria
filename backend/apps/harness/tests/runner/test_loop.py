@@ -10,8 +10,14 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, Field
 
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
+from apps.harness.native.runner import (
+    CONTENT_FILTER_NOTICE,
+    LENGTH_TRUNCATION_NOTICE,
+    HarnessRunner,
+)
 from apps.harness.prompts.max_steps import MAX_STEPS_PROMPT, MAX_STEPS_TOOL_ERROR
+from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.providers.base import (
     ChatOptions,
     Delta,
@@ -21,12 +27,6 @@ from apps.harness.providers.base import (
     ProviderTimeoutError,
     ToolSchema,
     Usage,
-)
-from apps.harness.providers.resolver import StaticModelResolver
-from apps.harness.runner import (
-    CONTENT_FILTER_NOTICE,
-    LENGTH_TRUNCATION_NOTICE,
-    HarnessRunner,
 )
 from apps.harness.tests.fakes import (
     TINY_PNG,
@@ -540,7 +540,7 @@ class _FlakyTimeoutProvider(FakeProvider):
 async def test_transient_timeout_retries_then_succeeds(monkeypatch) -> None:
     """A single timeout is retried and the run completes."""
     monkeypatch.setattr(
-        "apps.harness.runs.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
+        "apps.harness.native.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
     )
     provider = _FlakyTimeoutProvider(1, [text_step("recovered")])
     events: list[dict[str, Any]] = []
@@ -555,7 +555,7 @@ async def test_transient_timeout_gives_up_after_max_retries(monkeypatch) -> None
     from apps.harness.providers.retry import RETRY_MAX_RETRIES
 
     monkeypatch.setattr(
-        "apps.harness.runs.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
+        "apps.harness.native.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
     )
     provider = _FlakyTimeoutProvider(99, [text_step("never")])
     events: list[dict[str, Any]] = []
@@ -568,7 +568,7 @@ async def test_transient_timeout_gives_up_after_max_retries(monkeypatch) -> None
 async def test_auth_error_is_not_retried(monkeypatch) -> None:
     """Auth failures fail the step immediately."""
     monkeypatch.setattr(
-        "apps.harness.runs.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
+        "apps.harness.native.provider_steps.retry_delay", lambda _attempt, **_kwargs: 0
     )
 
     class AuthFailProvider(FakeProvider):
@@ -629,7 +629,7 @@ def _ctx(accessor: FakeAccessor) -> ToolContext:
 async def test_retry_events_emitted_with_attempt_and_delay(monkeypatch) -> None:
     """Transient failure emits retry_scheduled {attempt, delay, error}."""
     monkeypatch.setattr(
-        "apps.harness.runs.provider_steps.retry_delay", lambda _a, **_kwargs: 0
+        "apps.harness.native.provider_steps.retry_delay", lambda _a, **_kwargs: 0
     )
     provider = FakeProvider([[Delta(text="recovered", usage=Usage(1, 1, 2))]])
     real_stream = provider.chat_stream
@@ -727,7 +727,7 @@ async def test_content_filter_skips_tools_with_notice() -> None:
 
 async def test_length_stop_retries_exactly_once(monkeypatch) -> None:
     """length triggers one bounded retry; persistent length gets a notice."""
-    from apps.harness import runner as runner_module
+    from apps.harness.native import runner as runner_module
 
     provider = FakeProvider(
         [
@@ -810,7 +810,7 @@ async def test_concurrent_edits_serialize_on_path_lock() -> None:
 
 async def test_no_default_step_budget() -> None:
     """Without RunOptions.max_steps or agent.steps the loop is unbounded."""
-    import apps.harness.runner as runner_mod
+    import apps.harness.native.runner as runner_mod
 
     assert not hasattr(runner_mod, "DEFAULT_MAX_STEPS")
     assert runner_mod._is_last_step(1, None) is False

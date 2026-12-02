@@ -27,8 +27,9 @@ import structlog
 from mcp.client.session import ClientSession
 
 from apps.harness.access.guest import guest_of
+from apps.harness.access.shielding import cleanup_rpc
 from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError
-from apps.harness.computer_use.desktop_leases import DesktopLease, cleanup_rpc
+from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.tools.base import ToolError, ToolResult
 
 from .builtin import ApprovalCheck
@@ -75,7 +76,7 @@ class McpServerConnection(McpTransports):
     """One live MCP server connection for one harness run.
 
     A chat's Computer Use connection is kept across runs by
-    :mod:`apps.harness.computer_use.session_host`; :meth:`begin_run` rebinds it.
+    :mod:`apps.harness.mcp_client.session_host`; :meth:`begin_run` rebinds it.
     ``env``/``headers`` hold *rendered* plaintext secrets for this run:
     they are ``repr=False`` so connection reprs in logs, tracebacks, or
     health payloads never carry credential material.

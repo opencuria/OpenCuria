@@ -10,7 +10,7 @@ import pytest
 from django.conf import settings
 
 from apps.accounts.auth_backends import jwt_signing_key
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.tools import ManagedToolInvoker
 from apps.harness.permissions.scopes import (
     MAX_PERMISSION_PATTERN_LENGTH,

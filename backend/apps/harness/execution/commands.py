@@ -11,23 +11,22 @@ from typing import TYPE_CHECKING, Any
 from asgiref.sync import sync_to_async
 from django.core.serializers.json import DjangoJSONEncoder
 
+from apps.harness.contracts.steering import SteerEntry
+from apps.harness.models.commands import EXECUTION_HEARTBEAT_SECONDS, HarnessCommand
+from apps.harness.repositories.commands import (
+    ExecutionHeartbeatRepository,
+    HarnessCommandRepository,
+    SteeringSnapshotRepository,
+)
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.settings_snapshot import RunSettingsSnapshot
-from apps.harness.runs.steering import SteerEntry
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from common.exceptions import (
     AuthenticationError,
     ConflictError,
     NotFoundError,
     ServiceError,
     ServiceUnavailableError,
-)
-
-from .command_models import EXECUTION_HEARTBEAT_SECONDS, HarnessCommand
-from .command_repository import (
-    ExecutionHeartbeatRepository,
-    HarnessCommandRepository,
-    SteeringSnapshotRepository,
 )
 
 if TYPE_CHECKING:

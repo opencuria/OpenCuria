@@ -252,7 +252,7 @@ class FakeClaudeEngine:
             await self.kwargs["emit"](
                 {"type": "part_updated", "step": 1, "delta": {"text": "done"}}
             )
-            from apps.harness.engines.base import RunResult
+            from apps.harness.contracts.engine import RunResult
 
             return RunResult(
                 output="Claude: done",

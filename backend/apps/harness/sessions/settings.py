@@ -16,15 +16,15 @@ from apps.harness.engines.catalog import (
 )
 from apps.harness.engines.codex.catalog import codex_provider
 from apps.harness.engines.service import EngineCatalogService
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import AgentConfigService, ProviderConfigService
 from apps.plugins.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import NotFoundError
 
 from .events import ConversationEvents
-from .session_repository import HarnessSessionRepository
 
 # Shown verbatim by web, mobile and MCP clients when a native run has no model.
 MODEL_REQUIRED_MESSAGE = (

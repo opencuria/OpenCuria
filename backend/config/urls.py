@@ -19,14 +19,14 @@ from apps.credentials.oauth.api import (
     callback as mcp_oauth_callback,
 )
 from apps.credentials.oauth.api import credential_oauth_router, service_oauth_router
+from apps.harness.api.commit_messages import commit_message_router
 from apps.harness.api.conversations import conversation_router
+from apps.harness.api.engines import engines_router
+from apps.harness.api.provider_accounts import provider_accounts_router
 from apps.harness.api.scheduled_messages import scheduled_message_router
 from apps.harness.api.sessions import session_router
 from apps.harness.api.settings import settings_router
-from apps.harness.commit_messages.api import commit_message_router
-from apps.harness.engines.api import engines_router
-from apps.harness.provider_accounts.api import provider_accounts_router
-from apps.harness.voice.api import voice_router, voice_settings_router
+from apps.harness.api.voice import voice_router, voice_settings_router
 from apps.licensing.api import licensing_router
 from apps.mobile_apps.api import app_router
 from apps.notifications.api import notification_router

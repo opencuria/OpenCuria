@@ -11,10 +11,10 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.harness.models import HarnessSession, HarnessSessionStatus
+from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
 from apps.harness.providers.model_ref import parse_model_ref
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.access import SessionAccessService
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
 from apps.plugins.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService

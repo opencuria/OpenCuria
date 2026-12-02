@@ -15,12 +15,12 @@ from apps.harness.mcp_client.discovery import (
     check_name_collisions,
     validate_mcp_args,
 )
-from apps.harness.mcp_client.naming import (
+from apps.harness.mcp_client.results import normalize_call_result
+from apps.harness.tool_names import (
     MAX_TOOL_NAME_LEN,
     TOOL_NAME_RE,
     mcp_tool_name,
 )
-from apps.harness.mcp_client.results import normalize_call_result
 from apps.harness.tools.base import ToolError, ToolRegistry
 
 

@@ -287,8 +287,10 @@ async def test_native_runner_offers_new_tools_in_the_same_turn() -> None:
 
     from pydantic import BaseModel
 
-    from apps.harness.engines.base import RunOptions
+    from apps.harness.contracts.engine import RunOptions
+    from apps.harness.native.runner import HarnessRunner
     from apps.harness.permissions.evaluator import PermissionEvaluator
+    from apps.harness.provider_accounts.resolver import StaticModelResolver
     from apps.harness.providers.base import (
         ChatOptions,
         Delta,
@@ -297,8 +299,6 @@ async def test_native_runner_offers_new_tools_in_the_same_turn() -> None:
         ToolSchema,
         Usage,
     )
-    from apps.harness.providers.resolver import StaticModelResolver
-    from apps.harness.runner import HarnessRunner
     from apps.harness.tests.fakes import FakeAccessor
     from apps.harness.tools import default_tool_registry
     from apps.harness.tools.base import Tool, ToolResult

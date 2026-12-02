@@ -14,12 +14,11 @@ from asgiref.sync import sync_to_async
 from django.core.exceptions import SynchronousOnlyOperation
 
 from apps.harness.harness_service import HarnessService
-from apps.harness.interactions.models import QuestionRequest
-from apps.harness.interactions.repositories import QuestionRequestRepository
 from apps.harness.interactions.service import (
     FRONTEND_EVENT_PERMISSION,
     FRONTEND_EVENT_QUESTION,
 )
+from apps.harness.models.interactions import QuestionRequest
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionAllowlist, PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
@@ -29,11 +28,12 @@ from apps.harness.providers.base import (
     ProviderAuthError,
     Usage,
 )
+from apps.harness.repositories.interactions import QuestionRequestRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS, assistant_run_finished
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.sessions.access import SessionAccessService
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, text_step, tool_step
 from apps.harness.tests.helpers import (
     acreate_session,

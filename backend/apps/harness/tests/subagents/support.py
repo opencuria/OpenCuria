@@ -7,15 +7,15 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Delta, ProviderError
-from apps.harness.runner import HarnessRunner
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, tool_step
 from apps.harness.tests.helpers import parts_for_session
 

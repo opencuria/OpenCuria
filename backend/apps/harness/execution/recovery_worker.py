@@ -11,8 +11,8 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.engines.runs import HarnessRunService
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.recovery import RunRecoveryService
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 
 log = structlog.get_logger(__name__)
 
@@ -71,7 +71,7 @@ class HarnessRecoveryWorker:
 
     async def _publish_recovered(self, run_id: uuid.UUID) -> None:
         """Release connected clients from their old busy/waiting presentation."""
-        from apps.harness.harness_service import get_harness_service
+        from apps.harness.execution.service import get_harness_service
         from apps.harness.runs.events import FRONTEND_EVENT_STATUS
 
         row = await sync_to_async(self.runs.repository.get_by_id)(run_id)

@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from apps.harness.sessions import part_display as timeline
-from apps.harness.sessions.part_display import build_part_display
+from apps.harness.repositories import part_display as timeline
+from apps.harness.repositories.part_display import build_part_display
 from apps.harness.tests.helpers import parts_for_message
 
 
@@ -163,10 +163,10 @@ async def test_patch_event_persists_full_diff_before_emitting_preview(
     from asgiref.sync import sync_to_async
 
     from apps.harness.media.tool_media import ToolMediaStore
+    from apps.harness.repositories.messages import HarnessMessageRepository
+    from apps.harness.repositories.parts import HarnessPartRepository
+    from apps.harness.repositories.sessions import HarnessSessionRepository
     from apps.harness.runs.timeline import RunTimeline
-    from apps.harness.sessions.message_repository import HarnessMessageRepository
-    from apps.harness.sessions.part_repository import HarnessPartRepository
-    from apps.harness.sessions.session_repository import HarnessSessionRepository
 
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
@@ -233,9 +233,9 @@ def test_patch_updates_and_forks_rebuild_the_same_projection(
     harness_workspace: Any,
 ) -> None:
     """Every repository write uses the shared projector and keeps full details."""
-    from apps.harness.sessions.message_repository import HarnessMessageRepository
-    from apps.harness.sessions.part_repository import HarnessPartRepository
-    from apps.harness.sessions.session_repository import HarnessSessionRepository
+    from apps.harness.repositories.messages import HarnessMessageRepository
+    from apps.harness.repositories.parts import HarnessPartRepository
+    from apps.harness.repositories.sessions import HarnessSessionRepository
 
     messages = []
     for _ in range(2):
@@ -273,7 +273,10 @@ def test_patch_updates_and_forks_rebuild_the_same_projection(
 
 
 def test_published_app_projection_offers_the_install():
-    from apps.harness.sessions.part_display import APP_PUBLISH_TOOL, build_part_display
+    from apps.harness.repositories.part_display import (
+        APP_PUBLISH_TOOL,
+        build_part_display,
+    )
 
     output = json.dumps(
         {

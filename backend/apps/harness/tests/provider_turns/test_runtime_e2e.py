@@ -15,11 +15,11 @@ from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import ProviderTurn
+from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.finalization import RunFinalization
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.organizations.models import Membership, MembershipRole
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -396,7 +396,7 @@ async def test_follower_inherits_snapshot_and_remains_revocable_after_root_finis
     harness_workspace, provider_member, local_openrouter, monkeypatch, follower
 ):
     """Background titles/recaps retain the answer's accounts and revocation."""
-    from apps.harness.models import ProviderTurn
+    from apps.harness.models.provider_turns import ProviderTurn
     from apps.harness.providers.base import Delta, ProviderAdapter
     from apps.harness.services import ProviderConfigService
 
@@ -471,7 +471,7 @@ async def test_persistent_subagent_inherits_root_accounts_after_settings_change(
     """A child admitted later in the same answer never reads the new selection."""
     import json
 
-    from apps.harness.models import HarnessSession
+    from apps.harness.models.sessions import HarnessSession
     from apps.harness.permissions.evaluator import PermissionEvaluator
     from apps.harness.permissions.service import PermissionService
     from apps.harness.providers.base import Delta, ProviderAdapter

@@ -13,7 +13,7 @@ from apps.harness.agents.definitions import (
     canonical_subagent_type,
     get_agent,
 )
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
 from apps.harness.permissions.evaluator import ASK, DENY, PermissionEvaluator
 from apps.harness.permissions.scopes import is_permission_scope, permission_scope

@@ -12,7 +12,8 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.harness.harness_service import HarnessService, get_harness_service
+from apps.harness.execution.service import get_harness_service
+from apps.harness.harness_service import HarnessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.runners.services import get_runner_service
 from common.exceptions import ConflictError

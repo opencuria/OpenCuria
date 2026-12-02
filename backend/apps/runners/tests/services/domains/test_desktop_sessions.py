@@ -11,7 +11,7 @@ import pytest
 import socketio
 from pydantic import ValidationError
 
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.runners import sio_server
 from apps.runners.desktop_proxy import build_vnc_redirect_url
 from apps.runners.desktop_stream import viewer_query

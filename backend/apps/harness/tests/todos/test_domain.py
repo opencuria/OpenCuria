@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from apps.harness.models import HarnessSession
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.todos.domain import TodoItem
 from apps.harness.todos.models import Todo

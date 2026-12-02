@@ -13,13 +13,13 @@ from django.utils import timezone
 
 from apps.harness.compaction import CHECKPOINT_PREFIX
 from apps.harness.media.tool_media import tool_media_notice, tool_media_path
-from apps.harness.models import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.history import (
     ProviderHistoryService,
 )
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.part_repository import HarnessPartRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.helpers import create_session
 
 pytestmark = pytest.mark.django_db

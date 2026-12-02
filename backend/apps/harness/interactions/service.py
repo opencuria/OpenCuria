@@ -17,7 +17,8 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.agents.definitions import get_agent
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.evaluator import ASK, DENY
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.scopes import (
@@ -27,12 +28,10 @@ from apps.harness.permissions.scopes import (
 )
 from apps.harness.permissions.service import PermissionService
 from apps.harness.redaction import redact_action, redact_title
-from apps.harness.sessions.session_repository import HarnessSessionRepository
+from apps.harness.repositories.interactions import QuestionRequestRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import NotFoundError
-
-from .models import QuestionRequest
-from .repositories import QuestionRequestRepository
 
 log = structlog.get_logger(__name__)
 

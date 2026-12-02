@@ -14,7 +14,7 @@ from apps.credentials.models import CredentialService, OrgCredentialServiceActiv
 from apps.credentials.services import CredentialSvc
 from apps.harness.harness_service import HarnessService
 from apps.harness.mcp_client.runtime import McpRuntime
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.tools.base import ToolError as HarnessToolError
 from apps.harness.tools.base import ToolRegistry

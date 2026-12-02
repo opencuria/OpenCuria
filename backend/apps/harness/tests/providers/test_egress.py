@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 import pytest
 
-from apps.harness.provider_accounts.models import ProviderConnection
+from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.provider_accounts.validation import validate_credentials
 from apps.harness.providers import egress
 from apps.harness.providers.base import LLMMessage, ProviderResponseError

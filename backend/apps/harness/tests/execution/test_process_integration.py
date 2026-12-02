@@ -83,7 +83,7 @@ async def test_native_execution_survives_request_process_exit(
         django.setup()
         from apps.harness.harness_service import HarnessService
         from apps.harness.execution.commands import RemoteHarnessService
-        from apps.harness.sessions.session_repository import HarnessSessionRepository
+        from apps.harness.repositories.sessions import HarnessSessionRepository
         session = HarnessSessionRepository.get_by_id(uuid.UUID(os.environ["TEST_SESSION_ID"]))
         async def main():
             service = RemoteHarnessService(HarnessService())

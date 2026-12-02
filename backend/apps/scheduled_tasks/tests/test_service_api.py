@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.harness.services import AgentConfigService
@@ -165,14 +165,14 @@ def test_rest_run_now_default_model_and_effort_and_unauthorized_actions(
     scheduled_run_setup, monkeypatch
 ):
     org, owner, outsider, workspace, _task = scheduled_run_setup
-    from apps.harness.models import AgentConfig
+    from apps.harness.models.agent_settings import AgentConfig
 
     AgentConfig.objects.update_or_create(
         organization=org,
         agent="build",
         defaults={"model": "openrouter/openai/gpt-agent", "effort": "low"},
     )
-    from apps.harness.harness_service import reset_default_harness_service
+    from apps.harness.execution.service import reset_default_harness_service
 
     reset_default_harness_service()
     harness = HarnessService(provider_factory=lambda _org: TestProvider())

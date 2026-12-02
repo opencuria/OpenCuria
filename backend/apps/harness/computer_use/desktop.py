@@ -11,8 +11,9 @@ from uuid import uuid4
 import anyio
 
 from apps.harness.access.guest import guest_of
+from apps.harness.access.shielding import cleanup_rpc
 
-from .desktop_leases import DesktopLease, cleanup_rpc
+from .desktop_leases import DesktopLease
 from .recordings import is_valid_recording_path
 
 

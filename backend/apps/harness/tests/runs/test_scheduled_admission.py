@@ -6,14 +6,14 @@ import uuid
 import pytest
 
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import HarnessSessionStatus
+from apps.harness.models.sessions import HarnessSessionStatus
 from apps.harness.providers.base import (
     Delta,
     Usage,
 )
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.tests.fakes import FakeProvider
 from apps.harness.tests.helpers import (
     acreate_session,

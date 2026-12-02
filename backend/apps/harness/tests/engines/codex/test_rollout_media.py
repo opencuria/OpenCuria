@@ -17,8 +17,8 @@ from apps.harness.engines.codex.session_store import (
     home_for,
     validate_snapshot,
 )
-from apps.harness.engines.repositories import HarnessEngineRepository
 from apps.harness.media.tool_media import OMITTED_MEDIA_NOTICE
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 
 IMAGE_URL = "data:image/png;base64," + "QUJD" * 512
 ROLLOUT = "sessions/2026/11/02/rollout-2026-11-02T10-00-00-example.jsonl"
@@ -101,9 +101,9 @@ def test_strip_replaces_images_with_same_schema_text_and_fresh_digests() -> None
 @pytest.mark.django_db(transaction=True)
 def test_checkpoints_are_stored_and_restored_without_images(harness_workspace):
     """Checkpoints are saved without media and restore exactly as stored."""
-    from apps.harness.engines.models import HarnessRun
-    from apps.harness.models import HarnessMessage
-    from apps.harness.sessions.session_repository import HarnessSessionRepository
+    from apps.harness.models.engine_runs import HarnessRun
+    from apps.harness.models.sessions import HarnessMessage
+    from apps.harness.repositories.sessions import HarnessSessionRepository
 
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,

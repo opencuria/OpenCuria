@@ -19,12 +19,11 @@ from apps.harness.media.attachments import (
     build_tool_message_content,
     stored_tool_attachments,
 )
-from apps.harness.models import HarnessPart, HarnessSession
+from apps.harness.models.sessions import HarnessPart, HarnessSession
 from apps.harness.providers.base import LLMMessage
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.tools.truncate import truncate_tool_output
-
-from .message_repository import HarnessMessageRepository
-from .part_repository import HarnessPartRepository
 
 # Bound raw tool-output retention while amortizing queries and executor hops.
 HISTORY_PART_BATCH_SIZE = 8

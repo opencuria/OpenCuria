@@ -9,12 +9,12 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from apps.harness.interactions.models import QuestionRequest
-from apps.harness.interactions.repositories import QuestionRequestRepository
+from apps.harness.models.interactions import QuestionRequest
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
+from apps.harness.repositories.interactions import QuestionRequestRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.conversations import ConversationService
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.runners.models.workspaces import Workspace
 
 pytestmark = pytest.mark.django_db

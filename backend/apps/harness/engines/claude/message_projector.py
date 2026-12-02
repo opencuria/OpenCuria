@@ -18,7 +18,7 @@ from claude_agent_sdk import (
 from claude_agent_sdk.types import Message
 
 from apps.harness.agents.definitions import canonical_subagent_type
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
     CLAUDE_CODE_CLI_VERSION,

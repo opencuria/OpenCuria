@@ -7,8 +7,8 @@ import json
 
 from aiohttp import web
 
-from apps.harness.engines.run_repository import HarnessRunRepository
 from apps.harness.harness_service import HarnessService
+from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.tests.engines.codex.support import LocalAccessor
 from apps.plugins.runtime_snapshot import (
     PreparedPluginRuntime,

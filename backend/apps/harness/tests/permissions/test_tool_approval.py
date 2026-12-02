@@ -9,7 +9,7 @@ from claude_agent_sdk import PermissionResultAllow, ToolPermissionContext
 from pydantic import BaseModel
 
 from apps.harness.agents.definitions import get_agent
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.tools import ManagedToolInvoker
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.permissions.evaluator import PermissionEvaluator

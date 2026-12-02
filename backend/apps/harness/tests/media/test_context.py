@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from apps.harness.engines.base import RunOptions
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.media import user_input
 from apps.harness.media import budget
 from apps.harness.media import context as media

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts.service import WorkspaceAccountRequiredError
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError

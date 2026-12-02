@@ -10,14 +10,14 @@ import pytest
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.harness_service import HarnessService
-from apps.harness.interactions.repositories import QuestionRequestRepository
-from apps.harness.models import HarnessMessage, HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Delta, Usage
-from apps.harness.sessions.message_repository import HarnessMessageRepository
-from apps.harness.sessions.part_repository import HarnessPartRepository
+from apps.harness.repositories.interactions import QuestionRequestRepository
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.tests.fakes import FakeProvider, drop_emit
 from apps.harness.tests.helpers import api_client
 from common.exceptions import ServiceUnavailableError
@@ -684,7 +684,7 @@ def active_run(fake_harness_service):
     """Pretend a run is active for a session so steers can be queued."""
     import asyncio as _asyncio
 
-    from apps.harness.runs.steering import SteeringChannel
+    from apps.harness.contracts.steering import SteeringChannel
 
     loop = _asyncio.new_event_loop()
     tasks = []

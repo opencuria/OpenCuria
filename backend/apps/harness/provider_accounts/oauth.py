@@ -7,12 +7,12 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
+from apps.harness.models.provider_accounts import ProviderOAuthFlow
+from apps.harness.repositories.provider_oauth import ProviderOAuthRepository
 from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError, NotFoundError
 
 from .catalog import clear_models_cache
-from .models import ProviderOAuthFlow
-from .oauth_repository import ProviderOAuthRepository
 from .service import ProviderAccountService
 
 CHATGPT_OAUTH_FLOW_EXPIRES_SECONDS = 600

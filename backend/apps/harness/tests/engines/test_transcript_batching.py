@@ -11,10 +11,10 @@ from typing import Any
 import pytest
 from django.db import IntegrityError, close_old_connections, connection
 
-from apps.harness.engines import repositories
-from apps.harness.engines.models import HarnessTranscriptBatch
-from apps.harness.engines.repositories import HarnessEngineRepository
-from apps.harness.models import HarnessSession
+from apps.harness.models.engine_runs import HarnessTranscriptBatch
+from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories import engine_transcripts
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from common.utils import decrypt_value
 
 
@@ -121,14 +121,14 @@ def test_encryption_failure_rolls_back_batch_and_binding(
     transcript_session: HarnessSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A failed batch cannot expose a prefix or leave a new external binding."""
-    encrypt = repositories.encrypt_value
+    encrypt = engine_transcripts.encrypt_value
 
     def fail_second(value: str) -> str:
         if '"uuid":"second"' in value:
             raise ValueError("synthetic encryption failure")
         return encrypt(value)
 
-    monkeypatch.setattr(repositories, "encrypt_value", fail_second)
+    monkeypatch.setattr(engine_transcripts, "encrypt_value", fail_second)
     with pytest.raises(ValueError, match="synthetic encryption failure"):
         _append(transcript_session, [{"uuid": "first"}, {"uuid": "second"}])
     transcript_session.refresh_from_db()

@@ -11,7 +11,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.harness_service import HarnessService
-from apps.harness.models import (
+from apps.harness.models.sessions import (
     HarnessMessageRole,
     HarnessSession,
     HarnessSessionStatus,
@@ -21,14 +21,14 @@ from apps.harness.permissions.service import PermissionService
 from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.harness.providers.openrouter import OpenRouterAdapter
+from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import ProviderConfigService
-from apps.harness.sessions.message_repository import HarnessMessageRepository
 from apps.harness.sessions.metadata import (
     SessionMetadataService,
     _normalize_generated_summary,
 )
-from apps.harness.sessions.part_repository import HarnessPartRepository
-from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.harness.todos.domain import TodoItem
 from apps.harness.todos.repositories import TodoRepository
 

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.models import HarnessMessage
-from apps.harness.provider_turns.models import ProviderTurn
+from apps.harness.models.provider_turns import ProviderTurn
+from apps.harness.models.sessions import HarnessMessage
 from apps.harness.tests.engines.codex.support import create_codex_session
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.subagents import TaskArgs
@@ -121,7 +121,7 @@ async def test_managed_task_happy_path_keeps_codex_owner_skills_and_snapshot(
     import uuid
 
     from apps.harness.provider_turns.service import ProviderTurnService
-    from apps.harness.sessions.message_repository import HarnessMessageRepository
+    from apps.harness.repositories.messages import HarnessMessageRepository
 
     data = codex_setup
     parent = await sync_to_async(create_codex_session)(data)

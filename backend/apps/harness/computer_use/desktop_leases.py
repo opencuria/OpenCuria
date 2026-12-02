@@ -8,28 +8,11 @@ from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
-import anyio
 import structlog
 
+from apps.harness.access.shielding import cleanup_rpc
+
 log = structlog.get_logger(__name__)
-
-
-async def cleanup_rpc(awaitable: Any) -> Any:
-    """Finish a single RPC despite cancellation; never move SDK teardown tasks."""
-    cancelled = False
-    with anyio.CancelScope(shield=True):
-        task = asyncio.ensure_future(awaitable)
-        while True:
-            try:
-                result = await asyncio.shield(task)
-                break
-            except asyncio.CancelledError:
-                if task.done():
-                    raise
-                cancelled = True
-    if cancelled:
-        raise asyncio.CancelledError()
-    return result
 
 
 class DesktopLease:

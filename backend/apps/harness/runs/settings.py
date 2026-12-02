@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 from apps.harness.engines.catalog import (
     ENGINE_IDS,
@@ -19,18 +19,27 @@ from apps.harness.engines.catalog import (
 )
 from apps.harness.engines.connections import EngineConnectionService
 from apps.harness.engines.service import EngineCatalogService
-from apps.harness.harness_service import HarnessService, get_harness_service
-from apps.harness.models import HarnessSession
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
 from common.exceptions import AuthenticationError, NotFoundError
+
+
+class NativeRunReadiness(Protocol):
+    """The harness service check that a native run has a usable provider."""
+
+    def validate_provider_for_run(
+        self, organization_id: uuid.UUID, session: HarnessSession
+    ) -> str:
+        """Return the model a run of *session* uses; raise if it cannot run."""
+        ...
 
 
 class RunSettingsService:
     """Normalize stored engine settings and check the owner's run readiness."""
 
-    def __init__(self, harness: Callable[[], HarnessService] | None = None) -> None:
+    def __init__(self, harness: Callable[[], NativeRunReadiness]) -> None:
         """Resolve the harness lazily; it checks native provider readiness."""
-        self._harness = harness or get_harness_service
+        self._harness = harness
 
     @staticmethod
     def normalize_harness_id(value: Any) -> str:
