@@ -67,7 +67,7 @@ def fake_dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
     real_getaddrinfo = socket.getaddrinfo
     table: dict[str, list[str]] = {"localhost": ["127.0.0.1", "::1"]}
 
-    def getaddrinfo(host, port, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def getaddrinfo(host, port, *args, **kwargs):
         try:
             return real_getaddrinfo(
                 host, port, type=socket.SOCK_STREAM, flags=socket.AI_NUMERICHOST

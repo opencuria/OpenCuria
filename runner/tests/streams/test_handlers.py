@@ -293,7 +293,7 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 return b""
             return b""
 
-        _rt.process_read = _read  # type: ignore[method-assign]
+        _rt.process_read = _read
         await handlers["workspace:stream_start"](
             {
                 "connection_id": "so1",
@@ -384,7 +384,7 @@ class StreamPumpConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 return pending.pop(0)
             return b""
 
-        _rt.process_read = _read  # type: ignore[method-assign]
+        _rt.process_read = _read
         interface._sio.call = AsyncMock(return_value={"ok": False})
         await handlers["workspace:stream_start"](
             {
@@ -452,7 +452,7 @@ class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
                 stdout_done.set()
             return b""
 
-        rt.process_read = _read  # type: ignore[method-assign]
+        rt.process_read = _read
         self._gate_first_ack(interface, stdout_done)
 
         emitted = await self._run_pump(interface, handlers, ws_id, "co1")
@@ -491,7 +491,7 @@ class StreamPumpCoalescingTests(unittest.IsolatedAsyncioTestCase):
             stdout_done.set()
             return b""
 
-        rt.process_read = _read  # type: ignore[method-assign]
+        rt.process_read = _read
         self._gate_first_ack(interface, stdout_done)
 
         emitted = await self._run_pump(interface, handlers, ws_id, "co2")

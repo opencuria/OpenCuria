@@ -86,7 +86,7 @@ async def _emit(event: str, payload: dict) -> None:
 
 def _accessor(service: _FakeService) -> RunnerWorkspaceAccessor:
     accessor = RunnerWorkspaceAccessor(WORKSPACE_ID, emit=_emit)
-    accessor._runner_service = lambda: service  # type: ignore[method-assign]
+    accessor._runner_service = lambda: service
     return accessor
 
 

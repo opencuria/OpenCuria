@@ -76,7 +76,7 @@ def test_provider_schema_is_original_input_schema():
         original_name="echo",
         description="echo it",
         input_schema={"type": "object", "properties": {"x": {"type": "integer"}}},
-        connection=None,  # type: ignore[arg-type]
+        connection=None,
         title_text=build_mcp_tool_title("P", "S", "echo"),
     )
     assert tool.permission_key == "mcp_p_s_echo"

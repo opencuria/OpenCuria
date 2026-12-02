@@ -411,27 +411,27 @@ class MissingAccessor(WorkspaceAccessor):
 
     async def exec_wait(
         self, command, workdir=HARNESS_WORKSPACE_ROOT, env=None, timeout=None
-    ):  # type: ignore[no-untyped-def]
+    ):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def read_file(self, path, max_size=None):  # type: ignore[no-untyped-def]
+    async def read_file(self, path, max_size=None):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def write_file(self, path, content, mode=0o644):  # type: ignore[no-untyped-def]
+    async def write_file(self, path, content, mode=0o644):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def list_dir(self, path):  # type: ignore[no-untyped-def]
+    async def list_dir(self, path):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def desktop_action(self, action, args=None, timeout=None):  # type: ignore[no-untyped-def]
+    async def desktop_action(self, action, args=None, timeout=None):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def process_start(  # type: ignore[no-untyped-def]
+    async def process_start(
         self,
         command,
         workdir="/workspace",
@@ -444,32 +444,32 @@ class MissingAccessor(WorkspaceAccessor):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def process_list(self, *, session_id=None):  # type: ignore[no-untyped-def]
+    async def process_list(self, *, session_id=None):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def process_get(self, process_id, *, session_id=None):  # type: ignore[no-untyped-def]
+    async def process_get(self, process_id, *, session_id=None):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def process_stop(self, process_id, *, session_id=None):  # type: ignore[no-untyped-def]
+    async def process_stop(self, process_id, *, session_id=None):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def process_restart(self, process_id, *, session_id=None):  # type: ignore[no-untyped-def]
+    async def process_restart(self, process_id, *, session_id=None):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def process_delete(self, process_id):  # type: ignore[no-untyped-def]
+    async def process_delete(self, process_id):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def open_process(  # type: ignore[no-untyped-def]
+    async def open_process(
         self, command, workdir="/workspace", env=None, timeout=None, *, owner=None
     ):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")
 
-    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):  # type: ignore[no-untyped-def]
+    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):
         """Raise (no workspace connected)."""
         raise RuntimeError("No workspace accessor configured")

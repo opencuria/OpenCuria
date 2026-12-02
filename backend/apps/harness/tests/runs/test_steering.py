@@ -104,12 +104,12 @@ class ScriptedProvider(ProviderAdapter):
 
     name = "fake"
 
-    def __init__(self, steps: list[list[Delta]], before_call=None) -> None:  # type: ignore[no-untyped-def]
+    def __init__(self, steps: list[list[Delta]], before_call=None) -> None:
         self._steps = [list(step) for step in steps]
         self._before_call = before_call
         self.seen: list[list[LLMMessage]] = []
 
-    async def chat_stream(  # type: ignore[no-untyped-def]
+    async def chat_stream(
         self,
         model: str,
         messages: list[LLMMessage],
@@ -225,7 +225,7 @@ def _service(
     return service, events
 
 
-def _new_session(workspace):  # type: ignore[no-untyped-def]
+def _new_session(workspace):
     return HarnessSessionRepository.create(
         workspace_id=workspace.id,
         organization_id=workspace.runner.organization_id,
@@ -244,7 +244,7 @@ def _queue_snapshots(events: list[dict[str, Any]]) -> list[list[str]]:
     ]
 
 
-async def _start(service: HarnessService, session, workspace) -> None:  # type: ignore[no-untyped-def]
+async def _start(service: HarnessService, session, workspace) -> None:
     await service.start_run(
         session,
         "start the work",

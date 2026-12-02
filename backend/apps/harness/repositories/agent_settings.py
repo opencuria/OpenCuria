@@ -126,7 +126,7 @@ class ComputerUseConfigRepository:
         """Create the computer-use config row for an organization."""
         return ComputerUseConfig.objects.create(
             organization_id=organization_id,
-            **fields,  # type: ignore[arg-type]
+            **fields,
         )
 
     @staticmethod

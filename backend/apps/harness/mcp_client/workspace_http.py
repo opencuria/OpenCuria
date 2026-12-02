@@ -318,7 +318,7 @@ class WorkspaceHTTPTransport(httpx.AsyncHTTPTransport):
         )
         super().__init__(verify=False, trust_env=False, http1=http1, http2=False)
         # Replace the host-side pool with the workspace-backed pool.
-        self._pool = pool  # type: ignore[attr-defined]
+        self._pool = pool
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         """Enforce same-origin requests (no cross-origin redirects by hand)."""

@@ -64,7 +64,7 @@ async def test_manual_chat_can_start_while_scheduled_run_is_active(
     manual_started = asyncio.Event()
 
     class SlowProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             prompt = messages[-1].content
             if prompt == "scheduled run":
                 scheduled_started.set()
@@ -127,7 +127,7 @@ async def test_scheduled_run_rejected_after_manual_root_reservation(
     started = asyncio.Event()
 
     class SlowProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             started.set()
             await gate.wait()
             yield Delta(text="manual", usage=Usage(1, 1, 2))
@@ -165,7 +165,7 @@ async def test_scheduled_admission_error_returns_session_to_idle(
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace)
 
-    async def fail_history(*args, **kwargs):  # type: ignore[no-untyped-def]
+    async def fail_history(*args, **kwargs):
         raise RuntimeError("history unavailable")
 
     monkeypatch.setattr(service.history, "build", fail_history)

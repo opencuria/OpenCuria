@@ -59,7 +59,7 @@ def test_auth_and_overflow_are_not_retryable() -> None:
 
 def _rate_limit(message: str, **kwargs: object) -> ProviderRateLimitError:
     """Build a rate-limit error with optional response context."""
-    return ProviderRateLimitError(message, **kwargs)  # type: ignore[arg-type]
+    return ProviderRateLimitError(message, **kwargs)
 
 
 def test_retry_delay_honors_retry_after_ms() -> None:

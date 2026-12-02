@@ -22,7 +22,7 @@ class FakeConnectionService:
         self.connection_id = connection_id
         self.resolutions: list[tuple[Any, Any, Any]] = []
 
-    def resolve(self, organization_id, user_id, connection_id=None):  # type: ignore[no-untyped-def]
+    def resolve(self, organization_id, user_id, connection_id=None):
         self.resolutions.append((organization_id, user_id, connection_id))
         return AuthConfiguration(
             auth_type="api_token",
@@ -55,7 +55,7 @@ class FakeClaudeEngine:
         self.kwargs = kwargs
         self.ready = ready
 
-    async def _run_shell_task(self, agent, model, mode, opts) -> None:  # type: ignore[no-untyped-def]
+    async def _run_shell_task(self, agent, model, mode, opts) -> None:
         """Exercise the real SDK message projector and Bash permission hooks."""
         from claude_agent_sdk._internal.message_parser import parse_message
 
@@ -165,7 +165,7 @@ class FakeClaudeEngine:
             }
         )
 
-    async def run(self, prompt, agent, model, mode, opts):  # type: ignore[no-untyped-def]
+    async def run(self, prompt, agent, model, mode, opts):
         if self.behavior == "media_read":
             allowed = await opts.authorize_file_read("/workspace/images/approved.png")
             assert allowed is True

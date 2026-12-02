@@ -65,7 +65,7 @@ async def test_accessor_errors_are_guarded() -> None:
     """Runner failures during walk-up never break composition."""
 
     class Exploding(FakeAccessor):
-        async def read_file(self, path: str, max_size=None):  # type: ignore[no-untyped-def]
+        async def read_file(self, path: str, max_size=None):
             raise RuntimeError("runner down")
 
     files, _ = await load_project_context(Exploding(files={}), "/workspace")
@@ -76,7 +76,7 @@ async def test_oversized_files_skipped_and_flagged() -> None:
     """Files above the size cap are skipped with truncated=True."""
 
     class BigFile(FakeAccessor):
-        async def read_file(self, path: str, max_size=None):  # type: ignore[no-untyped-def]
+        async def read_file(self, path: str, max_size=None):
             return FileContent(content=b"x", truncated=True)
 
     files, truncated = await load_project_context(BigFile(files={}), "/workspace")

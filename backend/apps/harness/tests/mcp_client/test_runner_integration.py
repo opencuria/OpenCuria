@@ -41,7 +41,7 @@ class FakeProvider(ProviderAdapter):
         self.tool_content: str | list[dict[str, Any]] | None = None
         self.calls = 0
 
-    async def chat_stream(  # type: ignore[no-untyped-def]
+    async def chat_stream(
         self, model, messages, tools, opts=None
     ) -> AsyncIterator[Delta]:
         self.seen_schemas.append(list(tools))
@@ -98,12 +98,12 @@ class FakeMcpTool(McpTool):
             original_name=original,
             description="echo it",
             input_schema={"type": "object"},
-            connection=None,  # type: ignore[arg-type]
+            connection=None,
             title_text=f"P / S / {original}",
         )
 
 
-async def _async_fake_accessor(workspace_id: str):  # type: ignore[no-untyped-def]
+async def _async_fake_accessor(workspace_id: str):
     from apps.harness.tests.fakes import FakeAccessor
 
     return FakeAccessor()
@@ -210,7 +210,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
         def __init__(self) -> None:
             self.skipped: list[dict] = []
 
-        async def setup(  # type: ignore[no-untyped-def]
+        async def setup(
             self,
             *,
             prepared,
@@ -237,7 +237,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
         async def aclose(self) -> None:
             closed.append("closed")
 
-    mcp_runtime_module.McpRuntime = StubRuntime  # type: ignore[assignment]
+    mcp_runtime_module.McpRuntime = StubRuntime
     try:
         assistant = await service.start_run(
             session,
@@ -257,7 +257,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
     assert "tool" in seen
 
 
-def _create_harness_session(harness_workspace):  # type: ignore[no-untyped-def]
+def _create_harness_session(harness_workspace):
     from apps.harness.repositories.sessions import HarnessSessionRepository
 
     return HarnessSessionRepository.create(
@@ -294,12 +294,12 @@ async def test_harness_service_mcp_missing_credentials_fail_run(harness_workspac
     class FailingRuntime:
         skipped: list[dict] = []
 
-        async def setup(self, **kwargs):  # type: ignore[no-untyped-def]
+        async def setup(self, **kwargs):
             from apps.plugins.services.runtime import PluginCredentialConfigError
 
             raise PluginCredentialConfigError("missing required credential 'api_key'")
 
-        def register_tools(self, registry):  # type: ignore[no-untyped-def]
+        def register_tools(self, registry):
             return []
 
         async def finish(self) -> list[str]:
@@ -308,7 +308,7 @@ async def test_harness_service_mcp_missing_credentials_fail_run(harness_workspac
         async def aclose(self) -> None:
             return None
 
-    mcp_runtime_module.McpRuntime = FailingRuntime  # type: ignore[assignment]
+    mcp_runtime_module.McpRuntime = FailingRuntime
     try:
         assistant = await service.start_run(
             session,
@@ -336,8 +336,8 @@ async def test_harness_run_survives_failing_http_mcp_startup(harness_workspace):
 
     real_mcp_runtime = mcp_runtime_module.McpRuntime
 
-    class FailingHttpRuntime(real_mcp_runtime):  # type: ignore[misc,valid-type]
-        async def setup(self, **kwargs):  # type: ignore[no-untyped-def]
+    class FailingHttpRuntime(real_mcp_runtime):
+        async def setup(self, **kwargs):
             prepared = prepared_with_http()
             await super().setup(
                 accessor=FailingRelayAccessor({}),
@@ -346,7 +346,7 @@ async def test_harness_run_survives_failing_http_mcp_startup(harness_workspace):
             assert [item["server"] for item in self.skipped] == ["web"]
 
     class TextProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             self.calls += 1
             yield Delta(text="done", usage=Usage(1, 1, 2))
 
@@ -361,7 +361,7 @@ async def test_harness_run_survives_failing_http_mcp_startup(harness_workspace):
         accessor_factory=_async_fake_accessor,
     )
     session = _create_harness_session(harness_workspace)
-    mcp_runtime_module.McpRuntime = FailingHttpRuntime  # type: ignore[assignment]
+    mcp_runtime_module.McpRuntime = FailingHttpRuntime
     try:
         assistant = await service.start_run(
             session,

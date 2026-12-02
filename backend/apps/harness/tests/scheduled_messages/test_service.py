@@ -102,20 +102,20 @@ class FakeDelivery:
     def is_running(self, session_id: uuid.UUID) -> bool:
         return self.running
 
-    async def steer_run(self, session, prompt, *, user_id=None):  # type: ignore[no-untyped-def]
+    async def steer_run(self, session, prompt, *, user_id=None):
         if self.steer_error is not None:
             error, self.steer_error = self.steer_error, None
             raise error
         self.steers.append((prompt, user_id))
 
-    async def start_run(self, session, prompt, **kwargs):  # type: ignore[no-untyped-def]
+    async def start_run(self, session, prompt, **kwargs):
         if self.start_error is not None:
             error, self.start_error = self.start_error, None
             raise error
         self.starts.append((session, prompt, kwargs))
 
 
-def _schedule(client: Client, session: HarnessSession, **payload: Any):  # type: ignore[no-untyped-def]
+def _schedule(client: Client, session: HarnessSession, **payload: Any):
     body = {
         "prompt": "Check the deploy",
         "send_at": (timezone.now() + timedelta(hours=1)).isoformat(),
@@ -289,17 +289,17 @@ class FakeSettings:
         self.calls.append((name, value))
         return HarnessSession.objects.get(pk=session_id)
 
-    def set_mode(self, session_id, mode):  # type: ignore[no-untyped-def]
+    def set_mode(self, session_id, mode):
         return self._record("mode", session_id, mode)
 
-    def set_model(self, session_id, model):  # type: ignore[no-untyped-def]
+    def set_model(self, session_id, model):
         return self._record("model", session_id, model)
 
-    def set_reasoning_effort(self, session_id, effort):  # type: ignore[no-untyped-def]
+    def set_reasoning_effort(self, session_id, effort):
         return self._record("effort", session_id, effort)
 
 
-def _row(setup, **fields: Any) -> HarnessScheduledMessage:  # type: ignore[no-untyped-def]
+def _row(setup, **fields: Any) -> HarnessScheduledMessage:
     return HarnessScheduledMessage.objects.create(
         session=setup.session,
         created_by=setup.owner,
@@ -341,7 +341,7 @@ async def test_delivery_switches_path_when_the_run_state_changes(setup):
     assert len(ended.starts) == 1
 
     class StartsMeanwhile(FakeDelivery):
-        async def start_run(self, session, prompt, **kwargs):  # type: ignore[no-untyped-def]
+        async def start_run(self, session, prompt, **kwargs):
             self.running = True
             raise ConflictError("already has an active run")
 

@@ -156,7 +156,7 @@ class McpTransports:
             ctx = sse_client(
                 self.url,
                 headers=dict(self.headers or {}),
-                httpx_client_factory=_factory,  # type: ignore[arg-type]
+                httpx_client_factory=_factory,
             )
             read, write = await stack.enter_async_context(ctx)
         self._read, self._write = read, write

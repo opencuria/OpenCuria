@@ -34,7 +34,7 @@ from . import common
 session_router = Router(tags=["harness"])
 
 
-def _steer_to_out(entry) -> HarnessSteerOut:  # type: ignore[no-untyped-def]
+def _steer_to_out(entry) -> HarnessSteerOut:
     """Map a :class:`SteerEntry` to its response schema."""
     return HarnessSteerOut(
         id=uuid.UUID(entry.id), content=entry.content, created_at=entry.created_at

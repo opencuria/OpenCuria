@@ -345,7 +345,7 @@ async def test_cancel_during_retry_sleep_propagates() -> None:
     class _SlowProvider:
         name = "fake"
 
-        async def chat_stream(self, model, messages, schemas, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, schemas, opts=None):
             calls["n"] += 1
             from apps.harness.providers.base import ProviderTimeoutError
 
@@ -356,7 +356,7 @@ async def test_cancel_during_retry_sleep_propagates() -> None:
 
     runner = HarnessRunner(
         model_resolver=StaticModelResolver(
-            _SlowProvider(),  # type: ignore[arg-type]
+            _SlowProvider(),
         ).resolve,
         tools=default_tool_registry(),
     )

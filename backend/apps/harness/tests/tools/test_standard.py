@@ -99,9 +99,7 @@ async def test_read_image_over_ingestion_limit_returns_path() -> None:
     jpeg = b"\xff\xd8\xff" + b"x" * 8
 
     class _HugeAccessor(FakeAccessor):
-        async def read_file(  # type: ignore[override]
-            self, path: str, max_size=None
-        ) -> FileContent:
+        async def read_file(self, path: str, max_size=None) -> FileContent:
             full = self.files[path]
             size = MAX_MEDIA_INGEST_BYTES + 1
             shown = full[: int(max_size)] if max_size is not None else full

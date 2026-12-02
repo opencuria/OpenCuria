@@ -66,4 +66,4 @@ def live_interaction(method: Method) -> Method:
         async with admission(self, args, kwargs):
             return await method(self, *args, **kwargs)
 
-    return wrapped  # type: ignore[return-value]
+    return wrapped

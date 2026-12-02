@@ -59,7 +59,7 @@ class CommitProvider(ProviderAdapter):
         self.prompts: list[str] = []
         self.systems: list[str] = []
 
-    async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+    async def chat_stream(self, model, messages, tools, opts=None):
         """Return the configured reply and remember the request."""
         self.systems.append(str(messages[0].content or ""))
         self.prompts.append(str(messages[-1].content or ""))

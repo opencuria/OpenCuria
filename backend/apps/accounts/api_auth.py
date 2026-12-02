@@ -111,7 +111,7 @@ def _authenticate_api_key(request: HttpRequest, token: str):
 
     request.user = api_key.user
     # Attach the full APIKey object so downstream code can check permissions
-    request.api_key = api_key  # type: ignore[attr-defined]
+    request.api_key = api_key
     return api_key.user
 
 

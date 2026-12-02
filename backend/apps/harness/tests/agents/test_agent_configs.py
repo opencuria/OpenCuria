@@ -86,7 +86,7 @@ async def test_run_subagent_inherit_uses_parent_model(
     class FakeProvider(ProviderAdapter):
         name = "fake"
 
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             yield Delta(text="child output", usage=Usage(1, 1, 2))
 
     org_id = harness_workspace.runner.organization_id

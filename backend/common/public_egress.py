@@ -287,7 +287,7 @@ def pinned_transport(
     transport = httpx.HTTPTransport(trust_env=False)
     # httpx has no public hook for a custom network backend; replace its core
     # pool so the hostname is never resolved again after the address check.
-    transport._pool = httpcore.ConnectionPool(  # type: ignore[attr-defined]
+    transport._pool = httpcore.ConnectionPool(
         network_backend=PinnedBackend(host, addresses, deadline=deadline),
         ssl_context=ssl_context or httpx.create_ssl_context(),
         max_connections=1,
@@ -313,7 +313,7 @@ def async_pinned_transport(
     transport = httpx.AsyncHTTPTransport(trust_env=False)
     # httpx has no public hook for a custom network backend; replace its core
     # pool so the hostname is never resolved again after the address check.
-    transport._pool = httpcore.AsyncConnectionPool(  # type: ignore[attr-defined]
+    transport._pool = httpcore.AsyncConnectionPool(
         network_backend=AsyncPinnedBackend(host, addresses),
         ssl_context=ssl_context or httpx.create_ssl_context(),
         max_connections=max_connections,

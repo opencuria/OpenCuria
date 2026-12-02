@@ -13,7 +13,7 @@ _RECORDING_BASE = "/workspace/.opencuria/computeruse"
 _SAFE_RUN_ID_PATTERN = None  # compiled lazily to keep import cost low
 
 
-def _safe_run_id_re():  # type: ignore[no-untyped-def]
+def _safe_run_id_re():
     import re
 
     global _SAFE_RUN_ID_PATTERN

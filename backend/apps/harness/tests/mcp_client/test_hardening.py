@@ -207,8 +207,8 @@ async def test_runtime_collision_first_wins_collider_closed():
     async def _noop_discover(self):
         return None
 
-    McpServerConnection.open = _fake_open  # type: ignore[assignment]
-    McpServerConnection.aclose = _fake_close  # type: ignore[assignment]
+    McpServerConnection.open = _fake_open
+    McpServerConnection.aclose = _fake_close
     try:
         prepared = PreparedPluginRuntime(snapshot=snapshot, plaintexts={plugin_id: {}})
         await runtime.setup(
@@ -233,8 +233,8 @@ async def test_runtime_collision_first_wins_collider_closed():
         await runtime.aclose()
         assert closed == ["b", "a"]
     finally:
-        McpServerConnection.open = real_open  # type: ignore[assignment]
-        McpServerConnection.aclose = real_close  # type: ignore[assignment]
+        McpServerConnection.open = real_open
+        McpServerConnection.aclose = real_close
 
 
 async def test_runtime_same_server_normalized_name_collision_skips_server(monkeypatch):
@@ -833,7 +833,7 @@ async def test_open_success_exits_timeout_scope_despite_nested_session_scope():
         ]
     )
     real_session_cls = conn_module.ClientSession
-    conn_module.ClientSession = lambda *a, **k: scripted  # type: ignore[assignment]
+    conn_module.ClientSession = lambda *a, **k: scripted
     stream = _ProcStream([b""])
     try:
         tools = await conn.open(_ProcAccessor(stream))

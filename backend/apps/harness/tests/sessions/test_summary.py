@@ -43,7 +43,7 @@ class RoleProvider(ProviderAdapter):
     def __init__(self) -> None:
         self.summary_inputs: list[str] = []
 
-    async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+    async def chat_stream(self, model, messages, tools, opts=None):
         """Pick the answer by the agent's system prompt."""
         system = str(messages[0].content or "")
         if "Summarize what the user wanted" in system:
@@ -436,7 +436,7 @@ async def test_metadata_registers_frozen_account_before_provider_request(
     )
     provider = RoleProvider()
 
-    async def stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+    async def stream(self, model, messages, tools, opts=None):
         stored_turn = await sync_to_async(turns.get)(turn.id)
         assert stored_turn.used_account_ids == [str(account.id)]
         async for delta in provider.chat_stream(model, messages, tools, opts):

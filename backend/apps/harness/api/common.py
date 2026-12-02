@@ -16,19 +16,19 @@ from apps.runners.services.composition import get_runner_service
 from common.exceptions import NotFoundError
 
 
-def runner_service():  # type: ignore[no-untyped-def]
+def runner_service():
     """Return the runners service (owner scoping lives there)."""
     return get_runner_service()
 
 
-def resolve_harness_service():  # type: ignore[no-untyped-def]
+def resolve_harness_service():
     """Resolve persisted command submission for the API process."""
     from apps.harness.execution.service import get_harness_service
 
     return get_harness_service()
 
 
-def scheduled_message_service():  # type: ignore[no-untyped-def]
+def scheduled_message_service():
     """Resolve the scheduled-message service (tests inject fakes)."""
     from apps.harness.scheduled_messages.service import ScheduledMessageService
 
@@ -41,7 +41,7 @@ def non_empty(value: str) -> str | None:
     return stripped or None
 
 
-def owned_workspace(request: HttpRequest, org_id: uuid.UUID, workspace_id: uuid.UUID):  # type: ignore[no-untyped-def]
+def owned_workspace(request: HttpRequest, org_id: uuid.UUID, workspace_id: uuid.UUID):
     """Return a workspace only to its owner as an active member (404 otherwise)."""
     service = runner_service()
     try:

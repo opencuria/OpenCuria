@@ -146,10 +146,10 @@ async def test_finished_run_publishes_event_and_isolates_receivers(
     """Each settled run notifies subscribers once; failures never block idle."""
     received: list[uuid.UUID] = []
 
-    def failing(sender, message_id, **kwargs):  # type: ignore[no-untyped-def]
+    def failing(sender, message_id, **kwargs):
         raise RuntimeError("subscriber failed")
 
-    def recording(sender, message_id, **kwargs):  # type: ignore[no-untyped-def]
+    def recording(sender, message_id, **kwargs):
         received.append(message_id)
 
     assistant_run_finished.connect(failing)
@@ -184,7 +184,7 @@ async def test_double_run_rejected_with_conflict(harness_workspace) -> None:
     started = asyncio.Event()
 
     class SlowProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             started.set()
             await gate.wait()
             yield Delta(text="slow", usage=Usage(1, 1, 2))
@@ -218,7 +218,7 @@ async def test_abort_marks_message_and_parts(harness_workspace) -> None:
     streamed = asyncio.Event()
 
     class HangingProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             yield Delta(reasoning="considering the layout")
             streamed.set()
             await gate.wait()
@@ -265,9 +265,7 @@ async def test_abort_stops_progress_when_dependency_swallows_cancellation(
     provider_calls = 0
 
     class CancellationSwallowingProvider(FakeProvider):
-        async def chat_stream(  # type: ignore[no-untyped-def]
-            self, model, messages, tools, opts=None
-        ):
+        async def chat_stream(self, model, messages, tools, opts=None):
             nonlocal provider_calls
             provider_calls += 1
             if boundary in {"provider", "completion"}:
@@ -465,7 +463,7 @@ async def test_run_error_preserves_stream_content_and_fails_tools(
     """A provider crash completes thoughts and fails leftover tools."""
 
     class FailingProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             yield Delta(reasoning="almost there")
             raise RuntimeError("provider exploded")
 
@@ -504,7 +502,7 @@ async def test_provider_failures_log_without_a_traceback(
     """A rejected key is user configuration; only unexpected crashes are errors."""
 
     class FailingProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             raise error
             yield Delta(text="unused")  # pragma: no cover
 
@@ -571,12 +569,12 @@ async def test_execute_run_loads_selected_provider_without_sync_orm(
         model="openrouter/fake-model",
     )
 
-    async def _scripted_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+    async def _scripted_stream(self, model, messages, tools, opts=None):
         yield Delta(text="hello", usage=Usage(1, 1, 2))
 
     monkeypatch.setattr(OpenRouterAdapter, "chat_stream", _scripted_stream)
 
-    def _fake_list(self, organization_id, *, user_id, account_ids=None):  # type: ignore[no-untyped-def]
+    def _fake_list(self, organization_id, *, user_id, account_ids=None):
         assert user_id == harness_workspace.created_by_id
         assert account_ids == {"openrouter": str(account.id)}
         assert organization_id == org_id

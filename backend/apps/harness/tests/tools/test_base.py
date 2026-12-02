@@ -52,7 +52,7 @@ def test_registry_register_get_list_names(fake_accessor) -> None:
     assert registry.list() == [tool]
     assert "dummy" in registry
     assert "nope" not in registry
-    assert 123 not in registry  # type: ignore[operator]
+    assert 123 not in registry
 
 
 def test_registry_rejects_empty_and_duplicate_names() -> None:
@@ -83,7 +83,7 @@ async def test_registry_bash_tail_spills_full_output(fake_accessor) -> None:
         name = "bashish"
         truncate_direction = "tail"
 
-        async def execute(self, args, ctx):  # type: ignore[no-untyped-def]
+        async def execute(self, args, ctx):
             return ToolResult(output=big)
 
     registry = ToolRegistry()
@@ -108,7 +108,7 @@ async def test_registry_head_default_spills_with_suffix_hint(fake_accessor) -> N
     class _Headish(_DummyTool):
         name = "headish"
 
-        async def execute(self, args, ctx):  # type: ignore[no-untyped-def]
+        async def execute(self, args, ctx):
             return ToolResult(output=big)
 
     registry = ToolRegistry()
@@ -127,18 +127,18 @@ async def test_registry_spill_failure_does_not_break_tool(fake_accessor) -> None
     class _FailSpill(_DummyTool):
         name = "failspill"
 
-        async def execute(self, args, ctx):  # type: ignore[no-untyped-def]
+        async def execute(self, args, ctx):
             return ToolResult(output=big)
 
     class _BrokenAccessor:
-        async def write_file(self, path, content, mode=0o644):  # type: ignore[no-untyped-def]
+        async def write_file(self, path, content, mode=0o644):
             raise RuntimeError("disk gone")
 
     from apps.harness.tools.base import ToolContext
 
     registry = ToolRegistry()
     registry.register(_FailSpill())
-    ctx = ToolContext(session_id="s", workspace_id="w", accessor=_BrokenAccessor())  # type: ignore[arg-type]
+    ctx = ToolContext(session_id="s", workspace_id="w", accessor=_BrokenAccessor())
     result = await registry.execute("failspill", {}, ctx)
     assert result.truncated is True
     assert "Full output:" not in result.output

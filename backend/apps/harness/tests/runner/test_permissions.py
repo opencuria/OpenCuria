@@ -22,7 +22,7 @@ async def test_permission_ask_approve_runs_tool() -> None:
     """Ask gates pause for on_permission; approve executes the tool."""
     seen: list[dict[str, Any]] = []
 
-    async def approve(**kwargs):  # type: ignore[no-untyped-def]
+    async def approve(**kwargs):
         seen.append(kwargs)
         return "once"
 
@@ -50,7 +50,7 @@ async def test_once_approval_cached_within_run() -> None:
     """A second identical ask call reuses the once-approval (1 callback)."""
     calls: list[dict[str, Any]] = []
 
-    async def approve(**kwargs):  # type: ignore[no-untyped-def]
+    async def approve(**kwargs):
         calls.append(kwargs)
         return "once"
 
@@ -77,7 +77,7 @@ async def test_once_approval_cached_within_run() -> None:
 async def test_always_approval_not_cached_as_once() -> None:
     """'always' responses are not recorded in the once-approved cache."""
 
-    async def always(**kwargs):  # type: ignore[no-untyped-def]
+    async def always(**kwargs):
         return "always"
 
     provider = FakeProvider(
@@ -121,7 +121,7 @@ async def test_mode_rules_reach_decide_and_schemas() -> None:
 async def test_permission_ask_deny_skips_tool() -> None:
     """Deny returns a tool message so the model can react, then finishes."""
 
-    async def deny(**kwargs):  # type: ignore[no-untyped-def]
+    async def deny(**kwargs):
         return "reject"
 
     provider = FakeProvider(
@@ -144,7 +144,7 @@ async def test_permission_ask_deny_skips_tool() -> None:
 async def test_permission_timeout_auto_denies() -> None:
     """A hanging on_permission callback auto-denies after the timeout."""
 
-    async def hanging(**kwargs):  # type: ignore[no-untyped-def]
+    async def hanging(**kwargs):
         await asyncio.sleep(30)
         return "once"
 
@@ -181,7 +181,7 @@ async def test_explore_research_bash_skips_ask() -> None:
     """Explore allows find/rg-style bash without a permission callback."""
     called: list[dict[str, Any]] = []
 
-    async def on_permission(**kwargs):  # type: ignore[no-untyped-def]
+    async def on_permission(**kwargs):
         called.append(kwargs)
         return "reject"
 
@@ -203,7 +203,7 @@ async def test_external_directory_bash_allows_without_ask() -> None:
     """Bash outside /workspace runs without a permission callback."""
     called: list[dict[str, Any]] = []
 
-    async def on_permission(**kwargs):  # type: ignore[no-untyped-def]
+    async def on_permission(**kwargs):
         called.append(kwargs)
         return "reject"
 
@@ -226,7 +226,7 @@ async def test_external_directory_bash_allows_without_ask() -> None:
 async def test_external_directory_explicit_ask_still_gates() -> None:
     """An explicit external_directory ask rule still hits the permission gate."""
 
-    async def approve(**kwargs):  # type: ignore[no-untyped-def]
+    async def approve(**kwargs):
         return "once"
 
     provider = FakeProvider(
@@ -251,7 +251,7 @@ async def test_doom_loop_triggers_permission_flow() -> None:
     """Three identical tool+input calls route through the ask gate."""
     decisions: list[str] = []
 
-    async def approve(**kwargs):  # type: ignore[no-untyped-def]
+    async def approve(**kwargs):
         decisions.append(kwargs.get("key", ""))
         return "once"
 
@@ -274,7 +274,7 @@ async def test_plan_mode_bash_and_process_auto_flow() -> None:
     """Plan agent runs any bash/process without a permission callback."""
     called: list[dict[str, Any]] = []
 
-    async def on_permission(**kwargs):  # type: ignore[no-untyped-def]
+    async def on_permission(**kwargs):
         called.append(kwargs)
         return "reject"
 
@@ -310,7 +310,7 @@ async def test_parallel_permission_asks_are_independent() -> None:
     pending: dict[str, asyncio.Future[str]] = {}
     ready = asyncio.Event()
 
-    async def ask(**kwargs):  # type: ignore[no-untyped-def]
+    async def ask(**kwargs):
         call_id = str(kwargs["call_id"])
         loop = asyncio.get_running_loop()
         future: asyncio.Future[str] = loop.create_future()

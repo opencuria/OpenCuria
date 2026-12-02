@@ -38,7 +38,7 @@ async def test_ensure_runtime_artifact_emits_correlated_runner_request(
     original_await_result = accessor._await_result
     waits: list[tuple[str, float | None]] = []
 
-    async def record_wait(request_id, event, payload, timeout):  # type: ignore[no-untyped-def]
+    async def record_wait(request_id, event, payload, timeout):
         waits.append((event, timeout))
         return await original_await_result(request_id, event, payload, timeout)
 
@@ -120,7 +120,7 @@ async def test_ensure_runtime_artifact_rejects_invalid_identity(
     accessor = RunnerWorkspaceAccessor("workspace-owned", emit=transport)
 
     with pytest.raises(ValueError, match="Invalid runtime artifact identity"):
-        await accessor.ensure_runtime_artifact(artifact_id, version)  # type: ignore[arg-type]
+        await accessor.ensure_runtime_artifact(artifact_id, version)
     assert transport.emitted == []
 
 

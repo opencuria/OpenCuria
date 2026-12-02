@@ -426,7 +426,7 @@ def _workspace_id(service: WorkspaceService) -> uuid.UUID:
 
 
 def _runtime(service: WorkspaceService) -> ActionRuntime:
-    return service.registry.get_runtime(_workspace_id(service))  # type: ignore[return-value]
+    return service.registry.get_runtime(_workspace_id(service))
 
 
 @pytest.fixture

@@ -231,7 +231,7 @@ def test_provider_models_use_the_callers_selected_account(provider_setup, monkey
         payload={"label": "Router", "api_key": "sk-models"},
     )
 
-    def fake_list(*, organization_id, **kwargs):  # type: ignore[no-untyped-def]
+    def fake_list(*, organization_id, **kwargs):
         assert organization_id == org.id
         assert kwargs["user_id"] == owner.id
         return [

@@ -73,13 +73,13 @@ def test_repo_and_relative_paths_stay_inside_workspace() -> None:
     ],
 )
 def test_is_workspace_path(path: str | None, inside: bool) -> None:
-    assert is_workspace_path(path) is inside  # type: ignore[arg-type]
+    assert is_workspace_path(path) is inside
 
 
 def test_parse_single_path_output_rejects_ambiguous_output() -> None:
     assert parse_single_path_output("  /workspace/a/.git \n") == "/workspace/a/.git"
     for bad in ("", "   \n", "/a\n/b\n", "/workspace/a\x00", "l1\r\nl2", 123):
-        assert parse_single_path_output(bad) is None  # type: ignore[arg-type]
+        assert parse_single_path_output(bad) is None
 
 
 def test_ref_validators() -> None:
@@ -142,7 +142,7 @@ def test_git_env_is_non_interactive_and_never_offers_the_token_to_ssh() -> None:
     assert "SSH_ASKPASS" not in env
     assert "SSH_ASKPASS_REQUIRE" not in env
     with pytest.raises(TypeError):
-        build_git_env({"GITHUB_TOKEN": "ghp_secret"})  # type: ignore[call-arg]
+        build_git_env({"GITHUB_TOKEN": "ghp_secret"})
 
 
 def test_exec_wrapper_keeps_argv_literal_and_tolerates_missing_credentials(

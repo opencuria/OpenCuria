@@ -99,7 +99,7 @@ def _validate_decision(decision: str, *, where: str) -> Decision:
     """Validate a decision string."""
     if decision not in VALID_DECISIONS:
         raise ValueError(f"Invalid permission '{decision}' in {where}")
-    return decision  # type: ignore[return-value]
+    return decision
 
 
 def compile_rules(rules: dict[str, Any] | None) -> list[PermissionRule]:
@@ -249,9 +249,7 @@ class PermissionEvaluator:
         return matched
 
     @staticmethod
-    def _match_granular(
-        granular: dict[str, Decision], action: str
-    ) -> Decision | None:
+    def _match_granular(granular: dict[str, Decision], action: str) -> Decision | None:
         """Apply last-match-wins across granular pattern keys.
 
         ``read``-style actions are full paths while secret patterns

@@ -91,7 +91,7 @@ class FakeProvider(ProviderAdapter):
         self.calls: list[dict[str, Any]] = []
         self.messages: list[list[LLMMessage]] = []
 
-    async def chat_stream(  # type: ignore[override]
+    async def chat_stream(
         self,
         model: str,
         messages: list[LLMMessage],
@@ -365,11 +365,11 @@ class FakeAccessor(WorkspaceAccessor):
         self.processes.pop(record["process_id"])
         return {"process_id": record["process_id"], "deleted": True}
 
-    async def open_process(self, command, workdir="/workspace", env=None, timeout=None):  # type: ignore[no-untyped-def]
+    async def open_process(self, command, workdir="/workspace", env=None, timeout=None):
         """Not supported by the in-memory fake (no runner transport)."""
         raise NotImplementedError("FakeAccessor does not support open_process")
 
-    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):  # type: ignore[no-untyped-def]
+    async def open_tcp(self, host, port, tls=False, server_hostname=None, timeout=None):
         """Not supported by the in-memory fake (no runner transport)."""
         raise NotImplementedError("FakeAccessor does not support open_tcp")
 
@@ -416,11 +416,11 @@ class RecordingRunnerService:
         self.emitted: list[tuple[str, str, dict]] = []
         self.called: list[tuple[str, str, dict]] = []
 
-    async def call_stream_event(self, runner, event, payload, timeout=None) -> dict:  # type: ignore[no-untyped-def]
+    async def call_stream_event(self, runner, event, payload, timeout=None) -> dict:
         self.called.append((str(runner.sid), event, payload))
         return {"ok": True}
 
-    async def emit_harness_event(self, runner, event, payload) -> None:  # type: ignore[no-untyped-def]
+    async def emit_harness_event(self, runner, event, payload) -> None:
         self.emitted.append((str(runner.sid), event, payload))
         route_harness_result(
             {

@@ -69,7 +69,7 @@ class ProbeTool(Tool):
         release = self.release.setdefault(key, asyncio.Event())
         return started, release
 
-    async def execute(self, args: BaseModel | dict[str, object], ctx) -> ToolResult:  # type: ignore[no-untyped-def]
+    async def execute(self, args: BaseModel | dict[str, object], ctx) -> ToolResult:
         """Wait until released; track overlap."""
         validated = self.coerce_args(args)
         assert isinstance(validated, ProbeArgs)
@@ -93,7 +93,7 @@ class BoomTool(Tool):
     description = "Always fails"
     args_schema = ProbeArgs
 
-    async def execute(self, args: BaseModel | dict[str, object], ctx) -> ToolResult:  # type: ignore[no-untyped-def]
+    async def execute(self, args: BaseModel | dict[str, object], ctx) -> ToolResult:
         """Raise immediately."""
         raise RuntimeError("boom")
 
@@ -186,9 +186,7 @@ async def test_tool_image_attachment_reaches_tool_message() -> None:
         description = "Returns an image"
         args_schema = ImageArgs
 
-        async def execute(  # type: ignore[no-untyped-def]
-            self, args: BaseModel | dict[str, object], ctx
-        ) -> ToolResult:
+        async def execute(self, args: BaseModel | dict[str, object], ctx) -> ToolResult:
             return ToolResult(
                 output="Image read successfully",
                 attachments=[
@@ -430,7 +428,7 @@ async def test_parallel_tool_failure_does_not_cancel_sibling(cancelled: bool) ->
     registry.register(probe)
 
     class InterruptedTool(BoomTool):
-        async def execute(self, args, ctx):  # type: ignore[no-untyped-def]
+        async def execute(self, args, ctx):
             raise asyncio.CancelledError()
 
     registry.register(InterruptedTool() if cancelled else BoomTool())
@@ -523,7 +521,7 @@ class _FlakyTimeoutProvider(FakeProvider):
         self.failures = failures
         self.attempts = 0
 
-    async def chat_stream(  # type: ignore[no-untyped-def]
+    async def chat_stream(
         self,
         model: str,
         messages: list[LLMMessage],
@@ -576,7 +574,7 @@ async def test_auth_error_is_not_retried(monkeypatch) -> None:
             super().__init__([])
             self.attempts = 0
 
-        async def chat_stream(  # type: ignore[no-untyped-def]
+        async def chat_stream(
             self,
             model: str,
             messages: list[LLMMessage],
@@ -635,9 +633,7 @@ async def test_retry_events_emitted_with_attempt_and_delay(monkeypatch) -> None:
     real_stream = provider.chat_stream
     calls = {"n": 0}
 
-    async def flaky(  # type: ignore[no-untyped-def]
-        model, messages, tools, opts=None
-    ):
+    async def flaky(model, messages, tools, opts=None):
         calls["n"] += 1
         if calls["n"] == 1:
             raise ProviderTimeoutError("slow", provider="script")
@@ -645,7 +641,7 @@ async def test_retry_events_emitted_with_attempt_and_delay(monkeypatch) -> None:
         async for delta in real_stream(model, messages, tools, opts):
             yield delta
 
-    provider.chat_stream = flaky  # type: ignore[method-assign]
+    provider.chat_stream = flaky
     events: list[dict[str, Any]] = []
     runner = HarnessRunner(
         model_resolver=StaticModelResolver(provider).resolve,
@@ -672,9 +668,7 @@ async def test_retry_events_rejected_without_permission_gate() -> None:
     class AuthFail(ProviderAdapter):
         name = "authfail"
 
-        async def chat_stream(  # type: ignore[no-untyped-def]
-            self, model, messages, tools, opts=None
-        ):
+        async def chat_stream(self, model, messages, tools, opts=None):
             raise ProviderAuthError("bad key", provider="authfail")
             yield  # pragma: no cover
 
@@ -738,7 +732,7 @@ async def test_length_stop_retries_exactly_once(monkeypatch) -> None:
     compactions = {"n": 0}
     real_compact = HarnessRunner._maybe_compact_history
 
-    async def fake_compact(self, **kwargs):  # type: ignore[no-untyped-def]
+    async def fake_compact(self, **kwargs):
         compactions["n"] += 1
         messages = kwargs["messages"]
         return [*messages, LLMMessage(role="user", content="compacted")]
@@ -773,9 +767,7 @@ async def test_concurrent_edits_serialize_on_path_lock() -> None:
             super().__init__(files={"/workspace/n.txt": b"0"})
             self.reads = 0
 
-        async def read_file(  # type: ignore[no-untyped-def]
-            self, path: str, max_size=None
-        ) -> FileContent:
+        async def read_file(self, path: str, max_size=None) -> FileContent:
             self.reads += 1
             content = self.files[path]
             await asyncio.sleep(0.02)  # widen the lost-update race

@@ -117,7 +117,7 @@ class User(AbstractUser):
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS: list[str] = []
 
-    objects = UserManager()  # type: ignore[assignment]
+    objects = UserManager()
 
     class Meta:
         db_table = "accounts_user"

@@ -43,7 +43,7 @@ def _agent_config_to_out(row: dict) -> AgentConfigOut:
     )
 
 
-def _recent_model_to_out(row) -> RecentModelOut:  # type: ignore[no-untyped-def]
+def _recent_model_to_out(row) -> RecentModelOut:
     """Map a RecentModel ORM row to its response schema."""
     return RecentModelOut(
         model=row.model or "",

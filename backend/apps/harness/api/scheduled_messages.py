@@ -28,7 +28,7 @@ from . import common
 scheduled_message_router = Router(tags=["harness"])
 
 
-async def _scheduling_session(request: HttpRequest, session_id: uuid.UUID):  # type: ignore[no-untyped-def]
+async def _scheduling_session(request: HttpRequest, session_id: uuid.UUID):
     """Return an owned session whose scheduled messages the caller may manage."""
     from asgiref.sync import sync_to_async
 

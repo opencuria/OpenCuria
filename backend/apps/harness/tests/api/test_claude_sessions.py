@@ -44,7 +44,7 @@ class _FakeClaudeEngine:
         self.kwargs = kwargs
         self.registry = registry
 
-    async def run(self, prompt, agent, model, mode, opts):  # type: ignore[no-untyped-def]
+    async def run(self, prompt, agent, model, mode, opts):
         self.registry.prompts.append(prompt)
         lease = {"lease_id": str(uuid.uuid4()), "epoch": "api-test-epoch"}
         external_id = self.kwargs["external_session_id"] or str(uuid.uuid4())
@@ -75,7 +75,7 @@ class _FakeClaudeEngine:
 class _CompletedRunHarnessService(HarnessService):
     """Await injected engine tasks so Django's per-request loop stays alive."""
 
-    async def start_run(self, session, prompt, **kwargs):  # type: ignore[no-untyped-def]
+    async def start_run(self, session, prompt, **kwargs):
         assistant = await super().start_run(session, prompt, **kwargs)
         task = self.run_registry.get_task(str(session.id))
         if task is not None:
@@ -118,7 +118,7 @@ def _api_key(
         ],
     )
     client = AsyncClient()
-    client._claude_headers = {  # type: ignore[attr-defined]
+    client._claude_headers = {
         "X-API-Key": token,
         "X-Organization-Id": str(organization_id),
     }

@@ -34,7 +34,7 @@ def test_create_session_returns_busy_without_waiting(api_setup, monkeypatch):
     import asyncio as _asyncio
 
     class SlowProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             await _asyncio.sleep(2)
             yield Delta(text="slow", usage=Usage(1, 1, 2))
 
@@ -689,7 +689,7 @@ def active_run(fake_harness_service):
     loop = _asyncio.new_event_loop()
     tasks = []
 
-    def _start(session):  # type: ignore[no-untyped-def]
+    def _start(session):
         async def _never() -> None:
             await _asyncio.Event().wait()
 
@@ -698,7 +698,7 @@ def active_run(fake_harness_service):
         loop.run_until_complete(_asyncio.sleep(0))
         tasks.append(task)
 
-        async def _deliver(_entries):  # type: ignore[no-untyped-def]
+        async def _deliver(_entries):
             return None
 
         channel = SteeringChannel(deliver=_deliver)
@@ -784,7 +784,7 @@ def test_steer_rejects_empty_subagent_foreign_and_read_only_keys(
     active_run(session)
     owner = api_client(user=api_setup["owner"], org=api_setup["org"], permissions=RUN)
 
-    def steer(client, target, prompt="hi"):  # type: ignore[no-untyped-def]
+    def steer(client, target, prompt="hi"):
         return client.post(
             f"/api/v1/harness/sessions/{target.id}/steer",
             data=json.dumps({"prompt": prompt}),

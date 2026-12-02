@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
-def provider_config_to_out(config) -> ProviderConfigOut:  # type: ignore[no-untyped-def]
+def provider_config_to_out(config) -> ProviderConfigOut:
     """Map stored model/effort defaults (empty when unconfigured) to the response."""
     if config is None:
         return ProviderConfigOut()
@@ -56,7 +56,7 @@ def session_to_out(
     manual_unread: bool = False,
     needs_attention: bool = False,
     attention_kind: str = "",
-) -> HarnessSessionOut:  # type: ignore[no-untyped-def]
+) -> HarnessSessionOut:
     """Map a HarnessSession ORM row to HarnessSessionOut."""
     return HarnessSessionOut(
         id=session.id,
@@ -207,7 +207,7 @@ def part_to_out(part: HarnessPart) -> dict[str, Any]:
     }
 
 
-def engine_model_to_out(model) -> EngineModelOut:  # type: ignore[no-untyped-def]
+def engine_model_to_out(model) -> EngineModelOut:
     """Convert the shared provider-model shape into this engine's API schema."""
     return EngineModelOut(
         id=model.id,

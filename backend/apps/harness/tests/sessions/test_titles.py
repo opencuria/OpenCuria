@@ -35,7 +35,7 @@ class TitleProvider(ProviderAdapter):
     def __init__(self) -> None:
         self.calls = []
 
-    async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+    async def chat_stream(self, model, messages, tools, opts=None):
         self.calls.append((model, list(messages), tools))
         yield Delta(text=TITLE)
 

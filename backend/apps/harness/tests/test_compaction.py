@@ -255,7 +255,7 @@ class DailyQuotaRateLimitProvider(ProviderAdapter):
     def __init__(self) -> None:
         self.calls = 0
 
-    async def chat_stream(  # type: ignore[no-untyped-def]
+    async def chat_stream(
         self,
         model: str,
         messages: list[LLMMessage],
@@ -278,7 +278,7 @@ class OverflowRetryProvider(ProviderAdapter):
     def __init__(self) -> None:
         self.calls = 0
 
-    async def chat_stream(  # type: ignore[no-untyped-def]
+    async def chat_stream(
         self,
         model: str,
         messages: list[LLMMessage],
@@ -403,7 +403,7 @@ async def test_compaction_never_adds_synthetic_continue_user_message() -> None:
     seen_user_texts: list[str] = []
 
     class CapturingProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             for message in messages:
                 if message.role == "user" and isinstance(message.content, str):
                     seen_user_texts.append(message.content)
@@ -452,7 +452,7 @@ class OverflowRetryCaptureProvider(ProviderAdapter):
         self.calls = 0
         self.retry_messages: list[LLMMessage] = []
 
-    async def chat_stream(  # type: ignore[no-untyped-def]
+    async def chat_stream(
         self,
         model: str,
         messages: list[LLMMessage],
@@ -477,7 +477,7 @@ class AlwaysOverflowAfterCompactProvider(ProviderAdapter):
     def __init__(self) -> None:
         self.calls = 0
 
-    async def chat_stream(  # type: ignore[no-untyped-def]
+    async def chat_stream(
         self,
         model: str,
         messages: list[LLMMessage],
@@ -594,7 +594,7 @@ async def test_compaction_runs_before_provider_when_overflow() -> None:
         events.append(event)
 
     class TrackingProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             models_used.append(model)
             async for delta in super().chat_stream(model, messages, tools, opts):
                 yield delta

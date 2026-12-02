@@ -167,7 +167,7 @@ async def _stream(
         await asyncio.gather(pumping, watching, return_exceptions=True)
     if not pumping.cancelled() and pumping.exception() is not None:
         # Headers are out: break the connection so the client sees a failure.
-        raise pumping.exception()  # type: ignore[misc]
+        raise pumping.exception()
 
 
 def _content_headers(

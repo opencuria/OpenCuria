@@ -78,7 +78,7 @@ class _LocalAccessor:
 
 def _runtime(root: Path) -> ClaudeRuntimeState:
     return ClaudeRuntimeState(
-        accessor=_LocalAccessor(),  # type: ignore[arg-type]
+        accessor=_LocalAccessor(),
         auth_env={"ANTHROPIC_API_KEY": "not-a-real-secret"},
         root=str(root),
         sdk_version="test",
@@ -91,7 +91,7 @@ async def test_managed_write_is_atomic_private_and_does_not_follow_file_symlink(
     root = tmp_path / "managed"
     accessor = _LocalAccessor()
     state = ClaudeRuntimeState(
-        accessor=accessor,  # type: ignore[arg-type]
+        accessor=accessor,
         auth_env={"ANTHROPIC_API_KEY": "not-a-real-secret"},
         root=str(root),
         sdk_version="test",
@@ -165,7 +165,7 @@ async def test_managed_dirs_are_private_on_windows_guests(tmp_path: Path) -> Non
     """Cygwin denies directory fchmod; the mode is set through the parent."""
     root = tmp_path / "managed"
     state = ClaudeRuntimeState(
-        accessor=_DirectoryFchmodDeniedAccessor("cygwin"),  # type: ignore[arg-type]
+        accessor=_DirectoryFchmodDeniedAccessor("cygwin"),
         auth_env={"ANTHROPIC_API_KEY": "not-a-real-secret"},
         root=str(root),
         sdk_version="test",
@@ -184,7 +184,7 @@ async def test_denied_directory_fchmod_still_fails_outside_cygwin(
     """Only Cygwin may fall back; elsewhere a denied chmod stops the run."""
     root = tmp_path / "managed"
     state = ClaudeRuntimeState(
-        accessor=_DirectoryFchmodDeniedAccessor("linux"),  # type: ignore[arg-type]
+        accessor=_DirectoryFchmodDeniedAccessor("linux"),
         auth_env={"ANTHROPIC_API_KEY": "not-a-real-secret"},
         root=str(root),
         sdk_version="test",
@@ -199,7 +199,7 @@ async def test_managed_write_over_limit_is_rejected(tmp_path: Path) -> None:
     root = tmp_path / "managed"
     accessor = _LocalAccessor()
     state = ClaudeRuntimeState(
-        accessor=accessor,  # type: ignore[arg-type]
+        accessor=accessor,
         auth_env={"ANTHROPIC_API_KEY": "not-a-real-secret"},
         root=str(root),
         sdk_version="test",
@@ -343,7 +343,7 @@ def test_skill_validation_is_shared_and_rejects_entire_batch_before_writes() -> 
     with pytest.raises(ValueError, match="size"):
         validate_claude_skills(["x" * (MAX_SKILL_BODY_BYTES + 1)])
     with pytest.raises(ValueError, match="text"):
-        validate_claude_skills(["ok", Any])  # type: ignore[list-item]
+        validate_claude_skills(["ok", Any])
 
 
 def test_cli_environment_limits_credentials_and_disables_unscoped_forks(

@@ -82,7 +82,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_process_requires_argv_list(self) -> None:
         service, _rt, ws_id = _service()
         with pytest.raises(ValueError):
-            await service.streams.stream_start_process(ws_id, "c1", "echo hi")  # type: ignore[arg-type]
+            await service.streams.stream_start_process(ws_id, "c1", "echo hi")
         with pytest.raises(ValueError):
             await service.streams.stream_start_process(ws_id, "c1", [])
 
@@ -126,7 +126,7 @@ class StreamValidationTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return await orig_spawn(instance_id, command, workdir, env)
 
-        runtime.spawn_process = _gated_spawn  # type: ignore[method-assign]
+        runtime.spawn_process = _gated_spawn
         first = asyncio.ensure_future(
             service.streams.stream_start_process(ws_id, "race", ["echo", "a"])
         )
@@ -293,7 +293,7 @@ class QemuStreamKillTests(unittest.IsolatedAsyncioTestCase):
         fake_process.stdin = MagicMock()
         fake_process.wait_closed = AsyncMock()
         fake_process.close = MagicMock()
-        runtime._kill_stream_tree = AsyncMock()  # type: ignore[method-assign]
+        runtime._kill_stream_tree = AsyncMock()
         real = ProcessHandle(instance_id="inst-1", handle=fake_process)
         real.metadata["pidfile"] = "/tmp/pid-x"
         await runtime.process_close(real)
@@ -409,8 +409,8 @@ class StreamReservationRaceTests(unittest.IsolatedAsyncioTestCase):
             assert handle is not None, "process_close must never see None"
             await orig_close(handle)
 
-        runtime.spawn_process = _gated_spawn  # type: ignore[method-assign]
-        runtime.process_close = _tracking_close  # type: ignore[method-assign]
+        runtime.spawn_process = _gated_spawn
+        runtime.process_close = _tracking_close
         first = asyncio.ensure_future(
             service.streams.stream_start_process(ws_id, "racing", ["echo", "a"])
         )

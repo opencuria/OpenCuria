@@ -311,7 +311,7 @@ async def test_native_runner_offers_new_tools_in_the_same_turn() -> None:
         description = "Echo."
         args_schema: type[BaseModel] = EchoArgs
 
-        async def execute(self, args, ctx):  # type: ignore[no-untyped-def]
+        async def execute(self, args, ctx):
             return ToolResult(output="echoed")
 
     class Provider(ProviderAdapter):
@@ -321,7 +321,7 @@ async def test_native_runner_offers_new_tools_in_the_same_turn() -> None:
             self.tools: list[list[str]] = []
             self.messages: list[list[LLMMessage]] = []
 
-        async def chat_stream(  # type: ignore[no-untyped-def]
+        async def chat_stream(
             self,
             model: str,
             messages: list[LLMMessage],
@@ -367,7 +367,7 @@ async def test_native_runner_offers_new_tools_in_the_same_turn() -> None:
         registry.register(Echo())
         return PluginChange(tools=RuntimeChange(added_tools=["mcp_ops_cli_echo"]))
 
-    async def emit(_event):  # type: ignore[no-untyped-def]
+    async def emit(_event):
         return None
 
     provider = Provider()
@@ -421,7 +421,7 @@ async def test_real_claude_cli_sees_tools_of_a_plugin_enabled_mid_turn(
         description = "Ping the probe."
         args_schema: type[BaseModel] = NoArgs
 
-        async def execute(self, args, ctx):  # type: ignore[no-untyped-def]
+        async def execute(self, args, ctx):
             return ToolResult(output="pong")
 
     class EnablePlugin(Tool):
@@ -430,7 +430,7 @@ async def test_real_claude_cli_sees_tools_of_a_plugin_enabled_mid_turn(
         description = "Enable the probe plugin."
         args_schema: type[BaseModel] = NoArgs
 
-        async def execute(self, args, ctx):  # type: ignore[no-untyped-def]
+        async def execute(self, args, ctx):
             enabled.append(True)
             return ToolResult(output="enabled")
 
@@ -449,7 +449,7 @@ async def test_real_claude_cli_sees_tools_of_a_plugin_enabled_mid_turn(
     seen: list[set[str]] = []
     payloads: list[dict] = []
 
-    def responder(payload, index):  # type: ignore[no-untyped-def]
+    def responder(payload, index):
         names = {str(item.get("name") or "") for item in payload.get("tools") or []}
         seen.append(names)
         payloads.append(payload)

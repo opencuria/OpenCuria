@@ -61,7 +61,7 @@ def validate_workspace_host(host: str) -> str:
 def _validate_tcp_port(port: object) -> int:
     """Validate a workspace-local TCP port (1..65535)."""
     try:
-        number = int(port)  # type: ignore[arg-type]
+        number = int(port)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Invalid port: {port!r}") from exc
     if isinstance(port, bool) or not 1 <= number <= 65535:

@@ -42,7 +42,7 @@ class _LaunchAccessor:
     async def ensure_runtime_artifact(self, artifact_id: str, version: str) -> dict:
         return {"ok": True, "path": self.binary, "version": version}
 
-    async def open_process(self, argv, workdir, env, **kwargs):  # type: ignore[no-untyped-def]
+    async def open_process(self, argv, workdir, env, **kwargs):
         self.opened.append({"argv": argv, "workdir": workdir, "env": env})
         return object()
 
@@ -60,7 +60,7 @@ class _Lease:
         return None
 
 
-def _patch_launch(monkeypatch) -> tuple[list[tuple[str, dict]], list[str]]:  # type: ignore[no-untyped-def]
+def _patch_launch(monkeypatch) -> tuple[list[tuple[str, dict]], list[str]]:
     requests: list[tuple[str, dict]] = []
     configs: list[str] = []
 
@@ -68,7 +68,7 @@ def _patch_launch(monkeypatch) -> tuple[list[tuple[str, dict]], list[str]]:  # t
         def __init__(self, stream: Any, handler: Any) -> None:
             self.failure = None
 
-        async def request(self, method: str, params: dict, timeout=None):  # type: ignore[no-untyped-def]
+        async def request(self, method: str, params: dict, timeout=None):
             requests.append((method, params))
             if method == "account/login/start":
                 return {"type": "chatgptAuthTokens"}
@@ -84,7 +84,7 @@ def _patch_launch(monkeypatch) -> tuple[list[tuple[str, dict]], list[str]]:  # t
         async def close(self) -> None:
             return None
 
-    async def state_action(accessor, action, home, *args):  # type: ignore[no-untyped-def]
+    async def state_action(accessor, action, home, *args):
         if action == "config":
             configs.append(base64.b64decode(args[0]).decode())
 
@@ -102,7 +102,7 @@ def _patch_launch(monkeypatch) -> tuple[list[tuple[str, dict]], list[str]]:  # t
 async def _launch(accessor: _LaunchAccessor) -> None:
     engine = CodexEngine(
         tools=default_tool_registry(accessor.guest),
-        accessor=accessor,  # type: ignore[arg-type]
+        accessor=accessor,
         auth=auth(),
     )
     await engine.run(
@@ -199,12 +199,12 @@ async def test_managed_mcp_relay_client_uses_the_guest_python(guest, client) -> 
         def __init__(self) -> None:
             self.guest = guest
 
-        async def open_process(self, argv, cwd, env, **kwargs):  # type: ignore[no-untyped-def]
+        async def open_process(self, argv, cwd, env, **kwargs):
             opened.append(argv)
             return _RelayStream()
 
     bridge = ManagedMcpBridge([{"name": "js", "inputSchema": {}}], lambda _: None)
-    config = await bridge.start(Accessor(), "/workspace", {"lease_id": "x"})  # type: ignore[arg-type]
+    config = await bridge.start(Accessor(), "/workspace", {"lease_id": "x"})
     try:
         assert config["command"] == client
         assert config["args"][-1] == "/tmp/opencuria-mcp-1/rpc"

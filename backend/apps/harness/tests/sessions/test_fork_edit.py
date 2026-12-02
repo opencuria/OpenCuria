@@ -33,7 +33,7 @@ from apps.harness.todos.repositories import TodoRepository
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-async def _run_two_turns(service, session, org_id, ws_id) -> None:  # type: ignore[no-untyped-def]
+async def _run_two_turns(service, session, org_id, ws_id) -> None:
     """Start two sequential runs (each awaited) to build history."""
     await service.start_run(
         session,
@@ -616,7 +616,7 @@ async def test_edit_history_contains_edited_prompt(harness_workspace) -> None:
     seen: list[list[str]] = []
 
     class RecordingProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             seen.append([str(m.content) for m in messages])
             yield Delta(text="ok", usage=Usage(1, 1, 2))
 

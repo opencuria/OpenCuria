@@ -362,7 +362,7 @@ def resolve_plugin_plaintexts(
                 )
             continue
         try:
-            plaintext = decrypt_value(credential.encrypted_value)  # type: ignore[attr-defined]
+            plaintext = decrypt_value(credential.encrypted_value)
         except Exception:
             raise PluginCredentialConfigError(
                 f"Plugin '{plugin.slug}' credential '{key}' cannot be decrypted."

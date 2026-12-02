@@ -101,7 +101,7 @@ class BackgroundRecovery(BackgroundGuest):
                 continue
             raw_pid = candidate.get("pid")
             try:
-                pid = int(raw_pid)  # type: ignore[arg-type]
+                pid = int(raw_pid)
             except (TypeError, ValueError):
                 results.append(
                     _status_dict(

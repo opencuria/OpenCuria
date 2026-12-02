@@ -58,7 +58,7 @@ def coordinated(method: Method) -> Method:
             async with fence.interaction(workspace_id, coordinated=True):
                 return await method(*bound.args, **bound.kwargs)
 
-    return wrapped  # type: ignore[return-value]
+    return wrapped
 
 
 class WorkspaceLifecycle:

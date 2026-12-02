@@ -17,7 +17,7 @@ from typing import Any
 try:  # The SDK is installed by the engine deployment, not the base harness.
     from claude_agent_sdk import Transport as _SdkTransport
 except ImportError:  # Keep native-engine imports usable before SDK installation.
-    _SdkTransport = object  # type: ignore[assignment,misc]
+    _SdkTransport = object
 
 
 from apps.harness.access.base import (

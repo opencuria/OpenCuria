@@ -23,7 +23,7 @@ from apps.harness.tests.fakes import FakeAccessor
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _session(harness_workspace) -> HarnessSession:  # type: ignore[no-untyped-def]
+def _session(harness_workspace) -> HarnessSession:
     return HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
         organization_id=harness_workspace.runner.organization_id,

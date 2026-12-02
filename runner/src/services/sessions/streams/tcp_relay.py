@@ -153,7 +153,7 @@ def validate_stream_host(host: str) -> str:
 def validate_stream_port(port: object) -> int:
     """Validate a TCP relay port (1..65535)."""
     try:
-        number = int(port)  # type: ignore[arg-type]
+        number = int(port)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"Invalid stream port: {port!r}") from exc
     if isinstance(port, bool) or not 1 <= number <= 65535:

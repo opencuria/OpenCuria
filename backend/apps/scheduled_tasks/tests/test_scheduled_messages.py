@@ -39,17 +39,17 @@ class FakeRunner:
         self.touched: list[uuid.UUID] = []
         self.workspace_lifecycle = self.workspace_access = self
 
-    def get_workspace_launch_state(self, workspace_id):  # type: ignore[no-untyped-def]
+    def get_workspace_launch_state(self, workspace_id):
         return self.status, None, "online", True, None
 
-    def is_active_workspace_owner(self, user_id, workspace_id, *, organization_id):  # type: ignore[no-untyped-def]
+    def is_active_workspace_owner(self, user_id, workspace_id, *, organization_id):
         return self.owner
 
-    async def resume_workspace(self, workspace_id):  # type: ignore[no-untyped-def]
+    async def resume_workspace(self, workspace_id):
         self.resumed.append(workspace_id)
         self.status = WorkspaceStatus.RUNNING
 
-    async def touch_workspace_activity(self, workspace_id):  # type: ignore[no-untyped-def]
+    async def touch_workspace_activity(self, workspace_id):
         self.touched.append(workspace_id)
 
 
@@ -60,13 +60,13 @@ class FakeDelivery:
         self.start_error = start_error
         self.starts: list[str] = []
 
-    def is_running(self, session_id):  # type: ignore[no-untyped-def]
+    def is_running(self, session_id):
         return False
 
-    async def steer_run(self, session, prompt, *, user_id=None):  # type: ignore[no-untyped-def]
+    async def steer_run(self, session, prompt, *, user_id=None):
         raise AssertionError("idle chats are not steered")
 
-    async def start_run(self, session, prompt, **kwargs):  # type: ignore[no-untyped-def]
+    async def start_run(self, session, prompt, **kwargs):
         if self.start_error is not None:
             raise self.start_error
         self.starts.append(prompt)
@@ -101,7 +101,7 @@ def chat(db):
         workspace=workspace, organization_id=org.id, created_by=owner
     )
 
-    def schedule(prompt: str, send_at) -> HarnessScheduledMessage:  # type: ignore[no-untyped-def]
+    def schedule(prompt: str, send_at) -> HarnessScheduledMessage:
         return HarnessScheduledMessage.objects.create(
             session=session, created_by=owner, prompt=prompt, send_at=send_at
         )

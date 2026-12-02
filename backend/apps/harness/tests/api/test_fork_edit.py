@@ -27,7 +27,7 @@ RUN = [APIKeyPermission.HARNESS_RUN.value]
 READ = [APIKeyPermission.HARNESS_READ.value]
 
 
-def _seed_two_turns(service, setup) -> object:  # type: ignore[no-untyped-def]
+def _seed_two_turns(service, setup) -> object:
     """Create one session with two persisted user/assistant turns (sync)."""
     session = service.create_session(
         workspace_id=setup["owned"].id,
@@ -46,12 +46,12 @@ def _seed_two_turns(service, setup) -> object:  # type: ignore[no-untyped-def]
     HarnessMessageRepository.create(
         session_id=session.id, role="assistant", content="answer two"
     )
-    session.first_user = first_user  # type: ignore[attr-defined]
-    session.second_user = second_user  # type: ignore[attr-defined]
+    session.first_user = first_user
+    session.second_user = second_user
     return session
 
 
-def _seed_one_turn(service, setup) -> object:  # type: ignore[no-untyped-def]
+def _seed_one_turn(service, setup) -> object:
     """Create one session with a single persisted user turn (sync)."""
     session = service.create_session(
         workspace_id=setup["owned"].id,
@@ -61,7 +61,7 @@ def _seed_one_turn(service, setup) -> object:  # type: ignore[no-untyped-def]
     user_msg = HarnessMessageRepository.create(
         session_id=session.id, role="user", content="first"
     )
-    session.only_user = user_msg  # type: ignore[attr-defined]
+    session.only_user = user_msg
     return session
 
 

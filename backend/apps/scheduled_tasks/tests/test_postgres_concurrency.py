@@ -108,7 +108,7 @@ def _run_concurrently(
         futures = [
             executor.submit(_postgres_call, barrier, callback) for callback in callbacks
         ]
-        return tuple(future.result(timeout=20) for future in futures)  # type: ignore[return-value]
+        return tuple(future.result(timeout=20) for future in futures)
 
 
 def _run_in_thread(callback: Callable[[], Any]) -> tuple[int, Any]:

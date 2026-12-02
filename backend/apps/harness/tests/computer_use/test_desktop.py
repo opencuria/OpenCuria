@@ -708,7 +708,7 @@ async def test_failed_child_registration_closes_resources_and_preserves_parent(
     assert (await runtime.desktop.action("start"))["own_claim"]
 
 
-def _windows_accessor(world):  # type: ignore[no-untyped-def]
+def _windows_accessor(world):
     """The fixture's runner ledger, addressed as a Windows workspace."""
     from apps.harness.access.guest import WINDOWS_GUEST
 
@@ -716,7 +716,7 @@ def _windows_accessor(world):  # type: ignore[no-untyped-def]
         workspace_id = str(world.workspace)
         guest = WINDOWS_GUEST
 
-        async def desktop_action(self, action, args=None):  # type: ignore[no-untyped-def]
+        async def desktop_action(self, action, args=None):
             return await world.manager.desktop_action(world.workspace, action, args)
 
     return WindowsAccessor()

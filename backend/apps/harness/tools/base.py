@@ -231,7 +231,7 @@ class ToolRegistry:
             direction = "head"
         clipped = truncate_tool_output(
             result.output,
-            direction=direction,  # type: ignore[arg-type]
+            direction=direction,
         )
         if clipped.truncated:
             full_output = result.output

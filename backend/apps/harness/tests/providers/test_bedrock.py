@@ -54,7 +54,7 @@ class _AioEventStreamLike:
     def __aiter__(self) -> AsyncIterator[dict[str, Any]]:
         return self.__anext__()
 
-    async def __anext__(self) -> dict[str, Any]:  # type: ignore[misc]
+    async def __anext__(self) -> dict[str, Any]:
         for event in self._events:
             yield event
 

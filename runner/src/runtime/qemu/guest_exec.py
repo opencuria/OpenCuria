@@ -264,7 +264,7 @@ class QemuGuestExec(QemuSSH):
 
     async def pty_read(self, handle: PtyHandle, size: int = 4096) -> bytes:
         """Read raw bytes from the PTY. Returns b'' on EOF."""
-        process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
+        process: asyncssh.SSHClientProcess = handle.handle
         try:
             if process.stdout.at_eof():
                 return b""
@@ -275,19 +275,19 @@ class QemuGuestExec(QemuSSH):
 
     async def pty_write(self, handle: PtyHandle, data: bytes) -> None:
         """Send data to the PTY's stdin."""
-        process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
+        process: asyncssh.SSHClientProcess = handle.handle
         process.stdin.write(data)
 
     async def pty_resize(self, handle: PtyHandle, cols: int, rows: int) -> None:
         """Resize the PTY terminal."""
-        process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
+        process: asyncssh.SSHClientProcess = handle.handle
         process.change_terminal_size(cols, rows)
         handle.metadata["cols"] = cols
         handle.metadata["rows"] = rows
 
     async def pty_close(self, handle: PtyHandle) -> None:
         """Close the PTY SSH session and release its guest session slot."""
-        process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
+        process: asyncssh.SSHClientProcess = handle.handle
         handle.closed = True
         # A half-closed channel rejects EOF; it must still be closed.
         with contextlib.suppress(Exception):
@@ -441,7 +441,7 @@ class QemuGuestExec(QemuSSH):
             out = pending[:size]
             handle.metadata[pending_key] = pending[size:]
             return out
-        process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
+        process: asyncssh.SSHClientProcess = handle.handle
         reader = process.stdout if stream == "stdout" else process.stderr
         try:
             if reader.at_eof():
@@ -470,7 +470,7 @@ class QemuGuestExec(QemuSSH):
         """Write raw bytes to the process stdin."""
         if handle.closed or not data:
             return
-        process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
+        process: asyncssh.SSHClientProcess = handle.handle
         try:
             process.stdin.write(bytes(data))
         except (asyncssh.Error, OSError, ValueError) as exc:
@@ -480,7 +480,7 @@ class QemuGuestExec(QemuSSH):
         """Half-close the process stdin (graceful EOF)."""
         if handle.closed:
             return
-        process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
+        process: asyncssh.SSHClientProcess = handle.handle
         with contextlib.suppress(asyncssh.Error, OSError):
             process.stdin.write_eof()
 
@@ -492,7 +492,7 @@ class QemuGuestExec(QemuSSH):
         """
         if handle.closed:
             return None
-        process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
+        process: asyncssh.SSHClientProcess = handle.handle
         with contextlib.suppress(asyncssh.Error, OSError):
             await process.wait_closed()
         try:
@@ -525,7 +525,7 @@ class QemuGuestExec(QemuSSH):
         if handle.closed:
             return True if control_path else None
         handle.closed = True
-        process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
+        process: asyncssh.SSHClientProcess = handle.handle
         pidfile = str(handle.metadata.get("pidfile", ""))
         exit_status: int | None = None
         try:

@@ -39,7 +39,7 @@ async def test_history_built_from_db_not_params(harness_workspace) -> None:
     seen: list[dict[str, Any]] = []
 
     class RecordingProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):  # type: ignore[no-untyped-def]
+        async def chat_stream(self, model, messages, tools, opts=None):
             seen.append(
                 {
                     "roles": [m.role for m in messages],

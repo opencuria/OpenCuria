@@ -588,8 +588,8 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         def _boom(_workspace_id: uuid.UUID):
             raise OSError("store exploded")
 
-        service.background._get_cached = _boom  # type: ignore[method-assign]
-        service.background._get_runtime = _boom  # type: ignore[method-assign]
+        service.background._get_cached = _boom
+        service.background._get_runtime = _boom
 
         with pytest.raises(OSError):
             await service.background._kill_all_background_processes(

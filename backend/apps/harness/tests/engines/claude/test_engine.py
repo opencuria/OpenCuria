@@ -153,7 +153,7 @@ async def test_run_rejects_oversized_skills_before_managed_processes() -> None:
             self.open_process_calls.append(command)
 
     accessor = RecordingAccessor()
-    engine = ClaudeEngine(tools=default_tool_registry(), accessor=accessor)  # type: ignore[arg-type]
+    engine = ClaudeEngine(tools=default_tool_registry(), accessor=accessor)
     options = RunOptions(
         session_id=str(uuid.uuid4()),
         workspace_id=accessor.workspace_id,
