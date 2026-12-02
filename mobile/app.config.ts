@@ -31,6 +31,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     scheme: "opencuria",
     orientation: "default",
     userInterfaceStyle: "automatic",
+    // Builds ship whole: no over-the-air updates (expo-updates is not installed).
+    updates: { enabled: false },
     // Rendered from brand/opencuria-app-icon.svg; also the Android legacy icon.
     icon: "./assets/icon.png",
     ios: {

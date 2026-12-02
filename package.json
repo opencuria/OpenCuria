@@ -21,6 +21,7 @@
     "format:check": "prettier --check --no-error-on-unmatched-pattern \"*.{ts,mjs,cjs}\" \"{webapp,mobile,packages}/**/*.{ts,tsx,vue,js,mjs,cjs,css}\"",
     "lint": "npm run lint --workspaces && npm run format:check",
     "lint:deps": "depcruise --config .dependency-cruiser.cjs webapp mobile packages eslint.shared.ts",
+    "lint:dead": "knip && knip --production --include exports,nsExports,types,nsTypes,duplicates,files",
     "lint:fix": "npm run lint:fix --workspaces && npm run format",
     "postinstall": "patch-package --error-on-fail"
   },
@@ -34,6 +35,7 @@
     "globals": "17.15.0",
     "jiti": "2.7.0",
     "jsdom": "29.0.1",
+    "knip": "6.50.0",
     "patch-package": "8.0.1",
     "prettier": "3.8.1",
     "typescript": "~5.9.3",
