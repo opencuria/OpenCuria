@@ -5,7 +5,8 @@
 line-length = 88
 target-version = "py310"
 # Generated contract code (scripts/contracts/realtime.py); a check regenerates it.
-extend-exclude = ["**/generated/**"]
+# Only the generated modules: their drift tests (tests/generated/) are linted.
+extend-exclude = ["backend/common/generated/**", "runner/src/generated/**"]
 
 [lint]
 # Preview rules only where selected by their full code (PLR0914, PLR0916,
