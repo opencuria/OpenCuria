@@ -9,7 +9,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import django_stubs_ext
 from corsheaders.defaults import default_headers
+
+# Django classes the type checker treats as generic (ModelAdmin[Model], ...)
+# accept subscripts at runtime too.
+django_stubs_ext.monkeypatch()
 
 # Build paths: BASE_DIR = backend/
 BASE_DIR = Path(__file__).resolve().parent.parent.parent

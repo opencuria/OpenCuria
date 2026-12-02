@@ -12,7 +12,8 @@ pytest-xdist==3.8.0
 # Static checks, pinned exactly: new releases change their findings.
 ruff==0.16.7
 pyright==1.1.414
-# Stubs for Django 5.2 (requirements.txt pins Django below 6.0).
+# Stubs for Django 5.2 (requirements.txt pins Django below 6.0); django-stubs-ext
+# is a runtime requirement, pinned here to the stubs' release.
 django-stubs==5.2.9
 django-stubs-ext==5.2.9
 import-linter==2.17
