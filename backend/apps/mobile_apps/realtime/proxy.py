@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 import httpcore
 import structlog
+from typing_extensions import override
 
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.mobile_apps.gateway_protocol import (
@@ -275,6 +276,7 @@ class _WorkspaceBackend(httpcore.AsyncNetworkBackend):
     def __init__(self, open_stream: StreamOpener) -> None:
         self._open_stream = open_stream
 
+    @override
     async def connect_tcp(
         self,
         host: str,
@@ -293,9 +295,11 @@ class _WorkspaceBackend(httpcore.AsyncNetworkBackend):
             raise httpcore.ConnectError(str(exc)) from exc
         return _StreamConnection(stream)
 
+    @override
     async def connect_unix_socket(self, *args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError("Workspace streams are TCP only.")
 
+    @override
     async def sleep(self, seconds: float) -> None:
         await asyncio.sleep(seconds)
 

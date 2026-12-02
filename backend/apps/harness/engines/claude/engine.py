@@ -168,7 +168,6 @@ class ClaudeEngine(
         self._child_text: dict[str, str] = {}
         self._bound_session_ids: set[str] = set()
         self._managed_skill_names: set[str] = set()
-        self._owner_released = False
         self._native_file_change_tracker = NativeFileChangeTracker(accessor)
 
     @staticmethod
@@ -523,7 +522,7 @@ class ClaudeEngine(
                     await self._finish_step(scope)
             raise
         finally:
-            close_error, owner_released = await self._close_run_process(
+            close_error = await self._close_run_process(
                 client, transport, lease, run_error
             )
             if close_error is not None and run_error is None:
@@ -535,8 +534,6 @@ class ClaudeEngine(
                     "claude_process_cleanup_unconfirmed",
                     error=type(close_error).__name__,
                 )
-            if lease is not None and owner_released and close_error is None:
-                self._owner_released = True
             self._clear_run_state()
 
     def _reset_run_state(self) -> None:
@@ -568,7 +565,6 @@ class ClaudeEngine(
         self._root_reasoning.clear()
         self._child_text.clear()
         self._bound_session_ids.clear()
-        self._owner_released = False
 
     def _clear_run_state(self) -> None:
         """Drop run-scoped references once the CLI process has been released."""

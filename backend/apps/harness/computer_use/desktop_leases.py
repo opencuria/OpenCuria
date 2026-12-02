@@ -34,7 +34,6 @@ class DesktopLease:
         self.binding: dict[str, Any] = {}
         self.attempted = False
         self.held = False
-        self.hold_attempted = False
         self.activation_revision = 0
         self.healthy = True
         self.closed = False
@@ -100,7 +99,6 @@ class DesktopLease:
                 self.check_health()
                 if self.held and not refresh:
                     return
-                self.hold_attempted = True
                 self.activation_revision += 1
                 result = await self._rpc(
                     "hold",

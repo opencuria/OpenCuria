@@ -20,8 +20,6 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 RECORD_SIZE = 4096
 ALERT_PADDED_SIZE = 1024
 ACTIVITY_PADDED_SIZE = 2048
-#: aes128gcm header (RFC 8188 section 2.1): salt, rs, idlen and the sender key.
-HEADER_SIZE = 16 + 4 + 1 + 65
 #: The 0x02 last-record delimiter and the AES-GCM tag.
 RECORD_OVERHEAD = 1 + 16
 _BASE64URL = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -55,11 +53,6 @@ def decode_auth_secret(value: str) -> bytes:
     if len(raw) != 16:
         raise ValueError("The auth secret must be 16 bytes")
     return raw
-
-
-def ciphertext_size(padded_size: int) -> int:
-    """Bytes of every message padded to *padded_size*, before base64url."""
-    return HEADER_SIZE + padded_size + RECORD_OVERHEAD
 
 
 def encrypt(

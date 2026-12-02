@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, BinaryIO
 
 import structlog
+from typing_extensions import override
 
 from apps.harness.access.base import RunnerAccessorError, sanitize_harness_path
 from apps.harness.access.runner_accessor import create_harness_accessor
@@ -84,9 +85,11 @@ class _BoundedStream(io.RawIOBase):
         self._inner = inner
         self._left = limit
 
+    @override
     def readable(self) -> bool:
         return True
 
+    @override
     def readinto(self, buffer: Any) -> int:
         data = self._inner.read(len(buffer))
         self._left -= len(data)

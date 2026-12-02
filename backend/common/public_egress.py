@@ -21,6 +21,7 @@ from collections.abc import Iterable
 
 import httpcore
 import httpx
+from typing_extensions import override
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -176,6 +177,7 @@ class PinnedBackend(httpcore.NetworkBackend):
         self.deadline = deadline
         self._inner = httpcore.SyncBackend()
 
+    @override
     def connect_tcp(
         self,
         host: str,
@@ -205,6 +207,7 @@ class PinnedBackend(httpcore.NetworkBackend):
             return _DeadlineStream(stream, self.deadline)
         raise httpcore.ConnectError("Pinned connection failed") from last_error
 
+    @override
     def connect_unix_socket(
         self,
         path: str,
@@ -214,6 +217,7 @@ class PinnedBackend(httpcore.NetworkBackend):
         """Reject local sockets."""
         raise httpcore.ConnectError("Local sockets are not allowed")
 
+    @override
     def sleep(self, seconds: float) -> None:
         """Delegate retry back-off to the default backend."""
         self._inner.sleep(seconds)
@@ -226,6 +230,7 @@ class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
         self.host, self.addresses = _pinned(host, addresses)
         self._inner = httpcore.AnyIOBackend()
 
+    @override
     async def connect_tcp(
         self,
         host: str,
@@ -251,6 +256,7 @@ class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
                 last_error = exc
         raise httpcore.ConnectError("Pinned connection failed") from last_error
 
+    @override
     async def connect_unix_socket(
         self,
         path: str,
@@ -260,6 +266,7 @@ class AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
         """Reject local sockets."""
         raise httpcore.ConnectError("Local sockets are not allowed")
 
+    @override
     async def sleep(self, seconds: float) -> None:
         """Delegate retry back-off to the default backend."""
         await self._inner.sleep(seconds)

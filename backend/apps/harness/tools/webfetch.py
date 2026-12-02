@@ -19,6 +19,7 @@ import httpx
 from bs4 import BeautifulSoup
 from markdownify import ATX, markdownify
 from pydantic import BaseModel, ConfigDict, Field
+from typing_extensions import override
 
 from common.public_egress import (
     NonPublicAddressError,
@@ -175,16 +176,20 @@ class _VisibleTextExtractor(HTMLParser):
         self._skip_depth = 0
         self._parts: list[str] = []
 
+    @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Increment skip depth for chrome tags and anything nested in them."""
+        del attrs  # Visible text does not depend on tag attributes.
         if self._skip_depth > 0 or tag in _SKIP_TEXT_TAGS:
             self._skip_depth += 1
 
+    @override
     def handle_endtag(self, tag: str) -> None:
         """Decrement skip depth on any close while skipping."""
         if self._skip_depth > 0:
             self._skip_depth -= 1
 
+    @override
     def handle_data(self, data: str) -> None:
         """Append text that is not inside a skipped tag."""
         if self._skip_depth == 0:

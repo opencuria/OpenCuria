@@ -38,7 +38,6 @@ class ClaudeModelSpec:
 
     id: str
     name: str
-    sdk_model: str
     context_length: int
     max_output_tokens: int
 
@@ -59,10 +58,10 @@ class ClaudeModelSpec:
 # First-party defaults for the aliases resolved by the pinned CLI 2.1.321:
 # Sonnet/Opus/Haiku 5.5 and Fable 5.2, each with a 1M window and 128K output.
 CLAUDE_MODELS: tuple[ClaudeModelSpec, ...] = (
-    ClaudeModelSpec("sonnet", "Claude Sonnet", "sonnet", 1_000_000, 128_000),
-    ClaudeModelSpec("opus", "Claude Opus", "opus", 1_000_000, 128_000),
-    ClaudeModelSpec("fable", "Claude Fable", "fable", 1_000_000, 128_000),
-    ClaudeModelSpec("haiku", "Claude Haiku", "haiku", 1_000_000, 128_000),
+    ClaudeModelSpec("sonnet", "Claude Sonnet", 1_000_000, 128_000),
+    ClaudeModelSpec("opus", "Claude Opus", 1_000_000, 128_000),
+    ClaudeModelSpec("fable", "Claude Fable", 1_000_000, 128_000),
+    ClaudeModelSpec("haiku", "Claude Haiku", 1_000_000, 128_000),
 )
 
 

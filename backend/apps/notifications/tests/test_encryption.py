@@ -6,10 +6,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from apps.notifications.encryption import (
     ACTIVITY_PADDED_SIZE,
     ALERT_PADDED_SIZE,
-    HEADER_SIZE,
+    RECORD_OVERHEAD,
     RECORD_SIZE,
     b64url_encode,
-    ciphertext_size,
     decode_auth_secret,
     decode_receiver_key,
     encrypt,
@@ -17,6 +16,14 @@ from apps.notifications.encryption import (
 )
 
 from .conftest import unb64url
+
+#: aes128gcm header (RFC 8188 section 2.1): salt, rs, idlen and the sender key.
+HEADER_SIZE = 16 + 4 + 1 + 65
+
+
+def ciphertext_size(padded_size: int) -> int:
+    """Bytes of every message padded to *padded_size*, before base64url."""
+    return HEADER_SIZE + padded_size + RECORD_OVERHEAD
 
 
 def private_key(value: str) -> ec.EllipticCurvePrivateKey:

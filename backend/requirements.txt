@@ -48,6 +48,9 @@ whitenoise>=6.0,<7.0
 
 # Settings & Environment
 pydantic>=2.4,<3.0
+
+# typing.override for Python 3.11 (overrides of framework and protocol methods)
+typing_extensions>=4.4,<5.0
 python-dotenv>=1.2.2,<2.0
 
 # JWT

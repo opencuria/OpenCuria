@@ -23,15 +23,13 @@ class ClaudeRunTeardown:
         transport: Any,
         lease: Any,
         run_error: BaseException | None,
-    ) -> tuple[BaseException | None, bool]:
+    ) -> BaseException | None:
         """Disconnect the CLI and release the desktop lease.
 
-        Returns the cleanup error and whether the lease was released. A
-        cancellation during lease release is swallowed only while a run error
-        is already propagating.
+        Returns the cleanup error. A cancellation during lease release is
+        swallowed only while a run error is already propagating.
         """
         close_error: BaseException | None = None
-        owner_released = False
         try:
             if client is not None:
                 try:
@@ -65,12 +63,10 @@ class ClaudeRunTeardown:
             if lease is not None:
                 try:
                     await asyncio.shield(lease.aclose())
-                    owner_released = True
                     await asyncio.shield(self._notify_owner(lease, "released"))
                 except asyncio.CancelledError:
                     try:
                         await asyncio.shield(lease.aclose())
-                        owner_released = True
                         await asyncio.shield(self._notify_owner(lease, "released"))
                     except BaseException as close_exc:
                         close_error = close_error or close_exc
@@ -85,7 +81,7 @@ class ClaudeRunTeardown:
                         await asyncio.shield(self._notify_owner(lease, "closing"))
                     except Exception:
                         pass
-        return close_error, owner_released
+        return close_error
 
     async def _shield_cancelled_cleanup(self, client: Any) -> None:
         """Bound cleanup, tolerating repeated cancellation without blocking teardown."""

@@ -110,7 +110,6 @@ class CodexEngine:
             "codex_child", default=None
         )
         self.evaluator, self.effort = evaluator, effort
-        self._owner_released = False
         self._running = False
         self._stopping = False
         self.turn_id = ""
@@ -390,7 +389,6 @@ class CodexEngine:
         self.turn_id = ""
         self.status = None
         self._stopping = False
-        self._owner_released = False
         self.invoker.seen.clear()
         schemas = self.invoker.schemas(self.agent, mode, opts)
         plan = plan_tools(
@@ -632,7 +630,6 @@ class CodexEngine:
                 # Runner release confirms all tree members dead even if EOF or
                 # stream close itself failed. No snapshot precedes this fence.
                 await asyncio.wait_for(lease.aclose(), 20)
-                self._owner_released = True
                 try:
                     await asyncio.wait_for(self._owner(lease, "released"), 5)
                 except Exception as exc:

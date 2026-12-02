@@ -301,11 +301,6 @@ def render_skill_catalog(catalog: list[tuple[str, str]]) -> str:
     return "\n".join(lines)
 
 
-def describe_tools_for_prompt(tools: list[ToolSchema] | None) -> list[str]:
-    """Return one-line tool summaries (helper for tests/callers)."""
-    return [f"{schema.name}: {schema.description}" for schema in (tools or [])]
-
-
 __all__: list[str] | Any = [
     "MAX_CONTEXT_FILES",
     "MAX_CONTEXT_FILE_BYTES",
@@ -313,6 +308,5 @@ __all__: list[str] | Any = [
     "ComposedPrompt",
     "LoadedContextFile",
     "compose_system_prompt",
-    "describe_tools_for_prompt",
     "load_project_context",
 ]

@@ -39,6 +39,7 @@ from urllib.parse import urlparse
 import anyio
 import httpcore
 import httpx
+from typing_extensions import override
 
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.runner_streams import validate_workspace_host
@@ -194,6 +195,7 @@ class WorkspaceNetworkBackend(httpcore.AsyncNetworkBackend):
         self._accessor = accessor
         self.opened: list[tuple[str, int, bool, str | None]] = []
 
+    @override
     async def connect_tcp(
         self,
         host: str,
@@ -224,6 +226,7 @@ class WorkspaceNetworkBackend(httpcore.AsyncNetworkBackend):
             timeout=timeout,
         )
 
+    @override
     async def connect_tls(
         self,
         host: str,
@@ -241,6 +244,7 @@ class WorkspaceNetworkBackend(httpcore.AsyncNetworkBackend):
         )
         return WorkspaceNetworkStream(raw, already_tls=True)
 
+    @override
     async def connect_unix_socket(
         self,
         path: str,
@@ -249,6 +253,7 @@ class WorkspaceNetworkBackend(httpcore.AsyncNetworkBackend):
     ) -> WorkspaceNetworkStream:  # pragma: no cover - never used
         raise RuntimeError("unix sockets are not supported for MCP HTTP")
 
+    @override
     async def sleep(self, seconds: float) -> None:
         await anyio.sleep(seconds)
 

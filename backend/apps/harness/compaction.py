@@ -17,9 +17,6 @@ from typing import Any
 from .media.limits import IMAGE_TOKEN_ESTIMATE
 from .providers.base import LLMMessage
 
-#: Reserved headroom hint for future compaction selection (not used in usable).
-COMPACTION_BUFFER = 20_000
-
 #: Cap on resolved max output tokens (matches OpenCode).
 OUTPUT_TOKEN_MAX = 32_000
 

@@ -62,8 +62,6 @@ class Evaluation:
     """Outcome of evaluating one tool invocation."""
 
     decision: Decision
-    matched_rule: str | None = None
-    matched_pattern: str | None = None
     layer: str | None = None
 
 
@@ -189,7 +187,7 @@ class PermissionEvaluator:
             decision = self._lookup("doom_loop", "")
             if decision is not None:
                 return decision
-            return Evaluation(decision=ASK, matched_rule="doom_loop")
+            return Evaluation(decision=ASK)
         if ctx.external_directory:
             decision = self._lookup("external_directory", "")
             if decision is not None:
@@ -245,26 +243,15 @@ class PermissionEvaluator:
                 granular = PermissionEvaluator._match_granular(rule.decision, action)
                 if granular is None:
                     continue
-                decision, pattern = granular
-                matched = Evaluation(
-                    decision=decision,
-                    matched_rule=rule.tool_pattern,
-                    matched_pattern=pattern,
-                    layer=layer,
-                )
+                matched = Evaluation(decision=granular, layer=layer)
             else:
-                matched = Evaluation(
-                    decision=rule.decision,
-                    matched_rule=rule.tool_pattern,
-                    matched_pattern=None,
-                    layer=layer,
-                )
+                matched = Evaluation(decision=rule.decision, layer=layer)
         return matched
 
     @staticmethod
     def _match_granular(
         granular: dict[str, Decision], action: str
-    ) -> tuple[Decision, str] | None:
+    ) -> Decision | None:
         """Apply last-match-wins across granular pattern keys.
 
         ``read``-style actions are full paths while secret patterns
@@ -272,14 +259,14 @@ class PermissionEvaluator:
         its basename are tried (OpenCode parity: ``.env`` matches
         ``/workspace/.env``).
         """
-        matched: tuple[Decision, str] | None = None
+        matched: Decision | None = None
         candidates = [action]
         basename = action.rsplit("/", 1)[-1]
         if basename and basename != action:
             candidates.append(basename)
         for pattern, decision in granular.items():
             if any(_matches(pattern, candidate) for candidate in candidates):
-                matched = (decision, pattern)
+                matched = decision
         return matched
 
 

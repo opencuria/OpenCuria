@@ -14,6 +14,7 @@ from urllib.parse import quote_plus, urlparse
 import httpx
 from asgiref.sync import sync_to_async
 from django.utils import timezone
+from typing_extensions import override
 
 from apps.credentials.exceptions import McpOAuthUnauthorizedError, OAuthError
 from apps.credentials.models import Credential, McpOAuthAuthorizationState
@@ -432,6 +433,7 @@ class McpOAuthHTTPAuth(httpx.Auth):
             parsed.port or 443,
         )
 
+    @override
     async def async_auth_flow(self, request):
         url = request.url
         if (

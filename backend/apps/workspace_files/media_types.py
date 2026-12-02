@@ -162,4 +162,3 @@ def media_type(name: str) -> MediaType:
 
 
 ARCHIVE_TYPE = MediaType("binary", "application/gzip", False)
-THUMBNAIL_TYPE = MediaType("image", "image/jpeg", True)

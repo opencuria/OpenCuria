@@ -254,4 +254,3 @@ class ProviderAdapter(abc.ABC):
                 response failures.
         """
         raise NotImplementedError
-        yield Delta()  # pragma: no cover - keeps the method an iterator

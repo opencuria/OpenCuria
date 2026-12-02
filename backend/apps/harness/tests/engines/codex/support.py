@@ -374,7 +374,7 @@ async def fixture_run(
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
     port = site._server.sockets[0].getsockname()[1]
-    accessor = LocalAccessor(tmp_path / "workspace")
+    accessor = local = LocalAccessor(tmp_path / "workspace")
     if execution_environment is not None:
         from apps.harness.access.environment import ExecutionEnvironmentAccessor
 
@@ -442,7 +442,8 @@ async def fixture_run(
         if cancel_on_native:
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(owner, 35)
-            assert engine._owner_released
+            # The owner lease was released: every Codex process tree is gone.
+            assert all(s.process.returncode is not None for s in local.streams)
             confirmed = engine.terminal.is_set() and engine.status in {
                 "interrupted",
                 "completed",

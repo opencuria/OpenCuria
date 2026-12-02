@@ -770,6 +770,58 @@ name = "private modules stay in their package"
 type = "private_modules"
 ignore_imports = ["apps.*.tests.** -> apps.**"]
 
+[tool.vulture]
+# Dead code in production modules; tests are excluded, so code only tests use
+# is reported. Declarative modules that frameworks read by name are excluded:
+# ORM models, API schemas, admin registrations, settings and migrations.
+paths = ["apps", "common", "config", "manage.py"]
+exclude = [
+  "*/tests/*",
+  "*/migrations/*",
+  "*/models.py",
+  "*/models/*",
+  "*/schemas.py",
+  "*/schemas/*",
+  "*/admin.py",
+  "*/config/settings/*",
+]
+min_confidence = 60
+# Entry points registered by decorator: Ninja routes and exception handlers,
+# Django signal receivers and admin registrations, Socket.IO handlers, MCP
+# tools and server handlers, pydantic validators, and overrides of base-class
+# or protocol methods (typing_extensions.override).
+ignore_decorators = [
+  "@*.get", "@*.post", "@*.put", "@*.patch", "@*.delete", "@*.api_operation",
+  "@*.exception_handler",
+  "@receiver", "@admin.register", "@admin.display", "@admin.action",
+  "@*.on", "@*.event",
+  "@tool", "@*.list_tools", "@*.call_tool",
+  "@field_validator", "@model_validator",
+  "@override",
+]
+# Names frameworks look up: AppConfig subclasses, MIDDLEWARE classes,
+# management commands, the URL and ASGI roots, pydantic model_config, Ninja's
+# APIKeyHeader.param_name, httpx.Auth flags, the httpcore pool replaced inside
+# httpx transports, Django's connection close_at, and runner result/reply
+# handlers dispatched by name (RESULT_METHODS, RUNNER_REPLY_METHODS).
+# Then data that only reflection reads: model fields written on instances and
+# read through ORM lookups and API schemas, and fields serialized by schema or
+# asdict (license view keys, file link URLs, push message dates, question
+# tool arguments).
+ignore_names = [
+  "*Config", "*Middleware", "default_auto_field", "verbose_name", "ready",
+  "Command", "help", "handle", "add_arguments",
+  "urlpatterns", "application",
+  "model_config",
+  "param_name",
+  "requires_request_body", "requires_response_body",
+  "_pool", "close_at",
+  "handle_*",
+  "build_task", "connected_at", "disconnected_at", "is_deleted", "lifecycle_error",
+  "pending_generation", "resolved_at", "revoked_account_id",
+  "dismissal_date", "download_url", "multiple", "product_keys", "stale_date",
+]
+
 [tool.deptry]
 # Runtime dependencies are requirements.txt, test and lint tools
 # requirements-dev.txt (which includes requirements.txt first). Production

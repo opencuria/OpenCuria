@@ -33,9 +33,7 @@ Permission design (OpenCode-like defaults):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
-
-AgentMode = Literal["primary", "subagent", "hidden"]
+from typing import Any
 
 #: Sentinel for ``model_override``: use the org's small/cheap model.
 SMALL_MODEL = "small"
@@ -101,7 +99,6 @@ class AgentDefinition:
     permissions: dict[str, Any] = field(default_factory=dict)
     model_override: str | None = None
     steps: int | None = None
-    color: str = "gray"
 
     def __post_init__(self) -> None:
         """Validate mode and step budget."""
@@ -133,7 +130,6 @@ AGENT_DEFINITIONS: dict[str, AgentDefinition] = {
             "concise."
         ),
         permissions={"*": "allow"},
-        color="blue",
     ),
     "plan": AgentDefinition(
         name="plan",
@@ -159,7 +155,6 @@ AGENT_DEFINITIONS: dict[str, AgentDefinition] = {
             "edit": "ask",
             "write": "ask",
         },
-        color="amber",
     ),
     "general": AgentDefinition(
         name="general",
@@ -175,7 +170,6 @@ AGENT_DEFINITIONS: dict[str, AgentDefinition] = {
             "changes."
         ),
         permissions={"*": "allow", **QUESTION_DENY},
-        color="cyan",
     ),
     "explore": AgentDefinition(
         name="explore",
@@ -201,7 +195,6 @@ AGENT_DEFINITIONS: dict[str, AgentDefinition] = {
             "bash": dict(EXPLORE_BASH_RULES),
             **QUESTION_DENY,
         },
-        color="green",
     ),
     "title": AgentDefinition(
         name="title",
@@ -215,7 +208,6 @@ AGENT_DEFINITIONS: dict[str, AgentDefinition] = {
         ),
         permissions={"*": "deny", **QUESTION_DENY},
         model_override=SMALL_MODEL,
-        color="gray",
     ),
     "summary": AgentDefinition(
         name="summary",
@@ -232,7 +224,6 @@ AGENT_DEFINITIONS: dict[str, AgentDefinition] = {
         ),
         permissions={"*": "deny", **QUESTION_DENY},
         model_override=SMALL_MODEL,
-        color="gray",
     ),
     "commit_message": AgentDefinition(
         name="commit_message",
@@ -247,7 +238,6 @@ AGENT_DEFINITIONS: dict[str, AgentDefinition] = {
         ),
         permissions={"*": "deny", **QUESTION_DENY},
         model_override=SMALL_MODEL,
-        color="gray",
     ),
     "compaction": AgentDefinition(
         name="compaction",
@@ -268,7 +258,6 @@ AGENT_DEFINITIONS: dict[str, AgentDefinition] = {
             "Respond in the same language as the conversation."
         ),
         permissions={"*": "deny", **QUESTION_DENY},
-        color="magenta",
     ),
     "computeruse": AgentDefinition(
         name="computeruse",
@@ -287,7 +276,6 @@ AGENT_DEFINITIONS: dict[str, AgentDefinition] = {
             "mcp_computer-use_cua_repl_js_reset": "allow",
         },
         steps=15,
-        color="purple",
     ),
 }
 

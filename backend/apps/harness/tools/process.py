@@ -17,6 +17,7 @@ from apps.harness.access.base import (
     validate_harness_env,
 )
 from apps.harness.access.guest import LINUX_GUEST, GuestPlatform, guest_of
+from apps.runners.enums import ProcessKind
 
 from .base import Tool, ToolContext, ToolError, ToolResult
 
@@ -150,7 +151,7 @@ class ProcessStartTool(Tool):
             env = validate_harness_env(args.env or {})
         except ValueError as exc:
             raise ToolError(str(exc), tool=self.name) from exc
-        kind = "persistent" if args.for_user else "temp"
+        kind = ProcessKind.PERSISTENT if args.for_user else ProcessKind.TEMP
         try:
             record = await ctx.accessor.process_start(
                 args.command,
