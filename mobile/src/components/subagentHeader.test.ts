@@ -7,6 +7,16 @@ function session(
   overrides: Partial<HarnessSession> = {},
 ): HarnessSession {
   return {
+    summary: "",
+    reasoning_effort: "",
+    skill_ids: [],
+    unread: false,
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: "",
+    parent_id: null,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
     id,
     workspace_id: "workspace",
     title: id,

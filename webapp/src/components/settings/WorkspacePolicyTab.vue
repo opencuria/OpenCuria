@@ -14,7 +14,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import SettingsSection from './SettingsSection.vue'
 import { useAutosave } from '@/composables/useAutosave'
 import AutosaveStatus from './AutosaveStatus.vue'
-import type { Organization } from '@opencuria/client/types/account'
+import type { OrganizationDetail } from '@opencuria/client/types/account'
 import { formatMinutesAsDuration } from '@opencuria/chat-core/workspaceLifecycle'
 
 const authStore = useAuthStore()
@@ -22,7 +22,7 @@ const activeOrganizationId = computed(() => authStore.activeOrganizationId)
 
 const loading = ref(true)
 const error = ref<string | null>(null)
-const organizationSettings = ref<Organization | null>(null)
+const organizationSettings = ref<OrganizationDetail | null>(null)
 const autoStopEnabled = ref(false)
 const autoStopTimeoutMinutes = ref<string | number>(240)
 const imageVersionsToKeep = ref<string | number>(2)

@@ -401,7 +401,7 @@ async function rebuild(definition: string) {
             :generations="visibleGenerations"
             :topology="visibleTopology"
             :selected-key="presentationSelectedKey"
-            :vm-metrics="freshMetrics?.vm_metrics"
+            :vm-metrics="freshMetrics?.vm_metrics ?? undefined"
             :metrics-timestamp="freshMetrics?.timestamp"
             @select="selectNode"
           />

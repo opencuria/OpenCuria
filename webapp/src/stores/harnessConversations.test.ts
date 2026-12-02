@@ -22,6 +22,10 @@ const listMock = vi.mocked(listHarnessConversations)
 
 function makeConversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {
   return {
+    harness_id: 'native',
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: '',
     session_id: 'session-1',
     workspace_id: 'ws-1',
     workspace_name: 'Workspace One',

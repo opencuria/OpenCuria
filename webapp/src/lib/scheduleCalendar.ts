@@ -4,11 +4,7 @@
  * into series blocks, overlap columns, and drag-to-reschedule for one-time
  * and set-time schedules.
  */
-import type {
-  ScheduledTask,
-  ScheduledTaskInput,
-  ScheduledTaskRun,
-} from '@opencuria/chat-core/scheduledTasks'
+import type { ScheduledTask, ScheduledTaskRun } from '@opencuria/chat-core/scheduledTasks'
 import type { ScheduleDraft, ScheduleFields } from '@opencuria/chat-core/scheduleDrafts'
 import { cronOccurrencesBetween, formatClock, zonedParts } from '@opencuria/chat-core/scheduleCron'
 import { onceOccurrence } from '@opencuria/chat-core/scheduledTasks'
@@ -54,10 +50,9 @@ export interface CalendarBlock {
   inset: boolean
 }
 
-export type SchedulePatch = Pick<
-  ScheduledTaskInput,
-  'recurrence' | 'weekdays' | 'local_time' | 'cron_expression' | 'run_date'
->
+/** A schedule change, applied to the shown task until the server confirms it. */
+export type SchedulePatch = Pick<ScheduledTask, 'recurrence' | 'weekdays' | 'local_time'> &
+  Partial<Pick<ScheduledTask, 'cron_expression' | 'run_date'>>
 
 /**
  * A calendar date without a time zone, stored as 00:00 UTC of that date so

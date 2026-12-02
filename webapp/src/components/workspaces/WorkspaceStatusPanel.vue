@@ -60,19 +60,22 @@ const diskAgeLabel = computed(() => {
   return `Storage measured ${formatRelativeTime(usage.observed_at)}`
 })
 
+// The runner reports each counter only when it could read it.
 const memory = computed(() => {
-  const metric = vmMetrics.value
-  if (!metric || metric.ram_total_bytes <= 0) return null
-  const percent = (metric.ram_used_bytes / metric.ram_total_bytes) * 100
+  const used = vmMetrics.value?.ram_used_bytes
+  const total = vmMetrics.value?.ram_total_bytes
+  if (used === undefined || total === undefined || total <= 0) return null
+  const percent = (used / total) * 100
   return {
     percent,
     level: usageLevel(percent),
-    label: `${formatStorageBytes(metric.ram_used_bytes)} of ${formatStorageBytes(metric.ram_total_bytes)}`,
+    label: `${formatStorageBytes(used)} of ${formatStorageBytes(total)}`,
   }
 })
-const cpuPercent = computed(() =>
-  vmMetrics.value ? Math.round(vmMetrics.value.cpu_usage_percent) : null,
-)
+const cpuPercent = computed(() => {
+  const cpu = vmMetrics.value?.cpu_usage_percent
+  return cpu === undefined ? null : Math.round(cpu)
+})
 
 const allocation = computed(() => {
   const { qemu_vcpus, qemu_memory_mb, qemu_disk_size_gb } = props.workspace

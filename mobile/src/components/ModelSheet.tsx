@@ -49,7 +49,7 @@ export function modelSheetEngines(
       item.modes.includes(value),
     ),
     disabled: !item.connected,
-    note: item.connected ? undefined : "Not connected",
+    ...(item.connected ? {} : { note: "Not connected" }),
   }));
 }
 
@@ -261,8 +261,10 @@ export function ModelSheet({
                 actions: engines.map((item) => ({
                   id: item.id,
                   title: item.name,
-                  subtitle: item.note,
-                  disabled: item.disabled,
+                  ...(item.note === undefined ? {} : { subtitle: item.note }),
+                  ...(item.disabled === undefined
+                    ? {}
+                    : { disabled: item.disabled }),
                   selected: item.id === engine,
                 })),
                 onSelect: selectEngine,

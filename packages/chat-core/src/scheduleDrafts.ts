@@ -21,7 +21,6 @@ import {
   nextDateAt,
   onceOccurrence,
   type ScheduledTask,
-  type ScheduledTaskInput,
 } from "./scheduledTasks";
 
 /** Stored schedule fields of a task. */
@@ -403,12 +402,7 @@ export function upcomingScheduleRuns(
 }
 
 /** API fields for a draft; a single daily time keeps the classic format. */
-export function schedulePayload(
-  draft: ScheduleDraft,
-): Pick<
-  ScheduledTaskInput,
-  "recurrence" | "weekdays" | "local_time" | "cron_expression" | "run_date"
-> {
+export function schedulePayload(draft: ScheduleDraft): ScheduleFields {
   if (draft.mode === "once") {
     return {
       recurrence: "once",

@@ -19,6 +19,10 @@ const workspace = (id: string, status = "running"): Workspace =>
   ({ id, name: id, status, runner_online: true }) as Workspace;
 const chats = (id: string, count: number): HarnessConversation[] =>
   Array.from({ length: count }, (_, index) => ({
+    harness_id: "native",
+    reasoning_effort: "",
+    manual_unread: false,
+    attention_kind: "",
     session_id: `${id}-${index + 1}`,
     workspace_id: id,
     workspace_name: id,

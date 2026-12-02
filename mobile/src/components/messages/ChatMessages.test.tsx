@@ -169,6 +169,16 @@ describe("ChatMessages", () => {
           messages={[message([part("reply", "text", "Answer", 0)])]}
           sessions={[
             {
+              summary: "",
+              reasoning_effort: "",
+              skill_ids: [],
+              unread: false,
+              manual_unread: false,
+              needs_attention: false,
+              attention_kind: "",
+              parent_id: null,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
               id: "s1",
               workspace_id: "w1",
               title: "Chat",
@@ -464,6 +474,15 @@ describe("ChatMessages", () => {
             ]}
             sessions={[
               {
+                summary: "",
+                reasoning_effort: "",
+                skill_ids: [],
+                unread: false,
+                manual_unread: false,
+                needs_attention: false,
+                attention_kind: "",
+                created_at: "2026-01-01T00:00:00Z",
+                updated_at: "2026-01-01T00:00:00Z",
                 id: "child",
                 workspace_id: "workspace-1",
                 parent_id: "s1",

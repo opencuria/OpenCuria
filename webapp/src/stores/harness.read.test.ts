@@ -22,6 +22,13 @@ const markReadMock = vi.mocked(markHarnessSessionRead)
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
+    summary: '',
+    skill_ids: [],
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: '',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
     id: 'session-1',
     workspace_id: 'ws-1',
     harness_id: 'native',
@@ -51,6 +58,10 @@ describe('harness store read tracking', () => {
     store.sessions = [makeSession({ status: 'idle', unread: true })]
     conversations.conversations = [
       {
+        harness_id: 'native',
+        manual_unread: false,
+        needs_attention: false,
+        attention_kind: '',
         session_id: 'session-1',
         workspace_id: 'ws-1',
         workspace_name: 'Workspace One',
@@ -78,6 +89,10 @@ describe('harness store read tracking', () => {
     store.sessions = [makeSession({ status: 'idle', unread: true })]
     conversations.conversations = [
       {
+        harness_id: 'native',
+        manual_unread: false,
+        needs_attention: false,
+        attention_kind: '',
         session_id: 'session-1',
         workspace_id: 'ws-1',
         workspace_name: 'Workspace One',
@@ -162,6 +177,10 @@ describe('harness store read tracking', () => {
     const conversations = useHarnessConversationStore()
     conversations.conversations = [
       {
+        harness_id: 'native',
+        manual_unread: false,
+        needs_attention: false,
+        attention_kind: '',
         session_id: 'session-1',
         workspace_id: 'ws-1',
         workspace_name: 'Workspace One',

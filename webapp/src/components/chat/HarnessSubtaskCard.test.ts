@@ -99,6 +99,15 @@ describe('HarnessSubtaskCard', () => {
   it('leaves an unlinked subtask disabled even when a matching child exists', async () => {
     useHarnessStore().sessions = [
       {
+        summary: '',
+        reasoning_effort: '',
+        skill_ids: [],
+        unread: false,
+        manual_unread: false,
+        needs_attention: false,
+        attention_kind: '',
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
         id: 'session-child',
         workspace_id: 'workspace-1',
         harness_id: 'native',

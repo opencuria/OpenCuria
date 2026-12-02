@@ -72,7 +72,10 @@ const actions = computed(() =>
 )
 const primary = computed(() => actions.value.find((action) => action.kind === 'primary') ?? null)
 const menu = computed(() => actions.value.filter((action) => action !== primary.value))
-const versions = computed(() => props.build?.versions ?? [])
+// Only listed builds carry their versions; create/update responses do not.
+const versions = computed(() =>
+  props.build && 'versions' in props.build ? props.build.versions : [],
+)
 </script>
 
 <template>

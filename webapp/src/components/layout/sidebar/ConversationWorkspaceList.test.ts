@@ -66,6 +66,11 @@ function workspace(id: string, overrides: Partial<Workspace> = {}): Workspace {
 
 function chats(workspaceId: string, count: number): HarnessConversation[] {
   return Array.from({ length: count }, (_, index) => ({
+    harness_id: 'native',
+    reasoning_effort: '',
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: '',
     session_id: `${workspaceId}-${index}`,
     workspace_id: workspaceId,
     workspace_name: workspaceId,

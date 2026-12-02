@@ -5,6 +5,15 @@ import type { HarnessConversation, HarnessSession } from '@opencuria/chat-core/h
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
   return {
+    summary: '',
+    reasoning_effort: '',
+    skill_ids: [],
+    unread: false,
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: '',
+    parent_id: null,
+    created_at: '2026-01-01T00:00:00Z',
     id: 'session-1',
     workspace_id: 'workspace-1',
     harness_id: 'native',
@@ -22,6 +31,11 @@ function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
 
 function makeConversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {
   return {
+    harness_id: 'native',
+    reasoning_effort: '',
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: '',
     session_id: 'session-1',
     workspace_id: 'workspace-1',
     workspace_name: 'Workspace One',

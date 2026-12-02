@@ -42,6 +42,11 @@ const NOW = new Date('2026-03-15T15:00:00').getTime()
 
 function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {
   return {
+    harness_id: 'native',
+    reasoning_effort: '',
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: '',
     session_id: 's-1',
     workspace_id: 'ws-1',
     workspace_name: 'Alpha',

@@ -75,7 +75,7 @@ export function createActions(
     const notifications = useNotificationStore()
     if (isWorkspaceTransitioning(id)) return false
 
-    if (data.name !== undefined && !data.name.trim()) {
+    if (data.name != null && !data.name.trim()) {
       if (opts.notify !== false) {
         notifications.error('Update failed', 'Workspace name must not be empty.')
       }
@@ -84,7 +84,7 @@ export function createActions(
 
     try {
       const payload: WorkspaceUpdateInput = {
-        ...(data.name !== undefined ? { name: data.name.trim() } : {}),
+        ...(data.name != null ? { name: data.name.trim() } : {}),
         ...(data.credential_ids !== undefined ? { credential_ids: data.credential_ids } : {}),
         ...(data.plugin_ids !== undefined ? { plugin_ids: data.plugin_ids } : {}),
         ...(data.qemu_vcpus !== undefined ? { qemu_vcpus: data.qemu_vcpus } : {}),

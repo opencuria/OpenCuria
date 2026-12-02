@@ -41,6 +41,15 @@ const user: AuthUser = {
 
 function session(id: string, parentId: string | null = null): HarnessSession {
   return {
+    summary: "",
+    reasoning_effort: "",
+    skill_ids: [],
+    unread: false,
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: "",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
     id,
     workspace_id: "ws-1",
     parent_id: parentId,
@@ -76,6 +85,11 @@ function transcript(
 
 function conversation(id: string): HarnessConversation {
   return {
+    harness_id: "native",
+    reasoning_effort: "",
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: "",
     session_id: id,
     workspace_id: "ws-1",
     workspace_name: "dev",

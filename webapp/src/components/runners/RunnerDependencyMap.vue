@@ -202,20 +202,26 @@ function observationRecent(node: RunnerTopologyNode) {
 function vmSample(node: RunnerTopologyNode) {
   if (node.column !== 0 || !node.resource || !node.workspace || node.resource.state !== 'running')
     return
+  // The runner reports each counter only when it could read it.
   const sample = props.vmMetrics?.[node.workspace.id]
+  const cpu = sample?.cpu_usage_percent
+  const used = sample?.ram_used_bytes
+  const total = sample?.ram_total_bytes
   if (
-    !sample ||
-    !Number.isFinite(sample.cpu_usage_percent) ||
-    sample.cpu_usage_percent < 0 ||
-    sample.cpu_usage_percent > 100 ||
-    !Number.isFinite(sample.ram_used_bytes) ||
-    !Number.isFinite(sample.ram_total_bytes) ||
-    sample.ram_total_bytes <= 0 ||
-    sample.ram_used_bytes < 0 ||
-    sample.ram_used_bytes > sample.ram_total_bytes
+    cpu === undefined ||
+    used === undefined ||
+    total === undefined ||
+    !Number.isFinite(cpu) ||
+    cpu < 0 ||
+    cpu > 100 ||
+    !Number.isFinite(used) ||
+    !Number.isFinite(total) ||
+    total <= 0 ||
+    used < 0 ||
+    used > total
   )
     return
-  return sample
+  return { cpu_usage_percent: cpu, ram_used_bytes: used, ram_total_bytes: total }
 }
 </script>
 

@@ -235,7 +235,7 @@ export function ProvidersPage(): React.JSX.Element {
               (model) => edit({ speech_model: model }),
               (voice.data?.models ?? []).map((model) => ({
                 ...model,
-                provider: model.id.split("/")[0],
+                provider: model.id.split("/")[0] ?? "",
                 reasoning_efforts: [],
                 default_effort: "",
                 supports_tools: false,

@@ -15,6 +15,17 @@ import * as workspacesApi from '@/services/workspaces.api'
 import { useWorkspaceStore } from './workspaces'
 import { useNotificationStore } from './notifications'
 
+const PROCESS_STATUSES: readonly string[] = [
+  'running',
+  'exited',
+  'killed',
+  'failed',
+] satisfies WorkspaceProcess['status'][]
+
+function isProcessStatus(value: string): value is WorkspaceProcess['status'] {
+  return PROCESS_STATUSES.includes(value)
+}
+
 export const useProcessesStore = defineStore('processes', () => {
   // --- State ---
   const processesByWorkspace = ref<Record<string, WorkspaceProcess[]>>({})
@@ -284,7 +295,8 @@ export const useProcessesStore = defineStore('processes', () => {
     if (idx >= 0) {
       recordProcessMutation(event.workspace_id, event.process_id)
       const current = list[idx]!
-      const nextStatus = event.status
+      // The realtime event names the status as text; keep known states only.
+      const nextStatus = isProcessStatus(event.status) ? event.status : current.status
       const next = {
         ...current,
         status: nextStatus,

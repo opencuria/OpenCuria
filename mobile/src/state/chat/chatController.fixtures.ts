@@ -26,6 +26,12 @@ export function session(
   options: Partial<HarnessSession> = {},
 ): HarnessSession {
   return {
+    summary: "",
+    skill_ids: [],
+    needs_attention: false,
+    attention_kind: "",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
     id,
     workspace_id: options.workspace_id ?? "workspace-a",
     parent_id: options.parent_id ?? null,

@@ -54,6 +54,11 @@ const workspaceStore = {
 }
 
 const defaultConversation: HarnessConversation = {
+  harness_id: 'native',
+  reasoning_effort: '',
+  manual_unread: false,
+  needs_attention: false,
+  attention_kind: '',
   session_id: 's-1',
   workspace_id: 'ws-1',
   workspace_name: 'Alpha',

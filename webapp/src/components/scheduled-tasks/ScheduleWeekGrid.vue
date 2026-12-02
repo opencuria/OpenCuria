@@ -136,7 +136,7 @@ const STATUS_RANK = ['error', 'interrupted', 'running', 'claimed', 'skipped', 's
 
 function runStatus(block: CalendarBlock): string | null {
   if (block.kind !== 'run') return null
-  const statuses = block.occurrences.map((item) => item.run?.status ?? '')
+  const statuses: string[] = block.occurrences.map((item) => item.run?.status ?? '')
   return STATUS_RANK.find((status) => statuses.includes(status)) ?? statuses[0] ?? null
 }
 

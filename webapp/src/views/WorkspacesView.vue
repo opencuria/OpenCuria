@@ -37,9 +37,11 @@ function toPercent(used: number, total: number): number {
 // Disk fullness is shown by the card's own storage meter (guest filesystem);
 // VM disk metrics only describe the host-side overlay allocation.
 function isVmMetricWarning(metric: VmSystemMetrics): boolean {
+  // Missing counters (the runner could not read them) never warn.
   return (
-    metric.cpu_usage_percent >= VM_WARNING_THRESHOLD_PERCENT ||
-    toPercent(metric.ram_used_bytes, metric.ram_total_bytes) >= VM_WARNING_THRESHOLD_PERCENT
+    (metric.cpu_usage_percent ?? 0) >= VM_WARNING_THRESHOLD_PERCENT ||
+    toPercent(metric.ram_used_bytes ?? 0, metric.ram_total_bytes ?? 0) >=
+      VM_WARNING_THRESHOLD_PERCENT
   )
 }
 

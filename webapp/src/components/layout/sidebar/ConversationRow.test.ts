@@ -20,6 +20,11 @@ const dropdownStubs = {
 
 function makeConversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {
   return {
+    harness_id: 'native',
+    reasoning_effort: '',
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: '',
     session_id: 's-1',
     workspace_id: 'ws-1',
     workspace_name: 'Alpha',

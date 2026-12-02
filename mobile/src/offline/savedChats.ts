@@ -64,6 +64,7 @@ export function savedConversations(chats: SavedChat[]): HarnessConversation[] {
             unread: false,
             manual_unread: false,
             needs_attention: false,
+            attention_kind: "" as const,
           },
         ]
       : [],
@@ -132,6 +133,9 @@ export function conversationFromSession(
     model: session.model,
     reasoning_effort: session.reasoning_effort,
     unread: false,
+    manual_unread: false,
+    needs_attention: false,
+    attention_kind: "",
     updated_at: at,
     last_message_at: at,
   };
