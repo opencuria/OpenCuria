@@ -8,8 +8,9 @@ import {
   snapEffort,
   type ProviderModel,
 } from '@opencuria/chat-core/harnessModels'
+import { buildProviderModel } from '@opencuria/chat-core/harnessModels.fixtures'
 
-const withEffort: ProviderModel = {
+const withEffort: ProviderModel = buildProviderModel({
   id: 'openrouter/think',
   name: 'Think',
   provider: 'openrouter',
@@ -18,18 +19,14 @@ const withEffort: ProviderModel = {
   supports_tools: true,
   context_length: 128_000,
   max_output_tokens: 16_384,
-}
+})
 
-const plain: ProviderModel = {
+const plain: ProviderModel = buildProviderModel({
   id: 'chatgpt/plain',
   name: 'Plain',
   provider: 'chatgpt',
-  reasoning_efforts: [],
-  default_effort: '',
   supports_tools: true,
-  context_length: 0,
-  max_output_tokens: 0,
-}
+})
 
 describe('harnessModels', () => {
   it('snaps unsupported effort to the model default', () => {

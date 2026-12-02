@@ -8,6 +8,7 @@ import type {
 } from "@opencuria/chat-core/harness";
 import type { HarnessTimeline } from "@opencuria/client/types/harness";
 import type { ChatController } from "./chatController";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 
 /** Sessions, timelines and a fake client shared by the ChatController tests. */
 
@@ -25,29 +26,19 @@ export function session(
   id: string,
   options: Partial<HarnessSession> = {},
 ): HarnessSession {
-  return {
-    summary: "",
-    skill_ids: [],
-    needs_attention: false,
-    attention_kind: "",
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
+  return buildHarnessSession({
     id,
     workspace_id: options.workspace_id ?? "workspace-a",
     parent_id: options.parent_id ?? null,
-    harness_id: "native",
     title: id,
-    mode: "build",
     agent_name: options.agent_name ?? "build",
     model: options.model ?? "model-v1",
     reasoning_effort: "medium",
     status: options.status ?? "idle",
     unread: options.unread ?? false,
     manual_unread: options.manual_unread ?? false,
-    cost: 0,
-    tokens: {},
     ...options,
-  };
+  });
 }
 
 export function message(

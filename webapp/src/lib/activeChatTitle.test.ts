@@ -2,31 +2,14 @@ import { describe, expect, it } from 'vitest'
 
 import { resolveActiveChatTitle } from '@/lib/activeChatTitle'
 import type { HarnessConversation, HarnessSession } from '@opencuria/chat-core/harness'
+import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
-  return {
-    summary: '',
-    reasoning_effort: '',
-    skill_ids: [],
-    unread: false,
-    manual_unread: false,
-    needs_attention: false,
-    attention_kind: '',
-    parent_id: null,
-    created_at: '2026-01-01T00:00:00Z',
-    id: 'session-1',
-    workspace_id: 'workspace-1',
-    harness_id: 'native',
+  return buildHarnessSession({
     title: 'The full initial prompt',
-    mode: 'build',
-    agent_name: 'build',
-    model: '',
-    status: 'idle',
-    cost: 0,
-    tokens: {},
     updated_at: '2026-10-27T10:00:00.000Z',
     ...overrides,
-  }
+  })
 }
 
 function makeConversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {

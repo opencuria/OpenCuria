@@ -6,29 +6,21 @@ import { useNotificationStore } from '@/stores/notifications'
 import PublicKeyDialog from './PublicKeyDialog.vue'
 import type { Credential } from '@opencuria/client/types/credentials'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
 
 const credentialStore = vi.hoisted(() => ({ getPublicKey: vi.fn() }))
 vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => credentialStore }))
 
-const credential: Credential = {
+const credential: Credential = buildCredential({
   id: 'cred-1',
   name: 'SSH key',
-  scope: 'personal',
   service_id: 'svc-1',
   service_name: 'GitHub',
   service_slug: 'github',
   credential_type: 'ssh_key',
-  env_var_name: '',
-  target_path: '',
   has_public_key: true,
   created_by_id: 1,
-  created_at: '2026-01-01T00:00:00Z',
-  updated_at: '2026-01-01T00:00:00Z',
-  oauth_connected: false,
-  oauth_status: '',
-  oauth_reconnect_required: false,
-  oauth_expires_at: null,
-}
+})
 
 describe('PublicKeyDialog copy controls', () => {
   beforeEach(() => {

@@ -24,6 +24,7 @@ import {
   buildScheduledTask,
   buildScheduledTaskRun,
 } from "@opencuria/chat-core/scheduledTasks.fixtures";
+import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -38,18 +39,19 @@ const NOW = new Date(2026, 10, 3, 11, 0);
 const at = (day: number, hour: number, minute = 0) =>
   new Date(2026, 10, day, hour, minute).toISOString();
 
-function workspace(id: string, name: string, status = "running"): Workspace {
-  return {
+function workspace(
+  id: string,
+  name: string,
+  status: Workspace["status"] = "running",
+): Workspace {
+  return buildWorkspace({
     id,
     name,
     status,
     runner_id: "runner",
-    active_operation: null,
-    runner_online: true,
-    has_active_session: false,
     created_at: at(1, 9),
     updated_at: at(1, 9),
-  } as Workspace;
+  });
 }
 
 const billing = workspace("ws-billing", "billing-service");

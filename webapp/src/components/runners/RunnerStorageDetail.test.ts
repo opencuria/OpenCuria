@@ -12,6 +12,7 @@ import RunnerStorageDetail from './RunnerStorageDetail.vue'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import { buildRunnerTopology } from '@/lib/runnerTopology'
 import {
+  buildRunner,
   buildStorageGeneration,
   buildStorageRuntime,
 } from '@opencuria/client/types/runners.fixtures'
@@ -111,28 +112,19 @@ function resource(patch: Partial<RunnerStorageResource> = {}): RunnerStorageReso
     ...patch,
   }
 }
-const runner: Runner = {
+const runner: Runner = buildRunner({
   id: 'r',
-  name: 'Runner',
   status: 'offline',
-  qemu_min_vcpus: 1,
-  qemu_max_vcpus: 8,
-  qemu_default_vcpus: 2,
   qemu_min_memory_mb: 512,
   qemu_max_memory_mb: 8192,
   qemu_default_memory_mb: 2048,
   qemu_min_disk_size_gb: 1,
   qemu_max_disk_size_gb: 100,
-  qemu_default_disk_size_gb: 20,
-  qemu_max_active_vcpus: null,
-  qemu_max_active_memory_mb: null,
-  qemu_max_active_disk_size_gb: null,
   organization_id: 'org',
   connected_at: null,
-  disconnected_at: null,
   created_at: '2026-10-01',
   updated_at: '2026-10-01',
-}
+})
 let w: VueWrapper
 beforeEach(() => {
   vi.resetAllMocks()

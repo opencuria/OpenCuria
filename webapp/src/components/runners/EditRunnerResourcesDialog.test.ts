@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
 import type { Runner } from '@opencuria/client/types/runners'
+import { buildRunner } from '@opencuria/client/types/runners.fixtures'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -24,7 +25,7 @@ vi.mock('@/services/runners.api', () => ({
 }))
 
 function makeRunner(overrides: Partial<Runner> = {}): Runner {
-  return {
+  return buildRunner({
     id: overrides.id ?? 'runner-1',
     name: overrides.name ?? 'Runner',
     status: overrides.status ?? 'online',
@@ -45,7 +46,7 @@ function makeRunner(overrides: Partial<Runner> = {}): Runner {
     qemu_max_active_disk_size_gb: overrides.qemu_max_active_disk_size_gb ?? null,
     created_at: overrides.created_at ?? '2026-04-01T10:00:00.000Z',
     updated_at: overrides.updated_at ?? '2026-04-01T10:00:00.000Z',
-  }
+  })
 }
 
 type DialogVm = typeof EditRunnerResourcesDialog extends never

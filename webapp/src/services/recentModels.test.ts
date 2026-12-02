@@ -16,6 +16,7 @@ import {
 import * as harnessApi from '@/services/harness.api'
 import type { RecentModelUsage } from '@opencuria/client/types/harness'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
+import { buildProviderModel } from '@opencuria/chat-core/harnessModels.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -27,7 +28,7 @@ const listMock = vi.mocked(harnessApi.listRecentModels)
 const saveMock = vi.mocked(harnessApi.saveRecentModel)
 
 function catalogModel(id: string): ProviderModel {
-  return {
+  return buildProviderModel({
     id,
     name: id,
     provider: 'openrouter',
@@ -36,7 +37,7 @@ function catalogModel(id: string): ProviderModel {
     supports_tools: true,
     context_length: 1000,
     max_output_tokens: 100,
-  }
+  })
 }
 
 describe('recentModels', () => {

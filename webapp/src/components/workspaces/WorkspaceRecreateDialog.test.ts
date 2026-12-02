@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceRecreateDialog from './WorkspaceRecreateDialog.vue'
 import type { ImageVersionRef } from '@opencuria/client/types/workspaces'
 import type { Workspace } from '@opencuria/client/types/workspaces'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 const store = vi.hoisted(() => ({ recreateWorkspace: vi.fn(async () => true) }))
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => store }))
@@ -57,15 +58,12 @@ function ref(patch: Partial<ImageVersionRef> = {}): ImageVersionRef {
 }
 
 function workspace(patch: Partial<Workspace> = {}): Workspace {
-  return {
+  return buildWorkspace({
     id: 'ws',
     name: 'feature-x',
-    status: 'running',
     base_image: ref(),
-    pending_base_image: null,
-    repos: [],
     ...patch,
-  } as Workspace
+  })
 }
 
 function render(ws: Workspace, preferLatest = false) {

@@ -5,6 +5,7 @@ import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelec
 import { Select, SelectItem } from '@/components/ui/select'
 import type { Credential } from '@opencuria/client/types/credentials'
 import type { Plugin, PluginCredentialRequirement } from '@opencuria/chat-core/plugins'
+import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
 
 const catalog = vi.hoisted(() => ({
   plugins: [] as Plugin[],
@@ -32,26 +33,18 @@ vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => visibleCreden
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
 function credential(overrides: Partial<Credential> = {}): Credential {
-  return {
+  return buildCredential({
     id: 'cred-1',
     name: 'Personal GitHub',
-    scope: 'personal',
     service_id: 'svc-git',
     service_name: 'GitHub',
     service_slug: 'github',
-    credential_type: 'env',
     env_var_name: 'TOKEN',
-    target_path: '',
-    has_public_key: false,
     created_by_id: 7,
     created_at: '',
     updated_at: '',
-    oauth_connected: false,
-    oauth_status: '',
-    oauth_reconnect_required: false,
-    oauth_expires_at: null,
     ...overrides,
-  }
+  })
 }
 function oauthCredential(overrides: Partial<Credential> = {}): Credential {
   return credential({

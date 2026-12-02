@@ -10,6 +10,7 @@ import {
 } from '@/services/harness.api'
 import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harness'
 import { emptyTimeline } from '@/stores/harness.fixtures'
+import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -30,29 +31,12 @@ const todosMock = vi.mocked(listHarnessTodos)
 const sessionsMock = vi.mocked(listHarnessSessions)
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
-  return {
-    summary: '',
-    reasoning_effort: '',
-    skill_ids: [],
-    unread: false,
-    manual_unread: false,
-    needs_attention: false,
-    attention_kind: '',
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    id: 'session-1',
+  return buildHarnessSession({
     workspace_id: 'ws-1',
-    harness_id: 'native',
-    parent_id: null,
     title: 'Chat',
-    mode: 'build',
-    agent_name: 'build',
     model: 'm',
-    status: 'idle',
-    cost: 0,
-    tokens: {},
     ...overrides,
-  }
+  })
 }
 
 function makeMessage(sessionId: string, content: string): HarnessMessage {

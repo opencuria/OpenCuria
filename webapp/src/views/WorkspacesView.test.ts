@@ -6,6 +6,8 @@ import WorkspaceCard from '@/components/workspaces/WorkspaceCard.vue'
 import { getRunnerMetricsLatest } from '@/services/runners.api'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 import { type Runner, type RunnerSystemMetrics } from '@opencuria/client/types/runners'
+import { buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 const workspaceStore = {
   workspaces: [] as Workspace[],
@@ -26,51 +28,21 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('@/services/runners.api', () => ({ getRunnerMetricsLatest: vi.fn() }))
 
 function makeWorkspace(id: string, overrides: Partial<Workspace> = {}): Workspace {
-  return {
+  return buildWorkspace({
     id,
-    runner_id: 'runner-1',
     name: id,
-    status: 'running',
-    active_operation: null,
-    qemu_vcpus: 2,
-    qemu_memory_mb: 4096,
     qemu_disk_size_gb: 128,
-    desktop_width: 1920,
-    desktop_height: 1080,
-    created_by_id: 1,
     last_activity_at: '2026-10-16T12:00:00Z',
-    auto_stop_timeout_minutes: null,
-    auto_stop_at: null,
-    delete_requested_at: null,
-    delete_started_at: null,
-    delete_confirmed_at: null,
-    delete_last_error: '',
-    delete_attempt_count: 0,
     created_at: '2026-10-16T12:00:00Z',
     updated_at: '2026-10-16T12:00:00Z',
-    has_active_session: false,
-    runner_online: true,
-    credential_ids: [],
-    plugin_ids: [],
-    credentials_present: false,
-    intervention_required: false,
-    lifecycle_diagnostic: '',
-    disk_usage: null,
-    base_image_name: null,
-    base_image: null,
-    pending_base_image: null,
-    repos: [],
-    guest_os: 'linux',
-    windows_license: null,
     ...overrides,
-  }
+  })
 }
 
 const GIB = 1024 ** 3
 
 function metrics(cpuPercent = 85): RunnerSystemMetrics {
-  return {
-    runner_id: 'runner-1',
+  return buildRunnerSystemMetrics({
     timestamp: '2026-10-16T12:00:00Z',
     cpu_usage_percent: 10,
     ram_used_bytes: GIB,
@@ -87,7 +59,7 @@ function metrics(cpuPercent = 85): RunnerSystemMetrics {
         disk_total_bytes: 128 * GIB,
       },
     },
-  }
+  })
 }
 
 function diskUsage(usedGib: number, freeGib: number, observedAt = new Date().toISOString()) {

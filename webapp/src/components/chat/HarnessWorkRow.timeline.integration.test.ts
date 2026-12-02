@@ -8,6 +8,7 @@ import { useHarnessStore } from '@/stores/harness'
 import type { HarnessTimeline } from '@opencuria/client/types/harness'
 import { getHarnessPart, listHarnessParts } from '@/services/harness.api'
 import type { HarnessPart, HarnessSession } from '@opencuria/chat-core/harness'
+import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -28,29 +29,13 @@ const partsMock = vi.mocked(listHarnessParts)
 const detailMock = vi.mocked(getHarnessPart)
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
-  return {
-    summary: '',
-    reasoning_effort: '',
-    skill_ids: [],
-    unread: false,
-    manual_unread: false,
-    needs_attention: false,
-    attention_kind: '',
-    parent_id: null,
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
+  return buildHarnessSession({
     id: 'session-timeline',
-    workspace_id: 'workspace-1',
-    harness_id: 'native',
     title: 'Timeline',
-    mode: 'build',
-    agent_name: 'build',
     model: 'model-1',
     status: 'busy',
-    cost: 0,
-    tokens: {},
     ...overrides,
-  }
+  })
 }
 
 describe('timeline detail hydration integration', () => {

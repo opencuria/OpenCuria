@@ -2,6 +2,7 @@ import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceActions from './WorkspaceActions.vue'
 import type { Workspace } from '@opencuria/client/types/workspaces'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 const mocks = vi.hoisted(() => ({
   isWorkspaceTransitioning: vi.fn(),
@@ -25,44 +26,13 @@ vi.mock('./EditWorkspaceDialog.vue', () => ({
 }))
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'workspace-1',
-    runner_id: 'runner-1',
-    status: 'running',
-    active_operation: null,
-    name: 'Workspace',
-    qemu_vcpus: 2,
-    qemu_memory_mb: 4096,
+  return buildWorkspace({
     qemu_disk_size_gb: 50,
-    desktop_width: 1920,
-    desktop_height: 1080,
-    created_by_id: 1,
     last_activity_at: '2026-04-01T10:00:00.000Z',
-    auto_stop_timeout_minutes: null,
-    auto_stop_at: null,
-    delete_requested_at: null,
-    delete_started_at: null,
-    delete_confirmed_at: null,
-    delete_last_error: '',
-    delete_attempt_count: 0,
     created_at: '2026-04-01T10:00:00.000Z',
     updated_at: '2026-04-01T10:00:00.000Z',
-    has_active_session: false,
-    runner_online: true,
-    credential_ids: [],
-    plugin_ids: [],
-    credentials_present: false,
-    intervention_required: false,
-    lifecycle_diagnostic: '',
-    disk_usage: null,
-    base_image_name: null,
-    base_image: null,
-    pending_base_image: null,
-    repos: [],
-    guest_os: 'linux',
-    windows_license: null,
     ...overrides,
-  }
+  })
 }
 
 const mounted: ReturnType<typeof mount>[] = []

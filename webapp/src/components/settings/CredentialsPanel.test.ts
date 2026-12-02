@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import CredentialsPanel from './CredentialsPanel.vue'
 import type { Credential } from '@opencuria/client/types/credentials'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
 
 const credentials = vi.hoisted(() => ({
   credentials: [] as Credential[],
@@ -39,26 +40,21 @@ vi.mock('vue-sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }))
 
-const oauth = (values: Partial<Credential> = {}): Credential => ({
-  id: 'oauth-1',
-  name: 'Notion Work',
-  scope: 'personal',
-  service_id: 'svc-oauth',
-  service_name: 'Notion',
-  service_slug: 'notion',
-  credential_type: 'mcp_oauth',
-  env_var_name: '',
-  target_path: '',
-  has_public_key: false,
-  created_by_id: 1,
-  created_at: '2026-01-01',
-  updated_at: '2026-01-01',
-  oauth_connected: true,
-  oauth_status: 'connected',
-  oauth_reconnect_required: false,
-  oauth_expires_at: null,
-  ...values,
-})
+const oauth = (values: Partial<Credential> = {}): Credential =>
+  buildCredential({
+    id: 'oauth-1',
+    name: 'Notion Work',
+    service_id: 'svc-oauth',
+    service_name: 'Notion',
+    service_slug: 'notion',
+    credential_type: 'mcp_oauth',
+    created_by_id: 1,
+    created_at: '2026-01-01',
+    updated_at: '2026-01-01',
+    oauth_connected: true,
+    oauth_status: 'connected',
+    ...values,
+  })
 const stubs = {
   SettingsSection: { template: '<div><slot name="actions"/><slot/></div>' },
   CreateCredentialDialog: { template: '<div />', props: ['open', 'preselectedServiceId'] },
