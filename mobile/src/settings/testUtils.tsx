@@ -1,6 +1,9 @@
 import React from "react";
-import { render } from "@testing-library/react-native";
+import { Alert } from "react-native";
+import { act, render } from "@testing-library/react-native";
 import type { AuthUser, Organization } from "@opencuria/client/types/account";
+import type { Credential } from "@opencuria/client/types/credentials";
+import type { CredentialService } from "@opencuria/chat-core/plugins";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
 import { ResourceStore } from "./resources";
@@ -97,3 +100,51 @@ export function renderSettingsPage(
   );
   return { ...result, navigation, environment: value };
 }
+
+/** Spies on the next Alert and presses its button `button` on demand. */
+export function confirmAlert(button: string) {
+  const alert = jest.spyOn(Alert, "alert");
+  return {
+    async press() {
+      const buttons = alert.mock.calls.at(-1)![2]!;
+      await act(async () =>
+        buttons.find((entry) => entry.text === button)!.onPress!(),
+      );
+      alert.mockRestore();
+    },
+  };
+}
+
+/** A credential service; GitHub tokens unless overridden. */
+export const testService = (
+  overrides: Partial<CredentialService>,
+): CredentialService => ({
+  id: "svc-env",
+  name: "GitHub",
+  slug: "github",
+  description: "",
+  credential_type: "env",
+  organization_id: null,
+  env_var_name: "GITHUB_TOKEN",
+  target_path: "",
+  label: "",
+  oauth_server_url: "",
+  is_active: true,
+  ...overrides,
+});
+
+/** A personal GitHub token credential of the test user unless overridden. */
+export const testCredential = (overrides: Partial<Credential>): Credential => ({
+  id: "cred-1",
+  name: "GitHub token",
+  scope: "personal",
+  service_id: "svc-env",
+  service_name: "GitHub",
+  service_slug: "github",
+  credential_type: "env",
+  created_by_id: testUser.id,
+  oauth_connected: false,
+  env_var_name: "GITHUB_TOKEN",
+  created_at: "2026-10-01T00:00:00Z",
+  ...overrides,
+});
