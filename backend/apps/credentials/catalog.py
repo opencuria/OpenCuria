@@ -9,31 +9,14 @@ activated for every existing organization; later organizations get it from
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
 from typing import Any
 
 from django.apps import AppConfig
 from django.apps import apps as installed_apps
 from django.apps.registry import Apps
 
-from .catalog_repository import CredentialCatalogRepository
+from .catalog_repository import CredentialCatalogRepository, CredentialServiceSeed
 from .enums import CredentialType
-
-
-@dataclass(frozen=True)
-class CredentialServiceSeed:
-    """One global credential service of the catalog."""
-
-    id: uuid.UUID
-    name: str
-    slug: str
-    credential_type: str
-    label: str
-    description: str = ""
-    env_var_name: str = ""
-    target_path: str = ""
-    oauth_server_url: str = ""
-
 
 NOTION_OAUTH_SERVICE_ID = uuid.UUID("3293653a-257a-4f20-92fb-7d363c7c765f")
 

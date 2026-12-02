@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterable
-from dataclasses import asdict
-from typing import TYPE_CHECKING
+from dataclasses import asdict, dataclass
 
 from django.db import transaction
 
@@ -12,8 +12,20 @@ from apps.organizations.models import Organization
 
 from .models import CredentialService, OrgCredentialServiceActivation
 
-if TYPE_CHECKING:
-    from .catalog import CredentialServiceSeed
+
+@dataclass(frozen=True)
+class CredentialServiceSeed:
+    """One global credential service of the catalog."""
+
+    id: uuid.UUID
+    name: str
+    slug: str
+    credential_type: str
+    label: str
+    description: str = ""
+    env_var_name: str = ""
+    target_path: str = ""
+    oauth_server_url: str = ""
 
 
 class CredentialCatalogRepository:

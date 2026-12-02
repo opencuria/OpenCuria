@@ -9,7 +9,6 @@ global slug exists. Seeding never activates a plugin for an organization.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
 from typing import Any
 
 from django.apps import AppConfig
@@ -19,64 +18,13 @@ from django.apps.registry import Apps
 from apps.credentials.catalog import NOTION_OAUTH_SERVICE_ID, seed_credential_services
 
 from .bundled import computer_use
-from .catalog_repository import PluginCatalogRepository
-
-
-@dataclass(frozen=True)
-class SkillSeed:
-    """A skill of a seeded plugin."""
-
-    slug: str
-    name: str
-    description: str
-    body: str
-    position: int = 0
-
-
-@dataclass(frozen=True)
-class McpServerSeed:
-    """An MCP server of a seeded plugin; every field is written."""
-
-    slug: str
-    name: str
-    transport: str
-    command: str = ""
-    args: list[str] = field(default_factory=list)
-    cwd: str = "/workspace"
-    env: dict[str, str] = field(default_factory=dict)
-    url: str = ""
-    headers: dict[str, str] = field(default_factory=dict)
-    auth_type: str = "none"
-    oauth_requirement_key: str = ""
-    resources: dict[str, Any] = field(default_factory=dict)
-    tool_policy: dict[str, Any] = field(default_factory=dict)
-    runtime_artifact: dict[str, Any] = field(default_factory=dict)
-    startup_timeout_seconds: int = 60
-    request_timeout_seconds: int = 600
-
-
-@dataclass(frozen=True)
-class RequirementSeed:
-    """A credential requirement of a seeded plugin."""
-
-    key: str
-    credential_service_id: uuid.UUID
-    description: str = ""
-    required: bool = True
-
-
-@dataclass(frozen=True)
-class PluginSeed:
-    """A global plugin with its skills, MCP servers and requirements."""
-
-    id: uuid.UUID
-    slug: str
-    name: str
-    description: str
-    servers: tuple[McpServerSeed, ...]
-    skills: tuple[SkillSeed, ...] = ()
-    requirements: tuple[RequirementSeed, ...] = ()
-
+from .catalog_repository import (
+    McpServerSeed,
+    PluginCatalogRepository,
+    PluginSeed,
+    RequirementSeed,
+    SkillSeed,
+)
 
 #: The workspace desktop starts when the agent first calls one of the tools.
 DESKTOP_ON_FIRST_TOOL = {"desktop": {"activation": "first_tool"}}

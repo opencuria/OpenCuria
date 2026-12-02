@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
-from dataclasses import asdict
-from typing import TYPE_CHECKING
+from dataclasses import asdict, dataclass, field
 
 from django.db import transaction
 from django.db.models import Count, Q, QuerySet
@@ -23,8 +22,16 @@ from apps.runners.models.images import (
 from apps.runners.models.inventory import InventoryResource
 from apps.runners.models.workspaces import Task
 
-if TYPE_CHECKING:
-    from apps.runners.catalog import ImageDefinitionSeed
+
+@dataclass(frozen=True)
+class ImageDefinitionSeed:
+    """One global image recipe of the catalog."""
+
+    id: uuid.UUID
+    name: str
+    base_distro: str
+    packages: list[str] = field(default_factory=list)
+    custom_init_script: str = ""
 
 
 class ImageInstanceRepository:

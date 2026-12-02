@@ -2,15 +2,69 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
-from typing import TYPE_CHECKING
+import uuid
+from dataclasses import asdict, dataclass, field
+from typing import Any
 
 from django.db import transaction
 
 from .models import Plugin, PluginCredentialRequirement, PluginMcpServer, PluginSkill
 
-if TYPE_CHECKING:
-    from .catalog import PluginSeed
+
+@dataclass(frozen=True)
+class SkillSeed:
+    """A skill of a seeded plugin."""
+
+    slug: str
+    name: str
+    description: str
+    body: str
+    position: int = 0
+
+
+@dataclass(frozen=True)
+class McpServerSeed:
+    """An MCP server of a seeded plugin; every field is written."""
+
+    slug: str
+    name: str
+    transport: str
+    command: str = ""
+    args: list[str] = field(default_factory=list)
+    cwd: str = "/workspace"
+    env: dict[str, str] = field(default_factory=dict)
+    url: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
+    auth_type: str = "none"
+    oauth_requirement_key: str = ""
+    resources: dict[str, Any] = field(default_factory=dict)
+    tool_policy: dict[str, Any] = field(default_factory=dict)
+    runtime_artifact: dict[str, Any] = field(default_factory=dict)
+    startup_timeout_seconds: int = 60
+    request_timeout_seconds: int = 600
+
+
+@dataclass(frozen=True)
+class RequirementSeed:
+    """A credential requirement of a seeded plugin."""
+
+    key: str
+    credential_service_id: uuid.UUID
+    description: str = ""
+    required: bool = True
+
+
+@dataclass(frozen=True)
+class PluginSeed:
+    """A global plugin with its skills, MCP servers and requirements."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    description: str
+    servers: tuple[McpServerSeed, ...]
+    skills: tuple[SkillSeed, ...] = ()
+    requirements: tuple[RequirementSeed, ...] = ()
 
 
 class PluginCatalogRepository:
