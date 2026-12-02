@@ -14,7 +14,6 @@ import re
 from django.http import HttpRequest, HttpResponse
 from django.utils.cache import patch_vary_headers
 from django.utils.deprecation import MiddlewareMixin
-from typing_extensions import override
 
 #: Smaller bodies cost more to compress than they save on the wire.
 MIN_COMPRESSED_BYTES = 1024
@@ -27,7 +26,6 @@ _ACCEPTS_GZIP = re.compile(r"\bgzip\b(?!\s*;\s*q=0(?:\.0*)?\s*(?:,|$))")
 class JsonGzipMiddleware(MiddlewareMixin):
     """Compress buffered ``application/json`` responses for gzip-capable clients."""
 
-    @override
     def process_response(
         self, request: HttpRequest, response: HttpResponse
     ) -> HttpResponse:

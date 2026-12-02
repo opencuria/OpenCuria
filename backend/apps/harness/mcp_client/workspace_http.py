@@ -227,24 +227,6 @@ class WorkspaceNetworkBackend(httpcore.AsyncNetworkBackend):
         )
 
     @override
-    async def connect_tls(
-        self,
-        host: str,
-        port: int,
-        ssl_context: Any = None,
-        server_hostname: str | None = None,
-        timeout: float | None = None,
-        socket_options: Any | None = None,
-    ) -> WorkspaceNetworkStream:
-        """Open a TLS workspace TCP stream (terminated in the workspace)."""
-        sni = _validate_host((server_hostname or host).strip())
-        self.opened.append((host, int(port), True, sni))
-        raw = await self._accessor.open_tcp(
-            host, int(port), tls=True, server_hostname=sni, timeout=timeout
-        )
-        return WorkspaceNetworkStream(raw, already_tls=True)
-
-    @override
     async def connect_unix_socket(
         self,
         path: str,

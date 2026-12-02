@@ -814,8 +814,9 @@ ignore_decorators = [
   "@field_validator", "@model_validator",
   "@override",
 ]
-# Names frameworks look up: AppConfig subclasses, MIDDLEWARE classes,
-# management commands, the URL and ASGI roots, pydantic model_config, Ninja's
+# Names frameworks look up: AppConfig subclasses, MIDDLEWARE classes and
+# their process_response hook, the Claude SDK Transport hooks the SDK calls
+# (read_messages, end_input), management commands, the URL and ASGI roots, pydantic model_config, Ninja's
 # APIKeyHeader.param_name, httpx.Auth flags, the httpcore pool replaced inside
 # httpx transports, Django's connection close_at, and runner result/reply
 # handlers dispatched by name (RESULT_METHODS, RUNNER_REPLY_METHODS).
@@ -824,7 +825,8 @@ ignore_decorators = [
 # asdict (license view keys, file link URLs, push message dates, question
 # tool arguments).
 ignore_names = [
-  "*Config", "*Middleware", "default_auto_field", "verbose_name", "ready",
+  "*Config", "*Middleware", "process_response", "default_auto_field",
+  "verbose_name", "ready", "end_input", "read_messages",
   "Command", "help", "handle", "add_arguments",
   "urlpatterns", "application",
   "model_config",

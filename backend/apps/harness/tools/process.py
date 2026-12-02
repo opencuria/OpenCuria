@@ -171,7 +171,7 @@ class ProcessStartTool(Tool):
         run_count = _run_count(record)
         lifetime_hint = (
             " It will keep running after this run so the user can use it."
-            if kind == "persistent"
+            if args.for_user
             else " It is a work process and will be stopped when this run finishes."
         )
         if run_count > 1:

@@ -19,7 +19,6 @@ try:  # The SDK is installed by the engine deployment, not the base harness.
 except ImportError:  # Keep native-engine imports usable before SDK installation.
     _SdkTransport = object  # type: ignore[assignment,misc]
 
-from typing_extensions import override
 
 from apps.harness.access.base import (
     StreamClosedError,
@@ -58,7 +57,6 @@ class ClaudeWorkspaceTransport(_SdkTransport):
         self._input_ended = False
         self._write_lock = asyncio.Lock()
 
-    @override
     async def connect(self) -> None:
         """Open the remote Claude Code process once."""
         if self._stream is not None:
@@ -83,7 +81,6 @@ class ClaudeWorkspaceTransport(_SdkTransport):
             raise TimeoutError("Claude process startup timed out") from exc
         self._ready = True
 
-    @override
     async def write(self, data: str) -> None:
         """Write SDK control JSON as bounded UTF-8 chunks."""
         if not isinstance(data, str):
@@ -97,7 +94,6 @@ class ClaudeWorkspaceTransport(_SdkTransport):
                     encoded[offset : offset + WorkspaceByteStream.MAX_CHUNK_SIZE]
                 )
 
-    @override
     def read_messages(self) -> AsyncIterator[dict[str, Any]]:
         """Read complete JSON objects from the remote NDJSON stream."""
         return self._read_messages()
@@ -186,12 +182,10 @@ class ClaudeWorkspaceTransport(_SdkTransport):
             raise ValueError("Claude SDK stream record must be a JSON object")
         return value
 
-    @override
     def is_ready(self) -> bool:
         """Return whether the underlying workspace stream is open."""
         return self._ready and not self._closed
 
-    @override
     async def end_input(self) -> None:
         """Half-close stdin once, allowing the CLI to flush its transcript."""
         async with self._write_lock:
@@ -200,7 +194,6 @@ class ClaudeWorkspaceTransport(_SdkTransport):
             self._input_ended = True
             await self._stream.send_eof()
 
-    @override
     async def close(self) -> None:
         """Close the remote stream, bounding waits and remaining idempotent."""
         if self._closed:
