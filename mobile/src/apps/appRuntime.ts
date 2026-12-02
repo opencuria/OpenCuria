@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule } from "expo-modules-core";
+import { requireOptionalNativeModule } from "expo";
 
 /**
  * Routes the app's `http://<process>.<domain>[:port]` requests to processes

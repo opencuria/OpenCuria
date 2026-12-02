@@ -11,5 +11,9 @@
   },
   "exports": {
     "./*": "./src/*.ts"
+  },
+  "devDependencies": {
+    "eslint": "9.39.5",
+    "vitest": "^3.2.7"
   }
 }

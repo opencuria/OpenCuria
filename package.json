@@ -20,6 +20,7 @@
     "format": "prettier --write --no-error-on-unmatched-pattern \"*.{ts,mjs,cjs}\" \"{webapp,mobile,packages}/**/*.{ts,tsx,vue,js,mjs,cjs,css}\"",
     "format:check": "prettier --check --no-error-on-unmatched-pattern \"*.{ts,mjs,cjs}\" \"{webapp,mobile,packages}/**/*.{ts,tsx,vue,js,mjs,cjs,css}\"",
     "lint": "npm run lint --workspaces && npm run format:check",
+    "lint:deps": "depcruise --config .dependency-cruiser.cjs webapp mobile packages eslint.shared.ts",
     "lint:fix": "npm run lint:fix --workspaces && npm run format",
     "postinstall": "patch-package --error-on-fail"
   },
@@ -27,6 +28,7 @@
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
     "@eslint/js": "9.39.5",
     "@types/node": "^24.19.4",
+    "dependency-cruiser": "18.9.0",
     "eslint": "9.39.5",
     "eslint-config-prettier": "10.1.8",
     "globals": "17.15.0",

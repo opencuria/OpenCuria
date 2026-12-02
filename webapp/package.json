@@ -50,6 +50,7 @@
     "@vue/test-utils": "^2.4.6",
     "@vue/tsconfig": "^0.8.1",
     "esbuild": "^0.28.2",
+    "eslint": "9.39.5",
     "eslint-plugin-vue": "~10.8.0",
     "jsdom": "^29.0.1",
     "npm-run-all2": "^8.0.4",
