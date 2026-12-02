@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Literal
 from urllib.parse import urlencode, urlparse
 
 from django.conf import settings
@@ -28,8 +29,10 @@ class OAuthConnectIn(Schema):
 
 
 class OAuthConnectOut(Schema):
+    """Where the browser authorizes a started MCP OAuth flow."""
+
     authorization_url: str
-    status: str = "pending"
+    status: Literal["pending"] = "pending"
 
 
 class OAuthErrorOut(Schema):

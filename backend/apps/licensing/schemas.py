@@ -12,12 +12,14 @@ from typing import Literal
 from ninja import Schema
 from pydantic import SecretStr
 
+from apps.licensing.models import WindowsActivationStatus
+
 
 class WindowsKeyAssignmentOut(Schema):
     """One workspace seat of a key, shown by owner label only."""
 
     owner_label: str
-    activation_status: str
+    activation_status: WindowsActivationStatus
 
 
 class WindowsProductKeyOut(Schema):

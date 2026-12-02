@@ -161,16 +161,18 @@ def test_members_only_get_vm_metrics_of_their_workspaces(
         runner,
         minutes_ago=1,
         cpu=5.0,
-        vm_metrics={str(own.id): {"cpu": 1}, str(other.id): {"cpu": 2}},
+        vm_metrics={
+            str(own.id): {"cpu_usage_percent": 1.5},
+            str(other.id): {"cpu_usage_percent": 2.5},
+        },
     )
     as_member = api_client(colleague, organization, [APIKeyPermission.RUNNERS_READ])
     latest = f"/api/v1/runners/{runner.id}/metrics/latest/"
     history = f"/api/v1/runners/{runner.id}/metrics/history/"
 
-    assert as_member.get(latest).json()["vm_metrics"] == {str(own.id): {"cpu": 1}}
-    assert [row["vm_metrics"] for row in as_member.get(history).json()] == [
-        {str(own.id): {"cpu": 1}}
-    ]
+    own_metrics = {str(own.id): {"cpu_usage_percent": 1.5}}
+    assert as_member.get(latest).json()["vm_metrics"] == own_metrics
+    assert [row["vm_metrics"] for row in as_member.get(history).json()] == [own_metrics]
     as_admin = api_client(admin, organization, RUNNERS)
     assert set(as_admin.get(latest).json()["vm_metrics"]) == {
         str(own.id),

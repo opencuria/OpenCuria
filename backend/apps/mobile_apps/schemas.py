@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from ninja import Schema
 
@@ -81,7 +82,7 @@ class AppManifestOut(Schema):
     slug: str
     version_name: str
     sdk_version: str
-    platform: str
+    platform: Literal["android", "ios"]
     expo_config: dict
     bundle: AppFileOut
     assets: list[AppAssetOut]

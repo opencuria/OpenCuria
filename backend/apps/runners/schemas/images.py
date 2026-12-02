@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from ninja import Schema
 from pydantic import ConfigDict, Field
 
 from .workspaces import GuestOs
+
+#: How long an image version is kept (``services.image_retention``).
+ImageVersionRetention = Literal["latest", "kept", "expires_when_unused"]
+#: What a deletion request removes (``services.deletion``).
+DeletionTargetType = Literal["image", "assignment", "definition", "captured_image"]
 
 
 class ImageMinimumsOut(Schema):
@@ -32,7 +38,7 @@ class ImageInstanceOut(Schema):
     name: str
     size_bytes: int | None
     status: str
-    kind: str = "captured"
+    kind: Literal["built", "captured"] = "captured"
     revision_id: uuid.UUID | None = None
     generation: int | None = None
     is_current: bool = False
@@ -50,7 +56,7 @@ class ImageInstanceOut(Schema):
     version: int | None = None
     message: str = ""
     is_latest: bool = False
-    retention: str | None = None
+    retention: ImageVersionRetention | None = None
     workspace_count: int = 0
     guest_os: GuestOs = "linux"
     minimums: ImageMinimumsOut = ImageMinimumsOut()
@@ -334,9 +340,9 @@ class DeletionRequestOut(Schema):
     """A persisted deletion request and the graph it was approved with."""
 
     id: str
-    target_type: str
+    target_type: DeletionTargetType
     target_id: str
-    mode: str
+    mode: Literal["deferred", "force"]
     phase: str
     diagnostic: str
     fingerprint: str

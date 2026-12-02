@@ -6,8 +6,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from ninja import Schema
+
+from apps.credentials.enums import CredentialType
 
 # --- Credential Service (catalog) ---
 
@@ -19,7 +22,7 @@ class CredentialServiceOut(Schema):
     name: str
     slug: str
     description: str
-    credential_type: str
+    credential_type: CredentialType
     env_var_name: str
     target_path: str
     label: str
@@ -33,7 +36,7 @@ class CredentialServiceCreateIn(Schema):
     name: str
     slug: str = ""
     description: str = ""
-    credential_type: str
+    credential_type: CredentialType
     env_var_name: str = ""
     target_path: str = ""
     label: str = ""
@@ -64,11 +67,11 @@ class CredentialOut(Schema):
 
     id: uuid.UUID
     name: str
-    scope: str  # "personal" or "organization"
+    scope: Literal["personal", "organization"]
     service_id: uuid.UUID
     service_name: str
     service_slug: str
-    credential_type: str
+    credential_type: CredentialType
     env_var_name: str
     target_path: str
     has_public_key: bool
@@ -76,7 +79,7 @@ class CredentialOut(Schema):
     created_at: datetime
     updated_at: datetime
     oauth_connected: bool = False
-    oauth_status: str = ""
+    oauth_status: Literal["connected", "reconnect_required", "disconnected", ""] = ""
     oauth_reconnect_required: bool = False
     oauth_expires_at: datetime | None = None
 
@@ -94,7 +97,7 @@ class CredentialServiceWithActivationOut(Schema):
     name: str
     slug: str
     description: str
-    credential_type: str
+    credential_type: CredentialType
     env_var_name: str
     target_path: str
     label: str

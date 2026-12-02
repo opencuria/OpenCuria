@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, get_args
 
 import pytest
+from django.db import models
 
+from apps.harness.models.scheduled_messages import HarnessScheduledMessage
+from apps.harness.schemas import HarnessScheduledMessageOut
+from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
+from apps.scheduled_tasks.schemas import Recurrence, RunStatus
 from config.openapi import CONTRACT_PATH, REGENERATE_COMMAND, render_contract
 from config.urls import api
 
@@ -48,10 +53,6 @@ FREE_FORM_FIELDS: dict[str, str] = {
     "AppManifestOut.expo_config": "the published app's own Expo config",
     "OperationSummaryOut.evidence": (
         "the runner journal's report; the runner protocol contract owns it"
-    ),
-    "RunnerSystemMetricsOut.vm_metrics": (
-        "per-workspace VM usage as the runner reports it; the runner protocol "
-        "contract owns it"
     ),
     "ScheduledTaskRunOut.configuration_snapshot": (
         "the task configuration as stored when the run was created; rows keep "
@@ -175,6 +176,25 @@ def test_bodies_and_components_name_their_fields(document: dict[str, Any]) -> No
     assert findings == []
     assert sorted(set(SHAPE_OWNED_ELSEWHERE) - owned_elsewhere) == []
     assert sorted(set(FREE_FORM_FIELDS) - used_free_form) == []
+
+
+@pytest.mark.parametrize(
+    ("literal", "choices"),
+    [
+        (Recurrence, ScheduledTask.Recurrence),
+        (RunStatus, ScheduledTaskRun.Status),
+        (
+            HarnessScheduledMessageOut.model_fields["status"].annotation,
+            HarnessScheduledMessage.Status,
+        ),
+    ],
+)
+def test_contract_literals_match_their_model_choices(
+    literal: object, choices: type[models.TextChoices]
+) -> None:
+    # Nested ``Status`` choices would collide as OpenAPI component names, so
+    # the contract spells their values out; they must stay the model's values.
+    assert set(get_args(literal)) == set(choices.values)
 
 
 @pytest.mark.parametrize(

@@ -9,12 +9,15 @@ from typing import Literal
 from ninja import Schema
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
+from apps.licensing.models import WindowsActivationStatus, WindowsLicenseKind
 from apps.runners.domain.desktop import (
     DEFAULT_DESKTOP_HEIGHT,
     DEFAULT_DESKTOP_WIDTH,
     validate_desktop_dimension,
 )
 from apps.runners.domain.provisioning import validate_repository_urls
+from apps.runners.enums import ProcessKind, ProcessStatus, TaskStatus, TaskType
+from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 #: Operating system of an image and the workspaces started from it.
 GuestOs = Literal["linux", "windows"]
@@ -24,7 +27,7 @@ class ImageVersionRefOut(Schema):
     """The image version a workspace is (or is being) based on."""
 
     id: uuid.UUID
-    line_kind: str | None = None
+    line_kind: Literal["captured", "definition"] | None = None
     line_id: uuid.UUID | None = None
     name: str
     version: int | None = None
@@ -47,8 +50,8 @@ class WorkspaceDiskUsageOut(Schema):
 class WorkspaceWindowsLicenseOut(Schema):
     """License state of a Windows workspace, shown to its owner."""
 
-    kind: str
-    activation_status: str
+    kind: WindowsLicenseKind
+    activation_status: WindowsActivationStatus
     activation_code: str = ""
 
 
@@ -57,8 +60,8 @@ class WorkspaceOut(Schema):
 
     id: uuid.UUID
     runner_id: uuid.UUID
-    status: str
-    active_operation: str | None = None
+    status: WorkspaceStatus
+    active_operation: WorkspaceOperation | None = None
     intervention_required: bool = False
     lifecycle_diagnostic: str = ""
     name: str
@@ -103,7 +106,7 @@ class WorkspaceRecreateOut(Schema):
 
     workspace_id: uuid.UUID
     task_id: uuid.UUID
-    active_operation: str | None = None
+    active_operation: WorkspaceOperation | None = None
 
 
 class WorkspaceCreateIn(Schema):
@@ -170,13 +173,15 @@ class WorkspaceUpdateOut(Schema):
     id: uuid.UUID
     name: str
     updated_at: datetime
-    active_operation: str | None = None
+    active_operation: WorkspaceOperation | None = None
     intervention_required: bool = False
     lifecycle_diagnostic: str = ""
     credential_ids: list[uuid.UUID] = []
     plugin_ids: list[uuid.UUID] = []
     credentials_present: bool = False
-    credential_sync_status: str = "not_required"
+    credential_sync_status: Literal["synced", "pending", "failed", "not_required"] = (
+        "not_required"
+    )
     credential_sync_detail: str | None = None
     qemu_vcpus: int
     qemu_memory_mb: int
@@ -200,8 +205,8 @@ class TaskOut(Schema):
     id: uuid.UUID
     runner_id: uuid.UUID
     workspace_id: uuid.UUID | None
-    type: str
-    status: str
+    type: TaskType
+    status: TaskStatus
     error: str
     created_at: datetime
     completed_at: datetime | None
@@ -217,10 +222,10 @@ class ProcessOut(Schema):
     workdir: str
     pid: int | None = None
     log_path: str = ""
-    status: str
+    status: ProcessStatus
     exit_code: int | None = None
     run_count: int = 0
-    kind: str = "persistent"
+    kind: ProcessKind = ProcessKind.PERSISTENT
     started_at: datetime
     ended_at: datetime | None = None
     updated_at: datetime

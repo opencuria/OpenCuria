@@ -10,6 +10,9 @@ from ninja import Schema
 from pydantic import ConfigDict, Field, model_serializer
 from typing_extensions import TypedDict
 
+from apps.credentials.enums import CredentialType
+from apps.plugins.models import PluginTransport
+
 
 class DesktopResource(Schema):
     """Runner-managed display activation policy."""
@@ -149,7 +152,7 @@ class PluginMcpServerOut(Schema):
     id: uuid.UUID
     name: str
     slug: str
-    transport: str
+    transport: PluginTransport
     command: str
     args: list[str]
     cwd: str
@@ -199,10 +202,10 @@ class PluginCredentialRequirementOut(Schema):
     service_id: uuid.UUID
     service_name: str
     service_slug: str
-    credential_type: str
+    credential_type: CredentialType
     credential_id: uuid.UUID | None = None
     credential_name: str = ""
-    credential_scope: str = ""
+    credential_scope: Literal["personal", "organization", ""] = ""
 
 
 # --- Plugin inputs / outputs ---

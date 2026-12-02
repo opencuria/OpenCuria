@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from ninja import Schema
+
+from apps.harness.models.sessions import HarnessSessionMode
+
+#: The execution engines a session can run on.
+HarnessId = Literal["native", "claude", "codex"]
 
 
 class HarnessEngineOut(Schema):
     """Public engine availability and connection state."""
 
-    id: str
+    id: HarnessId
     name: str
-    modes: list[str]
+    modes: list[HarnessSessionMode]
     connected: bool
     default_model: str | None
     default_effort: str | None

@@ -247,6 +247,7 @@
         "type": "object"
       },
       "ActivityRowOut": {
+        "description": "One run on the Live Activity: running, waiting or checked off.",
         "properties": {
           "finishedAt": {
             "anyOf": [
@@ -260,6 +261,14 @@
             "title": "Finishedat"
           },
           "phase": {
+            "enum": [
+              "running",
+              "waiting_for_approval",
+              "waiting_for_input",
+              "completed",
+              "error",
+              "interrupted"
+            ],
             "title": "Phase",
             "type": "string"
           },
@@ -383,9 +392,12 @@
             "type": "string"
           },
           "effort_strategy": {
-            "default": "fixed",
-            "title": "Effort Strategy",
-            "type": "string"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AgentEffortStrategy"
+              }
+            ],
+            "default": "fixed"
           },
           "inherit_model": {
             "default": false,
@@ -393,6 +405,10 @@
             "type": "boolean"
           },
           "mode": {
+            "enum": [
+              "primary",
+              "subagent"
+            ],
             "title": "Mode",
             "type": "string"
           },
@@ -428,6 +444,18 @@
         },
         "title": "AgentConfigSaveIn",
         "type": "object"
+      },
+      "AgentEffortStrategy": {
+        "description": "How a subagent derives its reasoning effort.",
+        "enum": [
+          "fixed",
+          "inherit",
+          "lowest",
+          "medium",
+          "highest"
+        ],
+        "title": "AgentEffortStrategy",
+        "type": "string"
       },
       "AppAssetOut": {
         "description": "An asset the bundle references by its Metro hash.",
@@ -639,6 +667,10 @@
             "type": "integer"
           },
           "platform": {
+            "enum": [
+              "android",
+              "ios"
+            ],
             "title": "Platform",
             "type": "string"
           },
@@ -1056,6 +1088,13 @@
             "type": "string"
           },
           "status": {
+            "enum": [
+              "pending",
+              "connected",
+              "expired",
+              "denied",
+              "cancelled"
+            ],
             "title": "Status",
             "type": "string"
           }
@@ -1221,8 +1260,7 @@
             "title": "Created By Id"
           },
           "credential_type": {
-            "title": "Credential Type",
-            "type": "string"
+            "$ref": "#/components/schemas/CredentialType"
           },
           "env_var_name": {
             "title": "Env Var Name",
@@ -1265,10 +1303,20 @@
           },
           "oauth_status": {
             "default": "",
+            "enum": [
+              "connected",
+              "reconnect_required",
+              "disconnected",
+              ""
+            ],
             "title": "Oauth Status",
             "type": "string"
           },
           "scope": {
+            "enum": [
+              "personal",
+              "organization"
+            ],
             "title": "Scope",
             "type": "string"
           },
@@ -1335,8 +1383,7 @@
         "description": "Payload for creating a credential service.",
         "properties": {
           "credential_type": {
-            "title": "Credential Type",
-            "type": "string"
+            "$ref": "#/components/schemas/CredentialType"
           },
           "description": {
             "default": "",
@@ -1384,8 +1431,7 @@
         "description": "A credential service with its activation status for an organization.",
         "properties": {
           "credential_type": {
-            "title": "Credential Type",
-            "type": "string"
+            "$ref": "#/components/schemas/CredentialType"
           },
           "description": {
             "title": "Description",
@@ -1454,6 +1500,18 @@
         ],
         "title": "CredentialServiceWithActivationOut",
         "type": "object"
+      },
+      "CredentialType": {
+        "description": "Where a credential is stored and how it may be used.",
+        "enum": [
+          "env",
+          "file",
+          "ssh_key",
+          "mcp_oauth",
+          "provider_secret"
+        ],
+        "title": "CredentialType",
+        "type": "string"
       },
       "CredentialUpdateIn": {
         "description": "Payload for updating an existing credential.",
@@ -1784,6 +1842,10 @@
             "type": "string"
           },
           "mode": {
+            "enum": [
+              "deferred",
+              "force"
+            ],
             "title": "Mode",
             "type": "string"
           },
@@ -1808,6 +1870,12 @@
             "type": "string"
           },
           "target_type": {
+            "enum": [
+              "image",
+              "assignment",
+              "definition",
+              "captured_image"
+            ],
             "title": "Target Type",
             "type": "string"
           },
@@ -2943,11 +3011,22 @@
           },
           "attention_kind": {
             "default": "",
+            "enum": [
+              "permission",
+              "question",
+              "both",
+              ""
+            ],
             "title": "Attention Kind",
             "type": "string"
           },
           "harness_id": {
             "default": "native",
+            "enum": [
+              "native",
+              "claude",
+              "codex"
+            ],
             "title": "Harness Id",
             "type": "string"
           },
@@ -2962,8 +3041,7 @@
             "type": "boolean"
           },
           "mode": {
-            "title": "Mode",
-            "type": "string"
+            "$ref": "#/components/schemas/HarnessSessionMode"
           },
           "model": {
             "default": "",
@@ -2986,8 +3064,7 @@
             "type": "string"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/HarnessSessionStatus"
           },
           "title": {
             "title": "Title",
@@ -3064,12 +3141,17 @@
             "title": "Default Model"
           },
           "id": {
+            "enum": [
+              "native",
+              "claude",
+              "codex"
+            ],
             "title": "Id",
             "type": "string"
           },
           "modes": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/HarnessSessionMode"
             },
             "title": "Modes",
             "type": "array"
@@ -3376,6 +3458,11 @@
             "type": "array"
           },
           "status": {
+            "enum": [
+              "pending",
+              "sending",
+              "failed"
+            ],
             "title": "Status",
             "type": "string"
           }
@@ -3467,6 +3554,15 @@
         "title": "HarnessSessionCreateIn",
         "type": "object"
       },
+      "HarnessSessionMode": {
+        "description": "Agent execution mode for a harness session.",
+        "enum": [
+          "plan",
+          "build"
+        ],
+        "title": "HarnessSessionMode",
+        "type": "string"
+      },
       "HarnessSessionOut": {
         "description": "Response schema for a harness session.",
         "properties": {
@@ -3476,6 +3572,12 @@
           },
           "attention_kind": {
             "default": "",
+            "enum": [
+              "permission",
+              "question",
+              "both",
+              ""
+            ],
             "title": "Attention Kind",
             "type": "string"
           },
@@ -3490,6 +3592,11 @@
           },
           "harness_id": {
             "default": "native",
+            "enum": [
+              "native",
+              "claude",
+              "codex"
+            ],
             "title": "Harness Id",
             "type": "string"
           },
@@ -3504,8 +3611,7 @@
             "type": "boolean"
           },
           "mode": {
-            "title": "Mode",
-            "type": "string"
+            "$ref": "#/components/schemas/HarnessSessionMode"
           },
           "model": {
             "title": "Model",
@@ -3542,8 +3648,7 @@
             "type": "array"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/HarnessSessionStatus"
           },
           "summary": {
             "default": "",
@@ -3615,6 +3720,15 @@
         "title": "HarnessSessionPatchIn",
         "type": "object"
       },
+      "HarnessSessionStatus": {
+        "description": "Lifecycle states of a harness session.",
+        "enum": [
+          "busy",
+          "idle"
+        ],
+        "title": "HarnessSessionStatus",
+        "type": "string"
+      },
       "HarnessSteerIn": {
         "description": "Request schema for a message sent into a running turn.",
         "properties": {
@@ -3676,8 +3790,7 @@
             "type": "string"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/TodoStatus"
           }
         },
         "required": [
@@ -4668,6 +4781,10 @@
           },
           "kind": {
             "default": "captured",
+            "enum": [
+              "built",
+              "captured"
+            ],
             "title": "Kind",
             "type": "string"
           },
@@ -4695,6 +4812,11 @@
           "retention": {
             "anyOf": [
               {
+                "enum": [
+                  "latest",
+                  "kept",
+                  "expires_when_unused"
+                ],
                 "type": "string"
               },
               {
@@ -4897,6 +5019,10 @@
           "line_kind": {
             "anyOf": [
               {
+                "enum": [
+                  "captured",
+                  "definition"
+                ],
                 "type": "string"
               },
               {
@@ -5176,12 +5302,14 @@
         "type": "object"
       },
       "OAuthConnectOut": {
+        "description": "Where the browser authorizes a started MCP OAuth flow.",
         "properties": {
           "authorization_url": {
             "title": "Authorization Url",
             "type": "string"
           },
           "status": {
+            "const": "pending",
             "default": "pending",
             "title": "Status",
             "type": "string"
@@ -5303,6 +5431,11 @@
           },
           "permitted_actions": {
             "items": {
+              "enum": [
+                "reconcile",
+                "retry",
+                "acknowledge_interrupted"
+              ],
               "type": "string"
             },
             "title": "Permitted Actions",
@@ -5619,12 +5752,16 @@
           },
           "credential_scope": {
             "default": "",
+            "enum": [
+              "personal",
+              "organization",
+              ""
+            ],
             "title": "Credential Scope",
             "type": "string"
           },
           "credential_type": {
-            "title": "Credential Type",
-            "type": "string"
+            "$ref": "#/components/schemas/CredentialType"
           },
           "description": {
             "title": "Description",
@@ -5862,8 +5999,7 @@
             ]
           },
           "transport": {
-            "title": "Transport",
-            "type": "string"
+            "$ref": "#/components/schemas/PluginTransport"
           },
           "url": {
             "title": "Url",
@@ -6136,6 +6272,17 @@
         "title": "PluginSkillOut",
         "type": "object"
       },
+      "PluginTransport": {
+        "description": "Supported MCP transports for a plugin MCP server.\n\n``builtin`` is reserved for the seeded OpenCuria plugin: OpenCuria's own\nmanagement MCP server, served in-process to the workspace agent.",
+        "enum": [
+          "stdio",
+          "streamable_http",
+          "sse",
+          "builtin"
+        ],
+        "title": "PluginTransport",
+        "type": "string"
+      },
       "PluginUpdateIn": {
         "description": "Payload for replacing plugin metadata + full component lists.",
         "properties": {
@@ -6240,6 +6387,15 @@
         "title": "PluginUpdateIn",
         "type": "object"
       },
+      "ProcessKind": {
+        "description": "Persistence scope of a workspace background process.",
+        "enum": [
+          "persistent",
+          "temp"
+        ],
+        "title": "ProcessKind",
+        "type": "string"
+      },
       "ProcessOut": {
         "description": "Response schema for a workspace background process.",
         "properties": {
@@ -6276,9 +6432,12 @@
             "type": "string"
           },
           "kind": {
-            "default": "persistent",
-            "title": "Kind",
-            "type": "string"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProcessKind"
+              }
+            ],
+            "default": "persistent"
           },
           "log_path": {
             "default": "",
@@ -6311,8 +6470,7 @@
             "type": "string"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/ProcessStatus"
           },
           "updated_at": {
             "format": "date-time",
@@ -6347,6 +6505,17 @@
         ],
         "title": "ProcessOut",
         "type": "object"
+      },
+      "ProcessStatus": {
+        "description": "Lifecycle status of a workspace background process.",
+        "enum": [
+          "running",
+          "exited",
+          "killed",
+          "failed"
+        ],
+        "title": "ProcessStatus",
+        "type": "string"
       },
       "ProviderAccountIn": {
         "description": "Create/update payload for a named provider account.",
@@ -6480,6 +6649,13 @@
             "type": "array"
           },
           "provider": {
+            "enum": [
+              "openrouter",
+              "chatgpt",
+              "amazon-bedrock",
+              "openai-compatible",
+              "claude-agent"
+            ],
             "title": "Provider",
             "type": "string"
           },
@@ -6489,6 +6665,10 @@
             "type": "string"
           },
           "scope": {
+            "enum": [
+              "personal",
+              "organization"
+            ],
             "title": "Scope",
             "type": "string"
           }
@@ -7000,8 +7180,7 @@
             "type": "integer"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/RunnerStatus"
           },
           "updated_at": {
             "format": "date-time",
@@ -7033,6 +7212,15 @@
         ],
         "title": "RunnerOut",
         "type": "object"
+      },
+      "RunnerStatus": {
+        "description": "Connection status of a runner.",
+        "enum": [
+          "online",
+          "offline"
+        ],
+        "title": "RunnerStatus",
+        "type": "string"
       },
       "RunnerStorageOut": {
         "properties": {
@@ -7146,7 +7334,9 @@
           "vm_metrics": {
             "anyOf": [
               {
-                "additionalProperties": true,
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/VmMetricsOut"
+                },
                 "type": "object"
               },
               {
@@ -7430,6 +7620,7 @@
         "type": "object"
       },
       "ScheduledTaskOut": {
+        "description": "A scheduled task of the signed-in user.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -7445,6 +7636,11 @@
             "type": "boolean"
           },
           "harness_id": {
+            "enum": [
+              "native",
+              "claude",
+              "codex"
+            ],
             "title": "Harness Id",
             "type": "string"
           },
@@ -7463,6 +7659,10 @@
             "type": "string"
           },
           "mode": {
+            "enum": [
+              "build",
+              "plan"
+            ],
             "title": "Mode",
             "type": "string"
           },
@@ -7488,6 +7688,12 @@
             "type": "string"
           },
           "recurrence": {
+            "enum": [
+              "once",
+              "daily",
+              "weekly",
+              "cron"
+            ],
             "title": "Recurrence",
             "type": "string"
           },
@@ -7737,6 +7943,7 @@
         "type": "object"
       },
       "ScheduledTaskRunOut": {
+        "description": "One run of a scheduled task, scheduled or started manually.",
         "properties": {
           "assistant_error": {
             "default": "",
@@ -7811,10 +8018,22 @@
             "title": "Started At"
           },
           "status": {
+            "enum": [
+              "claimed",
+              "running",
+              "succeeded",
+              "error",
+              "skipped",
+              "interrupted"
+            ],
             "title": "Status",
             "type": "string"
           },
           "trigger": {
+            "enum": [
+              "scheduled",
+              "manual"
+            ],
             "title": "Trigger",
             "type": "string"
           }
@@ -8122,6 +8341,7 @@
         "type": "object"
       },
       "StorageGenerationOut": {
+        "description": "One image generation on a runner and the workspaces depending on it.",
         "properties": {
           "assignment_status": {
             "anyOf": [
@@ -8270,6 +8490,11 @@
           "retention": {
             "anyOf": [
               {
+                "enum": [
+                  "latest",
+                  "kept",
+                  "expires_when_unused"
+                ],
                 "type": "string"
               },
               {
@@ -8878,12 +9103,10 @@
             "type": "string"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/TaskStatus"
           },
           "type": {
-            "title": "Type",
-            "type": "string"
+            "$ref": "#/components/schemas/TaskType"
           },
           "workspace_id": {
             "anyOf": [
@@ -8910,6 +9133,37 @@
         ],
         "title": "TaskOut",
         "type": "object"
+      },
+      "TaskStatus": {
+        "description": "Execution status of a dispatched task.",
+        "enum": [
+          "pending",
+          "in_progress",
+          "completed",
+          "failed"
+        ],
+        "title": "TaskStatus",
+        "type": "string"
+      },
+      "TaskType": {
+        "description": "Types of tasks the backend can dispatch to runners.",
+        "enum": [
+          "create_workspace",
+          "update_workspace",
+          "stop_workspace",
+          "resume_workspace",
+          "remove_workspace",
+          "start_terminal",
+          "start_desktop",
+          "stop_desktop",
+          "create_image_instance",
+          "delete_image",
+          "create_workspace_from_image_instance",
+          "build_image",
+          "inject_credentials"
+        ],
+        "title": "TaskType",
+        "type": "string"
       },
       "TerminalStartIn": {
         "description": "Request schema for starting an interactive terminal.",
@@ -8999,6 +9253,17 @@
         },
         "title": "TimelineWindowIn",
         "type": "object"
+      },
+      "TodoStatus": {
+        "description": "Lifecycle states of a session todo.",
+        "enum": [
+          "pending",
+          "in_progress",
+          "completed",
+          "cancelled"
+        ],
+        "title": "TodoStatus",
+        "type": "string"
       },
       "TokenOut": {
         "description": "Response schema for JWT token pair.",
@@ -9091,6 +9356,45 @@
           "organizations"
         ],
         "title": "UserWithOrgsOut",
+        "type": "object"
+      },
+      "VmMetricsOut": {
+        "description": "Host-observed counters of one workspace VM; each counter may be missing.",
+        "properties": {
+          "cpu_usage_percent": {
+            "title": "Cpu Usage Percent",
+            "type": "number"
+          },
+          "disk_total_bytes": {
+            "title": "Disk Total Bytes",
+            "type": "integer"
+          },
+          "disk_used_bytes": {
+            "title": "Disk Used Bytes",
+            "type": "integer"
+          },
+          "guest_disk_free_bytes": {
+            "title": "Guest Disk Free Bytes",
+            "type": "integer"
+          },
+          "guest_disk_total_bytes": {
+            "title": "Guest Disk Total Bytes",
+            "type": "integer"
+          },
+          "guest_disk_used_bytes": {
+            "title": "Guest Disk Used Bytes",
+            "type": "integer"
+          },
+          "ram_total_bytes": {
+            "title": "Ram Total Bytes",
+            "type": "integer"
+          },
+          "ram_used_bytes": {
+            "title": "Ram Used Bytes",
+            "type": "integer"
+          }
+        },
+        "title": "VmMetricsOut",
         "type": "object"
       },
       "VoiceAppContext": {
@@ -9868,12 +10172,22 @@
         "title": "VoiceView",
         "type": "object"
       },
+      "WindowsActivationStatus": {
+        "description": "Last activation result reported by the runner.",
+        "enum": [
+          "pending",
+          "activated",
+          "failed",
+          "not_activated"
+        ],
+        "title": "WindowsActivationStatus",
+        "type": "string"
+      },
       "WindowsKeyAssignmentOut": {
         "description": "One workspace seat of a key, shown by owner label only.",
         "properties": {
           "activation_status": {
-            "title": "Activation Status",
-            "type": "string"
+            "$ref": "#/components/schemas/WindowsActivationStatus"
           },
           "owner_label": {
             "title": "Owner Label",
@@ -9886,6 +10200,16 @@
         ],
         "title": "WindowsKeyAssignmentOut",
         "type": "object"
+      },
+      "WindowsLicenseKind": {
+        "description": "What a Windows workspace is licensed by.",
+        "enum": [
+          "device_key",
+          "user",
+          "unlicensed"
+        ],
+        "title": "WindowsLicenseKind",
+        "type": "string"
       },
       "WindowsLicenseMemberOut": {
         "description": "An organization member and whether they hold a Windows user license.\n\n``user_id`` is the user's primary key as a string (clients treat it as an\nopaque identifier for the ``users/{user_id}/`` endpoints).",
@@ -10394,19 +10718,34 @@
         "title": "WorkspaceFromImageInstanceOut",
         "type": "object"
       },
+      "WorkspaceOperation": {
+        "description": "Current blocking lifecycle operation running against a workspace.",
+        "enum": [
+          "creating",
+          "starting",
+          "stopping",
+          "restarting",
+          "removing",
+          "capturing_image",
+          "resetting",
+          "updating",
+          "synchronizing_credentials"
+        ],
+        "title": "WorkspaceOperation",
+        "type": "string"
+      },
       "WorkspaceOut": {
         "description": "Response schema for a workspace.",
         "properties": {
           "active_operation": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/WorkspaceOperation"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Active Operation"
+            ]
           },
           "auto_stop_at": {
             "anyOf": [
@@ -10629,8 +10968,7 @@
             "type": "boolean"
           },
           "status": {
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/WorkspaceStatus"
           },
           "updated_at": {
             "format": "date-time",
@@ -10709,13 +11047,12 @@
           "active_operation": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/WorkspaceOperation"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Active Operation"
+            ]
           },
           "task_id": {
             "format": "uuid",
@@ -10735,6 +11072,21 @@
         ],
         "title": "WorkspaceRecreateOut",
         "type": "object"
+      },
+      "WorkspaceStatus": {
+        "description": "Control-plane workspace state; separate from observed guest power state.",
+        "enum": [
+          "creating",
+          "running",
+          "stopped",
+          "failed",
+          "pending_deletion",
+          "deleting",
+          "deleted",
+          "delete_failed"
+        ],
+        "title": "WorkspaceStatus",
+        "type": "string"
       },
       "WorkspaceUpdateIn": {
         "description": "Request schema for updating workspace metadata.",
@@ -10845,13 +11197,12 @@
           "active_operation": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/WorkspaceOperation"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Active Operation"
+            ]
           },
           "credential_ids": {
             "default": [],
@@ -10875,6 +11226,12 @@
           },
           "credential_sync_status": {
             "default": "not_required",
+            "enum": [
+              "synced",
+              "pending",
+              "failed",
+              "not_required"
+            ],
             "title": "Credential Sync Status",
             "type": "string"
           },
@@ -10969,12 +11326,10 @@
             "type": "string"
           },
           "activation_status": {
-            "title": "Activation Status",
-            "type": "string"
+            "$ref": "#/components/schemas/WindowsActivationStatus"
           },
           "kind": {
-            "title": "Kind",
-            "type": "string"
+            "$ref": "#/components/schemas/WindowsLicenseKind"
           }
         },
         "required": [

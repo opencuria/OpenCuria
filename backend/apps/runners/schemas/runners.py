@@ -7,6 +7,11 @@ from datetime import datetime
 from typing import Any, Literal
 
 from ninja import Schema
+from typing_extensions import TypedDict
+
+from apps.runners.enums import RunnerStatus
+
+from .images import ImageVersionRetention
 
 
 class RunnerOut(Schema):
@@ -14,7 +19,7 @@ class RunnerOut(Schema):
 
     id: uuid.UUID
     name: str
-    status: str
+    status: RunnerStatus
     organization_id: uuid.UUID
     connected_at: datetime | None
     disconnected_at: datetime | None
@@ -34,6 +39,19 @@ class RunnerOut(Schema):
     updated_at: datetime
 
 
+class VmMetricsOut(TypedDict, total=False):
+    """Host-observed counters of one workspace VM; each counter may be missing."""
+
+    cpu_usage_percent: float
+    ram_used_bytes: int
+    ram_total_bytes: int
+    disk_used_bytes: int
+    disk_total_bytes: int
+    guest_disk_used_bytes: int
+    guest_disk_free_bytes: int
+    guest_disk_total_bytes: int
+
+
 class RunnerSystemMetricsOut(Schema):
     """Response schema for a runner system metrics snapshot."""
 
@@ -45,7 +63,7 @@ class RunnerSystemMetricsOut(Schema):
     disk_used_bytes: int
     disk_total_bytes: int
     #: Per-workspace VM usage keyed by workspace id, as the runner reports it.
-    vm_metrics: dict[str, Any] | None = None
+    vm_metrics: dict[str, VmMetricsOut] | None = None
 
 
 class RunnerCreateIn(Schema):
@@ -145,6 +163,8 @@ class StorageRuntimeOut(Schema):
 
 
 class StorageGenerationOut(Schema):
+    """One image generation on a runner and the workspaces depending on it."""
+
     id: str
     name: str
     owner_id: str | None
@@ -157,7 +177,7 @@ class StorageGenerationOut(Schema):
     line_name: str | None = None
     message: str = ""
     is_latest: bool = False
-    retention: str | None = None
+    retention: ImageVersionRetention | None = None
     status: str
     runner_ref: str
     size_bytes: int | None
@@ -256,7 +276,7 @@ class OperationSummaryOut(Schema):
     intervention_required: bool
     #: The runner journal's own report (runner protocol), or an offline note.
     evidence: dict[str, Any]
-    permitted_actions: list[str]
+    permitted_actions: list[Literal["reconcile", "retry", "acknowledge_interrupted"]]
     review_message: str
 
 

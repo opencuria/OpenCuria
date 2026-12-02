@@ -66,11 +66,20 @@ class DeviceOut(Schema):
 
 
 class ActivityRowOut(Schema):
+    """One run on the Live Activity: running, waiting or checked off."""
+
     sessionId: str  # noqa: N815 -- shared native widget wire format
     workspaceId: str  # noqa: N815
     title: str
     workspaceName: str  # noqa: N815
-    phase: str
+    phase: Literal[
+        "running",
+        "waiting_for_approval",
+        "waiting_for_input",
+        "completed",
+        "error",
+        "interrupted",
+    ]
     finishedAt: str | None  # noqa: N815
 
 

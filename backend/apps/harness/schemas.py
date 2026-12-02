@@ -10,6 +10,13 @@ from ninja import Schema
 from pydantic import ConfigDict, Field
 
 from .constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
+from .engines.schemas import HarnessId
+from .models.agent_settings import AgentEffortStrategy
+from .models.sessions import HarnessSessionMode, HarnessSessionStatus
+from .todos.models import TodoStatus
+
+#: Which pending gate a session waits on; empty while nothing is pending.
+AttentionKind = Literal["permission", "question", "both", ""]
 
 if TYPE_CHECKING:
     pass
@@ -21,6 +28,7 @@ if TYPE_CHECKING:
 
 #: Most messages one timeline request may return.
 TIMELINE_MAX_LIMIT = 500
+
 
 class HarnessSessionCreateIn(Schema):
     """Request schema for starting a harness session."""
@@ -48,16 +56,16 @@ class HarnessConversationOut(Schema):
     workspace_id: uuid.UUID
     workspace_name: str
     title: str
-    status: str
-    mode: str
+    status: HarnessSessionStatus
+    mode: HarnessSessionMode
     agent_name: str
-    harness_id: str = "native"
+    harness_id: HarnessId = "native"
     model: str = ""
     reasoning_effort: str = ""
     unread: bool = False
     manual_unread: bool = False
     needs_attention: bool = False
-    attention_kind: str = ""
+    attention_kind: AttentionKind = ""
     updated_at: datetime
     last_message_at: datetime
 
@@ -114,7 +122,7 @@ class HarnessScheduledMessageOut(Schema):
     session_id: uuid.UUID
     content: str
     send_at: datetime
-    status: str
+    status: Literal["pending", "sending", "failed"]
     error: str = ""
     skill_ids: list[str] = []
     created_at: datetime
@@ -172,19 +180,19 @@ class HarnessSessionOut(Schema):
     parent_id: uuid.UUID | None = None
     title: str
     summary: str = ""
-    mode: str
+    mode: HarnessSessionMode
     agent_name: str
-    harness_id: str = "native"
+    harness_id: HarnessId = "native"
     model: str
     reasoning_effort: str = ""
-    status: str
+    status: HarnessSessionStatus
     cost: float
     tokens: dict[str, int] = {}
     skill_ids: list[str] = []
     unread: bool = False
     manual_unread: bool = False
     needs_attention: bool = False
-    attention_kind: str = ""
+    attention_kind: AttentionKind = ""
     created_at: datetime
     updated_at: datetime
 
@@ -231,7 +239,7 @@ class HarnessTodoOut(Schema):
 
     id: uuid.UUID
     content: str
-    status: str
+    status: TodoStatus
     priority: str
     order: int
 
@@ -280,12 +288,12 @@ class AgentConfigOut(Schema):
     """Response schema for one agent config row."""
 
     agent: str
-    mode: str
+    mode: Literal["primary", "subagent"]
     description: str
     model: str = ""
     effort: str = ""
     inherit_model: bool = False
-    effort_strategy: str = "fixed"
+    effort_strategy: AgentEffortStrategy = AgentEffortStrategy.FIXED
 
 
 class RecentModelOut(Schema):
@@ -293,7 +301,7 @@ class RecentModelOut(Schema):
 
     model: str
     effort: str = ""
-    harness_id: Literal["native", "claude", "codex"] = "native"
+    harness_id: HarnessId = "native"
     mode: Literal["build", "plan"] = "build"
     last_used_at: datetime
 
@@ -303,7 +311,7 @@ class RecentModelSaveIn(Schema):
 
     model: str
     effort: str = ""
-    harness_id: Literal["native", "claude", "codex"] = "native"
+    harness_id: HarnessId = "native"
     mode: Literal["build", "plan"] = "build"
 
 
@@ -339,9 +347,11 @@ class ProviderAccountOut(Schema):
     """Safe metadata for one provider account."""
 
     id: str
-    provider: str
+    provider: Literal[
+        "openrouter", "chatgpt", "amazon-bedrock", "openai-compatible", "claude-agent"
+    ]
     label: str
-    scope: str
+    scope: Literal["personal", "organization"]
     connected: bool
     is_active: bool
     can_manage: bool
@@ -405,7 +415,7 @@ class ChatGPTOAuthStartOut(Schema):
 class ChatGPTOAuthStatusOut(Schema):
     """Response for polling ChatGPT device OAuth status."""
 
-    status: str
+    status: Literal["pending", "connected", "expired", "denied", "cancelled"]
     account_id: str = ""
 
 
