@@ -16,6 +16,7 @@
     "src/platform/test-mocks",
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
+    "src/**/*.fixtures.ts",
     "src/settings/testUtils.tsx",
     "src/platform/test-vite.config.ts"
   ]

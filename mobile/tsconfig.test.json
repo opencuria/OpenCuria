@@ -6,6 +6,7 @@
   "include": [
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
+    "src/**/*.fixtures.ts",
     "src/platform/test-mocks/**/*.ts",
     "src/settings/testUtils.tsx",
     "plugins/**/*.test.ts",
