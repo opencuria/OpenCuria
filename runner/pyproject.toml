@@ -5,6 +5,226 @@ python_classes = ["Test*", "*Tests"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
 
+[tool.importlinter]
+# Architecture contracts, checked with `lint-imports` (import-linter).
+root_packages = ["src", "tests"]
+# External packages are nodes too, so forbidden contracts can name them.
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+# The daemon's layers: the CLI entry point starts the composition root, which
+# wires the control transports (interfaces) to durable lifecycle operations,
+# the workspace service facade and the focused services, which drive the
+# VM runtimes; configuration and in-memory models sit below everything.
+name = "runner layers"
+type = "layers"
+containers = ["src"]
+exhaustive = true
+layers = [
+  "__main__",
+  "main",
+  "application",
+  "interfaces",
+  "operations",
+  "service",
+  "services",
+  "runtime",
+  "config | models",
+]
+
+[[tool.importlinter.contracts]]
+# The WebSocket adapter composes the transport-free components (desktop
+# forwarding, file-transfer framing), which never import it or each other.
+name = "runner interfaces layers"
+type = "layers"
+containers = ["src.interfaces"]
+exhaustive = true
+layers = [
+  "websocket",
+  "base | desktop_proxy | file_transfers",
+]
+
+[[tool.importlinter.contracts]]
+# Transfer framing owns protocol state only; events arrive injected.
+name = "file transfers stay free of transports and orchestration"
+type = "forbidden"
+source_modules = ["src.interfaces.file_transfers"]
+forbidden_modules = [
+  "aiohttp",
+  "socketio",
+  "src.application",
+  "src.config",
+  "src.main",
+  "src.models",
+  "src.operations",
+  "src.runtime",
+  "src.service",
+  "src.services",
+]
+
+[[tool.importlinter.contracts]]
+# Desktop forwarding gets lookups and admission through narrow ports: it
+# imports only the in-memory models and the capture fence, never Socket.IO.
+name = "desktop forwarding stays independent of the control transport"
+type = "forbidden"
+source_modules = ["src.interfaces.desktop_proxy"]
+forbidden_modules = [
+  "socketio",
+  "src.application",
+  "src.config",
+  "src.main",
+  "src.operations",
+  "src.runtime",
+  "src.service",
+  "src.services.credentials",
+  "src.services.editor_protocol",
+  "src.services.files",
+  "src.services.git",
+  "src.services.harness_exec",
+  "src.services.images",
+  "src.services.operation_journal",
+  "src.services.sessions",
+  "src.services.system_metrics",
+  "src.services.windows_activation",
+  "src.services.workspace_helpers",
+  "src.services.workspace_lifecycle",
+  "src.services.workspace_registry",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+# The resource collector receives VM observations from its caller and reads
+# only the runner configuration.
+name = "metrics collection stays independent of transports and orchestration"
+type = "forbidden"
+source_modules = ["src.services.system_metrics"]
+forbidden_modules = [
+  "aiohttp",
+  "socketio",
+  "src.application",
+  "src.interfaces",
+  "src.main",
+  "src.models",
+  "src.operations",
+  "src.runtime",
+  "src.service",
+  "src.services.capture_fence",
+  "src.services.credentials",
+  "src.services.editor_protocol",
+  "src.services.files",
+  "src.services.git",
+  "src.services.harness_exec",
+  "src.services.images",
+  "src.services.operation_journal",
+  "src.services.sessions",
+  "src.services.windows_activation",
+  "src.services.workspace_helpers",
+  "src.services.workspace_lifecycle",
+  "src.services.workspace_registry",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+# Adapters schedule sampling and runtimes leave capacity admission to the
+# backend: only the metrics collector probes the host.
+name = "only the metrics collector probes the host"
+type = "forbidden"
+source_modules = ["src.interfaces", "src.runtime"]
+forbidden_modules = ["psutil"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "runner operations layers"
+type = "layers"
+containers = ["src.operations"]
+exhaustive = true
+layers = ["executor", "commands", "evidence", "context"]
+
+[[tool.importlinter.contracts]]
+# Lifecycle orchestration over Git, harness exec and sessions, which share
+# credentials, file access and the capture fence over the registry.
+name = "runner services layers"
+type = "layers"
+containers = ["src.services"]
+exhaustive = true
+layers = [
+  "workspace_lifecycle",
+  "git | harness_exec | sessions",
+  "credentials",
+  "files | images",
+  "capture_fence",
+  "editor_protocol | operation_journal | system_metrics | windows_activation | workspace_helpers | workspace_registry",
+]
+
+[[tool.importlinter.contracts]]
+# Session kinds never import each other.
+name = "runner sessions layers"
+type = "layers"
+containers = ["src.services.sessions"]
+exhaustive = true
+layers = ["background | desktop | streams | terminals"]
+
+[[tool.importlinter.contracts]]
+name = "runner git layers"
+type = "layers"
+containers = ["src.services.git"]
+exhaustive = true
+layers = [
+  "service",
+  "branches | worktree",
+  "diffs | snapshots",
+  "executor | patches",
+  "commands | parsing",
+  "protocol | validation",
+]
+
+[[tool.importlinter.contracts]]
+# The QEMU runtime and the artifact manager implement the runtime contract
+# (base) over the managed process supervisor and shared runtime helpers.
+name = "runner runtime layers"
+type = "layers"
+containers = ["src.runtime"]
+exhaustive = true
+layers = [
+  "artifacts | qemu",
+  "base",
+  "managed_process",
+  "agent_env | diagnostics | display_stream | fencing | recovery | stream_wrapper",
+]
+
+[[tool.importlinter.contracts]]
+name = "runner qemu runtime layers"
+type = "layers"
+containers = ["src.runtime.qemu"]
+exhaustive = true
+layers = [
+  "runtime",
+  "image_instances",
+  "builds",
+  "observation | publication | windows_install",
+  "lifecycle",
+  "display",
+  "guest_exec",
+  "ssh",
+  "disks | network",
+  "host",
+  "host_input_guard | windows_media",
+  "guest_os | network_filter | storage",
+]
+
+[[tool.importlinter.contracts]]
+# The runner never imports its tests.
+name = "runner never imports tests"
+type = "forbidden"
+source_modules = ["src"]
+forbidden_modules = ["tests"]
+
+[[tool.importlinter.contracts]]
+# No import cycles between sibling packages or modules, at any depth.
+name = "runner is acyclic"
+type = "acyclic_siblings"
+ancestors = ["src", "tests"]
+
 [tool.deptry]
 # Runtime dependencies are requirements.txt, test and lint tools
 # requirements-dev.txt (which includes requirements.txt first). Production
