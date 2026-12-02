@@ -1,0 +1,30 @@
+from repo_rules.scope import ScopeEntry, in_scope, scope_problems
+
+
+def test_generated_and_vendored_files_are_out_of_scope():
+    assert not in_scope("package-lock.json")
+    assert not in_scope("backend/apps/runners/migrations/0007_workspace_state.py")
+    assert not in_scope("mobile/modules/opencuria-terminal/Vendor/libghostty/x.h")
+    assert not in_scope("packages/computer-use/third_party/NODE-LICENSE.txt")
+
+
+def test_hand_written_files_are_in_scope():
+    assert in_scope("backend/apps/runners/models/workspaces.py")
+    assert in_scope("backend/apps/runners/migrations/__init__.py")
+    assert in_scope("mobile/src/screens/MainScreen.tsx")
+    assert in_scope("packages/computer-use/src/server.ts")
+
+
+def test_entries_need_a_known_kind_a_reason_and_a_tracked_file():
+    entries = (
+        ScopeEntry("a/*.gen.ts", "generated", "written by gen.mjs"),
+        ScopeEntry("b/**", "handmade", "wrong kind"),
+        ScopeEntry("c/**", "vendored", ""),
+        ScopeEntry("gone/**", "vendored", "removed"),
+    )
+
+    assert scope_problems(["a/x.gen.ts", "b/y.ts", "c/z.ts"], entries) == [
+        "b/**: unknown kind 'handmade'",
+        "c/**: an out-of-scope entry needs a reason",
+        "gone/**: stale entry, it matches no tracked file",
+    ]

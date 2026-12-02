@@ -1,0 +1,99 @@
+"""Apply every repository rule to the files git tracks."""
+
+import functools
+
+import pytest
+
+from repo_rules import file_size, scope, suppressions
+from repo_rules.repository import (
+    REPO_ROOT,
+    count_lines,
+    matches,
+    read_text,
+    tracked_files,
+)
+from repo_rules.word_ban import WordBan
+
+
+@functools.cache
+def _texts() -> dict[str, str | None]:
+    return {path: read_text(REPO_ROOT / path) for path in tracked_files()}
+
+
+def _report(problems: list[str]) -> str:
+    return "\n" + "\n".join(problems)
+
+
+def test_globs_match_within_and_across_directories():
+    assert matches("backend/apps/a/migrations/0001_initial.py", "**/migrations/*.py")
+    assert matches("mobile/modules/x/Vendor/a/b.h", "mobile/modules/*/Vendor/**")
+    assert not matches("mobile/modules/x/y/Vendor/b.h", "mobile/modules/*/Vendor/**")
+    assert matches("install.sh", "install.sh")
+    assert not matches("scripts/install.sh", "install.sh")
+
+
+def test_line_counts_follow_wc():
+    assert count_lines("") == 0
+    assert count_lines("a\nb\n") == 2
+    assert count_lines("a\nb") == 2
+
+
+def test_the_out_of_scope_list_is_current():
+    problems = scope.scope_problems(_texts())
+
+    assert not problems, _report(problems)
+
+
+def test_tracked_code_files_stay_within_the_size_budget():
+    sizes = {
+        path: count_lines(text)
+        for path, text in _texts().items()
+        if text is not None and file_size.is_code(path)
+    }
+
+    problems = file_size.check_sizes(sizes)
+
+    assert not problems, _report(problems)
+
+
+def test_tracked_files_use_no_banned_wording():
+    ban = WordBan()
+    for path, text in _texts().items():
+        if scope.in_scope(path):
+            ban.check(path, text)
+
+    problems = [str(hit) for hit in ban.hits] + ban.allowlist_problems()
+
+    assert not problems, _report(problems)
+
+
+@pytest.fixture(scope="module")
+def found_suppressions() -> list[suppressions.Suppression]:
+    return [
+        item
+        for path, text in _texts().items()
+        if text is not None and scope.in_scope(path) and suppressions.is_scanned(path)
+        for item in suppressions.scan(path, text)
+    ]
+
+
+def test_every_suppression_is_rule_specific_and_explained(found_suppressions):
+    problems = [str(item) for item in found_suppressions if not item.valid]
+
+    assert not problems, _report(problems)
+
+
+def test_suppressions_match_the_committed_budgets(found_suppressions):
+    projects = {
+        suppressions.project_of(path)
+        for path, text in _texts().items()
+        if text is not None and scope.in_scope(path) and suppressions.is_scanned(path)
+    }
+
+    problems = suppressions.check_budgets(
+        suppressions.count_by_project(found_suppressions),
+        suppressions.load_budgets(),
+        projects,
+    )
+
+    assert not problems, _report(problems)
