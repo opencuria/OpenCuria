@@ -25,7 +25,7 @@ import { dialogStubs, dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
  * mock vue-sonner and the stores (PluginEditorDialog.stores.fixtures) themselves.
  */
 
-export function service(overrides: Partial<CredentialService>): CredentialService {
+function service(overrides: Partial<CredentialService>): CredentialService {
   return {
     id: 'svc-1',
     name: 'Playwright Auth',
@@ -88,7 +88,7 @@ export function server(overrides: Partial<PluginMcpServer> = {}): PluginMcpServe
   }
 }
 
-export function requirement(
+function requirement(
   overrides: Partial<PluginCredentialRequirement> = {},
 ): PluginCredentialRequirement {
   return {
