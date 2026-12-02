@@ -10,14 +10,17 @@ so Django Ninja tries each in order and accepts the first that succeeds.
 
 from __future__ import annotations
 
-import logging
-
 from django.http import HttpRequest
+from ninja.errors import AuthenticationError as NinjaAuthenticationError
 from ninja.security import APIKeyHeader, HttpBearer
 
-from apps.accounts.services.api_keys import API_KEY_TOKEN_PREFIX, APIKeyService
+from apps.accounts.auth_backends import get_auth_backend
+from apps.accounts.models import User
+from apps.accounts.services.api_keys import API_KEY_MARKER, APIKeyService
+from common.exceptions import AuthenticationError
 
-logger = logging.getLogger(__name__)
+#: Request attribute holding the APIKey that authenticated the request.
+API_KEY_ATTRIBUTE = "api_key"
 
 
 class JWTAuth(HttpBearer):
@@ -31,18 +34,15 @@ class JWTAuth(HttpBearer):
     authenticated User instance.
     """
 
-    def authenticate(self, request: HttpRequest, token: str):
+    def authenticate(self, request: HttpRequest, token: str) -> User | None:
         """
         Validate the Bearer token and return the User.
 
         Returns the User instance on success, None on failure
         (Django Ninja converts None to 401).
         """
-        if token.startswith(API_KEY_TOKEN_PREFIX):
+        if token.startswith(API_KEY_MARKER):
             return None
-
-        from apps.accounts.auth_backends import get_auth_backend
-        from common.exceptions import AuthenticationError
 
         backend = get_auth_backend()
 
@@ -64,13 +64,13 @@ class APIKeyBearer(HttpBearer):
     the JWTAuth backend.
     """
 
-    def authenticate(self, request: HttpRequest, token: str):
+    def authenticate(self, request: HttpRequest, token: str) -> User | None:
         """
         Validate the API key token and return the User.
 
         Returns the User instance on success, None on failure.
         """
-        if not token.startswith(API_KEY_TOKEN_PREFIX):
+        if not token.startswith(API_KEY_MARKER):
             return None
 
         return _authenticate_api_key(request, token)
@@ -86,7 +86,7 @@ class APIKeyInHeader(APIKeyHeader):
 
     param_name = "X-API-Key"
 
-    def authenticate(self, request: HttpRequest, key: str | None):
+    def authenticate(self, request: HttpRequest, key: str | None) -> User | None:
         """
         Validate the X-API-Key header value and return the User.
 
@@ -97,7 +97,7 @@ class APIKeyInHeader(APIKeyHeader):
         return _authenticate_api_key(request, key)
 
 
-def _authenticate_api_key(request: HttpRequest, token: str):
+def _authenticate_api_key(request: HttpRequest, token: str) -> User | None:
     """
     Shared API key validation logic used by both APIKeyBearer and APIKeyInHeader.
 
@@ -110,9 +110,22 @@ def _authenticate_api_key(request: HttpRequest, token: str):
         return None
 
     request.user = api_key.user
-    # Attach the full APIKey object so downstream code can check permissions
-    request.api_key = api_key
+    # Attach the full APIKey object so downstream code can check permissions;
+    # HttpRequest declares no such attribute, hence the named constant.
+    setattr(request, API_KEY_ATTRIBUTE, api_key)
     return api_key.user
+
+
+def authenticated_user(request: HttpRequest) -> User:
+    """Return the account that authenticated *request*.
+
+    Every router authenticates with the classes above, which set
+    ``request.user``; a request without an account is answered with 401.
+    """
+    user = request.user
+    if not isinstance(user, User):
+        raise NinjaAuthenticationError
+    return user
 
 
 def check_api_key_permission(request: HttpRequest, permission: str) -> bool:
@@ -122,7 +135,7 @@ def check_api_key_permission(request: HttpRequest, permission: str) -> bool:
     JWT-authenticated requests (no api_key attached) always pass — permissions
     only apply to API key authentication. Returns True if access is allowed.
     """
-    api_key = getattr(request, "api_key", None)
+    api_key = getattr(request, API_KEY_ATTRIBUTE, None)
     if api_key is None:
         # JWT auth — full access
         return True

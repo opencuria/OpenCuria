@@ -7,10 +7,10 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.services.plugins import PluginService
 from apps.runners.models.runners import Runner
@@ -39,20 +39,26 @@ class Caller:
     headers: dict[str, str]
 
     def get(self, client: Client, path: str):
-        return client.get(path, **self.headers)
+        return client.get(path, headers=self.headers)
 
     def post(self, client: Client, path: str, body: dict):
         return client.post(
-            path, data=json.dumps(body), content_type="application/json", **self.headers
+            path,
+            data=json.dumps(body),
+            content_type="application/json",
+            headers=self.headers,
         )
 
     def patch(self, client: Client, path: str, body: dict):
         return client.patch(
-            path, data=json.dumps(body), content_type="application/json", **self.headers
+            path,
+            data=json.dumps(body),
+            content_type="application/json",
+            headers=self.headers,
         )
 
     def delete(self, client: Client, path: str):
-        return client.delete(path, **self.headers)
+        return client.delete(path, headers=self.headers)
 
 
 def make_org(name: str = "Org") -> Organization:
@@ -69,7 +75,7 @@ def make_caller(
     permissions: list[str] | None = None,
 ) -> Caller:
     if user is None:
-        user = get_user_model().objects.create_user(
+        user = create_user(
             email=f"user-{uuid.uuid4().hex[:8]}@example.com", password="secret"
         )
     Membership.objects.create(user=user, organization=org, role=role)
@@ -84,7 +90,7 @@ def make_caller(
     return Caller(
         user=user,
         org=org,
-        headers={"HTTP_X_API_KEY": token, "HTTP_X_ORGANIZATION_ID": str(org.id)},
+        headers={"X-API-Key": token, "X-Organization-Id": str(org.id)},
     )
 
 

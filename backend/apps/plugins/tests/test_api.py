@@ -9,10 +9,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.organizations.models import MembershipRole
 from apps.plugins.models import Plugin
 from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID
@@ -27,7 +27,7 @@ from apps.plugins.tests.api_support import (
 @pytest.mark.django_db
 def test_member_creates_personal_but_not_organization_plugins(client: Client):
     ctx = api_context(role=MembershipRole.MEMBER)
-    response = client.get("/api/v1/plugins/", **ctx["headers"])
+    response = client.get("/api/v1/plugins/", headers=ctx["headers"])
     assert response.status_code == 200
 
     response = post_json(
@@ -54,7 +54,7 @@ def test_api_key_permission_enforced(client: Client):
     ctx = api_context(
         permissions=[APIKeyPermission.PLUGINS_READ.value],
     )
-    response = client.get("/api/v1/plugins/", **ctx["headers"])
+    response = client.get("/api/v1/plugins/", headers=ctx["headers"])
     assert response.status_code == 200
 
     response = post_json(
@@ -74,7 +74,7 @@ def test_cross_org_plugin_is_404(client: Client):
     assert created.status_code == 201
     plugin_id = created.json()["id"]
 
-    visible = client.get("/api/v1/plugins/", **ctx_b["headers"])
+    visible = client.get("/api/v1/plugins/", headers=ctx_b["headers"])
     assert plugin_id not in {plugin["id"] for plugin in visible.json()}
 
     response = patch_json(
@@ -82,14 +82,14 @@ def test_cross_org_plugin_is_404(client: Client):
     )
     assert response.status_code == 404
 
-    response = client.delete(f"/api/v1/plugins/{plugin_id}/", **ctx_b["headers"])
+    response = client.delete(f"/api/v1/plugins/{plugin_id}/", headers=ctx_b["headers"])
     assert response.status_code == 404
 
 
 @pytest.mark.django_db
 def test_global_plugin_readable_but_not_editable_via_rest(client: Client):
     ctx = api_context()
-    response = client.get("/api/v1/plugins/", **ctx["headers"])
+    response = client.get("/api/v1/plugins/", headers=ctx["headers"])
     assert response.status_code == 200
     payload = response.json()
     global_plugins = [p for p in payload if p["is_global"]]
@@ -104,7 +104,9 @@ def test_global_plugin_readable_but_not_editable_via_rest(client: Client):
         {"name": "Hacked"},
     )
     assert response.status_code == 403
-    response = client.delete(f"/api/v1/plugins/{playwright['id']}/", **ctx["headers"])
+    response = client.delete(
+        f"/api/v1/plugins/{playwright['id']}/", headers=ctx["headers"]
+    )
     assert response.status_code == 403
 
 
@@ -132,8 +134,11 @@ def test_admin_cannot_delete_builtin_opencuria_plugin(rf):
     from apps.plugins.models import PluginMcpServer
 
     request = rf.get("/")
-    request.user = get_user_model().objects.create_superuser(
-        email=f"staff-{uuid.uuid4().hex[:8]}@example.com", password="secret"
+    request.user = create_user(
+        f"staff-{uuid.uuid4().hex[:8]}@example.com",
+        "secret",
+        is_staff=True,
+        is_superuser=True,
     )
     plugin = Plugin.objects.get(id=OPENCURIA_PLUGIN_ID)
     server = plugin.mcp_servers.get()
@@ -195,7 +200,7 @@ def test_patch_replaces_components_atomically(client: Client):
     assert bad.status_code == 400
     current = next(
         plugin
-        for plugin in client.get("/api/v1/plugins/", **ctx["headers"]).json()
+        for plugin in client.get("/api/v1/plugins/", headers=ctx["headers"]).json()
         if plugin["id"] == plugin_id
     )
     assert len(current["skills"]) == 2

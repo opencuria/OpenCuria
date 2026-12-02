@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.utils import generate_api_token, hash_token
 
@@ -32,7 +32,7 @@ def _create_api_key(*, user, permissions: list[str]) -> str:
 
 @pytest.mark.django_db
 def test_api_key_without_org_write_cannot_create_organization(client: Client):
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email="org-perms@test.local",
         password="secret",
     )
@@ -51,7 +51,7 @@ def test_api_key_without_org_write_cannot_create_organization(client: Client):
 
 @pytest.mark.django_db
 def test_api_key_without_org_write_cannot_update_workspace_policy(client: Client):
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email="org-policy-no-write@test.local",
         password="secret",
     )
@@ -75,7 +75,7 @@ def test_api_key_without_org_write_cannot_update_workspace_policy(client: Client
 
 @pytest.mark.django_db
 def test_admin_can_update_workspace_policy(client: Client):
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email="org-policy-admin@test.local",
         password="secret",
     )

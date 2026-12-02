@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.credentials.enums import CredentialType
 from apps.credentials.models import CredentialService
 from apps.organizations.models import Membership, MembershipRole, Organization
@@ -22,7 +22,7 @@ def context(db, settings):
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = (
         "http://127.0.0.1:8080/?settings=credentials"
     )
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email=f"oauth-{uuid.uuid4().hex[:8]}@test.local", password="secret"
     )
     org = Organization.objects.create(

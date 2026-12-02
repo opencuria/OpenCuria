@@ -10,10 +10,10 @@ The active backend is resolved via AUTH_BACKEND_CLASS in Django settings.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import hmac
 import importlib
-import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -22,14 +22,12 @@ import jwt
 from django.conf import settings
 from django.core.cache import cache
 from django.utils.crypto import salted_hmac
+from typing_extensions import override
 
 from common.exceptions import AuthenticationError, TooManyAttemptsError
 
 from .models import User
 from .repositories import UserRepository
-
-logger = logging.getLogger(__name__)
-
 
 # ---------------------------------------------------------------------------
 # Data containers
@@ -59,7 +57,7 @@ class AuthBackend(ABC):
     """
 
     @abstractmethod
-    def authenticate(self, email: str, password: str):
+    def authenticate(self, email: str, password: str) -> User:
         """
         Validate credentials and return the User instance.
 
@@ -68,11 +66,11 @@ class AuthBackend(ABC):
         """
 
     @abstractmethod
-    def generate_tokens(self, user) -> TokenPair:
+    def generate_tokens(self, user: User) -> TokenPair:
         """Generate an access/refresh token pair for the given user."""
 
     @abstractmethod
-    def validate_access_token(self, token: str):
+    def validate_access_token(self, token: str) -> User:
         """
         Validate an access token and return the associated User.
 
@@ -160,6 +158,7 @@ class DjangoJWTBackend(AuthBackend):
 
     # -- Authenticate -------------------------------------------------
 
+    @override
     def authenticate(self, email: str, password: str) -> User:
         """Validate a local password and reject disabled accounts.
 
@@ -170,10 +169,7 @@ class DjangoJWTBackend(AuthBackend):
         user = UserRepository.get_by_email(email)
         if user is None:
             UserRepository.hash_dummy_password(password)
-            verified = False
-        else:
-            verified = UserRepository.verify_password(user, password)
-        if not verified:
+        if user is None or not UserRepository.verify_password(user, password):
             self._failed_logins.record_failure(email)
             raise AuthenticationError("Invalid email or password")
         self._failed_logins.reset(email)
@@ -185,7 +181,8 @@ class DjangoJWTBackend(AuthBackend):
 
     # -- Token generation ---------------------------------------------
 
-    def generate_tokens(self, user) -> TokenPair:
+    @override
+    def generate_tokens(self, user: User) -> TokenPair:
         """Issue tokens bound to the user's current password.
 
         Changing the password, by any path, ends every session it opened.
@@ -193,7 +190,7 @@ class DjangoJWTBackend(AuthBackend):
         now = datetime.now(UTC)
         password_hash = user.get_session_auth_hash()
 
-        access_payload = {
+        access_payload: dict[str, object] = {
             "sub": str(user.id),
             "email": user.email,
             "type": "access",
@@ -202,7 +199,7 @@ class DjangoJWTBackend(AuthBackend):
             "exp": now + self._access_lifetime,
         }
 
-        refresh_payload = {
+        refresh_payload: dict[str, object] = {
             "sub": str(user.id),
             "type": "refresh",
             "pwd": password_hash,
@@ -221,12 +218,14 @@ class DjangoJWTBackend(AuthBackend):
 
     # -- Token validation ---------------------------------------------
 
+    @override
     def validate_access_token(self, token: str) -> User:
         """Validate a local access JWT and resolve its active account."""
         return self._token_user(token, "access")
 
     # -- Token refresh ------------------------------------------------
 
+    @override
     def refresh_tokens(self, refresh_token: str) -> TokenPair:
         """Exchange a valid refresh JWT for tokens of its active account."""
         return self.generate_tokens(self._token_user(refresh_token, "refresh"))
@@ -240,9 +239,9 @@ class DjangoJWTBackend(AuthBackend):
         try:
             payload = jwt.decode(token, self._secret, algorithms=[self._algorithm])
         except jwt.ExpiredSignatureError:
-            raise AuthenticationError(f"{label} token has expired")
+            raise AuthenticationError(f"{label} token has expired") from None
         except jwt.InvalidTokenError:
-            raise AuthenticationError(f"Invalid {token_type} token")
+            raise AuthenticationError(f"Invalid {token_type} token") from None
 
         if payload.get("type") != token_type:
             raise AuthenticationError("Invalid token type")
@@ -254,7 +253,7 @@ class DjangoJWTBackend(AuthBackend):
         try:
             user = UserRepository.get_by_id(int(user_id))
         except ValueError:
-            raise AuthenticationError("User not found")
+            raise AuthenticationError("User not found") from None
         if user is None:
             raise AuthenticationError("User not found")
 
@@ -273,20 +272,15 @@ class DjangoJWTBackend(AuthBackend):
 # Backend resolution
 # ---------------------------------------------------------------------------
 
-_backend_instance: AuthBackend | None = None
 
-
+@functools.cache
 def get_auth_backend() -> AuthBackend:
     """
     Return the configured AuthBackend singleton.
 
     Reads AUTH_BACKEND_CLASS from settings (default: DjangoJWTBackend).
     """
-    global _backend_instance
-    if _backend_instance is not None:
-        return _backend_instance
-
-    backend_path = getattr(
+    backend_path: str = getattr(
         settings,
         "AUTH_BACKEND_CLASS",
         "apps.accounts.auth_backends.DjangoJWTBackend",
@@ -294,7 +288,5 @@ def get_auth_backend() -> AuthBackend:
 
     module_path, class_name = backend_path.rsplit(".", 1)
     module = importlib.import_module(module_path)
-    backend_cls = getattr(module, class_name)
-
-    _backend_instance = backend_cls()
-    return _backend_instance
+    backend_cls: type[AuthBackend] = getattr(module, class_name)
+    return backend_cls()

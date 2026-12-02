@@ -8,6 +8,7 @@ API keys.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
 from django.contrib.auth.hashers import make_password
@@ -85,6 +86,18 @@ class SsoIdentityRepository:
         return SsoIdentity.objects.create(user=user, issuer=issuer, subject=subject)
 
 
+@dataclass(frozen=True)
+class NewAPIKey:
+    """Fields of a key to insert; the token is already hashed."""
+
+    user: User
+    name: str
+    key_hash: str
+    key_prefix: str
+    expires_at: datetime | None
+    permissions: list[str]
+
+
 class APIKeyRepository:
     """Data access for APIKey records."""
 
@@ -112,23 +125,15 @@ class APIKeyRepository:
         )
 
     @staticmethod
-    def create(
-        *,
-        user: User,
-        name: str,
-        key_hash: str,
-        key_prefix: str,
-        expires_at: datetime | None,
-        permissions: list[str],
-    ) -> APIKey:
+    def create(new_key: NewAPIKey) -> APIKey:
         """Create a new key from an already hashed token."""
         return APIKey.objects.create(
-            user=user,
-            name=name,
-            key_hash=key_hash,
-            key_prefix=key_prefix,
-            expires_at=expires_at,
-            permissions=permissions,
+            user=new_key.user,
+            name=new_key.name,
+            key_hash=new_key.key_hash,
+            key_prefix=new_key.key_prefix,
+            expires_at=new_key.expires_at,
+            permissions=new_key.permissions,
         )
 
     @staticmethod

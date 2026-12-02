@@ -6,10 +6,10 @@ import json
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.accounts.tests.factories import create_user
 from apps.credentials.enums import CredentialType
 from apps.credentials.models import (
     Credential,
@@ -31,9 +31,7 @@ def test_connect_sets_binding_cookie_then_callback_redirects_only_to_frontend_re
     settings.MCP_OAUTH_CALLBACK_URL = callback_url
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = frontend
 
-    user = get_user_model().objects.create_user(
-        email="oauth-callback@test.local", password="secret"
-    )
+    user = create_user(email="oauth-callback@test.local", password="secret")
     organization = Organization.objects.create(
         name="OAuth callback org", slug="oauth-callback-org"
     )

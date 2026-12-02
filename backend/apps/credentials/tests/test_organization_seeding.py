@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.credentials.enums import CredentialType
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.organizations.models import Organization
@@ -18,9 +18,7 @@ from common.utils import generate_api_token, hash_token
 @pytest.mark.django_db
 def test_created_organization_activates_all_global_services() -> None:
     """Global services (incl. provider secrets) are seeded; foreign ones not."""
-    user = get_user_model().objects.create_user(
-        email="seed@org.test", password="secret"
-    )
+    user = create_user(email="seed@org.test", password="secret")
     token = generate_api_token()
     APIKey.objects.create(
         user=user,

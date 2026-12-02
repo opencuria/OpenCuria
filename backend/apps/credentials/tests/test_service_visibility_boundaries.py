@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import Credential, CredentialService
 from apps.credentials.oauth.service import CredentialOAuthSvc
 from apps.credentials.services.credentials import CredentialSvc
@@ -52,7 +52,7 @@ def test_credential_listing_filters_personal_credentials_by_service_visibility()
     None
 ):
     """Global/current services remain listed and foreign-org services stay hidden."""
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email=f"visibility-{uuid.uuid4().hex[:8]}@example.test", password="secret"
     )
     current_org, other_org = _org("Visible"), _org("Foreign")
@@ -75,7 +75,7 @@ def test_foreign_service_credentials_cannot_be_updated_deleted_or_disconnected()
     None
 ):
     """CRUD and OAuth disconnect fail closed when the service belongs elsewhere."""
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email=f"hidden-mutation-{uuid.uuid4().hex[:8]}@example.test", password="secret"
     )
     current_org, other_org = _org("MutationCurrent"), _org("MutationForeign")

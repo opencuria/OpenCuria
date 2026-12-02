@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client, override_settings
+
+from apps.accounts.tests.factories import create_user
 
 
 @pytest.fixture
@@ -69,7 +70,7 @@ def test_sso_callback_rejected_when_disabled(client: Client):
 )
 @pytest.mark.django_db
 def test_sso_callback_issues_local_tokens(client: Client, monkeypatch):
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email="sso-user@example.com",
         password=None,
         first_name="Sso",

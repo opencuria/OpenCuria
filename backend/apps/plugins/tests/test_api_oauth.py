@@ -115,7 +115,7 @@ def test_plugin_rejects_oauth_endpoint_change(client: Client):
     assert response.status_code == 400
     refreshed = next(
         plugin
-        for plugin in client.get("/api/v1/plugins/", **ctx["headers"]).json()
+        for plugin in client.get("/api/v1/plugins/", headers=ctx["headers"]).json()
         if plugin["id"] == plugin_id
     )
     assert refreshed["mcp_servers"][0]["url"] == service.oauth_server_url

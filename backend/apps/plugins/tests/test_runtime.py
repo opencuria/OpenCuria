@@ -12,8 +12,8 @@ import uuid
 from collections.abc import Callable
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import (
     Credential,
     CredentialService,
@@ -48,8 +48,7 @@ def _runtime_service(org, name: str, env_var_name: str):
 
 @pytest.fixture
 def org_ctx(db):
-    user_model = get_user_model()
-    user = user_model.objects.create_user(
+    user = create_user(
         email=f"rt-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
     org = Organization.objects.create(
@@ -611,7 +610,7 @@ def test_runtime_attachment_order_and_ownership(
     )
     owner = org_ctx["user"]
     if foreign_owner:
-        owner = get_user_model().objects.create_user(email="foreign@example.test")
+        owner = create_user(email="foreign@example.test")
     newest = Credential.objects.create(
         service_id=service_id,
         user=owner,

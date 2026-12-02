@@ -31,7 +31,7 @@ def test_activation_inheritance_and_workspace_flow(client: Client):
     plugin = plugin_with_secret(client, ctx, "Flow")
     assert plugin["id"] in {
         p["id"]
-        for p in client.get("/api/v1/plugins/", **ctx["headers"]).json()
+        for p in client.get("/api/v1/plugins/", headers=ctx["headers"]).json()
         if p["org_enabled"]
     }
     workspace = workspace_for(ctx)

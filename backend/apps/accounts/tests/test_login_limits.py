@@ -10,6 +10,7 @@ from ninja.conf import settings as ninja_settings
 
 from apps.accounts.auth_backends import FailedLogins
 from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 
 pytestmark = pytest.mark.django_db
 
@@ -18,7 +19,7 @@ PASSWORD = "correct-password"
 
 @pytest.fixture
 def user() -> User:
-    return User.objects.create_user(email="limits@example.com", password=PASSWORD)
+    return create_user(email="limits@example.com", password=PASSWORD)
 
 
 def _login(client: Client, email: str, password: str, **headers: str):
@@ -94,7 +95,7 @@ def test_failed_logins_lock_the_email_across_addresses(
     locked = _login(client, user.email.upper(), PASSWORD, x_forwarded_for="1.2.3.4")
     assert locked.status_code == 429
     assert locked.json()["code"] == "too_many_attempts"
-    other = User.objects.create_user(email="other@example.com", password=PASSWORD)
+    other = create_user(email="other@example.com", password=PASSWORD)
     assert _login(client, other.email, PASSWORD).status_code == 200
 
 

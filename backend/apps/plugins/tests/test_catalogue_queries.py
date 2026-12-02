@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import CredentialService
 from apps.organizations.models import Membership, Organization
 from apps.plugins.models import (
@@ -23,7 +23,7 @@ def catalogue(db):
     Plugin.objects.all().delete()
     org = Organization.objects.create(name="Catalogue", slug="catalogue")
     foreign = Organization.objects.create(name="Foreign", slug="foreign")
-    user = get_user_model().objects.create_user(email="catalogue@example.com")
+    user = create_user(email="catalogue@example.com")
     Membership.objects.create(user=user, organization=org)
     services = [
         CredentialService.objects.create(

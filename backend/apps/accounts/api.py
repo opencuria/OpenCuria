@@ -13,9 +13,9 @@ from django.http import HttpRequest
 from ninja import Router, Status
 from ninja.throttling import AnonRateThrottle
 
-from apps.accounts.api_auth import JWTAuth
-from apps.accounts.auth_backends import DjangoJWTBackend, get_auth_backend
-from apps.accounts.models import APIKeyPermission
+from apps.accounts.api_auth import JWTAuth, authenticated_user
+from apps.accounts.auth_backends import DjangoJWTBackend, TokenPair, get_auth_backend
+from apps.accounts.models import APIKey, APIKeyPermission
 from apps.accounts.services.api_keys import APIKeyService
 from apps.accounts.services.sso import KeycloakSsoService, get_sso_provider_config
 from common.exceptions import (
@@ -41,6 +41,9 @@ from .schemas import (
 
 auth_router = Router(tags=["auth"])
 
+#: Error responses carry a message and a machine-readable code.
+ErrorBody = dict[str, str]
+
 
 class CredentialRateThrottle(AnonRateThrottle):
     """Limit one credential endpoint per client address.
@@ -55,6 +58,33 @@ class CredentialRateThrottle(AnonRateThrottle):
         super().__init__(self.RATE)
 
 
+def _error(status: int, exc: ServiceError) -> Status[ErrorBody]:
+    return Status(status, {"detail": exc.message, "code": exc.code})
+
+
+def _tokens(tokens: TokenPair) -> Status[TokenOut]:
+    return Status(
+        200,
+        TokenOut(
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+        ),
+    )
+
+
+def _api_key_out(api_key: APIKey) -> APIKeyOut:
+    return APIKeyOut(
+        id=api_key.id,
+        name=api_key.name,
+        key_prefix=api_key.key_prefix,
+        is_active=api_key.is_active,
+        created_at=api_key.created_at,
+        last_used_at=api_key.last_used_at,
+        expires_at=api_key.expires_at,
+        permissions=api_key.permissions or [],
+    )
+
+
 @auth_router.post(
     "/login/",
     response={200: TokenOut, 401: dict, 429: dict},
@@ -62,8 +92,11 @@ class CredentialRateThrottle(AnonRateThrottle):
     throttle=CredentialRateThrottle("login"),
     summary="Login with email and password",
 )
-def login(request: HttpRequest, payload: LoginIn):
+def login(
+    request: HttpRequest, payload: LoginIn
+) -> Status[TokenOut] | Status[ErrorBody]:
     """Authenticate user and return JWT tokens."""
+    del request  # Ninja passes the request positionally; login needs only the body.
     backend = get_auth_backend()
 
     try:
@@ -72,18 +105,11 @@ def login(request: HttpRequest, payload: LoginIn):
             password=payload.password,
         )
     except TooManyAttemptsError as e:
-        return Status(429, {"detail": e.message, "code": e.code})
+        return _error(429, e)
     except AuthenticationError as e:
-        return Status(401, {"detail": e.message, "code": e.code})
+        return _error(401, e)
 
-    tokens = backend.generate_tokens(user)
-    return Status(
-        200,
-        TokenOut(
-            access_token=tokens.access_token,
-            refresh_token=tokens.refresh_token,
-        ),
-    )
+    return _tokens(backend.generate_tokens(user))
 
 
 @auth_router.post(
@@ -93,22 +119,16 @@ def login(request: HttpRequest, payload: LoginIn):
     throttle=CredentialRateThrottle("refresh"),
     summary="Refresh access token",
 )
-def refresh(request: HttpRequest, payload: RefreshIn):
+def refresh(
+    request: HttpRequest, payload: RefreshIn
+) -> Status[TokenOut] | Status[ErrorBody]:
     """Exchange a refresh token for a new token pair."""
-    backend = get_auth_backend()
-
+    del request  # Ninja passes the request positionally; refresh needs the body.
     try:
-        tokens = backend.refresh_tokens(payload.refresh_token)
+        tokens = get_auth_backend().refresh_tokens(payload.refresh_token)
     except AuthenticationError as e:
-        return Status(401, {"detail": e.message, "code": e.code})
-
-    return Status(
-        200,
-        TokenOut(
-            access_token=tokens.access_token,
-            refresh_token=tokens.refresh_token,
-        ),
-    )
+        return _error(401, e)
+    return _tokens(tokens)
 
 
 @auth_router.get(
@@ -117,8 +137,9 @@ def refresh(request: HttpRequest, payload: RefreshIn):
     auth=None,
     summary="Get available authentication providers",
 )
-def providers(request: HttpRequest):
+def providers(request: HttpRequest) -> AuthProvidersOut:
     """Return available login methods for the current deployment."""
+    del request  # Ninja passes the request positionally; the answer is global.
     provider = get_sso_provider_config()
     sso = SsoProviderOut(enabled=False)
     if provider is not None:
@@ -139,8 +160,11 @@ def providers(request: HttpRequest):
     throttle=CredentialRateThrottle("sso-callback"),
     summary="Exchange SSO authorization code for opencuria tokens",
 )
-def sso_callback(request: HttpRequest, payload: SsoCallbackIn):
+def sso_callback(
+    request: HttpRequest, payload: SsoCallbackIn
+) -> Status[TokenOut] | Status[ErrorBody]:
     """Validate external SSO login and issue local JWT tokens."""
+    del request  # Ninja passes the request positionally; the code is in the body.
     if get_sso_provider_config() is None:
         return Status(403, {"detail": "SSO is not enabled.", "code": "sso_disabled"})
 
@@ -150,16 +174,9 @@ def sso_callback(request: HttpRequest, payload: SsoCallbackIn):
             redirect_uri=payload.redirect_uri,
         )
     except AuthenticationError as e:
-        return Status(401, {"detail": e.message, "code": e.code})
+        return _error(401, e)
 
-    tokens = DjangoJWTBackend().generate_tokens(user)
-    return Status(
-        200,
-        TokenOut(
-            access_token=tokens.access_token,
-            refresh_token=tokens.refresh_token,
-        ),
-    )
+    return _tokens(DjangoJWTBackend().generate_tokens(user))
 
 
 # ---------------------------------------------------------------------------
@@ -173,22 +190,10 @@ def sso_callback(request: HttpRequest, payload: SsoCallbackIn):
     auth=JWTAuth(),
     summary="List API keys",
 )
-def list_api_keys(request: HttpRequest):
+def list_api_keys(request: HttpRequest) -> list[APIKeyOut]:
     """Return all API keys for the authenticated user. Raw tokens are never returned."""
-    keys = APIKeyService().list_keys(request.user)
-    return [
-        APIKeyOut(
-            id=k.id,
-            name=k.name,
-            key_prefix=k.key_prefix,
-            is_active=k.is_active,
-            created_at=k.created_at,
-            last_used_at=k.last_used_at,
-            expires_at=k.expires_at,
-            permissions=k.permissions or [],
-        )
-        for k in keys
-    ]
+    keys = APIKeyService().list_keys(authenticated_user(request))
+    return [_api_key_out(k) for k in keys]
 
 
 @auth_router.post(
@@ -197,7 +202,9 @@ def list_api_keys(request: HttpRequest):
     auth=JWTAuth(),
     summary="Create API key",
 )
-def create_api_key(request: HttpRequest, payload: APIKeyCreateIn):
+def create_api_key(
+    request: HttpRequest, payload: APIKeyCreateIn
+) -> Status[APIKeyCreatedOut] | Status[ErrorBody]:
     """
     Create a new long-lived API key.
 
@@ -206,27 +213,17 @@ def create_api_key(request: HttpRequest, payload: APIKeyCreateIn):
     """
     try:
         api_key, raw_token = APIKeyService().create_key(
-            user=request.user,
+            user=authenticated_user(request),
             name=payload.name,
             expires_at=payload.expires_at,
             permissions=payload.permissions,
         )
     except ServiceError as e:
-        return Status(400, {"detail": e.message, "code": e.code})
+        return _error(400, e)
 
     return Status(
         201,
-        APIKeyCreatedOut(
-            id=api_key.id,
-            name=api_key.name,
-            key_prefix=api_key.key_prefix,
-            is_active=api_key.is_active,
-            created_at=api_key.created_at,
-            last_used_at=api_key.last_used_at,
-            expires_at=api_key.expires_at,
-            permissions=api_key.permissions or [],
-            key=raw_token,
-        ),
+        APIKeyCreatedOut(**_api_key_out(api_key).model_dump(), key=raw_token),
     )
 
 
@@ -236,32 +233,22 @@ def create_api_key(request: HttpRequest, payload: APIKeyCreateIn):
     auth=JWTAuth(),
     summary="Update API key permissions",
 )
-def update_api_key(request: HttpRequest, key_id: uuid.UUID, payload: APIKeyUpdateIn):
-    """
-    Update the permissions of an existing API key.
-    """
+def update_api_key(
+    request: HttpRequest, key_id: uuid.UUID, payload: APIKeyUpdateIn
+) -> Status[APIKeyOut] | Status[ErrorBody]:
+    """Update the permissions of an existing API key."""
     try:
         api_key = APIKeyService().update_permissions(
-            user=request.user, key_id=key_id, permissions=payload.permissions
+            user=authenticated_user(request),
+            key_id=key_id,
+            permissions=payload.permissions,
         )
     except NotFoundError:
         return Status(404, {"detail": "API key not found.", "code": "not_found"})
     except ServiceError as e:
-        return Status(400, {"detail": e.message, "code": e.code})
+        return _error(400, e)
 
-    return Status(
-        200,
-        APIKeyOut(
-            id=api_key.id,
-            name=api_key.name,
-            key_prefix=api_key.key_prefix,
-            is_active=api_key.is_active,
-            created_at=api_key.created_at,
-            last_used_at=api_key.last_used_at,
-            expires_at=api_key.expires_at,
-            permissions=api_key.permissions or [],
-        ),
-    )
+    return Status(200, _api_key_out(api_key))
 
 
 @auth_router.delete(
@@ -270,7 +257,9 @@ def update_api_key(request: HttpRequest, key_id: uuid.UUID, payload: APIKeyUpdat
     auth=JWTAuth(),
     summary="Revoke API key",
 )
-def delete_api_key(request: HttpRequest, key_id: uuid.UUID):
+def delete_api_key(
+    request: HttpRequest, key_id: uuid.UUID
+) -> Status[None] | Status[ErrorBody]:
     """
     Revoke an API key.
 
@@ -278,7 +267,7 @@ def delete_api_key(request: HttpRequest, key_id: uuid.UUID):
     for authentication. Only the owner can revoke their own keys.
     """
     try:
-        APIKeyService().revoke(user=request.user, key_id=key_id)
+        APIKeyService().revoke(user=authenticated_user(request), key_id=key_id)
     except NotFoundError:
         return Status(404, {"detail": "API key not found.", "code": "not_found"})
     return Status(204, None)
@@ -290,8 +279,9 @@ def delete_api_key(request: HttpRequest, key_id: uuid.UUID):
     summary="List available API key permissions",
     auth=None,
 )
-def list_api_key_permissions(request: HttpRequest) -> list[APIKeyPermissionOut]:  # noqa: ARG001 -- Ninja view
+def list_api_key_permissions(request: HttpRequest) -> list[APIKeyPermissionOut]:
     """Return all available permission strings with descriptions."""
+    del request  # Ninja passes the request positionally; the list is global.
     permission_descriptions = {
         APIKeyPermission.WORKSPACES_READ: "List and view workspaces",
         APIKeyPermission.WORKSPACES_CREATE: "Create new workspaces",

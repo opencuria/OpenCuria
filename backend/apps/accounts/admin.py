@@ -1,3 +1,5 @@
+"""Django admin registrations for accounts, SSO identities and API keys."""
+
 from __future__ import annotations
 
 from django.contrib import admin
@@ -9,7 +11,7 @@ admin.site.register(User, UserAdmin)
 
 
 @admin.register(SsoIdentity)
-class SsoIdentityAdmin(admin.ModelAdmin):
+class SsoIdentityAdmin(admin.ModelAdmin[SsoIdentity]):
     """Bind an existing password account to its SSO identity explicitly."""
 
     list_display = ["user", "issuer", "subject", "created_at"]
@@ -19,7 +21,9 @@ class SsoIdentityAdmin(admin.ModelAdmin):
 
 
 @admin.register(APIKey)
-class APIKeyAdmin(admin.ModelAdmin):
+class APIKeyAdmin(admin.ModelAdmin[APIKey]):
+    """API keys with their prefix and status; the token hash stays read-only."""
+
     list_display = [
         "id",
         "name",

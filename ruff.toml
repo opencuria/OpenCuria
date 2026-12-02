@@ -66,6 +66,8 @@ ignore = [
 "backend/apps/harness/mcp_client/workspace_http.py" = ["TID251"]
 # httpx.Client: MCP OAuth discovery and token endpoints.
 "backend/apps/credentials/oauth/transport.py" = ["TID251"]
+# httpx.Client: the deployment's SSO token endpoint (may be a private address).
+"backend/apps/accounts/services/sso_transport.py" = ["TID251"]
 # httpx.AsyncClient: the push proxy.
 "backend/apps/notifications/proxy.py" = ["TID251"]
 # httpx.AsyncClient: APNs/FCM delivery.

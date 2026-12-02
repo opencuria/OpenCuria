@@ -13,6 +13,7 @@ from django.utils import timezone
 from apps.accounts.auth_backends import DjangoJWTBackend, jwt_signing_key
 from apps.accounts.models import User
 from apps.accounts.repositories import UserRepository
+from apps.accounts.tests.factories import create_user
 from common.exceptions import AuthenticationError
 
 pytestmark = pytest.mark.django_db
@@ -20,7 +21,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def user() -> User:
-    return User.objects.create_user(
+    return create_user(
         email="password-auth@example.com",
         password="correct-password",
         first_name="Local",
@@ -199,5 +200,7 @@ def test_a_password_change_ends_existing_sessions(user: User, token_type: str) -
     with pytest.raises(AuthenticationError) as error:
         validate(token)
     assert error.value.message == "Session ended. Please sign in again."
-    fresh = backend.generate_tokens(UserRepository.get_by_id(user.id))
+    reloaded = UserRepository.get_by_id(user.id)
+    assert reloaded is not None
+    fresh = backend.generate_tokens(reloaded)
     assert backend.validate_access_token(fresh.access_token) == user

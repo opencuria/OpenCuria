@@ -6,10 +6,10 @@ import json
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.accounts.tests.factories import create_user
 from apps.credentials.enums import CredentialType
 from apps.credentials.models import (
     Credential,
@@ -31,9 +31,7 @@ def test_callback_commit_rechecks_registration_membership_service_and_activation
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = (
         "http://127.0.0.1:8080/?settings=credentials"
     )
-    user = get_user_model().objects.create_user(
-        email="oauth-revalidation@test.local", password="x"
-    )
+    user = create_user(email="oauth-revalidation@test.local", password="x")
     org = Organization.objects.create(name="Recheck org", slug="oauth-recheck-org")
     Membership.objects.create(user=user, organization=org, role=MembershipRole.ADMIN)
     endpoint = "https://mcp.recheck.test/mcp"
@@ -84,9 +82,9 @@ def test_callback_commit_rechecks_registration_membership_service_and_activation
     client = Client()
     access_token = DjangoJWTBackend().generate_tokens(user).access_token
     headers = {
-        "HTTP_AUTHORIZATION": f"Bearer {access_token}",
-        "HTTP_X_ORGANIZATION_ID": str(org.id),
-        "HTTP_HOST": "127.0.0.1:8000",
+        "Authorization": f"Bearer {access_token}",
+        "X-Organization-Id": str(org.id),
+        "Host": "127.0.0.1:8000",
     }
 
     def begin():
@@ -94,7 +92,7 @@ def test_callback_commit_rechecks_registration_membership_service_and_activation
             f"/api/v1/credential-services/{service.id}/oauth/connect/",
             data=json.dumps({"name": "Recheck"}),
             content_type="application/json",
-            **headers,
+            headers=headers,
         )
         assert response.status_code == 200
         state = parse_qs(urlparse(response.json()["authorization_url"]).query)["state"][
@@ -151,9 +149,7 @@ def test_connect_resolves_the_header_organization_before_membership():
     """Unknown organizations are 404; existing ones without membership are 403."""
     import uuid
 
-    user = get_user_model().objects.create_user(
-        email="oauth-org-lookup@test.local", password="x"
-    )
+    user = create_user(email="oauth-org-lookup@test.local", password="x")
     org = Organization.objects.create(name="Lookup org", slug="oauth-lookup-org")
     service = CredentialService.objects.create(
         name="Lookup MCP",

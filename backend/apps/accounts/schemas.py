@@ -1,6 +1,4 @@
-"""
-Pydantic schemas for the accounts/auth REST API.
-"""
+"""Pydantic schemas for the accounts/auth REST API."""
 
 from __future__ import annotations
 

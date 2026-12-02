@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import uuid
 
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.models.runners import Runner
@@ -20,8 +20,7 @@ from common.utils import generate_api_token, hash_token
 def api_context(
     *, role: str = MembershipRole.ADMIN, permissions: list[str] | None = None
 ):
-    user_model = get_user_model()
-    user = user_model.objects.create_user(
+    user = create_user(
         email=f"plugin-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
     org = Organization.objects.create(
@@ -54,8 +53,8 @@ def api_context(
         "user": user,
         "org": org,
         "headers": {
-            "HTTP_X_API_KEY": token,
-            "HTTP_X_ORGANIZATION_ID": str(org.id),
+            "X-API-Key": token,
+            "X-Organization-Id": str(org.id),
         },
     }
 
@@ -69,7 +68,7 @@ def prepare_plugin_dependencies(body: dict, headers: dict) -> dict:
         OrgCredentialServiceActivationSvc,
     )
 
-    org_id = uuid.UUID(headers["HTTP_X_ORGANIZATION_ID"])
+    org_id = uuid.UUID(headers["X-Organization-Id"])
     servers = {
         server.get("oauth_requirement_key"): server
         for server in body.get("mcp_servers", [])
@@ -117,7 +116,7 @@ def post_json(client: Client, path: str, headers: dict, body: dict):
         path,
         data=json.dumps(body),
         content_type="application/json",
-        **headers,
+        headers=headers,
     )
 
 
@@ -128,7 +127,7 @@ def patch_json(client: Client, path: str, headers: dict, body: dict):
         path,
         data=json.dumps(body),
         content_type="application/json",
-        **headers,
+        headers=headers,
     )
 
 
@@ -137,7 +136,7 @@ def put_json(client: Client, path: str, headers: dict, body: dict):
         path,
         data=json.dumps(body),
         content_type="application/json",
-        **headers,
+        headers=headers,
     )
 
 

@@ -7,9 +7,9 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import CredentialService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import (
@@ -47,13 +47,8 @@ def test_global_slug_unique_and_org_slug_scoped():
 
 @pytest.mark.django_db
 def test_personal_slug_scoped_to_owner_and_scopes_exclusive():
-    user_model = get_user_model()
-    alice = user_model.objects.create_user(
-        email=f"a-{uuid.uuid4().hex[:8]}@t.local", password="secret"
-    )
-    bob = user_model.objects.create_user(
-        email=f"b-{uuid.uuid4().hex[:8]}@t.local", password="secret"
-    )
+    alice = create_user(email=f"a-{uuid.uuid4().hex[:8]}@t.local", password="secret")
+    bob = create_user(email=f"b-{uuid.uuid4().hex[:8]}@t.local", password="secret")
     mine = Plugin.objects.create(name="Mine", slug="mine", owner=alice)
     assert mine.scope == "personal"
     with pytest.raises(IntegrityError), transaction.atomic():
@@ -88,10 +83,7 @@ def test_component_unique_constraints():
 
 @pytest.mark.django_db
 def test_activation_unique_constraints():
-    user_model = get_user_model()
-    user = user_model.objects.create_user(
-        email=f"u-{uuid.uuid4().hex[:8]}@t.local", password="secret"
-    )
+    user = create_user(email=f"u-{uuid.uuid4().hex[:8]}@t.local", password="secret")
     org = _org("Act")
     plugin = Plugin.objects.create(name="P", slug=f"p-{uuid.uuid4().hex[:8]}")
     OrgPluginActivation.objects.create(organization=org, plugin=plugin, enabled_by=user)
@@ -175,10 +167,7 @@ def test_credential_service_org_slug_constraints():
 def test_member_orgs_do_not_auto_enable_playwright():
     from apps.organizations.services import OrganizationService
 
-    user_model = get_user_model()
-    user = user_model.objects.create_user(
-        email=f"seed-{uuid.uuid4().hex[:8]}@t.local", password="secret"
-    )
+    user = create_user(email=f"seed-{uuid.uuid4().hex[:8]}@t.local", password="secret")
     org = OrganizationService().create_organization(name="SeedOrg", user=user)
     Membership.objects.filter(user=user, organization=org).update(
         role=MembershipRole.ADMIN

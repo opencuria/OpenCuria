@@ -9,6 +9,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.accounts.models import APIKey, APIKeyPermission, User
+from apps.accounts.tests.factories import create_user
 from common.utils import generate_api_token, hash_token
 
 pytestmark = pytest.mark.django_db
@@ -18,7 +19,7 @@ PROFILE_URL = "/api/v1/auth/me/"
 
 @pytest.fixture
 def user() -> User:
-    return User.objects.create_user(email="api-key-auth@example.com")
+    return create_user(email="api-key-auth@example.com")
 
 
 def _issue_key(user: User, **fields) -> tuple[APIKey, str]:
@@ -37,12 +38,12 @@ def _issue_key(user: User, **fields) -> tuple[APIKey, str]:
     return key, token
 
 
-@pytest.mark.parametrize("header", ["HTTP_AUTHORIZATION", "HTTP_X_API_KEY"])
+@pytest.mark.parametrize("header", ["Authorization", "X-API-Key"])
 def test_rest_accepts_active_key_and_records_last_use(user: User, header: str):
     key, token = _issue_key(user, expires_at=timezone.now() + timedelta(days=1))
-    value = f"Bearer {token}" if header == "HTTP_AUTHORIZATION" else token
+    value = f"Bearer {token}" if header == "Authorization" else token
 
-    response = Client().get(PROFILE_URL, **{header: value})
+    response = Client().get(PROFILE_URL, headers={header: value})
 
     assert response.status_code == 200
     key.refresh_from_db()
@@ -57,7 +58,9 @@ def test_rest_accepts_active_key_and_records_last_use(user: User, header: str):
     ],
     ids=["revoked", "expired"],
 )
-def test_rest_rejects_unusable_key_without_recording_use(user: User, fields: dict):
+def test_rest_rejects_unusable_key_without_recording_use(
+    user: User, fields: dict[str, object]
+):
     key, token = _issue_key(user, **fields)
 
     response = Client().get(PROFILE_URL, HTTP_X_API_KEY=token)
@@ -73,14 +76,14 @@ def test_rest_rejects_unknown_key():
     assert response.status_code == 401
 
 
-@pytest.mark.parametrize("header", ["HTTP_AUTHORIZATION", "HTTP_X_API_KEY"])
+@pytest.mark.parametrize("header", ["Authorization", "X-API-Key"])
 def test_rest_rejects_key_of_deactivated_user(user: User, header: str):
     """Deactivating a user offboards them, including every key they created."""
     key, token = _issue_key(user)
     User.objects.filter(pk=user.pk).update(is_active=False)
-    value = f"Bearer {token}" if header == "HTTP_AUTHORIZATION" else token
+    value = f"Bearer {token}" if header == "Authorization" else token
 
-    response = Client().get(PROFILE_URL, **{header: value})
+    response = Client().get(PROFILE_URL, headers={header: value})
 
     assert response.status_code == 401
     key.refresh_from_db()
@@ -88,4 +91,4 @@ def test_rest_rejects_key_of_deactivated_user(user: User, header: str):
     assert key.last_used_at is None
 
     User.objects.filter(pk=user.pk).update(is_active=True)
-    assert Client().get(PROFILE_URL, **{header: value}).status_code == 200
+    assert Client().get(PROFILE_URL, headers={header: value}).status_code == 200

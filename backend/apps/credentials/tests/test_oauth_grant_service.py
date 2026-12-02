@@ -6,9 +6,10 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.db import connection
 
+from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import (
     Credential,
     CredentialService,
@@ -26,7 +27,7 @@ from apps.organizations.services import OrganizationService
 @pytest.fixture
 def grant_state(db: None) -> McpOAuthAuthorizationState:
     """A callback's loaded snapshot and the live rows it must recheck."""
-    user = get_user_model().objects.create_user(email="grant@test.local", password="x")
+    user = create_user(email="grant@test.local", password="x")
     organization = Organization.objects.create(name="Grant org", slug="grant-org")
     Membership.objects.create(user=user, organization=organization, role="admin")
     endpoint = "https://mcp.example/mcp"
@@ -150,7 +151,7 @@ def test_create_rechecks_live_authorization_before_writing(
         changes = {"organization_id": other.id}
     rows = {
         "membership": Membership.objects.filter(user=grant_state.user),
-        "user": get_user_model().objects.filter(pk=grant_state.user_id),
+        "user": User.objects.filter(pk=grant_state.user_id),
         "service": CredentialService.objects.filter(pk=grant_state.service_id),
         "registration": McpOAuthClientRegistration.objects.filter(
             pk=grant_state.registration_id

@@ -8,11 +8,11 @@ import uuid
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.accounts.models import APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import Credential
 from apps.credentials.services.credentials import CredentialSvc
 from apps.credentials.tests.mcp_oauth_support import create_registration
@@ -20,7 +20,7 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.services.plugins import PluginService
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.services.composition import RunnerService
-from apps.runners.tests.factories import api_headers
+from apps.runners.tests.factories import api_client
 from common.exceptions import AuthenticationError, NotFoundError
 from common.utils import encrypt_value
 
@@ -106,9 +106,7 @@ def test_api_requires_real_jwt_and_status_disconnect_permissions(
     assert not Credential.objects.filter(user=user, service=service).exists()
     assert callback.cookies[cookie_name].value == ""
     assert callback.cookies[cookie_name]["max-age"] == 0
-    org_user = get_user_model().objects.create_user(
-        email="member@test.local", password="secret"
-    )
+    org_user = create_user(email="member@test.local", password="secret")
     Membership.objects.create(
         user=org_user, organization=org, role=MembershipRole.MEMBER
     )
@@ -185,20 +183,20 @@ def test_api_keys_never_connect_and_need_write_scope_to_disconnect(context):
     user, org, _, plugin, server, _ = context
     credential_id = uuid.uuid4()
     disconnect = f"/api/v1/credentials/{credential_id}/oauth/disconnect/"
-    read_only = Client(**api_headers(user, org, [APIKeyPermission.CREDENTIALS_READ]))
+    read_only = api_client(user, org, [APIKeyPermission.CREDENTIALS_READ])
 
     for url in (
         _connect_url(plugin, server),
         f"/api/v1/credentials/{credential_id}/oauth/reconnect/",
     ):
-        response = Client(**api_headers(user, org)).post(
+        response = api_client(user, org).post(
             url, data="{}", content_type="application/json"
         )
         assert response.status_code == 401
     response = read_only.delete(disconnect)
     assert response.status_code == 403
     assert response.json()["detail"] == "API key lacks permission: credentials:write"
-    writer = Client(**api_headers(user, org, [APIKeyPermission.CREDENTIALS_WRITE]))
+    writer = api_client(user, org, [APIKeyPermission.CREDENTIALS_WRITE])
     assert writer.delete(disconnect).status_code == 404
 
 
@@ -232,7 +230,7 @@ def test_generic_delete_requires_oauth_disconnect_and_checks_ownership_first(con
     )
     assert response.status_code == 404
 
-    other_user = get_user_model().objects.create_user(
+    other_user = create_user(
         email=f"other-{uuid.uuid4().hex[:8]}@test.local", password="secret"
     )
     with pytest.raises(NotFoundError):

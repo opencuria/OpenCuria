@@ -19,10 +19,10 @@ from typing import Any
 
 import pytest
 from asgiref.sync import async_to_sync
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.harness.access.base import ExecResult, StreamClosedError, WorkspaceByteStream
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
@@ -155,10 +155,9 @@ class FileWorld:
 
 @pytest.fixture
 def file_world(db, tmp_path, monkeypatch) -> FileWorld:
-    user_model = get_user_model()
     org = Organization.objects.create(name="Files", slug=f"files-{uuid.uuid4().hex}")
-    owner = user_model.objects.create_user(email=f"owner-{uuid.uuid4().hex}@x.test")
-    stranger = user_model.objects.create_user(email=f"other-{uuid.uuid4().hex}@x.test")
+    owner = create_user(email=f"owner-{uuid.uuid4().hex}@x.test")
+    stranger = create_user(email=f"other-{uuid.uuid4().hex}@x.test")
     for user in (owner, stranger):
         Membership.objects.create(
             user=user, organization=org, role=MembershipRole.MEMBER

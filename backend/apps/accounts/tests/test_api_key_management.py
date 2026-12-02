@@ -7,6 +7,7 @@ from django.test import Client
 
 from apps.accounts.auth_backends import get_auth_backend
 from apps.accounts.models import APIKey, APIKeyPermission, User
+from apps.accounts.tests.factories import create_user
 from apps.organizations.models import Membership, Organization
 from common.utils import generate_api_token, hash_token
 
@@ -20,7 +21,7 @@ READ_ONLY = [APIKeyPermission.WORKSPACES_READ.value]
 
 @pytest.fixture
 def user() -> User:
-    user = User.objects.create_user(email="api-key-owner@example.com")
+    user = create_user(email="api-key-owner@example.com")
     organization = Organization.objects.create(
         id=ORGANIZATION_ID, name="Key owner organization", slug="key-owner-org"
     )
@@ -47,8 +48,8 @@ def api_key_headers(
 ) -> dict[str, str]:
     _, token = restricted_key
     if request.param == "bearer":
-        return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-    return {"HTTP_X_API_KEY": token}
+        return {"Authorization": f"Bearer {token}"}
+    return {"X-API-Key": token}
 
 
 @pytest.fixture
@@ -68,19 +69,19 @@ def test_restricted_api_key_cannot_issue_full_access_key(
     api_key_headers: dict[str, str],
     permission_fields: dict[str, list[str]],
 ) -> None:
-    assert client.get(ORGANIZATION_URL, **api_key_headers).status_code == 403
+    assert client.get(ORGANIZATION_URL, headers=api_key_headers).status_code == 403
     count = APIKey.objects.count()
 
     response = client.post(
         API_KEYS_URL,
         data={"name": "Escalated key", **permission_fields},
         content_type="application/json",
-        **api_key_headers,
+        headers=api_key_headers,
     )
 
     assert response.status_code == 401
     assert APIKey.objects.count() == count
-    assert client.get(ORGANIZATION_URL, **api_key_headers).status_code == 403
+    assert client.get(ORGANIZATION_URL, headers=api_key_headers).status_code == 403
 
 
 @pytest.mark.parametrize(
@@ -95,19 +96,19 @@ def test_restricted_api_key_cannot_escalate_its_own_permissions(
     payload: dict[str, list[str]],
 ) -> None:
     key, _ = restricted_key
-    assert client.get(ORGANIZATION_URL, **api_key_headers).status_code == 403
+    assert client.get(ORGANIZATION_URL, headers=api_key_headers).status_code == 403
 
     response = client.patch(
         f"{API_KEYS_URL}{key.id}/",
         data=payload,
         content_type="application/json",
-        **api_key_headers,
+        headers=api_key_headers,
     )
 
     assert response.status_code == 401
     key.refresh_from_db()
     assert key.permissions == READ_ONLY
-    assert client.get(ORGANIZATION_URL, **api_key_headers).status_code == 403
+    assert client.get(ORGANIZATION_URL, headers=api_key_headers).status_code == 403
 
 
 @pytest.mark.parametrize("permissions", [READ_ONLY, APIKeyPermission.all_values()])
@@ -128,7 +129,7 @@ def test_api_keys_cannot_manage_keys_even_with_full_permissions(
         url,
         data={"name": "Unauthorized", "permissions": APIKeyPermission.all_values()},
         content_type="application/json",
-        **api_key_headers,
+        headers=api_key_headers,
     )
 
     assert response.status_code == 401
@@ -217,7 +218,7 @@ def test_jwt_user_cannot_manage_another_users_key(
     restricted_key: tuple[APIKey, str],
 ) -> None:
     key, _ = restricted_key
-    other_user = User.objects.create_user(email="other-key-owner@example.com")
+    other_user = create_user(email="other-key-owner@example.com")
     key.user = other_user
     key.save(update_fields=["user"])
 
@@ -270,12 +271,12 @@ def test_restricted_api_key_still_reads_workspaces(
     response = client.get(
         "/api/v1/workspaces/",
         HTTP_X_ORGANIZATION_ID=str(organization.id),
-        **api_key_headers,
+        headers=api_key_headers,
     )
 
     assert response.status_code == 200
     assert response.json() == []
-    assert client.get(ORGANIZATION_URL, **api_key_headers).status_code == 403
+    assert client.get(ORGANIZATION_URL, headers=api_key_headers).status_code == 403
 
 
 @pytest.mark.django_db

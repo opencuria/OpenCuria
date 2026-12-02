@@ -41,8 +41,8 @@ class Api:
         )
         self.base = f"/api/v1/licensing/organizations/{organization.id}/windows/"
         self.headers = {
-            "HTTP_X_API_KEY": token,
-            "HTTP_X_ORGANIZATION_ID": str(organization.id),
+            "X-API-Key": token,
+            "X-Organization-Id": str(organization.id),
         }
         self.client = Client()
 
@@ -51,7 +51,7 @@ class Api:
             self.base + path,
             data=json.dumps(body) if body is not None else None,
             content_type="application/json",
-            **self.headers,
+            headers=self.headers,
         )
 
 

@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.organizations.services import OrganizationService
 from common.exceptions import AuthenticationError, NotFoundError
@@ -16,7 +16,7 @@ from common.exceptions import AuthenticationError, NotFoundError
 def org_member():
     """Return an organization and an active admin member of it."""
     org = Organization.objects.create(name="Lookup Org", slug="lookup-org")
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email=f"member-{uuid.uuid4().hex[:8]}@test.local", password="secret"
     )
     Membership.objects.create(user=user, organization=org, role=MembershipRole.ADMIN)
@@ -60,9 +60,7 @@ def test_deactivated_users_keep_membership_but_lose_active_access(org_member):
 @pytest.mark.django_db
 def test_non_members_have_no_membership(org_member):
     org, _ = org_member
-    outsider = get_user_model().objects.create_user(
-        email="outsider@test.local", password="secret"
-    )
+    outsider = create_user(email="outsider@test.local", password="secret")
     service = OrganizationService()
 
     assert service.get_membership(outsider.id, org.id) is None

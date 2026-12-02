@@ -12,6 +12,7 @@ from django.utils.dateparse import parse_datetime
 
 from apps.accounts.auth_backends import DjangoJWTBackend
 from apps.accounts.models import APIKey, User
+from apps.accounts.tests.factories import create_user
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.utils import generate_api_token, hash_token
 
@@ -22,7 +23,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def user() -> User:
-    return User.objects.create_user(
+    return create_user(
         email="member-profile@example.com", first_name="Member", last_name="Profile"
     )
 
@@ -31,7 +32,7 @@ def user() -> User:
 def auth_headers(request: pytest.FixtureRequest, user: User) -> dict[str, str]:
     if request.param == "jwt":
         token = DjangoJWTBackend().generate_tokens(user).access_token
-        return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        return {"Authorization": f"Bearer {token}"}
 
     token = f"kai_{generate_api_token()}"
     APIKey.objects.create(
@@ -42,8 +43,8 @@ def auth_headers(request: pytest.FixtureRequest, user: User) -> dict[str, str]:
         permissions=[],
     )
     if request.param == "api-key-bearer":
-        return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-    return {"HTTP_X_API_KEY": token}
+        return {"Authorization": f"Bearer {token}"}
+    return {"X-API-Key": token}
 
 
 def test_profile_returns_only_own_memberships_in_existing_order(
@@ -57,11 +58,11 @@ def test_profile_returns_only_own_memberships_in_existing_order(
     Membership.objects.create(
         user=user, organization=member_org, role=MembershipRole.MEMBER
     )
-    other_user = User.objects.create_user(email="other-profile@example.com")
+    other_user = create_user(email="other-profile@example.com")
     hidden_org = Organization.objects.create(name="Hidden org", slug="hidden-org")
     Membership.objects.create(user=other_user, organization=hidden_org)
 
-    response = client.get(PROFILE_URL, **auth_headers)
+    response = client.get(PROFILE_URL, headers=auth_headers)
 
     assert response.status_code == 200
     profile = response.json()
@@ -92,7 +93,7 @@ def test_profile_returns_only_own_memberships_in_existing_order(
 def test_profile_without_memberships(
     client: Client, user: User, auth_headers: dict[str, str]
 ) -> None:
-    response = client.get(PROFILE_URL, **auth_headers)
+    response = client.get(PROFILE_URL, headers=auth_headers)
 
     assert response.status_code == 200
     assert response.json() == {
@@ -112,7 +113,7 @@ def test_profile_rejects_invalid_authentication(
 ) -> None:
     headers = {}
     if case == "invalid-jwt":
-        headers = {"HTTP_AUTHORIZATION": "Bearer invalid-jwt"}
+        headers = {"Authorization": "Bearer invalid-jwt"}
     elif case in {"revoked-key", "expired-key"}:
         token = f"kai_{generate_api_token()}"
         APIKey.objects.create(
@@ -125,9 +126,9 @@ def test_profile_rejects_invalid_authentication(
                 timezone.now() - timedelta(minutes=1) if case == "expired-key" else None
             ),
         )
-        headers = {"HTTP_X_API_KEY": token}
+        headers = {"X-API-Key": token}
 
-    response = client.get(PROFILE_URL, **headers)
+    response = client.get(PROFILE_URL, headers=headers)
 
     assert response.status_code == 401
     assert response.json() == {"detail": "Unauthorized"}

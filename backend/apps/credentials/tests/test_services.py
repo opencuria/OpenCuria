@@ -3,8 +3,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.credentials.services.credentials import CredentialSvc
 from apps.credentials.services.service_definitions import CredentialServiceSvc
@@ -47,10 +47,7 @@ def test_create_service_rejects_invalid_file_target_path() -> None:
 
 @pytest.mark.django_db
 def test_resolve_credentials_includes_file_entries() -> None:
-    user_model = get_user_model()
-    user = user_model.objects.create_user(
-        email="file-user@test.local", password="secret"
-    )
+    user = create_user(email="file-user@test.local", password="secret")
     organization = Organization.objects.create(
         name="Files",
         slug=f"files-{uuid.uuid4().hex[:8]}",
@@ -89,8 +86,7 @@ def test_resolve_credentials_includes_file_entries() -> None:
 
 @pytest.mark.django_db
 def test_resolve_credentials_rejects_multiple_credentials_for_same_service() -> None:
-    user_model = get_user_model()
-    user = user_model.objects.create_user(
+    user = create_user(
         email="duplicate-user@test.local",
         password="secret",
     )

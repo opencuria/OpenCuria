@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import enum
 import uuid
+from typing import ClassVar
 
-from django.contrib.auth.models import AbstractUser, BaseUserManager
+from django.contrib.auth import models as auth_models
 from django.db import models
 
 
@@ -84,38 +85,53 @@ class APIKeyPermission(str, enum.Enum):
         return [p.value for p in cls]
 
 
-class UserManager(BaseUserManager):
-    """Custom manager that uses email as the unique identifier."""
+class UserManager(auth_models.UserManager["User"]):
+    """Custom manager that uses email as the unique identifier.
 
-    def create_user(self, email: str, password: str | None = None, **extra_fields):
+    Keeps Django's ``create_user`` signature; ``username`` defaults to the email.
+    """
+
+    def create_user(
+        self,
+        username: str | None = None,
+        email: str | None = None,
+        password: str | None = None,
+        **extra_fields: object,
+    ) -> User:
         """Create and return a regular user with the given email and password."""
         if not email:
             raise ValueError("Email is required")
         email = self.normalize_email(email)
-        extra_fields.setdefault("username", email)
-        user = self.model(email=email, **extra_fields)
+        user = self.model(email=email, username=username or email, **extra_fields)
         user.set_password(password)
         user.save(using=self._db)
         return user
 
-    def create_superuser(self, email: str, password: str | None = None, **extra_fields):
+    def create_superuser(
+        self,
+        username: str | None = None,
+        email: str | None = None,
+        password: str | None = None,
+        **extra_fields: object,
+    ) -> User:
         """Create and return a superuser."""
         extra_fields.setdefault("is_staff", True)
         extra_fields.setdefault("is_superuser", True)
-        return self.create_user(email, password, **extra_fields)
+        return self.create_user(username, email, password, **extra_fields)
 
 
-class User(AbstractUser):
+class User(auth_models.AbstractUser):
     """
     Custom user model for opencuria.
 
     Uses email as the primary login field instead of username.
     """
 
-    email = models.EmailField(unique=True)
+    id: int
+    email: models.EmailField[str, str] = models.EmailField(unique=True)
 
     USERNAME_FIELD = "email"
-    REQUIRED_FIELDS: list[str] = []
+    REQUIRED_FIELDS: ClassVar[list[str]] = []
 
     objects = UserManager()
 
@@ -165,7 +181,9 @@ class APIKey(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="api_keys")
+    user: models.ForeignKey[User] = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="api_keys"
+    )
     name = models.CharField(max_length=255)
     key_hash = models.CharField(max_length=64, unique=True)
     key_prefix = models.CharField(max_length=12)

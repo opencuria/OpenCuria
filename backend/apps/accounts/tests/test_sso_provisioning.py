@@ -8,6 +8,7 @@ import pytest
 
 from apps.accounts.models import SsoIdentity, User
 from apps.accounts.services.sso import KeycloakSsoService, SsoProviderConfig
+from apps.accounts.tests.factories import create_user
 from common.exceptions import AuthenticationError
 
 pytestmark = pytest.mark.django_db
@@ -33,7 +34,9 @@ def service(monkeypatch: pytest.MonkeyPatch) -> KeycloakSsoService:
     return service
 
 
-def _claims(email: str = "sso@example.com", sub: str = "subject-1", **extra) -> dict:
+def _claims(
+    email: str = "sso@example.com", sub: str = "subject-1", **extra: object
+) -> dict[str, object]:
     return {"iss": ISSUER, "sub": sub, "email": email, "email_verified": True, **extra}
 
 
@@ -88,7 +91,7 @@ def test_sso_updates_only_nonempty_names_on_bound_account(
     names: dict[str, str],
     expected: tuple[str, str],
 ) -> None:
-    user = User.objects.create_user(
+    user = create_user(
         email="existing@example.com",
         username="local-username",
         password="local-password",
@@ -126,7 +129,7 @@ def test_sso_resolves_bound_identity_even_after_email_changes(
 def test_sso_rejects_unverified_email_for_new_identities(
     service: KeycloakSsoService, monkeypatch: pytest.MonkeyPatch, verified
 ) -> None:
-    victim = User.objects.create_user(email="victim@example.com", password=None)
+    victim = create_user(email="victim@example.com", password=None)
     claims = _claims(victim.email, sub="attacker")
     if verified is None:
         claims.pop("email_verified")
@@ -142,18 +145,27 @@ def test_sso_rejects_unverified_email_for_new_identities(
 
 
 @pytest.mark.parametrize(
-    "fields",
+    ("password", "is_staff", "is_superuser"),
     [
-        {"password": "local-password"},
-        {"password": None, "is_staff": True},
-        {"password": None, "is_superuser": True},
+        ("local-password", False, False),
+        (None, True, False),
+        (None, False, True),
     ],
     ids=["password", "staff", "superuser"],
 )
 def test_sso_never_links_password_or_staff_accounts_by_email(
-    service: KeycloakSsoService, monkeypatch: pytest.MonkeyPatch, fields: dict
+    service: KeycloakSsoService,
+    monkeypatch: pytest.MonkeyPatch,
+    password: str | None,
+    is_staff: bool,
+    is_superuser: bool,
 ) -> None:
-    existing = User.objects.create_user(email="admin@example.com", **fields)
+    existing = create_user(
+        email="admin@example.com",
+        password=password,
+        is_staff=is_staff,
+        is_superuser=is_superuser,
+    )
 
     with pytest.raises(AuthenticationError) as error:
         _login(service, monkeypatch, _claims(existing.email, sub="other-subject"))
@@ -192,7 +204,9 @@ def test_sso_links_existing_sso_only_account_once_by_verified_email(
     ids=["no-email", "no-subject", "empty-subject"],
 )
 def test_sso_incomplete_claims_do_not_create_account(
-    service: KeycloakSsoService, monkeypatch: pytest.MonkeyPatch, claims: dict
+    service: KeycloakSsoService,
+    monkeypatch: pytest.MonkeyPatch,
+    claims: dict[str, object],
 ) -> None:
     with pytest.raises(AuthenticationError):
         _login(service, monkeypatch, claims)
@@ -204,7 +218,7 @@ def test_sso_incomplete_claims_do_not_create_account(
 def test_sso_rejects_disabled_account_without_changing_it(
     service: KeycloakSsoService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    user = User.objects.create_user(email="disabled@example.com", is_active=False)
+    user = create_user(email="disabled@example.com", is_active=False)
     SsoIdentity.objects.create(user=user, issuer=ISSUER, subject="subject-1")
 
     with pytest.raises(AuthenticationError) as error:

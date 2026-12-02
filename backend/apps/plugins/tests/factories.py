@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from django.contrib.auth import get_user_model
-
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import Credential, CredentialService
 from apps.organizations.models import Organization
 from apps.plugins.models import (
@@ -29,7 +28,7 @@ def create_runtime_catalogue() -> RuntimeCatalogue:
     Plugin.objects.all().delete()
     org = Organization.objects.create(name="Runtime", slug="runtime")
     foreign = Organization.objects.create(name="Foreign", slug="foreign")
-    owner = get_user_model().objects.create_user(email="runtime@example.test")
+    owner = create_user(email="runtime@example.test")
     runner = Runner.objects.create(organization=org, api_token_hash=uuid.uuid4().hex)
     workspace = create_workspace(runner=runner, created_by=owner)
     services = [

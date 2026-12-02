@@ -11,12 +11,12 @@ from datetime import datetime
 from django.utils import timezone
 
 from apps.accounts.models import APIKey, APIKeyPermission, User
-from apps.accounts.repositories import APIKeyRepository
+from apps.accounts.repositories import APIKeyRepository, NewAPIKey
 from common.exceptions import NotFoundError, ServiceError
 from common.utils import generate_api_token, hash_token
 
 #: Prefix that marks a bearer token as an API key rather than a JWT.
-API_KEY_TOKEN_PREFIX = "kai_"
+API_KEY_MARKER = "kai_"
 #: Length of the token prefix stored in clear text to identify a key.
 _DISPLAY_PREFIX_LENGTH = 12
 
@@ -48,14 +48,16 @@ class APIKeyService:
         Omitted or empty *permissions* grant every permission.
         """
         granted = self._validated_permissions(permissions)
-        raw_token = f"{API_KEY_TOKEN_PREFIX}{generate_api_token()}"
+        raw_token = f"{API_KEY_MARKER}{generate_api_token()}"
         api_key = self.keys.create(
-            user=user,
-            name=name,
-            key_hash=hash_token(raw_token),
-            key_prefix=raw_token[:_DISPLAY_PREFIX_LENGTH],
-            expires_at=expires_at,
-            permissions=granted,
+            NewAPIKey(
+                user=user,
+                name=name,
+                key_hash=hash_token(raw_token),
+                key_prefix=raw_token[:_DISPLAY_PREFIX_LENGTH],
+                expires_at=expires_at,
+                permissions=granted,
+            )
         )
         return api_key, raw_token
 

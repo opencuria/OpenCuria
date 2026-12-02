@@ -5,8 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from django.contrib.auth import get_user_model
-
+from apps.accounts.tests.factories import create_user
 from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.runners import Runner
@@ -24,7 +23,7 @@ def product_key(number: int) -> str:
 
 def make_user(email_prefix: str, *, first_name: str = "") -> Any:
     """Create a user with a unique email."""
-    return get_user_model().objects.create_user(
+    return create_user(
         email=f"{email_prefix}-{uuid.uuid4().hex[:8]}@example.com",
         password="secret",
         first_name=first_name,

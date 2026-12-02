@@ -1,24 +1,22 @@
-"""
-Optional external SSO integration (Keycloak-compatible OIDC).
-"""
+"""Optional external SSO integration (Keycloak-compatible OIDC)."""
 
 from __future__ import annotations
 
 import json
-import logging
 from dataclasses import dataclass
 from typing import Any
-from urllib import error, parse, request
 
 import jwt
+import structlog
 from django.conf import settings
 from django.db import IntegrityError, transaction
 
 from apps.accounts.models import User
 from apps.accounts.repositories import SsoIdentityRepository, UserRepository
+from apps.accounts.services import sso_transport
 from common.exceptions import AuthenticationError
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -69,9 +67,10 @@ class KeycloakSsoService:
     """Exchanges auth codes and provisions local users from OIDC claims."""
 
     def __init__(self, config: SsoProviderConfig | None = None) -> None:
-        self._config = config or get_sso_provider_config()
-        if self._config is None:
+        resolved = config or get_sso_provider_config()
+        if resolved is None:
             raise AuthenticationError("SSO is not enabled or not configured")
+        self._config: SsoProviderConfig = resolved
 
     @property
     def config(self) -> SsoProviderConfig:
@@ -98,28 +97,23 @@ class KeycloakSsoService:
         if client_secret:
             payload["client_secret"] = client_secret
 
-        encoded = parse.urlencode(payload).encode("utf-8")
-        req = request.Request(
-            self.config.token_endpoint,
-            data=encoded,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            method="POST",
-        )
-
         try:
-            with request.urlopen(req, timeout=10) as resp:
-                token_payload: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
-        except error.HTTPError as exc:
-            details = exc.read().decode("utf-8")
+            response = sso_transport.post_form(self.config.token_endpoint, payload)
+        except sso_transport.SsoProviderUnreachableError as exc:
+            logger.warning("sso_code_exchange_unreachable", error=str(exc))
+            raise AuthenticationError("SSO provider is unreachable") from None
+        if response.status_code >= 400:
             logger.warning(
-                "SSO code exchange failed: status=%s body=%s", exc.code, details
+                "sso_code_exchange_failed",
+                status=response.status_code,
+                body=response.body.decode("utf-8", errors="replace"),
             )
             raise AuthenticationError("SSO code exchange failed")
-        except (error.URLError, TimeoutError) as exc:
-            logger.warning("SSO code exchange network error: %s", exc)
-            raise AuthenticationError("SSO provider is unreachable")
 
-        id_token = token_payload.get("id_token")
+        token_payload = json.loads(response.body.decode("utf-8"))
+        id_token = (
+            token_payload.get("id_token") if isinstance(token_payload, dict) else None
+        )
         if not id_token:
             raise AuthenticationError("SSO response did not include an ID token")
         return str(id_token)
@@ -136,8 +130,8 @@ class KeycloakSsoService:
                 issuer=self.config.issuer,
             )
         except jwt.PyJWTError as exc:
-            logger.warning("Invalid SSO ID token: %s", exc)
-            raise AuthenticationError("Invalid SSO token")
+            logger.warning("sso_id_token_invalid", error=str(exc))
+            raise AuthenticationError("Invalid SSO token") from None
 
         return payload
 

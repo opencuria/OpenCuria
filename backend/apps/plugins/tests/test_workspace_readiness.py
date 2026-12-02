@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import (
     Credential,
     CredentialService,
@@ -35,7 +35,7 @@ def readiness(db: None) -> tuple:
     Plugin.objects.all().delete()
     org = Organization.objects.create(name="Readiness", slug="readiness")
     foreign = Organization.objects.create(name="Foreign", slug="foreign")
-    owner = get_user_model().objects.create_user(email="readiness@example.test")
+    owner = create_user(email="readiness@example.test")
     runner = Runner.objects.create(organization=org, api_token_hash="unused")
     workspace = create_workspace(runner=runner, created_by=owner)
     services = [
@@ -167,7 +167,7 @@ def test_credential_ownership_is_fail_closed(readiness: tuple, scope: str) -> No
         credential.user = (
             workspace.created_by
             if scope == "personal"
-            else get_user_model().objects.create_user(email="foreign@example.test")
+            else create_user(email="foreign@example.test")
         )
         credential.save()
     elif scope == "foreign_org":
