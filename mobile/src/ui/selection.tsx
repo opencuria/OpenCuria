@@ -27,7 +27,6 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import type {
   NativeOptionProps,
-  NativePickerProps,
   NativeSegmentedPickerProps,
   OptionRowMetrics,
 } from "./selection.types";
@@ -77,43 +76,6 @@ export function NativeSegmentedPicker(
                 ? [accessibilityLabel(option.accessibilityLabel)]
                 : []),
             ]}
-          >
-            {option.label}
-          </Text>
-        ))}
-      </Picker>
-    </Host>
-  );
-}
-
-export function NativePicker(props: NativePickerProps): React.JSX.Element {
-  const { theme } = useTheme();
-  return (
-    <Host
-      matchContents={{ vertical: true }}
-      colorScheme={theme.scheme}
-      seedColor={theme.primary}
-      ignoreSafeArea="all"
-    >
-      <Picker
-        label={props.label}
-        selection={props.value}
-        testID={props.testID}
-        onSelectionChange={(value: string) => {
-          if (!props.options.find((option) => option.value === value)?.disabled)
-            props.onChange(value);
-        }}
-        modifiers={[
-          pickerStyle("menu"),
-          disabled(Boolean(props.disabled)),
-          accessibilityLabel(props.label),
-          frame({ minHeight: 44, maxWidth: Infinity }),
-        ]}
-      >
-        {props.options.map((option) => (
-          <Text
-            key={option.value}
-            modifiers={[tag(option.value), disabled(Boolean(option.disabled))]}
           >
             {option.label}
           </Text>

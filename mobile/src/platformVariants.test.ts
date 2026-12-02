@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 
 /**
  * Shared code imports a platform pair by its default path (`./X`): TypeScript
- * checks the import against the default file `X.tsx`, and Metro resolves it
- * to `X.android.tsx` on Android (`X.ios.tsx` on iOS). Every value the default
- * file exports must exist in each platform variant, or the import is
- * undefined on that platform. Platform-only helpers live in `.ios`/`.android`
- * modules that only that platform's files import (dependency-cruiser).
+ * and knip check the import against the default file `X.tsx` (the iOS code),
+ * and Metro resolves it to `X.android.tsx` on Android. Both files export the
+ * same values, so every import exists on each platform and an export knip
+ * finds unused in the default file is unused on Android too. Helpers only one
+ * platform uses live in `.ios`/`.android` modules that only that platform's
+ * files import (dependency-cruiser).
  *
  * ESLint bans re-exports and export lists, so a module's exports are its
  * `export <declaration>` statements.
@@ -44,12 +45,18 @@ function platformPairs(): [string, string][] {
   });
 }
 
-/** Values the default file exports that `variant` lacks, as messages. */
-function missingExports([base, variant]: [string, string]): string[] {
-  const names = new Set(valueExports(variant));
-  return valueExports(base)
-    .filter((name) => !names.has(name))
-    .map((name) => `${variant}: ${name} (exported by ${base})`);
+/** Values only one file of the pair exports, as messages. */
+function exportDifferences([base, variant]: [string, string]): string[] {
+  const baseNames = new Set(valueExports(base));
+  const variantNames = new Set(valueExports(variant));
+  return [
+    ...[...baseNames]
+      .filter((name) => !variantNames.has(name))
+      .map((name) => `${variant} lacks ${name} (exported by ${base})`),
+    ...[...variantNames]
+      .filter((name) => !baseNames.has(name))
+      .map((name) => `${variant} exports ${name}, which ${base} lacks`),
+  ];
 }
 
 describe("platform variants", () => {
@@ -60,7 +67,7 @@ describe("platform variants", () => {
     ]);
   });
 
-  it("export every value of their default file", () => {
-    expect(platformPairs().flatMap(missingExports)).toEqual([]);
+  it("export the same values as their default file", () => {
+    expect(platformPairs().flatMap(exportDifferences)).toEqual([]);
   });
 });

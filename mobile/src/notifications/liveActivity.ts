@@ -1,10 +1,45 @@
-import type { LiveActivities } from "./liveActivity.types";
+import { requireOptionalNativeModule } from "expo";
+import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
+import type { LiveActivity } from "expo-widgets";
+import type { LiveActivities, LiveActivityHandle } from "./liveActivity.types";
+import { notificationLink } from "./target";
 
-/** Android has native notifications; Live Activities are an iOS feature. */
+function wrap(
+  instance: LiveActivity<AgentActivitySnapshot>,
+): LiveActivityHandle {
+  return {
+    id: instance.getId(),
+    update: (snapshot) =>
+      instance.update(snapshot, new Date(Date.now() + 10 * 60_000)),
+    end: () => instance.end("immediate", undefined, new Date()),
+    token: () => instance.getPushToken(),
+    onToken: (listener) => {
+      const subscription = instance.addPushTokenListener(({ pushToken }) => {
+        if (pushToken) listener(pushToken);
+      });
+      return () => subscription.remove();
+    },
+  };
+}
+
 export const liveActivities: LiveActivities = {
-  available: false,
-  instances: async () => [],
-  start: async () => {
-    throw new Error("Live Activities require iOS.");
+  available: requireOptionalNativeModule("ExpoWidgets") !== null,
+  async instances() {
+    const { AgentActivity } = await import("./AgentActivity");
+    return AgentActivity.getInstances().map(wrap);
+  },
+  async start(snapshot) {
+    const { AgentActivity } = await import("./AgentActivity");
+    const row = snapshot.activities[0];
+    const url = row
+      ? notificationLink({
+          ...row,
+          organizationId: snapshot.organizationId,
+          deviceId: snapshot.deviceId,
+        })
+      : undefined;
+    return wrap(
+      AgentActivity.start(snapshot, url, new Date(Date.now() + 10 * 60_000)),
+    );
   },
 };

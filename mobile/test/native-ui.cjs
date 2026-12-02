@@ -105,14 +105,8 @@ exports.NativeTextField = React.forwardRef(
   },
 );
 
-exports.NativePicker = ({
-  label,
-  value,
-  options,
-  disabled,
-  onChange,
-  testID,
-}) =>
+/** The picker row of the form stand-in. */
+const nativePicker = ({ label, value, options, disabled, onChange, testID }) =>
   h(
     View,
     { testID: testID ?? `native-picker-${label}`, accessibilityLabel: label },
@@ -663,7 +657,7 @@ function formRow(row) {
         row.subtitle ? h(Text, null, row.subtitle) : null,
       );
     case "picker":
-      return exports.NativePicker({
+      return nativePicker({
         key,
         label: row.label,
         value: row.value,

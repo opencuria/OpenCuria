@@ -41,7 +41,7 @@ import {
   fieldSelectionColors,
   outlinedFieldColors,
   outlinedFieldShape,
-} from "../NativeTextField.android";
+} from "../outlinedField.android";
 import { useTheme } from "../theme";
 import { pickerOption, toneColor } from "./shared";
 import {

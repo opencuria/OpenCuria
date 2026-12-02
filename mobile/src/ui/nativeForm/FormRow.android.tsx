@@ -20,7 +20,7 @@ import {
 } from "@expo/ui/jetpack-compose/modifiers";
 import { androidIcon } from "../androidIcons";
 import type { NativeFormRow } from "../NativeForm.types";
-import { SegmentedChoiceRow } from "../selection.android";
+import { SegmentedChoiceRow } from "../SegmentedChoiceRow.android";
 import { statusColor } from "../statusColors";
 import { useTheme } from "../theme";
 import { spokenLabel, toneColor, unitProgress } from "./shared";

@@ -1,12 +1,3 @@
-export interface NativePickerProps {
-  label: string;
-  value: string;
-  options: { value: string; label: string; disabled?: boolean }[];
-  onChange: (value: string) => void;
-  disabled?: boolean;
-  testID?: string;
-}
-
 export interface NativeSegmentedPickerProps {
   /** Spoken name of the whole control, e.g. "Mode". */
   label: string;

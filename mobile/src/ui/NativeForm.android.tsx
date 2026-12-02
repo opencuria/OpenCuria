@@ -86,7 +86,7 @@ function Segment({
  * keys items by position, so a row inserted into a section must stay inside
  * its item; otherwise every later item, e.g. a focused field, is rebuilt.
  */
-export function FormSection({
+function FormSection({
   section,
   first,
 }: {
