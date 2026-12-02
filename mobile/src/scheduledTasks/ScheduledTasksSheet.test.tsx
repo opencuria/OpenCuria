@@ -19,6 +19,11 @@ import { ScheduledTasksSheet } from "./ScheduledTasksSheet";
 import type { AgentCatalog } from "./scheduledTaskForm";
 import { clockParts, formatRunClock } from "./scheduledTaskPresentation";
 import { useScheduledTasks } from "./useScheduledTasks";
+import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
+import {
+  buildScheduledTask,
+  buildScheduledTaskRun,
+} from "@opencuria/chat-core/scheduledTasks.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -51,29 +56,20 @@ const billing = workspace("ws-billing", "billing-service");
 const api = workspace("ws-api", "api-gateway", "stopped");
 
 function task(overrides: Partial<ScheduledTask>): ScheduledTask {
-  return {
+  return buildScheduledTask({
     id: "task",
-    name: "Task",
     workspace_id: billing.id,
     prompt: "Do it",
-    mode: "build",
-    harness_id: "native",
     model: "sonnet",
     reasoning_effort: "high",
-    skill_ids: [],
     recurrence: "weekly",
     weekdays: [0, 1, 2, 3, 4],
-    cron_expression: "",
-    run_date: null,
     local_time: "14:30",
-    timezone_name: "UTC",
-    enabled: true,
-    is_running: false,
     next_run_at: at(3, 14, 30),
     created_at: at(1, 9),
     updated_at: at(1, 9),
     ...overrides,
-  };
+  });
 }
 
 const deps = task({ id: "task-deps", name: "Dependency review" });
@@ -94,20 +90,14 @@ const flaky = task({
 });
 
 function run(overrides: Partial<ScheduledTaskRun>): ScheduledTaskRun {
-  return {
+  return buildScheduledTaskRun({
     id: "run",
     scheduled_for: at(2, 14, 30),
-    trigger: "scheduled",
-    status: "succeeded",
     session_id: "session",
     started_at: at(2, 14, 30),
     finished_at: at(2, 14, 36),
-    error: "",
-    reason: "",
-    assistant_finish: "",
-    assistant_error: "",
     ...overrides,
-  };
+  });
 }
 
 const skills: SelectableSkill[] = [
@@ -133,15 +123,13 @@ const catalog: AgentCatalog = {
     },
   ],
   models: [
-    {
+    buildProviderModel({
       id: "sonnet",
       name: "Sonnet",
       reasoning_efforts: ["low", "high"],
       default_effort: "low",
       supports_tools: true,
-      context_length: 0,
-      max_output_tokens: 0,
-    },
+    }),
   ],
   engineModels: {},
   agentConfigs: [{ agent: "build", model: "sonnet", effort: "high" }],

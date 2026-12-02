@@ -15,6 +15,7 @@ import {
   sharedAccountNote,
   unsharePayload,
 } from "../src/providerAccounts";
+import { buildProviderAccount } from "../src/providerAccounts.fixtures";
 import {
   imageDefinitionForm,
   imageDefinitionPayload,
@@ -122,7 +123,10 @@ describe("provider accounts", () => {
         },
         {
           isAdmin: false,
-          account: { connected: true, auth_type: "api_token" },
+          account: buildProviderAccount({
+            connected: true,
+            auth_type: "api_token",
+          }),
         },
       ),
     ).toEqual({
@@ -140,17 +144,20 @@ describe("provider accounts", () => {
   });
 
   it("asks for the saved API key again when the base URL changes", () => {
-    const account = {
+    const account = buildProviderAccount({
       connected: true,
       base_url: "https://models.example/v1/",
       api_key_hint: "…1234",
-    };
+    });
     const form = {
-      ...providerAccountForm("openai-compatible", {
-        label: "Models",
-        scope: "personal",
-        base_url: account.base_url,
-      }),
+      ...providerAccountForm(
+        "openai-compatible",
+        buildProviderAccount({
+          label: "Models",
+          scope: "personal",
+          base_url: account.base_url,
+        }),
+      ),
     };
     expect(
       providerAccountPayload("openai-compatible", form, {
@@ -185,9 +192,11 @@ describe("provider accounts", () => {
       ),
     ).toBe(false);
     expect(
-      providerAccountKeyRequired("openai-compatible", moved, {
-        base_url: account.base_url,
-      }),
+      providerAccountKeyRequired(
+        "openai-compatible",
+        moved,
+        buildProviderAccount({ base_url: account.base_url }),
+      ),
     ).toBe(false);
   });
 

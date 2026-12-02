@@ -8,6 +8,7 @@ import ScheduledTaskDialogHost from './ScheduledTaskDialogHost.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
+import { buildScheduledTask } from '@opencuria/chat-core/scheduledTasks.fixtures'
 
 const api = vi.hoisted(() => ({ list: vi.fn() }))
 const socket = vi.hoisted(() => ({ listeners: new Map<string, () => void>() }))
@@ -28,25 +29,16 @@ vi.mock('@/composables/usePolling', () => ({
   usePolling: () => ({ start: vi.fn(), stop: vi.fn() }),
 }))
 
-const task = (id: string, nextRun = '2026-10-05T10:00:00Z'): ScheduledTask => ({
-  id,
-  name: id,
-  workspace_id: 'ws-1',
-  prompt: 'test',
-  mode: 'build',
-  harness_id: 'native',
-  model: '',
-  reasoning_effort: '',
-  skill_ids: [],
-  recurrence: 'daily',
-  weekdays: [],
-  local_time: '09:00',
-  timezone_name: 'UTC',
-  enabled: true,
-  next_run_at: nextRun,
-  created_at: nextRun,
-  updated_at: nextRun,
-})
+const task = (id: string, nextRun = '2026-10-05T10:00:00Z'): ScheduledTask =>
+  buildScheduledTask({
+    id,
+    name: id,
+    workspace_id: 'ws-1',
+    prompt: 'test',
+    next_run_at: nextRun,
+    created_at: nextRun,
+    updated_at: nextRun,
+  })
 
 const dialogStub = defineComponent({
   props: { open: Boolean },

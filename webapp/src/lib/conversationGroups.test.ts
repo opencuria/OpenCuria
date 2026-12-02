@@ -13,6 +13,7 @@ import {
   isConversationWorkspaceEligible,
   selectSidebarWorkspaces,
 } from '@opencuria/chat-core/conversationGroups'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 /** Every value of a contract enum; `satisfies` fails when the contract adds one. */
 const WORKSPACE_STATUSES = Object.keys({
@@ -63,44 +64,16 @@ function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConv
 }
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
+  return buildWorkspace({
     id: 'ws-1',
     runner_id: 'r-1',
-    status: 'running',
-    active_operation: null,
     name: 'Alpha',
-    qemu_vcpus: 2,
-    qemu_memory_mb: 4096,
     qemu_disk_size_gb: 50,
-    desktop_width: 1920,
-    desktop_height: 1080,
-    created_by_id: 1,
     last_activity_at: new Date(NOW).toISOString(),
-    auto_stop_timeout_minutes: null,
-    auto_stop_at: null,
-    delete_requested_at: null,
-    delete_started_at: null,
-    delete_confirmed_at: null,
-    delete_last_error: '',
-    delete_attempt_count: 0,
     created_at: new Date(NOW).toISOString(),
     updated_at: new Date(NOW).toISOString(),
-    has_active_session: false,
-    runner_online: true,
-    credential_ids: [],
-    plugin_ids: [],
-    credentials_present: false,
-    intervention_required: false,
-    lifecycle_diagnostic: '',
-    disk_usage: null,
-    base_image_name: null,
-    base_image: null,
-    pending_base_image: null,
-    repos: [],
-    guest_os: 'linux',
-    windows_license: null,
     ...overrides,
-  }
+  })
 }
 
 describe('extractActiveConversations', () => {
@@ -331,7 +304,10 @@ describe('groupConversationsByWorkspace', () => {
     },
   )
 
-  it.each([{ active_operation: 'capturing_image' }, { intervention_required: true }])(
+  it.each([
+    { active_operation: 'capturing_image' },
+    { intervention_required: true },
+  ] satisfies Partial<Workspace>[])(
     'retains stopped reserved history but never deletion states: %j',
     (reservation) => {
       const workspaces = WORKSPACE_STATUSES.map((status) =>

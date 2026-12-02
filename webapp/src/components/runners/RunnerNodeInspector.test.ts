@@ -8,6 +8,7 @@ import type {
 } from '@opencuria/client/types/runners'
 import type { RunnerTopologyNode } from '@/lib/runnerTopology'
 import RunnerNodeInspector from './RunnerNodeInspector.vue'
+import { buildStorageGeneration } from '@opencuria/client/types/runners.fixtures'
 
 // Keep Button and Collapsible real; inline menus isolate action gating from portals.
 vi.mock('@/components/ui/dropdown-menu', () => ({
@@ -33,7 +34,7 @@ const workspace: RunnerStorageWorkspace = {
   last_activity_at: '2026-10-01',
 }
 function image(patch: Partial<RunnerStorageGeneration> = {}): RunnerStorageGeneration {
-  return {
+  return buildStorageGeneration({
     id: 'image-secret',
     name: 'Base v2',
     owner_label: 'Admin',
@@ -45,16 +46,14 @@ function image(patch: Partial<RunnerStorageGeneration> = {}): RunnerStorageGener
     status: 'ready',
     assignment_status: 'active',
     runner_ref: '/images/private.qcow2',
-    size_bytes: null,
     size_source: 'unknown',
     origin_type: 'definition_build',
     revision_id: 'revision-secret',
     is_current: true,
-    is_pending: false,
     observed_state: 'unknown',
     dependencies: [workspace],
     ...patch,
-  }
+  })
 }
 const resource: RunnerStorageResource = {
   physical_id: '/images/private.qcow2',
@@ -102,7 +101,7 @@ function setup(
       },
       generations,
       busy,
-      viewerId,
+      ...(viewerId === undefined ? {} : { viewerId }),
     },
     global: {
       stubs: {

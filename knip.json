@@ -73,11 +73,21 @@
     },
     "packages/chat-core": {
       "includeEntryExports": true,
-      "project": ["src/**/*.ts!", "test/**/*.ts", "*.ts"]
+      "project": [
+        "src/**/*.ts!",
+        "!src/**/*.fixtures.ts!",
+        "test/**/*.ts",
+        "*.ts"
+      ]
     },
     "packages/client": {
       "includeEntryExports": true,
-      "project": ["src/**/*.ts!", "test/**/*.ts", "*.ts"]
+      "project": [
+        "src/**/*.ts!",
+        "!src/**/*.fixtures.ts!",
+        "test/**/*.ts",
+        "*.ts"
+      ]
     },
     "packages/computer-use": {
       "includeEntryExports": true,

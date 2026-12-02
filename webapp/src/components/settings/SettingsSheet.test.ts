@@ -202,6 +202,8 @@ describe('SettingsSheet', () => {
     getProviderConfigMock.mockResolvedValue({
       small_model: 'model-small',
       small_effort: '',
+      speech_model: '',
+      voice_cleanup_model: '',
     })
   })
 

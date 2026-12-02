@@ -12,6 +12,10 @@ import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
 import type { Workspace } from '@opencuria/client/types/workspaces'
+import {
+  buildScheduledTask,
+  buildScheduledTaskRun,
+} from '@opencuria/chat-core/scheduledTasks.fixtures'
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
@@ -36,27 +40,20 @@ vi.mock('vue-sonner', () => ({
 
 const LOCAL_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 
-const task = (id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask => ({
-  id,
-  name: `Task ${id}`,
-  workspace_id: 'ws-1',
-  prompt: 'Check',
-  mode: 'build',
-  harness_id: 'native',
-  model: '',
-  reasoning_effort: '',
-  skill_ids: [],
-  recurrence: 'weekly',
-  weekdays: [2],
-  cron_expression: '',
-  local_time: '09:00',
-  timezone_name: LOCAL_ZONE,
-  enabled: true,
-  next_run_at: '2026-06-17T09:00:00Z',
-  created_at: '',
-  updated_at: '',
-  ...overrides,
-})
+const task = (id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask =>
+  buildScheduledTask({
+    id,
+    name: `Task ${id}`,
+    workspace_id: 'ws-1',
+    prompt: 'Check',
+    recurrence: 'weekly',
+    weekdays: [2],
+    timezone_name: LOCAL_ZONE,
+    next_run_at: '2026-06-17T09:00:00Z',
+    created_at: '',
+    updated_at: '',
+    ...overrides,
+  })
 
 const workspace = (id: string, name: string) => ({ id, name, status: 'running' }) as Workspace
 
@@ -125,18 +122,10 @@ describe('ScheduledTasksView', () => {
     api.runs.mockImplementation(async (id: string) =>
       id === 'recorded'
         ? [
-            {
-              id: 'run-1',
+            buildScheduledTaskRun({
               scheduled_for: '2026-06-16T09:00:00Z',
-              status: 'succeeded',
               session_id: 'session-1',
-              started_at: null,
-              finished_at: null,
-              error: '',
-              reason: '',
-              assistant_finish: '',
-              assistant_error: '',
-            },
+            }),
           ]
         : [],
     )

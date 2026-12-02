@@ -10,24 +10,17 @@ import {
 } from '@opencuria/chat-core/imageDefinitionLifecycle'
 import { isDefinitionSelectableForWorkspace } from '@opencuria/chat-core/workspaceCreation'
 import type { ImageDefinition } from '@opencuria/client/types/images'
+import { buildImageDefinition } from '@opencuria/client/types/images.fixtures'
 
 function makeDefinition(overrides: Partial<ImageDefinition> = {}): ImageDefinition {
-  return {
+  return buildImageDefinition({
     id: 'def-1',
     organization_id: 'org-1',
     name: 'Custom Image',
-    description: '',
-    is_standard: false,
-    base_distro: 'ubuntu:24.04',
-    packages: [],
-    env_vars: {},
-    custom_init_script: '',
-    is_active: true,
-    status: 'active',
     created_at: '2026-09-05T00:00:00Z',
     updated_at: '2026-09-05T00:00:00Z',
     ...overrides,
-  }
+  })
 }
 
 const summary = (counts: Partial<NonNullable<ImageDefinition['runner_build_summary']>>) => ({
@@ -128,7 +121,7 @@ const buildCases = buildStates.flatMap(([status, label, tone, actions, polling])
   })),
 )
 it.each(buildCases)('$id image $status online=$online', (row) => {
-  const build = { status: row.status }
+  const build = row.status === undefined ? {} : { status: row.status }
   expect(getRunnerBuildStatus(build, row.online)).toEqual({ label: row.label, tone: row.tone })
   expect(getRunnerBuildActions(build).map((action) => action.id)).toEqual(row.actions)
   expect(getRunnerBuildActions(build, { definitionLocked: true })).toEqual([])

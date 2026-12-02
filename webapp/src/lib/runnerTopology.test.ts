@@ -6,6 +6,10 @@ import type {
   RunnerStorageRuntime,
   RunnerStorageWorkspace,
 } from '@opencuria/client/types/runners'
+import {
+  buildStorageGeneration,
+  buildStorageRuntime,
+} from '@opencuria/client/types/runners.fixtures'
 const ws = (id: string): RunnerStorageWorkspace => ({
   id,
   name: `Workspace ${id}`,
@@ -40,37 +44,27 @@ const resource = (
   file_identity: null,
   ...overrides,
 })
-const runtime = (resources: RunnerStorageResource[]): RunnerStorageRuntime => ({
-  resources,
-  fresh: true,
-  snapshot_id: 1,
-  collected_at: null,
-  received_at: null,
-  filesystems: [],
-  diagnostics: null,
-})
-const generation = (overrides: Partial<RunnerStorageGeneration> = {}): RunnerStorageGeneration => ({
-  id: 'image',
-  name: 'Base image',
-  owner_label: 'Owner',
+const runtime = (resources: RunnerStorageResource[]): RunnerStorageRuntime =>
+  buildStorageRuntime({
+    resources,
+    snapshot_id: 1,
+  })
+const generation = (overrides: Partial<RunnerStorageGeneration> = {}): RunnerStorageGeneration =>
+  buildStorageGeneration({
+    id: 'image',
+    name: 'Base image',
+    owner_label: 'Owner',
 
-  definition_id: null,
-  definition_name: null,
-  build_job_id: null,
-  generation: 1,
-  status: 'ready',
-  assignment_status: null,
-  runner_ref: 'base-alias',
-  size_bytes: null,
-  size_source: 'unknown',
-  origin_type: 'definition_build',
-  revision_id: null,
-  is_current: true,
-  is_pending: false,
-  observed_state: 'unknown',
-  dependencies: [ws('a')],
-  ...overrides,
-})
+    generation: 1,
+    status: 'ready',
+    runner_ref: 'base-alias',
+    size_source: 'unknown',
+    origin_type: 'definition_build',
+    is_current: true,
+    observed_state: 'unknown',
+    dependencies: [ws('a')],
+    ...overrides,
+  })
 
 describe('runner topology', () => {
   it('resolves recursive aliases once, shares dependencies, preserves cycles and dangling evidence', () => {

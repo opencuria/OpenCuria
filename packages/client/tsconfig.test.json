@@ -4,5 +4,11 @@
     "types": ["node"],
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo"
   },
-  "include": ["test/**/*.ts", "vitest.config.ts", "eslint.config.ts"]
+  "include": [
+    "test/**/*.ts",
+    "src/**/*.fixtures.ts",
+    "vitest.config.ts",
+    "eslint.config.ts"
+  ],
+  "exclude": []
 }

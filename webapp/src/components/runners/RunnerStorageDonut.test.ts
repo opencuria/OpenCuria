@@ -10,6 +10,10 @@ import type {
   RunnerStorageRuntime,
   RunnerStorageWorkspace,
 } from '@opencuria/client/types/runners'
+import {
+  buildStorageGeneration,
+  buildStorageRuntime,
+} from '@opencuria/client/types/runners.fixtures'
 
 const ws: RunnerStorageWorkspace = {
   id: 'ws',
@@ -48,12 +52,8 @@ const file = (
 })
 function fixture(): RunnerStorageRuntime[] {
   return [
-    {
-      fresh: true,
+    buildStorageRuntime({
       snapshot_id: 1,
-      collected_at: null,
-      received_at: null,
-      diagnostics: null,
       filesystems: [
         {
           filesystem_id: 'root',
@@ -69,7 +69,7 @@ function fixture(): RunnerStorageRuntime[] {
         file('overlay', 200, { workspace: ws, dependencies: ['Base image'] }),
         file('seed', 50, { kind: 'file', workspace: ws }),
       ],
-    },
+    }),
   ]
 }
 const wrappers: VueWrapper[] = []
@@ -166,27 +166,20 @@ describe('RunnerStorageDonut', () => {
   it('retains a physically missing image as an Unknown selectable legend entry, never a guessed ring', async () => {
     const runtimes = fixture()
     runtimes[0]!.resources = []
-    const generation: RunnerStorageGeneration = {
+    const generation: RunnerStorageGeneration = buildStorageGeneration({
       id: 'missing',
       name: 'Missing image',
       owner_label: 'Owner',
 
-      definition_id: null,
-      definition_name: null,
-      build_job_id: null,
       generation: 1,
       status: 'ready',
-      assignment_status: null,
       runner_ref: 'missing',
       size_bytes: 999999,
       size_source: 'logical',
       origin_type: 'definition_build',
-      revision_id: null,
       is_current: true,
-      is_pending: false,
       observed_state: 'unknown',
-      dependencies: [],
-    }
+    })
     const { wrapper, imageNode } = render(runtimes, false, [generation])
     expect(
       wrapper.findAll('path[data-segment-key]').map((path) => path.attributes('data-segment-key')),

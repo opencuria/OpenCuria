@@ -6,6 +6,7 @@ import ImageDefinitionModal from '@/components/images/ImageDefinitionModal.vue'
 import { updateImageDefinition } from '@/services/workspaces.api'
 import type { ApiKey } from '@opencuria/client/types/credentials'
 import type { ImageDefinition } from '@opencuria/client/types/images'
+import { buildImageDefinition } from '@opencuria/client/types/images.fixtures'
 
 const stores = vi.hoisted(() => ({
   keys: {
@@ -58,21 +59,14 @@ const apiKey: ApiKey = {
   last_used_at: null,
   expires_at: null,
 }
-const definition: ImageDefinition = {
+const definition: ImageDefinition = buildImageDefinition({
   id: 'image-1',
   organization_id: 'org-1',
   name: 'Dev',
-  description: '',
-  is_standard: false,
   base_distro: 'ubuntu:22.04',
-  packages: [],
-  env_vars: {},
-  custom_init_script: '',
-  is_active: true,
-  status: 'active',
   created_at: '',
   updated_at: '',
-}
+})
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())

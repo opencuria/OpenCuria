@@ -1,0 +1,56 @@
+/**
+ * Complete harness REST values for tests;
+ * each test overrides what it checks.
+ */
+import type { components } from "./generated/openapi";
+import type { HarnessSession } from "./harness";
+
+type ScheduledMessage = components["schemas"]["HarnessScheduledMessageOut"];
+
+const AT = "2026-01-01T00:00:00Z";
+
+/** @internal Test fixture. */
+export function buildHarnessSession(
+  overrides: Partial<HarnessSession> = {},
+): HarnessSession {
+  return {
+    id: "session-1",
+    workspace_id: "workspace-1",
+    parent_id: null,
+    harness_id: "native",
+    title: "",
+    summary: "",
+    mode: "build",
+    agent_name: "build",
+    model: "",
+    reasoning_effort: "",
+    skill_ids: [],
+    status: "idle",
+    attention_kind: "",
+    needs_attention: false,
+    unread: false,
+    manual_unread: false,
+    cost: 0,
+    tokens: {},
+    created_at: AT,
+    updated_at: AT,
+    ...overrides,
+  };
+}
+
+/** @internal Test fixture: a scheduled message as the REST API returns it. */
+export function buildScheduledMessage(
+  overrides: Partial<ScheduledMessage> = {},
+): ScheduledMessage {
+  return {
+    id: "scheduled-1",
+    session_id: "session-1",
+    content: "",
+    send_at: AT,
+    status: "pending",
+    error: "",
+    skill_ids: [],
+    created_at: AT,
+    ...overrides,
+  };
+}

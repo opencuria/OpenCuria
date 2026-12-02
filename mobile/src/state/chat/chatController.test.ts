@@ -542,12 +542,13 @@ describe("ChatController", () => {
     const { client } = makeClient([root]);
     vi.mocked(client.harness.timeline).mockImplementation(
       async (_id, _signal, range) => {
+        const before = range?.before ?? Number.POSITIVE_INFINITY;
+        const since = range?.since ?? 0;
+        const limit = range?.limit ?? null;
         let shown = rows.filter(
-          (row) =>
-            (range?.before === undefined || row.position < range.before) &&
-            (range?.since === undefined || row.position >= range.since),
+          (row) => row.position < before && row.position >= since,
         );
-        if (range?.limit !== undefined) shown = shown.slice(-range.limit);
+        if (limit !== null) shown = shown.slice(-limit);
         const first = shown[0]?.position ?? 0;
         return {
           ...timeline(root, structuredClone(shown)),

@@ -21,6 +21,7 @@ import { PluginSkillPage } from "./PluginSkillPage";
 import { PluginPage } from "./PluginPage";
 import { PluginsPage } from "./PluginsPage";
 import type { PluginDraft } from "./pluginDraft";
+import { buildPluginMcpServer } from "@opencuria/chat-core/plugins.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -55,20 +56,15 @@ describe("plugins", () => {
       },
     ],
     mcp_servers: [
-      {
+      buildPluginMcpServer({
         id: "m1",
         name: "Browser",
         slug: "browser",
-        transport: "stdio",
         command: "npx",
         args: ["-y", "browser-mcp"],
         cwd: "/workspace",
         env: { API_TOKEN: "{{credential.api_token}}" },
-        url: "",
-        headers: {},
-        auth_type: "none",
-        oauth_requirement_key: "",
-      },
+      }),
     ],
     credential_requirements: [
       {

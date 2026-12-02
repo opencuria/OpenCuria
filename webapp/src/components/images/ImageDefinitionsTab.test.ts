@@ -3,11 +3,17 @@ import { defineComponent } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ImageDefinitionsTab from './ImageDefinitionsTab.vue'
-import { type ImageDefinition, type RunnerImageBuild } from '@opencuria/client/types/images'
+import { type ImageDefinition } from '@opencuria/client/types/images'
 import { type Runner } from '@opencuria/client/types/runners'
 import * as workspacesApi from '@/services/workspaces.api'
 import * as runnersApi from '@/services/runners.api'
 import { ApiRequestError } from '@opencuria/client/api'
+import {
+  buildImageDefinition,
+  buildListedRunnerBuild,
+  buildRunnerBuild,
+} from '@opencuria/client/types/images.fixtures'
+import { buildRunner } from '@opencuria/client/types/runners.fixtures'
 
 const auth = vi.hoisted(() => ({ isAdmin: true }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
@@ -60,18 +66,11 @@ const updateImageDefinition = vi.mocked(workspacesApi.updateImageDefinition)
 const listRunners = vi.mocked(runnersApi.listRunners)
 
 function makeDefinition(overrides: Partial<ImageDefinition> = {}): ImageDefinition {
-  return {
+  return buildImageDefinition({
     id: 'def-1',
     organization_id: 'org-1',
     name: 'Python Base',
     description: 'Dev image',
-    is_standard: false,
-    base_distro: 'ubuntu:24.04',
-    packages: [],
-    env_vars: {},
-    custom_init_script: '',
-    is_active: true,
-    status: 'active',
     runner_build_summary: {
       active: 2,
       building: 1,
@@ -82,46 +81,29 @@ function makeDefinition(overrides: Partial<ImageDefinition> = {}): ImageDefiniti
     created_at: '2026-09-05T00:00:00Z',
     updated_at: '2026-09-05T00:00:00Z',
     ...overrides,
-  }
+  })
 }
 
 function makeRunner(overrides: Partial<Runner> = {}): Runner {
-  return {
-    id: 'runner-1',
+  return buildRunner({
     name: 'edge-1',
-    status: 'online',
-    qemu_min_vcpus: 1,
-    qemu_max_vcpus: 8,
-    qemu_default_vcpus: 2,
-    qemu_min_memory_mb: 1024,
     qemu_max_memory_mb: 8192,
-    qemu_default_memory_mb: 4096,
     qemu_min_disk_size_gb: 20,
-    qemu_max_disk_size_gb: 200,
     qemu_default_disk_size_gb: 50,
-    qemu_max_active_vcpus: null,
-    qemu_max_active_memory_mb: null,
-    qemu_max_active_disk_size_gb: null,
-    organization_id: 'org-1',
     connected_at: null,
-    disconnected_at: null,
     created_at: '2026-09-05T00:00:00Z',
     updated_at: '2026-09-05T00:00:00Z',
     ...overrides,
-  }
+  })
 }
 
-function makeBuild(overrides: Partial<RunnerImageBuild> = {}): RunnerImageBuild {
-  return {
-    id: 'build-1',
-    image_definition_id: 'def-1',
-    runner_id: 'runner-1',
-    status: 'active',
-    created_at: '2026-09-05T00:00:00Z',
-    updated_at: '2026-09-05T00:00:00Z',
-    versions: [],
-    ...overrides,
-  }
+const BUILD = {
+  id: 'build-1',
+  image_definition_id: 'def-1',
+  runner_id: 'runner-1',
+  status: 'active',
+  created_at: '2026-09-05T00:00:00Z',
+  updated_at: '2026-09-05T00:00:00Z',
 }
 
 async function mountTab() {
@@ -152,7 +134,7 @@ describe('ImageDefinitionsTab', () => {
   })
 
   it('offers only Build for a runner without an image and starts the build', async () => {
-    createRunnerImageBuild.mockResolvedValue(makeBuild({ status: 'pending' }))
+    createRunnerImageBuild.mockResolvedValue(buildRunnerBuild({ ...BUILD, status: 'pending' }))
     const wrapper = await mountTab()
     await expand(wrapper)
 
@@ -207,7 +189,9 @@ describe('ImageDefinitionsTab', () => {
 
   it('shows members the states but no create, build or definition actions', async () => {
     auth.isAdmin = false
-    listRunnerImageBuilds.mockResolvedValue([makeBuild({ status: 'failed' })])
+    listRunnerImageBuilds.mockResolvedValue([
+      buildListedRunnerBuild({ ...BUILD, status: 'failed' }),
+    ])
     const wrapper = await mountTab()
 
     expect(wrapper.find('[data-testid="image-definition-create"]').exists()).toBe(false)

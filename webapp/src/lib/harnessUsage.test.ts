@@ -9,6 +9,7 @@ import {
   resolveMessageUsage,
   resolveSessionUsedTokens,
 } from '@opencuria/chat-core/harnessUsage'
+import { buildProviderModel } from '@opencuria/chat-core/harnessModels.fixtures'
 
 function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
   return {
@@ -86,7 +87,7 @@ describe('resolveMessageUsage', () => {
 })
 
 const catalog: ProviderModel[] = [
-  {
+  buildProviderModel({
     id: 'acme/think',
     name: 'Think',
     reasoning_efforts: ['low', 'high'],
@@ -94,7 +95,7 @@ const catalog: ProviderModel[] = [
     supports_tools: true,
     context_length: 128_000,
     max_output_tokens: 16_384,
-  },
+  }),
 ]
 
 describe('formatMessageHoverLine', () => {

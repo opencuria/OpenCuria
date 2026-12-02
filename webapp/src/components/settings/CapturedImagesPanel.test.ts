@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import CapturedImagesPanel from './CapturedImagesPanel.vue'
 import type { CapturedImage, ImageInstance } from '@opencuria/client/types/images'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildCapturedImage, buildImageInstance } from '@opencuria/client/types/images.fixtures'
 
 const { requestDeletion } = vi.hoisted(() => ({
   requestDeletion: vi.fn(async () => ({
@@ -25,10 +26,9 @@ const fetchCapturedImages = vi.fn(async () => undefined)
 const renameCapturedImage = vi.fn(async () => true)
 
 function version(patch: Partial<ImageInstance>): ImageInstance {
-  return {
+  return buildImageInstance({
     id: 'v',
     name: 'Before refactor',
-    kind: 'captured',
     status: 'ready',
     size_bytes: 1024,
     created_at: '2026-01-01T00:00:00.000Z',
@@ -37,15 +37,13 @@ function version(patch: Partial<ImageInstance>): ImageInstance {
     source_workspace_id: 'ws-12345678',
     captured_image_id: 'line-1',
     ...patch,
-  }
+  })
 }
 
-const image: CapturedImage = {
+const image: CapturedImage = buildCapturedImage({
   id: 'line-1',
   name: 'Before refactor',
-  status: 'active',
   runner_id: 'r',
-  runner_online: true,
   created_by_id: 1,
   created_at: '2026-01-01T00:00:00.000Z',
   latest_id: 'v2',
@@ -62,7 +60,7 @@ const image: CapturedImage = {
       workspace_count: 1,
     }),
   ],
-}
+})
 
 const imageStore = {
   capturedImages: [image],

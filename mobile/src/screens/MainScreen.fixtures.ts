@@ -8,6 +8,8 @@ import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { useSession } from "../state/session/SessionContext";
 import type { NotificationState } from "../notifications/controller";
+import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
+import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
 export const mockNotificationState: NotificationState = {
   ready: false,
@@ -375,18 +377,12 @@ jest.mock("../platform/pickers", () => ({
   uploadAttachments: jest.fn().mockResolvedValue([]),
 }));
 
-export const runningWorkspace: Workspace = {
+export const runningWorkspace: Workspace = buildWorkspace({
   id: "workspace-a",
   name: "Ready workspace",
-  status: "running",
   runner_id: "runner",
-  active_operation: null,
-  runner_online: true,
-  has_active_session: false,
-  created_at: "2026-01-01T00:00:00Z",
-  updated_at: "2026-01-01T00:00:00Z",
-};
-export const nativeModel: ProviderModel = {
+});
+export const nativeModel: ProviderModel = buildProviderModel({
   id: "native-model",
   name: "Native model",
   provider: "test",
@@ -395,7 +391,7 @@ export const nativeModel: ProviderModel = {
   supports_tools: true,
   context_length: 32000,
   max_output_tokens: 4000,
-};
+});
 
 export function mockClient() {
   const harness = {

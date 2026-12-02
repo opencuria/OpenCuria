@@ -13,6 +13,7 @@ import {
 } from '@/stores/desktopViewer'
 import type { VueWrapper } from '@vue/test-utils'
 import * as workspacesApi from '@/services/workspaces.api'
+import { buildDesktopStatus } from '@opencuria/chat-core/desktopViewer.fixtures'
 
 vi.mock('@/services/workspaces.api', () => ({
   getDesktopStatus: vi.fn(),
@@ -105,25 +106,26 @@ describe('WorkspaceDesktop modal', () => {
     const owner = {}
     retainDesktopViewer(workspaceId, owner)
     vi.mocked(workspacesApi.startDesktop).mockResolvedValue({ task_id: 'start' })
-    vi.mocked(workspacesApi.getDesktopStatus).mockImplementation(async () => ({
-      active: true,
-      proxy_url: `/ws/desktop/${workspaceId}/`,
-      viewer_held: true,
-      computer_use_active: false,
-      viewer_lease_state: 'held',
-      revision: desktopViewerSession(workspaceId).revision,
-      epoch: 'epoch',
-    }))
+    vi.mocked(workspacesApi.getDesktopStatus).mockImplementation(() =>
+      Promise.resolve(
+        buildDesktopStatus({
+          active: true,
+          proxy_url: `/ws/desktop/${workspaceId}/`,
+          viewer_held: true,
+          viewer_lease_state: 'held',
+          revision: desktopViewerSession(workspaceId).revision,
+          epoch: 'epoch',
+        }),
+      ),
+    )
     await acquireDesktopViewer(workspaceId)
-    vi.mocked(workspacesApi.getDesktopStatus).mockResolvedValue({
-      active: false,
-      proxy_url: null,
-      viewer_held: false,
-      computer_use_active: false,
-      viewer_lease_state: 'released',
-      revision: desktopViewerSession(workspaceId).revision,
-      epoch: 'epoch',
-    })
+    vi.mocked(workspacesApi.getDesktopStatus).mockResolvedValue(
+      buildDesktopStatus({
+        viewer_lease_state: 'released',
+        revision: desktopViewerSession(workspaceId).revision,
+        epoch: 'epoch',
+      }),
+    )
 
     const wrapper = mountDesktop()
     await flushPromises()

@@ -2,7 +2,12 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { ApiRequestError } from '@opencuria/client/api'
-import type { WindowsLicensing, WindowsProductKey } from '@opencuria/client/types/windowsLicensing'
+import type {
+  WindowsLicenseMode,
+  WindowsLicensing,
+  WindowsLicensingInput,
+  WindowsProductKey,
+} from '@opencuria/client/types/windowsLicensing'
 import WindowsLicensingTab from './WindowsLicensingTab.vue'
 import * as licensingApi from '@/services/licensing.api'
 import { useAuthStore } from '@/stores/auth'
@@ -60,6 +65,20 @@ function state(patch: Partial<WindowsLicensing> = {}): WindowsLicensing {
   }
 }
 
+const MODES: readonly WindowsLicenseMode[] = ['per_device', 'per_user', 'unlicensed']
+
+/** The licensing the server returns after merging a partial update. */
+function savedState(input: WindowsLicensingInput): WindowsLicensing {
+  const current = state()
+  return {
+    ...current,
+    mode: MODES.find((mode) => mode === input.mode) ?? current.mode,
+    kms_host: input.kms_host ?? current.kms_host,
+    user_license_seats: input.user_license_seats ?? current.user_license_seats,
+    max_running: input.max_running === undefined ? current.max_running : input.max_running,
+  }
+}
+
 const stubs = {
   ...dialogStubs,
   Dialog: {
@@ -103,10 +122,9 @@ describe('WindowsLicensingTab', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
     api.getWindowsLicensing.mockResolvedValue(state())
-    api.updateWindowsLicensing.mockImplementation(async (_org, input) => ({
-      ...state(),
-      ...input,
-    }))
+    api.updateWindowsLicensing.mockImplementation((_org, input) =>
+      Promise.resolve(savedState(input)),
+    )
   })
 
   it('lists product keys by suffix and seats without a write on load', async () => {

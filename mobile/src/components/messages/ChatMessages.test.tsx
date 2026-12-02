@@ -17,6 +17,7 @@ import { UserMessageContent } from "./PromptBubble";
 import { Animated, Text } from "react-native";
 import { ThemeProvider } from "../../ui/theme";
 import type { HarnessMessage, HarnessPart } from "@opencuria/chat-core/harness";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 
 jest.mock("lucide-react-native", () => {
   const React = require("react");
@@ -168,27 +169,13 @@ describe("ChatMessages", () => {
         <ChatMessages
           messages={[message([part("reply", "text", "Answer", 0)])]}
           sessions={[
-            {
-              summary: "",
-              reasoning_effort: "",
-              skill_ids: [],
-              unread: false,
-              manual_unread: false,
-              needs_attention: false,
-              attention_kind: "",
-              parent_id: null,
-              created_at: "2026-01-01T00:00:00Z",
-              updated_at: "2026-01-01T00:00:00Z",
+            buildHarnessSession({
               id: "s1",
               workspace_id: "w1",
               title: "Chat",
-              mode: "build",
-              agent_name: "build",
               model: "m",
               status: "busy",
-              cost: 0,
-              tokens: {},
-            },
+            }),
           ]}
         />
       </ThemeProvider>,
@@ -473,27 +460,13 @@ describe("ChatMessages", () => {
               ]),
             ]}
             sessions={[
-              {
-                summary: "",
-                reasoning_effort: "",
-                skill_ids: [],
-                unread: false,
-                manual_unread: false,
-                needs_attention: false,
-                attention_kind: "",
-                created_at: "2026-01-01T00:00:00Z",
-                updated_at: "2026-01-01T00:00:00Z",
+              buildHarnessSession({
                 id: "child",
-                workspace_id: "workspace-1",
                 parent_id: "s1",
                 title: "Find renderer",
-                mode: "build",
                 agent_name: "explore",
                 model: "m",
-                status: "idle",
-                cost: 0,
-                tokens: {},
-              },
+              }),
             ]}
             onOpenSubtask={onOpenSubtask}
           />

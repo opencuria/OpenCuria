@@ -6,6 +6,12 @@ import type {
   RunnerActivity,
   RunnerStorage,
 } from '@opencuria/client/types/runners'
+import {
+  buildDeletionGraph,
+  buildDeletionRequest,
+  buildRunnerStorage,
+  buildStorageOperation,
+} from '@opencuria/client/types/runners.fixtures'
 
 const activity = (patch: Partial<RunnerActivity> = {}): RunnerActivity => ({
   id: 'blender-stop',
@@ -20,43 +26,37 @@ const activity = (patch: Partial<RunnerActivity> = {}): RunnerActivity => ({
   created_at: new Date().toISOString(),
   ...patch,
 })
-const data = (activities: RunnerActivity[] = []): RunnerStorage => ({
-  runner_id: 'r',
-  runner_online: true,
-  latest_snapshot_id: null,
-  latest_complete: true,
-  runtimes: [],
-  generations: [],
-  operations: [
-    {
-      task_id: 'op',
-      target: 'ws',
-      task__status: 'failed',
-      task__error: 'Unknown outcome',
-      phase: 'intervention',
-      deliveries: 1,
-    },
-  ],
-  capture_requests: [],
-  activities,
-})
-const deletion = (phase: string, can_cancel = false): DeletionRequest => ({
-  id: phase,
-  phase,
-  can_cancel,
-  diagnostic: 'Server diagnostic',
-  target_type: 'image',
-  target_id: 'image',
-  mode: 'deferred',
-  approval: {
+const data = (activities: RunnerActivity[] = []): RunnerStorage =>
+  buildRunnerStorage({
+    runner_id: 'r',
+    operations: [
+      buildStorageOperation({
+        task_id: 'op',
+        target: 'ws',
+        task__status: 'failed',
+        task__error: 'Unknown outcome',
+        phase: 'intervention',
+        deliveries: 1,
+      }),
+    ],
+    activities,
+  })
+const deletion = (phase: string, can_cancel = false): DeletionRequest =>
+  buildDeletionRequest({
+    id: phase,
+    phase,
+    can_cancel,
+    diagnostic: 'Server diagnostic',
+    target_id: 'image',
+    approval: buildDeletionGraph({
+      fingerprint: 'f',
+      counts: { images: 1, workspaces: 0 },
+      images: [
+        { id: 'image', name: 'Saved image', owner_id: null, owner_label: '', runner_id: 'r' },
+      ],
+    }),
     fingerprint: 'f',
-    blockers: [],
-    counts: { images: 1, workspaces: 0 },
-    images: [{ id: 'image', name: 'Saved image', owner_id: null, runner_id: 'r' }],
-    workspaces: [],
-  },
-  fingerprint: 'f',
-})
+  })
 const mountList = (storage = data(), deletions: DeletionRequest[] = [], busy = false) =>
   mount(RunnerActivityList, {
     props: { data: storage, deletions, busy },

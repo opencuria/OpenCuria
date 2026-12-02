@@ -13,6 +13,10 @@ import {
   taskState,
   taskStatusLine,
 } from "./scheduledTaskPresentation";
+import {
+  buildScheduledTask,
+  buildScheduledTaskRun,
+} from "@opencuria/chat-core/scheduledTasks.fixtures";
 
 /** Tuesday, 3 November 2026, 11:00 on the test machine's clock. */
 const NOW = new Date(2026, 10, 3, 11, 0);
@@ -20,46 +24,26 @@ const at = (day: number, hour: number, minute = 0) =>
   new Date(2026, 10, day, hour, minute).toISOString();
 
 function task(overrides: Partial<ScheduledTask>): ScheduledTask {
-  return {
+  return buildScheduledTask({
     id: "task",
-    name: "Task",
     workspace_id: "ws-1",
     prompt: "Do it",
-    mode: "build",
-    harness_id: "native",
-    model: "",
-    reasoning_effort: "",
-    skill_ids: [],
-    recurrence: "daily",
-    weekdays: [],
-    cron_expression: "",
-    run_date: null,
-    local_time: "09:00",
-    timezone_name: "UTC",
-    enabled: true,
-    is_running: false,
     next_run_at: at(4, 9),
     created_at: at(1, 9),
     updated_at: at(1, 9),
     ...overrides,
-  };
+  });
 }
 
 function run(overrides: Partial<ScheduledTaskRun>): ScheduledTaskRun {
-  return {
+  return buildScheduledTaskRun({
     id: "run",
     scheduled_for: at(2, 9),
-    trigger: "scheduled",
-    status: "succeeded",
     session_id: "session",
     started_at: at(2, 9),
     finished_at: at(2, 9, 6),
-    error: "",
-    reason: "",
-    assistant_finish: "",
-    assistant_error: "",
     ...overrides,
-  };
+  });
 }
 
 describe("scheduled task agenda", () => {

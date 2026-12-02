@@ -12,6 +12,8 @@ import { useAuthStore } from '@/stores/auth'
 import { toast } from 'vue-sonner'
 import type { ProviderAccount } from '@opencuria/chat-core/providerAccounts'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
+import { buildProviderAccount } from '@opencuria/chat-core/providerAccounts.fixtures'
+import { buildVoiceSettings } from '@opencuria/client/types/voice.fixtures'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -37,16 +39,11 @@ vi.mock('@/services/harness.api', async () => {
   }
 })
 
-const account: ProviderAccount = {
+const account: ProviderAccount = buildProviderAccount({
   id: 'account-openrouter-1',
-  provider: 'openrouter',
   label: 'Personal',
-  scope: 'personal',
-  connected: true,
-  is_active: true,
-  can_manage: true,
   api_key_hint: '••••cdef',
-}
+})
 const catalog: ProviderModel[] = [
   {
     id: 'openrouter/model-big',
@@ -95,16 +92,19 @@ describe('ProviderConfigTab', () => {
     vi.mocked(harnessApi.saveProviderConfig).mockImplementation(async (payload) => ({
       ...config,
       ...payload,
+      speech_model: payload.speech_model ?? '',
+      voice_cleanup_model: payload.voice_cleanup_model ?? '',
     }))
     vi.mocked(harnessApi.listProviderAccounts).mockResolvedValue([account])
-    vi.mocked(getVoiceSettings).mockResolvedValue({
-      available: true,
-      default_model: 'openrouter/speech',
-      cleanup_model: config.small_model,
-      models: [{ id: 'openrouter/speech', name: 'Speech' }],
-      max_duration_ms: 300000,
-      max_audio_bytes: 1500000,
-    })
+    vi.mocked(getVoiceSettings).mockResolvedValue(
+      buildVoiceSettings({
+        default_model: 'openrouter/speech',
+        cleanup_model: config.small_model,
+        models: [{ id: 'openrouter/speech', name: 'Speech' }],
+        max_duration_ms: 300000,
+        max_audio_bytes: 1500000,
+      }),
+    )
   })
 
   it('saves the small model and effort', async () => {

@@ -14,20 +14,21 @@ import {
   type AgentCatalog,
 } from "./scheduledTaskForm";
 import { scheduleFormSection } from "./scheduleFormSection";
+import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
+import { buildScheduledTask } from "@opencuria/chat-core/scheduledTasks.fixtures";
 
 const ZONE = "Europe/Berlin";
 /** Tuesday, 3 November 2026, 11:00 in Berlin. */
 const NOW = new Date("2026-11-03T10:00:00Z");
 
-const model = (id: string, efforts: string[], name = id): ProviderModel => ({
-  id,
-  name,
-  reasoning_efforts: efforts,
-  default_effort: efforts[0] ?? "",
-  supports_tools: true,
-  context_length: 0,
-  max_output_tokens: 0,
-});
+const model = (id: string, efforts: string[], name = id): ProviderModel =>
+  buildProviderModel({
+    id,
+    name,
+    reasoning_efforts: efforts,
+    default_effort: efforts[0] ?? "",
+    supports_tools: true,
+  });
 
 const catalog: AgentCatalog = {
   engines: [
@@ -59,29 +60,21 @@ const catalog: AgentCatalog = {
 };
 
 function task(overrides: Partial<ScheduledTask> = {}): ScheduledTask {
-  return {
-    id: "task-1",
+  return buildScheduledTask({
     name: "Dependency review",
     workspace_id: "ws-1",
     prompt: "Check dependencies",
-    mode: "build",
-    harness_id: "native",
     model: "sonnet",
     reasoning_effort: "high",
-    skill_ids: [],
     recurrence: "weekly",
     weekdays: [0, 1, 2, 3, 4],
-    cron_expression: "",
-    run_date: null,
     local_time: "14:30",
     timezone_name: ZONE,
-    enabled: true,
-    is_running: false,
     next_run_at: "2026-11-03T13:30:00Z",
     created_at: "2026-10-01T09:00:00Z",
     updated_at: "2026-10-01T09:00:00Z",
     ...overrides,
-  };
+  });
 }
 
 describe("scheduled task form", () => {

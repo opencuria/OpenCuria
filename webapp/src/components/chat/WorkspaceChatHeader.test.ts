@@ -5,6 +5,8 @@ import WorkspaceChatHeader from './WorkspaceChatHeader.vue'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
 const sidebarStubs = {
   SidebarTrigger: { template: '<button data-testid="sidebar-trigger" />' },
@@ -21,41 +23,22 @@ const dropdownStubs = {
 }
 
 function makeWorkspace(): Workspace {
-  return {
+  return buildWorkspace({
     id: 'ws-1',
     name: 'Alpha workspace',
-    status: 'running',
-    runner_online: true,
-    active_operation: null,
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
-  } as Workspace
+  })
 }
 
 function makeSession(overrides: Partial<HarnessSession> = {}): HarnessSession {
-  return {
-    summary: '',
-    skill_ids: [],
-    manual_unread: false,
-    needs_attention: false,
-    attention_kind: '',
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    id: 'session-1',
+  return buildHarnessSession({
     workspace_id: 'ws-1',
-    harness_id: 'native',
-    parent_id: null,
     title: 'First chat',
-    mode: 'build',
-    agent_name: 'build',
     model: 'acme/think',
     reasoning_effort: 'high',
-    status: 'idle',
-    unread: false,
-    cost: 0,
-    tokens: {},
     ...overrides,
-  }
+  })
 }
 
 function baseProps(overrides: Record<string, unknown> = {}) {
@@ -111,7 +94,7 @@ describe('WorkspaceChatHeader', () => {
     expect(wrapper.emitted('start-workspace')).toEqual([[]])
   })
   it('F079 captures a clean stopped workspace even though chat cannot run', async () => {
-    const workspace = {
+    const workspace: Workspace = {
       ...makeWorkspace(),
       status: 'stopped',
       credentials_present: false,

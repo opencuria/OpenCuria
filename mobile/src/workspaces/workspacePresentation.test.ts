@@ -9,22 +9,19 @@ import {
   workspaceSubtitle,
   workspaceSystem,
 } from "./workspacePresentation";
+import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
 const GIB = 1024 ** 3;
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
+  return buildWorkspace({
     id: overrides.name ?? "ws",
     name: "ws",
-    status: "running",
     runner_id: "runner",
-    active_operation: null,
-    runner_online: true,
-    has_active_session: false,
     created_at: "2026-10-01T00:00:00Z",
     updated_at: "2026-10-01T00:00:00Z",
     ...overrides,
-  };
+  });
 }
 
 describe("workspace list presentation", () => {

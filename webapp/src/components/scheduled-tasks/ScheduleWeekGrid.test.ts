@@ -5,6 +5,7 @@ import ScheduleWeekGrid from './ScheduleWeekGrid.vue'
 import { addDays, buildCalendarBlocks } from '@/lib/scheduleCalendar'
 import type { CalendarOccurrence } from '@/lib/scheduleCalendar'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
+import { buildScheduledTask } from '@opencuria/chat-core/scheduledTasks.fixtures'
 
 const HOUR_PX = 48
 const COLUMN_PX = 100
@@ -12,26 +13,19 @@ const LOCAL_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 const MONDAY = new Date(Date.UTC(2026, 5, 15))
 const DAYS = Array.from({ length: 7 }, (_, index) => addDays(MONDAY, index))
 
-const task = (id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask => ({
-  id,
-  name: `Task ${id}`,
-  workspace_id: 'ws-1',
-  prompt: 'Check',
-  mode: 'build',
-  harness_id: 'native',
-  model: '',
-  reasoning_effort: '',
-  skill_ids: [],
-  recurrence: 'weekly',
-  weekdays: [1],
-  local_time: '09:00',
-  timezone_name: 'UTC',
-  enabled: true,
-  next_run_at: '',
-  created_at: '',
-  updated_at: '',
-  ...overrides,
-})
+const task = (id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask =>
+  buildScheduledTask({
+    id,
+    name: `Task ${id}`,
+    workspace_id: 'ws-1',
+    prompt: 'Check',
+    recurrence: 'weekly',
+    weekdays: [1],
+    next_run_at: '',
+    created_at: '',
+    updated_at: '',
+    ...overrides,
+  })
 
 function mountGrid(
   occurrences: CalendarOccurrence[],

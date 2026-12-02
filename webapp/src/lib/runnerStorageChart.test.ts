@@ -7,6 +7,10 @@ import type {
   RunnerStorageRuntime,
   RunnerStorageWorkspace,
 } from '@opencuria/client/types/runners'
+import {
+  buildStorageGeneration,
+  buildStorageRuntime,
+} from '@opencuria/client/types/runners.fixtures'
 
 const workspace = (id = 'ws', pin = 'unlisted'): RunnerStorageWorkspace => ({
   id,
@@ -46,28 +50,20 @@ const file = (
 const generation = (
   id = 'base',
   overrides: Partial<RunnerStorageGeneration> = {},
-): RunnerStorageGeneration => ({
-  id,
-  name: id,
-  owner_label: 'Owner',
-
-  definition_id: null,
-  definition_name: null,
-  build_job_id: null,
-  generation: 1,
-  status: 'ready',
-  assignment_status: null,
-  runner_ref: id,
-  size_bytes: 999999,
-  size_source: 'logical',
-  origin_type: 'definition_build',
-  revision_id: null,
-  is_current: true,
-  is_pending: false,
-  observed_state: 'present',
-  dependencies: [],
-  ...overrides,
-})
+): RunnerStorageGeneration =>
+  buildStorageGeneration({
+    id,
+    name: id,
+    owner_label: 'Owner',
+    generation: 1,
+    status: 'ready',
+    runner_ref: id,
+    size_bytes: 999999,
+    size_source: 'logical',
+    origin_type: 'definition_build',
+    is_current: true,
+    ...overrides,
+  })
 const filesystem = (
   filesystem_id = 'root',
   capacity_bytes = 1000,
@@ -83,16 +79,13 @@ const filesystem = (
 const runtime = (
   resources: RunnerStorageResource[],
   overrides: Partial<RunnerStorageRuntime> = {},
-): RunnerStorageRuntime => ({
-  fresh: true,
-  snapshot_id: 1,
-  collected_at: null,
-  received_at: null,
-  filesystems: [filesystem()],
-  resources,
-  diagnostics: null,
-  ...overrides,
-})
+): RunnerStorageRuntime =>
+  buildStorageRuntime({
+    snapshot_id: 1,
+    filesystems: [filesystem()],
+    resources,
+    ...overrides,
+  })
 function fixture() {
   const ws = workspace()
   return runtime([
@@ -238,8 +231,11 @@ describe('runner storage accounting', () => {
     'requires %s identity rather than guessing from paths',
     (field) => {
       const scan = fixture()
-      if (field === 'filesystem') delete scan.filesystems[0]!.filesystem_id
-      else delete scan.resources[0]![field]
+      if (field === 'filesystem') scan.filesystems = [{ ...filesystem(), filesystem_id: null }]
+      else
+        scan.resources = scan.resources.map((resource, index) =>
+          index ? resource : { ...resource, [field]: null },
+        )
       expect(chart([scan]).result.unavailable).toMatch(/Refresh inventory/)
     },
   )

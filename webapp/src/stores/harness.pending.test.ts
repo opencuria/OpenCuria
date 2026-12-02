@@ -98,7 +98,7 @@ describe('harness store pending gate hydration', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     listPartsMock.mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
-    resolveQuestionMock.mockResolvedValue({ request_id: 'q-1', status: 'answered' })
+    resolveQuestionMock.mockResolvedValue({ request_id: 'q-1', status: 'answered', resumed: true })
   })
 
   it('hydrates pending permissions and questions from fetchParts', async () => {
@@ -299,7 +299,7 @@ describe('question cache async navigation', () => {
       store.handleQuestionRequired(request)
       const originalKey = questionKey()
       saveQuestionInputCache(originalKey, draft)
-      let finish!: (outcome: { request_id: string; status: string }) => void
+      let finish!: (outcome: { request_id: string; status: string; resumed: boolean }) => void
       resolveQuestionMock.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
@@ -320,7 +320,7 @@ describe('question cache async navigation', () => {
       )
       store.handleQuestionRequired(other)
       saveQuestionInputCache(otherKey, draft)
-      finish({ request_id: request.request_id, status: 'answered' })
+      finish({ request_id: request.request_id, status: 'answered', resumed: true })
       await flight
 
       expect(loadQuestionInputCache(originalKey, 1)).toBeNull()

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import EditWorkspaceDialog from './EditWorkspaceDialog.vue'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 const mocks = vi.hoisted(() => ({
   routerPush: vi.fn(),
@@ -70,44 +71,16 @@ const selectionStub = {
   props: ['pluginIds', 'credentialIds'],
 }
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'workspace-1',
-    runner_id: 'runner-1',
-    status: 'running',
-    active_operation: null,
-    name: 'Workspace',
-    qemu_vcpus: 2,
-    qemu_memory_mb: 4096,
+  return buildWorkspace({
     qemu_disk_size_gb: 50,
-    desktop_width: 1920,
-    desktop_height: 1080,
-    created_by_id: 1,
     last_activity_at: '2026-01-01',
-    auto_stop_timeout_minutes: null,
-    auto_stop_at: null,
-    delete_requested_at: null,
-    delete_started_at: null,
-    delete_confirmed_at: null,
-    delete_last_error: '',
-    delete_attempt_count: 0,
     created_at: '2026-01-01',
     updated_at: '2026-01-01',
-    has_active_session: false,
-    runner_online: true,
     credential_ids: ['cred-1'],
     plugin_ids: ['plugin-1'],
     credentials_present: true,
-    intervention_required: false,
-    lifecycle_diagnostic: '',
-    disk_usage: null,
-    base_image_name: null,
-    base_image: null,
-    pending_base_image: null,
-    repos: [],
-    guest_os: 'linux',
-    windows_license: null,
     ...overrides,
-  }
+  })
 }
 function mountDialog(
   workspace = makeWorkspace(),
@@ -116,8 +89,8 @@ function mountDialog(
 ) {
   setActivePinia(createPinia())
   const wrapper = mount(EditWorkspaceDialog, {
-    props: { workspace, resumeDraftId, ...options },
-    attachTo: options.focusDisk ? document.body : undefined,
+    props: { workspace, ...(resumeDraftId === undefined ? {} : { resumeDraftId }), ...options },
+    ...(options.focusDisk ? { attachTo: document.body } : {}),
     global: {
       stubs: {
         WorkspacePluginCredentialSelection: selectionStub,

@@ -4,6 +4,7 @@ import { STORED, writeStored } from '@/lib/browserStorage'
 import { useAuthStore } from '@/stores/auth'
 import { useScheduledTaskStore } from './scheduledTasks'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
+import { buildScheduledTask } from '@opencuria/chat-core/scheduledTasks.fixtures'
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
@@ -18,25 +19,16 @@ vi.mock('@/services/scheduledTasks.api', () => ({
   deleteScheduledTask: api.remove,
 }))
 
-const task = (id: string, when = '2026-10-05T10:00:00Z'): ScheduledTask => ({
-  id,
-  name: id,
-  workspace_id: 'ws-1',
-  prompt: 'test',
-  mode: 'build',
-  harness_id: 'native',
-  model: '',
-  reasoning_effort: '',
-  skill_ids: [],
-  recurrence: 'daily',
-  weekdays: [],
-  local_time: '09:00',
-  timezone_name: 'UTC',
-  enabled: true,
-  next_run_at: when,
-  created_at: when,
-  updated_at: when,
-})
+const task = (id: string, when = '2026-10-05T10:00:00Z'): ScheduledTask =>
+  buildScheduledTask({
+    id,
+    name: id,
+    workspace_id: 'ws-1',
+    prompt: 'test',
+    next_run_at: when,
+    created_at: when,
+    updated_at: when,
+  })
 
 beforeEach(() => {
   vi.clearAllMocks()

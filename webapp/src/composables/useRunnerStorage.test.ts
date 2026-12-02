@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 import { useRunnerStorage } from './useRunnerStorage'
 import type { RunnerStorage } from '@opencuria/client/types/runners'
+import { buildStorageRuntime } from '@opencuria/client/types/runners.fixtures'
 const api = vi.hoisted(() => ({
   getRunnerStorage: vi.fn(),
   listDeletions: vi.fn(),
@@ -16,15 +17,12 @@ const snapshot = (id: string, complete = true): RunnerStorage => ({
   latest_snapshot_id: 1,
   latest_complete: complete,
   runtimes: [
-    {
+    buildStorageRuntime({
       fresh: complete,
       received_at: '2026-10-03T12:01:00Z',
       collected_at: '2026-10-03T12:00:59Z',
       snapshot_id: 1,
-      filesystems: [],
-      resources: [],
-      diagnostics: null,
-    },
+    }),
   ],
   generations: [],
   activities: [],

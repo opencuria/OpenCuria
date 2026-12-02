@@ -11,6 +11,7 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { WorkspacesSheet } from "./WorkspacesSheet";
+import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -49,25 +50,15 @@ const baseImage = {
 };
 
 function workspace(overrides: Partial<Workspace>): Workspace {
-  return {
+  return buildWorkspace({
     id: "ws",
     name: "ws",
-    status: "running",
     runner_id: runner.id,
-    active_operation: null,
-    runner_online: true,
-    has_active_session: false,
     created_at: "2026-10-01T00:00:00Z",
     updated_at: "2026-10-01T00:00:00Z",
-    credential_ids: [],
-    plugin_ids: [],
-    qemu_vcpus: 2,
-    qemu_memory_mb: 4096,
     qemu_disk_size_gb: 50,
-    desktop_width: 1920,
-    desktop_height: 1080,
     ...overrides,
-  };
+  });
 }
 
 const api = workspace({

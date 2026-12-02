@@ -7,6 +7,7 @@ import ConversationWorkspaceList from './ConversationWorkspaceList.vue'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 enableAutoUnmount(afterEach)
 beforeEach(() => setActivePinia(createPinia()))
@@ -24,44 +25,16 @@ const stubs = {
 }
 
 function workspace(id: string, overrides: Partial<Workspace> = {}): Workspace {
-  return {
+  return buildWorkspace({
     id,
     name: id,
     runner_id: 'runner',
-    status: 'running',
-    runner_online: true,
-    active_operation: null,
-    has_active_session: false,
-    qemu_vcpus: 2,
-    qemu_memory_mb: 4096,
     qemu_disk_size_gb: 50,
-    desktop_width: 1920,
-    desktop_height: 1080,
-    created_by_id: 1,
     created_at: '2026-10-02T10:00:00Z',
     updated_at: '2026-10-02T10:00:00Z',
     last_activity_at: '2026-10-02T10:00:00Z',
-    auto_stop_timeout_minutes: null,
-    auto_stop_at: null,
-    delete_requested_at: null,
-    delete_started_at: null,
-    delete_confirmed_at: null,
-    delete_last_error: '',
-    delete_attempt_count: 0,
-    credential_ids: [],
-    plugin_ids: [],
-    credentials_present: false,
-    intervention_required: false,
-    lifecycle_diagnostic: '',
-    disk_usage: null,
-    base_image_name: null,
-    base_image: null,
-    pending_base_image: null,
-    repos: [],
-    guest_os: 'linux',
-    windows_license: null,
     ...overrides,
-  }
+  })
 }
 
 function chats(workspaceId: string, count: number): HarnessConversation[] {
@@ -107,7 +80,10 @@ const rows = '[data-testid="conversation-row"]'
 const more = '[data-testid="show-more-chats"]'
 
 describe('ConversationWorkspaceList', () => {
-  it.each([{ active_operation: 'capturing_image' }, { intervention_required: true }])(
+  it.each([
+    { active_operation: 'capturing_image' },
+    { intervention_required: true },
+  ] satisfies Partial<Workspace>[])(
     'F080 reports offline instead of stale activity in sidebar: %j',
     (operation) => {
       const workspaces = [workspace('Alpha', { runner_online: false, ...operation })]
@@ -224,7 +200,10 @@ describe('ConversationWorkspaceList', () => {
     expect(wrapper.find(groupSelector('Alpha')).exists()).toBe(true)
   })
 
-  it.each([{ active_operation: 'capturing_image' }, { intervention_required: true }])(
+  it.each([
+    { active_operation: 'capturing_image' },
+    { intervention_required: true },
+  ] satisfies Partial<Workspace>[])(
     'disables only transitioning workspace chat mutations: %j',
     async (transition) => {
       const workspaces = [workspace('Alpha', transition), workspace('Beta')]

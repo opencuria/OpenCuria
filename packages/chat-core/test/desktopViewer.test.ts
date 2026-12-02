@@ -10,11 +10,12 @@ import {
   buildDesktopViewerUrl,
   createDesktopReconnectBackoff,
 } from "../src/desktopSurface";
+import { buildDesktopStatus } from "../src/desktopViewer.fixtures";
 
 const VIEWER = "11111111-2222-4333-8444-555555555555";
 
 function heldStatus(revision: number, extra: Partial<DesktopStatus> = {}) {
-  return {
+  return buildDesktopStatus({
     active: true,
     proxy_url: "/ws/desktop/ws/",
     viewer_held: true,
@@ -23,7 +24,7 @@ function heldStatus(revision: number, extra: Partial<DesktopStatus> = {}) {
     revision,
     epoch: "epoch-1",
     ...extra,
-  } satisfies DesktopStatus;
+  });
 }
 
 function transport(status: (intent: number) => DesktopStatus) {

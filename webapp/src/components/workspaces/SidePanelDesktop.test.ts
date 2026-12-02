@@ -9,6 +9,7 @@ import { sidebarDesktopHost } from '@/lib/desktopSurfaceHost'
 import { desktopViewerClientId, desktopViewerSession } from '@/stores/desktopViewer'
 import type { VueWrapper } from '@vue/test-utils'
 import * as workspacesApi from '@/services/workspaces.api'
+import { buildDesktopStatus } from '@opencuria/chat-core/desktopViewer.fixtures'
 
 vi.mock('@/services/workspaces.api', () => ({
   getDesktopStatus: vi.fn(),
@@ -66,15 +67,18 @@ describe('SidePanelDesktop', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     sidebarDesktopHost.value = null
-    getDesktopStatus.mockImplementation(async () => ({
-      active: true,
-      proxy_url: `/ws/desktop/${workspaceId}/`,
-      viewer_held: true,
-      computer_use_active: false,
-      viewer_lease_state: 'held',
-      revision: desktopViewerSession(workspaceId).revision,
-      epoch: 'epoch',
-    }))
+    getDesktopStatus.mockImplementation(() =>
+      Promise.resolve(
+        buildDesktopStatus({
+          active: true,
+          proxy_url: `/ws/desktop/${workspaceId}/`,
+          viewer_held: true,
+          viewer_lease_state: 'held',
+          revision: desktopViewerSession(workspaceId).revision,
+          epoch: 'epoch',
+        }),
+      ),
+    )
     vi.mocked(workspacesApi.stopDesktop).mockResolvedValue({ task_id: 'stop' })
     startDesktop.mockResolvedValue({ task_id: 'task-1' })
   })

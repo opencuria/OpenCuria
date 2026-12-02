@@ -6,7 +6,14 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import type { Organization } from "@opencuria/client/types/account";
+import type {
+  OrganizationDetail,
+  WorkspacePolicyInput,
+} from "@opencuria/client/types/account";
+import {
+  buildDeletionGraph,
+  buildDeletionRequest,
+} from "@opencuria/client/types/runners.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { DeletionPage } from "./pages/DeletionPage";
 import { WorkspacePolicyPage } from "./pages/WorkspacePolicyPage";
@@ -150,7 +157,7 @@ it("offers only appearance and the account while offline", () => {
 });
 
 describe("workspace policy", () => {
-  const organization: Organization = {
+  const organization: OrganizationDetail = {
     ...testOrganization,
     workspace_auto_stop_timeout_minutes: null,
     image_versions_to_keep: 2,
@@ -158,10 +165,15 @@ describe("workspace policy", () => {
 
   it("saves changes automatically for admins", async () => {
     const updateWorkspacePolicy = jest.fn(
-      async (_id: string, input: object) => ({
-        ...organization,
-        ...input,
-      }),
+      (_id: string, input: WorkspacePolicyInput) =>
+        Promise.resolve({
+          ...organization,
+          workspace_auto_stop_timeout_minutes:
+            input.workspace_auto_stop_timeout_minutes ??
+            organization.workspace_auto_stop_timeout_minutes,
+          image_versions_to_keep:
+            input.image_versions_to_keep ?? organization.image_versions_to_keep,
+        }),
     );
     renderSettingsPage(<WorkspacePolicyPage />, {
       client: mockClient({
@@ -212,7 +224,7 @@ describe("workspace policy", () => {
 
 describe("deletion", () => {
   const target = { target_type: "captured_image" as const, target_id: "img-1" };
-  const graph = {
+  const graph = buildDeletionGraph({
     fingerprint: "fp",
     blockers: [],
     counts: { images: 2, workspaces: 1 },
@@ -234,17 +246,17 @@ describe("deletion", () => {
         runner_id: "r",
       },
     ],
-  };
-  const pending = {
+  });
+  const pending = buildDeletionRequest({
     ...target,
     id: "del-1",
-    mode: "deferred" as const,
+    mode: "deferred",
     phase: "waiting_dependency",
     diagnostic: "Waiting for 1 workspace.",
     can_cancel: true,
     approval: graph,
     fingerprint: "",
-  };
+  });
 
   it("requests a deferred deletion and cancels it", async () => {
     const request = jest.fn(async () => pending);

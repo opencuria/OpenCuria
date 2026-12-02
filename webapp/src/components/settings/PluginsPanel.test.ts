@@ -10,6 +10,7 @@ import type {
   PluginMcpServer,
 } from '@opencuria/chat-core/plugins'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildPluginMcpServer } from '@opencuria/chat-core/plugins.fixtures'
 
 const routerPush = vi.fn()
 const routerReplace = vi.fn(async () => undefined)
@@ -39,21 +40,17 @@ vi.mock('vue-sonner', () => ({
 }))
 
 function server(overrides: Partial<PluginMcpServer> = {}): PluginMcpServer {
-  return {
+  return buildPluginMcpServer({
     id: 'm-1',
     name: 'Notion MCP',
     slug: 'notion-mcp',
     transport: 'streamable_http',
-    command: '',
-    args: [],
     cwd: '/workspace',
-    env: {},
     url: 'https://mcp.notion.test/mcp',
-    headers: {},
     auth_type: 'oauth',
     oauth_requirement_key: 'notion',
     ...overrides,
-  }
+  })
 }
 
 function requirement(

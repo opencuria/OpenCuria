@@ -3,12 +3,20 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
 import type { AgentConfig } from "@opencuria/chat-core/harnessAgents";
 import type { ProviderAccount } from "@opencuria/chat-core/providerAccounts";
+import type {
+  ComputerUseConfig,
+  ProviderConfig,
+  ProviderConfigInput,
+  SubagentConfig,
+} from "@opencuria/client/types/harness";
 import type { SettingsChoice } from "../../SettingsContext";
 import { mockClient, renderSettingsPage } from "../../testUtils";
 import { AgentsPage } from "./AgentsPage";
 import { ProviderAccountPage } from "./ProviderAccountPage";
 import { ProvidersPage } from "./ProvidersPage";
 import { providerAccountInfo } from "@opencuria/chat-core/providerAccounts";
+import { buildProviderAccount } from "@opencuria/chat-core/providerAccounts.fixtures";
+import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -25,35 +33,42 @@ const model = (
   id: string,
   provider: string,
   efforts: string[] = [],
-): ProviderModel => ({
-  id,
-  name: id.split("/").pop()!,
-  provider,
-  reasoning_efforts: efforts,
-  default_effort: efforts[1] ?? "",
-  supports_tools: true,
-  context_length: 128000,
-  max_output_tokens: 8000,
-});
+): ProviderModel =>
+  buildProviderModel({
+    id,
+    name: id.split("/").at(-1) ?? id,
+    provider,
+    reasoning_efforts: efforts,
+    default_effort: efforts[1] ?? "",
+    supports_tools: true,
+    context_length: 128000,
+    max_output_tokens: 8000,
+  });
 const catalog = [
   model("openrouter/gpt-mini", "openrouter", ["low", "medium", "high"]),
   model("openrouter/claude-sonnet", "openrouter", ["low", "high"]),
   model("chatgpt/gpt-5", "chatgpt"),
 ];
-const account = (
-  overrides: Partial<ProviderAccount> = {},
-): ProviderAccount => ({
-  id: "acc-1",
-  provider: "openrouter",
-  label: "Work",
-  scope: "personal",
-  connected: true,
-  is_active: true,
-  can_manage: true,
-  api_key_hint: "••••abcd",
-  base_url: "https://openrouter.ai/api/v1",
-  ...overrides,
-});
+const account = (overrides: Partial<ProviderAccount> = {}): ProviderAccount =>
+  buildProviderAccount({
+    id: "acc-1",
+    label: "Work",
+    api_key_hint: "••••abcd",
+    base_url: "https://openrouter.ai/api/v1",
+    ...overrides,
+  });
+
+/** The stored provider config after saving `input`, as the server echoes it. */
+function echoProviderConfig(
+  input: ProviderConfigInput,
+): Promise<ProviderConfig> {
+  return Promise.resolve({
+    small_model: input.small_model ?? "",
+    small_effort: input.small_effort ?? "",
+    speech_model: input.speech_model ?? "",
+    voice_cleanup_model: input.voice_cleanup_model ?? "",
+  });
+}
 
 function confirmAlert(button: string) {
   const alert = jest.spyOn(Alert, "alert");
@@ -69,9 +84,7 @@ function confirmAlert(button: string) {
 }
 
 describe("provider & models", () => {
-  function providersClient(
-    saveDefaultConfig = jest.fn(async (input: object) => input),
-  ) {
+  function providersClient(saveDefaultConfig = jest.fn(echoProviderConfig)) {
     return mockClient({
       providerAccounts: {
         list: jest.fn(async () => [
@@ -129,7 +142,7 @@ describe("provider & models", () => {
   });
 
   it("chooses the small model, snaps its effort and saves automatically", async () => {
-    const saveDefaultConfig = jest.fn(async (input: object) => input);
+    const saveDefaultConfig = jest.fn(echoProviderConfig);
     const { navigation } = renderSettingsPage(<ProvidersPage />, {
       client: providersClient(saveDefaultConfig),
     });
@@ -345,7 +358,7 @@ describe("agents", () => {
         getSubagentConfig: jest.fn(async () => ({ max_depth: 2 })),
         saveSubagentConfig:
           overrides.saveSubagentConfig ??
-          jest.fn(async (input: object) => input),
+          jest.fn((input: SubagentConfig) => Promise.resolve(input)),
         getComputerUseConfig: jest.fn(async () => ({
           max_steps: 15,
           enable_recording: false,
@@ -353,7 +366,14 @@ describe("agents", () => {
         })),
         saveComputerUseConfig:
           overrides.saveComputerUseConfig ??
-          jest.fn(async (input: object) => input),
+          jest.fn((input: Partial<ComputerUseConfig>) =>
+            Promise.resolve({
+              max_steps: 15,
+              enable_recording: false,
+              screenshot_max_dimension: 2400,
+              ...input,
+            }),
+          ),
       },
     });
   }
@@ -382,12 +402,14 @@ describe("agents", () => {
   });
 
   it("rejects an out-of-range Computer Use limit and saves valid changes only", async () => {
-    const saveComputerUseConfig = jest.fn(async (input: object) => ({
-      max_steps: 15,
-      enable_recording: true,
-      screenshot_max_dimension: 2400,
-      ...input,
-    }));
+    const saveComputerUseConfig = jest.fn((input: Partial<ComputerUseConfig>) =>
+      Promise.resolve({
+        max_steps: 15,
+        enable_recording: true,
+        screenshot_max_dimension: 2400,
+        ...input,
+      }),
+    );
     renderSettingsPage(<AgentsPage />, {
       client: agentsClient({ saveComputerUseConfig }),
     });

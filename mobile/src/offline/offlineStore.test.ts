@@ -14,6 +14,7 @@ import {
   OfflineStore,
   type SavedTranscript,
 } from "./offlineStore";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 
 const ROOT = "file:///cache/opencuria-offline";
 const SCOPE = "https://curia.test/api/v1|org-a|7";
@@ -40,27 +41,13 @@ const user: AuthUser = {
 } as unknown as AuthUser;
 
 function session(id: string, parentId: string | null = null): HarnessSession {
-  return {
-    summary: "",
-    reasoning_effort: "",
-    skill_ids: [],
-    unread: false,
-    manual_unread: false,
-    needs_attention: false,
-    attention_kind: "",
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
+  return buildHarnessSession({
     id,
     workspace_id: "ws-1",
     parent_id: parentId,
     title: `Chat ${id}`,
-    mode: "build",
-    agent_name: "build",
     model: "m",
-    status: "idle",
-    cost: 0,
-    tokens: {},
-  };
+  });
 }
 
 function transcript(

@@ -4,6 +4,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import CreateWorkspaceFromImageInstanceDialog from './CreateWorkspaceFromImageInstanceDialog.vue'
 import type { ImageInstance } from '@opencuria/client/types/images'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { buildImageInstance } from '@opencuria/client/types/images.fixtures'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -43,19 +44,17 @@ vi.mock('@/stores/credentials', () => ({
   }),
 }))
 
-const imageInstance: ImageInstance = {
-  id: 'instance-1',
+const imageInstance: ImageInstance = buildImageInstance({
   source_workspace_id: 'source-1',
   runner_ref: 'runner-ref',
   name: 'Captured',
   size_bytes: 10,
   status: 'ready',
-  kind: 'captured',
   source_runner_id: 'runner-1',
   source_runner_online: true,
   created_at: '',
   created_by_id: 1,
-}
+})
 
 const stubs = {
   WorkspacePluginCredentialSelection: {

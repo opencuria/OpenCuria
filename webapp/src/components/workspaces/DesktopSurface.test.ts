@@ -14,6 +14,7 @@ import { useDesktopStore } from '@/stores/desktop'
 import { sidebarDesktopHost, modalDesktopHost } from '@/lib/desktopSurfaceHost'
 import { activePointingWorkspace } from '@/services/voicePointing'
 import * as workspacesApi from '@/services/workspaces.api'
+import { buildDesktopStatus } from '@opencuria/chat-core/desktopViewer.fixtures'
 
 vi.mock('@/stores/clipboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores/clipboard')>()),
@@ -128,12 +129,12 @@ describe('DesktopSurface', () => {
     sidebarDesktopHost.value = sidebarHost
     modalDesktopHost.value = modalHost
 
-    getDesktopStatus.mockResolvedValue({
-      active: true,
-      proxy_url: '/ws/desktop/ws-1/',
-      viewer_held: false,
-      computer_use_active: false,
-    })
+    getDesktopStatus.mockResolvedValue(
+      buildDesktopStatus({
+        active: true,
+        proxy_url: '/ws/desktop/ws-1/',
+      }),
+    )
     startDesktop.mockResolvedValue({ task_id: 'task-1' })
     stopDesktop.mockResolvedValue({ task_id: 'task-2' })
   })
@@ -262,15 +263,18 @@ describe('DesktopSurface', () => {
   it('does not restart a stopped desktop when its viewer drops afterwards', async () => {
     vi.useFakeTimers()
     const store = useDesktopStore()
-    getDesktopStatus.mockImplementation(async () => ({
-      active: true,
-      proxy_url: '/ws/desktop/ws-1/',
-      viewer_held: true,
-      computer_use_active: false,
-      viewer_lease_state: 'held',
-      revision: desktopViewerSession('ws-1').revision,
-      epoch: 'epoch-1',
-    }))
+    getDesktopStatus.mockImplementation(() =>
+      Promise.resolve(
+        buildDesktopStatus({
+          active: true,
+          proxy_url: '/ws/desktop/ws-1/',
+          viewer_held: true,
+          viewer_lease_state: 'held',
+          revision: desktopViewerSession('ws-1').revision,
+          epoch: 'epoch-1',
+        }),
+      ),
+    )
     mountSurface()
     store.open()
     await flushPromises()
@@ -283,15 +287,15 @@ describe('DesktopSurface', () => {
     await closeDesktopViewer('ws-1')
     connectionMessage(document.querySelector('iframe')!.contentWindow, 'disconnected')
     await nextTick()
-    getDesktopStatus.mockImplementation(async () => ({
-      active: false,
-      proxy_url: null,
-      viewer_held: false,
-      computer_use_active: false,
-      viewer_lease_state: 'released',
-      revision: desktopViewerSession('ws-1').revision,
-      epoch: 'epoch-1',
-    }))
+    getDesktopStatus.mockImplementation(() =>
+      Promise.resolve(
+        buildDesktopStatus({
+          viewer_lease_state: 'released',
+          revision: desktopViewerSession('ws-1').revision,
+          epoch: 'epoch-1',
+        }),
+      ),
+    )
     await refreshDesktopViewer('ws-1')
     expect(store.isConnected).toBe(false)
 

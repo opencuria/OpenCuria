@@ -1,15 +1,18 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, provide, inject } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ScheduledTaskDialog from './ScheduledTaskDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import type { ScheduledTaskPrefill } from '@/stores/scheduledTasks'
 import type { ScheduledTask, ScheduledTaskRun } from '@opencuria/chat-core/scheduledTasks'
 import { nextDateAt } from '@opencuria/chat-core/scheduledTasks'
+import {
+  buildScheduledTask,
+  buildScheduledTaskRun,
+} from '@opencuria/chat-core/scheduledTasks.fixtures'
 
 const providerMocks = vi.hoisted(() => ({ load: vi.fn() }))
 const api = vi.hoisted(() => ({
@@ -45,39 +48,25 @@ vi.mock('@/services/socket', () => ({
   subscribeToWorkspace: vi.fn(() => () => {}),
 }))
 
-const task: ScheduledTask = {
-  id: 'task-1',
+const task: ScheduledTask = buildScheduledTask({
   name: 'Weekly review',
   workspace_id: 'ws-1',
   prompt: 'Review open issues',
   mode: 'plan',
-  harness_id: 'native',
-  model: '',
-  reasoning_effort: '',
-  skill_ids: [],
   recurrence: 'weekly',
   weekdays: [0, 1, 2, 3, 4],
   local_time: '09:30',
   timezone_name: 'Europe/Berlin',
-  enabled: true,
   next_run_at: '2026-10-08T07:30:00Z',
   created_at: '2026-10-01T00:00:00Z',
   updated_at: '2026-10-01T00:00:00Z',
-}
-const run: ScheduledTaskRun = {
-  id: 'run-1',
+})
+const run: ScheduledTaskRun = buildScheduledTaskRun({
   scheduled_for: '2026-10-08T07:30:00Z',
-  trigger: 'scheduled',
-  configuration_snapshot: {},
   status: 'running',
   session_id: 'session-1',
   started_at: '2026-10-08T07:31:00Z',
-  finished_at: null,
-  error: '',
-  reason: '',
-  assistant_finish: '',
-  assistant_error: '',
-}
+})
 const editorStub = defineComponent({
   props: {
     modelValue: { type: String, default: '' },

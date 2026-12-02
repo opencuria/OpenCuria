@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CredentialService, Plugin } from "../src/plugins";
+import { buildPluginMcpServer } from "../src/plugins.fixtures";
 import {
   emptyMcpForm,
   emptyPluginForm,
@@ -79,7 +80,7 @@ function plugin(overrides: Partial<Plugin> = {}): Plugin {
       },
     ],
     mcp_servers: [
-      {
+      buildPluginMcpServer({
         id: "m1",
         name: "GitHub",
         slug: "github",
@@ -93,7 +94,7 @@ function plugin(overrides: Partial<Plugin> = {}): Plugin {
         auth_type: "none",
         oauth_requirement_key: "",
         resources: { desktop: { activation: "first_tool" } },
-      },
+      }),
     ],
     credential_requirements: [
       {

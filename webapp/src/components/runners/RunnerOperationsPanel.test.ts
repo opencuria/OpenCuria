@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, it, expect, vi } from 'vitest'
 import RunnerOperationsPanel from './RunnerOperationsPanel.vue'
+import { buildStorageOperation } from '@opencuria/client/types/runners.fixtures'
 const api = vi.hoisted(() => ({ inspectOperation: vi.fn(), disposeOperation: vi.fn() }))
 vi.mock('@/services/runnerStorage.api', () => api)
 beforeEach(() => vi.clearAllMocks())
@@ -14,14 +15,14 @@ it('only offers server-inspected actions, preserves diagnostics and explicitly w
   const w = mount(RunnerOperationsPanel, {
     props: {
       operations: [
-        {
+        buildStorageOperation({
           task_id: 'op',
           task__status: 'failed',
           phase: 'intervention',
           task__error: 'Disk retained',
           target: 'ws',
           deliveries: 1,
-        },
+        }),
       ],
     },
     global: {
@@ -67,14 +68,13 @@ it('only offers server-inspected actions, preserves diagnostics and explicitly w
 })
 
 const operations = [
-  {
+  buildStorageOperation({
     task_id: 'op',
     task__status: 'failed',
     phase: 'intervention',
-    task__error: '',
     target: 'ws',
     deliveries: 1,
-  },
+  }),
 ]
 it.each(['Inspection failed', 'Unauthorized'])(
   'shows inspection failure %s without actions',

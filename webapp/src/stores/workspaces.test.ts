@@ -6,6 +6,10 @@ import type { Workspace } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
 import { toast } from 'vue-sonner'
 import { ApiRequestError } from '@opencuria/client/api'
+import {
+  buildWorkspace,
+  buildWorkspaceUpdateResult,
+} from '@opencuria/client/types/workspaces.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -31,44 +35,13 @@ vi.mock('@/services/workspaces.api', async (importOriginal) => {
 })
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: overrides.id ?? 'workspace-1',
-    runner_id: overrides.runner_id ?? 'runner-1',
-    status: overrides.status ?? 'running',
-    active_operation: overrides.active_operation ?? null,
-    name: overrides.name ?? 'Workspace',
-    qemu_vcpus: overrides.qemu_vcpus ?? 2,
-    qemu_memory_mb: overrides.qemu_memory_mb ?? 4096,
-    qemu_disk_size_gb: overrides.qemu_disk_size_gb ?? 50,
-    desktop_width: overrides.desktop_width ?? 1920,
-    desktop_height: overrides.desktop_height ?? 1080,
-    created_by_id: overrides.created_by_id ?? 1,
-    last_activity_at: overrides.last_activity_at ?? '2026-03-29T10:00:00.000Z',
-    auto_stop_timeout_minutes: overrides.auto_stop_timeout_minutes ?? null,
-    auto_stop_at: overrides.auto_stop_at ?? null,
-    delete_requested_at: overrides.delete_requested_at ?? null,
-    delete_started_at: overrides.delete_started_at ?? null,
-    delete_confirmed_at: overrides.delete_confirmed_at ?? null,
-    delete_last_error: overrides.delete_last_error ?? '',
-    delete_attempt_count: overrides.delete_attempt_count ?? 0,
-    created_at: overrides.created_at ?? '2026-03-29T10:00:00.000Z',
-    updated_at: overrides.updated_at ?? '2026-03-29T10:00:00.000Z',
-    has_active_session: overrides.has_active_session ?? false,
-    runner_online: overrides.runner_online ?? true,
-    credential_ids: overrides.credential_ids ?? [],
-    plugin_ids: overrides.plugin_ids ?? [],
-    credentials_present: overrides.credentials_present ?? false,
-    intervention_required: overrides.intervention_required ?? false,
-    lifecycle_diagnostic: overrides.lifecycle_diagnostic ?? '',
-    disk_usage: null,
-    base_image_name: null,
-    base_image: null,
-    pending_base_image: null,
-    repos: [],
-    guest_os: 'linux',
-    windows_license: null,
+  return buildWorkspace({
+    qemu_disk_size_gb: 50,
+    last_activity_at: '2026-03-29T10:00:00.000Z',
+    created_at: '2026-03-29T10:00:00.000Z',
+    updated_at: '2026-03-29T10:00:00.000Z',
     ...overrides,
-  }
+  })
 }
 
 describe('workspace transition state', () => {
@@ -161,21 +134,16 @@ describe('workspace credential updates', () => {
   it('applies credentials_present from PATCH and toasts a live apply on running workspaces', async () => {
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace({ credential_ids: [], credentials_present: false })]
-    vi.mocked(workspacesApi.updateWorkspace).mockResolvedValue({
-      id: 'workspace-1',
-      name: 'Workspace',
-      updated_at: '2026-03-29T11:00:00.000Z',
-      active_operation: null,
-      credential_ids: ['cred-1'],
-      plugin_ids: [],
-      credentials_present: true,
-      credential_sync_status: 'synced',
-      qemu_vcpus: 2,
-      qemu_memory_mb: 4096,
-      qemu_disk_size_gb: 50,
-      desktop_width: 1920,
-      desktop_height: 1080,
-    })
+    vi.mocked(workspacesApi.updateWorkspace).mockResolvedValue(
+      buildWorkspaceUpdateResult({
+        updated_at: '2026-03-29T11:00:00.000Z',
+        credential_ids: ['cred-1'],
+        plugin_ids: [],
+        credentials_present: true,
+        credential_sync_status: 'synced',
+        qemu_disk_size_gb: 50,
+      }),
+    )
 
     const success = await store.updateWorkspace('workspace-1', {
       credential_ids: ['cred-1'],
@@ -196,22 +164,17 @@ describe('workspace credential updates', () => {
   it('sends plugin IDs in one workspace patch and warns when runner synchronization is pending', async () => {
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace({ plugin_ids: [] })]
-    vi.mocked(workspacesApi.updateWorkspace).mockResolvedValue({
-      id: 'workspace-1',
-      name: 'Workspace',
-      updated_at: '2026-03-29T11:00:00.000Z',
-      active_operation: null,
-      credential_ids: ['cred-1'],
-      plugin_ids: ['plugin-1'],
-      credentials_present: false,
-      credential_sync_status: 'pending',
-      credential_sync_detail: 'Runner is offline.',
-      qemu_vcpus: 2,
-      qemu_memory_mb: 4096,
-      qemu_disk_size_gb: 50,
-      desktop_width: 1920,
-      desktop_height: 1080,
-    })
+    vi.mocked(workspacesApi.updateWorkspace).mockResolvedValue(
+      buildWorkspaceUpdateResult({
+        updated_at: '2026-03-29T11:00:00.000Z',
+        credential_ids: ['cred-1'],
+        plugin_ids: ['plugin-1'],
+        credentials_present: false,
+        credential_sync_status: 'pending',
+        credential_sync_detail: 'Runner is offline.',
+        qemu_disk_size_gb: 50,
+      }),
+    )
     const success = await store.updateWorkspace('workspace-1', {
       credential_ids: ['cred-1'],
       plugin_ids: ['plugin-1'],
@@ -240,7 +203,7 @@ describe('automatic capture fence', () => {
     )
   })
 
-  it.each(['running', 'stopped'])(
+  it.each(['running', 'stopped'] as const)(
     'keeps Capturing through stop/resume from %s until authoritative completion',
     async (status) => {
       const store = useWorkspaceStore()
@@ -319,7 +282,7 @@ it.each(['list', 'detail'])(
     setActivePinia(createPinia())
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace()]
-    for (const operation of ['capturing_image', null]) {
+    for (const operation of ['capturing_image', null] as const) {
       let resolve!: () => void
       const stale = makeWorkspace({
         active_operation: operation === null ? 'capturing_image' : null,

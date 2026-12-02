@@ -7,6 +7,7 @@ import { getVoiceConfig, type VoiceConfig } from '@/services/voice.api'
 import { voiceSupported, voiceUnavailableReason } from '@/composables/useVoiceInput'
 import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
 import { pointingEngaged, pointingError } from '@/services/voicePointing'
+import { buildVoiceSettings } from '@opencuria/client/types/voice.fixtures'
 
 let deliverResult: (text: string, path?: string) => void
 let voice: ReturnType<typeof makeVoice>
@@ -42,14 +43,13 @@ function makeVoice() {
     }),
   }
 }
-const config: VoiceConfig = {
-  available: true,
+const config: VoiceConfig = buildVoiceSettings({
   default_model: 'openrouter/saved-speech',
   cleanup_model: 'openrouter/cleanup-model',
   models: [{ id: 'openrouter/saved-speech', name: 'Saved speech' }],
   max_duration_ms: 300_000,
   max_audio_bytes: 1_500_000,
-}
+})
 let wrappers: VueWrapper[] = []
 function create(
   props: { workspaceId: string; contextKey?: string; disabled?: boolean } = {

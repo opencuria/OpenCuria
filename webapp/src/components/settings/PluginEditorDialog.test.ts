@@ -15,6 +15,7 @@ import {
   resetEditorMocks,
 } from './PluginEditorDialog.fixtures'
 import { authMock, pluginStoreMock } from './PluginEditorDialog.stores.fixtures'
+import { buildMcpToolPolicy } from '@opencuria/chat-core/plugins.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -255,7 +256,7 @@ describe('PluginEditorDialog', () => {
           server({
             cwd: '/opt/acme',
             resources: { desktop: { activation: 'first_tool' } },
-            tool_policy: { exposed_tools: ['browse'] },
+            tool_policy: buildMcpToolPolicy({ exposed_tools: ['browse'] }),
           }),
         ],
       }),

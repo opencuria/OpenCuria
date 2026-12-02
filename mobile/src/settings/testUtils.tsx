@@ -13,6 +13,7 @@ import {
   type SettingsEnvironment,
   type SettingsNavigation,
 } from "./SettingsContext";
+import { buildCredential } from "@opencuria/client/types/credentials.fixtures";
 
 /** Test helpers for settings pages; not part of the app bundle. */
 export const testOrganization: Organization = {
@@ -134,17 +135,15 @@ export const testService = (
 });
 
 /** A personal GitHub token credential of the test user unless overridden. */
-export const testCredential = (overrides: Partial<Credential>): Credential => ({
-  id: "cred-1",
-  name: "GitHub token",
-  scope: "personal",
-  service_id: "svc-env",
-  service_name: "GitHub",
-  service_slug: "github",
-  credential_type: "env",
-  created_by_id: testUser.id,
-  oauth_connected: false,
-  env_var_name: "GITHUB_TOKEN",
-  created_at: "2026-10-01T00:00:00Z",
-  ...overrides,
-});
+export const testCredential = (overrides: Partial<Credential>): Credential =>
+  buildCredential({
+    id: "cred-1",
+    name: "GitHub token",
+    service_id: "svc-env",
+    service_name: "GitHub",
+    service_slug: "github",
+    created_by_id: testUser.id,
+    env_var_name: "GITHUB_TOKEN",
+    created_at: "2026-10-01T00:00:00Z",
+    ...overrides,
+  });

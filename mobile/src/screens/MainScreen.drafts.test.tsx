@@ -21,12 +21,13 @@ import type {
   HarnessConversation,
   HarnessSession,
 } from "@opencuria/chat-core/harness";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
 
 beforeEach(resetMainScreenMocks);
 
-const busySession = {
+const busySession = buildHarnessSession({
   id: "running-chat",
   workspace_id: runningWorkspace.id,
   title: "Running chat",
@@ -35,21 +36,21 @@ const busySession = {
   mode: "build",
   status: "busy",
   skill_ids: [],
-} as HarnessSession;
+});
 
 describe("drafts", () => {
-  const idleChat = {
+  const idleChat: HarnessSession = {
     ...busySession,
     id: "idle-chat",
     title: "Idle chat",
     status: "idle",
-  } as HarnessSession;
-  const claudeChat = {
+  };
+  const claudeChat: HarnessSession = {
     ...idleChat,
     id: "claude-chat",
     title: "Claude chat",
     harness_id: "claude",
-  } as HarnessSession;
+  };
 
   function conversationRow(chat: HarnessSession): HarnessConversation {
     return {

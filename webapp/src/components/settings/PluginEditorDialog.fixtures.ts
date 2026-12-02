@@ -19,6 +19,8 @@ import type {
   PluginUpdateIn,
 } from '@opencuria/chat-core/plugins'
 import { dialogStubs, dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
+import { buildPluginMcpServer } from '@opencuria/chat-core/plugins.fixtures'
 
 /*
  * Builders and DOM helpers shared by the PluginEditorDialog tests. Test files
@@ -43,26 +45,18 @@ function service(overrides: Partial<CredentialService>): CredentialService {
 }
 
 export function credential(overrides: Partial<Credential>): Credential {
-  return {
+  return buildCredential({
     id: 'cred-1',
     name: 'Work token',
-    scope: 'personal',
     service_id: 'svc-1',
     service_name: 'Playwright Auth',
     service_slug: 'playwright-auth',
-    credential_type: 'env',
     env_var_name: 'PLAYWRIGHT_TOKEN',
-    target_path: '',
-    has_public_key: false,
     created_by_id: 1,
     created_at: '',
     updated_at: '',
-    oauth_connected: false,
-    oauth_status: '',
-    oauth_reconnect_required: false,
-    oauth_expires_at: null,
     ...overrides,
-  }
+  })
 }
 
 const editorDialogStubs = {
@@ -71,21 +65,16 @@ const editorDialogStubs = {
 }
 
 export function server(overrides: Partial<PluginMcpServer> = {}): PluginMcpServer {
-  return {
+  return buildPluginMcpServer({
     id: 'm-1',
     name: 'Acme',
     slug: 'acme',
-    transport: 'stdio',
     command: 'npx',
     args: ['-y', '@acme/mcp'],
     cwd: '/workspace',
     env: { LOG_LEVEL: 'debug' },
-    url: '',
-    headers: {},
-    auth_type: 'none',
-    oauth_requirement_key: '',
     ...overrides,
-  }
+  })
 }
 
 function requirement(

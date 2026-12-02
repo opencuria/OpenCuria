@@ -7,6 +7,7 @@ import { monitorVoiceAudio } from '@/lib/voiceAudio'
 import { startPointing } from '@/services/voicePointing'
 import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
 import { type VoiceTranscript } from '@opencuria/client/types/voice'
+import { buildVoiceTranscript } from '@opencuria/client/types/voice.fixtures'
 
 vi.mock('@/lib/voiceAudio', () => ({ monitorVoiceAudio: vi.fn(() => null) }))
 vi.mock('@/lib/chatUpload', () => ({ fileToBase64: vi.fn() }))
@@ -67,11 +68,10 @@ function makeStream() {
   } as unknown as MediaStream
   return { stream, track }
 }
-const transcript: VoiceTranscript = {
+const transcript: VoiceTranscript = buildVoiceTranscript({
   text: 'Clean text.',
-  segments: [{ start_ms: 0, end_ms: 500, text: 'Clean text.' }],
-  timing: 'provider',
-}
+  segments: [{ start_ms: 0, end_ms: 500, text: 'Clean text.', raw_text: '' }],
+})
 const options = { workspaceId: 'workspace-1' }
 let now = 0
 let getUserMedia: ReturnType<typeof vi.fn>

@@ -1,35 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import type {
-  Runner,
-  RunnerSystemMetrics,
-  RunnerStorageRuntime,
-} from '@opencuria/client/types/runners'
+import type { RunnerSystemMetrics, RunnerStorageRuntime } from '@opencuria/client/types/runners'
 import { getRunnerMetricsHistory, getRunnerMetricsLatest } from '@/services/runners.api'
 import RunnerResourceOverview from './RunnerResourceOverview.vue'
+import { buildRunner, buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
 
 vi.mock('@/services/runners.api', () => ({
   getRunnerMetricsLatest: vi.fn(),
   getRunnerMetricsHistory: vi.fn(),
 }))
 const timestamp = '2026-10-03T00:00:00Z'
-const runner = {
+const runner = buildRunner({
   id: 'a',
-  status: 'online',
   qemu_max_active_vcpus: 8,
-  qemu_max_active_memory_mb: null,
   qemu_max_active_disk_size_gb: 50,
-  qemu_default_vcpus: 2,
-  qemu_min_vcpus: 1,
   qemu_max_vcpus: 4,
-  qemu_default_memory_mb: 4096,
-  qemu_min_memory_mb: 1024,
   qemu_max_memory_mb: 8192,
   qemu_default_disk_size_gb: 50,
   qemu_min_disk_size_gb: 20,
   qemu_max_disk_size_gb: 100,
-} as Runner
-const sample: RunnerSystemMetrics = {
+})
+const sample: RunnerSystemMetrics = buildRunnerSystemMetrics({
   runner_id: 'a',
   timestamp,
   cpu_usage_percent: 70,
@@ -37,7 +28,7 @@ const sample: RunnerSystemMetrics = {
   ram_total_bytes: 1000,
   disk_used_bytes: 200,
   disk_total_bytes: 1000,
-}
+})
 const latest = vi.mocked(getRunnerMetricsLatest)
 const history = vi.mocked(getRunnerMetricsHistory)
 const mounted: ReturnType<typeof mount>[] = []

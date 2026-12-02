@@ -2,7 +2,6 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import type {
   CapturedImage,
   ImageDefinition,
-  RunnerImageBuild,
 } from "@opencuria/client/types/images";
 import type { Runner, RunnerStorage } from "@opencuria/client/types/runners";
 import type { Workspace } from "@opencuria/client/types/workspaces";
@@ -16,6 +15,21 @@ import { ImageDefinitionPage } from "./ImageDefinitionPage";
 import { NewRunnerPage, RunnerTokenPage } from "./NewRunnerPage";
 import { RunnerPage } from "./RunnerPage";
 import { RunnersPage } from "./RunnersPage";
+import {
+  buildCapturedImage,
+  buildImageDefinition,
+  buildImageInstance,
+  buildListedRunnerBuild,
+  buildRunnerBuild,
+} from "@opencuria/client/types/images.fixtures";
+import {
+  buildDeletionRequest,
+  buildRunner,
+  buildRunnerStorage,
+  buildRunnerSystemMetrics,
+  buildStorageGeneration,
+} from "@opencuria/client/types/runners.fixtures";
+import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 
 jest.mock(
   "lucide-react-native",
@@ -28,76 +42,56 @@ jest.mock("expo-clipboard", () => ({
   setStringAsync: jest.fn(async () => true),
 }));
 
-const runner: Runner = {
+const runner: Runner = buildRunner({
   id: "r1",
   name: "Office",
-  status: "online",
-  qemu_min_vcpus: 1,
-  qemu_max_vcpus: 8,
-  qemu_default_vcpus: 2,
-  qemu_min_memory_mb: 1024,
-  qemu_max_memory_mb: 16384,
-  qemu_default_memory_mb: 4096,
   qemu_min_disk_size_gb: 20,
-  qemu_max_disk_size_gb: 200,
   qemu_default_disk_size_gb: 50,
-  qemu_max_active_vcpus: null,
-  qemu_max_active_memory_mb: null,
   qemu_max_active_disk_size_gb: 500,
   connected_at: new Date().toISOString(),
-};
+});
 
-const image: CapturedImage = {
+const image: CapturedImage = buildCapturedImage({
   id: "img",
   name: "node-dev",
-  status: "active",
   runner_id: "r1",
-  runner_online: true,
   latest_id: "v2",
   latest_version: 2,
   workspace_count: 1,
   total_size_bytes: 3 * 1024 ** 3,
   versions: [
-    {
+    buildImageInstance({
       id: "v2",
       name: "node-dev",
       status: "ready",
-      kind: "captured",
       version: 2,
       is_latest: true,
       retention: "latest",
       message: "Installed Playwright",
       created_at: "2026-11-01T00:00:00Z",
       source_runner_id: "r1",
-    },
-    {
+    }),
+    buildImageInstance({
       id: "v1",
       name: "node-dev",
       status: "ready",
-      kind: "captured",
       version: 1,
-      is_latest: false,
       retention: "expires_when_unused",
-      message: "",
       created_at: "2026-10-01T00:00:00Z",
       workspace_count: 1,
-    },
+    }),
   ],
-};
+});
 
 function workspace(overrides: Partial<Workspace>): Workspace {
-  return {
+  return buildWorkspace({
     id: "w1",
     name: "api",
-    status: "running",
     runner_id: "r1",
-    active_operation: null,
-    runner_online: true,
-    has_active_session: false,
     created_at: "",
     updated_at: "",
     ...overrides,
-  };
+  });
 }
 
 describe("captured images", () => {
@@ -165,32 +159,34 @@ describe("captured images", () => {
 });
 
 describe("image definitions", () => {
-  const definition: ImageDefinition = {
+  const definition: ImageDefinition = buildImageDefinition({
     id: "d1",
     name: "Python",
-    description: "",
-    is_active: true,
-    status: "active",
-    is_standard: false,
     base_distro: "ubuntu:22.04",
     packages: ["python3"],
     env_vars: { LANG: "C.UTF-8" },
-    custom_init_script: "",
-  };
-  const build: RunnerImageBuild = {
+  });
+  const listedBuild = buildListedRunnerBuild({
     id: "b1",
     image_definition_id: "d1",
     runner_id: "r1",
     status: "active",
     current_generation_id: "g2",
     versions: [],
-  };
+  });
+  const build = buildRunnerBuild({
+    id: "b1",
+    image_definition_id: "d1",
+    runner_id: "r1",
+    status: "active",
+    current_generation_id: "g2",
+  });
 
   function definitionClient(overrides: Record<string, jest.Mock> = {}) {
     return mockClient({
       images: {
         listDefinitions: jest.fn(async () => [definition]),
-        listRunnerBuilds: jest.fn(async () => [build]),
+        listRunnerBuilds: jest.fn(() => Promise.resolve([listedBuild])),
         updateRunnerBuild:
           overrides.updateRunnerBuild ?? jest.fn(async () => build),
         createRunnerBuild:
@@ -202,7 +198,7 @@ describe("image definitions", () => {
       runners: {
         list: jest.fn(async () => [
           runner,
-          { ...runner, id: "r2", name: "Lab", status: "offline" },
+          buildRunner({ ...runner, id: "r2", name: "Lab", status: "offline" }),
         ]),
       },
     });
@@ -303,17 +299,13 @@ describe("image definitions", () => {
 });
 
 describe("runners", () => {
-  const storage: RunnerStorage = {
+  const storage: RunnerStorage = buildRunnerStorage({
     runner_id: "r1",
-    runner_online: true,
     latest_snapshot_id: 3,
-    latest_complete: true,
-    runtimes: [],
     generations: [
-      {
+      buildStorageGeneration({
         id: "g2",
         name: "Python",
-        owner_label: "",
         definition_id: "d1",
         definition_name: "Python",
         build_job_id: "b1",
@@ -323,10 +315,7 @@ describe("runners", () => {
         size_bytes: 1024 ** 3,
         size_source: "measured",
         is_current: true,
-        is_pending: false,
-        observed_state: "present",
-        dependencies: [],
-      },
+      }),
     ],
     activities: [
       {
@@ -342,7 +331,7 @@ describe("runners", () => {
         created_at: new Date().toISOString(),
       },
     ],
-  };
+  });
 
   it("lists runners with their connection and opens one", async () => {
     const offline = {
@@ -371,21 +360,27 @@ describe("runners", () => {
   });
 
   it("rebuilds the current generation and cancels a pending deletion", async () => {
-    const updateRunnerBuild = jest.fn(async () => ({}));
-    const cancel = jest.fn(async () => ({}));
+    const updateRunnerBuild = jest.fn(() =>
+      Promise.resolve(buildRunnerBuild()),
+    );
+    const cancel = jest.fn(() => Promise.resolve(buildDeletionRequest()));
     const { navigation } = renderSettingsPage(<RunnerPage runnerId="r1" />, {
       client: mockClient({
         runners: {
           list: jest.fn(async () => [runner]),
-          latestMetrics: jest.fn(async () => ({
-            runner_id: "r1",
-            timestamp: new Date().toISOString(),
-            cpu_usage_percent: 95,
-            ram_used_bytes: 1,
-            ram_total_bytes: 4,
-            disk_used_bytes: 1,
-            disk_total_bytes: 2,
-          })),
+          latestMetrics: jest.fn(() =>
+            Promise.resolve(
+              buildRunnerSystemMetrics({
+                runner_id: "r1",
+                timestamp: new Date().toISOString(),
+                cpu_usage_percent: 95,
+                ram_used_bytes: 1,
+                ram_total_bytes: 4,
+                disk_used_bytes: 1,
+                disk_total_bytes: 2,
+              }),
+            ),
+          ),
           storage: jest.fn(async () => storage),
         },
         images: { updateRunnerBuild },
@@ -427,6 +422,7 @@ describe("runners", () => {
       id: "r9",
       name: "lab",
       api_token: "tok_123",
+      control_plane_version: "1.0.0",
     }));
     const client = mockClient({
       runners: { list: jest.fn(async () => []), create },

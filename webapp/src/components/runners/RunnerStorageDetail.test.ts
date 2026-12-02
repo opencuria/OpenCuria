@@ -11,6 +11,10 @@ import type {
 import RunnerStorageDetail from './RunnerStorageDetail.vue'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import { buildRunnerTopology } from '@/lib/runnerTopology'
+import {
+  buildStorageGeneration,
+  buildStorageRuntime,
+} from '@opencuria/client/types/runners.fixtures'
 
 const state = vi.hoisted(() => ({
   load: vi.fn(),
@@ -66,7 +70,7 @@ vi.mock('@/components/images/ImageDeletionDialog.vue', () => ({
 }))
 
 function generation(patch: Partial<RunnerStorageGeneration> = {}): RunnerStorageGeneration {
-  return {
+  return buildStorageGeneration({
     id: 'current',
     name: 'Base v2',
     owner_label: 'Admin',
@@ -78,16 +82,13 @@ function generation(patch: Partial<RunnerStorageGeneration> = {}): RunnerStorage
     status: 'ready',
     assignment_status: 'active',
     runner_ref: '/images/base.qcow2',
-    size_bytes: null,
     size_source: 'unknown',
     origin_type: 'definition_build',
     revision_id: 'revision-secret',
     is_current: true,
-    is_pending: false,
     observed_state: 'unknown',
-    dependencies: [],
     ...patch,
-  }
+  })
 }
 function resource(patch: Partial<RunnerStorageResource> = {}): RunnerStorageResource {
   return {
@@ -146,13 +147,19 @@ beforeEach(() => {
     latest_complete: false,
     latest_snapshot_id: 4,
     runtimes: [
-      {
+      buildStorageRuntime({
         fresh: false,
         snapshot_id: 4,
         collected_at: '2026-10-01',
         received_at: '2026-10-01',
         filesystems: [
-          { path: '/images', used_bytes: null, capacity_bytes: 0, available_bytes: null },
+          {
+            filesystem_id: null,
+            path: '/images',
+            used_bytes: 0,
+            capacity_bytes: 0,
+            available_bytes: 0,
+          },
         ],
         resources: [resource()],
         diagnostics: {
@@ -161,7 +168,7 @@ beforeEach(() => {
           foreign_resource_count: 3,
           collected_at: '2026-10-01',
         },
-      },
+      }),
     ],
     generations: [
       generation({

@@ -112,6 +112,7 @@ describe('schedule drafts', () => {
       recurrence: 'once' as const,
       weekdays: [],
       local_time: '14:30',
+      cron_expression: '',
       run_date: '2026-11-03',
     }
     expect(scheduleDraftFromTask(task)).toMatchObject({
@@ -178,6 +179,7 @@ describe('schedule drafts', () => {
         weekdays: [],
         local_time: '09:00',
         cron_expression: '0 9,18 * * 1-5; 30 14 * * 1-5',
+        run_date: null,
       }),
     ).toMatchObject({
       mode: 'times',
@@ -205,6 +207,7 @@ describe('schedule drafts', () => {
           weekdays: [],
           local_time: '09:00',
           cron_expression: scheduleDraftToCron(value),
+          run_date: null,
         }),
       ).toEqual(value)
     }
@@ -220,6 +223,7 @@ describe('schedule drafts', () => {
       weekdays: [],
       local_time: '09:00',
       cron_expression: '0  9 1 * *',
+      run_date: null,
     }
     expect(scheduleDraftFromTask(task)).toMatchObject({
       mode: 'cron',
@@ -227,7 +231,13 @@ describe('schedule drafts', () => {
     })
     expect(describeSchedule(task)).toBe('Day 1 of month · 09:00')
     expect(
-      describeSchedule({ recurrence: 'weekly', weekdays: [0, 1, 2, 3, 4], local_time: '09:00' }),
+      describeSchedule({
+        recurrence: 'weekly',
+        weekdays: [0, 1, 2, 3, 4],
+        local_time: '09:00',
+        cron_expression: '',
+        run_date: null,
+      }),
     ).toBe('Weekdays · 09:00')
     expect(
       validateScheduleDraft(draft({ mode: 'cron', cron_expression: '61 * * * *' })).cron_expression,

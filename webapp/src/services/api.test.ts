@@ -20,13 +20,13 @@ it('includes cookies when starting OAuth without changing the policy of other re
 
   await connectOAuthService('service/id', { name: 'Notion', organization_credential: false })
   await reconnectOAuthCredential('credential/id', 'Notion')
-  await get('/ordinary/')
+  await get('/health/')
 
   expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method, init?.credentials])).toEqual(
     [
       ['/api/v1/credential-services/service%2Fid/oauth/connect/', 'POST', 'include'],
       ['/api/v1/credentials/credential%2Fid/oauth/reconnect/', 'POST', 'include'],
-      ['/api/v1/ordinary/', 'GET', 'same-origin'],
+      ['/api/v1/health/', 'GET', 'same-origin'],
     ],
   )
   expect(
@@ -103,15 +103,19 @@ describe('abortable requests', () => {
       .mockResolvedValueOnce(response(200, { ok: true }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(post('/desktop/', { intent_revision: 3 }, controller.signal)).resolves.toEqual({
-      ok: true,
-    })
+    await expect(
+      post('/workspaces/{workspace_id}/desktop/', {
+        path: { workspace_id: 'ws-1' },
+        body: { viewer_client_id: 'client-id', intent_revision: 3 },
+        signal: controller.signal,
+      }),
+    ).resolves.toEqual({ ok: true })
 
     const signal = fetchMock.mock.calls[0]?.[1]?.signal
     expect(signal).toBeInstanceOf(AbortSignal)
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
-      '/api/v1/desktop/',
+      '/api/v1/workspaces/ws-1/desktop/',
       expect.objectContaining({ signal, credentials: 'same-origin' }),
     )
     expect(fetchMock).toHaveBeenNthCalledWith(
@@ -121,7 +125,7 @@ describe('abortable requests', () => {
     )
     expect(fetchMock).toHaveBeenNthCalledWith(
       3,
-      '/api/v1/desktop/',
+      '/api/v1/workspaces/ws-1/desktop/',
       expect.objectContaining({ signal, credentials: 'same-origin' }),
     )
   })
@@ -138,7 +142,7 @@ it('clears question drafts on confirmed authentication expiry', async () => {
   const fetchMock = vi.fn().mockResolvedValue({ status: 401 })
   vi.stubGlobal('fetch', fetchMock)
 
-  await expect(get('/ordinary/')).rejects.toMatchObject({ status: 401 })
+  await expect(get('/health/')).rejects.toMatchObject({ status: 401 })
 
   expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/auth/refresh/', expect.any(Object))
   expect(readStored(questionDraft)).toBeNull()
