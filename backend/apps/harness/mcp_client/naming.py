@@ -14,8 +14,7 @@ MAX_TOOL_NAME_LEN = 64
 def slugify_tool_part(value: str, *, fallback: str) -> str:
     """Normalize one name part to ``[A-Za-z0-9_-]+`` (never empty)."""
     cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (value or "").strip())
-    cleaned = cleaned.strip("_") or fallback
-    return cleaned
+    return cleaned.strip("_") or fallback
 
 
 def mcp_tool_name(plugin_slug: str, server_slug: str, tool_name: str) -> str:

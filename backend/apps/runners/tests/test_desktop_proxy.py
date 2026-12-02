@@ -515,6 +515,7 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
         if failure_side == "client_disconnect":
             return {"type": "websocket.disconnect", "code": 1001}
         await asyncio.Event().wait()
+        return None
 
     sent = []
 

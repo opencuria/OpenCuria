@@ -89,8 +89,7 @@ async def test_cancelled_delivery_during_fsync_still_executes_once_and_drains(
 
     async def handler(data):
         calls.append(data)
-        result = CommandResult("workspace:created", {})
-        return result
+        return CommandResult("workspace:created", {})
 
     socket = Socket(handler)
     executor = make_executor(socket, journal)
@@ -131,8 +130,7 @@ async def test_terminal_inspection_keeps_target_fenced_but_allows_other_targets(
 
     async def handler(data):
         calls.append(data["operation_id"])
-        result = CommandResult("workspace:created", {})
-        return result
+        return CommandResult("workspace:created", {})
 
     socket = Socket(handler)
     journal = Journal(str(tmp_path))
@@ -219,8 +217,7 @@ async def test_terminal_delivery_does_not_overwrite_lifecycle_checkpoint(tmp_pat
     async def handler(data):
         # A later lifecycle effect has already replaced the old operation proof.
         await journal.call("checkpoint", "workspace", incarnation, newer_proof)
-        result = CommandResult("workspace:created", {"credentials_present": False})
-        return result
+        return CommandResult("workspace:created", {"credentials_present": False})
 
     observer = SimpleNamespace(
         workspace_incarnation=AsyncMock(return_value=(incarnation, "running")),
@@ -333,8 +330,7 @@ async def test_orphan_guest_script_keeps_build_unfinished_until_guest_stops(
     data = command("build", "image")
 
     async def failed_build(payload):
-        result = CommandResult("image:build_failed", {"error": "cleanup failed"})
-        return result
+        return CommandResult("image:build_failed", {"error": "cleanup failed"})
 
     socket = Socket(failed_build)
     if stage == "restart":

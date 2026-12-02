@@ -285,10 +285,9 @@ async def test_truncated_conversion_failure_retains_safe_source_evidence(tmp_pat
         qcow(output)
         with output.open("r+b") as stream:
             stream.truncate(80)
-        result = CommandResult(
+        return CommandResult(
             "image_instance:failed", {"error": "No space left on device"}
         )
-        return result
 
     socket = Socket()
     executor = make_executor(

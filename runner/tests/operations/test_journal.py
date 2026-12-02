@@ -82,10 +82,9 @@ async def test_duplicate_and_outage_dont_abort_work(tmp_path):
         calls.append(data)
         entered.set()
         await release.wait()
-        result = CommandResult(
+        return CommandResult(
             "workspace:created", {"task_id": "task", "workspace_id": "workspace"}
         )
-        return result
 
     sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
     executor = make_executor(sio, Journal(str(tmp_path)))
@@ -153,10 +152,7 @@ async def test_inspect_running_and_interrupted_are_distinct(tmp_path):
     async def handler(data):
         entered.set()
         await gate.wait()
-        result = CommandResult(
-            "workspace:error", {"error": "SECRET", "task_id": "task"}
-        )
-        return result
+        return CommandResult("workspace:error", {"error": "SECRET", "task_id": "task"})
 
     sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
     executor = make_executor(sio, Journal(str(tmp_path)))
@@ -282,10 +278,9 @@ async def test_finished_capture_enospc_with_exact_scrub_checkpoint_stays_known(
     sio = Socket()
 
     async def handler(data):
-        result = CommandResult(
+        return CommandResult(
             "image_instance:failed", {"error": "No space left on device /secret"}
         )
-        return result
 
     sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
     incarnation = {"resource_id": "same-disk"}
@@ -417,7 +412,7 @@ async def test_resume_result_checkpoint_matches_terminal_envelope(
     sio = Socket()
 
     async def handler(data):
-        result = CommandResult(
+        return CommandResult(
             "workspace:resumed",
             {
                 "task_id": data["task_id"],
@@ -425,7 +420,6 @@ async def test_resume_result_checkpoint_matches_terminal_envelope(
                 "credentials_present": credentials_present,
             },
         )
-        return result
 
     sio.handlers["/"] = dict.fromkeys(COMMANDS, handler)
     incarnation = {"resource_id": "disk"}

@@ -317,6 +317,7 @@ class LiveClipboardSelectionTests(unittest.TestCase):
             threading.Event().wait(0.02)
         self._stop_process(process)
         self.fail("xclip did not publish the image-only test clipboard")
+        return None
 
     def test_image_only_clipboard_is_replaced_only_after_fresh_tk_selection(
         self,

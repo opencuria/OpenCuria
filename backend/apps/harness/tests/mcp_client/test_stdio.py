@@ -32,8 +32,7 @@ class FakeByteStream:
         self.closed = False
 
     async def receive(self) -> bytes:
-        item = await self.to_client.get()
-        return item
+        return await self.to_client.get()
 
     async def send(self, data: bytes) -> None:
         self.to_server.put_nowait(bytes(data))

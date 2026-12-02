@@ -425,6 +425,7 @@ class HarnessMessageRepository:
                 # Retry the entire transaction, never a partially copied prefix.
                 if attempt == 4:
                     raise
+        return None
 
     @staticmethod
     def latest_assistant_completed_at_by_session(

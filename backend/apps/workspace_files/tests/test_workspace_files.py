@@ -387,11 +387,10 @@ def git_world(file_world):
 
 
 def _git_link(world, revision, *, path="assets/logo.png", client=None):
-    response = (client or world.git).get(
+    return (client or world.git).get(
         f"/api/v1/workspaces/{world.workspace.id}/git/file-link/",
         {"repo_path": "/workspace/repo", "path": path, "revision": revision},
     )
-    return response
 
 
 def test_git_links_stream_index_head_and_commit_blobs(git_world):
@@ -491,7 +490,7 @@ def test_oversized_git_blobs_are_refused(git_world, monkeypatch):
 def _upload_url(
     file_world, *, size, filename="a.txt", directory="/workspace/in", conflict="rename"
 ):
-    response = file_world.client().post(
+    return file_world.client().post(
         f"/api/v1/workspaces/{file_world.workspace.id}/files/uploads/",
         data=json.dumps(
             {
@@ -503,7 +502,6 @@ def _upload_url(
         ),
         content_type="application/json",
     )
-    return response
 
 
 def test_uploads_create_files_and_rename_on_conflict(file_world):

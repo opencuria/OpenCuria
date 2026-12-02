@@ -576,3 +576,4 @@ class OperationExecutor:
                 **row[2],
                 "ok": row[1] == "workspace:credentials_injected",
             }
+        return None

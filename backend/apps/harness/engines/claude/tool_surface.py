@@ -52,7 +52,7 @@ class ClaudeToolSurface:
                 or permission_key.startswith("mcp_")
             ):
                 eligible.register(tool)
-        schemas = tool_schemas_for_claude(
+        return tool_schemas_for_claude(
             tools=eligible,
             agent=agent,
             evaluator=self.evaluator,
@@ -60,7 +60,6 @@ class ClaudeToolSurface:
             depth=depth,
             max_depth=max_depth,
         )
-        return schemas
 
     def _bridge_schemas_for_sdk(
         self, schemas: list[dict[str, Any]]

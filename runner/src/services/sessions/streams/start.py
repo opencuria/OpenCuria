@@ -173,14 +173,13 @@ class StreamStarts(StreamSessions):
             if isolated_profile is not None:
                 kwargs["process_profile"] = isolated_profile
                 kwargs["isolated_home"] = isolated_home
-            handle = await runtime.spawn_process(
+            return await runtime.spawn_process(
                 info.instance_id,
                 command=argv,
                 workdir=safe_workdir,
                 env=clean_env,
                 **kwargs,
             )
-            return handle
 
         task = asyncio.create_task(spawn())
         try:
