@@ -8,7 +8,6 @@ import HtmlWorker from 'monaco-editor/languages/features/html/html.worker.js?mon
 import TypeScriptWorker from 'monaco-editor/languages/features/typescript/ts.worker.js?monaco-worker'
 
 export type MonacoRuntime = typeof Monaco
-export { updateMonacoModel } from './monacoModel'
 
 let runtime: Promise<MonacoRuntime> | undefined
 const models = new Map<string, Monaco.editor.ITextModel>()
@@ -84,7 +83,8 @@ export function loadMonaco(): Promise<MonacoRuntime> {
         return new EditorWorker()
       },
     }
-    runtime = import('./monacoRuntime')
+    runtime = import('./monacoFeatures')
+      .then(() => import('monaco-editor/editor.js'))
       .then((monaco) => {
         applyTheme(monaco)
         const observer = new MutationObserver(() => applyTheme(monaco))

@@ -12,7 +12,7 @@ import type {
   NativeFormSwipeAction,
 } from "../ui/NativeForm.types";
 import type { NativeMenuAction } from "../ui/NativeMenu";
-import { NativeModal } from "../ui/primitives";
+import { NativeModal } from "../ui/NativeModal";
 import { ScheduledTaskSheet } from "./ScheduledTaskSheet";
 import { deviceTimeZone, type AgentCatalog } from "./scheduledTaskForm";
 import {

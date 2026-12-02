@@ -20,7 +20,7 @@ import {
 } from "lucide-react-native";
 import type { GitRepo } from "@opencuria/chat-core/gitTypes";
 import type { GitSnapshot } from "@opencuria/chat-core/gitSnapshot";
-import { IconButton } from "../../ui/primitives";
+import { IconButton } from "../../ui/controls";
 import { NativeMenu } from "../../ui/NativeMenu";
 import { PickerPill } from "../../ui/PickerPill";
 import { useTheme } from "../../ui/theme";

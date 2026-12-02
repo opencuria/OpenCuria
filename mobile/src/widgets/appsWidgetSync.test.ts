@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AppInstaller, InstalledApp } from "../apps/appInstaller";
-import type { AppsWidgetTarget } from "./appsWidget";
+import type { AppsWidgetTarget } from "./appsWidget.types";
 import type { AppsWidgetSnapshot } from "./appsWidgetSnapshot";
 import { AppsWidgetSync } from "./appsWidgetSync";
 

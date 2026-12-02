@@ -22,7 +22,7 @@ import type {
 } from "@opencuria/chat-core/harness";
 import { formatSendTime } from "@opencuria/chat-core/sendLater";
 import { NativeMenu } from "../../ui/NativeMenu";
-import { IconButton } from "../../ui/primitives";
+import { IconButton } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 
 import type { ComposerNotice, ComposerQueue } from "./ComposerSheets";

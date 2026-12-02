@@ -152,8 +152,6 @@ export function isBuildUpdating(
   return build?.status === "active" && Boolean(build.pending_generation_id);
 }
 
-export { isDefinitionSelectableForWorkspace } from "./workspaceCreation";
-
 /**
  * The state of one runner build: "Ready" can start new workspaces,
  * "Disabled" is built but hidden from new workspaces.

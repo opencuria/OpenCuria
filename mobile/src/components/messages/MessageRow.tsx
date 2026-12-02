@@ -14,7 +14,8 @@ import {
 } from "@opencuria/chat-core/harnessUsage";
 import { messagePublishedApps } from "@opencuria/chat-core/publishedApps";
 import { useTheme } from "../../ui/theme";
-import { Button, IconButton, NativeModal } from "../../ui/primitives";
+import { Button, IconButton } from "../../ui/controls";
+import { NativeModal } from "../../ui/NativeModal";
 import { PromptImages } from "../PromptContent";
 import { PromptFlight } from "../PromptFlight";
 import { promptLayout } from "../promptBlocks";

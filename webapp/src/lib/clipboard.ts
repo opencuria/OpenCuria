@@ -5,7 +5,6 @@ import { useClipboardStore } from '@/stores/clipboard'
 import { copyWithExecCommand, writeClipboardText } from './clipboardWrite'
 
 export type ClipboardText = string | (() => Promise<string>)
-export { writeClipboardText } from './clipboardWrite'
 
 /**
  * Copy with common feedback and a selectable retry dialog when blocked.

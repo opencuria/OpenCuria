@@ -7,8 +7,8 @@ import {
   getRunnerBuildActions,
   getRunnerBuildStatus,
   isDefinitionLocked,
-  isDefinitionSelectableForWorkspace,
 } from '@opencuria/chat-core/imageDefinitionLifecycle'
+import { isDefinitionSelectableForWorkspace } from '@opencuria/chat-core/workspaceCreation'
 import type { ImageDefinition } from '@opencuria/client/types/images'
 
 function makeDefinition(overrides: Partial<ImageDefinition> = {}): ImageDefinition {

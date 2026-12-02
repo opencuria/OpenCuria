@@ -8,7 +8,7 @@ import {
   type WorkspaceSetupStep,
   type WorkspaceSetupStepId,
 } from "@opencuria/chat-core/workspaceSetup";
-import { Button } from "../ui/primitives";
+import { Button } from "../ui/controls";
 import { useTheme } from "../ui/theme";
 import { useForegroundReload } from "../settings/useForegroundReload";
 import { usePolling } from "../settings/usePolling";

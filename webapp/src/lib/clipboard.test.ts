@@ -3,7 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useNotificationStore } from '@/stores/notifications'
 import { useClipboardStore } from '@/stores/clipboard'
-import { copyToClipboard, writeClipboardText } from './clipboard'
+import { copyToClipboard } from './clipboard'
+import { writeClipboardText } from './clipboardWrite'
 
 vi.mock('vue-sonner', () => ({
   toast: {

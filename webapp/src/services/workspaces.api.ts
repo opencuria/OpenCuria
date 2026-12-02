@@ -16,7 +16,7 @@ import type {
 import type { ImageCaptureInput, ImageCaptureResult } from '@opencuria/client/types/workspaces'
 import { createDesktopApi } from '@opencuria/client/desktop'
 import { createImagesApi } from '@opencuria/client/settings'
-import type { DesktopStatus, DesktopViewerIntent } from '@opencuria/client/desktop'
+import type { DesktopStatus, DesktopViewerIntent } from '@opencuria/chat-core/desktopViewer'
 import { get, post, del, patch, getApiClient, postDuringClipboardGesture } from './api'
 
 /**
@@ -85,8 +85,6 @@ export function startTerminal(
 }
 
 // --- Desktop API (shared with mobile: `@opencuria/client/desktop`) ---
-
-export type { DesktopStatus, DesktopViewerIntent }
 
 const desktopApi = createDesktopApi(getApiClient)
 

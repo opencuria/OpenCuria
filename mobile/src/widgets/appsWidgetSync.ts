@@ -1,5 +1,5 @@
 import type { AppInstaller } from "../apps/appInstaller";
-import type { AppsWidgetTarget } from "./appsWidget";
+import type { AppsWidgetTarget } from "./appsWidget.types";
 import { appsWidgetSnapshot, widgetApps } from "./appsWidgetSnapshot";
 import { prepareWidgetIcons } from "./widgetIcons";
 

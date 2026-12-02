@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from "expo";
 import { Directory } from "expo-file-system";
-import type { AppsWidgetTarget } from "./appsWidget";
+import type { AppsWidgetTarget } from "./appsWidget.types";
 
 /** iOS draws the widget with expo-widgets (`AppsWidgetLayout.tsx`). */
 export const appsWidget: AppsWidgetTarget = {

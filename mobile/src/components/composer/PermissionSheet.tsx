@@ -7,7 +7,7 @@ import type {
   HarnessPermissionResponse,
 } from "@opencuria/chat-core/harness";
 import { gateSourceLabel } from "@opencuria/chat-core/harnessSubtaskActivity";
-import { Button } from "../../ui/primitives";
+import { Button } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 
 import type { ComposerGates } from "./ComposerSheets";

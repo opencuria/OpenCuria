@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID as nodeRandomUUID } from "node:crypto";
 
 export const CryptoDigestAlgorithm = { SHA256: "SHA-256" };
 export const digestStringAsync = async (
@@ -8,4 +8,6 @@ export const digestStringAsync = async (
   createHash(algorithm.replace("-", "").toLowerCase())
     .update(value)
     .digest("hex");
-export { randomUUID };
+export function randomUUID(): string {
+  return nodeRandomUUID();
+}

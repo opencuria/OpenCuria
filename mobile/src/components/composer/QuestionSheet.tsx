@@ -20,7 +20,7 @@ import {
   type QuestionDraft,
 } from "@opencuria/chat-core/harnessQuestion";
 import { gateSourceLabel } from "@opencuria/chat-core/harnessSubtaskActivity";
-import { Button } from "../../ui/primitives";
+import { Button } from "../../ui/controls";
 import { NativeOption, OPTION_ROW } from "../../ui/selection";
 import { useTheme } from "../../ui/theme";
 

@@ -37,7 +37,7 @@ import type {
   GitCommitFile,
   GitFileChange,
 } from "@opencuria/chat-core/gitTypes";
-import { Button } from "../../ui/primitives";
+import { Button } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 import type { WorkspaceToolProps } from "../types";
 import { GitBranchSheet, type GitBranchForm } from "./GitBranchSheet";

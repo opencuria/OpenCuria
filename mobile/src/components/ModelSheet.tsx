@@ -13,7 +13,8 @@ import type {
   HarnessId,
   HarnessSessionMode,
 } from "@opencuria/chat-core/harness";
-import { NativeList, type NativeListSection } from "../ui/NativeList";
+import { NativeList } from "../ui/NativeList";
+import type { NativeListSection } from "../ui/NativeList.types";
 import { NativeSheet } from "../ui/NativeSheet";
 import { NativeTextField } from "../ui/NativeTextField";
 import { PickerPill } from "../ui/PickerPill";

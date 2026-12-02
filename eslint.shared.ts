@@ -69,18 +69,55 @@ const RESTRICTED_GLOBALS = {
 
 export type RestrictedGlobal = keyof typeof RESTRICTED_GLOBALS;
 
+/**
+ * Globals only browsers have. chat-core and client run unchanged in the
+ * browser and on Hermes (React Native), so they never use them.
+ */
+const DOM_ONLY_GLOBALS = {
+  window: "Shared packages also run on Hermes: no `window`.",
+  document: "Shared packages also run on Hermes: no `document`.",
+  navigator: "Shared packages also run on Hermes: no `navigator`.",
+  DragEvent: "Drag and drop is a client concern; pass plain data in.",
+  DataTransfer: "Drag and drop is a client concern; pass plain data in.",
+} as const;
+
+/** chat-core is pure logic: reading files, blobs and base64 is left to its clients. */
+const CLIENT_IO_GLOBALS = {
+  File: "chat-core is pure logic: clients read files and pass plain data in.",
+  Blob: "chat-core is pure logic: clients read blobs and pass plain data in.",
+  btoa: "chat-core is pure logic: encode in the client.",
+  atob: "chat-core is pure logic: decode in the client.",
+} as const;
+
+/** Hermes (React Native) rejects Unicode property escapes in regular expressions. */
+const HERMES_SYNTAX_SELECTORS = [
+  {
+    selector: String.raw`Literal[regex.pattern=/\\[pP]\{/]`,
+    message: "Hermes has no Unicode property escapes (`\\p{…}`).",
+  },
+  {
+    selector: String.raw`:matches(NewExpression, CallExpression)[callee.name="RegExp"] > Literal[value=/\\[pP]\{/]`,
+    message: "Hermes has no Unicode property escapes (`\\p{…}`).",
+  },
+];
+
 const GLOBAL_OBJECTS = ["window", "globalThis", "self"];
 
 /**
  * Bans browser globals that encode architecture rules, both as bare names and
- * as properties of the global object. Owner modules pass the names they own.
+ * as properties of the global object. Owner modules pass the names they own;
+ * `extra` adds bans of a workspace (e.g. DOM-only globals in shared packages).
  */
 export function restrictedGlobals(
   allowed: readonly RestrictedGlobal[] = [],
+  extra: Readonly<Record<string, string>> = {},
 ): Linter.RulesRecord {
-  const banned = Object.entries(RESTRICTED_GLOBALS).filter(
-    ([name]) => !allowed.includes(name as RestrictedGlobal),
-  );
+  const banned = [
+    ...Object.entries(RESTRICTED_GLOBALS).filter(
+      ([name]) => !allowed.includes(name as RestrictedGlobal),
+    ),
+    ...Object.entries(extra),
+  ];
   return {
     "no-restricted-globals": [
       "error",
@@ -104,6 +141,11 @@ const RE_EXPORT_SELECTORS = [
     selector: "ExportNamedDeclaration[source]",
     message: "No re-exports: import from the defining module.",
   },
+  {
+    selector: "ExportNamedDeclaration[source=null][declaration=null]",
+    message:
+      "Export at the declaration (`export function`, `export const`), never an import.",
+  },
 ];
 
 const ENUM_SELECTOR = {
@@ -111,13 +153,23 @@ const ENUM_SELECTOR = {
   message: "Use a union of literals or an `as const` object instead of `enum`.",
 };
 
-/** Bans re-exports and enums; only shadcn-vue library folders may re-export. */
+interface SyntaxBan {
+  selector: string;
+  message: string;
+}
+
+/**
+ * Bans re-exports and enums; only shadcn-vue library folders may re-export.
+ * `extra` adds bans of a workspace (e.g. syntax Hermes rejects).
+ */
 export function restrictedSyntax(
-  options: { allowReExports?: boolean } = {},
+  options: { allowReExports?: boolean; extra?: readonly SyntaxBan[] } = {},
 ): Linter.RulesRecord {
-  const selectors = options.allowReExports
-    ? [ENUM_SELECTOR]
-    : [...RE_EXPORT_SELECTORS, ENUM_SELECTOR];
+  const selectors = [
+    ...(options.allowReExports ? [] : RE_EXPORT_SELECTORS),
+    ENUM_SELECTOR,
+    ...(options.extra ?? []),
+  ];
   return { "no-restricted-syntax": ["error", ...selectors] };
 }
 
@@ -257,14 +309,33 @@ export const formattingOff: Linter.Config = {
 };
 
 /**
+ * Where a shared package runs, which decides the globals and syntax it may use:
+ * `node` is a Node program (computer-use); `client` runs in the browser and on
+ * Hermes and may do I/O (client); `logic` runs there too but is pure logic
+ * (chat-core).
+ */
+export type PackageRuntime = "node" | "client" | "logic";
+
+const RUNTIME_GLOBALS: Record<
+  PackageRuntime,
+  Readonly<Record<string, string>>
+> = {
+  node: {},
+  client: DOM_ONLY_GLOBALS,
+  logic: { ...DOM_ONLY_GLOBALS, ...CLIENT_IO_GLOBALS },
+};
+
+/**
  * The whole config of a shared package (packages/*): plain TypeScript, Node
- * scripts, no app imports. `owns` names the restricted globals the package
- * owns (packages/client owns fetch).
+ * scripts, no app imports, the bans of its runtime. `owns` names the
+ * restricted globals the package owns (packages/client owns fetch).
  */
 export function packageConfigs(
   tsconfigRootDir: string,
+  runtime: PackageRuntime,
   owns: readonly RestrictedGlobal[] = [],
 ): Linter.Config[] {
+  const hermes = runtime !== "node";
   return [
     globalIgnores(["dist/**", "third_party/**", "coverage/**"]),
     ...baseConfigs,
@@ -275,9 +346,14 @@ export function packageConfigs(
       languageOptions: { globals: globals.node },
     },
     ...architectureRules([APP_PACKAGES.webapp, APP_PACKAGES.mobile]),
-    ...(owns.length > 0
-      ? [{ name: "packages/owner", rules: restrictedGlobals(owns) }]
-      : []),
+    {
+      name: `packages/runtime-${runtime}`,
+      ignores: TEST_FILES,
+      rules: {
+        ...restrictedGlobals(owns, RUNTIME_GLOBALS[runtime]),
+        ...(hermes ? restrictedSyntax({ extra: HERMES_SYNTAX_SELECTORS }) : {}),
+      },
+    },
     testRelaxations,
     formattingOff,
   ];

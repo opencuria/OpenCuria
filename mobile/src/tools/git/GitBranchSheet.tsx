@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Text } from "react-native";
-import { Button, NativeModal } from "../../ui/primitives";
+import { Button } from "../../ui/controls";
+import { NativeModal } from "../../ui/NativeModal";
 import { NativeOption } from "../../ui/selection";
 import { NativeTextField } from "../../ui/NativeTextField";
 import { useTheme } from "../../ui/theme";

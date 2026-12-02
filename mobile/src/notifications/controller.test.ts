@@ -3,7 +3,7 @@ import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { NotificationController } from "./controller";
 import type { NativeNotifications } from "./native";
-import type { LiveActivityHandle } from "./liveActivity";
+import type { LiveActivityHandle } from "./liveActivity.types";
 import type { NotificationTarget } from "./target";
 import type { ProxyRegistration, PushProxy } from "./pushProxy";
 

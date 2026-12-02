@@ -2,7 +2,7 @@ import React from "react";
 import { Image } from "expo-image";
 import { FileText, Sparkles, X } from "lucide-react-native";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { NativeAction } from "../../ui/primitives";
+import { NativeAction } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 import type { ComposerAttachment, ComposerSkill } from "./ChatComposer";
 

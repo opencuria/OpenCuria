@@ -7,7 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
 } from "lucide-react-native";
-import { IconButton } from "../../ui/primitives";
+import { IconButton } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 
 /** Pages through requests of one kind; resets when the first request changes. */

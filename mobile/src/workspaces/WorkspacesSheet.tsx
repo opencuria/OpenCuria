@@ -8,7 +8,7 @@ import type {
   NativeFormSwipeAction,
 } from "../ui/NativeForm.types";
 import { errorRows, loadErrorState } from "../ui/formStates";
-import { NativeModal } from "../ui/primitives";
+import { NativeModal } from "../ui/NativeModal";
 import { CaptureImageSheet } from "./CaptureImageSheet";
 import { CreateWorkspaceSheet } from "./CreateWorkspaceSheet";
 import { WorkspaceDetailSheet } from "./WorkspaceDetailSheet";

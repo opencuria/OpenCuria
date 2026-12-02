@@ -11,7 +11,8 @@ import { HARNESS_PAGE_SIZE } from "@opencuria/chat-core/harnessPagination";
 import { toolAttachments } from "@opencuria/chat-core/harnessAttachments";
 import { resolveChildSessionId } from "@opencuria/chat-core/harnessSubtaskActivity";
 import { useTheme } from "../../ui/theme";
-import { Banner, NativeAction } from "../../ui/primitives";
+import { Banner } from "../../ui/primitives";
+import { NativeAction } from "../../ui/controls";
 import { ChatMarkdown } from "../ChatMarkdown";
 
 import { ChatMessagesProps } from "./ChatMessages";

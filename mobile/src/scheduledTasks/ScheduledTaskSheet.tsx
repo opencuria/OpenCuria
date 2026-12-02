@@ -18,7 +18,7 @@ import type {
   NativeFormRow,
   NativeFormSection,
 } from "../ui/NativeForm.types";
-import { NativeModal } from "../ui/primitives";
+import { NativeModal } from "../ui/NativeModal";
 import { showToast } from "../ui/toast";
 import { errorText } from "../workspaces/workspaceOperations";
 import {

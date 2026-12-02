@@ -10,9 +10,9 @@ import {
   loadMonaco,
   monacoEditorOptions,
   saveMonacoViewState,
-  updateMonacoModel,
   type MonacoRuntime,
 } from '@/lib/monaco'
+import { updateMonacoModel } from '@/lib/monacoModel'
 import {
   monacoChangeRange,
   monacoSelectionOverlaps,

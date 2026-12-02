@@ -8,7 +8,7 @@ import type {
   NativeFormSwipeAction,
 } from "../ui/NativeForm.types";
 import type { NativeMenuAction } from "../ui/NativeMenu";
-import { NativeModal } from "../ui/primitives";
+import { NativeModal } from "../ui/NativeModal";
 import {
   appActionTitle,
   appSections,

@@ -1,7 +1,5 @@
 import { createLocalFiles, type LocalFiles } from "../platform/localFiles";
 
-export { joinUri, temporaryUri } from "../platform/localFiles";
-
 /**
  * The file operations the app installer needs, addressed by `file://` URI.
  * The Expo implementation below is the only one in the app; tests use an

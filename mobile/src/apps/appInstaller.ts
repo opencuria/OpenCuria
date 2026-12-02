@@ -1,6 +1,7 @@
 import type { AppFileRequest, AppManifest } from "@opencuria/client/types/apps";
 import type { AppLaunchRequest } from "./appRuntime";
-import { joinUri, temporaryUri, type AppFileSystem } from "./appStorage";
+import { type AppFileSystem } from "./appStorage";
+import { joinUri, temporaryUri } from "../platform/localFiles";
 
 /**
  * An app installed on this device. Installed apps stay usable offline; the

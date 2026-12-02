@@ -11,7 +11,8 @@ import {
 } from "../state/workspaceChat/useWorkspaceChat";
 import { FileViewerSheet } from "../tools/files/FileViewerSheet";
 import { useChromeTopInset } from "../ui/chromeInset";
-import { Banner, NativeModal } from "../ui/primitives";
+import { Banner } from "../ui/primitives";
+import { NativeModal } from "../ui/NativeModal";
 import { pickDocuments, pickPhoto } from "../platform/pickers";
 import { ChatComposer, type ComposerWorkspace } from "./composer/ChatComposer";
 import { ChatLayout } from "./ChatLayout";

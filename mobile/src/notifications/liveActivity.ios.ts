@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from "expo";
 import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
 import type { LiveActivity } from "expo-widgets";
-import type { LiveActivities, LiveActivityHandle } from "./liveActivity";
+import type { LiveActivities, LiveActivityHandle } from "./liveActivity.types";
 import { notificationLink } from "./target";
 
 function wrap(

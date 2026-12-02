@@ -44,7 +44,7 @@ import {
   type EndPullScrollHandlers,
 } from "../EndPull";
 import { useTheme } from "../../ui/theme";
-import { IconButton } from "../../ui/primitives";
+import { IconButton } from "../../ui/controls";
 import { TranscriptReadyContext } from "../PromptFlight";
 import { chatImages, galleryFor, type MediaGallery } from "../chatGallery";
 import {

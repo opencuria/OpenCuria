@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { LayoutGrid } from "lucide-react-native";
 import type { PublishedAppReference } from "@opencuria/chat-core/publishedApps";
-import { Button } from "../ui/primitives";
+import { Button } from "../ui/controls";
 import { useTheme } from "../ui/theme";
 import { appActionTitle, appSubtitle, downloadLabel } from "./appPresentation";
 import { runPrimaryAction, type AppsState } from "./useApps";

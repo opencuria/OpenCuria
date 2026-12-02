@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { NativeAuthSession } from "../platform/storage";
-import { Button } from "../ui/primitives";
+import { Button } from "../ui/controls";
 import { AppsSheet } from "./AppsSheet";
 import { appScope } from "./appPresentation";
 import { useApps } from "./useApps";

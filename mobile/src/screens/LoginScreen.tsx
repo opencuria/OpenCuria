@@ -22,13 +22,12 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronDown, ChevronUp, Lock, Wifi } from "lucide-react-native";
-import { Banner, Button, NativeAction } from "../ui/primitives";
+import { Banner } from "../ui/primitives";
+import { Button, NativeAction } from "../ui/controls";
 import { FieldGroup } from "../ui/FieldGroup";
 import { rejectHaptic } from "../ui/haptics";
-import {
-  NativeTextField,
-  type NativeTextFieldHandle,
-} from "../ui/NativeTextField";
+import { NativeTextField } from "../ui/NativeTextField";
+import type { NativeTextFieldHandle } from "../ui/NativeTextField.types";
 import { useTheme } from "../ui/theme";
 import { LoginStage, STAGE_GROUND } from "./LoginStage";
 import { useSession } from "./SessionContext";

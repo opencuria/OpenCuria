@@ -25,7 +25,7 @@ import {
   ComposerSheetSurface,
   composerSheetsFloat,
 } from "../../ui/ComposerSurface";
-import { NativeAction } from "../../ui/primitives";
+import { NativeAction } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 import { useChatLayout } from "../ChatLayout";
 

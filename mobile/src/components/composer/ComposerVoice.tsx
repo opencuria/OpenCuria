@@ -32,7 +32,7 @@ import type { DictationRecordingKind } from "@opencuria/chat-core/voiceInput";
 import type { VoiceClipStatus } from "@opencuria/chat-core/voiceTranscriptions";
 import { ComposerAction } from "../../ui/ComposerAction";
 import { useInk } from "../../ui/ink";
-import { IconButton } from "../../ui/primitives";
+import { IconButton } from "../../ui/controls";
 import { statusColor } from "../../ui/statusColors";
 import { useTheme } from "../../ui/theme";
 

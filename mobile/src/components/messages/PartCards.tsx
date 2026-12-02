@@ -14,7 +14,7 @@ import type { HarnessPart, HarnessTodo } from "@opencuria/chat-core/harness";
 import type { ToolAttachment } from "@opencuria/chat-core/harnessAttachments";
 import { type PublishedAppReference } from "@opencuria/chat-core/publishedApps";
 import { useTheme } from "../../ui/theme";
-import { NativeAction } from "../../ui/primitives";
+import { NativeAction } from "../../ui/controls";
 import { ChatMarkdown } from "../ChatMarkdown";
 
 import { MentionImage } from "./PromptBubble";

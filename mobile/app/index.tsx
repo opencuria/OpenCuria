@@ -1,6 +1,7 @@
 import React from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
-import { Banner, Button } from "../src/ui/primitives";
+import { Banner } from "../src/ui/primitives";
+import { Button } from "../src/ui/controls";
 import { useTheme } from "../src/ui/theme";
 import { OfflineAppsButton } from "../src/apps/OfflineAppsButton";
 import { LoginScreen } from "../src/screens/LoginScreen";

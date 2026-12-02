@@ -5,8 +5,6 @@ import type {
 } from "@opencuria/chat-core/desktopViewer";
 import type { ApiClient } from "./api";
 
-export type { DesktopStatus, DesktopViewerIntent };
-
 function desktopPath(workspaceId: string, suffix = ""): string {
   return `/workspaces/${encodeURIComponent(workspaceId)}/desktop/${suffix}`;
 }

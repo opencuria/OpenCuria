@@ -5,7 +5,7 @@ import type {
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { NotificationPreferences } from "./storage";
 import type { NativeNotifications } from "./native";
-import type { LiveActivities, LiveActivityHandle } from "./liveActivity";
+import type { LiveActivities, LiveActivityHandle } from "./liveActivity.types";
 import type { NotificationTarget } from "./target";
 import {
   availabilityMessage,
