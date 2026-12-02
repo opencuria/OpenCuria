@@ -28,6 +28,7 @@ from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
 )
 from apps.harness.engines.claude.engine import ClaudeEngine
+from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
@@ -705,11 +706,11 @@ def bridge_case(
 
 
 def pre_hook(bridge: PermissionBridge, engine: ClaudeEngine):
-    return bridge.hooks(engine)["PreToolUse"][0].hooks[0]
+    return ClaudeToolHooks(bridge, engine).matchers()["PreToolUse"][0].hooks[0]
 
 
 def post_hook(bridge: PermissionBridge, engine: ClaudeEngine):
-    return bridge.hooks(engine)["PostToolUse"][0].hooks[0]
+    return ClaudeToolHooks(bridge, engine).matchers()["PostToolUse"][0].hooks[0]
 
 
 def request_meta(tool_use_id: str, *, nested: bool = False) -> RequestParams.Meta:

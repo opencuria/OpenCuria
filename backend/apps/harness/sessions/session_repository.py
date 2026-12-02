@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from datetime import datetime
 
 from django.db import transaction
 from django.db.models import (
@@ -24,6 +23,8 @@ from apps.harness.models import (
     HarnessSession,
     HarnessSessionStatus,
 )
+
+from .message_repository import HarnessMessageRepository
 
 
 class HarnessSessionRepository:
@@ -359,16 +360,6 @@ class HarnessSessionRepository:
         return current_id
 
     @staticmethod
-    def touch_last_message_at(
-        session_id: uuid.UUID,
-        when: datetime | None = None,
-    ) -> None:
-        """Record that a completed user or assistant message landed."""
-        HarnessSession.objects.filter(id=session_id).update(
-            last_message_at=when or timezone.now()
-        )
-
-    @staticmethod
     def mark_read(session: HarnessSession) -> HarnessSession:
         """Record that the user opened this session."""
         session.last_read_at = timezone.now()
@@ -495,8 +486,6 @@ class HarnessSessionRepository:
                     }
                 updates.update(external_session_id="", engine_state=state)
             HarnessSession.objects.filter(id=session.id).update(**updates)
-            from .message_repository import HarnessMessageRepository
-
             HarnessMessageRepository.dismiss_prior_notices(session.id)
             return permission_ids, question_ids
 

@@ -16,6 +16,7 @@ from claude_agent_sdk import (
 
 from apps.harness.agents.definitions import get_agent
 from apps.harness.engines.base import RunOptions
+from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.engines.claude.policy import native_tools_for_claude
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -540,7 +541,7 @@ async def test_permission_wait_cancellation_does_not_approve_or_dispatch(
 
 def test_only_the_pre_tool_use_gate_blocks_on_callback_failure(fake_accessor) -> None:
     engine, bridge, _options, _events = bridge_case(fake_accessor)
-    hooks = bridge.hooks(engine)
+    hooks = ClaudeToolHooks(bridge, engine).matchers()
 
     assert hooks["PreToolUse"][0].on_failure == "block"
     assert all(

@@ -9,22 +9,41 @@ Spilling is best-effort: any failure is logged and never breaks the tool.
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
+from collections.abc import Container
+from typing import Any, Protocol
 
 import structlog
 
-from apps.harness.access.base import MissingAccessor
-
-if TYPE_CHECKING:
-    from .base import ToolContext, ToolResult
+from apps.harness.access.base import MissingAccessor, WorkspaceAccessor
 
 log = structlog.get_logger(__name__)
+
+
+class SpillContext(Protocol):
+    """The parts of a tool context that spilling reads."""
+
+    accessor: WorkspaceAccessor
+    depth: int
+    max_depth: int
+
+    @property
+    def registry(self) -> Container[str] | None:
+        """Registry of the active tools (``"task"`` enables the explore hint)."""
+        ...
+
+
+class SpillResult(Protocol):
+    """The parts of a tool result that spilling updates."""
+
+    output: str
+    truncated: bool
+    metadata: dict[str, Any]
 
 #: Workspace-absolute directory for spilled full tool outputs.
 SPILL_DIR = "/workspace/.opencuria/tool-output"
 
 
-def task_available(ctx: ToolContext) -> bool:
+def task_available(ctx: SpillContext) -> bool:
     """Return True when a subagent task tool could process spilled output."""
     registry = getattr(ctx, "registry", None)
     if registry is None:
@@ -45,7 +64,7 @@ def build_spill_hint(path: str, *, task_hint: bool = False) -> str:
 
 
 async def preserve_full_output(
-    ctx: ToolContext, result: ToolResult, full_output: str
+    ctx: SpillContext, result: SpillResult, full_output: str
 ) -> None:
     """Attach a full-output file and recovery hint to a truncated result.
 
@@ -66,7 +85,7 @@ async def preserve_full_output(
     result.metadata = metadata
 
 
-async def spill_full_output(ctx: ToolContext, full_output: str) -> str | None:
+async def spill_full_output(ctx: SpillContext, full_output: str) -> str | None:
     """Write *full_output* to a workspace log file; return path or None.
 
     Returns None (without raising) when no accessor is wired (e.g. the

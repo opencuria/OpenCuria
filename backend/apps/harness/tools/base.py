@@ -20,6 +20,7 @@ from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.providers.base import ToolSchema
 
+from .spill import preserve_full_output
 from .truncate import truncate_tool_output
 
 log = structlog.get_logger(__name__)
@@ -233,8 +234,6 @@ class ToolRegistry:
             direction=direction,  # type: ignore[arg-type]
         )
         if clipped.truncated:
-            from .spill import preserve_full_output
-
             full_output = result.output
             result.output = clipped.content
             await preserve_full_output(ctx, result, full_output)

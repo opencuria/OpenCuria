@@ -13,6 +13,7 @@ from claude_agent_sdk import (
 
 from apps.harness.agents.definitions import get_agent
 from apps.harness.engines.claude.engine import ClaudeEngine
+from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.claude.support import (
@@ -63,7 +64,7 @@ async def test_ambiguous_subagent_parent_correlation_fails_closed(
             },
         }
     )
-    start = bridge.hooks(engine)["SubagentStart"][0].hooks[0]
+    start = ClaudeToolHooks(bridge, engine).matchers()["SubagentStart"][0].hooks[0]
 
     await start({"agent_id": "ambiguous-child", "agent_type": "general"}, None, None)
 
@@ -84,13 +85,13 @@ async def test_subagent_stop_waits_for_terminal_task_notification(
     engine._agent_parent_tool["child-task"] = "parent-task-call"
     engine._agent_type_raw["child-task"] = "explore"
     engine._tool_events["parent-task-call"] = {"tool": "task"}
-    stop_hook = bridge.hooks(engine)["SubagentStop"][0].hooks[0]
+    stop_hook = ClaudeToolHooks(bridge, engine).matchers()["SubagentStop"][0].hooks[0]
 
     await stop_hook({"agent_id": "child-task"}, None, None)
     assert "child-task" in engine._stopped_subagents
     assert not [event for event in events if event["type"] == "subtask_finished"]
 
-    await engine._message_projector.handle_task_notification(
+    await engine.handle_task_notification(
         type(
             "TaskNotification",
             (),
@@ -164,10 +165,14 @@ async def test_unknown_subagent_hook_type_never_uses_requested_general(
         "parent-call",
         None,
     )
-    await bridge.hooks(engine)["SubagentStart"][0].hooks[0](
-        {"agent_id": "unknown-child", "agent_type": agent_type}, "parent-call", None
+    await (
+        ClaudeToolHooks(bridge, engine)
+        .matchers()["SubagentStart"][0]
+        .hooks[0](
+            {"agent_id": "unknown-child", "agent_type": agent_type}, "parent-call", None
+        )
     )
-    await engine._message_projector.handle_message(
+    await engine.handle_message(
         parse_message(
             {
                 "type": "system",
@@ -226,7 +231,7 @@ async def _start_authorized_workflow(engine: ClaudeEngine, call_id: str) -> None
 
 
 def _workflow_agent_start(bridge: PermissionBridge, engine: ClaudeEngine):
-    return bridge.hooks(engine)["SubagentStart"][0].hooks[0]
+    return ClaudeToolHooks(bridge, engine).matchers()["SubagentStart"][0].hooks[0]
 
 
 async def test_workflow_agent_without_authorized_workflow_fails_closed(
@@ -316,8 +321,8 @@ async def test_workflow_agents_get_own_general_scope_until_the_run_ends(
             },
         },
     )()
-    await engine._message_projector.handle_task_progress(progress)
-    await engine._message_projector.handle_task_notification(
+    await engine.handle_task_progress(progress)
+    await engine.handle_task_notification(
         type(
             "TaskNotification",
             (),

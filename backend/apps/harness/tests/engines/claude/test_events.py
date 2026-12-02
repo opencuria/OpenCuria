@@ -15,6 +15,7 @@ from apps.harness.engines.claude.events import (
     ClaudeEventNormalizer,
     StepState,
 )
+from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.providers.base import Usage
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolRegistry
@@ -55,7 +56,7 @@ async def test_subtask_terminal_status_mapping(
     engine._subtask_by_tool["parent-call"] = "task-1"
     engine._agent_kind["task-1"] = "general"
     if subtype == "task_notification":
-        await engine._message_projector.handle_task_notification(
+        await engine.handle_task_notification(
             SimpleNamespace(
                 task_id="task-1",
                 tool_use_id="parent-call",
@@ -64,7 +65,7 @@ async def test_subtask_terminal_status_mapping(
             )
         )
     else:
-        await engine._message_projector.handle_task_updated(
+        await engine.handle_task_updated(
             SimpleNamespace(
                 subtype="task_updated",
                 data={
@@ -84,7 +85,7 @@ async def test_task_notification_and_later_task_update_are_idempotent(
 ) -> None:
     engine, events = engine_events
     engine._subtask_by_tool["parent-call"] = "task-1"
-    await engine._message_projector.handle_task_notification(
+    await engine.handle_task_notification(
         SimpleNamespace(
             task_id="task-1",
             tool_use_id="parent-call",
@@ -92,7 +93,7 @@ async def test_task_notification_and_later_task_update_are_idempotent(
             summary="stopped",
         )
     )
-    await engine._message_projector.handle_task_updated(
+    await engine.handle_task_updated(
         SimpleNamespace(
             subtype="task_updated",
             data={
@@ -336,7 +337,6 @@ async def test_task_started_keeps_only_strictly_canonical_child_identity(
 ) -> None:
     from apps.harness.agents.definitions import canonical_subagent_type, get_agent
     from apps.harness.engines.base import RunOptions
-    from apps.harness.engines.claude.message_projector import ClaudeMessageProjector
     from apps.harness.engines.claude.permissionbridge import PermissionBridge
     from apps.harness.permissions.evaluator import PermissionEvaluator
 
@@ -368,7 +368,6 @@ async def test_task_started_keeps_only_strictly_canonical_child_identity(
         max_depth=5,
         engine=engine,
     )
-    projector = ClaudeMessageProjector(engine, cli_version="", sdk_version="")
     message = parse_message(
         {
             "type": "system",
@@ -382,7 +381,7 @@ async def test_task_started_keeps_only_strictly_canonical_child_identity(
         }
     )
 
-    await projector.handle_message(message)
+    await engine.handle_message(message)
 
     if expected:
         assert engine._agent_type_raw[task_id] == expected
@@ -417,7 +416,7 @@ async def test_max_turns_result_preserves_partial_answer_and_usage(
         result="partial result",
         usage={"input_tokens": 4, "output_tokens": 2},
     )
-    outcome = await engine._message_projector.handle_message(message)
+    outcome = await engine.handle_message(message)
     assert outcome is not None
     assert outcome[1] == "partial result"
     assert outcome[2] == Usage(prompt_tokens=4, completion_tokens=2, total_tokens=6)
@@ -670,7 +669,7 @@ async def test_early_tool_queue_is_updated_by_policy_hook_without_duplicate_queu
             }
         )
     )
-    hook = engine._bridge.hooks(engine)["PreToolUse"][0].hooks[0]
+    hook = ClaudeToolHooks(engine._bridge, engine).matchers()["PreToolUse"][0].hooks[0]
     result = await hook(
         {"tool_name": "Read", "tool_input": {"file_path": "/workspace/doc.md"}},
         "early-read",
@@ -724,7 +723,7 @@ async def test_tool_hook_waits_until_buffered_reasoning_is_projected(
         }
     )
     # The SDK dispatches the hook while later stream messages are still queued.
-    hook = engine._bridge.hooks(engine)["PreToolUse"][0].hooks[0]
+    hook = ClaudeToolHooks(engine._bridge, engine).matchers()["PreToolUse"][0].hooks[0]
     pending = asyncio.create_task(
         hook(
             {"tool_name": "Read", "tool_input": {"file_path": "/workspace/a.txt"}},
@@ -805,7 +804,7 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
         max_depth=2,
         engine=engine,
     )
-    hooks = bridge.hooks(engine)
+    hooks = ClaudeToolHooks(bridge, engine).matchers()
     await hooks["PreToolUse"][0].hooks[0](
         {
             "tool_name": source,
@@ -821,7 +820,7 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
         )
 
     async def message() -> None:
-        await engine._message_projector.handle_message(
+        await engine.handle_message(
             _task_message(
                 "task_started", task_type="local_agent", description="inspect"
             )
@@ -832,7 +831,7 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
     await engine._finish_tool_completed("parent-call", "backgrounded", parent_id=None)
     await message()
     assert bridge.scope(engine, {"agent_id": "child-task"})[1].name == "explore"
-    await engine._message_projector.handle_message(
+    await engine.handle_message(
         _task_message(
             "task_progress",
             tool_use_id=None,
@@ -842,7 +841,7 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
         )
     )
     # An unrelated task must not settle the known agent merely by sharing a tool ID.
-    await engine._message_projector.handle_message(
+    await engine.handle_message(
         _task_message(
             "task_notification",
             task_id="unregistered",
@@ -851,7 +850,7 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
             output_file="",
         )
     )
-    await engine._message_projector.handle_message(
+    await engine.handle_message(
         _task_message(
             "task_notification",
             tool_use_id=None,
@@ -861,10 +860,10 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
         )
     )
     # Identity must survive normal cleanup for a later authoritative abort.
-    await engine._message_projector.handle_message(
+    await engine.handle_message(
         _task_message("task_updated", tool_use_id=None, patch={"status": "killed"})
     )
-    await engine._message_projector.handle_message(
+    await engine.handle_message(
         _task_message("task_updated", patch={"status": "killed"})
     )
     await message()
@@ -898,10 +897,10 @@ async def test_unknown_hook_identity_cannot_fall_back_to_requested_general(
         "step": 1,
         "event_arguments": {"subagent_type": "general"},
     }
-    await engine._message_projector.start_subtask(
+    await engine.start_subtask(
         "child-task", "parent-call", "inspect", agent_type=agent_type
     )
-    await engine._message_projector.handle_message(
+    await engine.handle_message(
         _task_message("task_started", task_type="local_agent", description="inspect")
     )
     assert events == []

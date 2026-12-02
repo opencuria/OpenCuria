@@ -21,7 +21,6 @@ from apps.harness.redaction import redact_action, redact_title
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.invocation import approval_action, approval_title
 
-from .hooks import ClaudeToolHooks
 from .policy import (
     NATIVE_TOOL_KEYS,
     decide_tool,
@@ -335,10 +334,6 @@ class PermissionBridge:
         if reason:
             output["permissionDecisionReason"] = reason[:500]
         return {"hookSpecificOutput": output}
-
-    def hooks(self, engine: Any) -> dict[str, list[Any]]:
-        """Build permission and subagent lifecycle callbacks for this run."""
-        return ClaudeToolHooks(self, engine).matchers()
 
     async def can_use_tool(
         self, engine: Any, source_name: str, arguments: dict[str, Any], context: Any

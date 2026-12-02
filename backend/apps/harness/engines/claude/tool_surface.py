@@ -20,6 +20,7 @@ from apps.harness.redaction import redact_text
 from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry, ToolResult
 from common import stream_diagnostics
 
+from .hooks import ClaudeToolHooks
 from .mcp_bridge import mcp_attachment_content
 from .policy import (
     native_tools_for_claude,
@@ -522,10 +523,10 @@ class ClaudeToolSurface:
         return definitions
 
     def _permission_hooks(self) -> dict[str, list[Any]]:
-        """Delegate SDK permission callbacks to the policy bridge."""
+        """Build the permission and subagent lifecycle hooks of this run."""
         if self._bridge is None:
             raise RuntimeError("Claude permission bridge is not initialized")
-        return self._bridge.hooks(self)
+        return ClaudeToolHooks(self._bridge, self).matchers()
 
     @staticmethod
     def _event_arguments(source_name: str, arguments: dict[str, Any]) -> dict[str, Any]:

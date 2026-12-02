@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
 from apps.harness.permissions.evaluator import ASK, DENY
@@ -11,11 +11,9 @@ from apps.harness.permissions.scopes import is_permission_scope, permission_scop
 from apps.harness.redaction import redact_action, redact_arguments, redact_title
 
 from .events import WORKFLOW_AGENT_TYPE, ClaudeEventNormalizer, StepState
+from .permissionbridge import PermissionBridge
 from .policy import NATIVE_TOOL_KEYS
 from .servers import managed_wire_name
-
-if TYPE_CHECKING:
-    from .permissionbridge import PermissionBridge
 
 
 class ClaudeToolHooks:
@@ -261,7 +259,7 @@ class ClaudeToolHooks:
         agent_id = str(hook_input.get("agent_id") or "")
         if str(hook_input.get("agent_type") or "") == WORKFLOW_AGENT_TYPE:
             # Workflow agents have no Task call; never guess one for them.
-            await engine._message_projector.start_workflow_agent(agent_id)
+            await engine.start_workflow_agent(agent_id)
             return {}
         parent_tool = str(tool_use_id or engine._agent_parent_tool.get(agent_id) or "")
         if not parent_tool and len(engine._pending_task_tool_ids) == 1:
@@ -283,7 +281,7 @@ class ClaudeToolHooks:
                         parent_id=state.get("parent_tool_use_id"),
                     )
             return {}
-        await engine._message_projector.start_subtask(
+        await engine.start_subtask(
             agent_id,
             parent_tool,
             str(hook_input.get("description") or ""),

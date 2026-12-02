@@ -32,13 +32,22 @@ from .part_display import (
     TIMELINE_TEXT_PART_TYPES,
 )
 from .part_repository import FORK_COPY_BATCH_SIZE, HarnessPartRepository
-from .session_repository import HarnessSessionRepository
 
 
 class HarnessMessageRepository:
     """Data access for HarnessMessage records."""
 
     model = HarnessMessage
+
+    @staticmethod
+    def _touch_last_message_at(
+        session_id: uuid.UUID,
+        when: datetime | None = None,
+    ) -> None:
+        """Record on the session that a completed user or assistant message landed."""
+        HarnessSession.objects.filter(id=session_id).update(
+            last_message_at=when or timezone.now()
+        )
 
     @staticmethod
     def _next_message_position(session_id: uuid.UUID) -> int:
@@ -94,7 +103,7 @@ class HarnessMessageRepository:
                     raise
                 continue
         if role == HarnessMessageRole.USER:
-            HarnessSessionRepository.touch_last_message_at(
+            HarnessMessageRepository._touch_last_message_at(
                 session_id, when=message.created_at
             )
         return message
@@ -416,7 +425,7 @@ class HarnessMessageRepository:
                                 last_user_at = message.created_at
                     HarnessPartRepository.copy_for_messages(id_map)
                     if last_user_at is not None:
-                        HarnessSessionRepository.touch_last_message_at(
+                        HarnessMessageRepository._touch_last_message_at(
                             dst_session_id, when=last_user_at
                         )
                 return id_map
@@ -511,7 +520,7 @@ class HarnessMessageRepository:
         message.error = error or ""
         message.completed_at = timezone.now()
         message.save(update_fields=["finish", "error", "completed_at"])
-        HarnessSessionRepository.touch_last_message_at(
+        HarnessMessageRepository._touch_last_message_at(
             message.session_id, when=message.completed_at
         )
         return message

@@ -148,9 +148,7 @@ class ClaudeToolProjection:
     ) -> None:
         task_id = self._subtask_by_tool.get(call_id, "")
         if task_id:
-            await self._message_projector.finish_sdk_subtask(
-                task_id, call_id, status, output
-            )
+            await self.finish_sdk_subtask(task_id, call_id, status, output)
 
     async def _send_todos(self, parent_tool_use_id: str | None = None) -> None:
         try:
@@ -257,10 +255,8 @@ class ClaudeToolProjection:
             if state.get("source_tool") in {"Task", "Agent"}:
                 task_id = self._subtask_by_tool.get(call_id, "")
                 if task_id:
-                    await self._message_projector.finish_sdk_subtask(
-                        task_id, call_id, "error", reason
-                    )
+                    await self.finish_sdk_subtask(task_id, call_id, "error", reason)
                 else:
                     await self._finish_subtask_from_tool(call_id, reason, "error")
         for call_id in list(self._workflow_runs):
-            await self._message_projector.close_workflow(call_id, "error", reason)
+            await self.close_workflow(call_id, "error", reason)

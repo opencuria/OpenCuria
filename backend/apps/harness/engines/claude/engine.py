@@ -38,7 +38,7 @@ from apps.harness.tools.base import ToolRegistry, ToolResult
 
 from .events import StepState, WorkflowRun
 from .message_projection import FileSnapshot, NativeFileChangeTracker
-from .message_projector import ClaudeMessageProjector
+from .message_projector import ClaudeMessageProjection
 from .permissionbridge import PermissionBridge
 from .policy import (
     native_tools_for_claude,
@@ -68,6 +68,7 @@ OwnerCallback = Callable[[dict[str, str], str], Awaitable[None]]
 
 
 class ClaudeEngine(
+    ClaudeMessageProjection,
     ClaudeSessionFiles,
     ClaudePromptInput,
     ClaudeToolSurface,
@@ -169,11 +170,6 @@ class ClaudeEngine(
         self._managed_skill_names: set[str] = set()
         self._owner_released = False
         self._native_file_change_tracker = NativeFileChangeTracker(accessor)
-        self._message_projector = ClaudeMessageProjector(
-            self,
-            cli_version=CLAUDE_CODE_CLI_VERSION,
-            sdk_version=CLAUDE_AGENT_SDK_VERSION,
-        )
 
     @staticmethod
     async def _noop_emit(_event: dict[str, Any]) -> None:
@@ -455,16 +451,14 @@ class ClaudeEngine(
             usage = Usage()
             try:
                 async for message in client.receive_messages():
-                    outcome = await self._message_projector.handle_message(message)
+                    outcome = await self.handle_message(message)
                     if outcome is not None:
                         terminal, output, usage = outcome
                         if steering is not None:
                             # The turn is over: later steers become a follow-up
                             # run and the SDK may close the CLI's stdin.
                             steering.end_feed()
-                        await self._message_projector.bind_external_session(
-                            str(terminal.session_id or "")
-                        )
+                        await self.bind_external_session(str(terminal.session_id or ""))
             except ResultError as exc:
                 # The CLI deliberately exits nonzero after error_max_turns;
                 # the SDK raises again after delivering its result message.

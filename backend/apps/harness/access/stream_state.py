@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 from common import stream_diagnostics
 
 from .base import (
     WorkspaceByteStream,
 )
-
-if TYPE_CHECKING:
-    from .runner_streams import RunnerStreamMux
 
 #: Bounded per-stream queue depth (chunks of at most
 #: ``WorkspaceByteStream.MAX_CHUNK_SIZE`` each).
@@ -106,12 +103,36 @@ class StreamState:
             self.drained.clear()
 
 
+class StreamMux(Protocol):
+    """Connection-multiplexed stream operations a :class:`RunnerByteStream` uses."""
+
+    async def receive(self, connection_id: str) -> bytes:
+        """Return the next stdout chunk of a connection; ``b""`` marks EOF."""
+        ...
+
+    async def send(self, connection_id: str, data: bytes) -> None:
+        """Write raw bytes to a connection's stdin."""
+        ...
+
+    async def send_eof(self, connection_id: str) -> None:
+        """Half-close a connection's stdin."""
+        ...
+
+    async def close(self, connection_id: str) -> None:
+        """Close a connection."""
+        ...
+
+    async def wait_closed(self, connection_id: str) -> int | None:
+        """Wait for a connection's remote close; return the exit code if known."""
+        ...
+
+
 class RunnerByteStream(WorkspaceByteStream):
     """Runner-backed byte stream (one ``workspace:stream_*`` connection)."""
 
     def __init__(
         self,
-        mux: RunnerStreamMux,
+        mux: StreamMux,
         workspace_id: str,
         connection_id: str,
     ) -> None:
