@@ -1,0 +1,277 @@
+/**
+ * ESLint rules shared by every TypeScript workspace (webapp, mobile, packages):
+ * size and complexity budgets, architecture bans, suppression hygiene and the
+ * strict typescript-eslint presets. Workspace configs add their framework
+ * plugins and the few owner exceptions as narrow, file-scoped blocks.
+ */
+import js from "@eslint/js";
+import comments from "@eslint-community/eslint-plugin-eslint-comments/configs";
+import type { Linter } from "eslint";
+import { globalIgnores } from "eslint/config";
+import prettier from "eslint-config-prettier/flat";
+import globals from "globals";
+import tseslint from "typescript-eslint";
+
+/** typescript-eslint presets every workspace applies to its TypeScript and Vue files. */
+export const TYPE_SCRIPT_PRESETS = [
+  "strictTypeChecked",
+  "stylisticTypeChecked",
+] as const;
+
+export const TS_FILES = ["**/*.{ts,tsx,mts,cts}"];
+export const JS_FILES = ["**/*.{js,mjs,cjs}"];
+
+/** Tests and test-only support code (fixtures, mocks, harness setup). */
+export const TEST_FILES = [
+  "**/*.test.{ts,tsx,mts,js,mjs,cjs}",
+  "**/*.fixtures.{ts,tsx}",
+  "**/test/**",
+  "**/test-mocks/**",
+  "**/testUtils.{ts,tsx}",
+  "**/test-vite.config.ts",
+];
+
+/** Workspace names apps and packages must never import (see restrictedImports). */
+export const APP_PACKAGES = {
+  webapp: "opencuria",
+  mobile: "@opencuria/mobile",
+} as const;
+
+const BUDGETS: Linter.RulesRecord = {
+  complexity: ["error", { max: 10 }],
+  "max-depth": ["error", { max: 4 }],
+  "max-params": ["error", { max: 4 }],
+  "max-statements": ["error", { max: 30 }],
+  "max-nested-callbacks": ["error", { max: 3 }],
+  "max-lines-per-function": [
+    "error",
+    { max: 80, skipBlankLines: true, skipComments: true, IIFEs: true },
+  ],
+};
+
+/** Vue single-file component budgets, applied by the webapp with eslint-plugin-vue. */
+export const VUE_BUDGETS: Linter.RulesRecord = {
+  "vue/max-template-depth": ["error", { maxDepth: 8 }],
+  "vue/max-props": ["error", { maxProps: 12 }],
+  "vue/max-lines-per-block": ["error", { template: 250, script: 400 }],
+};
+
+const RESTRICTED_GLOBALS = {
+  fetch: "Only packages/client calls fetch; use its REST client.",
+  localStorage:
+    "Only the auth storage module touches browser storage; go through it.",
+  sessionStorage:
+    "Only the auth storage module touches browser storage; go through it.",
+  alert: "Use the app's dialogs or toasts instead of blocking browser dialogs.",
+  confirm:
+    "Use a confirmation dialog component instead of blocking browser dialogs.",
+} as const;
+
+export type RestrictedGlobal = keyof typeof RESTRICTED_GLOBALS;
+
+const GLOBAL_OBJECTS = ["window", "globalThis", "self"];
+
+/**
+ * Bans browser globals that encode architecture rules, both as bare names and
+ * as properties of the global object. Owner modules pass the names they own.
+ */
+export function restrictedGlobals(
+  allowed: readonly RestrictedGlobal[] = [],
+): Linter.RulesRecord {
+  const banned = Object.entries(RESTRICTED_GLOBALS).filter(
+    ([name]) => !allowed.includes(name as RestrictedGlobal),
+  );
+  return {
+    "no-restricted-globals": [
+      "error",
+      ...banned.map(([name, message]) => ({ name, message })),
+    ],
+    "no-restricted-properties": [
+      "error",
+      ...GLOBAL_OBJECTS.flatMap((object) =>
+        banned.map(([property, message]) => ({ object, property, message })),
+      ),
+    ],
+  };
+}
+
+const RE_EXPORT_SELECTORS = [
+  {
+    selector: "ExportAllDeclaration",
+    message: "No `export *`: import from the defining module.",
+  },
+  {
+    selector: "ExportNamedDeclaration[source]",
+    message: "No re-exports: import from the defining module.",
+  },
+];
+
+const ENUM_SELECTOR = {
+  selector: "TSEnumDeclaration",
+  message: "Use a union of literals or an `as const` object instead of `enum`.",
+};
+
+/** Bans re-exports and enums; only shadcn-vue library folders may re-export. */
+export function restrictedSyntax(
+  options: { allowReExports?: boolean } = {},
+): Linter.RulesRecord {
+  const selectors = options.allowReExports
+    ? [ENUM_SELECTOR]
+    : [...RE_EXPORT_SELECTORS, ENUM_SELECTOR];
+  return { "no-restricted-syntax": ["error", ...selectors] };
+}
+
+/**
+ * Bans imports of the given app packages, deep imports into package internals
+ * and relative paths into another workspace.
+ */
+export function restrictedImports(
+  foreignApps: readonly string[],
+): Linter.RulesRecord {
+  const appMessage =
+    "Apps never import each other, and packages never import apps.";
+  return {
+    "no-restricted-imports": [
+      "error",
+      {
+        paths: foreignApps.map((name) => ({ name, message: appMessage })),
+        patterns: [
+          ...(foreignApps.length > 0
+            ? [
+                {
+                  group: foreignApps.map((name) => `${name}/**`),
+                  message: appMessage,
+                },
+              ]
+            : []),
+          {
+            regex: "^@opencuria/[^/]+/(src|test)(/|$)",
+            message:
+              "Import a package through its exports (`@opencuria/<package>/<module>`), not its internals.",
+          },
+          {
+            regex: "^(\\.\\./)+(webapp|mobile|packages)/",
+            message:
+              "Never reach into another workspace by relative path; depend on its package.",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** Presets for every linted file; place them before framework and TypeScript presets. */
+export const baseConfigs: Linter.Config[] = [
+  {
+    name: "shared/linter-options",
+    linterOptions: {
+      reportUnusedDisableDirectives: "error",
+      reportUnusedInlineConfigs: "error",
+    },
+  },
+  { ...js.configs.recommended, name: "shared/eslint-recommended" },
+  { ...comments.recommended, name: "shared/eslint-comments" },
+];
+
+/**
+ * Budgets, bans and suppression hygiene for every linted file. Place them
+ * after all presets so no preset can relax a budget or a ban; owner
+ * exceptions follow as narrow, file-scoped blocks.
+ */
+export function architectureRules(
+  foreignApps: readonly string[],
+): Linter.Config[] {
+  return [
+    {
+      name: "shared/architecture",
+      rules: {
+        ...BUDGETS,
+        ...restrictedGlobals(),
+        ...restrictedImports(foreignApps),
+        ...restrictedSyntax(),
+        "no-console": "error",
+        "no-eval": "error",
+        "no-caller": "error",
+        "no-iterator": "error",
+        "no-useless-rename": "error",
+        "no-unassigned-vars": "error",
+        "@eslint-community/eslint-comments/require-description": "error",
+        "@eslint-community/eslint-comments/no-unlimited-disable": "error",
+        "@eslint-community/eslint-comments/no-unused-disable": "error",
+        "@eslint-community/eslint-comments/no-use": [
+          "error",
+          { allow: ["eslint-disable-next-line", "eslint-disable-line"] },
+        ],
+      },
+    },
+  ];
+}
+
+/** Type-aware rules beyond the presets (they replace oxlint's former checks). */
+export const TYPE_SCRIPT_RULES: Linter.RulesRecord = {
+  "@typescript-eslint/require-array-sort-compare": "error",
+  "@typescript-eslint/no-unnecessary-parameter-property-assignment": "error",
+  "@typescript-eslint/no-useless-empty-export": "error",
+};
+
+/**
+ * Strict type-checked typescript-eslint presets for plain TypeScript
+ * workspaces (mobile, packages). The webapp applies the same presets through
+ * @vue/eslint-config-typescript so that `.vue` files are covered too.
+ */
+export function typeScriptConfigs(
+  parserOptions: Linter.ParserOptions,
+): Linter.Config[] {
+  const presets = TYPE_SCRIPT_PRESETS.flatMap(
+    (name) => tseslint.configs[name] as Linter.Config[],
+  );
+  return [
+    ...presets.map((config) => ({ ...config, files: TS_FILES })),
+    {
+      name: "shared/typescript",
+      files: TS_FILES,
+      languageOptions: { parserOptions },
+      rules: TYPE_SCRIPT_RULES,
+    },
+  ];
+}
+
+/** Tests are only exempt from the function length budget (the file budget bounds them). */
+export const testRelaxations: Linter.Config = {
+  name: "shared/test-relaxations",
+  files: TEST_FILES,
+  rules: { "max-lines-per-function": "off" },
+};
+
+/** Prettier owns formatting: turns off every formatting rule. Apply last. */
+export const formattingOff: Linter.Config = {
+  ...prettier,
+  name: "shared/formatting-off",
+};
+
+/**
+ * The whole config of a shared package (packages/*): plain TypeScript, Node
+ * scripts, no app imports. `owns` names the restricted globals the package
+ * owns (packages/client owns fetch).
+ */
+export function packageConfigs(
+  tsconfigRootDir: string,
+  owns: readonly RestrictedGlobal[] = [],
+): Linter.Config[] {
+  return [
+    globalIgnores(["dist/**", "third_party/**", "coverage/**"]),
+    ...baseConfigs,
+    ...typeScriptConfigs({ projectService: true, tsconfigRootDir }),
+    {
+      name: "packages/node-scripts",
+      files: JS_FILES,
+      languageOptions: { globals: globals.node },
+    },
+    ...architectureRules([APP_PACKAGES.webapp, APP_PACKAGES.mobile]),
+    ...(owns.length > 0
+      ? [{ name: "packages/owner", rules: restrictedGlobals(owns) }]
+      : []),
+    testRelaxations,
+    formattingOff,
+  ];
+}

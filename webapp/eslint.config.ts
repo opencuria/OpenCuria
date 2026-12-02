@@ -1,8 +1,30 @@
 import { globalIgnores } from 'eslint/config'
-import { defineConfigWithVueTs, vueTsConfigs } from '@vue/eslint-config-typescript'
+import {
+  configureVueProject,
+  defineConfigWithVueTs,
+  vueTsConfigs,
+} from '@vue/eslint-config-typescript'
 import pluginVue from 'eslint-plugin-vue'
-import pluginOxlint from 'eslint-plugin-oxlint'
-import skipFormatting from 'eslint-config-prettier/flat'
+import {
+  APP_PACKAGES,
+  TYPE_SCRIPT_PRESETS,
+  TYPE_SCRIPT_RULES,
+  VUE_BUDGETS,
+  architectureRules,
+  baseConfigs,
+  formattingOff,
+  restrictedGlobals,
+  restrictedSyntax,
+  testRelaxations,
+} from '../eslint.shared'
+
+// Keep every typescript-eslint `no-unsafe-*` rule on for `.vue` files as well.
+configureVueProject({
+  tsSyntaxInTemplates: true,
+  scriptLangs: ['ts'],
+  allowComponentTypeUnsafety: false,
+  rootDir: import.meta.dirname,
+})
 
 export default defineConfigWithVueTs(
   {
@@ -12,17 +34,48 @@ export default defineConfigWithVueTs(
 
   globalIgnores(['**/dist/**', '**/dist-ssr/**', '**/coverage/**']),
 
-  ...pluginVue.configs['flat/essential'],
-  vueTsConfigs.recommended,
+  ...baseConfigs,
+  ...pluginVue.configs['flat/recommended'],
+  ...TYPE_SCRIPT_PRESETS.map((name) => vueTsConfigs[name]),
 
   {
-    // shadcn-vue primitives keep their single-word upstream names.
-    name: 'app/ui-primitives',
-    files: ['src/components/ui/**/*.vue'],
-    rules: { 'vue/multi-word-component-names': 'off' },
+    name: 'app/typescript',
+    files: ['**/*.{ts,mts,tsx,vue}'],
+    languageOptions: { parserOptions: { tsconfigRootDir: import.meta.dirname } },
+    rules: TYPE_SCRIPT_RULES,
   },
 
-  ...pluginOxlint.buildFromOxlintConfigFile('.oxlintrc.json'),
+  ...architectureRules([APP_PACKAGES.mobile]),
 
-  skipFormatting,
+  {
+    name: 'app/vue',
+    files: ['**/*.vue'],
+    rules: { ...VUE_BUDGETS, 'vue/no-v-html': 'error' },
+  },
+
+  {
+    // shadcn-vue library folders: upstream single-word names and index re-exports.
+    name: 'app/ui-library',
+    files: ['src/components/ui/**'],
+    rules: {
+      ...restrictedSyntax({ allowReExports: true }),
+      'vue/multi-word-component-names': 'off',
+    },
+  },
+
+  {
+    name: 'app/auth-storage-owner',
+    files: ['src/lib/authStorage.ts'],
+    rules: restrictedGlobals(['localStorage', 'sessionStorage']),
+  },
+
+  {
+    // The markdown renderer sanitizes with DOMPurify before it binds HTML.
+    name: 'app/markdown-renderer-owner',
+    files: ['src/components/chat/HarnessMarkdown.vue'],
+    rules: { 'vue/no-v-html': 'off' },
+  },
+
+  testRelaxations,
+  formattingOff,
 )

@@ -6,7 +6,9 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "build": "node build.mjs",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc -b",
+    "lint": "eslint --max-warnings 0 .",
+    "lint:fix": "eslint --fix .",
     "test": "python3 -m unittest discover -s test/native && npm run build && node --test test/*.test.mjs"
   },
   "dependencies": {
@@ -16,5 +18,7 @@
     "@types/node": "^22.0.0",
     "esbuild": "0.25.12"
   },
-  "engines": { "node": ">=22.13.0" }
+  "engines": {
+    "node": ">=22.13.0"
+  }
 }

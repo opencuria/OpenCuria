@@ -11,9 +11,8 @@
     "build-only": "vite build",
     "test": "vitest run",
     "type-check": "vue-tsc --build",
-    "lint": "run-s lint:*",
-    "lint:oxlint": "oxlint . --fix",
-    "lint:eslint": "eslint . --fix --cache"
+    "lint": "eslint --max-warnings 0 .",
+    "lint:fix": "eslint --fix ."
   },
   "dependencies": {
     "@fontsource-variable/noto-sans": "^5.2.10",
@@ -51,14 +50,9 @@
     "@vue/test-utils": "^2.4.6",
     "@vue/tsconfig": "^0.8.1",
     "esbuild": "^0.28.2",
-    "eslint": "^9.39.2",
-    "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-oxlint": "~1.46.0",
     "eslint-plugin-vue": "~10.8.0",
-    "jiti": "^2.6.1",
     "jsdom": "^29.0.1",
     "npm-run-all2": "^8.0.4",
-    "oxlint": "~1.47.0",
     "typescript": "~5.9.3",
     "vite": "^7.3.1",
     "vite-plugin-vue-devtools": "^8.0.6",

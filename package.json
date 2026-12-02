@@ -14,18 +14,27 @@
     "dev:mobile": "npm run start -w mobile",
     "test:shared": "vitest run --config packages/chat-core/vitest.config.ts && vitest run --config packages/client/vitest.config.ts",
     "test:mobile": "npm run test -w mobile",
-    "type-check": "npm run type-check -w webapp && npm run type-check -w mobile && tsc -p packages/client/tsconfig.json && npm run type-check -w packages/computer-use",
+    "type-check": "npm run type-check -w webapp && npm run type-check -w mobile && tsc -b packages/client && npm run type-check -w packages/computer-use",
     "test": "npm run test:computer-use && npm run test:shared && npm run test:mobile && npm test -w webapp",
     "test:computer-use": "npm test -w packages/computer-use",
     "format": "prettier --write --no-error-on-unmatched-pattern \"*.{ts,mjs,cjs}\" \"{webapp,mobile,packages}/**/*.{ts,tsx,vue,js,mjs,cjs,css}\"",
     "format:check": "prettier --check --no-error-on-unmatched-pattern \"*.{ts,mjs,cjs}\" \"{webapp,mobile,packages}/**/*.{ts,tsx,vue,js,mjs,cjs,css}\"",
+    "lint": "npm run lint --workspaces && npm run format:check",
+    "lint:fix": "npm run lint:fix --workspaces && npm run format",
     "postinstall": "patch-package --error-on-fail"
   },
   "devDependencies": {
+    "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
+    "@eslint/js": "9.39.5",
+    "eslint": "9.39.5",
+    "eslint-config-prettier": "10.1.8",
+    "globals": "17.15.0",
+    "jiti": "2.7.0",
     "jsdom": "29.0.1",
     "patch-package": "8.0.1",
     "prettier": "3.8.1",
     "typescript": "~5.9.3",
+    "typescript-eslint": "8.74.0",
     "vitest": "^3.2.7"
   },
   "overrides": {
