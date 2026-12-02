@@ -22,7 +22,7 @@ import {
   type VisibleFileTreeNode,
 } from "./fileTree";
 import type { FileTreeEntries } from "./useFileTreeEntries";
-import { WorkspaceFileIcon } from "./WorkspaceFileIcon";
+import { WorkspaceFileIcon } from "../../components/WorkspaceFileIcon";
 
 const ROW_HEIGHT = 44;
 const INDENT = 18;

@@ -16,7 +16,7 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import type {
   ComposerVoiceNotice,
   ComposerVoiceReceiver,
-} from "../components/composer/ComposerVoice";
+} from "./composerVoice";
 import { attachVisualClip } from "./visualClips";
 import { AppVoiceConnectivity } from "./voiceConnectivity";
 import {

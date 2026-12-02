@@ -20,8 +20,8 @@ import {
   voiceRecordingProblem,
 } from "@opencuria/chat-core/voiceInput";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { ComposerVoiceNotice } from "../components/composer/ComposerVoice";
-import { lightTapHaptic } from "../ui/haptics";
+import type { ComposerVoiceNotice } from "./composerVoice";
+import { lightTapHaptic } from "../platform/haptics";
 import type { ChatVoiceClip } from "./voiceClipStore";
 import type { SharedVoiceQueue } from "./voiceQueue";
 import {

@@ -13,7 +13,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { gestureThresholdHaptic, lightTapHaptic } from "../../ui/haptics";
+import { gestureThresholdHaptic, lightTapHaptic } from "../../platform/haptics";
 import { useTheme } from "../../ui/theme";
 import type { DesktopViewport } from "./DesktopScreen";
 import {

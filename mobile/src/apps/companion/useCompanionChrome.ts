@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Platform } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
-import { type SheetDetent } from "./CompanionSheet";
+import type { SheetDetent } from "./CompanionSheet";
 import {
   DEFAULT_MENU_TRIGGERS,
   closeOpenAppFromCompanion,

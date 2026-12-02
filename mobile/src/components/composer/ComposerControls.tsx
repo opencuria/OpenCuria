@@ -9,7 +9,7 @@ import { PickerPill } from "../../ui/PickerPill";
 import type {
   ComposerSettingsSummary,
   ComposerWorkspace,
-} from "./ChatComposer";
+} from "./ChatComposer.types";
 
 /** Native symbols of the "Send later" presets. */
 const SEND_LATER_SYMBOLS: Record<string, string> = {

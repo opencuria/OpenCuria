@@ -24,14 +24,12 @@ import type {
 import { ArrowDown } from "lucide-react-native";
 import type {
   HarnessMessage,
-  HarnessPart,
   HarnessSession,
   HarnessTodo,
 } from "@opencuria/chat-core/harness";
 import { findTodoAnchor } from "@opencuria/chat-core/harnessActivity";
 import { sortHarnessMessages } from "@opencuria/chat-core/harnessSnapshots";
 import { messageRenderKey } from "@opencuria/chat-core/optimisticPrompts";
-import { type PublishedAppReference } from "@opencuria/chat-core/publishedApps";
 import { useChromeTopInset, useHiddenBottom } from "../../ui/chromeInset";
 import { useChatLayout } from "../ChatLayout";
 import {
@@ -52,8 +50,17 @@ import {
   MediaViewer,
   type OpenMediaGallery,
 } from "../MediaViewer";
-import type { ChatMediaResolver } from "../useWorkspaceMedia";
 
+import type {
+  CopyMessage,
+  EditMessage,
+  ForkMessage,
+  OpenFile,
+  OpenSubtask,
+  RenderPublishedApp,
+  RequestPartDetail,
+} from "./ChatMessages.types";
+import type { ChatMediaResolver } from "../useWorkspaceMedia";
 import { MessageRow } from "./MessageRow";
 import {
   PromptSelectionContext,
@@ -71,21 +78,17 @@ export interface ChatMessagesProps {
   streamingMessageId?: string | null;
   disabled?: boolean;
   resolveMedia?: ChatMediaResolver;
-  /** Edits a sent prompt; the host moves it into the composer. */
-  onEdit?: (message: HarnessMessage) => void;
+  onEdit?: EditMessage;
   /**
    * The prompt being edited. The transcript ends with it and notes that
    * sending the edit restarts the chat from there.
    */
   editingMessageId?: string | null;
-  onFork?: (messageId: string) => void | Promise<void>;
-  onCopy?: (message: HarnessMessage, text: string) => void | Promise<void>;
-  onOpenSubtask?: (childSessionId: string) => void;
-  onRequestPartDetail?: (
-    sessionId: string,
-    partId: string,
-  ) => Promise<HarnessPart | void>;
-  onOpenFile?: (path: string) => void;
+  onFork?: ForkMessage;
+  onCopy?: CopyMessage;
+  onOpenSubtask?: OpenSubtask;
+  onRequestPartDetail?: RequestPartDetail;
+  onOpenFile?: OpenFile;
   mediaScopeKey?: string | number;
   /** Extra top padding for host overlays such as status banners. */
   contentInsetTop?: number;
@@ -97,8 +100,7 @@ export interface ChatMessagesProps {
   onPullUpAtEnd?: () => void;
   /** Hint shown while pulling, such as "Git, Desktop, Terminal & Files". */
   pullUpLabel?: string;
-  /** Renders an app the agent sent to the phone, e.g. with an install button. */
-  renderPublishedApp?: (app: PublishedAppReference) => React.ReactNode;
+  renderPublishedApp?: RenderPublishedApp;
   /** Shown in place of an empty chat; defaults to an invitation to ask. */
   emptyText?: string;
   /** Replaces `emptyText`, e.g. the first-run setup guide. */

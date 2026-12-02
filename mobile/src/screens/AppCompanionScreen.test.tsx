@@ -154,13 +154,13 @@ const mockChat = {
   markConversation: jest.fn(),
 };
 const mockOptions: unknown[] = [];
-jest.mock("../state/workspaceChat/useWorkspaceChat", () => ({
+jest.mock("../workspaceChat/useWorkspaceChat", () => ({
   useWorkspaceChat: (options: unknown) => {
     mockOptions.push(options);
     return mockChat;
   },
 }));
-jest.mock("../components/WorkspaceChatView", () => ({
+jest.mock("../workspaceChat/WorkspaceChatView", () => ({
   WorkspaceChatView: ({ sheets }: { sheets?: boolean }) => {
     const { Text } = require("react-native");
     return (
@@ -187,7 +187,7 @@ const mockSession = {
   reconnecting: false,
   retry: jest.fn(),
 };
-jest.mock("./SessionContext", () => ({
+jest.mock("../state/session/SessionContext", () => ({
   useSession: () => mockSession,
 }));
 

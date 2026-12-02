@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
 
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { ChatMediaResolver } from "../../components/useWorkspaceMedia";
-import type { OfflineAccount } from "../../offline/offlineStore";
-import { MediaCache } from "../../platform/media";
-import { clearPickedPhotoCache } from "../../platform/pickers";
+import type { ChatMediaResolver } from "../components/useWorkspaceMedia";
+import type { OfflineAccount } from "../offline/offlineStore";
+import { MediaCache } from "../platform/media";
+import { clearPickedPhotoCache } from "../platform/pickers";
 
 /**
  * The workspace's media cache and the resolver the transcript uses. Pictures

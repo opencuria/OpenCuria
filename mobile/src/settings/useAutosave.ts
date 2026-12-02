@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { showToast } from "../ui/toast";
-import { errorMessage } from "../ui/formStates";
+import { errorMessage } from "../state/errors";
 
 export type AutosaveStatus =
   | "saved"

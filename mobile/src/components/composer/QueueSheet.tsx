@@ -25,7 +25,7 @@ import { NativeMenu } from "../../ui/NativeMenu";
 import { IconButton } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 
-import type { ComposerNotice, ComposerQueue } from "./ComposerSheets";
+import type { ComposerNotice, ComposerQueue } from "./ComposerSheets.types";
 import { settle } from "./SheetHeader";
 
 /** Single-line preview: line breaks and runs of whitespace collapse. */

@@ -1,5 +1,5 @@
 /** Hooks and sections the plugin entry pages share. */
-import { type PluginFormModel } from "@opencuria/chat-core/pluginForms";
+import type { PluginFormModel } from "@opencuria/chat-core/pluginForms";
 import { validatePluginForm } from "@opencuria/chat-core/pluginFormValidation";
 import type { Credential } from "@opencuria/client/types/credentials";
 import type {

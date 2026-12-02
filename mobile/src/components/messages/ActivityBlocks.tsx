@@ -15,7 +15,13 @@ import { Banner } from "../../ui/primitives";
 import { NativeAction } from "../../ui/controls";
 import { ChatMarkdown } from "../ChatMarkdown";
 
-import { ChatMessagesProps } from "./ChatMessages";
+import type {
+  OpenFile,
+  OpenSubtask,
+  PartDetailProps,
+  RequestPartDetail,
+} from "./ChatMessages.types";
+import type { ChatMediaResolver } from "../useWorkspaceMedia";
 import { SteerBubble } from "./PromptBubble";
 import {
   CodePanel,
@@ -25,10 +31,11 @@ import {
 } from "./PartCards";
 import { blockKey, stepLabel, styles, toolInput } from "./transcriptShared";
 
-interface BlockProps extends Pick<
-  ChatMessagesProps,
-  "resolveMedia" | "onOpenFile" | "onOpenSubtask" | "onRequestPartDetail"
-> {
+interface BlockProps {
+  resolveMedia?: ChatMediaResolver;
+  onOpenFile?: OpenFile;
+  onOpenSubtask?: OpenSubtask;
+  onRequestPartDetail?: RequestPartDetail;
   block: ActivityMessageBlock;
   elapsedLabel: string;
   streaming: boolean;
@@ -159,11 +166,6 @@ function WorkedForBlock({
   );
 }
 
-export type PartDetailProps = Pick<
-  ChatMessagesProps,
-  "onRequestPartDetail" | "resolveMedia" | "onOpenFile"
-> & { mediaVisible?: boolean; mediaScopeKey?: string | number };
-
 interface PartDetailState {
   current: HarnessPart;
   loading: boolean;
@@ -175,7 +177,7 @@ interface PartDetailState {
 
 function usePartDetail(
   part: HarnessPart,
-  onRequestPartDetail?: ChatMessagesProps["onRequestPartDetail"],
+  onRequestPartDetail?: RequestPartDetail,
 ): PartDetailState {
   const [detail, setDetail] = useState<HarnessPart | null>(null);
   const [loading, setLoading] = useState(false);
@@ -215,7 +217,7 @@ function ActivityGroup({
   ...detailProps
 }: {
   parts: HarnessPart[];
-  onOpenSubtask?: ChatMessagesProps["onOpenSubtask"];
+  onOpenSubtask?: OpenSubtask | undefined;
 } & PartDetailProps): React.JSX.Element {
   const { theme } = useTheme();
   const [open, setOpen] = useState(false);
@@ -326,7 +328,7 @@ function SubtaskStep({
   onOpenSubtask,
 }: {
   part: HarnessPart;
-  onOpenSubtask?: ChatMessagesProps["onOpenSubtask"];
+  onOpenSubtask?: OpenSubtask | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const child = resolveChildSessionId(part) ?? "";

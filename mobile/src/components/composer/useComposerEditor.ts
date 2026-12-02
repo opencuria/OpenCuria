@@ -27,7 +27,7 @@ import {
   draftSelection,
   type ComposerDisplay,
 } from "./composerDisplay";
-import type { ChatComposerProps, ComposerSkill } from "./ChatComposer";
+import type { ChatComposerProps, ComposerSkill } from "./ChatComposer.types";
 
 interface ActiveQuery {
   kind: "mention" | "skill";

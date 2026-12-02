@@ -9,10 +9,10 @@ import {
 import {
   AppCompanionScreen,
   type AppCompanionProps,
-} from "../../screens/AppCompanionScreen";
-import { SessionScope } from "../../screens/SessionContext";
-import { ThemeProvider } from "../../ui/theme";
-import { ToastHost } from "../../ui/ToastHost";
+} from "./AppCompanionScreen";
+import { SessionScope } from "../state/session/SessionContext";
+import { ThemeProvider } from "../ui/theme";
+import { ToastHost } from "../ui/ToastHost";
 
 /** Name the native app runtime renders the companion under. */
 export const APP_COMPANION_COMPONENT = "OpenCuriaAppCompanion";

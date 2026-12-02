@@ -28,18 +28,15 @@ import { Check, X } from "lucide-react-native";
 import { formatVoiceDuration } from "@opencuria/chat-core/voiceInput";
 import { ComposerAction } from "../ui/ComposerAction";
 import { ComposerSurface } from "../ui/ComposerSurface";
-import { lightTapHaptic } from "../ui/haptics";
+import { lightTapHaptic } from "../platform/haptics";
 import { useInk } from "../ui/ink";
 import { NativeSegmentedPicker } from "../ui/selection";
 import { useTheme } from "../ui/theme";
 import { ToastSurface } from "../ui/ToastSurface";
 import type { PointerMode } from "@opencuria/chat-core/visualRecording";
 import type { RecordingPhase } from "../voice/voiceRecording";
-import {
-  RecordingLight,
-  VoiceWaveform,
-  type ComposerVoiceMeter,
-} from "./composer/ComposerVoice";
+import { RecordingLight, VoiceWaveform } from "./composer/ComposerVoice";
+import type { ComposerVoiceMeter } from "../voice/composerVoice";
 
 /** The composer's toolbar row (44) in its surface padding (6). */
 const BAR_HEIGHT = 56;

@@ -1,16 +1,16 @@
 import { Alert } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import { type GitRefGroup } from "@opencuria/chat-core/gitRefGroups";
+import type { GitRefGroup } from "@opencuria/chat-core/gitRefGroups";
 import type { GitController } from "@opencuria/chat-core/gitController";
 import type {
   GitCommit,
   GitFileChange,
   GitRepo,
 } from "@opencuria/chat-core/gitTypes";
-import { type NativeMenuAction } from "../../ui/NativeMenu";
+import type { NativeMenuAction } from "../../ui/NativeMenu";
 import type { WorkspaceToolProps } from "../types";
-import { type GitBranchForm } from "./GitBranchSheet";
-import { type GitDiffTarget } from "./GitDiffSheet";
+import type { GitBranchForm } from "./GitBranchSheet";
+import type { GitDiffTarget } from "./GitDiffSheet";
 
 /**
  * Menus and confirmations of the Git panel: diffs of working changes,

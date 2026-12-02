@@ -5,19 +5,18 @@ import {
   formatEffort,
   harnessEngineLabel,
 } from "@opencuria/chat-core/harnessModels";
-import {
-  EMPTY_CHAT,
-  type WorkspaceChat,
-} from "../state/workspaceChat/useWorkspaceChat";
+import { EMPTY_CHAT, type WorkspaceChat } from "./useWorkspaceChat";
 import { FileViewerSheet } from "../tools/files/FileViewerSheet";
 import { useChromeTopInset } from "../ui/chromeInset";
 import { Banner } from "../ui/primitives";
 import { NativeModal } from "../ui/NativeModal";
 import { pickDocuments, pickPhoto } from "../platform/pickers";
-import { ChatComposer, type ComposerWorkspace } from "./composer/ChatComposer";
-import { ChatLayout } from "./ChatLayout";
-import { ChatMessages, type ChatMessagesProps } from "./messages/ChatMessages";
-import { ModelSheet } from "./ModelSheet";
+import { ChatComposer } from "../components/composer/ChatComposer";
+import { type ComposerWorkspace } from "../components/composer/ChatComposer.types";
+import { ChatLayout } from "../components/ChatLayout";
+import { ChatMessages } from "../components/messages/ChatMessages";
+import type { RenderPublishedApp } from "../components/messages/ChatMessages.types";
+import { ModelSheet } from "../components/ModelSheet";
 
 export interface WorkspaceChatViewProps {
   chat: WorkspaceChat;
@@ -27,7 +26,7 @@ export interface WorkspaceChatViewProps {
   emptyContent?: React.ReactNode;
   /** Offline, without a chat open. */
   emptyText?: string;
-  renderPublishedApp?: ChatMessagesProps["renderPublishedApp"];
+  renderPublishedApp?: RenderPublishedApp | undefined;
   onPullUpAtEnd?: () => void;
   pullUpLabel?: string;
   /** Opens Settings on a page; the model sheet links to providers. */

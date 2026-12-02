@@ -17,7 +17,7 @@ import { workspaceRelativePath } from "@opencuria/chat-core/harnessMentions";
 import { resolveWorkspaceLinkPath } from "@opencuria/chat-core/workspaceFileRefs";
 import { NativeAction } from "../ui/controls";
 import { useTheme } from "../ui/theme";
-import { WorkspaceFileIcon } from "../tools/files/WorkspaceFileIcon";
+import { WorkspaceFileIcon } from "./WorkspaceFileIcon";
 import { galleryFor, type MediaGallery } from "./chatGallery";
 import { isSafeExternalUrl, type MarkdownMedia } from "./markdownMedia";
 import { MediaPlaceholder } from "./MediaPlaceholder";

@@ -7,7 +7,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import Constants from "expo-constants";
-import { useSession } from "../screens/SessionContext";
+import { useSession } from "../state/session/SessionContext";
 import { NotificationController, type NotificationState } from "./controller";
 import { nativeNotifications } from "./native";
 import { liveActivities } from "./liveActivity";

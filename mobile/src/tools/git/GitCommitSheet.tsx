@@ -17,7 +17,7 @@ import type {
 import { Button } from "../../ui/controls";
 import type { NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme } from "../../ui/theme";
-import { WorkspaceFileIcon } from "../files/WorkspaceFileIcon";
+import { WorkspaceFileIcon } from "../../components/WorkspaceFileIcon";
 import { ToolDetailSheet } from "../ToolDetailSheet";
 import { GitDiffSheet, type GitDiffTarget } from "./GitDiffSheet";
 import { dirName, fileName, statusColor } from "./gitStyle";

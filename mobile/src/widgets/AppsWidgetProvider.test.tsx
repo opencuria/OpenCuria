@@ -1,7 +1,7 @@
 import { Text } from "react-native";
 import { act, render, screen, waitFor } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import { appScope } from "../apps/appPresentation";
+import { appScope } from "../state/session/accountScope";
 import {
   AppsWidgetProvider,
   useAppsWidgetRequests,
@@ -18,7 +18,7 @@ jest.mock("../apps/useApps", () => ({
 jest.mock("../apps/appRuntime", () => ({
   closeOpenApp: () => mockCloseOpenApp(),
 }));
-jest.mock("../screens/SessionContext", () => ({
+jest.mock("../state/session/SessionContext", () => ({
   useSession: () => mockSession(),
 }));
 jest.mock("../ui/toast", () => ({

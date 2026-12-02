@@ -35,7 +35,7 @@ jest.mock("../../voice/voiceRecorder", () => ({
     onInterrupted: () => () => undefined,
   })),
 }));
-jest.mock("../../ui/haptics", () => ({ lightTapHaptic: jest.fn() }));
+jest.mock("../../platform/haptics", () => ({ lightTapHaptic: jest.fn() }));
 jest.mock("expo-crypto", () => ({
   randomUUID: () => "6a1d0f6e-6f8a-4c5e-9a0b-3d2f1e4c5b6a",
 }));

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { Organization } from "@opencuria/client/types/account";
-import { isUnreachable } from "../offline/connectivity";
-import type { NativeAuthSession } from "../platform/storage";
-import { errorMessage } from "../ui/formStates";
+import { isUnreachable } from "../../offline/connectivity";
+import type { NativeAuthSession } from "../../platform/storage";
+import { errorMessage } from "../errors";
 import { describeServerUrl, normalizeServerUrl } from "./serverConfig";
 import { isUnauthorized, type useSessionAuth } from "./sessionAuth";
 import { savedSession, type SessionHandles } from "./sessionState";

@@ -17,7 +17,7 @@ import {
   type DesktopScreenHandle,
 } from "./DesktopScreen";
 import { useDesktopViewer } from "./desktopSession";
-import { type Size } from "./pointerMath";
+import type { Size } from "./pointerMath";
 import { parseDesktopViewerMessage, pointerCommand } from "./viewerBridge";
 
 export type ViewerStatus = "connecting" | "connected" | "disconnected";

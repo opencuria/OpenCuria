@@ -4,8 +4,8 @@ import {
   KeyboardController,
   useKeyboardState,
 } from "react-native-keyboard-controller";
-import { lightTapHaptic } from "../../ui/haptics";
-import { type MouseButton } from "./DesktopTrackpad";
+import { lightTapHaptic } from "../../platform/haptics";
+import type { MouseButton } from "./DesktopTrackpad";
 import {
   DESKTOP_ACCESSORY_KEYS,
   DESKTOP_KEYS,

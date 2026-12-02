@@ -8,7 +8,7 @@
  * snapshot is never mutated and unrelated transcript rows retain their identity.
  */
 
-import { type OpenCuriaClient } from "@opencuria/client/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type {
   HarnessMessage,
   HarnessPermissionRequest,

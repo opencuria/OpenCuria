@@ -17,7 +17,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { runOnJS } from "react-native-worklets";
 import { ChevronUp } from "lucide-react-native";
-import { gestureThresholdHaptic } from "../ui/haptics";
+import { gestureThresholdHaptic } from "../platform/haptics";
 import { useTheme } from "../ui/theme";
 
 /** Resting this close to the newest message still counts as its end. */

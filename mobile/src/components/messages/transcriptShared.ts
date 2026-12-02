@@ -2,20 +2,20 @@
 import React from "react";
 import { Platform, StyleSheet } from "react-native";
 import type { HarnessPart } from "@opencuria/chat-core/harness";
-import { type ActivityMessageBlock } from "@opencuria/chat-core/harnessActivity";
+import type { ActivityMessageBlock } from "@opencuria/chat-core/harnessActivity";
 import {
   parseToolArguments,
   toolDisplayLabel,
 } from "@opencuria/chat-core/toolDisplay";
 
-import { ChatMessagesProps } from "./ChatMessages";
+import type { RenderPublishedApp } from "./ChatMessages.types";
 
 /**
  * Renderer for apps in the transcript. A context, so that install progress
  * updates the card without re-rendering transcript rows.
  */
 export const PublishedAppContext = React.createContext<
-  ChatMessagesProps["renderPublishedApp"] | null
+  RenderPublishedApp | undefined | null
 >(null);
 
 /** Message actions keep native touch targets; their glyphs align with the text. */

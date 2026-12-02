@@ -11,7 +11,16 @@ import {
   fileTransferLimitMessage,
 } from "@opencuria/chat-core/workspaceFiles";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { ComposerAttachment } from "../components/composer/ChatComposer";
+
+/** A file picked for a chat message, before it is uploaded. */
+export interface ComposerAttachment {
+  id: string;
+  uri: string;
+  name: string;
+  mimeType?: string;
+  size?: number;
+  kind?: "image" | "video" | "file";
+}
 
 const MAX_IMAGE_WIDTH = 2048;
 const pickedTemporaryUris = new Set<string>();

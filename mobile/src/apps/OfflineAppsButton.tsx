@@ -3,7 +3,7 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { NativeAuthSession } from "../platform/storage";
 import { Button } from "../ui/controls";
 import { AppsSheet } from "./AppsSheet";
-import { appScope } from "./appPresentation";
+import { appScope } from "../state/session/accountScope";
 import { useApps } from "./useApps";
 
 /**

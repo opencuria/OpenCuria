@@ -19,7 +19,7 @@ import type {
 } from "../../ui/NativeForm.types";
 import { errorRows } from "../../ui/formStates";
 import { showToast } from "../../ui/toast";
-import { errorMessage } from "../../ui/formStates";
+import { errorMessage } from "../../state/errors";
 import { route } from "../routes";
 import { useSettings } from "../SettingsContext";
 import { SettingsPage } from "../SettingsPage";

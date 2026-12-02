@@ -11,10 +11,10 @@ import type { SelectableSkill } from "@opencuria/chat-core/plugins";
 import { isWorkspaceReadyForChat } from "@opencuria/chat-core/workspaceReadiness";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
-import type { NotificationTarget } from "../../notifications/target";
-import type { OfflineAccount } from "../../offline/offlineStore";
-import { savedConversations } from "../../offline/savedChats";
-import { errorMessage } from "../../ui/formStates";
+import type { NotificationTarget } from "../notifications/target";
+import type { OfflineAccount } from "../offline/offlineStore";
+import { savedConversations } from "../offline/savedChats";
+import { errorMessage } from "../state/errors";
 
 export const HIDDEN_WORKSPACE_STATES = new Set([
   "removed",

@@ -6,8 +6,8 @@ import type {
   HarnessSession,
 } from "@opencuria/chat-core/harness";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import { errorMessage } from "../../ui/formStates";
-import type { ChatController } from "../chat/chatController";
+import { errorMessage } from "../state/errors";
+import type { ChatController } from "../state/chat/chatController";
 
 /** Gate answers, renaming, deleting and read markers of conversations. */
 export function useConversationActions({

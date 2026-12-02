@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import { errorMessage } from "../ui/formStates";
+import { errorMessage } from "../state/errors";
 
 export interface ResourceState<T> {
   data: T | undefined;

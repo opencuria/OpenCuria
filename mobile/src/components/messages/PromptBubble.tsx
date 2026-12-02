@@ -19,7 +19,8 @@ import { promptLayout, type PromptLayout } from "../promptBlocks";
 import { composerDisplay } from "../composer/composerDisplay";
 import { imageMentionMarkdown } from "../chatGallery";
 
-import { ChatMessagesProps } from "./ChatMessages";
+import type { OpenFile } from "./ChatMessages.types";
+import type { ChatMediaResolver } from "../useWorkspaceMedia";
 import {
   HANDLE_SLOP,
   MENU_DISMISS_MS,
@@ -47,8 +48,8 @@ export function UserMessageContent({
   markdown: string;
   /** `promptLayout(markdown)`, when the host already has it. */
   layout?: PromptLayout;
-  resolveMedia?: ChatMessagesProps["resolveMedia"];
-  onOpenFile?: ChatMessagesProps["onOpenFile"];
+  resolveMedia?: ChatMediaResolver | undefined;
+  onOpenFile?: OpenFile | undefined;
   mediaVisible?: boolean;
   mediaScopeKey?: string | number;
   /** Native text selection (default); off inside a bubble with a menu. */
@@ -290,8 +291,8 @@ export function SteerBubble({
 }: {
   partId: string;
   markdown: string;
-  resolveMedia?: ChatMessagesProps["resolveMedia"];
-  onOpenFile?: ChatMessagesProps["onOpenFile"];
+  resolveMedia?: ChatMediaResolver | undefined;
+  onOpenFile?: OpenFile | undefined;
   mediaVisible: boolean;
   mediaScopeKey?: string | number;
 }): React.JSX.Element {
@@ -337,7 +338,7 @@ export function MentionImage({
 }: {
   path: string;
   name: string;
-  resolveMedia?: ChatMessagesProps["resolveMedia"];
+  resolveMedia?: ChatMediaResolver | undefined;
   mediaVisible: boolean;
   mediaScopeKey?: string | number;
 }): React.JSX.Element {

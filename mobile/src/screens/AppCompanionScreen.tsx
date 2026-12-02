@@ -17,7 +17,7 @@ import { CircleDot, SquarePen } from "lucide-react-native";
 import type { PointerMode } from "@opencuria/chat-core/visualRecording";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import { PublishedAppCard } from "../apps/PublishedAppCard";
-import { appScope } from "../apps/appPresentation";
+import { appScope } from "../state/session/accountScope";
 import { useApps } from "../apps/useApps";
 import { CompanionSheet } from "../apps/companion/CompanionSheet";
 import { CompanionChatList } from "../apps/companion/CompanionChatList";
@@ -33,7 +33,7 @@ import { recordingHint } from "../components/RecordingOverlay";
 import {
   WorkspaceChatSheets,
   WorkspaceChatView,
-} from "../components/WorkspaceChatView";
+} from "../workspaceChat/WorkspaceChatView";
 import { useChromeTopInset, useHiddenBottom } from "../ui/chromeInset";
 import type { NativeMenuAction } from "../ui/NativeMenu";
 import { SheetStack } from "../ui/SheetStack";
@@ -41,7 +41,7 @@ import type { SheetPage } from "../ui/SheetStack.types";
 import { statusColor } from "../ui/statusColors";
 import { useTheme } from "../ui/theme";
 import { showToast } from "../ui/toast";
-import { useWorkspaceChat } from "../state/workspaceChat/useWorkspaceChat";
+import { useWorkspaceChat } from "../workspaceChat/useWorkspaceChat";
 import {
   activeRecording,
   cancelRecording,
@@ -49,7 +49,7 @@ import {
   setRecordingMode,
   useActiveRecording,
 } from "../voice/voiceRecording";
-import { useSession } from "./SessionContext";
+import { useSession } from "../state/session/SessionContext";
 import {
   appMenu,
   useBackClose,

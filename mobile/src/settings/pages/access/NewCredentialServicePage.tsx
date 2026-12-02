@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
 import { useResource } from "../../resources";
-import { errorMessage } from "../../../ui/formStates";
+import { errorMessage } from "../../../state/errors";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";
 import {

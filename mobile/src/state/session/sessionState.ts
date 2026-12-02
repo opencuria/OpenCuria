@@ -10,7 +10,7 @@ import type { AuthUser, Organization } from "@opencuria/client/types/account";
 import {
   NativeSessionStorage,
   type NativeAuthSession,
-} from "../platform/storage";
+} from "../../platform/storage";
 
 /** The sign-in kept on this device (server, tokens, organization). */
 export const savedSession = new NativeSessionStorage();

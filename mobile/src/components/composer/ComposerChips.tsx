@@ -4,7 +4,8 @@ import { FileText, Sparkles, X } from "lucide-react-native";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { NativeAction } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
-import type { ComposerAttachment, ComposerSkill } from "./ChatComposer";
+import type { ComposerAttachment } from "../../platform/pickers";
+import type { ComposerSkill } from "./ChatComposer.types";
 
 /** Skills chosen for the next turn, each removable. */
 export function SkillChips({

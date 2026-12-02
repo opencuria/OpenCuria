@@ -10,7 +10,7 @@ import { ComposerSurface } from "../../ui/ComposerSurface";
 import { ComposerAction } from "../../ui/ComposerAction";
 import { NativeContextMenu } from "../../ui/ContextMenu";
 import { Banner } from "../../ui/primitives";
-import { type NativeMenuAction } from "../../ui/NativeMenu";
+import type { NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme } from "../../ui/theme";
 import { gitActionButton } from "./gitActionButton";
 

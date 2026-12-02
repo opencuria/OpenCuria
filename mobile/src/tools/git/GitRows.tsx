@@ -6,12 +6,12 @@ import * as Clipboard from "expo-clipboard";
 import { Archive, GitBranch, Minus, Plus, Undo2 } from "lucide-react-native";
 import { formatTimeAgo } from "@opencuria/chat-core/conversationGroups";
 import { GIT_STATUS_LABELS } from "@opencuria/chat-core/gitModel";
-import { type GitRefGroup } from "@opencuria/chat-core/gitRefGroups";
+import type { GitRefGroup } from "@opencuria/chat-core/gitRefGroups";
 import type { GitCommit, GitFileChange } from "@opencuria/chat-core/gitTypes";
 import { NativeContextMenu } from "../../ui/ContextMenu";
 import { NativeMenu, type NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme, type OpenCuriaTheme } from "../../ui/theme";
-import { WorkspaceFileIcon } from "../files/WorkspaceFileIcon";
+import { WorkspaceFileIcon } from "../../components/WorkspaceFileIcon";
 import {
   branchActiveForeground,
   branchColor,
@@ -19,7 +19,7 @@ import {
   fileName,
   statusColor,
 } from "./gitStyle";
-import { type GraphRow } from "./graphRows";
+import type { GraphRow } from "./graphRows";
 
 export const ROW_HEIGHT = 36;
 export const GRAPH_GRID_X = 14;

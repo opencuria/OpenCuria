@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { errorMessage } from "../ui/formStates";
+import { errorMessage } from "../errors";
 import type { SessionHandles } from "./sessionState";
 
 export type RegisterResource = (dispose: () => void) => () => void;

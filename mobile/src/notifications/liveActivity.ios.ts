@@ -25,11 +25,11 @@ function wrap(
 export const liveActivities: LiveActivities = {
   available: requireOptionalNativeModule("ExpoWidgets") !== null,
   async instances() {
-    const { AgentActivity } = await import("../widgets/AgentActivity");
+    const { AgentActivity } = await import("./AgentActivity");
     return AgentActivity.getInstances().map(wrap);
   },
   async start(snapshot) {
-    const { AgentActivity } = await import("../widgets/AgentActivity");
+    const { AgentActivity } = await import("./AgentActivity");
     const row = snapshot.activities[0];
     const url = row
       ? notificationLink({

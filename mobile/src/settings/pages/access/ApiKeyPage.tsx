@@ -3,7 +3,7 @@ import { Alert } from "react-native";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
 import { useResource } from "../../resources";
-import { errorMessage } from "../../../ui/formStates";
+import { errorMessage } from "../../../state/errors";
 import { autosaveSection, loadFailure, pendingSection } from "../../sections";
 import { useSettings } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";

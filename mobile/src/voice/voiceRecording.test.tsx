@@ -29,7 +29,7 @@ jest.mock("./voiceRecorder", () => ({
   requestMicrophone: jest.fn(async () => "granted"),
   startVoiceCapture: jest.fn(async () => mockCapture),
 }));
-jest.mock("../ui/haptics", () => ({ lightTapHaptic: jest.fn() }));
+jest.mock("../platform/haptics", () => ({ lightTapHaptic: jest.fn() }));
 const mockIds: string[] = [];
 jest.mock("expo-crypto", () => ({
   randomUUID: () => mockIds.shift() ?? "00000000-0000-4000-8000-000000000000",

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ProjectEntry } from "./fileTree";
-import { errorMessage } from "../../ui/formStates";
+import { errorMessage } from "../../state/errors";
 
 export const WORKSPACE_ROOT = "/workspace";
 const SEARCH_DEBOUNCE_MS = 200;

@@ -22,7 +22,7 @@ import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { errorRows } from "../../../ui/formStates";
 import { showToast } from "../../../ui/toast";
 import { useResource } from "../../resources";
-import { errorMessage } from "../../../ui/formStates";
+import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";

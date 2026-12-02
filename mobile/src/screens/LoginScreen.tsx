@@ -25,13 +25,16 @@ import { ChevronDown, ChevronUp, Lock, Wifi } from "lucide-react-native";
 import { Banner } from "../ui/primitives";
 import { Button, NativeAction } from "../ui/controls";
 import { FieldGroup } from "../ui/FieldGroup";
-import { rejectHaptic } from "../ui/haptics";
+import { rejectHaptic } from "../platform/haptics";
 import { NativeTextField } from "../ui/NativeTextField";
 import type { NativeTextFieldHandle } from "../ui/NativeTextField.types";
 import { useTheme } from "../ui/theme";
 import { LoginStage, STAGE_GROUND } from "./LoginStage";
-import { useSession } from "./SessionContext";
-import { describeServerUrl, tryNormalizeServerUrl } from "./serverConfig";
+import { useSession } from "../state/session/SessionContext";
+import {
+  describeServerUrl,
+  tryNormalizeServerUrl,
+} from "../state/session/serverConfig";
 
 const DEFAULT_SERVER_URL = process.env.EXPO_PUBLIC_DEFAULT_SERVER_URL ?? "";
 

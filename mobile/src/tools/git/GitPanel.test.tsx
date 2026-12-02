@@ -28,7 +28,7 @@ jest.mock("react-native-svg", () => {
     React.createElement(View, props);
   return { __esModule: true, default: Shape, Circle: Shape, Path: Shape };
 });
-jest.mock("../files/WorkspaceFileIcon", () => ({
+jest.mock("../../components/WorkspaceFileIcon", () => ({
   WorkspaceFileIcon: () => null,
 }));
 jest.mock("react-native-safe-area-context", () => ({

@@ -2,7 +2,7 @@ import { useEffect, type RefObject } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { AuthUser } from "@opencuria/client/types/account";
-import { isUnreachable, watchNetwork } from "../offline/connectivity";
+import { isUnreachable, watchNetwork } from "../../offline/connectivity";
 
 /** Offline, reconnecting is tried after these delays (the last one repeats). */
 export const RECONNECT_DELAYS_MS = [5_000, 10_000, 20_000, 30_000, 60_000];

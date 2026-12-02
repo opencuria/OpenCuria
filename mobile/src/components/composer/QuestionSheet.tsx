@@ -24,7 +24,7 @@ import { Button } from "../../ui/controls";
 import { NativeOption, OPTION_ROW } from "../../ui/selection";
 import { useTheme } from "../../ui/theme";
 
-import type { ComposerGates } from "./ComposerSheets";
+import type { ComposerGates } from "./ComposerSheets.types";
 import { SheetHeader, settle, sheetStyles, usePage } from "./SheetHeader";
 
 interface QuestionDrafts {

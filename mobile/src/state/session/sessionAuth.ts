@@ -1,11 +1,11 @@
 import { useCallback, useRef } from "react";
 import { createClient, type OpenCuriaClient } from "@opencuria/client/client";
 import type { AuthUser, TokenPair } from "@opencuria/client/types/account";
-import { appScope } from "../apps/appPresentation";
-import { offlineStore } from "../offline/offlineStore";
-import { clearVoiceClips } from "../voice/voiceClipStore";
-import type { NativeAuthSession } from "../platform/storage";
-import { errorMessage } from "../ui/formStates";
+import { appScope } from "./accountScope";
+import { offlineStore } from "../../offline/offlineStore";
+import { clearVoiceClips } from "../../voice/voiceClipStore";
+import type { NativeAuthSession } from "../../platform/storage";
+import { errorMessage } from "../errors";
 import { normalizeServerUrl } from "./serverConfig";
 import { savedSession, type SessionHandles } from "./sessionState";
 

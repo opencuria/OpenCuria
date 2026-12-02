@@ -3,7 +3,7 @@ import { AppRegistry } from "react-native";
 import {
   APP_COMPANION_COMPONENT,
   AppCompanionRoot,
-} from "./src/apps/companion/AppCompanionRoot";
+} from "./src/screens/AppCompanionRoot";
 
 // The companion drawn over an open app (`modules/opencuria-app-runtime`).
 AppRegistry.registerComponent(APP_COMPANION_COMPONENT, () => AppCompanionRoot);

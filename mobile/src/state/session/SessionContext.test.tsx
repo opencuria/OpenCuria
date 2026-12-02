@@ -19,12 +19,12 @@ const mockStore = {
   account: jest.fn(() => mockSaved),
   clear: jest.fn(),
 };
-jest.mock("../offline/offlineStore", () => ({
+jest.mock("../../offline/offlineStore", () => ({
   offlineStore: () => mockStore,
 }));
 const mockNetwork = new Set<(connected: boolean) => void>();
-jest.mock("../offline/connectivity", () => ({
-  ...jest.requireActual("../offline/connectivity"),
+jest.mock("../../offline/connectivity", () => ({
+  ...jest.requireActual("../../offline/connectivity"),
   watchNetwork: (listener: (connected: boolean) => void) => {
     mockNetwork.add(listener);
     return () => mockNetwork.delete(listener);

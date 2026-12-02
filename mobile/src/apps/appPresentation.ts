@@ -1,5 +1,5 @@
 import type { PublishedApp } from "@opencuria/client/types/apps";
-import { describeServerUrl } from "../screens/serverConfig";
+import { scopeServerLabel } from "../state/session/accountScope";
 import type { InstalledApp } from "./appInstaller";
 
 export type AppPlatform = "android" | "ios";
@@ -36,21 +36,6 @@ export interface AppRow {
 export function sdkMajor(version: string | null | undefined): number | null {
   const major = Number.parseInt(String(version ?? ""), 10);
   return Number.isFinite(major) ? major : null;
-}
-
-/** The server, organization and user an install belongs to. */
-export function appScope(
-  serverUrl: string,
-  organizationId: string | null | undefined,
-  userId: string | number | null | undefined,
-): string {
-  return `${serverUrl}|${organizationId ?? ""}|${userId ?? ""}`;
-}
-
-/** The server of an {@link appScope}, as people know it: "curia.example". */
-export function scopeServerLabel(scope: string): string {
-  const api = scope.split("|").slice(0, -2).join("|");
-  return describeServerUrl(api.replace(/\/api\/v1$/, "")) || "another server";
 }
 
 function publishedState(

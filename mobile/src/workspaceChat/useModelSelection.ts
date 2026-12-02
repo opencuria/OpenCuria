@@ -18,7 +18,7 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import {
   modelSheetEngines,
   type ModelSheetEngine,
-} from "../../components/ModelSheet";
+} from "../components/ModelSheet";
 
 /**
  * Engine, mode, model, effort and skills of the composer. An open chat shows

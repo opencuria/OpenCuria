@@ -14,7 +14,7 @@ import type { MentionCandidate } from "@opencuria/chat-core/harnessMentions";
 import { QUESTION_MULTI_SELECT_SEPARATOR as NUL } from "@opencuria/chat-core/harnessQuestion";
 import { ChatComposer } from "./ChatComposer";
 import { ChatLayout, useChatLayout } from "../ChatLayout";
-import type { ComposerGates } from "./ComposerSheets";
+import type { ComposerGates } from "./ComposerSheets.types";
 import { ThemeProvider } from "../../ui/theme";
 
 jest.mock("lucide-react-native", () => {

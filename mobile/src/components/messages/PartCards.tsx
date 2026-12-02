@@ -12,13 +12,13 @@ import {
 } from "lucide-react-native";
 import type { HarnessPart, HarnessTodo } from "@opencuria/chat-core/harness";
 import type { ToolAttachment } from "@opencuria/chat-core/harnessAttachments";
-import { type PublishedAppReference } from "@opencuria/chat-core/publishedApps";
+import type { PublishedAppReference } from "@opencuria/chat-core/publishedApps";
 import { useTheme } from "../../ui/theme";
 import { NativeAction } from "../../ui/controls";
 import { ChatMarkdown } from "../ChatMarkdown";
 
 import { MentionImage } from "./PromptBubble";
-import { PartDetailProps } from "./ActivityBlocks";
+import type { PartDetailProps } from "./ChatMessages.types";
 import { PublishedAppContext, styles } from "./transcriptShared";
 
 /** A tool's picture inline; other files open in the file viewer. */

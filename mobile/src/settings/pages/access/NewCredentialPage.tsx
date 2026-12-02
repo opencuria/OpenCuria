@@ -3,7 +3,7 @@ import { Linking } from "react-native";
 import type { NativeFormSection } from "../../../ui/NativeForm.types";
 import { showToast } from "../../../ui/toast";
 import { useResource } from "../../resources";
-import { errorMessage } from "../../../ui/formStates";
+import { errorMessage } from "../../../state/errors";
 import { loadFailure } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";
 import { SettingsPage } from "../../SettingsPage";

@@ -4,11 +4,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import { rejectHaptic } from "../ui/haptics";
+import { rejectHaptic } from "../platform/haptics";
 import { ThemeProvider } from "../ui/theme";
 import { LoginScreen } from "./LoginScreen";
 import { LoginStage } from "./LoginStage";
-import { useSession } from "./SessionContext";
+import { useSession } from "../state/session/SessionContext";
 
 jest.mock(
   "lucide-react-native",
@@ -18,11 +18,11 @@ jest.mock("react-native-safe-area-context", () => ({
   ...jest.requireActual("react-native-safe-area-context"),
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
-jest.mock("./SessionContext", () => ({
-  ...jest.requireActual("./SessionContext"),
+jest.mock("../state/session/SessionContext", () => ({
+  ...jest.requireActual("../state/session/SessionContext"),
   useSession: jest.fn(),
 }));
-jest.mock("../ui/haptics", () => ({ rejectHaptic: jest.fn() }));
+jest.mock("../platform/haptics", () => ({ rejectHaptic: jest.fn() }));
 jest.mock("./LoginStage", () => ({
   STAGE_GROUND: "#0B0A14",
   LoginStage: jest.fn(() => null),

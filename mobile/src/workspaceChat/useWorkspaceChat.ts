@@ -13,22 +13,22 @@ import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import { isNewChatModelMissing } from "@opencuria/chat-core/harnessModels";
 import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
 import type { Workspace } from "@opencuria/client/types/workspaces";
-import type { ComposerAttachment } from "../../components/composer/ChatComposer";
-import { subagentHeader } from "../../components/subagentHeader";
-import { appScope } from "../../apps/appPresentation";
-import type { NotificationTarget } from "../../notifications/target";
-import { offlineStore } from "../../offline/offlineStore";
+import type { ComposerAttachment } from "../platform/pickers";
+import { subagentHeader } from "../components/subagentHeader";
+import { appScope } from "../state/session/accountScope";
+import type { NotificationTarget } from "../notifications/target";
+import { offlineStore } from "../offline/offlineStore";
 import {
   SavedChatView,
   SavedChatWriter,
   conversationFromSession,
-} from "../../offline/savedChats";
-import { useSession } from "../../screens/SessionContext";
-import { errorMessage } from "../../ui/formStates";
-import { useVoiceDictation } from "../../voice/useVoiceDictation";
-import { ChatController } from "../chat/chatController";
-import type { ChatControllerSnapshot } from "../chat/chatSnapshot";
-import { useChatDraft } from "../useChatDraft";
+} from "../offline/savedChats";
+import { useSession } from "../state/session/SessionContext";
+import { errorMessage } from "../state/errors";
+import { useVoiceDictation } from "../voice/useVoiceDictation";
+import { ChatController } from "../state/chat/chatController";
+import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
+import { useChatDraft } from "../state/useChatDraft";
 import { useChatCatalogs } from "./useChatCatalogs";
 import { useChatComposer } from "./useChatComposer";
 import { useChatMedia } from "./useChatMedia";

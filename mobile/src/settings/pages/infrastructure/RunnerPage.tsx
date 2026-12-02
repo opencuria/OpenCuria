@@ -13,7 +13,7 @@ import { errorRows } from "../../../ui/formStates";
 import { showToast } from "../../../ui/toast";
 import { count, formatRelative } from "../../format";
 import { useResource } from "../../resources";
-import { errorMessage } from "../../../ui/formStates";
+import { errorMessage } from "../../../state/errors";
 import { route } from "../../routes";
 import { loadFailure } from "../../sections";
 import { useSettings, useSettingsNavigation } from "../../SettingsContext";

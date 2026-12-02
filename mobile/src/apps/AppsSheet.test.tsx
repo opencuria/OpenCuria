@@ -11,7 +11,8 @@ import type { AppManifest, PublishedApp } from "@opencuria/client/types/apps";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ThemeProvider } from "../ui/theme";
 import type { AppInstaller, InstalledApp } from "./appInstaller";
-import { appRows, appScope } from "./appPresentation";
+import { appRows } from "./appPresentation";
+import { appScope } from "../state/session/accountScope";
 import { AppsSheet } from "./AppsSheet";
 import { useApps, type AppsState } from "./useApps";
 

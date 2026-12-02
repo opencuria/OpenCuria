@@ -60,7 +60,7 @@ jest.mock("expo-file-system", () => ({
 let mockIds = 0;
 // Each recording takes an id first, then its saved clip one.
 jest.mock("expo-crypto", () => ({ randomUUID: () => `id-${++mockIds}` }));
-jest.mock("../ui/haptics", () => ({ lightTapHaptic: jest.fn() }));
+jest.mock("../platform/haptics", () => ({ lightTapHaptic: jest.fn() }));
 
 const mockNetwork = {
   online: true,

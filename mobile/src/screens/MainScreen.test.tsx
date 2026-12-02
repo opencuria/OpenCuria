@@ -15,7 +15,7 @@ import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
-import { useSession } from "./SessionContext";
+import { useSession } from "../state/session/SessionContext";
 import type { NotificationState } from "../notifications/controller";
 
 const mockNotificationState: NotificationState = {
@@ -165,8 +165,8 @@ jest.mock(
 jest.mock("../state/chat/chatController", () => ({
   ChatController: jest.fn(() => mockController),
 }));
-jest.mock("../screens/SessionContext", () => ({
-  ...jest.requireActual("../screens/SessionContext"),
+jest.mock("../state/session/SessionContext", () => ({
+  ...jest.requireActual("../state/session/SessionContext"),
   useSession: jest.fn(),
 }));
 function mockComponents() {

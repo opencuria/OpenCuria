@@ -9,7 +9,7 @@ import {
 } from "@expo/ui/jetpack-compose";
 import { fillMaxSize } from "@expo/ui/jetpack-compose/modifiers";
 import type { NativeContextMenuProps } from "./ContextMenu.types";
-import { gestureThresholdHaptic } from "./haptics";
+import { gestureThresholdHaptic } from "../platform/haptics";
 import { useTheme } from "./theme";
 
 /** How far open content grows on each side, as iOS lifts it, at most 5 %. */

@@ -4,7 +4,7 @@ import {
   type ProviderAccountInput,
 } from "@opencuria/chat-core/providerAccounts";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import { errorMessage } from "../../../ui/formStates";
+import { errorMessage } from "../../../state/errors";
 
 export interface ChatGptLogin {
   /** A device code is shown and the server is polled. */

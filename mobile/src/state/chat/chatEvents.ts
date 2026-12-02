@@ -27,7 +27,7 @@ import {
   cloneMessage,
   sortHarnessParts,
 } from "@opencuria/chat-core/harnessSnapshots";
-import { type OpenCuriaClient } from "@opencuria/client/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import { cloneTodo, freezeMessages } from "./chatSnapshot";
 import type { ChatControllerOptions } from "./chatStore";
 import { ChatSync } from "./chatSync";

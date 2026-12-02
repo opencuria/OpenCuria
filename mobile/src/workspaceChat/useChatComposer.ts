@@ -28,20 +28,18 @@ import {
 } from "@opencuria/chat-core/sendLater";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
-import type {
-  ComposerAttachment,
-  ComposerSubmission,
-} from "../../components/composer/ChatComposer";
+import type { ComposerAttachment } from "../platform/pickers";
+import type { ComposerSubmission } from "../components/composer/ChatComposer.types";
 import type {
   ComposerNotice,
   ComposerQueue,
-} from "../../components/composer/ComposerSheets";
-import { uploadAttachments } from "../../platform/pickers";
-import { errorMessage } from "../../ui/formStates";
-import { showToast } from "../../ui/toast";
-import type { ChatController } from "../chat/chatController";
-import type { ChatControllerSnapshot } from "../chat/chatSnapshot";
-import type { DraftFollowRule } from "../useChatDraft";
+} from "../components/composer/ComposerSheets.types";
+import { uploadAttachments } from "../platform/pickers";
+import { errorMessage } from "../state/errors";
+import { showToast } from "../ui/toast";
+import type { ChatController } from "../state/chat/chatController";
+import type { ChatControllerSnapshot } from "../state/chat/chatSnapshot";
+import type { DraftFollowRule } from "../state/useChatDraft";
 
 /** A sent prompt edited in the composer; the chat's own draft waits meanwhile. */
 interface PromptEdit {

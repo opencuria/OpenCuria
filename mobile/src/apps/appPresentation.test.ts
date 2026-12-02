@@ -4,11 +4,11 @@ import type { InstalledApp } from "./appInstaller";
 import {
   appActionTitle,
   appRows,
-  appScope,
   appSections,
   appSubtitle,
   pendingAppCount,
 } from "./appPresentation";
+import { appScope } from "../state/session/accountScope";
 
 const SCOPE = appScope("https://curia", "org", 1);
 

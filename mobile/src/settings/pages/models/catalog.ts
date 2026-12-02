@@ -5,7 +5,7 @@ import {
   type ProviderModel,
 } from "@opencuria/chat-core/harnessModels";
 import { ApiRequestError } from "@opencuria/client/api";
-import { type OpenCuriaClient } from "@opencuria/client/client";
+import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ProviderConfig } from "@opencuria/client/types/harness";
 import type { NativeFormOptionGroup } from "../../../ui/NativeForm.types";
 import type { SettingsChoice } from "../../SettingsContext";

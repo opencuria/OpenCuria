@@ -10,7 +10,7 @@ import { gateSourceLabel } from "@opencuria/chat-core/harnessSubtaskActivity";
 import { Button } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
 
-import type { ComposerGates } from "./ComposerSheets";
+import type { ComposerGates } from "./ComposerSheets.types";
 import { SheetHeader, settle, sheetStyles, usePage } from "./SheetHeader";
 
 export function PermissionSheet({

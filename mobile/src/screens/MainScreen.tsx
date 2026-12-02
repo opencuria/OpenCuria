@@ -4,12 +4,12 @@ import { KeyboardController } from "react-native-keyboard-controller";
 
 import { isModelProviderConnected } from "@opencuria/chat-core/workspaceSetup";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
-import { WorkspaceChatView } from "../components/WorkspaceChatView";
+import { WorkspaceChatView } from "../workspaceChat/WorkspaceChatView";
 import { Drawer } from "../ui/Drawer";
 import type { NativeMenuAction } from "../ui/NativeMenu";
 import { WorkspaceSidebar } from "../components/WorkspaceSidebar";
 import { useTheme } from "../ui/theme";
-import { useSession } from "./SessionContext";
+import { useSession } from "../state/session/SessionContext";
 import { useNotifications } from "../notifications/NotificationContext";
 import { setViewedNotificationSession } from "../notifications/native";
 import { WorkspaceToolsSheet } from "../tools/WorkspaceToolsSheet";
@@ -36,9 +36,9 @@ import { useSavedChatCleanup } from "../offline/useSavedChatCleanup";
 import { SettingsScreen } from "../settings/SettingsScreen";
 import { releaseGitControllers } from "../tools/git/gitController";
 import { releaseTerminalSessions } from "../tools/terminal/terminalSession";
-import { useWorkspaceChat } from "../state/workspaceChat/useWorkspaceChat";
-import { HIDDEN_WORKSPACE_STATES } from "../state/workspaceChat/useWorkspaceOverview";
-import { errorMessage } from "../ui/formStates";
+import { useWorkspaceChat } from "../workspaceChat/useWorkspaceChat";
+import { HIDDEN_WORKSPACE_STATES } from "../workspaceChat/useWorkspaceOverview";
+import { errorMessage } from "../state/errors";
 
 /** Sheets that stay open offline; every other sheet needs the server. */
 const OFFLINE_SHEETS = new Set(["drawer", "apps"]);

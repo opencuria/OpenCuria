@@ -20,7 +20,15 @@ import { PromptImages } from "../PromptContent";
 import { PromptFlight } from "../PromptFlight";
 import { promptLayout } from "../promptBlocks";
 
-import { ChatMessagesProps } from "./ChatMessages";
+import type {
+  CopyMessage,
+  EditMessage,
+  ForkMessage,
+  OpenFile,
+  OpenSubtask,
+  RequestPartDetail,
+} from "./ChatMessages.types";
+import type { ChatMediaResolver } from "../useWorkspaceMedia";
 import { PromptBubble, UserMessageContent } from "./PromptBubble";
 import { BlockView } from "./ActivityBlocks";
 import { PublishedAppBlock, TodoCard } from "./PartCards";
@@ -32,17 +40,16 @@ import {
   styles,
 } from "./transcriptShared";
 
-interface MessageRowProps extends Omit<
-  ChatMessagesProps,
-  | "messages"
-  | "sessions"
-  | "todos"
-  | "busy"
-  | "loading"
-  | "streamingMessageId"
-  | "testID"
-> {
+interface MessageRowProps {
   message: HarnessMessage;
+  disabled?: boolean;
+  resolveMedia?: ChatMediaResolver;
+  onEdit?: EditMessage;
+  onFork?: ForkMessage;
+  onCopy?: CopyMessage;
+  onOpenSubtask?: OpenSubtask;
+  onRequestPartDetail?: RequestPartDetail;
+  onOpenFile?: OpenFile;
   streaming: boolean;
   mediaVisible: boolean;
   mediaScopeKey?: string | number;
