@@ -74,19 +74,19 @@ EXCEPTIONS: tuple[SizeException, ...] = (
         "Upstream native sources and headers (highlights, simde, libghostty).",
     ),
     SizeException(
-        "backend/common/generated/realtime_runner.py",
+        "backend/common/generated/**",
+        "generated contract",
+        "Written from contracts/realtime/*.schema.json; edit the schema.",
+    ),
+    SizeException(
+        "runner/src/generated/**",
         "generated contract",
         "Written from contracts/realtime/runner.schema.json; edit the schema.",
     ),
     SizeException(
-        "runner/src/generated/realtime_runner.py",
+        "packages/chat-core/src/generated/**",
         "generated contract",
-        "Written from contracts/realtime/runner.schema.json; edit the schema.",
-    ),
-    SizeException(
-        "packages/chat-core/src/generated/openapi.ts",
-        "generated contract",
-        "Written by openapi-typescript from contracts/openapi.json.",
+        "Written from contracts/openapi.json and contracts/realtime; edit those.",
     ),
     SizeException(
         "backend/apps/harness/migrations/0001_initial.py",

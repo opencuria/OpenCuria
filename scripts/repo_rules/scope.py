@@ -3,6 +3,10 @@
 The word ban and the suppression budget skip these files; the file size budget
 accepts an oversized file of this list only through its own exception list.
 Every entry must match at least one tracked file, so the list cannot go stale.
+
+Generated contract modules are listed per output directory instead of the
+``**/generated/**`` glob of ruff.toml, ESLint, Prettier and knip: that glob also
+matches the hand-written drift tests under ``tests/generated/``.
 """
 
 from __future__ import annotations
@@ -66,17 +70,17 @@ OUT_OF_SCOPE: tuple[ScopeEntry, ...] = (
         "REST contract exported by `python manage.py export_openapi` (backend).",
     ),
     ScopeEntry(
-        "backend/common/generated/realtime_*.py",
+        "backend/common/generated/**",
         "generated",
         "Realtime contract modules written by scripts/contracts/realtime.py.",
     ),
     ScopeEntry(
-        "runner/src/generated/realtime_*.py",
+        "runner/src/generated/**",
         "generated",
         "Realtime contract modules written by scripts/contracts/realtime.py.",
     ),
     ScopeEntry(
-        "packages/chat-core/src/generated/*.ts",
+        "packages/chat-core/src/generated/**",
         "generated",
         "Client contract types written by scripts/contracts from contracts/.",
     ),

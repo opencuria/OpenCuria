@@ -6,6 +6,10 @@ def test_generated_and_vendored_files_are_out_of_scope():
     assert not in_scope("backend/apps/runners/migrations/0007_workspace_state.py")
     assert not in_scope("mobile/modules/opencuria-terminal/Vendor/libghostty/x.h")
     assert not in_scope("packages/computer-use/third_party/NODE-LICENSE.txt")
+    assert not in_scope("contracts/openapi.json")
+    assert not in_scope("backend/common/generated/realtime_runner.py")
+    assert not in_scope("runner/src/generated/__init__.py")
+    assert not in_scope("packages/chat-core/src/generated/realtimeFrontend.ts")
 
 
 def test_hand_written_files_are_in_scope():
@@ -13,6 +17,12 @@ def test_hand_written_files_are_in_scope():
     assert in_scope("backend/apps/runners/migrations/__init__.py")
     assert in_scope("mobile/src/screens/MainScreen.tsx")
     assert in_scope("packages/computer-use/src/server.ts")
+
+
+def test_drift_tests_next_to_generated_modules_are_hand_written():
+    assert in_scope("backend/common/tests/generated/test_realtime_runner.py")
+    assert in_scope("runner/tests/generated/test_realtime_runner.py")
+    assert in_scope("contracts/realtime/runner.schema.json")
 
 
 def test_entries_need_a_known_kind_a_reason_and_a_tracked_file():
