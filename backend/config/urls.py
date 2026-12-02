@@ -5,8 +5,8 @@ URL configuration for opencuria backend.
 from __future__ import annotations
 
 from django.contrib import admin
+from django.http import HttpRequest
 from django.urls import path
-from ninja import NinjaAPI
 
 from apps.accounts.api import auth_router
 from apps.accounts.api_auth import APIKeyBearer, APIKeyInHeader, JWTAuth
@@ -47,8 +47,10 @@ from apps.runners.api.workspaces import workspace_router
 from apps.scheduled_tasks.api import scheduled_task_router
 from apps.workspace_files.api import workspace_file_router
 from common.exceptions import InvalidRequestError, ServiceUnavailableError
+from common.schemas import HealthOut
+from config.openapi import ContractNinjaAPI
 
-api = NinjaAPI(
+api = ContractNinjaAPI(
     title="opencuria API",
     version="1.0.0",
     urls_namespace="api",
@@ -77,10 +79,10 @@ def invalid_request(request, exc: InvalidRequestError):
 # ---------------------------------------------------------------------------
 
 
-@api.get("/health/", auth=None, tags=["health"])
-def health_check(request):
-    """Simple health check endpoint for load balancers and monitoring."""
-    return {"status": "ok"}
+@api.get("/health/", auth=None, tags=["health"], response=HealthOut)
+def health_check(request: HttpRequest) -> HealthOut:  # noqa: ARG001 -- Ninja view
+    """Answer load balancers and monitoring that the API is up."""
+    return HealthOut(status="ok")
 
 
 api.add_router("/auth/", auth_router)

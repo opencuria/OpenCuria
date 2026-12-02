@@ -46,8 +46,9 @@ django-cors-headers>=4.0,<5.0
 # Static files
 whitenoise>=6.0,<7.0
 
-# Settings & Environment
+# Settings & Environment; pydantic-core: JSON Schema hook types (config.openapi)
 pydantic>=2.4,<3.0
+pydantic-core>=2.14,<3.0
 
 # typing.override for Python 3.11 (overrides of framework and protocol methods)
 typing_extensions>=4.4,<5.0
