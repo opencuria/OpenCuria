@@ -1,6 +1,6 @@
 export type WorkspaceFileKind = "image" | "video" | "text" | "binary";
 
-export const WORKSPACE_ROOT = "/workspace";
+const WORKSPACE_ROOT = "/workspace";
 
 const REMOTE_DEST_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 

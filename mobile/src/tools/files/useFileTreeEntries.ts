@@ -5,11 +5,11 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ProjectEntry } from "./fileTree";
 import { errorMessage } from "../../state/errors";
 
-export const WORKSPACE_ROOT = "/workspace";
+const WORKSPACE_ROOT = "/workspace";
 const SEARCH_DEBOUNCE_MS = 200;
 
 /** Workspace-relative path (no leading slash) of an absolute workspace path. */
-export function relativeWorkspacePath(
+function relativeWorkspacePath(
   path: string,
   root = WORKSPACE_ROOT,
 ): string | null {

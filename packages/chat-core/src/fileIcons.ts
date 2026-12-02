@@ -13,8 +13,8 @@
  */
 
 export const DEFAULT_FILE_ICON = "file";
-export const DEFAULT_FOLDER_ICON = "folder";
-export const DEFAULT_FOLDER_OPEN_ICON = "folder-open";
+const DEFAULT_FOLDER_ICON = "folder";
+const DEFAULT_FOLDER_OPEN_ICON = "folder-open";
 
 /** Basename (lower-cased) → bundled SVG key (without `.svg`). */
 const FILE_NAME_ICONS: Record<string, string> = {
@@ -300,7 +300,7 @@ export interface FileIconTarget {
 }
 
 /** Last path segment, ignoring trailing slashes. */
-export function basenameOf(path: string): string {
+function basenameOf(path: string): string {
   const trimmed = path.replace(/\/+$/, "");
   if (!trimmed) return "";
   const slash = trimmed.lastIndexOf("/");
@@ -399,7 +399,7 @@ export function resolveFileIconKey(target: FileIconTarget): string {
 }
 
 /** Resolve a folder to its bundled SVG key (includes `-open` when expanded). */
-export function resolveFolderIconKey(target: FileIconTarget): string {
+function resolveFolderIconKey(target: FileIconTarget): string {
   const base = displayName(target);
   const lower = base.toLowerCase();
   const folderBase = (lower && FOLDER_NAME_ICONS[lower]) || DEFAULT_FOLDER_ICON;
@@ -417,7 +417,10 @@ export function resolveWorkspaceIconKey(target: FileIconTarget): string {
   return resolveFileIconKey(target);
 }
 
-/** Every key the resolvers can return; bundles ship exactly these SVGs. */
+/**
+ * Every key the resolvers can return; bundles ship exactly these SVGs.
+ * @internal Exported for mobile/scripts/generate-file-icons.mjs.
+ */
 export const WORKSPACE_ICON_KEYS: readonly string[] = [
   ...new Set([
     DEFAULT_FILE_ICON,

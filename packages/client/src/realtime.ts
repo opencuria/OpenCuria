@@ -75,9 +75,7 @@ export interface RealtimeEventMap {
   };
 }
 
-export type SocketAuth = (
-  callback: (data: Record<string, string>) => void,
-) => void;
+type SocketAuth = (callback: (data: Record<string, string>) => void) => void;
 
 /** Small Socket.IO subset that also permits deterministic mock sockets in tests. */
 export interface RealtimeSocket {

@@ -12,7 +12,7 @@ export interface VoiceSettings {
 }
 
 /** A phrase and its interval relative to the recording's start. */
-export interface VoiceSegment {
+interface VoiceSegment {
   start_ms: number;
   end_ms: number;
   text: string;
@@ -43,7 +43,7 @@ export interface VoiceTranscribeInput {
  * Original image pixels, a recorded desktop or app frame, or a text file
  * (`width` columns, `height` lines) a pointer refers to.
  */
-export interface VoicePointerTarget {
+interface VoicePointerTarget {
   kind: "image" | "desktop" | "app" | "file";
   path: string;
   width: number;
@@ -51,7 +51,7 @@ export interface VoicePointerTarget {
 }
 
 /** The app control or file line under a finger (`@opencuria/chat-core/visualRecording`). */
-export interface VoicePointerElement {
+interface VoicePointerElement {
   role?: string;
   label?: string;
   text?: string;
@@ -61,7 +61,7 @@ export interface VoicePointerElement {
   bounds?: [number, number, number, number];
 }
 
-export interface VoicePointer {
+interface VoicePointer {
   t_ms: number;
   event: "move" | "down" | "up" | "leave";
   x: number | null;
@@ -73,7 +73,7 @@ export interface VoicePointer {
 }
 
 /** What part of an image or file was on screen from `t_ms` on. */
-export interface VoiceView {
+interface VoiceView {
   t_ms: number;
   /** Null once the user went back from it. */
   target: VoicePointerTarget | null;
@@ -84,7 +84,7 @@ export interface VoiceView {
 }
 
 /** A log line, error or backend request of an app recording. */
-export interface VoiceAppEvent {
+interface VoiceAppEvent {
   t_ms: number;
   kind: "log" | "error" | "network";
   level?: "debug" | "info" | "warn" | "error";

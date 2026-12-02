@@ -61,7 +61,7 @@ export function generalErrors(errors: string[]): string[] {
 }
 
 /** Extract `credential.KEY` references from a value. */
-export function referencedPlaceholderKeys(value: string): string[] {
+function referencedPlaceholderKeys(value: string): string[] {
   return [...value.matchAll(SUPPORTED_PLACEHOLDER)].map((match) => match[1]!);
 }
 

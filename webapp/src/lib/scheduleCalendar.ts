@@ -20,14 +20,14 @@ import {
 
 export const MINUTES_PER_DAY = 24 * 60
 /** Shortest drawn event; used for overlap layout so chips never cover each other. */
-export const MIN_EVENT_MINUTES = 30
+const MIN_EVENT_MINUTES = 30
 /** Runs closer than a drawn chip merge into one series band. */
 const SERIES_GAP_MINUTES = MIN_EVENT_MINUTES
 const SERIES_MIN_RUNS = 3
 /** `--git-branch-N` theme colors, ordered for contrast; red last (reads as failure). */
 const WORKSPACE_PALETTE = [1, 2, 5, 4, 3, 7, 8, 6]
 
-export type CalendarEntryKind = 'planned' | 'run'
+type CalendarEntryKind = 'planned' | 'run'
 
 export interface CalendarOccurrence {
   taskId: string
@@ -65,6 +65,7 @@ export type SchedulePatch = Pick<
  */
 export type CalendarDay = Date
 
+/** @internal Exported for its tests. */
 export function calendarDay(year: number, month: number, day: number): CalendarDay {
   return new Date(Date.UTC(year, month - 1, day))
 }
@@ -146,7 +147,7 @@ export function formatWeekLabel(start: CalendarDay, end: CalendarDay): string {
 }
 
 /** Five-field cron equivalent of a recurring stored schedule. */
-export function taskCronExpression(task: ScheduleFields): string {
+function taskCronExpression(task: ScheduleFields): string {
   if (task.recurrence === 'cron') return task.cron_expression ?? ''
   return scheduleDraftToCron(scheduleDraftFromTask(task))
 }
@@ -209,7 +210,7 @@ export function isSeries(block: Pick<CalendarBlock, 'occurrences'>): boolean {
  * Layout for one day (mutates `blocks`): series are background bands, single
  * runs sit on top; each layer splits overlapping items into columns.
  */
-export function layoutDayBlocks(blocks: CalendarBlock[]): CalendarBlock[] {
+function layoutDayBlocks(blocks: CalendarBlock[]): CalendarBlock[] {
   const series = layoutColumns(blocks.filter(isSeries))
   const singles = layoutColumns(blocks.filter((block) => !isSeries(block)))
   for (const single of singles) {

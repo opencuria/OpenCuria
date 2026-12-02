@@ -15,12 +15,12 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 
 const MEBIBYTE = 1024 * 1024;
 /** LRU budget for media that is not on screen. */
-export const MEDIA_CACHE_MAX_BYTES = 32 * MEBIBYTE;
+const MEDIA_CACHE_MAX_BYTES = 32 * MEBIBYTE;
 /**
  * Absolute cap, including media on screen and the open document: one file
  * of the largest transferable size fits beside the LRU budget.
  */
-export const MEDIA_CACHE_HARD_MAX_BYTES =
+const MEDIA_CACHE_HARD_MAX_BYTES =
   FILE_TRANSFER_MAX_BYTES + MEDIA_CACHE_MAX_BYTES;
 const MAX_CONCURRENT_TRANSFERS = 2;
 const ROOT_NAME = "opencuria";
@@ -35,6 +35,7 @@ const PERMANENT_ERROR_CODES = new Set([
   "disposed",
 ]);
 
+/** @internal Exported for its tests. */
 export class NativeMediaError extends Error {
   readonly code: string;
 
@@ -579,7 +580,7 @@ export class MediaCache {
  * Validate a literal file path. Markdown URLs are decoded once where they are
  * parsed, so `%`, `#` and `?` here are part of the file name.
  */
-export function validateWorkspaceMediaPath(path: string): string {
+function validateWorkspaceMediaPath(path: string): string {
   if (typeof path !== "string" || !path.trim()) {
     throw new NativeMediaError("Invalid workspace file path.", "invalid_path");
   }

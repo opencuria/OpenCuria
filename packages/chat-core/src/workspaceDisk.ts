@@ -7,9 +7,9 @@ export interface WorkspaceDiskUsageInput {
 }
 
 /** Share in use from which a resource counts as almost exhausted. */
-export const USAGE_WARNING_PERCENT = 90;
+const USAGE_WARNING_PERCENT = 90;
 /** Share in use from which writes or allocations are about to fail. */
-export const USAGE_CRITICAL_PERCENT = 97;
+const USAGE_CRITICAL_PERCENT = 97;
 /** Running workspaces report every minute; older values are labelled with their age. */
 const STALE_AFTER_MS = 5 * 60 * 1000;
 
@@ -31,14 +31,17 @@ export function usageLevel(percent: number): UsageLevel {
   return "ok";
 }
 
-/** Share of usable space in use (0–100); reserved blocks count as unavailable. */
+/**
+ * Share of usable space in use (0–100); reserved blocks count as unavailable.
+ * @internal Exported for its tests.
+ */
 export function diskUsagePercent(usage: WorkspaceDiskUsageInput): number {
   const capacity = usage.used_bytes + usage.free_bytes;
   if (capacity <= 0) return 0;
   return Math.min(100, Math.max(0, (usage.used_bytes / capacity) * 100));
 }
 
-export function diskLevel(usage: WorkspaceDiskUsageInput): UsageLevel {
+function diskLevel(usage: WorkspaceDiskUsageInput): UsageLevel {
   return usageLevel(diskUsagePercent(usage));
 }
 

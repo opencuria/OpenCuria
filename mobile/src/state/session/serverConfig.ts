@@ -69,6 +69,7 @@ export function describeServerUrl(serverUrl: string): string {
  * (mDNS) and unqualified names such as `http://nas:8000`. This is the same set
  * iOS allows through `NSAllowsLocalNetworking`. Android cannot scope cleartext
  * traffic to IP ranges, so this check is what keeps public hosts on HTTPS.
+ * @internal Exported for its tests.
  */
 export function isLocalNetworkHost(hostname: string): boolean {
   const host = hostname.toLowerCase();

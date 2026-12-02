@@ -10,7 +10,7 @@ import {
  */
 
 /** A piece of the shown text and the draft range it stands for. */
-export interface DisplayPiece {
+interface DisplayPiece {
   segment: ComposerSegment;
   /** What the field shows for the segment. */
   text: string;
@@ -48,7 +48,7 @@ export function shortFileName(name: string, limit = NAME_LIMIT): string {
 }
 
 /** Shown label of a mention; agents read as typed. */
-export function mentionLabel(segment: ComposerSegment): string {
+function mentionLabel(segment: ComposerSegment): string {
   if (segment.kind === "file") return shortFileName(segment.name);
   return segment.kind === "agent" ? segment.raw : segment.text;
 }
@@ -82,6 +82,7 @@ function pieceAt(
 /**
  * A shown offset in the draft. Offsets inside a mention snap to the nearer
  * edge, or to `bias` when given: the caret never sits inside a chip.
+ * @internal Exported for its tests.
  */
 export function draftOffset(
   display: ComposerDisplay,

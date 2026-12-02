@@ -74,7 +74,7 @@ export interface VmSystemMetrics {
   disk_total_bytes: number;
 }
 
-export type DeletionTargetType =
+type DeletionTargetType =
   | "image"
   | "assignment"
   | "definition"

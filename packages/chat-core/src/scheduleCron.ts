@@ -17,8 +17,8 @@ export interface CronSpec {
   monthRestricted: boolean;
 }
 
-export const MAX_CRON_EXPRESSIONS = 32;
-export const MAX_CRON_LENGTH = 1000;
+const MAX_CRON_EXPRESSIONS = 32;
+const MAX_CRON_LENGTH = 1000;
 const SEARCH_DAYS = 366 * 9;
 
 const MONTH_NAMES = [

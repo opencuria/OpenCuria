@@ -20,7 +20,7 @@ import type { MentionCandidate } from "./harnessMentions";
  * Only the topmost sheet is interactive; lower sheets render as
  * non-interactive peek edges, iOS sheet-stack style.
  */
-export type ComposerSheetKind =
+type ComposerSheetKind =
   | "mention"
   | "question"
   | "permission"
@@ -78,7 +78,7 @@ export function runNotice(
   return null;
 }
 
-export interface MentionSheetState {
+interface MentionSheetState {
   candidates: MentionCandidate[];
   /** Keyboard-highlighted candidate; -1 when the client has no highlight. */
   activeIndex: number;

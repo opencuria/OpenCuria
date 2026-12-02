@@ -14,7 +14,7 @@ export function imageMentionMarkdown(path: string, name: string): string {
 }
 
 /** Pictures of a Markdown text in reading order; videos stay inline. */
-export function markdownImages(markdown: string): MarkdownMedia[] {
+function markdownImages(markdown: string): MarkdownMedia[] {
   return splitMarkdownMedia(markdown).flatMap((piece) =>
     piece.kind === "media" && piece.media.kind === "image" ? [piece.media] : [],
   );

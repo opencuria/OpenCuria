@@ -28,7 +28,7 @@ export function groupPermissions(
  * permissions grants all that exist at that moment, and the server then
  * lists them all, so a key holding every available permission counts too.
  */
-export function hasFullAccess(
+function hasFullAccess(
   permissions: string[],
   available: ApiKeyPermission[] | undefined,
 ): boolean {
@@ -50,7 +50,7 @@ export function accessSummary(
 }
 
 /** Expired keys are rejected even while they are still active. */
-export function isExpired(key: ApiKey, now = Date.now()): boolean {
+function isExpired(key: ApiKey, now = Date.now()): boolean {
   return Boolean(key.expires_at && new Date(key.expires_at).getTime() <= now);
 }
 

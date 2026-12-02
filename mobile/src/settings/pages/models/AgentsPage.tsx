@@ -46,7 +46,7 @@ interface ComputerUseForm {
 }
 
 /** A whole number within the bounds, or `null`. */
-export function parseBoundedInteger(
+function parseBoundedInteger(
   text: string,
   min: number,
   max: number,
@@ -57,7 +57,7 @@ export function parseBoundedInteger(
 }
 
 /** The fields of the Computer Use form that differ from the stored config. */
-export function computerUseChanges(
+function computerUseChanges(
   saved: ComputerUseConfig,
   form: ComputerUseForm,
 ): Partial<ComputerUseConfig> {

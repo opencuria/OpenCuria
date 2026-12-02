@@ -9,7 +9,7 @@ import * as harnessApi from '@/services/harness.api'
 import type { HarnessEngine, ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { resetProviderCatalogCache } from '@/services/providerCatalog'
 import { resetRecentModelsCache } from '@/services/recentModels'
-import { resetAgentConfigsCache } from '@/services/agentConfigs'
+import { invalidateAgentConfigs } from '@/services/agentConfigs'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 /*
@@ -25,7 +25,7 @@ export const codexModelsMock = vi.fn<() => Promise<ProviderModel[]>>()
 export const listHarnessEnginesMock = vi.mocked(harnessApi.listHarnessEngines)
 export const listAgentConfigsMock = vi.mocked(harnessApi.listAgentConfigs)
 
-export const nativeEngine: HarnessEngine = {
+const nativeEngine: HarnessEngine = {
   id: 'native',
   name: 'OpenCuria',
   modes: ['build', 'plan'],
@@ -33,7 +33,7 @@ export const nativeEngine: HarnessEngine = {
   default_model: null,
   default_effort: null,
 }
-export const claudeEngine: HarnessEngine = {
+const claudeEngine: HarnessEngine = {
   id: 'claude',
   name: 'Claude Agent',
   modes: ['build', 'plan'],
@@ -42,7 +42,7 @@ export const claudeEngine: HarnessEngine = {
   default_effort: 'high',
 }
 
-export const catalog: ProviderModel[] = [
+const catalog: ProviderModel[] = [
   {
     id: 'openrouter/model-big',
     name: 'Big',
@@ -65,7 +65,7 @@ export const catalog: ProviderModel[] = [
   },
 ]
 
-export const dropdownStubs = {
+const dropdownStubs = {
   ...dropdownMenuStubs,
   DropdownMenuItem: { template: '<button type="button"><slot /></button>' },
 }
@@ -151,7 +151,7 @@ export function setupComposer(): void {
   setActivePinia(createPinia())
   vi.clearAllMocks()
   resetProviderCatalogCache()
-  resetAgentConfigsCache()
+  invalidateAgentConfigs()
   resetRecentModelsCache()
   vi.mocked(harnessApi.listRecentModels).mockResolvedValue([])
   listAgentConfigsMock.mockResolvedValue([

@@ -29,7 +29,7 @@ export function providerDisplayName(provider?: string): string {
   return PROVIDER_DISPLAY_NAMES[provider] ?? provider;
 }
 
-export const EFFORT_LABELS: Record<string, string> = {
+const EFFORT_LABELS: Record<string, string> = {
   none: "None",
   minimal: "Minimal",
   low: "Low",
@@ -43,7 +43,7 @@ export const EFFORT_LABELS: Record<string, string> = {
 };
 
 /** Compact labels for controls that show every effort side by side. */
-export const EFFORT_SHORT_LABELS: Record<string, string> = {
+const EFFORT_SHORT_LABELS: Record<string, string> = {
   minimal: "Min",
   medium: "Med",
   xhigh: "X-High",
@@ -195,7 +195,7 @@ export function isNewChatModelMissing(
 }
 
 /** The session model is the public routing binding; never derive it from a draft model. */
-export function sessionProvider(model: string): string {
+function sessionProvider(model: string): string {
   const separator = model.indexOf("/");
   return separator > 0 ? model.slice(0, separator) : "";
 }

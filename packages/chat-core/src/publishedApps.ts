@@ -21,7 +21,7 @@ function text(value: unknown): string {
  * The published app of a finished `app_publish` tool part, read from the
  * server's bounded `display.app` projection; null for any other part.
  */
-export function publishedAppReference(
+function publishedAppReference(
   part: HarnessPart,
 ): PublishedAppReference | null {
   if (part.type !== "tool" || part.state !== "completed") return null;

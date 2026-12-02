@@ -151,7 +151,7 @@ export function getMonacoViewState(key: string) {
 }
 
 /** Closing a tab must dispose its retained text, original model and view states. */
-export function disposeMonacoModel(key: string): void {
+function disposeMonacoModel(key: string): void {
   for (const modelKey of [key, `${key}:original`]) {
     models.get(modelKey)?.dispose()
     models.delete(modelKey)

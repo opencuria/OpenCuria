@@ -29,7 +29,7 @@ import { useHarnessStore } from '@/stores/harness'
  * or home view). Renders a subtle highlight on the composer card only —
  * there is no full-area overlay. Drop handling lives in the parent, which
  * forwards files via the exposed `uploadChatFiles`. */
-export interface ChatUploadDragState {
+interface ChatUploadDragState {
   active: boolean
   uploading: boolean
 }

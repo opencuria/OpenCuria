@@ -11,7 +11,7 @@ import type { HarnessId, HarnessSessionMode } from "./harness";
 import type { ScheduledTaskInput } from "./scheduledTasks";
 
 /** Local hour of the morning presets. */
-export const SEND_LATER_MORNING_HOUR = 9;
+const SEND_LATER_MORNING_HOUR = 9;
 
 /** How far ahead a message may be scheduled (the server allows a little more). */
 export const SEND_LATER_MAX_DAYS = 365;

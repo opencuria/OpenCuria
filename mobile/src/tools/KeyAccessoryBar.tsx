@@ -14,7 +14,7 @@ import { useTheme } from "../ui/theme";
 
 export const KEY_ACCESSORY_HEIGHT = 52;
 
-export interface AccessoryKey {
+interface AccessoryKey {
   id: string;
   label: string;
   /** A latched modifier. */

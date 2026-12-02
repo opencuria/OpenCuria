@@ -3,10 +3,10 @@
 export type ImageVersionRetention = "latest" | "kept" | "expires_when_unused";
 
 /** Operating system of an image and of the workspaces started from it. */
-export type GuestOs = "linux" | "windows";
+type GuestOs = "linux" | "windows";
 
 /** Smallest workspace resources an image supports. */
-export interface ImageMinimums {
+interface ImageMinimums {
   vcpus: number;
   memory_mb: number;
   disk_size_gb: number;
@@ -73,7 +73,7 @@ export interface CapturedImage {
   versions: ImageInstance[];
 }
 
-export interface ImageDefinitionBuildSummary {
+interface ImageDefinitionBuildSummary {
   active: number;
   building: number;
   failed: number;

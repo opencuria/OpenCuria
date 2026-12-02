@@ -82,7 +82,7 @@ function humanize(identifier: string): string {
 }
 
 /** A readable server name from a package, URL host or config key. */
-export function serverNameFrom(source: string): string {
+function serverNameFrom(source: string): string {
   const text = source.trim();
   try {
     const url = new URL(text);

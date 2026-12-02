@@ -76,6 +76,7 @@ function handleVisibilityChange(): void {
 // Event callback types
 // ---------------------------------------------------------------------------
 
+/** @internal Exported for its tests. */
 export interface WorkspaceStatusEvent {
   workspace_id: string
   status: string
@@ -83,11 +84,13 @@ export interface WorkspaceStatusEvent {
   credentials_present?: boolean
 }
 
+/** @internal Exported for its tests. */
 export interface WorkspaceDiskUsageEvent {
   workspace_id: string
   disk_usage: WorkspaceDiskUsage
 }
 
+/** @internal Exported for its tests. */
 export interface WorkspaceOperationEvent {
   workspace_id: string
   active_operation: string | null
@@ -95,24 +98,28 @@ export interface WorkspaceOperationEvent {
   lifecycle_diagnostic?: string
 }
 
+/** @internal Exported for its tests. */
 export interface WorkspaceErrorEvent {
   workspace_id: string
   task_id: string
   error: string
 }
 
+/** @internal Exported for its tests. */
 export interface TerminalStartedEvent {
   workspace_id: string
   terminal_id: string
   task_id: string
 }
 
+/** @internal Exported for its tests. */
 export interface TerminalOutputEvent {
   workspace_id: string
   terminal_id: string
   data: string // base64-encoded bytes
 }
 
+/** @internal Exported for its tests. */
 export interface TerminalClosedEvent {
   workspace_id: string
   terminal_id: string
@@ -120,6 +127,7 @@ export interface TerminalClosedEvent {
   reason?: string
 }
 
+/** @internal Exported for its tests. */
 export interface DesktopStartedEvent {
   workspace_id: string
   task_id: string
@@ -127,22 +135,26 @@ export interface DesktopStartedEvent {
   computer_use_active?: boolean
 }
 
+/** @internal Exported for its tests. */
 export interface DesktopStoppedEvent {
   workspace_id: string
   task_id: string
 }
 
+/** @internal Exported for its tests. */
 export interface DesktopViewerReleasedEvent {
   workspace_id: string
   task_id: string
   computer_use_active: boolean
 }
 
+/** @internal Exported for its tests. */
 export interface RunnerOfflineEvent {
   workspace_id: string
   runner_id: string
 }
 
+/** @internal Exported for its tests. */
 export interface RunnerOnlineEvent {
   workspace_id: string
   runner_id: string

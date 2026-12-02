@@ -49,7 +49,7 @@ export interface RecordingSnapshot {
 }
 
 /** Time and levels of the running recording, ten times a second. */
-export interface RecordingMeter {
+interface RecordingMeter {
   elapsedMs: number;
   /** Recent microphone levels (0..1), oldest first. */
   levels: readonly number[];
@@ -61,7 +61,7 @@ const QUIET: RecordingMeter = { elapsedMs: 0, levels: [] };
  * The meter outside React state: only what shows it re-renders ten times a
  * second, never the chat beneath (`useSyncExternalStore`).
  */
-export class RecordingMeterStore {
+class RecordingMeterStore {
   private value = QUIET;
   private readonly listeners = new Set<() => void>();
 

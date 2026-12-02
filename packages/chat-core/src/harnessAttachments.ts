@@ -22,7 +22,10 @@ export interface ToolAttachment {
   filename?: string;
 }
 
-/** Backend cap (`TOOL_ATTACHMENT_MAX_COUNT` in `media/limits.py`): max 2 entries. */
+/**
+ * Backend cap (`TOOL_ATTACHMENT_MAX_COUNT` in `media/limits.py`): max 2 entries.
+ * @internal Exported for its tests.
+ */
 export const TOOL_ATTACHMENT_MAX_COUNT = 2;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

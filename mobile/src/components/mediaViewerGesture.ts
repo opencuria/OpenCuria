@@ -32,11 +32,11 @@ export enum Drag {
   Dismiss,
 }
 /** Furthest a picture of `content` points, scaled by `scale`, may move in `view`. */
-export function panLimit(content: number, scale: number, view: number): number {
+function panLimit(content: number, scale: number, view: number): number {
   "worklet";
   return Math.max(0, (content * scale - view) / 2);
 }
-export function clamp(value: number, min: number, max: number): number {
+function clamp(value: number, min: number, max: number): number {
   "worklet";
   return Math.min(max, Math.max(min, value));
 }
@@ -49,7 +49,7 @@ function resist(value: number, min: number, max: number): number {
 }
 
 /** Where a pinch or pan began, read by the gesture's later events. */
-export interface GestureStart {
+interface GestureStart {
   page: number;
   x: number;
   y: number;

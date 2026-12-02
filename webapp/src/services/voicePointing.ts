@@ -54,7 +54,7 @@ export function registerPointingDesktop(
 }
 
 /** Map the rendered image rectangle (including transforms) to natural pixels. */
-export function imagePoint(
+function imagePoint(
   rect: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
   width: number,
   height: number,
@@ -68,6 +68,7 @@ export function imagePoint(
   )
 }
 
+/** @internal Exported for its tests. */
 export interface DesktopFrame {
   blob: Blob
   width: number
@@ -81,7 +82,10 @@ interface UnchangedDesktopFrame {
   capturedAt: number
 }
 
-/** Request changed pixels as JPEG, accepting only this viewer, origin and request. */
+/**
+ * Request changed pixels as JPEG, accepting only this viewer, origin and request.
+ * @internal Exported for its tests.
+ */
 export function captureDesktopFrame(
   iframe: HTMLIFrameElement,
   signal: AbortSignal,

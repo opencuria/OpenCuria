@@ -11,7 +11,7 @@ import { computed, useAttrs } from 'vue'
 import type { ClassValue } from 'clsx'
 import { cn } from '@/lib/utils'
 
-export type OpenCuriaLogoMotion = 'none' | 'idle' | 'working' | 'enter'
+type OpenCuriaLogoMotion = 'none' | 'idle' | 'working' | 'enter'
 
 defineOptions({ inheritAttrs: false })
 

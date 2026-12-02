@@ -36,6 +36,7 @@ const SessionContext = createContext<SessionContextValue | null>(null);
  * per-sign-in resource scope (`sessionResources`), authentication
  * (`sessionAuth`), the session actions (`sessionActions`) and foreground and
  * connectivity handling (`sessionConnectivity`).
+ * @internal Exported for its tests.
  */
 export function SessionProvider({
   children,

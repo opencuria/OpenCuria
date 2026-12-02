@@ -92,7 +92,7 @@ export function PromptParagraph({
 }
 
 /** The webapp's mention badge: file icon and name, or the agent. */
-export function MentionChip({
+function MentionChip({
   token,
   onOpenFile,
 }: {

@@ -32,11 +32,14 @@ export interface AppsWidgetSnapshot {
   appsUrl: string;
 }
 
-/** More than the largest widget (iPad, 8 × 4) shows, previews included. */
+/**
+ * More than the largest widget (iPad, 8 × 4) shows, previews included.
+ * @internal Exported for its tests.
+ */
 export const MAX_WIDGET_APPS = 40;
 
 /** Last install, update or open: what "recently used" means here. */
-export function lastUsed(app: InstalledApp): string {
+function lastUsed(app: InstalledApp): string {
   const opened = app.openedAt ?? "";
   return opened > app.updatedAt ? opened : app.updatedAt;
 }

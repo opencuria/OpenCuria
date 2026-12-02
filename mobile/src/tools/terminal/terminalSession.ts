@@ -5,12 +5,7 @@ import {
   encodeTerminalInput,
 } from "../utf8";
 
-export type TerminalStatus =
-  | "idle"
-  | "starting"
-  | "running"
-  | "ended"
-  | "error";
+type TerminalStatus = "idle" | "starting" | "running" | "ended" | "error";
 
 export interface TerminalSnapshot {
   status: TerminalStatus;
@@ -26,7 +21,7 @@ export interface TerminalGrid {
 }
 
 /** Retained output replayed into a remounted terminal view. */
-export const MAX_TERMINAL_HISTORY = 512 * 1024;
+const MAX_TERMINAL_HISTORY = 512 * 1024;
 const DEFAULT_GRID: TerminalGrid = { cols: 80, rows: 24 };
 const NOTICE_ENDED = "\r\n\u001b[33m[Terminal session ended]\u001b[0m\r\n";
 const NOTICE_RECONNECTED =
@@ -39,7 +34,7 @@ function errorMessage(error: unknown): string {
 }
 
 /** Drop the oldest output at a line start so replay stays readable. */
-export function trimTerminalHistory(
+function trimTerminalHistory(
   history: string,
   max = MAX_TERMINAL_HISTORY,
 ): string {

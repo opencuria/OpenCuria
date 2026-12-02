@@ -129,7 +129,10 @@ export function isTaskToolPart(part: HarnessPart): boolean {
   return (part.title || "").startsWith("Subagent:");
 }
 
-/** Latest running tool part in child-session messages (newest last). */
+/**
+ * Latest running tool part in child-session messages (newest last).
+ * @internal Exported for its tests.
+ */
 export function latestRunningChildTool(
   messages: HarnessMessage[],
 ): HarnessPart | null {

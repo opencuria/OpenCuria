@@ -64,12 +64,16 @@ const BOTTOM_BLEED = TOP_GAP * 2;
 /** Vertical travel before a drag on the header moves the sheet. */
 const DRAG_SLOP = 6;
 
+/** @internal Exported for its tests. */
 export interface SheetGeometry {
   full: number;
   half: number;
 }
 
-/** Heights of the sheet at its two detents for a screen. */
+/**
+ * Heights of the sheet at its two detents for a screen.
+ * @internal Exported for its tests.
+ */
 export function sheetGeometry(
   windowHeight: number,
   topInset: number,
@@ -86,6 +90,7 @@ export function sheetGeometry(
  * the screen at `offset` (0 at full height). Between half and full height it
  * is the offset itself, so the composer docked to the content's bottom stays
  * on the screen's edge. Below half height the composer leaves with the sheet.
+ * @internal Exported for its tests.
  */
 export function sheetHiddenBottom(
   offset: number,
@@ -100,6 +105,7 @@ export function sheetHiddenBottom(
  * `velocity` (points per second, down positive) takes the sheet. A short drag
  * or flick moves it one detent; from full height a flick only reaches half
  * height, unless the sheet was already pulled below it.
+ * @internal Exported for its tests.
  */
 export function sheetReleaseTarget(
   start: number,

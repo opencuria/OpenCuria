@@ -6,7 +6,7 @@ export interface NativeTextFieldHandle {
 }
 
 /** A native button at the trailing edge inside the field, e.g. reveal password. */
-export interface NativeTextFieldAction {
+interface NativeTextFieldAction {
   symbol: NativeSymbol;
   label: string;
   onPress: () => void;

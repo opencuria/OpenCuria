@@ -42,7 +42,10 @@ import {
   type TargetRegion,
 } from "./visualRecording";
 
-/** A frame a port captured; `t_ms` counts from the recording's start. */
+/**
+ * A frame a port captured; `t_ms` counts from the recording's start.
+ * @internal Exported for its tests.
+ */
 export interface CapturedFrame {
   /** Identifies the pixels; the next capture compares against it. */
   id: string;
@@ -78,7 +81,7 @@ export type VisualSurfaceSpec =
   | { kind: "app"; size: Size; capture: FrameCapture };
 
 /** A finger or mouse on a surface. */
-export interface SurfacePointer {
+interface SurfacePointer {
   event: Exclude<PointerEventName, "leave">;
   /**
    * Image pixels, a file's zero-based column (`x`) and line (`y`), or a frame

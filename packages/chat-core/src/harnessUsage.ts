@@ -85,7 +85,10 @@ function tokensFromStepFinish(part: HarnessPart): {
   );
 }
 
-/** Current runtime context, falling back to the last completed model step. */
+/**
+ * Current runtime context, falling back to the last completed model step.
+ * @internal Exported for its tests.
+ */
 export function resolveMessageContextTokens(message: HarnessMessage): {
   prompt: number;
   completion: number;

@@ -45,7 +45,7 @@ export interface VoiceConnectivity {
 }
 
 /** A pause before the next attempt; `retryAt` is null while offline. */
-export interface VoiceWait {
+interface VoiceWait {
   failure: VoiceFailure;
   retryAt: number | null;
 }
@@ -62,11 +62,11 @@ export class VoiceTranscriptionError extends Error {
 }
 
 /** Pauses after failed attempts; the last one repeats. */
-export const VOICE_RETRY_DELAYS_MS: readonly number[] = [
+const VOICE_RETRY_DELAYS_MS: readonly number[] = [
   2_000, 5_000, 15_000, 30_000, 60_000,
 ];
 /** Automatic attempts after the speech service failed, before asking the user. */
-export const VOICE_SERVICE_RETRIES = 3;
+const VOICE_SERVICE_RETRIES = 3;
 
 export interface VoiceTranscriptionOptions<T> {
   /** One attempt; `signal` aborts it. */
@@ -277,7 +277,7 @@ export interface VoiceQueueOptions {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Recordings no one came back for go after a month, like drafts. */
-export const VOICE_CLIP_MAX_AGE_MS = 30 * DAY_MS;
+const VOICE_CLIP_MAX_AGE_MS = 30 * DAY_MS;
 
 /**
  * Recordings waiting for their text, transcribed one at a time in recording

@@ -42,6 +42,7 @@ export const FACETS = [
   fill: string;
 }[];
 
+/** @internal Exported for its tests. */
 export interface LatticeCell {
   /** Center relative to the mark, in mark units. */
   x: number;
@@ -53,6 +54,7 @@ export interface LatticeCell {
 /**
  * The cubes that tile a `width` × `height` area (mark units) centered on the
  * mark, excluding the mark itself and anything beyond {@link LATTICE_RINGS}.
+ * @internal Exported for its tests.
  */
 export function latticeCells(width: number, height: number): LatticeCell[] {
   const cells: LatticeCell[] = [];

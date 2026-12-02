@@ -21,6 +21,7 @@ import {
 import { isTaskToolPart } from "./harnessSubtaskActivity";
 import { resolveToolName } from "./toolDisplay";
 
+/** @internal Exported for its tests. */
 export type ActivityTimelineBlock =
   | { kind: "text"; part: HarnessPart }
   | { kind: "steer"; part: HarnessPart }
@@ -40,13 +41,14 @@ function toolKey(part: HarnessPart): string {
 }
 
 /** A `todowrite` call: the place where the session to-do list is shown. */
-export function isTodoToolPart(part: HarnessPart): boolean {
+function isTodoToolPart(part: HarnessPart): boolean {
   return part.type === "tool" && toolKey(part) === "todowrite";
 }
 
 /**
  * Group visible parts into reader content and activity runs.
  * `todoPartId` marks the call that renders the to-do card in place.
+ * @internal Exported for its tests.
  */
 export function buildActivityBlocks(
   parts: HarnessPart[],

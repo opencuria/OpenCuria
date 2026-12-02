@@ -33,7 +33,7 @@ function toForm(organization: Organization): PolicyForm {
 }
 
 /** A whole number of minutes from 1 to 7 days, or `null` when invalid. */
-export function parseTimeoutMinutes(text: string): number | null {
+function parseTimeoutMinutes(text: string): number | null {
   if (!/^\d+$/.test(text.trim())) return null;
   const value = Number(text.trim());
   return value >= 1 && value <= MAX_TIMEOUT_MINUTES ? value : null;

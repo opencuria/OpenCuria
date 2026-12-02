@@ -2,12 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { showToast } from "../ui/toast";
 import { errorMessage } from "../state/errors";
 
-export type AutosaveStatus =
-  | "saved"
-  | "waiting"
-  | "saving"
-  | "error"
-  | "invalid";
+type AutosaveStatus = "saved" | "waiting" | "saving" | "error" | "invalid";
 
 export interface Autosave {
   status: AutosaveStatus;

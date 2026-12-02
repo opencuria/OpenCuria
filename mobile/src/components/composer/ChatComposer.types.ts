@@ -28,7 +28,7 @@ export interface ComposerWorkspace {
 }
 
 /** A sent prompt the field holds for editing. */
-export interface ComposerEditing {
+interface ComposerEditing {
   /** The edited message; a new id focuses the field again. */
   id: string;
   onCancel: () => void;

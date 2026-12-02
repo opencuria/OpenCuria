@@ -22,7 +22,7 @@ export interface SheetPageAction {
 }
 
 /** Actions of the overflow menu, divided from the next group by a separator. */
-export interface SheetMenuSection {
+interface SheetMenuSection {
   id: string;
   /** Heading above the group, e.g. for a set of toggles. */
   title?: string;

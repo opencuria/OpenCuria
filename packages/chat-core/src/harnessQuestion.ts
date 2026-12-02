@@ -13,7 +13,10 @@
 import type { HarnessPart, HarnessQuestionRequest } from "./harness";
 import { parseToolArguments } from "./toolDisplay";
 
-/** Joins multi-select answers; the backend splits submitted answers on NUL. */
+/**
+ * Joins multi-select answers; the backend splits submitted answers on NUL.
+ * @internal Exported for its tests.
+ */
 export const QUESTION_MULTI_SELECT_SEPARATOR = String.fromCharCode(0);
 
 /**
@@ -190,7 +193,7 @@ export function parseQuestionRows(part: HarnessPart): HarnessQuestionRow[] {
   }));
 }
 
-export type QuestionCardTone = "ok" | "skipped" | "failed";
+type QuestionCardTone = "ok" | "skipped" | "failed";
 
 export interface QuestionCardStatus {
   tone: QuestionCardTone;
@@ -201,7 +204,7 @@ export interface QuestionCardStatus {
 }
 
 /** Strip the `Tool 'question' failed: … (args: …)` wrapper for compact display. */
-export function cleanQuestionError(output: string): string {
+function cleanQuestionError(output: string): string {
   let text = (output || "").trim();
   text = text.replace(/^Tool 'question' failed:\s*/i, "");
   text = text.replace(/\s*\(args:.*\)\s*$/s, "").trim();

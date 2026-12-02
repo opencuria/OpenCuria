@@ -8,14 +8,14 @@
 
 export type DiffLineType = 'context' | 'add' | 'del'
 
-export interface FileDiffLine {
+interface FileDiffLine {
   type: DiffLineType
   oldNo: number | null
   newNo: number | null
   content: string
 }
 
-export interface FileDiffHunk {
+interface FileDiffHunk {
   oldStart: number
   newStart: number
   lines: FileDiffLine[]
@@ -29,8 +29,8 @@ export interface ParsedFileDiff {
   expanded: FileDiffLine[]
 }
 
-export const COLLAPSED_DIFF_LINES = 4
-export const EXPANDED_CONTEXT_LINES = 2
+const COLLAPSED_DIFF_LINES = 4
+const EXPANDED_CONTEXT_LINES = 2
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 

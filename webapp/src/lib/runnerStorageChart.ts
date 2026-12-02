@@ -8,7 +8,7 @@ export interface StorageSlice {
   node?: RunnerTopologyNode
   unknown?: boolean
 }
-export interface StorageGroup extends StorageSlice {
+interface StorageGroup extends StorageSlice {
   children: StorageSlice[]
 }
 export interface RunnerStorageChart {

@@ -41,7 +41,7 @@ export function isQuestionToolPart(part: HarnessPart): boolean {
 }
 
 /** True while the question is still open (no answers yet). */
-export function isPendingQuestionPart(part: HarnessPart): boolean {
+function isPendingQuestionPart(part: HarnessPart): boolean {
   return (
     isQuestionToolPart(part) &&
     (part.state === "running" || part.state === "pending")
@@ -54,27 +54,27 @@ export function isWorkItem(part: HarnessPart): boolean {
   return GROUPABLE_TYPES.has(part.type) && part.state !== "error";
 }
 
-export interface TextRenderBlock {
+interface TextRenderBlock {
   kind: "text";
   part: HarnessPart;
 }
-export interface SingleRenderBlock {
+interface SingleRenderBlock {
   kind: "single";
   part: HarnessPart;
 }
-export interface GroupRenderBlock {
+interface GroupRenderBlock {
   kind: "group";
   parts: HarnessPart[];
 }
-export interface CardRenderBlock {
+interface CardRenderBlock {
   kind: "card";
   part: HarnessPart;
 }
-export interface CompactionRenderBlock {
+interface CompactionRenderBlock {
   kind: "compaction";
   part: HarnessPart;
 }
-export interface SteerRenderBlock {
+interface SteerRenderBlock {
   kind: "steer";
   part: HarnessPart;
 }
@@ -82,7 +82,7 @@ export interface WorkedForBlock<Block> {
   kind: "workedFor";
   blocks: Block[];
 }
-export type WorkedForRenderBlock = WorkedForBlock<RenderBlock>;
+type WorkedForRenderBlock = WorkedForBlock<RenderBlock>;
 
 export type RenderBlock =
   | TextRenderBlock
@@ -149,6 +149,7 @@ export function visibleTimelineParts(parts: HarnessPart[]): HarnessPart[] {
 /**
  * Collapse consecutive successful/running tool parts into a group when two
  * or more appear in a row. Reasoning, errors, text, and cards flush the run.
+ * @internal Exported for its tests.
  */
 export function buildRenderBlocks(parts: HarnessPart[]): RenderBlock[] {
   const blocks: RenderBlock[] = [];

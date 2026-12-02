@@ -8,7 +8,7 @@ import type { AppRow } from "./appPresentation";
  * Edge of the icons lists show, in pixels: sharp at 44 points on 3× screens
  * and only a few KB, so native lists can read them while they draw.
  */
-export const LIST_ICON_PIXELS = 144;
+const LIST_ICON_PIXELS = 144;
 
 /** Where an app's icon comes from: its installed copy or the server. */
 export type AppIconSource =

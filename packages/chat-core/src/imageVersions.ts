@@ -7,7 +7,7 @@
  * viewer's own workspaces and show everyone else's by owner.
  */
 
-export type ImageVersionRetention = "latest" | "kept" | "expires_when_unused";
+type ImageVersionRetention = "latest" | "kept" | "expires_when_unused";
 
 /** The image version a workspace is (or is being) based on. */
 export interface ImageVersionRefInput {

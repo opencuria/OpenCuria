@@ -150,7 +150,8 @@ export const VISUAL_PRESS_RESULT_MS = 700;
  */
 export const VISUAL_PRESS_FRAME_MS = 500;
 /** Every this long without speech or pointer activity doubles the pause. */
-export const VISUAL_IDLE_BACKOFF_STEP_MS = 5_000;
+const VISUAL_IDLE_BACKOFF_STEP_MS = 5_000;
+/** @internal Exported for its tests. */
 export const VISUAL_MAX_FRAME_INTERVAL_MS = 30_000;
 /** Pointer positions are sampled this often. */
 export const VISUAL_SAMPLE_INTERVAL_MS = 100;
@@ -167,14 +168,17 @@ export const VISUAL_MAX_APP_EVENTS = 2000;
 export const VISUAL_MAX_VIEWS = 1000;
 /** A view that changes again within this time (scrolling) is replaced. */
 export const VISUAL_VIEW_SETTLE_MS = 600;
-/** Visible texts kept per frame, and their length. */
+/**
+ * Visible texts kept per frame, and their length.
+ * @internal Exported for its tests.
+ */
 export const VISUAL_MAX_FRAME_TEXTS = 40;
-export const VISUAL_MAX_TEXT_LENGTH = 120;
+const VISUAL_MAX_TEXT_LENGTH = 120;
 /** Log messages are cut to this length. */
-export const VISUAL_MAX_MESSAGE_LENGTH = 1_000;
+const VISUAL_MAX_MESSAGE_LENGTH = 1_000;
 
 /** Where a recording's manifest and frames live in the workspace. */
-export function recordingDirectory(recordingId: string): string {
+function recordingDirectory(recordingId: string): string {
   return `/workspace/.opencuria/recordings/${recordingId}`;
 }
 
@@ -191,7 +195,10 @@ export function recordingFramePath(recordingId: string, index: number): string {
   return `${recordingFramesDirectory(recordingId)}/${recordingFrameName(index)}`;
 }
 
-/** Pause before the next frame after `idleMs` without activity. */
+/**
+ * Pause before the next frame after `idleMs` without activity.
+ * @internal Exported for its tests.
+ */
 export function frameCaptureInterval(
   idleMs: number,
   base = VISUAL_FRAME_INTERVAL_MS,
@@ -552,7 +559,10 @@ export function frameTexts(
   return result;
 }
 
-/** Strip query values and fragments from a URL an app requested. */
+/**
+ * Strip query values and fragments from a URL an app requested.
+ * @internal Exported for its tests.
+ */
 export function redactedUrl(url: string): string {
   const [withoutFragment] = url.split("#", 1);
   const [base, query] = (withoutFragment ?? "").split("?", 2);

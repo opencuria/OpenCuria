@@ -29,7 +29,7 @@ Notifications.setNotificationHandler({
 });
 
 /** RFC 8291 receiver key and auth secret, both unpadded base64url. */
-export interface PushKeys {
+interface PushKeys {
   publicKey: string;
   authSecret: string;
 }

@@ -5,13 +5,13 @@
  * shared with the organization, or built into OpenCuria.
  */
 
-export type DesktopActivation = "server_start" | "first_tool";
-export interface PluginResources {
+type DesktopActivation = "server_start" | "first_tool";
+interface PluginResources {
   desktop?: { activation?: DesktopActivation };
 }
-export type PluginMcpTransport = "stdio" | "streamable_http" | "sse";
+type PluginMcpTransport = "stdio" | "streamable_http" | "sse";
 /** `builtin` only exists on the seeded OpenCuria plugin. */
-export type PluginMcpServerTransport = PluginMcpTransport | "builtin";
+type PluginMcpServerTransport = PluginMcpTransport | "builtin";
 export type PluginCredentialServiceType =
   | "env"
   | "file"
@@ -21,7 +21,7 @@ export type PluginMcpAuthType = "none" | "oauth";
 /** Who owns a plugin: the user, the organization or OpenCuria. */
 export type PluginScope = "personal" | "organization" | "builtin";
 
-export interface PluginSkill {
+interface PluginSkill {
   id: string;
   name: string;
   slug: string;

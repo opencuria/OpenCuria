@@ -6,14 +6,12 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+// Node 22.18+ strips the resolver's TypeScript types on import.
+import { WORKSPACE_ICON_KEYS } from "@opencuria/chat-core/fileIcons";
 
 const mobile = join(dirname(fileURLToPath(import.meta.url)), "..");
 const root = join(mobile, "..");
 const icons = join(root, "webapp/src/assets/file-icons");
-// Node 22.18+ strips the resolver's TypeScript types on import.
-const { WORKSPACE_ICON_KEYS } = await import(
-  join(root, "packages/chat-core/src/fileIcons.ts")
-);
 
 const entries = WORKSPACE_ICON_KEYS.map((key) => {
   const svg = readFileSync(join(icons, `${key}.svg`), "utf8")

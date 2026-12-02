@@ -29,6 +29,7 @@ export function clamp(value: number, min: number, max: number): number {
 /**
  * Pointer acceleration like a laptop trackpad: slow strokes are precise,
  * fast flicks cross the screen. `speed` is the finger speed in points/ms.
+ * @internal Exported for its tests.
  */
 export function pointerGain(speed: number): number {
   "worklet";

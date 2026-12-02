@@ -21,7 +21,10 @@
 
 import type { GitCommit, GitStashInfo } from "./gitTypes";
 
-/** Build the synthetic single-parent row for one stash entry. */
+/**
+ * Build the synthetic single-parent row for one stash entry.
+ * @internal Exported for its tests.
+ */
 export function stashCommitNode(stash: GitStashInfo): GitCommit {
   return {
     hash: stash.hash,

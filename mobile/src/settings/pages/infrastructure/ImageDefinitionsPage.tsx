@@ -18,7 +18,7 @@ export const IMAGE_DEFINITIONS = "image-definitions";
 export const RUNNERS = "runners";
 
 /** "Ready · Standard · ubuntu:22.04": one status across all runners. */
-export function definitionSubtitle(definition: ImageDefinition): string {
+function definitionSubtitle(definition: ImageDefinition): string {
   return [
     getDefinitionStatus(definition).label,
     definition.is_standard ? "Standard" : "",

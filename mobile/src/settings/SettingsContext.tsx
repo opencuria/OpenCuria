@@ -4,7 +4,7 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { ResourceStore } from "./resources";
 
-export interface SettingsChoiceOption {
+interface SettingsChoiceOption {
   value: string;
   label: string;
   subtitle?: string;

@@ -1,7 +1,7 @@
 /** Apps published by agents and their gateway sessions. */
 
 /** One published version of an app an agent sent to the user. */
-export interface PublishedAppVersion {
+interface PublishedAppVersion {
   id: string;
   /** Sequential per app, starting at 1. */
   number: number;
@@ -34,14 +34,14 @@ export interface PublishedAppDetail extends PublishedApp {
 }
 
 /** A content-addressed file of an app version. */
-export interface AppManifestFile {
+interface AppManifestFile {
   sha256: string;
   md5: string;
   size: number;
 }
 
 /** An asset the bundle references by its Metro hash `key`. */
-export interface AppManifestAsset extends AppManifestFile {
+interface AppManifestAsset extends AppManifestFile {
   key: string;
   extension: string;
 }

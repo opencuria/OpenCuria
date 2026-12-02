@@ -161,7 +161,7 @@ export interface FileListResult {
   error?: string;
 }
 
-export interface FileFindPath {
+interface FileFindPath {
   /** Full workspace-absolute path returned by the runner (never just a name). */
   path: string;
   name: string;

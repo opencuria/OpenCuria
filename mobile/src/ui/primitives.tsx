@@ -11,7 +11,7 @@ import { useTheme } from "./theme";
 import { IconButton, NativeAction } from "./controls";
 
 /** `neutral` (default) carries no status color, e.g. for notices in the transcript. */
-export type BannerTone = "neutral" | "success" | "warning" | "error";
+type BannerTone = "neutral" | "success" | "warning" | "error";
 export interface BannerProps {
   tone?: BannerTone;
   title?: string;

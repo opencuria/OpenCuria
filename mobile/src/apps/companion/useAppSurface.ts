@@ -22,7 +22,7 @@ import {
 } from "./companionNative";
 
 /** Logs from this long before a recording come along: often the cause. */
-export const EARLIER_EVENTS_MS = 60_000;
+const EARLIER_EVENTS_MS = 60_000;
 
 /**
  * The open app's side of one recording: native observation starts the first

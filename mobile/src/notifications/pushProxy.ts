@@ -25,7 +25,10 @@ export type PushAvailability = "available" | "off" | "mismatch";
 
 export const PUSH_OFF = "This server has turned off mobile notifications.";
 
-/** Origin of a proxy URL, or "" if it is not a valid http(s) URL. */
+/**
+ * Origin of a proxy URL, or "" if it is not a valid http(s) URL.
+ * @internal Exported for its tests.
+ */
 export function proxyOrigin(url: string | null | undefined): string {
   if (!url) return "";
   try {

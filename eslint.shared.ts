@@ -18,11 +18,11 @@ export const TYPE_SCRIPT_PRESETS = [
   "stylisticTypeChecked",
 ] as const;
 
-export const TS_FILES = ["**/*.{ts,tsx,mts,cts}"];
-export const JS_FILES = ["**/*.{js,mjs,cjs}"];
+const TS_FILES = ["**/*.{ts,tsx,mts,cts}"];
+const JS_FILES = ["**/*.{js,mjs,cjs}"];
 
 /** Tests and test-only support code (fixtures, mocks, harness setup). */
-export const TEST_FILES = [
+const TEST_FILES = [
   "**/*.test.{ts,tsx,mts,js,mjs,cjs}",
   "**/*.fixtures.{ts,tsx}",
   "**/test/**",
@@ -177,9 +177,7 @@ export function restrictedSyntax(
  * Bans imports of the given app packages, deep imports into package internals
  * and relative paths into another workspace.
  */
-export function restrictedImports(
-  foreignApps: readonly string[],
-): Linter.RulesRecord {
+function restrictedImports(foreignApps: readonly string[]): Linter.RulesRecord {
   const appMessage =
     "Apps never import each other, and packages never import apps.";
   return {

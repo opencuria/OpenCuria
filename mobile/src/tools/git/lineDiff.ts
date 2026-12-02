@@ -1,6 +1,6 @@
 import { structuredPatch } from "diff";
 
-export type DiffRowKind = "context" | "add" | "del" | "gap";
+type DiffRowKind = "context" | "add" | "del" | "gap";
 
 /** One rendered row of a unified diff. */
 export interface DiffRow {
@@ -26,7 +26,7 @@ export interface LineDiff {
 /** Unchanged lines kept around each change. */
 const CONTEXT = 3;
 /** Above this many lines per side the diff is not computed on the device. */
-export const MAX_DIFF_LINES = 20_000;
+const MAX_DIFF_LINES = 20_000;
 
 function lineCount(text: string): number {
   if (!text) return 0;

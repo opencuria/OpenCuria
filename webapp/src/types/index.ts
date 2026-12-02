@@ -35,14 +35,14 @@ export enum WorkspaceOperation {
   SYNCHRONIZING_CREDENTIALS = 'synchronizing_credentials',
 }
 
-export enum TaskStatus {
+enum TaskStatus {
   PENDING = 'pending',
   IN_PROGRESS = 'in_progress',
   COMPLETED = 'completed',
   FAILED = 'failed',
 }
 
-export enum TaskType {
+enum TaskType {
   CREATE_WORKSPACE = 'create_workspace',
   UPDATE_WORKSPACE = 'update_workspace',
   STOP_WORKSPACE = 'stop_workspace',
@@ -104,18 +104,6 @@ export interface UserOrg {
   name: string
   slug: string
   role: string
-  created_at: string
-}
-
-// --- Organization ---
-
-export interface Organization {
-  id: string
-  name: string
-  slug: string
-  role: string
-  workspace_auto_stop_timeout_minutes: number | null
-  image_versions_to_keep: number
   created_at: string
 }
 

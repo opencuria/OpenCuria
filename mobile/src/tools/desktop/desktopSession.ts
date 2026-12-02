@@ -22,7 +22,7 @@ const coordinators = new WeakMap<OpenCuriaClient, DesktopViewerCoordinator>();
  * One viewer identity per signed-in client, shared by every desktop panel.
  * Lease rules are the webapp's (`@opencuria/chat-core/desktopViewer`).
  */
-export function desktopViewerCoordinator(
+function desktopViewerCoordinator(
   client: OpenCuriaClient,
 ): DesktopViewerCoordinator {
   let coordinator = coordinators.get(client);

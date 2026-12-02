@@ -64,7 +64,10 @@ const ANDROID_INTERACTIVE =
  */
 const EXTENDS_DISMISS_AREA = Platform.OS === "ios" && !Platform.isPad;
 
-/** Scrolls the transcript to its newest message. */
+/**
+ * Scrolls the transcript to its newest message.
+ * @internal Exported for its tests.
+ */
 export type TranscriptScrollToEnd = () => Promise<void>;
 
 export interface ChatLayoutValue {

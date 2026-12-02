@@ -57,7 +57,7 @@ export interface RawGitStash {
   committer_date: string;
 }
 
-export interface RawGitBranch {
+interface RawGitBranch {
   name: string;
   tip_hash: string;
   upstream: string | null;
@@ -65,12 +65,12 @@ export interface RawGitBranch {
   behind: number;
 }
 
-export interface RawGitRemoteRef {
+interface RawGitRemoteRef {
   name: string;
   tip_hash: string;
 }
 
-export interface RawGitMergeState {
+interface RawGitMergeState {
   merging: boolean;
   rebasing: boolean;
   cherry_picking: boolean;
@@ -176,7 +176,7 @@ export interface RawGitFileContent {
 // Typed mutation request (POST /git/operation/)
 // ---------------------------------------------------------------------------
 
-export type GitOperationName =
+type GitOperationName =
   | "stage"
   | "unstage"
   | "discard"

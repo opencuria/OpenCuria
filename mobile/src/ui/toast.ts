@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useSyncExternalStore } from "react";
 
-export type ToastTone = "success" | "info" | "warning" | "error";
+type ToastTone = "success" | "info" | "warning" | "error";
 
 export interface ToastOptions {
   title: string;

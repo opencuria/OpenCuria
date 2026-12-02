@@ -64,7 +64,7 @@ export interface CreateClientOptions {
   createFileRequestId?: () => string;
 }
 
-export interface ClientApi extends ApiClient {
+interface ClientApi extends ApiClient {
   readonly baseUrl: string;
 }
 

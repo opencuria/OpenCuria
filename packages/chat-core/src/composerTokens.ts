@@ -1,7 +1,7 @@
 import { classifyWorkspaceFile } from "./workspaceFileRefs";
 import { HARNESS_AGENT_NAMES } from "./harnessMentions";
 
-export interface ComposerTextSegment {
+interface ComposerTextSegment {
   kind: "text";
   text: string;
   start: number;
@@ -15,7 +15,7 @@ export interface ComposerFileToken {
   start: number;
   end: number;
 }
-export interface ComposerAgentToken {
+interface ComposerAgentToken {
   kind: "agent";
   raw: string;
   name: string;

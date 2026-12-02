@@ -5,9 +5,9 @@ import type { AuthUser } from "@opencuria/client/types/account";
 import { isUnreachable, watchNetwork } from "../../offline/connectivity";
 
 /** Offline, reconnecting is tried after these delays (the last one repeats). */
-export const RECONNECT_DELAYS_MS = [5_000, 10_000, 20_000, 30_000, 60_000];
+const RECONNECT_DELAYS_MS = [5_000, 10_000, 20_000, 30_000, 60_000];
 /** A dropped live connection gets this long to come back before a check. */
-export const DISCONNECT_GRACE_MS = 5_000;
+const DISCONNECT_GRACE_MS = 5_000;
 
 /**
  * Foreground and connectivity handling of the session: realtime follows the

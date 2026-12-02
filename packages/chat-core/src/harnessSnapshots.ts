@@ -92,7 +92,7 @@ export function sortHarnessMessages<T extends HarnessMessage>(
   });
 }
 
-export function partPosition(part: HarnessPart): number | undefined {
+function partPosition(part: HarnessPart): number | undefined {
   const raw = part.position;
   return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
 }

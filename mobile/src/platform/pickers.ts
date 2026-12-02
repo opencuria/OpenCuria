@@ -25,7 +25,7 @@ export interface ComposerAttachment {
 const MAX_IMAGE_WIDTH = 2048;
 const pickedTemporaryUris = new Set<string>();
 
-export class NativePickerError extends Error {
+class NativePickerError extends Error {
   readonly code: string;
 
   constructor(message: string, code = "picker_error") {

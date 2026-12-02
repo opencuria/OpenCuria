@@ -5,7 +5,7 @@ import { requireOptionalNativeModule } from "expo";
 import { highlightLanguageId } from "./highlightLanguage";
 import { HIGHLIGHTS_THEME_STYLES } from "./highlights.generated";
 
-export type HighlightScheme = "light" | "dark";
+type HighlightScheme = "light" | "dark";
 
 export interface HighlightedToken {
   readonly content: string;

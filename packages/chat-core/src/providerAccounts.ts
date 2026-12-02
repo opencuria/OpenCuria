@@ -127,7 +127,7 @@ export function sharedAccountNote(
 }
 
 export const DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
-export const DEFAULT_BEDROCK_REGION = "us-east-1";
+const DEFAULT_BEDROCK_REGION = "us-east-1";
 
 /** Metadata of one provider, if it is known. */
 export function providerAccountInfo(
@@ -164,7 +164,7 @@ export function providerModelCount(
 }
 
 /** Model ids from one-per-line text: trimmed, without blanks or duplicates. */
-export function parseModelList(text: string): string[] {
+function parseModelList(text: string): string[] {
   return [
     ...new Set(
       text

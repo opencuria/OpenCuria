@@ -5,7 +5,7 @@
 import type { HarnessId } from "./harness";
 import { cronOccurrencesBetween, nextCronOccurrences } from "./scheduleCron";
 
-export type ScheduleRecurrence = "once" | "daily" | "weekly" | "cron";
+type ScheduleRecurrence = "once" | "daily" | "weekly" | "cron";
 
 export interface ScheduledTask {
   id: string;

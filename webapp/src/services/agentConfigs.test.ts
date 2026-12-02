@@ -1,10 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { listAgentConfigs } from '@/services/harness.api'
-import {
-  invalidateAgentConfigs,
-  loadAgentConfigsCached,
-  resetAgentConfigsCache,
-} from './agentConfigs'
+import { invalidateAgentConfigs, loadAgentConfigsCached } from './agentConfigs'
 
 vi.mock('@/services/harness.api', () => ({ listAgentConfigs: vi.fn() }))
 const catalogContext = vi.hoisted(() => ({ value: '' }))
@@ -15,7 +11,7 @@ vi.mock('./providerCatalog', () => ({
 beforeEach(() => {
   catalogContext.value = ''
   vi.clearAllMocks()
-  resetAgentConfigsCache()
+  invalidateAgentConfigs()
   vi.mocked(listAgentConfigs).mockResolvedValue([])
 })
 

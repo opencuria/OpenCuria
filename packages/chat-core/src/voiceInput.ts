@@ -10,13 +10,13 @@ export const VOICE_MAX_DURATION_MS = 10 * 60 * 1000;
 export const VOICE_MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 export const VOICE_MAX_POINTERS = 12_000;
 /** Shorter recordings are rejected before any audio leaves the device. */
-export const VOICE_MIN_DURATION_MS = 200;
+const VOICE_MIN_DURATION_MS = 200;
 /** Both clients request this bit rate; ten minutes stay below the byte limit. */
 export const VOICE_BITS_PER_SECOND = 64_000;
 /** One transcription attempt, including cleanup, ends after this long. */
 export const VOICE_TRANSCRIBE_TIMEOUT_MS = 300_000;
 /** Number of recent 100 ms microphone levels kept for the live waveform. */
-export const VOICE_LEVEL_HISTORY = 160;
+const VOICE_LEVEL_HISTORY = 160;
 /** How often clients sample the microphone level. */
 export const VOICE_LEVEL_INTERVAL_MS = 100;
 
@@ -131,11 +131,7 @@ export function voiceRecordingProblem(recording: {
  * - `timeout`: an attempt took too long; the user decides.
  * - `rejected`: the server refused the recording or its setup is missing.
  */
-export type VoiceFailureKind =
-  | "offline"
-  | "unavailable"
-  | "timeout"
-  | "rejected";
+type VoiceFailureKind = "offline" | "unavailable" | "timeout" | "rejected";
 
 export interface VoiceFailure {
   kind: VoiceFailureKind;
@@ -146,6 +142,7 @@ export interface VoiceFailure {
 
 export const VOICE_OFFLINE_MESSAGE =
   "No connection. The recording is saved and transcribed once you’re back online.";
+/** @internal Exported for its tests. */
 export const VOICE_TIMEOUT_MESSAGE =
   "Voice input processing timed out. Retry or discard the recording.";
 const UNAVAILABLE_MESSAGE =

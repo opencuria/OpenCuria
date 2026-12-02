@@ -5,10 +5,10 @@ import {
 } from "@opencuria/chat-core/workspaceFiles";
 
 /** A workspace media URI, optionally held until `release()`. */
-export type ResolvedChatMedia = string | { uri: string; release: () => void };
+type ResolvedChatMedia = string | { uri: string; release: () => void };
 
 /** What a media element shows before its file loads. */
-export type ChatMediaPreview = Pick<WorkspaceFileLink, "size" | "thumbnailUrl">;
+type ChatMediaPreview = Pick<WorkspaceFileLink, "size" | "thumbnailUrl">;
 
 /**
  * Loads workspace media for chat views. With `describe`, media above the
@@ -49,7 +49,7 @@ export function placeholderState(
  * while the workspace (re)connects, a transfer times out or a file is still
  * being written; once these are spent, a tap retries.
  */
-export const MEDIA_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+const MEDIA_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
 interface Entry {
   state: WorkspaceMediaState;

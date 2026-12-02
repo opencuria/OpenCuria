@@ -10,6 +10,7 @@ const selectedRepos = new NativeGitSelectionStorage();
 /**
  * Shared Git controller of one workspace for the native Git panel. The
  * selected repository is remembered per server, organization and workspace.
+ * @internal Exported for its tests.
  */
 export function createGitController(
   client: OpenCuriaClient,

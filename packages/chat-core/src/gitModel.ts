@@ -36,7 +36,7 @@ export const GIT_DETAILS_POLL_MS = 15000;
 /** Page size for per-repo history requests. */
 export const GIT_HISTORY_LIMIT = 50;
 /** Backend cap for `paths` in one typed operation (bulk actions batch). */
-export const GIT_MAX_PATHS_PER_OPERATION = 256;
+const GIT_MAX_PATHS_PER_OPERATION = 256;
 /** Throttle for silent fetches when the Git panel becomes visible (ms). */
 export const GIT_AUTO_FETCH_THROTTLE_MS = 10_000;
 
@@ -110,7 +110,7 @@ export function normalizeRepoSummary(raw: RawGitRepoSummary): GitRepoSummary {
   };
 }
 
-export function normalizeCommitFile(raw: RawGitCommitFile): GitCommitFile {
+function normalizeCommitFile(raw: RawGitCommitFile): GitCommitFile {
   return {
     oldPath: raw.old_path,
     newPath: raw.new_path,
@@ -120,7 +120,7 @@ export function normalizeCommitFile(raw: RawGitCommitFile): GitCommitFile {
   };
 }
 
-export function normalizeChange(raw: RawGitChange): GitFileChange {
+function normalizeChange(raw: RawGitChange): GitFileChange {
   return {
     path: raw.path,
     oldPath: raw.old_path ?? null,
@@ -133,7 +133,7 @@ export function normalizeChange(raw: RawGitChange): GitFileChange {
   };
 }
 
-export function normalizeCommit(raw: RawGitCommit): GitCommit {
+function normalizeCommit(raw: RawGitCommit): GitCommit {
   return {
     hash: raw.hash,
     message: raw.message ?? "",
@@ -150,7 +150,7 @@ export function normalizeCommit(raw: RawGitCommit): GitCommit {
   };
 }
 
-export function normalizeStash(raw: RawGitStash): GitStashInfo {
+function normalizeStash(raw: RawGitStash): GitStashInfo {
   return {
     selector: raw.selector,
     hash: raw.hash,

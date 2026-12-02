@@ -33,7 +33,10 @@ export function base64ToBytes(input: string): Uint8Array {
   return bytes.subarray(0, length);
 }
 
-/** Encode bytes as standard padded base64. */
+/**
+ * Encode bytes as standard padded base64.
+ * @internal Exported for its tests.
+ */
 export function bytesToBase64(bytes: Uint8Array): string {
   let output = "";
   let index = 0;
@@ -57,7 +60,10 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return output;
 }
 
-/** UTF-8 bytes of a JavaScript string (lone surrogates become U+FFFD). */
+/**
+ * UTF-8 bytes of a JavaScript string (lone surrogates become U+FFFD).
+ * @internal Exported for its tests.
+ */
 export function utf8Encode(text: string): Uint8Array {
   const bytes: number[] = [];
   for (let index = 0; index < text.length; index += 1) {

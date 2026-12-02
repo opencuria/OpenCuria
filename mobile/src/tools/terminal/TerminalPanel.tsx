@@ -37,10 +37,10 @@ import { getTerminalSession } from "./terminalSession";
 import { TerminalSurface, type TerminalSurfaceHandle } from "./TerminalSurface";
 import { terminalThemeFor } from "./terminalTheme";
 
-export const DEFAULT_TERMINAL_FONT_SIZE = 10.5;
-export const TERMINAL_FONT_SIZE_STEP = 0.5;
-export const MIN_TERMINAL_FONT_SIZE = 6;
-export const MAX_TERMINAL_FONT_SIZE = 14;
+const DEFAULT_TERMINAL_FONT_SIZE = 10.5;
+const TERMINAL_FONT_SIZE_STEP = 0.5;
+const MIN_TERMINAL_FONT_SIZE = 6;
+const MAX_TERMINAL_FONT_SIZE = 14;
 
 /** Text size for this app session (shared by every workspace terminal). */
 let terminalFontSize = DEFAULT_TERMINAL_FONT_SIZE;

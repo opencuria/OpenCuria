@@ -412,7 +412,7 @@ export function projectRunnerTopology(graph: RunnerTopology): RunnerTopology {
 }
 
 /** Align dependencies with their upstream consumers without changing graph evidence. */
-export function orderTopologyNodes(
+function orderTopologyNodes(
   nodes: RunnerTopologyNode[],
   edges: RunnerTopologyEdge[],
 ): RunnerTopologyNode[] {

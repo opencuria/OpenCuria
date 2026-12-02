@@ -7,7 +7,7 @@ import {
 import { classifyWorkspaceFile } from "@opencuria/chat-core/workspaceFileRefs";
 
 /** Inline styles a prompt run inherits from its Markdown. */
-export interface PromptRunStyle {
+interface PromptRunStyle {
   strong?: boolean;
   em?: boolean;
   strike?: boolean;
@@ -26,7 +26,7 @@ export type PromptRun =
  * chips flow with the text, as in the webapp; everything else stays native
  * Markdown, where file mentions become links.
  */
-export type PromptBlock =
+type PromptBlock =
   | { kind: "paragraph"; runs: PromptRun[] }
   | { kind: "markdown"; markdown: string };
 

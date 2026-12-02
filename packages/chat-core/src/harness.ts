@@ -48,14 +48,14 @@ export interface HarnessPart {
   position?: number;
 }
 
-export interface HarnessDiffPreviewLine {
+interface HarnessDiffPreviewLine {
   type: "add" | "del" | "context";
   oldNo: number | null;
   newNo: number | null;
   content: string;
 }
 
-export interface HarnessQuestionPreviewRow {
+interface HarnessQuestionPreviewRow {
   header?: string;
   question: string;
   answer?: string;
@@ -64,7 +64,7 @@ export interface HarnessQuestionPreviewRow {
 }
 
 /** Safe bounded summary fields supplied by the lightweight timeline API. */
-export interface HarnessPartDisplay {
+interface HarnessPartDisplay {
   tool?: string;
   summary?: string;
   path?: string;
@@ -179,12 +179,12 @@ export interface HarnessPermissionRequest {
 /** Permission resolution choice (`HarnessPermissionResolveIn`). */
 export type HarnessPermissionResponse = "once" | "always" | "reject";
 
-export interface HarnessQuestionOption {
+interface HarnessQuestionOption {
   label: string;
   description?: string;
 }
 
-export interface HarnessQuestionItem {
+interface HarnessQuestionItem {
   header?: string;
   question: string;
   options?: HarnessQuestionOption[];
@@ -268,7 +268,7 @@ export interface HarnessSteer {
 }
 
 /** Delivery state of a scheduled message; delivered ones disappear. */
-export type HarnessScheduledMessageStatus = "pending" | "sending" | "failed";
+type HarnessScheduledMessageStatus = "pending" | "sending" | "failed";
 
 /**
  * A user message the server sends into its chat at `send_at`: a new turn

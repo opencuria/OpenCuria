@@ -105,7 +105,7 @@ describe('AgentConfigTab', () => {
     vi.useFakeTimers()
     vi.restoreAllMocks()
     vi.clearAllMocks()
-    agentConfigs.resetAgentConfigsCache()
+    agentConfigs.invalidateAgentConfigs()
     providerCatalog.resetProviderCatalogCache()
     vi.spyOn(agentConfigs, 'loadAgentConfigsCached').mockResolvedValue(configs)
     vi.spyOn(providerCatalog, 'loadProviderModelsCached').mockResolvedValue(catalog)

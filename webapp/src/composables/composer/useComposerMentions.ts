@@ -31,7 +31,7 @@ export interface ComposerMentionProps {
 }
 
 /** What mentions need from the composer's editor; `ComposerRichEditor` exposes it. */
-export interface ComposerEditorHandle {
+interface ComposerEditorHandle {
   /** Caret offset in the plain text. */
   cursor(): number
   /** The plain text, mentions included. */

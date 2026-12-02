@@ -9,7 +9,7 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ChatVoiceClip, VoiceClipFiles } from "./voiceClipStore";
 
 /** The frames and timeline a recording kept next to its audio. */
-export async function readVisualClip(
+async function readVisualClip(
   files: VoiceClipFiles,
   clip: ChatVoiceClip,
 ): Promise<{

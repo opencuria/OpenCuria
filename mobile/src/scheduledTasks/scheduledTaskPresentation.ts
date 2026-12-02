@@ -63,7 +63,10 @@ export function clockParts(date: Date): { time: string; period: string } {
     : { time: text, period: "" };
 }
 
-/** "Today", "Tomorrow" or a date such as "Thursday, Nov 6". */
+/**
+ * "Today", "Tomorrow" or a date such as "Thursday, Nov 6".
+ * @internal Exported for its tests.
+ */
 export function agendaDayTitle(date: Date, now = new Date()): string {
   const offset = dayOffset(date, now);
   if (offset <= 0) return "Today";
@@ -215,7 +218,7 @@ export function taskStatus(
 }
 
 /** "Berlin" for "Europe/Berlin", "New York" for "America/New_York". */
-export function zoneCity(zone: string): string {
+function zoneCity(zone: string): string {
   return (zone.split("/").pop() ?? zone).replaceAll("_", " ");
 }
 

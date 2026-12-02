@@ -10,7 +10,7 @@ export interface WorkspaceCredentialInput {
   oauth_connected: boolean;
 }
 
-export interface PluginCredentialRequirementInput {
+interface PluginCredentialRequirementInput {
   id: string;
   key: string;
   required: boolean;
@@ -108,7 +108,7 @@ export function autoAttachCredentials(
 }
 
 /** Plugins offered for workspaces of the given organization. */
-export function workspacePluginCatalog<P extends WorkspacePluginInput>(
+function workspacePluginCatalog<P extends WorkspacePluginInput>(
   plugins: P[],
   organizationId: string | null,
 ): P[] {

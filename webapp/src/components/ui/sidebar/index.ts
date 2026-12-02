@@ -11,8 +11,3 @@ export { default as SidebarRail } from './SidebarRail.vue'
 export { default as SidebarTrigger } from './SidebarTrigger.vue'
 
 export { useSidebar } from './utils'
-export {
-  sidebarMenuButtonVariants,
-  type SidebarMenuButtonVariants,
-  type SidebarProps,
-} from './variants'

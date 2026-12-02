@@ -38,7 +38,7 @@ function generationTitle(generation: RunnerStorageGeneration): string {
 }
 
 /** Whether the latest complete inventory arrived after a scan was requested. */
-export function scanFinished(
+function scanFinished(
   storage: RunnerStorage | undefined,
   requestedAt: string,
 ): boolean {

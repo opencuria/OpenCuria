@@ -101,7 +101,10 @@ function findPart(
   return message.parts.find((part) => part.id === partId);
 }
 
-/** Queue entry id of a delivered `steer` part (`meta` live, `display` in timelines). */
+/**
+ * Queue entry id of a delivered `steer` part (`meta` live, `display` in timelines).
+ * @internal Exported for its tests.
+ */
 export function steerPartId(part: HarnessPart): string {
   if (part.type !== "steer") return "";
   const raw = part.meta?.["steer_id"] ?? part.display?.["steer_id"];

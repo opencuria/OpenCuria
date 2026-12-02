@@ -5,7 +5,7 @@ import {
 } from "@opencuria/chat-core/gitModel";
 import type { GitRepo } from "@opencuria/chat-core/gitTypes";
 
-export type GitActionKind = "commit" | "publish" | "sync";
+type GitActionKind = "commit" | "publish" | "sync";
 
 /** The single source-control action button, as in VS Code. */
 export interface GitActionButton {

@@ -6,7 +6,7 @@
  * boundary (`vi.mock('@/services/git.api')`) — never against the real API.
  */
 
-import { vi, type Mock } from 'vitest'
+import type { Mock } from 'vitest'
 import type {
   RawGitChange,
   RawGitCommit,
@@ -14,7 +14,6 @@ import type {
   RawGitCommitFile,
   RawGitRepoSnapshot,
   RawGitRepoSummary,
-  RawGitStash,
 } from '@opencuria/chat-core/gitTypes'
 
 export function makeCommitFile(
@@ -57,28 +56,6 @@ export function makeRawChange(path: string, overrides: Partial<RawGitChange> = {
     staged_kind: null,
     unstaged: 'M',
     conflict: null,
-    ...overrides,
-  }
-}
-
-export function makeRawStash(
-  selector: string,
-  hash: string,
-  baseHash: string | null,
-  overrides: Partial<RawGitStash> = {},
-): RawGitStash {
-  return {
-    selector,
-    hash,
-    base_hash: baseHash,
-    message: `WIP on main: base ${baseHash}`,
-    author: 'Timo Kamphaus',
-    author_email: 'timo@opencuria.local',
-    timestamp: '2026-09-26T11:00:00Z',
-    author_date: '2026-09-26T11:00:00Z',
-    committer: 'Timo Kamphaus',
-    committer_email: 'timo@opencuria.local',
-    committer_date: '2026-09-26T11:00:00Z',
     ...overrides,
   }
 }
@@ -219,52 +196,4 @@ export function setupGitRepos(
       }
     },
   )
-}
-
-/**
- * Install the default `git.api` mock (summaries + one detail snapshot).
- * Returns the mocked functions for per-test overrides.
- */ export async function mockGitApi(repos: RawGitRepoSnapshot[] = [makeRepoSnapshot()]) {
-  const mod = await import('@/services/git.api')
-  const mocked = vi.mocked(mod, true)
-  mocked.getGitRepos.mockResolvedValue({
-    ok: true,
-    repos: repos.map((r) => ({
-      id: r.id,
-      name: r.name,
-      path: r.path,
-      current_branch: r.current_branch,
-      head_hash: r.head_hash,
-    })),
-  })
-  mocked.getGitRepo.mockImplementation(async (_ws, repoPath) => {
-    const found = repos.find((r) => r.path === repoPath) ?? repos[0] ?? makeRepoSnapshot()
-    return { ok: true, snapshot: { ...found } }
-  })
-  mocked.getGitHistory.mockImplementation(async (_ws, repoPath, opts) => {
-    const found = repos.find((r) => r.path === repoPath) ?? repos[0] ?? makeRepoSnapshot()
-    const skip = opts?.skip ?? 0
-    const limit = opts?.limit ?? 50
-    const commits = (found.commits ?? []).slice(skip, skip + limit)
-    return {
-      ok: true,
-      repo_path: repoPath,
-      commits,
-      has_more: (found.commits ?? []).length > skip + commits.length || found.has_more,
-      history_skip: skip,
-      history_limit: limit,
-    }
-  })
-  mocked.getGitCommitDetails.mockImplementation(async (_ws, _repo, hash) => ({
-    ok: true,
-    repo_path: repos[0]?.path ?? '/workspace/repo-app',
-    details: makeCommitDetails(hash),
-  }))
-  mocked.runGitOperation.mockImplementation(async (_ws, payload) => ({
-    ok: true,
-    snapshot: { ...(repos[0] ?? makeRepoSnapshot()) },
-    repo_path: repos[0]?.path ?? '/workspace/repo-app',
-    operation: payload.operation,
-  }))
-  return mocked
 }

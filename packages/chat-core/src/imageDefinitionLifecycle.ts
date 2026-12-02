@@ -5,7 +5,7 @@
 
 import type { GuestOs } from "./workspaceCreation";
 
-export interface ImageDefinitionBuildSummary {
+interface ImageDefinitionBuildSummary {
   active: number;
   building: number;
   failed: number;
@@ -13,7 +13,7 @@ export interface ImageDefinitionBuildSummary {
   removing: number;
 }
 
-export const EMPTY_BUILD_SUMMARY: ImageDefinitionBuildSummary = {
+const EMPTY_BUILD_SUMMARY: ImageDefinitionBuildSummary = {
   active: 0,
   building: 0,
   failed: 0,
@@ -91,13 +91,9 @@ export type RunnerBuildActionId =
   | "view_log";
 
 /** `primary` is the one next step; the rest are secondary choices. */
-export type RunnerBuildActionKind =
-  | "primary"
-  | "secondary"
-  | "destructive"
-  | "ghost";
+type RunnerBuildActionKind = "primary" | "secondary" | "destructive" | "ghost";
 
-export type RunnerBuildConfirmKind = "rebuild" | "remove";
+type RunnerBuildConfirmKind = "rebuild" | "remove";
 
 export interface RunnerBuildAction {
   id: RunnerBuildActionId;
@@ -117,7 +113,7 @@ export interface DefinitionActions {
   canEnable: boolean;
 }
 
-export function isDefinitionHidden(status: string | undefined): boolean {
+function isDefinitionHidden(status: string | undefined): boolean {
   return HIDDEN_DEFINITION_STATUSES.has(status || "active");
 }
 
@@ -146,9 +142,7 @@ export function buildNeedsPolling(
 }
 
 /** A ready build whose next version is being built. */
-export function isBuildUpdating(
-  build: RunnerBuildState | null | undefined,
-): boolean {
+function isBuildUpdating(build: RunnerBuildState | null | undefined): boolean {
   return build?.status === "active" && Boolean(build.pending_generation_id);
 }
 
@@ -321,14 +315,14 @@ function normalizedDistro(value: string | null | undefined): string {
 }
 
 /** The guest OS a recipe base distro builds; anything else counts as Linux. */
-export function guestOsForDistro(value: string | null | undefined): GuestOs {
+function guestOsForDistro(value: string | null | undefined): GuestOs {
   return WINDOWS_DISTRO_LABELS.has(normalizedDistro(value))
     ? "windows"
     : "linux";
 }
 
 /** "Windows" or "Linux". */
-export function guestOsLabel(guestOs: GuestOs | null | undefined): string {
+function guestOsLabel(guestOs: GuestOs | null | undefined): string {
   return guestOs === "windows" ? "Windows" : "Linux";
 }
 
@@ -447,7 +441,7 @@ export function isImageDefinitionFormValid(form: ImageDefinitionForm): boolean {
 }
 
 /** `KEY=VALUE` lines as an object, keys and values trimmed. */
-export function parseEnvVarsText(text: string): Record<string, string> {
+function parseEnvVarsText(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const line of text.split("\n")) {
     const trimmed = line.trim();

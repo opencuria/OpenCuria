@@ -14,7 +14,7 @@ import {
   without,
 } from "./desktopGestures";
 
-export type ScreenPhase =
+type ScreenPhase =
   /** No finger on the screen. */
   | "idle"
   /** One finger, undecided: tap or pan. */
@@ -47,6 +47,7 @@ export interface ScreenState {
   vy: number;
 }
 
+/** @internal Exported for its tests. */
 export type ScreenAction =
   /** Stop running view animations: a finger took over. */
   | { type: "stop" }

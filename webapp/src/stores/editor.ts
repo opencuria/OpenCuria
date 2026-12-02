@@ -9,7 +9,7 @@ import { buildMonacoChangePatch, type MonacoChangeRange } from '@/lib/monacoChan
 import { disposeEditorModel } from '@/lib/editorModelLifecycle'
 
 export type EditorTabKind = 'file' | 'diff' | 'commit'
-export type EditorMediaType = 'text' | 'image' | 'pdf' | 'binary'
+type EditorMediaType = 'text' | 'image' | 'pdf' | 'binary'
 
 interface EditorDocument {
   workspaceId: string

@@ -2,11 +2,20 @@ import type { ChatInputStorage } from "@opencuria/chat-core/chatInputCache";
 import type { OfflineAccount, SavedDraft } from "../offline/offlineStore";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Drafts kept per account at most; the least recently edited go first. */
+/**
+ * Drafts kept per account at most; the least recently edited go first.
+ * @internal Exported for its tests.
+ */
 export const MAX_SAVED_DRAFTS = 100;
-/** A draft that was not edited for this long is deleted. */
+/**
+ * A draft that was not edited for this long is deleted.
+ * @internal Exported for its tests.
+ */
 export const SAVED_DRAFT_MAX_AGE_MS = 30 * DAY_MS;
-/** Edits are written at most this often while typing. */
+/**
+ * Edits are written at most this often while typing.
+ * @internal Exported for its tests.
+ */
 export const DRAFT_SAVE_DELAY_MS = 500;
 
 export type DraftAccount = Pick<OfflineAccount, "loadDrafts" | "saveDrafts">;

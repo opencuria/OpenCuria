@@ -30,7 +30,7 @@ export interface InstalledApp {
 }
 
 /** Progress of an install, in bytes of files still to download. */
-export interface InstallProgress {
+interface InstallProgress {
   done: number;
   total: number;
 }
@@ -61,6 +61,7 @@ const ORIENTATIONS = new Set(["portrait", "landscape"]);
  * Where an app's files live below the installer root. The native runtime
  * (`modules/opencuria-app-runtime`, `AppSandbox`) derives the same paths
  * from the app id: keep both in step.
+ * @internal Exported for its tests.
  */
 export function appLayout(root: string, appId: string) {
   const app = joinUri(root, appId);
@@ -119,7 +120,7 @@ interface Download {
  * The manifest `expo-updates` would have launched: `expo-constants` reads the
  * app's Expo config from `extra.expoClient`.
  */
-export function updatesManifest(
+function updatesManifest(
   manifest: AppManifest,
   bundleUri: string,
 ): Record<string, unknown> {

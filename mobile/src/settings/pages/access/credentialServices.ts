@@ -21,7 +21,7 @@ export function serviceTypeLabel(type: string): string {
 }
 
 /** "Organization-owned" or "Global". */
-export function serviceOwnership(service: CredentialService): string {
+function serviceOwnership(service: CredentialService): string {
   return service.organization_id ? "Organization-owned" : "Global";
 }
 
@@ -56,7 +56,7 @@ export function emptyServiceForm(): CredentialServiceForm {
 const ENV_VAR = /^[A-Z_][A-Z0-9_]*$/;
 
 /** Problem with a file target path (mirrors the backend), or `null`. */
-export function targetPathError(value: string): string | null {
+function targetPathError(value: string): string | null {
   const path = value.trim();
   if (!path) return "Enter the file path in the workspace.";
   if (path.includes("\0")) return "The path must not contain null bytes.";
@@ -83,7 +83,7 @@ export function targetPathError(value: string): string | null {
  * host and no credentials, query or fragment. Parsed by hand because React
  * Native's URL does not validate.
  */
-export function oauthServerUrlError(value: string): string | null {
+function oauthServerUrlError(value: string): string | null {
   const url = value.trim();
   const match = /^https:\/\/([^/?#]*)([^?#]*)$/i.exec(url);
   const authority = match?.[1] ?? "";

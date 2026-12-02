@@ -7,7 +7,7 @@
 export type WindowsLicenseMode = "per_device" | "per_user" | "unlicensed";
 
 /** One workspace holding a product key seat; shows its owner, never its name. */
-export interface WindowsProductKeyAssignment {
+interface WindowsProductKeyAssignment {
   owner_label: string;
   /** A `WindowsActivationStatus` value. */
   activation_status: string;
@@ -25,7 +25,7 @@ export interface WindowsProductKey {
   assignments: WindowsProductKeyAssignment[];
 }
 
-export interface WindowsLicenseMember {
+interface WindowsLicenseMember {
   user_id: string;
   label: string;
   licensed: boolean;
@@ -72,7 +72,7 @@ export interface WindowsProductKeyUpdateInput {
   seats?: number;
 }
 
-export type WindowsActivationStatus =
+type WindowsActivationStatus =
   | "pending"
   | "activated"
   | "failed"

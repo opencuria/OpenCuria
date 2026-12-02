@@ -131,7 +131,10 @@ export function recordRecentModelUsage(
     .catch(() => undefined)
 }
 
-/** Drop the current user-context cache. */
+/**
+ * Drop the current user-context cache.
+ * @internal Exported for its tests.
+ */
 export function resetRecentModelsCache(): void {
   entries.value = []
   inflight = null

@@ -92,7 +92,7 @@ export function without(
 
 // --- Trackpad ---
 
-export type TrackpadPhase =
+type TrackpadPhase =
   /** No finger on the pad. */
   | "idle"
   /** One finger, undecided: tap, hold or move. */
@@ -142,6 +142,7 @@ export interface TrackpadState {
   sequence: number;
 }
 
+/** @internal Exported for its tests. */
 export type TrackpadAction =
   | { type: "move"; dx: number; dy: number; speed: number }
   | { type: "scroll"; dx: number; dy: number }

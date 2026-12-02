@@ -30,11 +30,7 @@ import type { NativeSymbol } from "../ui/controls.types";
 import type { NativeMenuAction } from "../ui/NativeMenu";
 import type { NativeFormStatus, NativeFormTone } from "../ui/NativeForm.types";
 
-export type WorkspaceGroupId =
-  | "running"
-  | "stopped"
-  | "unavailable"
-  | "removed";
+type WorkspaceGroupId = "running" | "stopped" | "unavailable" | "removed";
 
 export interface WorkspaceGroup {
   id: WorkspaceGroupId;
@@ -214,7 +210,7 @@ export function workspaceSystem(
 }
 
 /** Storage almost full, as a short warning; null when there is room. */
-export function storageWarning(workspace: Workspace): string | null {
+function storageWarning(workspace: Workspace): string | null {
   const usage = workspace.disk_usage;
   if (!usage || workspace.status === "deleted") return null;
   const view = describeDiskUsage(usage);

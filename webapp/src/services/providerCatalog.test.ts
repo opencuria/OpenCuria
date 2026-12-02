@@ -50,7 +50,7 @@ describe('loadProviderModelsCached', () => {
     await loadEngineModelsCached('codex')
     writeStored(STORED.user, JSON.stringify({ id: 11 }))
     await loadEngineModelsCached('codex')
-    window.dispatchEvent(new Event(harnessApi.PROVIDER_ACCOUNTS_CHANGED_EVENT))
+    window.dispatchEvent(new Event(harnessApi.HARNESS_ENGINE_CONNECTION_CHANGED_EVENT))
     await loadEngineModelsCached('codex')
     expect(external).toHaveBeenCalledTimes(4)
     external.mockRejectedValueOnce(new Error('Unauthorized'))

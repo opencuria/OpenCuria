@@ -12,9 +12,9 @@ export interface ConversationWorkspace {
   last_activity_at?: string | null;
 }
 
-export const ACTIVE_CONVERSATION_LIMIT = 5;
+const ACTIVE_CONVERSATION_LIMIT = 5;
 export const WORKSPACE_CONVERSATION_PAGE_SIZE = 4;
-export const SIDEBAR_WORKSPACE_LIMIT = 4;
+const SIDEBAR_WORKSPACE_LIMIT = 4;
 
 export interface WorkspaceConversationGroup<
   W extends ConversationWorkspace = ConversationWorkspace,
@@ -213,7 +213,7 @@ export function isConversationWorkspaceEligible(
   );
 }
 
-export function isLiveWorkspace(workspace: ConversationWorkspace): boolean {
+function isLiveWorkspace(workspace: ConversationWorkspace): boolean {
   return workspace.status === "running" && workspace.runner_online;
 }
 

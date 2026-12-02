@@ -218,7 +218,10 @@ export const useCredentialStore = defineStore('credentials', () => {
   }
 })
 
-/** OAuth authorization redirects are credential-free HTTPS URLs only. */
+/**
+ * OAuth authorization redirects are credential-free HTTPS URLs only.
+ * @internal Exported for its tests.
+ */
 export function validateAuthorizationUrl(value: string): string {
   const url = new URL(value)
   if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) {

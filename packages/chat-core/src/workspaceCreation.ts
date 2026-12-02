@@ -29,7 +29,7 @@ export interface ImageMinimums {
 }
 
 /** What the server reports about an image's guest; missing means Linux. */
-export interface ImageGuestInput {
+interface ImageGuestInput {
   guest_os?: GuestOs;
   minimums?: ImageMinimums | null;
 }
@@ -66,7 +66,7 @@ export interface CapturedImageOptionInput<
 }
 
 /** The guest of an image option: its OS and the resources it needs. */
-export interface ImageGuest {
+interface ImageGuest {
   guestOs: GuestOs;
   minimums: ImageMinimums | null;
 }
@@ -122,7 +122,7 @@ export interface QemuResources {
 }
 
 /** Limits assumed for creation before a runner is known. */
-export const DEFAULT_QEMU_LIMITS: QemuResourceLimits = {
+const DEFAULT_QEMU_LIMITS: QemuResourceLimits = {
   minVcpus: 1,
   maxVcpus: 8,
   defaultVcpus: 2,
@@ -335,7 +335,7 @@ export function qemuResourceLimits(
  * previous default was never customized, so it follows the new default; a
  * value outside the new limits falls back to the new default as well.
  */
-export function fitQemuResource(
+function fitQemuResource(
   value: number,
   min: number,
   max: number,

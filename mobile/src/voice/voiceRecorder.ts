@@ -53,7 +53,7 @@ export async function requestMicrophone(): Promise<MicrophoneAccess> {
 }
 
 /** One reading of a running capture. */
-export interface VoiceSample {
+interface VoiceSample {
   durationMs: number;
   /** dBFS, or null when the platform did not measure. */
   decibels: number | null;

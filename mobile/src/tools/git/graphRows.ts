@@ -13,7 +13,7 @@ export interface GraphGeometry {
   offsetX: number;
 }
 
-export interface GraphRowPath {
+interface GraphRowPath {
   d: string;
   colour: number;
 }

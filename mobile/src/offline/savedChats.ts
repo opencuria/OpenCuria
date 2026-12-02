@@ -19,9 +19,15 @@ import type {
   SavedTranscript,
 } from "./offlineStore";
 
-/** A chat that is opened is saved soon, so it is there when the network goes. */
+/**
+ * A chat that is opened is saved soon, so it is there when the network goes.
+ * @internal Exported for its tests.
+ */
 export const SAVE_DELAY_MS = 1_000;
-/** A streaming reply is saved this often; its end is saved right away. */
+/**
+ * A streaming reply is saved this often; its end is saved right away.
+ * @internal Exported for its tests.
+ */
 export const STREAMING_SAVE_DELAY_MS = 10_000;
 
 const NONE = Object.freeze([]) as unknown as never[];

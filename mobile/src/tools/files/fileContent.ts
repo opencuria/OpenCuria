@@ -17,7 +17,7 @@ export class BinaryFileError extends Error {
 }
 
 /** True when the leading bytes look binary (NUL byte, as git decides). */
-export function looksBinary(bytes: Uint8Array): boolean {
+function looksBinary(bytes: Uint8Array): boolean {
   const end = Math.min(bytes.length, 8000);
   for (let index = 0; index < end; index += 1)
     if (bytes[index] === 0) return true;

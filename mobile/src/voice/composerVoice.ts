@@ -37,7 +37,7 @@ export interface ComposerVoiceNotice {
 
 /** Takes a transcript of the chat on screen; `send` asks to send it at once. */
 /** A recording saved beside the transcript, referenced in the draft. */
-export interface ComposerVoiceRecordingRef {
+interface ComposerVoiceRecordingRef {
   path: string;
   kind: DictationRecordingKind;
 }

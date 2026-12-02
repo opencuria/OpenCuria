@@ -27,7 +27,7 @@ export type NativeReply = Record<string, any>;
 export type Native = (op: string, args?: Record<string, unknown>) => Promise<NativeReply>;
 /** Text output of the running JavaScript call, optionally on a named channel. */
 export type Write = (value: unknown, name?: string) => void;
-export type NativeRequest = { op: string; args: Record<string, unknown> };
+type NativeRequest = { op: string; args: Record<string, unknown> };
 export type WorkerRequest = { type: 'execute'; id: string; code: string; timeout: number; context: RuntimeContext };
 export type WorkerEvent =
   | { type: 'native'; id: string; requestId: number; request: NativeRequest }

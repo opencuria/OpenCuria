@@ -9,6 +9,7 @@ import {
 } from '@/lib/browserStorage'
 import { createSecureUuid } from './secureUuid'
 
+/** @internal Exported for its tests. */
 export const WORKSPACE_DRAFT_TTL_MS = 60 * 60 * 1000
 const DRAFTS = STORED_FAMILIES.workspaceDraft
 

@@ -4,7 +4,10 @@
 export type PendingModifier = "ctrl" | "meta";
 export type HostPlatform = "mac" | "linux" | "windows" | "unknown";
 
-/** Largest single terminal write; `chunkTerminalWrite` splits longer input. */
+/**
+ * Largest single terminal write; `chunkTerminalWrite` splits longer input.
+ * @internal Exported for its tests.
+ */
 export const TERMINAL_WRITE_MAX_LENGTH = 65_536;
 
 export type ModifiedTerminalInput =

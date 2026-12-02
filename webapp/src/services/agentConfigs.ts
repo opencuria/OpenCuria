@@ -27,8 +27,3 @@ export function loadAgentConfigsCached(): Promise<AgentConfig[]> {
 export function invalidateAgentConfigs(): void {
   inflight = null
 }
-
-/** Drop the cached promise (tests only). */
-export function resetAgentConfigsCache(): void {
-  inflight = null
-}

@@ -404,7 +404,7 @@ export function setMcpOAuthRequirement(
 }
 
 /** `api_key` from "API Key": the default requirement key for a service. */
-export function requirementKeyFor(serviceName: string): string {
+function requirementKeyFor(serviceName: string): string {
   return slugify(serviceName).replace(/-/g, "_");
 }
 

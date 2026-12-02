@@ -12,35 +12,34 @@ import type { GitCommit } from "./gitTypes";
 // --- Constants (defaults from vscode-git-graph `src/config.ts`) ---
 
 /** Horizontal grid step in px. */
-export const GIT_GRAPH_GRID_X = 16;
+const GIT_GRAPH_GRID_X = 16;
 /** Vertical grid step in px. */
 export const GIT_GRAPH_GRID_Y = 24;
 /** Horizontal graph offset in px. */
-export const GIT_GRAPH_OFFSET_X = 16;
+const GIT_GRAPH_OFFSET_X = 16;
 /** Vertical graph offset in px. */
-export const GIT_GRAPH_OFFSET_Y = 12;
+const GIT_GRAPH_OFFSET_Y = 12;
 /** Commit node radius in px. */
 export const GIT_GRAPH_NODE_R = 4;
 /** Extra vertical space in px when a commit row is expanded. */
-export const GIT_GRAPH_EXPAND_Y = 250;
+const GIT_GRAPH_EXPAND_Y = 250;
 /** Number of branch lane colours; each client maps indexes to its palette. */
 export const GIT_GRAPH_COLOR_COUNT = 8;
 /** Bezier control offset factor for the rounded graph style. */
 export const GIT_GRAPH_CURVE_FACTOR_ROUNDED = 0.8;
 /** Curve offset `d` for the rounded style (GRID_Y * 0.8 = 19.2). */
-export const GIT_GRAPH_CURVE_D =
-  GIT_GRAPH_GRID_Y * GIT_GRAPH_CURVE_FACTOR_ROUNDED;
+const GIT_GRAPH_CURVE_D = GIT_GRAPH_GRID_Y * GIT_GRAPH_CURVE_FACTOR_ROUNDED;
 
 // --- Public types ---
 
 /** Logical graph coordinate (column / row). */
-export interface GraphPoint {
+interface GraphPoint {
   x: number;
   y: number;
 }
 
 /** A single logical line on a branch. */
-export interface GraphSegment {
+interface GraphSegment {
   p1: GraphPoint;
   p2: GraphPoint;
   /** True => transition locked to p1, false => locked to p2. */
@@ -224,7 +223,7 @@ class EngineVertex {
  * earliest parent when it appears after one. Already-ordered lists are
  * returned unchanged (same element order).
  */
-export function enforceChildBeforeParent(commits: GitCommit[]): GitCommit[] {
+function enforceChildBeforeParent(commits: GitCommit[]): GitCommit[] {
   const ordered = [...commits];
   const position = new Map<string, number>();
   const reindex = (): void => {
@@ -612,7 +611,7 @@ export function branchPath(
 }
 
 /** Total graph height in px (port of `Graph.getHeight`). */
-export function getGraphHeight(
+function getGraphHeight(
   count: number,
   expanded: boolean,
   expandY: number = GIT_GRAPH_EXPAND_Y,
@@ -626,9 +625,7 @@ export function getGraphHeight(
 }
 
 /** Graph content width in px (port of `Graph.getContentWidth`). */
-export function getContentWidth(
-  vertices: Pick<GraphVertex, "nextX">[],
-): number {
+function getContentWidth(vertices: Pick<GraphVertex, "nextX">[]): number {
   let x = 0;
   for (const v of vertices) {
     if (v.nextX > x) x = v.nextX;

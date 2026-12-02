@@ -4,7 +4,7 @@
  * a save has to send.
  */
 
-export type AgentMode = "primary" | "subagent";
+type AgentMode = "primary" | "subagent";
 export type EffortStrategy =
   | "fixed"
   | "inherit"
