@@ -161,7 +161,7 @@ class InventoryInspectionService:
                 if image.runner_ref
                 and image.runner_ref in [r["physical_id"], *r["aliases"]]
             ]
-            consumers = set(r["physical_id"] for r in observed)
+            consumers = {r["physical_id"] for r in observed}
             while True:
                 expanded = consumers | {
                     r["physical_id"]

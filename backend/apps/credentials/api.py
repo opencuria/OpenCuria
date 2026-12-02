@@ -93,18 +93,18 @@ def _credential_to_out(cred) -> CredentialOut:
 
 
 def _credential_service_to_out(service, *, is_active: bool | None = None):
-    payload = dict(
-        id=service.id,
-        name=service.name,
-        slug=service.slug,
-        description=service.description,
-        credential_type=service.credential_type,
-        env_var_name=service.env_var_name,
-        target_path=service.target_path,
-        label=service.label,
-        organization_id=getattr(service, "organization_id", None),
-        oauth_server_url=getattr(service, "oauth_server_url", ""),
-    )
+    payload = {
+        "id": service.id,
+        "name": service.name,
+        "slug": service.slug,
+        "description": service.description,
+        "credential_type": service.credential_type,
+        "env_var_name": service.env_var_name,
+        "target_path": service.target_path,
+        "label": service.label,
+        "organization_id": getattr(service, "organization_id", None),
+        "oauth_server_url": getattr(service, "oauth_server_url", ""),
+    }
     if is_active is None:
         return CredentialServiceOut(**payload)
     return CredentialServiceWithActivationOut(**payload, is_active=is_active)

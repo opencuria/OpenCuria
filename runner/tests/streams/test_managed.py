@@ -706,13 +706,13 @@ async def test_shared_desktop_unhold_preserves_mcp_streams_but_release_closes_th
     desktop._stop_desktop_process = AsyncMock(
         side_effect=lambda *a, **kw: desktop._desktop_sessions.pop(workspace, None)
     )
-    intent = dict(
-        lease_id="shared-agent",
-        kind="computeruse",
-        owner_id="agent",
-        epoch="epoch",
-        revision=1,
-    )
+    intent = {
+        "lease_id": "shared-agent",
+        "kind": "computeruse",
+        "owner_id": "agent",
+        "epoch": "epoch",
+        "revision": 1,
+    }
     owner = {"lease_id": intent["lease_id"], "epoch": intent["epoch"]}
     await desktop.desktop_action(workspace, "reserve", intent)
     processes = []

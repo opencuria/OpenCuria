@@ -211,7 +211,7 @@ class DeletionProgressRepository:
                         "Physical graph or logical pins changed; new preview required",
                     )
                     return
-            elif graph["workspaces"] or set(i["id"] for i in graph["images"]) - set(
+            elif graph["workspaces"] or {i["id"] for i in graph["images"]} - set(
                 graph["roots"]
             ):
                 wait(
@@ -403,7 +403,7 @@ class DeletionProgressRepository:
             child_key = next(k for k, v in plan.children.items() if v == str(task_id))
             if plan.mode == "deferred":
                 return not graph["workspaces"] and not (
-                    set(i["id"] for i in graph["images"]) - set(graph["roots"])
+                    {i["id"] for i in graph["images"]} - set(graph["roots"])
                 )
             completed = {
                 k

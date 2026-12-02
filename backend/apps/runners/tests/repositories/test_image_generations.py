@@ -132,12 +132,12 @@ def test_capture_no_fallback_wrong_workspace_and_no_revival(runner, user):
     task = Task.objects.create(
         runner=runner, workspace=ws, type="create_image_instance"
     )
-    kwargs = dict(
-        task_id=task.id,
-        workspace_id=ws.id,
-        runner_id=runner.id,
-        runner_ref="/capture.qcow2",
-    )
+    kwargs = {
+        "task_id": task.id,
+        "workspace_id": ws.id,
+        "runner_id": runner.id,
+        "runner_ref": "/capture.qcow2",
+    }
     assert not Generations.capture_result(**kwargs)  # Never invent an image.
     image = ImageInstance.objects.create(
         runner=runner,

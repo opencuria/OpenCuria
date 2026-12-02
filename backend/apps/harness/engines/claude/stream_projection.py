@@ -294,7 +294,7 @@ class ClaudeStreamProjection:
             await self._start_new_step(parent or None)
         state.current_message_id = message_id or state.current_message_id
         self._record_message_usage(state, message_id, message.usage)
-        blocks_by_index = {index: block for index, block in enumerate(blocks)}
+        blocks_by_index = dict(enumerate(blocks))
         ordered_blocks = state.block_order.get(message_id, [])
         if ordered_blocks:
             seen_indices = {index for index, _kind in ordered_blocks}

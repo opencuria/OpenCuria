@@ -105,17 +105,17 @@ def setup(tmp_path):
 
 
 def command(ws_id, task_id):
-    return dict(
-        task_id=task_id,
-        operation_id=task_id,
-        attempt=1,
-        workspace_id=str(ws_id),
-        runner_id="runner",
-        target="workspace",
-        qemu_vcpus=1,
-        qemu_memory_mb=512,
-        qemu_disk_size_gb=10,
-    )
+    return {
+        "task_id": task_id,
+        "operation_id": task_id,
+        "attempt": 1,
+        "workspace_id": str(ws_id),
+        "runner_id": "runner",
+        "target": "workspace",
+        "qemu_vcpus": 1,
+        "qemu_memory_mb": 512,
+        "qemu_disk_size_gb": 10,
+    }
 
 
 @pytest.mark.parametrize("operation", ["resume", "stop", "create"])

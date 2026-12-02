@@ -34,9 +34,13 @@ async def test_status_distinguishes_other_claim_and_start_always_acquires_own(
     desktop_workspace,
 ):
     world = desktop_workspace
-    viewer = dict(
-        lease_id="viewer", owner_id="user", kind="viewer", epoch="epoch", revision=1
-    )
+    viewer = {
+        "lease_id": "viewer",
+        "owner_id": "user",
+        "kind": "viewer",
+        "epoch": "epoch",
+        "revision": 1,
+    }
     await world.accessor.desktop_action("hold", viewer)
     first, second = await world.agent(), await world.agent()
     status = await first.action("status")

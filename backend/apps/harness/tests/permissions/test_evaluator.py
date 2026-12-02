@@ -24,7 +24,7 @@ def test_reserved_defaults() -> None:
 def test_last_match_wins() -> None:
     """Later rules override earlier ones in the same dict."""
     # Insertion order decides: a later matching tool pattern wins.
-    ordered = PermissionEvaluator(global_rules=dict([("*", "ask"), ("bash", "allow")]))
+    ordered = PermissionEvaluator(global_rules={"*": "ask", "bash": "allow"})
     assert ordered.evaluate("bash", "ls") == "allow"
     assert ordered.evaluate("read", "x") == "ask"
 

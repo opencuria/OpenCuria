@@ -173,16 +173,16 @@ class ImageManager:
         guest_os: str | None = None,
     ) -> tuple[uuid.UUID, bool]:
         """Fence clone initialization against inventory while retaining leaf API."""
-        kwargs = dict(
-            image_ref=image_ref,
-            new_workspace_id=new_workspace_id,
-            qemu_vcpus=qemu_vcpus,
-            qemu_memory_mb=qemu_memory_mb,
-            qemu_disk_size_gb=qemu_disk_size_gb,
-            env_vars=env_vars,
-            files=files,
-            ssh_keys=ssh_keys,
-        )
+        kwargs = {
+            "image_ref": image_ref,
+            "new_workspace_id": new_workspace_id,
+            "qemu_vcpus": qemu_vcpus,
+            "qemu_memory_mb": qemu_memory_mb,
+            "qemu_disk_size_gb": qemu_disk_size_gb,
+            "env_vars": env_vars,
+            "files": files,
+            "ssh_keys": ssh_keys,
+        }
         if guest_os is not None:
             kwargs["guest_os"] = guest_os
         if self.lifecycle_context is None:

@@ -303,7 +303,7 @@ class RunCancellation:
         durable_attempts = await sync_to_async(
             self.ports.run_service_for_engine().repository.list_open_for_sessions,
             thread_sensitive=True,
-        )(list(uuid.UUID(key) for key in closure))
+        )([uuid.UUID(key) for key in closure])
         for attempt in durable_attempts:
             attempt_key = str(attempt.session_id)
             if (
@@ -334,7 +334,7 @@ class RunCancellation:
         remaining = await sync_to_async(
             self.ports.run_service_for_engine().repository.list_open_for_sessions,
             thread_sensitive=True,
-        )(list(uuid.UUID(key) for key in closure))
+        )([uuid.UUID(key) for key in closure])
         if remaining:
             raise ConflictError(
                 "External engine cleanup is pending; the session remains busy"

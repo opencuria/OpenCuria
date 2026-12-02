@@ -94,18 +94,18 @@ class DesktopRecordings(DesktopProcesses):
                 self.capture_fence.check_current(workspace_id)
             recording_id = str(uuid.uuid4())
             control_path = f"/workspace/.opencuria/managed-recordings/{recording_id}"
-            row = dict(
-                recording_id=recording_id,
-                lease_id=owner["lease_id"],
-                workspace_id=str(workspace_id),
-                instance_id=owner["instance_id"],
-                owner_id=owner["owner_id"],
-                epoch=self.epoch,
-                control_path=control_path,
-                path=record_path,
-                state="starting",
-                guest_token=guest_token,
-            )
+            row = {
+                "recording_id": recording_id,
+                "lease_id": owner["lease_id"],
+                "workspace_id": str(workspace_id),
+                "instance_id": owner["instance_id"],
+                "owner_id": owner["owner_id"],
+                "epoch": self.epoch,
+                "control_path": control_path,
+                "path": record_path,
+                "state": "starting",
+                "guest_token": guest_token,
+            }
             await self.lease_store.reserve_recording(row)
             runtime = self._get_runtime(workspace_id)
             # Redirect both streams rather than creating growing runner log buffers.
@@ -205,17 +205,17 @@ class DesktopRecordings(DesktopProcesses):
                 # stop-before-start is also an intent fence, not merely a read.
                 # A later delayed start for this attempt must not launch ffmpeg.
                 recording_id = str(uuid.uuid4())
-                row = dict(
-                    recording_id=recording_id,
-                    lease_id=owner["lease_id"],
-                    workspace_id=str(workspace_id),
-                    instance_id=owner["instance_id"],
-                    owner_id=owner["owner_id"],
-                    epoch=owner["epoch"],
-                    control_path=f"/workspace/.opencuria/managed-recordings/{recording_id}",
-                    path=f"{COMPUTER_USE_RECORD_DIR}/{owner['owner_id']}/session.mp4",
-                    state="closing",
-                )
+                row = {
+                    "recording_id": recording_id,
+                    "lease_id": owner["lease_id"],
+                    "workspace_id": str(workspace_id),
+                    "instance_id": owner["instance_id"],
+                    "owner_id": owner["owner_id"],
+                    "epoch": owner["epoch"],
+                    "control_path": f"/workspace/.opencuria/managed-recordings/{recording_id}",
+                    "path": f"{COMPUTER_USE_RECORD_DIR}/{owner['owner_id']}/session.mp4",
+                    "state": "closing",
+                }
                 await self.lease_store.reserve_recording(row)
                 rows = [row]
             for row in rows:
