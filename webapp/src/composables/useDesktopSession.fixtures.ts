@@ -3,9 +3,9 @@ import { effectScope, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
 import { useDesktopSession } from './useDesktopSession'
-import { desktopViewerSession } from './useDesktopSessionCoordinator'
+import { desktopViewerSession } from '../stores/desktopViewer'
 import * as api from '@/services/workspaces.api'
-import { copyToClipboard } from '@/lib/clipboard'
+import { copyToClipboard } from '@/stores/clipboard'
 
 /*
  * Shared setup for the useDesktopSession tests. Every test file mocks

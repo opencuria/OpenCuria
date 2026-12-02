@@ -33,8 +33,8 @@ vi.mock('@/services/scheduledTasks.api', () => api)
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => workspaceMocks }))
 vi.mock('@/stores/skills', () => ({ useSkillStore: () => skillMocks }))
 vi.mock('@/stores/notifications', () => ({ useNotificationStore: () => notificationMocks }))
-vi.mock('@/lib/providerCatalog', () => ({ loadProviderModelsCached: providerMocks.load }))
-vi.mock('@/lib/recentModels', () => ({
+vi.mock('@/services/providerCatalog', () => ({ loadProviderModelsCached: providerMocks.load }))
+vi.mock('@/services/recentModels', () => ({
   useRecentModels: () => ({ entries: { value: [] } }),
   recentCatalogModels: () => [],
 }))

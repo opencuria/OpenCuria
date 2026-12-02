@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import VoiceInputControl from './VoiceInputControl.vue'
 import type { VueWrapper } from '@vue/test-utils'
-import { OPEN_SETTINGS_EVENT } from '@/components/settings/settingsTabs'
+import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 import { useHarnessStore } from '@/stores/harness'
 import {
   editorCursor,

@@ -4,7 +4,7 @@ import { useElementSize } from '@vueuse/core'
 import { CloudOff, Loader2, MousePointer2, Send, Square, X } from '@lucide/vue'
 import { voiceWaveformBars } from '@opencuria/chat-core/voiceInput'
 import { Button } from '@/components/ui/button'
-import { pointingEngaged, pointingError } from '@/lib/voicePointing'
+import { pointingEngaged, pointingError } from '@/services/voicePointing'
 import { voiceCaptureControls as controls } from '@/lib/voiceCaptureControls'
 
 /** `embedded` replaces the composer toolbar; otherwise the bar floats in a viewer. */

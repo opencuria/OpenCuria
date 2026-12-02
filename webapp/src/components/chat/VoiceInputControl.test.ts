@@ -6,7 +6,7 @@ import VoiceCaptureBar from './VoiceCaptureBar.vue'
 import { getVoiceConfig, type VoiceConfig } from '@/services/voice.api'
 import { voiceSupported, voiceUnavailableReason } from '@/composables/useVoiceInput'
 import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
-import { pointingEngaged, pointingError } from '@/lib/voicePointing'
+import { pointingEngaged, pointingError } from '@/services/voicePointing'
 
 let deliverResult: (text: string, path?: string) => void
 let voice: ReturnType<typeof makeVoice>

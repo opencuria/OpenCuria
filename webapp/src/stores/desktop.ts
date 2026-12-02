@@ -8,7 +8,7 @@
 
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { desktopViewerClientId } from '@/composables/useDesktopSessionCoordinator'
+import { desktopViewerClientId } from '@/stores/desktopViewer'
 
 export const useDesktopStore = defineStore('desktop', () => {
   const viewerClientId = desktopViewerClientId

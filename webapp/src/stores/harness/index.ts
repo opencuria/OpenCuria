@@ -14,7 +14,7 @@ import {
   snapEffort,
   type ProviderModel,
 } from '@opencuria/chat-core/harnessModels'
-import { loadAgentConfigsCached } from '@/lib/agentConfigs'
+import { loadAgentConfigsCached } from '@/services/agentConfigs'
 import { createQueues } from './queues'
 import { createRealtime } from './realtime'
 import { createSessions } from './sessions'

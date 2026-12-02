@@ -4,13 +4,13 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { useVoiceInput, voiceSupported, voiceUnavailableReason } from './useVoiceInput'
 import { fileToBase64 } from '@/lib/chatUpload'
 import { monitorVoiceAudio } from '@/lib/voiceAudio'
-import { startPointing } from '@/lib/voicePointing'
+import { startPointing } from '@/services/voicePointing'
 import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
 import { type VoiceTranscript } from '@opencuria/client/types/voice'
 
 vi.mock('@/lib/voiceAudio', () => ({ monitorVoiceAudio: vi.fn(() => null) }))
 vi.mock('@/lib/chatUpload', () => ({ fileToBase64: vi.fn() }))
-vi.mock('@/lib/voicePointing', () => ({ startPointing: vi.fn() }))
+vi.mock('@/services/voicePointing', () => ({ startPointing: vi.fn() }))
 vi.mock('@/services/voice.api', () => ({
   transcribeVoice: vi.fn(),
   saveVoiceRecording: vi.fn(),

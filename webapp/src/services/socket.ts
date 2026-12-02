@@ -7,10 +7,8 @@ import type {
   FileFindResult,
   WorkspaceDiskUsage,
 } from '@opencuria/client/types/workspaces'
-import { getActivePinia } from 'pinia'
 import { ref } from 'vue'
 import { accessToken } from '@/lib/storedSession'
-import { useWorkspaceStore } from '@/stores/workspaces'
 import { getConfig } from './config'
 import { getApiClient } from './api'
 import type { ProcessRemovedEvent, ProcessStatusChangedEvent } from '@/types'
@@ -30,6 +28,17 @@ import type {
 export const isConnected = ref(false)
 let client: RealtimeClient | null = null
 let fileRequests: RealtimeFileRequests | null = null
+
+/** Whether a workspace is starting, stopping or being replaced; registered by the workspace store. */
+let workspaceTransitioning: (workspaceId: string) => boolean = () => false
+
+/**
+ * Fence terminal and file traffic of transitioning workspaces. The workspace
+ * store registers its lifecycle state, so this transport depends on no store.
+ */
+export function fenceWorkspaceTransitions(isTransitioning: (workspaceId: string) => boolean): void {
+  workspaceTransitioning = isTransitioning
+}
 
 function getClient(): RealtimeClient {
   if (!client) {
@@ -216,7 +225,7 @@ export function onReconnect(callback: () => void): () => void {
  * Send terminal stdin input to the backend (base64-encoded).
  */
 export function sendTerminalInput(workspaceId: string, terminalId: string, data: string): void {
-  if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) return
+  if (workspaceTransitioning(workspaceId)) return
   client?.emit('frontend:terminal_input', {
     workspace_id: workspaceId,
     terminal_id: terminalId,
@@ -233,7 +242,7 @@ export function sendTerminalResize(
   cols: number,
   rows: number,
 ): void {
-  if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) return
+  if (workspaceTransitioning(workspaceId)) return
   client?.emit('frontend:terminal_resize', {
     workspace_id: workspaceId,
     terminal_id: terminalId,
@@ -246,7 +255,7 @@ export function sendTerminalResize(
  * Request terminal close.
  */
 export function sendTerminalClose(workspaceId: string, terminalId: string): void {
-  if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) return
+  if (workspaceTransitioning(workspaceId)) return
   client?.emit('frontend:terminal_close', {
     workspace_id: workspaceId,
     terminal_id: terminalId,
@@ -263,7 +272,7 @@ export async function listWorkspaceFiles(
   path: string,
   signal?: AbortSignal,
 ): Promise<FileListResult> {
-  if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) {
+  if (workspaceTransitioning(workspaceId)) {
     throw new FileTransferError('Workspace is transitioning', 'workspace_transitioning')
   }
   return getFileRequests().listFiles(workspaceId, path, signal)
@@ -276,7 +285,7 @@ export async function findWorkspaceFiles(
   limit: number,
   signal?: AbortSignal,
 ): Promise<FileFindResult> {
-  if (getActivePinia() && useWorkspaceStore().isWorkspaceTransitioning(workspaceId)) {
+  if (workspaceTransitioning(workspaceId)) {
     throw new FileTransferError('Workspace is transitioning', 'workspace_transitioning')
   }
   return getFileRequests().findFiles(workspaceId, query, limit, signal)

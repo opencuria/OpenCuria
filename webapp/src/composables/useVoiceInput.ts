@@ -18,7 +18,7 @@ import { fileToBase64 } from '@/lib/chatUpload'
 import { createSecureUuid } from '@/lib/secureUuid'
 import { monitorVoiceAudio, type VoiceAudioMonitor } from '@/lib/voiceAudio'
 import type { PointingResult } from '@opencuria/chat-core/visualRecording'
-import { startPointing } from '@/lib/voicePointing'
+import { startPointing } from '@/services/voicePointing'
 import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
 import type { VoiceTranscript } from '@opencuria/client/types/voice'
 

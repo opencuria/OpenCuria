@@ -27,7 +27,7 @@ const providerCatalog = vi.hoisted(() => ({
   models: [] as { id: string }[],
   engines: [] as { id: string; connected: boolean }[],
 }))
-vi.mock('@/lib/providerCatalog', () => ({
+vi.mock('@/services/providerCatalog', () => ({
   loadEngineModelsCached: vi.fn(async () => providerCatalog.models),
 }))
 vi.mock('@/services/harness.api', () => ({

@@ -2,9 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { useNotificationStore } from '@/stores/notifications'
-import { useClipboardStore } from '@/stores/clipboard'
-import { copyToClipboard } from './clipboard'
-import { writeClipboardText } from './clipboardWrite'
+import { copyToClipboard, useClipboardStore } from './clipboard'
+import { writeClipboardText } from '@/lib/clipboardWrite'
 
 vi.mock('vue-sonner', () => ({
   toast: {

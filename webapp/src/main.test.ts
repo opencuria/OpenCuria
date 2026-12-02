@@ -5,7 +5,7 @@ import { STORED, readStored, writeStored } from '@/lib/browserStorage'
 vi.mock('@/App.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/views/ChatHomeView.vue', () => ({ default: { render: () => null } }))
-vi.mock('@/services/socket', () => ({ connect: vi.fn() }))
+vi.mock('@/services/socket', () => ({ connect: vi.fn(), fenceWorkspaceTransitions: vi.fn() }))
 
 afterEach(async () => {
   await flushPromises()
@@ -62,4 +62,25 @@ it('restores an existing login through the configured backend after a reload', a
     ])
     expect(readStored(STORED.activeOrganization)).toBe('org-1')
   })
+})
+
+it('fences realtime traffic of workspaces the workspace store reports as transitioning', async () => {
+  vi.resetModules()
+  // Config never loads: the fence is wired before anything else starts.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => new Promise<Response>(() => undefined)),
+  )
+  await import('./main')
+  const { fenceWorkspaceTransitions } = await import('@/services/socket')
+  const { useWorkspaceStore } = await import('@/stores/workspaces')
+  const [registration] = vi.mocked(fenceWorkspaceTransitions).mock.calls
+  if (!registration) throw new Error('main.ts registered no workspace transition fence')
+  const [fence] = registration
+  expect(fence('ws-1')).toBe(false)
+  vi.spyOn(useWorkspaceStore(), 'isWorkspaceTransitioning').mockImplementation(
+    (workspaceId) => workspaceId === 'ws-1',
+  )
+  expect(fence('ws-1')).toBe(true)
+  expect(fence('ws-2')).toBe(false)
 })

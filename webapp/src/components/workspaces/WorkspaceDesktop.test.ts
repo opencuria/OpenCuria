@@ -10,7 +10,7 @@ import {
   desktopViewerSession,
   retainDesktopViewer,
   acquireDesktopViewer,
-} from '@/composables/useDesktopSessionCoordinator'
+} from '@/stores/desktopViewer'
 import type { VueWrapper } from '@vue/test-utils'
 import * as workspacesApi from '@/services/workspaces.api'
 

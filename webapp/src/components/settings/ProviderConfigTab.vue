@@ -20,7 +20,7 @@ import {
   invalidateProviderCatalog,
   loadProviderModelsCached,
   loadEngineModelsCached,
-} from '@/lib/providerCatalog'
+} from '@/services/providerCatalog'
 import { ApiRequestError } from '@opencuria/client/api'
 import { getVoiceSettings, type VoiceConfig } from '@/services/voice.api'
 import { useAutosave } from '@/composables/useAutosave'

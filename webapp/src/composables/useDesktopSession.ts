@@ -4,7 +4,7 @@ import { useDesktopStore } from '@/stores/desktop'
 import { useNotificationStore } from '@/stores/notifications'
 import * as workspacesApi from '@/services/workspaces.api'
 import { copyWithExecCommand } from '@/lib/clipboardWrite'
-import { copyToClipboard } from '@/lib/clipboard'
+import { copyToClipboard } from '@/stores/clipboard'
 import { onEvent } from '@/services/socket'
 import { computerUseRunId } from '@opencuria/chat-core/desktopSurface'
 import {
@@ -15,7 +15,7 @@ import {
   refreshDesktopViewer,
   releaseDesktopViewer,
   retainDesktopViewer,
-} from './useDesktopSessionCoordinator'
+} from '../stores/desktopViewer'
 
 export interface DesktopSessionOptions {
   observer?: boolean

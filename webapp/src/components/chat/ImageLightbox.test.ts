@@ -4,7 +4,7 @@ import { nextTick } from 'vue'
 
 import ImageLightbox from './ImageLightbox.vue'
 import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
-import { activePointingWorkspace, pointingEngaged, pointingError } from '@/lib/voicePointing'
+import { activePointingWorkspace, pointingEngaged, pointingError } from '@/services/voicePointing'
 
 let wrapper: VueWrapper
 let stageRect: DOMRect

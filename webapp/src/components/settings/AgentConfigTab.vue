@@ -32,9 +32,9 @@ import {
   type EffortStrategy,
   type AgentConfigInput,
 } from '@opencuria/chat-core/harnessAgents'
-import { invalidateAgentConfigs, loadAgentConfigsCached } from '@/lib/agentConfigs'
+import { invalidateAgentConfigs, loadAgentConfigsCached } from '@/services/agentConfigs'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
-import { loadProviderModelsCached } from '@/lib/providerCatalog'
+import { loadProviderModelsCached } from '@/services/providerCatalog'
 import { getSubagentConfig, saveSubagentConfig, saveAgentConfigs } from '@/services/harness.api'
 import { useAutosave } from '@/composables/useAutosave'
 import AutosaveStatus from './AutosaveStatus.vue'

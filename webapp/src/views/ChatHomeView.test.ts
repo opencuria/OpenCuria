@@ -110,12 +110,13 @@ vi.mock('@/services/harness.api', async () => {
   }
 })
 
-vi.mock('@/lib/providerCatalog', () => ({
+vi.mock('@/services/providerCatalog', () => ({
   loadProviderModelsCached: vi.fn().mockResolvedValue([]),
 }))
 
-vi.mock('@/lib/recentModels', async () => {
-  const actual = await vi.importActual<typeof import('@/lib/recentModels')>('@/lib/recentModels')
+vi.mock('@/services/recentModels', async () => {
+  const actual =
+    await vi.importActual<typeof import('@/services/recentModels')>('@/services/recentModels')
   return {
     ...actual,
     loadRecentModels: () => Promise.resolve([]),

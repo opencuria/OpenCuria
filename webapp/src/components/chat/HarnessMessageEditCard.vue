@@ -14,8 +14,8 @@ import {
 } from '@/components/ui/dialog'
 import ModelPicker from '@/components/common/ModelPicker.vue'
 import { harnessSessionModels, type ProviderModel } from '@opencuria/chat-core/harnessModels'
-import { loadEngineModelsCached } from '@/lib/providerCatalog'
-import { loadRecentModels, recentCatalogModels, useRecentModels } from '@/lib/recentModels'
+import { loadEngineModelsCached } from '@/services/providerCatalog'
+import { loadRecentModels, recentCatalogModels, useRecentModels } from '@/services/recentModels'
 import { useHarnessStore } from '@/stores/harness'
 
 const props = defineProps<{

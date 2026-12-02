@@ -28,7 +28,7 @@ import {
 import { isTrustedDesktopMessage } from '@/lib/desktopSurfaceRecovery'
 import { Button } from '@/components/ui/button'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
-import { registerPointingDesktop } from '@/lib/voicePointing'
+import { registerPointingDesktop } from '@/services/voicePointing'
 
 const props = defineProps<{ workspaceId: string }>()
 

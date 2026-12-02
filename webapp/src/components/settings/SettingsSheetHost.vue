@@ -4,7 +4,11 @@ import { onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SettingsSheet from './SettingsSheet.vue'
 import { getActiveWorkspaceDraftId } from '@/lib/workspaceDraft'
-import { OPEN_SETTINGS_EVENT, SETTINGS_QUERY_PARAM, resolveSettingsTab } from './settingsTabs'
+import {
+  OPEN_SETTINGS_EVENT,
+  SETTINGS_QUERY_PARAM,
+  resolveSettingsTab,
+} from '../../lib/settingsTabs'
 
 const route = useRoute()
 const router = useRouter()

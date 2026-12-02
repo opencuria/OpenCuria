@@ -2,7 +2,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import type { FileNode } from '@/types'
 import { Download, Copy } from '@lucide/vue'
-import { copyToClipboard } from '@/lib/clipboard'
+import { copyToClipboard } from '@/stores/clipboard'
 
 const props = defineProps<{
   node: FileNode

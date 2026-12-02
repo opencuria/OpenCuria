@@ -10,7 +10,7 @@ import {
   resolveChildSessionId,
 } from '@opencuria/chat-core/harnessSubtaskActivity'
 import { formatHarnessModelEffort, type ProviderModel } from '@opencuria/chat-core/harnessModels'
-import { loadProviderModelsCached } from '@/lib/providerCatalog'
+import { loadProviderModelsCached } from '@/services/providerCatalog'
 import HarnessDesktopMini from './HarnessDesktopMini.vue'
 
 const props = defineProps<{

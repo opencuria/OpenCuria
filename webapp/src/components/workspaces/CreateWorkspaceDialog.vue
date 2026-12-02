@@ -43,7 +43,7 @@ import {
 import { imageOsBadge } from '@opencuria/chat-core/imageDefinitionLifecycle'
 import { CloudAlert, Layers, Plus, X } from '@lucide/vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { OPEN_SETTINGS_EVENT, type SettingsTabId } from '@/components/settings/settingsTabs'
+import { OPEN_SETTINGS_EVENT, type SettingsTabId } from '@/lib/settingsTabs'
 import { useWorkspaceImageReadiness } from '@/composables/useWorkspaceImageReadiness'
 import type { ImageInstance, RunnerImageBuild } from '@opencuria/client/types/images'
 

@@ -6,10 +6,7 @@ import SidePanelDesktop from './SidePanelDesktop.vue'
 import { useDesktopStore } from '@/stores/desktop'
 import { useNotificationStore } from '@/stores/notifications'
 import { sidebarDesktopHost } from '@/lib/desktopSurfaceHost'
-import {
-  desktopViewerClientId,
-  desktopViewerSession,
-} from '@/composables/useDesktopSessionCoordinator'
+import { desktopViewerClientId, desktopViewerSession } from '@/stores/desktopViewer'
 import type { VueWrapper } from '@vue/test-utils'
 import * as workspacesApi from '@/services/workspaces.api'
 

@@ -7,13 +7,18 @@ import router from './router'
 import '@/assets/main.css'
 
 import { useAuthStore } from '@/stores/auth'
-import { connect as connectSocket } from '@/services/socket'
+import { useWorkspaceStore } from '@/stores/workspaces'
+import { connect as connectSocket, fenceWorkspaceTransitions } from '@/services/socket'
 import { loadConfig } from '@/services/config'
 
 const app = createApp(App)
 const pinia = createPinia()
 
 app.use(pinia)
+// Terminal and file traffic waits while a workspace starts, stops or is replaced.
+fenceWorkspaceTransitions((workspaceId) =>
+  useWorkspaceStore(pinia).isWorkspaceTransitioning(workspaceId),
+)
 
 // Load runtime config first (fetches /config.json in production),
 // then initialize auth and mount the app.

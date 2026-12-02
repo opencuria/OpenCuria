@@ -39,7 +39,7 @@ import {
   SETTINGS_CLOSED_EVENT,
   resolveSettingsTab,
   type SettingsTabId,
-} from './settingsTabs'
+} from '../../lib/settingsTabs'
 
 const WorkspacePolicyTab = defineAsyncComponent(() => import('./WorkspacePolicyTab.vue'))
 const ProviderConfigTab = defineAsyncComponent(() => import('./ProviderConfigTab.vue'))

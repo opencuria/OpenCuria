@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import VoiceCaptureBar from '@/components/chat/VoiceCaptureBar.vue'
 import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
-import { activePointingWorkspace } from '@/lib/voicePointing'
+import { activePointingWorkspace } from '@/services/voicePointing'
 
 const props = defineProps<{
   src: string

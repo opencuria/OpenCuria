@@ -7,7 +7,7 @@ import HarnessMessageView from './HarnessMessageView.vue'
 import HarnessMessageFooter from './HarnessMessageFooter.vue'
 import type { HarnessMessage, HarnessPart, HarnessPartDelta } from '@opencuria/chat-core/harness'
 import { applyPartDelta } from '@opencuria/chat-core/harnessReducer'
-import { resetProviderCatalogCache } from '@/lib/providerCatalog'
+import { resetProviderCatalogCache } from '@/services/providerCatalog'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =

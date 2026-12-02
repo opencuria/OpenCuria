@@ -17,7 +17,6 @@ import {
   MENTION_FIND_LIMIT,
   type MentionCandidate,
 } from '@opencuria/chat-core/harnessMentions'
-import type ComposerRichEditor from '@/components/chat/ComposerRichEditor.vue'
 import { subscribeToWorkspace } from '@/services/socket'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import type { FileNode } from '@/types'
@@ -31,11 +30,21 @@ export interface ComposerMentionProps {
   filesAvailable?: boolean
 }
 
+/** What mentions need from the composer's editor; `ComposerRichEditor` exposes it. */
+export interface ComposerEditorHandle {
+  /** Caret offset in the plain text. */
+  cursor(): number
+  /** The plain text, mentions included. */
+  value(): string
+  focus(atEnd?: boolean): void
+  setCursor(offset: number): void
+}
+
 export interface ComposerMentionOptions {
   isScheduledTask: ComputedRef<boolean>
   /** Skills only apply at run start; a steer cannot carry them. */
   steering: ComputedRef<boolean>
-  editor: Ref<InstanceType<typeof ComposerRichEditor> | null>
+  editor: Ref<ComposerEditorHandle | null>
   prompt: Ref<string>
   addSkill(id: string): void
   /** Enter without Shift outside an open suggestion list. */

@@ -9,13 +9,14 @@ import {
   closeDesktopViewer,
   desktopViewerSession,
   refreshDesktopViewer,
-} from '@/composables/useDesktopSessionCoordinator'
+} from '@/stores/desktopViewer'
 import { useDesktopStore } from '@/stores/desktop'
 import { sidebarDesktopHost, modalDesktopHost } from '@/lib/desktopSurfaceHost'
-import { activePointingWorkspace } from '@/lib/voicePointing'
+import { activePointingWorkspace } from '@/services/voicePointing'
 import * as workspacesApi from '@/services/workspaces.api'
 
-vi.mock('@/lib/clipboard', () => ({
+vi.mock('@/stores/clipboard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/clipboard')>()),
   copyToClipboard: vi.fn(async () => true),
 }))
 

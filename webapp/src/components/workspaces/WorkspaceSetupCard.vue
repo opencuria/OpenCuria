@@ -8,14 +8,10 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Check } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
-import {
-  OPEN_SETTINGS_EVENT,
-  SETTINGS_CLOSED_EVENT,
-  type SettingsTabId,
-} from '@/components/settings/settingsTabs'
+import { OPEN_SETTINGS_EVENT, SETTINGS_CLOSED_EVENT, type SettingsTabId } from '@/lib/settingsTabs'
 import { usePolling } from '@/composables/usePolling'
 import { useWorkspaceImageReadiness } from '@/composables/useWorkspaceImageReadiness'
-import { loadEngineModelsCached } from '@/lib/providerCatalog'
+import { loadEngineModelsCached } from '@/services/providerCatalog'
 import { HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, listHarnessEngines } from '@/services/harness.api'
 import { useAuthStore } from '@/stores/auth'
 import { useImageStore } from '@/stores/images'

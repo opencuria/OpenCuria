@@ -3,7 +3,7 @@ import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import CreateWorkspaceDialog from './CreateWorkspaceDialog.vue'
-import { OPEN_SETTINGS_EVENT } from '@/components/settings/settingsTabs'
+import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 import { saveWorkspaceDraft } from '@/lib/workspaceDraft'
 
 const routerPush = vi.fn()

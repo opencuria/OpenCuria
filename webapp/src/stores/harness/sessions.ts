@@ -28,7 +28,7 @@ import {
   setSessionMode,
 } from '@/services/harness.api'
 import { clearQuestionInputCache } from '@/lib/questionInputCache'
-import { recordRecentModelUsage } from '@/lib/recentModels'
+import { recordRecentModelUsage } from '@/services/recentModels'
 import { useAuthStore } from '../auth'
 import { useHarnessConversationStore } from '../harnessConversations'
 import { useNotificationStore } from '../notifications'

@@ -14,15 +14,15 @@ import {
   type HarnessEngine,
   type ProviderModel,
 } from '@opencuria/chat-core/harnessModels'
-import { OPEN_SETTINGS_EVENT } from '@/components/settings/settingsTabs'
-import { loadEngineModelsCached, providerCatalogContext } from '@/lib/providerCatalog'
+import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
+import { loadEngineModelsCached, providerCatalogContext } from '@/services/providerCatalog'
 import {
   loadRecentModels,
   recentCatalogModels,
   recentEffortFor,
   useRecentModels,
   type RecentModelEntry,
-} from '@/lib/recentModels'
+} from '@/services/recentModels'
 import { HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, listHarnessEngines } from '@/services/harness.api'
 import { useAuthStore } from '@/stores/auth'
 import { useHarnessStore } from '@/stores/harness'

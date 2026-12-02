@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { useDesktopStore } from '@/stores/desktop'
 import * as api from '@/services/workspaces.api'
-import { copyToClipboard } from '@/lib/clipboard'
+import { copyToClipboard } from '@/stores/clipboard'
 import {
   clipboardCopyCalls,
   setupDesktopSessionTest,
@@ -14,7 +14,8 @@ import {
 
 const notificationMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 
-vi.mock('@/lib/clipboard', () => ({
+vi.mock('@/stores/clipboard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/clipboard')>()),
   copyToClipboard: vi.fn(),
 }))
 vi.mock('@/services/workspaces.api', () => ({

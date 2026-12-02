@@ -6,7 +6,8 @@ import CopyButton from './CopyButton.vue'
 const clipboardMocks = vi.hoisted(() => ({
   copyToClipboard: vi.fn(),
 }))
-vi.mock('@/lib/clipboard', () => ({
+vi.mock('@/stores/clipboard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/clipboard')>()),
   copyToClipboard: clipboardMocks.copyToClipboard,
 }))
 

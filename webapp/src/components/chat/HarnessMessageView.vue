@@ -16,7 +16,7 @@ import {
   hasRunningToolOrSubtask,
 } from '@opencuria/chat-core/harnessSubtaskActivity'
 import { formatMessageHoverLine } from '@opencuria/chat-core/harnessUsage'
-import { loadProviderModelsCached } from '@/lib/providerCatalog'
+import { loadProviderModelsCached } from '@/services/providerCatalog'
 import { formatHarnessModelEffort, type ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { elapsedMs, formatElapsed } from '@opencuria/chat-core/formatElapsed'
 import { useSkillStore } from '@/stores/skills'

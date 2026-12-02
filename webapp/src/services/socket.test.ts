@@ -104,7 +104,8 @@ describe('browser realtime adapter', () => {
   })
 
   it('forwards terminal and file commands while fencing a transitioning workspace', async () => {
-    const { useWorkspaceStore } = await import('@/stores/workspaces')
+    let transitioning = false
+    service.fenceWorkspaceTransitions((workspaceId) => workspaceId === 'ws-1' && transitioning)
     service.connect()
     service.sendTerminalInput('ws-1', 'terminal-1', 'aGk=')
     expect(socket.emit).toHaveBeenLastCalledWith('frontend:terminal_input', {
@@ -112,7 +113,7 @@ describe('browser realtime adapter', () => {
       terminal_id: 'terminal-1',
       data: 'aGk=',
     })
-    vi.spyOn(useWorkspaceStore(), 'isWorkspaceTransitioning').mockReturnValue(true)
+    transitioning = true
     socket.emit.mockClear()
     service.sendTerminalInput('ws-1', 'terminal-1', 'aGk=')
     await expect(service.findWorkspaceFiles('ws-1', 'a', 50)).rejects.toMatchObject({

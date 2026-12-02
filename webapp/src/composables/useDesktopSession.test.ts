@@ -4,7 +4,7 @@ import {
   desktopViewerClientId,
   desktopViewerSession,
   refreshDesktopViewer,
-} from './useDesktopSessionCoordinator'
+} from '../stores/desktopViewer'
 import { RELEASE_GRACE_MS } from '@opencuria/chat-core/desktopViewer'
 import { useDesktopStore } from '@/stores/desktop'
 import * as api from '@/services/workspaces.api'
@@ -17,7 +17,8 @@ import {
 
 const notificationMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 
-vi.mock('@/lib/clipboard', () => ({
+vi.mock('@/stores/clipboard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/clipboard')>()),
   copyToClipboard: vi.fn(),
 }))
 vi.mock('@/services/workspaces.api', () => ({

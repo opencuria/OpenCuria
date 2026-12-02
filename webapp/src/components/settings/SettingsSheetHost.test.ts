@@ -4,7 +4,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import SettingsSheetHost from './SettingsSheetHost.vue'
-import { OPEN_SETTINGS_EVENT } from './settingsTabs'
+import { OPEN_SETTINGS_EVENT } from '../../lib/settingsTabs'
 
 const mockState = vi.hoisted(() => ({
   replaceMock: vi.fn().mockResolvedValue(undefined),

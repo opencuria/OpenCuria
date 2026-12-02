@@ -23,7 +23,7 @@ import {
 } from '@/lib/storedSession'
 import { clearWorkspaceDrafts } from '@/lib/workspaceDraft'
 import { clearQuestionInputCaches } from '@/lib/questionInputCache'
-import { notifyProviderCatalogContextChanged } from '@/lib/providerCatalog'
+import { notifyProviderCatalogContextChanged } from '@/services/providerCatalog'
 import { useEditorStore } from '@/stores/editor'
 
 function loadStoredJson<T>(key: StoredKey): T | null {

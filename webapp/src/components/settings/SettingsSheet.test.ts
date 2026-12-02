@@ -4,9 +4,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 import SettingsSheet from './SettingsSheet.vue'
-import { OPEN_SETTINGS_EVENT } from './settingsTabs'
+import { OPEN_SETTINGS_EVENT } from '../../lib/settingsTabs'
 import * as harnessApi from '@/services/harness.api'
-import * as providerCatalog from '@/lib/providerCatalog'
+import * as providerCatalog from '@/services/providerCatalog'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('@/services/harness.api', async () => {

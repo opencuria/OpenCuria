@@ -6,7 +6,7 @@ import VoiceCaptureBar from '@/components/chat/VoiceCaptureBar.vue'
 import { getVoiceConfig } from '@/services/voice.api'
 import { useVoiceInput, voiceSupported, voiceUnavailableReason } from '@/composables/useVoiceInput'
 import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
-import { OPEN_SETTINGS_EVENT } from '@/components/settings/settingsTabs'
+import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 
 const props = defineProps<{ workspaceId: string; contextKey?: string; disabled?: boolean }>()
 const emit = defineEmits<{
