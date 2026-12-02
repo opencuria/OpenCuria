@@ -6,13 +6,14 @@ import uuid
 
 from django.db.models import OuterRef, Q, QuerySet, Subquery
 
-from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
     Workspace,
     WorkspaceRecreateRequest,
 )
+from common.workspace_lifecycle import WorkspaceStatus
 
 
 class WorkspaceCapacityRepository:

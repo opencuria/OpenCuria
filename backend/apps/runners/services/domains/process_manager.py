@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.runners.enums import ProcessStatus, WorkspaceStatus
+from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from apps.runners.services.process_lookup import ProcessLookupService
 from common.exceptions import ConflictError
 from common.utils import generate_uuid
+from common.workspace_lifecycle import WorkspaceStatus
 
 from .process_rpc import ProcessRpc, process_log_paths
 from .process_state import ProcessStateService

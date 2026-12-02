@@ -10,11 +10,12 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 
 from apps.credentials.services import CredentialSvc, ResolvedCredentials
-from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.services.runner_diagnostics import failure_message
 from common.exceptions import ConflictError
 from common.utils import generate_uuid
+from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.workspaces import Workspace

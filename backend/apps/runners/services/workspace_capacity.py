@@ -6,7 +6,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from apps.licensing.admission import WindowsLicenseAdmission
-from apps.runners.enums import TaskType, WorkspaceStatus
+from apps.runners.enums import TaskType
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.repositories.capacity import WorkspaceCapacityRepository
 from apps.runners.repositories.lifecycle import TaskRepository
@@ -16,6 +16,7 @@ from apps.runners.repositories.workspace_configuration import (
 )
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 from .qemu_resources import resolve_qemu_resources
 

@@ -25,10 +25,11 @@ from django.utils import timezone
 
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.runner_accessor import create_harness_accessor
-from apps.runners.enums import ProcessKind, ProcessStatus, WorkspaceOperation
-from apps.runners.enums import WorkspaceStatus as Status
+from apps.runners.enums import ProcessKind, ProcessStatus
 from apps.runners.services import RunnerService, get_runner_service
 from common.exceptions import ConflictError, NotFoundError, ServiceError
+from common.workspace_lifecycle import WorkspaceOperation
+from common.workspace_lifecycle import WorkspaceStatus as Status
 
 from .gateway_protocol import BackendAddress, gateway_path
 from .listening_ports import LISTENING_COMMAND, ListeningSnapshot, parse_listening

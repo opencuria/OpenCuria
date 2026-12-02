@@ -7,7 +7,7 @@ import json
 import pytest
 
 from apps.accounts.models import APIKeyPermission
-from apps.runners.enums import ProcessStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import ProcessStatus, TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import (
     CaptureRequest,
@@ -22,6 +22,7 @@ from apps.runners.tests.factories import (
     make_line,
     qemu_workspace,
 )
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db
 CLONE = [APIKeyPermission.IMAGES_CLONE]

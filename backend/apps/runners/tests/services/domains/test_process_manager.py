@@ -13,7 +13,7 @@ import pytest
 from django.db import IntegrityError
 from django.utils import timezone
 
-from apps.runners.enums import ProcessStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import ProcessStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.models.workspaces import Task, WorkspaceProcess
 from apps.runners.services.domains.process_rpc import ProcessRpc
@@ -23,6 +23,7 @@ from apps.runners.services.infra.rpc_registry import (
 )
 from apps.runners.tests.factories import create_runner, create_workspace
 from common.exceptions import ConflictError, NotFoundError
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
 NOT_FOUND = {"stopped": False, "error": "Background process abc not found"}

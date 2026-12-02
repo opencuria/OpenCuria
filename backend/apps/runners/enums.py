@@ -1,7 +1,8 @@
 """
 Enums for the runners app.
 
-Backend workflow and selection states are authoritative here. The runner owns
+Backend workflow and selection states are authoritative here (the workspace
+lifecycle states are in ``common.workspace_lifecycle``). The runner owns
 physical guest states; authenticated results and observations map those into
 these control-plane states without deciding workflow policy.
 """
@@ -16,33 +17,6 @@ class RunnerStatus(models.TextChoices):
 
     ONLINE = "online", "Online"
     OFFLINE = "offline", "Offline"
-
-
-class WorkspaceStatus(models.TextChoices):
-    """Control-plane workspace state; separate from observed guest power state."""
-
-    CREATING = "creating", "Creating"
-    RUNNING = "running", "Running"
-    STOPPED = "stopped", "Stopped"
-    FAILED = "failed", "Failed"
-    PENDING_DELETION = "pending_deletion", "Pending Deletion"
-    DELETING = "deleting", "Deleting"
-    DELETED = "deleted", "Deleted"
-    DELETE_FAILED = "delete_failed", "Delete Failed"
-
-
-class WorkspaceOperation(models.TextChoices):
-    """Current blocking lifecycle operation running against a workspace."""
-
-    CREATING = "creating", "Creating"
-    STARTING = "starting", "Starting"
-    STOPPING = "stopping", "Stopping"
-    RESTARTING = "restarting", "Restarting"
-    REMOVING = "removing", "Removing"
-    CAPTURING_IMAGE = "capturing_image", "Capturing Image"
-    RESETTING = "resetting", "Resetting"
-    UPDATING = "updating", "Updating"
-    SYNCHRONIZING_CREDENTIALS = "synchronizing_credentials", "Synchronizing credentials"
 
 
 class TaskType(models.TextChoices):

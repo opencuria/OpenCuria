@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.organizations.models import Organization
-from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.enums import RunnerStatus
 from apps.runners.models.images import ImageDefinition
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
@@ -19,6 +19,7 @@ from apps.runners.tests.factories import (
     create_user,
     create_workspace,
 )
+from common.workspace_lifecycle import WorkspaceStatus
 
 # Allow sync ORM calls from async test functions (Django safety check).
 os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = "true"

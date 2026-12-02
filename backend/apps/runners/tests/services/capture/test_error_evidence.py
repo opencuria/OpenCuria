@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from apps.credentials.services import CredentialSvc
-from apps.runners.enums import TaskStatus, WorkspaceStatus
+from apps.runners.enums import TaskStatus
 from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
@@ -15,6 +15,7 @@ from apps.runners.repositories.lifecycle import OperationRepository
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.tests.support import has_busy_agent
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db
 

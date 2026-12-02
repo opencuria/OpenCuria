@@ -15,10 +15,11 @@ from apps.accounts.models import User
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.server import call_tool
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_image, create_workspace
+from common.workspace_lifecycle import WorkspaceStatus
 
 
 @dataclass

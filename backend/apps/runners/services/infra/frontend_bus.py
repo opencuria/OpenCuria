@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 from asgiref.sync import async_to_sync, sync_to_async
 from django.db import transaction
 
-from apps.runners.enums import WorkspaceStatus
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from common import realtime
+from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner

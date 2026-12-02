@@ -35,9 +35,9 @@ from apps.mcp_app.schema import (
     string,
     string_list,
 )
-from apps.runners.enums import WorkspaceStatus
 from apps.runners.services import get_runner_service
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+from common.workspace_lifecycle import WorkspaceStatus
 
 from .chat_transcripts import (
     chat_header,

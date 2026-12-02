@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from apps.credentials.services import CredentialSvc
 from apps.harness.sessions.session_repository import HarnessSessionRepository
-from apps.runners.enums import ProcessStatus, WorkspaceOperation
+from apps.runners.enums import ProcessStatus
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task, Workspace, WorkspaceProcess
 from apps.runners.repositories.capacity import WorkspaceCapacityRepository
@@ -19,6 +19,7 @@ from apps.runners.repositories.lifecycle import TaskRepository
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceOperation
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

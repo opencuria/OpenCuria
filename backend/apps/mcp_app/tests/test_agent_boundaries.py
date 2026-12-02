@@ -23,12 +23,12 @@ from apps.mcp_app.inprocess import agent_context
 from apps.mcp_app.server import approval_reason
 from apps.plugins.catalog import OPENCURIA_PLUGIN_ID
 from apps.plugins.models import OrgPluginActivation, WorkspacePluginActivation
-from apps.runners.enums import WorkspaceStatus
 from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
 )
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask
+from common.workspace_lifecycle import WorkspaceStatus
 
 from .conftest import fails, ok
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from django.utils import timezone
 
-from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.models.images import ImageBuildJob, ImageDefinition, ImageInstance
 from apps.runners.models.workspaces import LifecycleCommand, Task
@@ -17,6 +17,7 @@ from apps.runners.tests.factories import (
     create_workspace,
 )
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

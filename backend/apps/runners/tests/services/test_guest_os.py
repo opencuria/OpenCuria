@@ -9,7 +9,6 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.accounts.models import APIKeyPermission
-from apps.runners.enums import WorkspaceStatus
 from apps.runners.guest_os import LINUX, WINDOWS
 from apps.runners.models.images import CapturedImage, ImageDefinition, ImageInstance
 from apps.runners.models.workspaces import LifecycleCommand, Workspace
@@ -30,6 +29,7 @@ from apps.runners.tests.factories import (
 )
 from apps.runners.tests.support import has_busy_agent
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 
 def built_image(runner, user, base_distro: str = "windows:11") -> ImageInstance:

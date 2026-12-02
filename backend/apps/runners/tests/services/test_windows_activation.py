@@ -17,7 +17,7 @@ from apps.licensing.models import (
     WindowsWorkspaceLicense,
 )
 from apps.organizations.models import Membership, MembershipRole
-from apps.runners.enums import TaskType, WorkspaceStatus
+from apps.runners.enums import TaskType
 from apps.runners.guest_os import LINUX, WINDOWS
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import (
@@ -33,6 +33,7 @@ from apps.runners.services import RunnerService, get_runner_service
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.tests.factories import capture_version_fields, create_workspace
 from common.utils import encrypt_value, generate_api_token, hash_token
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db
 

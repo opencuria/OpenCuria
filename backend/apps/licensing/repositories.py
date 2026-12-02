@@ -18,7 +18,7 @@ from typing import Any
 from django.db import connection, transaction
 from django.db.models import Count, F, Q
 
-from apps.runners.enums import WorkspaceOperation, WorkspaceStatus
+from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 from .models import (
     WindowsActivationStatus,

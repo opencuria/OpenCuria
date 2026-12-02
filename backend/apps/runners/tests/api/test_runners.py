@@ -10,7 +10,7 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.models import APIKeyPermission
-from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.enums import RunnerStatus
 from apps.runners.models.images import ImageBuildJob, ImageInstance
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
 from apps.runners.repositories.lifecycle import TaskRepository
@@ -24,6 +24,7 @@ from apps.runners.tests.factories import (
     create_workspace,
 )
 from common.utils import hash_token
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db
 RUNNERS = [APIKeyPermission.RUNNERS_READ, APIKeyPermission.RUNNERS_WRITE]

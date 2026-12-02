@@ -9,9 +9,9 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
-from apps.runners.enums import WorkspaceOperation, WorkspaceStatus
 from apps.runners.services import get_runner_service
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 
 @dataclass(frozen=True)

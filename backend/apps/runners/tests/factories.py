@@ -18,7 +18,7 @@ from apps.credentials.models import (
 )
 from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.enums import RunnerStatus
 from apps.runners.guest_os import LINUX
 from apps.runners.models.images import (
     CapturedImage,
@@ -30,6 +30,7 @@ from apps.runners.models.images import (
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from common.utils import generate_api_token, hash_token
+from common.workspace_lifecycle import WorkspaceStatus
 
 
 def unique(prefix: str) -> str:

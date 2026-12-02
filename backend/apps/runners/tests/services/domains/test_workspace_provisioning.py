@@ -7,7 +7,7 @@ import uuid
 import pytest
 from pydantic import ValidationError
 
-from apps.runners.enums import TaskStatus, TaskType, WorkspaceOperation, WorkspaceStatus
+from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import LifecycleCommand, Task, Workspace
 from apps.runners.schemas.workspaces import WorkspaceCreateIn
@@ -21,6 +21,7 @@ from apps.runners.tests.factories import (
     create_workspace,
 )
 from common.exceptions import ConflictError, NotFoundError
+from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

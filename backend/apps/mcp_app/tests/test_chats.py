@@ -16,7 +16,7 @@ from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.mcp_app.tools import chat_transcripts, chats
 from apps.organizations.models import Membership, MembershipRole
-from apps.runners.enums import WorkspaceStatus
+from common.workspace_lifecycle import WorkspaceStatus
 
 from .conftest import fails, ok
 

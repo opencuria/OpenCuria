@@ -18,10 +18,10 @@ from typing import Any
 import structlog
 from django.utils import timezone
 
-from apps.runners.enums import WorkspaceStatus
-from apps.runners.guest_os import WINDOWS, normalize_guest_os
 from common.exceptions import ConflictError
+from common.guest_os import WINDOWS, normalize_guest_os
 from common.utils import decrypt_value
+from common.workspace_lifecycle import WorkspaceStatus
 
 from .models import (
     WindowsActivationStatus,

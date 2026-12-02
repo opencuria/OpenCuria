@@ -126,8 +126,9 @@ def claude_api_setup(db, monkeypatch):
     """Install real personal credentials and an injected, deterministic engine."""
 
     from apps.organizations.models import Membership, MembershipRole, Organization
-    from apps.runners.enums import RunnerStatus, WorkspaceStatus
+    from apps.runners.enums import RunnerStatus
     from apps.runners.models.runners import Runner
+    from common.workspace_lifecycle import WorkspaceStatus
 
     org = Organization.objects.create(
         name=f"Claude Harness API {uuid.uuid4().hex[:8]}",

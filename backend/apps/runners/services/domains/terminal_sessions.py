@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from apps.runners.enums import TaskType, WorkspaceStatus
+from apps.runners.enums import TaskType
 from apps.runners.exceptions import (
     RunnerOfflineError,
     WorkspaceNotFoundError,
@@ -17,6 +17,7 @@ from apps.runners.exceptions import (
 )
 from apps.runners.services.session_state import TerminalRoute, TerminalStart
 from common import realtime
+from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner

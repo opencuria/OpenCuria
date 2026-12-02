@@ -15,13 +15,14 @@ from django.utils import timezone
 from apps.harness.models import HarnessScheduledMessage, HarnessSession
 from apps.harness.scheduled_messages.service import ScheduledMessageService
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.messages import MISSED_ERROR, ScheduledMessageDispatcher
 from apps.scheduled_tasks.scheduler import ScheduledTaskScheduler
 from common.utils import hash_token
+from common.workspace_lifecycle import WorkspaceStatus
 
 
 class FakeRunner:

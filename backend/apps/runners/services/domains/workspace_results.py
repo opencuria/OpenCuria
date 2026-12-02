@@ -7,10 +7,11 @@ import uuid
 from typing import TYPE_CHECKING
 
 from apps.licensing.admission import WindowsLicenseAdmission
-from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.repositories.lifecycle import LIFECYCLE_TYPES
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from apps.runners.services.recreate import RecreateService
+from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.workspaces import Task

@@ -14,7 +14,6 @@ from apps.credentials.models import CredentialService, OrgCredentialServiceActiv
 from apps.credentials.services import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole
 from apps.plugins.models import OrgPluginActivation, Plugin
-from apps.runners.enums import WorkspaceStatus
 from apps.runners.models.images import (
     ImageInstance,
 )
@@ -24,6 +23,7 @@ from apps.runners.services.domains.workspace_lifecycle import (
     WorkspaceLifecycleService,
 )
 from apps.runners.tests.factories import make_line
+from common.workspace_lifecycle import WorkspaceStatus
 
 from .conftest import fails, ok
 

@@ -23,11 +23,12 @@ from apps.harness.scheduled_messages.service import (
 )
 from apps.harness.tests.helpers import api_client
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
 from common.utils import hash_token
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

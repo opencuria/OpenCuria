@@ -11,9 +11,9 @@ import pytest
 import socketio
 
 from apps.runners import frontend_socket
-from apps.runners.enums import WorkspaceStatus
 from apps.runners.services import RunnerRepositories, RunnerService
 from common import realtime
+from common.workspace_lifecycle import WorkspaceStatus
 
 # The completion events the clients wait for when a relay is refused.
 RELAYS = [

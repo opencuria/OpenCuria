@@ -25,11 +25,12 @@ from apps.harness.access.base import (
 from apps.harness.access.file_types import FileContent
 from apps.mobile_apps.export import ExportFiles
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token
+from common.workspace_lifecycle import WorkspaceStatus
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"icon-pixels"
 

@@ -12,13 +12,14 @@ from asgiref.sync import sync_to_async
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.runners.desktop_tickets import issue_desktop_ticket
-from apps.runners.enums import TaskType, WorkspaceStatus
+from apps.runners.enums import TaskType
 from apps.runners.exceptions import (
     HarnessActionError,
     RunnerOfflineError,
     WorkspaceStateError,
 )
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.accounts.models import User

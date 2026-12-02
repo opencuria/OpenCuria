@@ -11,10 +11,11 @@ import pytest
 
 from apps.runners import desktop_proxy, desktop_stream
 from apps.runners.desktop_tickets import issue_desktop_cookie
-from apps.runners.enums import ProcessStatus, WorkspaceStatus
+from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.services import RunnerRepositories, RunnerService
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 
 @pytest.fixture

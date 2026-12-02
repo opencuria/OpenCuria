@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from apps.licensing.admission import WindowsLicenseAdmission
 from apps.runners.desktop import validate_desktop_geometry
-from apps.runners.enums import TaskType, WorkspaceOperation, WorkspaceStatus
+from apps.runners.enums import TaskType
 from apps.runners.exceptions import (
     RunnerOfflineError,
     WorkspaceNotFoundError,
@@ -30,6 +30,7 @@ from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from common.exceptions import ConflictError, NotFoundError
 from common.utils import generate_uuid
+from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.workspaces import Task, Workspace

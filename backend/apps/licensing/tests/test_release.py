@@ -9,7 +9,7 @@ import pytest
 
 from apps.licensing.models import WindowsLicensePolicy, WindowsWorkspaceLicense
 from apps.licensing.tests.factories import create, product_key, settle
-from apps.runners.enums import TaskType, WorkspaceStatus
+from apps.runners.enums import TaskType
 from apps.runners.models.workspaces import (
     LifecycleCommand,
     Task,
@@ -21,6 +21,7 @@ from apps.runners.services import RunnerService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recreate import RecreateService
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db
 

@@ -9,18 +9,12 @@ import pytest
 from django.core.exceptions import SynchronousOnlyOperation
 from django.utils import timezone
 
-from apps.runners.enums import (
-    ProcessStatus,
-    RunnerStatus,
-    TaskStatus,
-    TaskType,
-    WorkspaceOperation,
-    WorkspaceStatus,
-)
+from apps.runners.enums import ProcessStatus, RunnerStatus, TaskStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.tests.factories import create_env_credential, create_workspace
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from apps.runners.enums import WorkspaceOperation
+from common.workspace_lifecycle import WorkspaceOperation
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner

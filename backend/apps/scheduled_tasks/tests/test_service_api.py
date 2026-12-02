@@ -19,13 +19,14 @@ from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.harness.services import AgentConfigService
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.utils import generate_api_token, hash_token
+from common.workspace_lifecycle import WorkspaceStatus
 
 
 class TestProvider(ProviderAdapter):

@@ -19,8 +19,8 @@ from apps.harness.tests.helpers import (
     acreate_session,
     make_service,
 )
-from apps.runners.enums import WorkspaceOperation
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceOperation
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

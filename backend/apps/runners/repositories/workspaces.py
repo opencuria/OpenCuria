@@ -15,17 +15,12 @@ from django.utils import timezone
 from apps.licensing.repositories import WindowsWorkspaceLicenseRepository
 from apps.runners.desktop import DEFAULT_DESKTOP_HEIGHT, DEFAULT_DESKTOP_WIDTH
 from apps.runners.disk_usage import WorkspaceDiskUsage
-from apps.runners.enums import (
-    RunnerStatus,
-    TaskStatus,
-    TaskType,
-    WorkspaceOperation,
-    WorkspaceStatus,
-)
+from apps.runners.enums import RunnerStatus, TaskStatus, TaskType
 from apps.runners.locking import lock_runner
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task, Workspace
+from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 from .workspace_operations import WorkspaceOperationRepository
 

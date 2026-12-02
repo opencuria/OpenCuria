@@ -15,13 +15,14 @@ from apps.harness.sessions.session_repository import HarnessSessionRepository
 from apps.runners import sio_server
 from apps.runners.desktop_proxy import build_vnc_redirect_url
 from apps.runners.desktop_stream import viewer_query
-from apps.runners.enums import TaskStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.models.workspaces import Task
 from apps.runners.schemas.workspaces import DesktopViewerIntentIn
 from apps.runners.services import RunnerRepositories, RunnerService
 from apps.runners.services.domains.desktop_sessions import DesktopSessionsService
 from apps.runners.tests.factories import create_member, create_runner, create_workspace
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

@@ -16,8 +16,8 @@ from apps.mcp_app.errors import ToolError
 from apps.mcp_app.registry import ToolSpec, registrar
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, enum, integer, limit, obj, string, string_list
-from apps.runners.enums import WorkspaceStatus
 from apps.runners.services import get_runner_service
+from common.workspace_lifecycle import WorkspaceStatus
 
 from .workspace_views import (
     pick_image,

@@ -16,13 +16,14 @@ from apps.credentials.services import CredentialSvc
 from apps.licensing.admission import WindowsLicenseAdmission
 from apps.plugins.workspace_selection import WorkspacePluginService
 from apps.runners.disk_usage import WorkspaceDiskUsage
-from apps.runners.enums import RunnerStatus, WorkspaceStatus
+from apps.runners.enums import RunnerStatus
 from apps.runners.guest_os import WINDOWS, normalize_guest_os
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.workspace_configuration import (
     WorkspaceReadRelations,
     WorkspaceReadRepository,
 )
+from common.workspace_lifecycle import WorkspaceStatus
 
 from .image_versions import ImageVersionService
 

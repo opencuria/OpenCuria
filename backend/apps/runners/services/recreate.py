@@ -12,7 +12,7 @@ from collections.abc import Callable
 import structlog
 
 from apps.licensing.admission import WindowsLicenseAdmission
-from apps.runners.enums import TaskType, WorkspaceStatus
+from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import Task, Workspace, WorkspaceRecreateRequest
 from apps.runners.provisioning import disk_size_for, provisioning_command
@@ -23,6 +23,7 @@ from apps.runners.repositories.workspace_operations import (
     WorkspaceOperationRepository,
 )
 from common.exceptions import ConflictError, NotFoundError
+from common.workspace_lifecycle import WorkspaceStatus
 
 from .workspace_capacity import WorkspaceCapacityService
 

@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.organizations.models import Organization
-from apps.runners.enums import RunnerStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import RunnerStatus, TaskType
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -24,6 +24,7 @@ from apps.runners.services import RunnerService
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

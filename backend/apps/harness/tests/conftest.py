@@ -81,9 +81,10 @@ def harness_workspace(db, organization):
 
     from django.contrib.auth import get_user_model
 
-    from apps.runners.enums import RunnerStatus, WorkspaceStatus
+    from apps.runners.enums import RunnerStatus
     from apps.runners.models.runners import Runner
     from common.utils import hash_token
+    from common.workspace_lifecycle import WorkspaceStatus
 
     user_model = get_user_model()
     user = user_model.objects.create_user(

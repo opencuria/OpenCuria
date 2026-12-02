@@ -5,11 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.runners.enums import WorkspaceOperation
 from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services import ScheduledTaskService
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceOperation
 
 #: Occurrence fields a claimed run snapshots, with the defaults of a new task.
 DEFAULTS = {

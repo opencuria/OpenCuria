@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from apps.runners.enums import WorkspaceStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner

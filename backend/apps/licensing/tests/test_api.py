@@ -19,8 +19,8 @@ from apps.licensing.models import (
 )
 from apps.licensing.tests.factories import create, make_user, product_key, settle
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.runners.enums import WorkspaceStatus
 from common.utils import generate_api_token, hash_token
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db
 

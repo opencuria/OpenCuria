@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from apps.runners.enums import WorkspaceStatus
 from apps.runners.exceptions import (
     RunnerOfflineError,
     RunnerTimeoutError,
@@ -19,6 +18,7 @@ from apps.runners.services.domains.git_operations import GitOperationsService
 from apps.runners.services.infra.rpc_registry import PendingGitRequest
 from apps.runners.tests.factories import create_runner, create_workspace
 from common.exceptions import NotFoundError
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

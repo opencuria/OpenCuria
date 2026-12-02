@@ -5,7 +5,6 @@ from django.contrib.auth import get_user_model
 
 from apps.harness.models import HarnessSession
 from apps.organizations.models import Membership, MembershipRole
-from apps.runners.enums import WorkspaceStatus
 from apps.runners.models.images import (
     CapturedImage,
     ImageInstance,
@@ -26,6 +25,7 @@ from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from apps.runners.tests.factories import make_line, qemu_workspace
 from apps.runners.tests.support import drive, has_busy_agent
 from common.exceptions import ConflictError, NotFoundError
+from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db
 

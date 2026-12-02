@@ -8,13 +8,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-from apps.runners.enums import (
-    ProcessStatus,
-    TaskStatus,
-    TaskType,
-    WorkspaceOperation,
-    WorkspaceStatus,
-)
+from apps.runners.enums import ProcessStatus, TaskStatus, TaskType
+from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 from .runners import Runner
 

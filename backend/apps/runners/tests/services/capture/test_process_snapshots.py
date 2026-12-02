@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from apps.runners.enums import ProcessStatus, TaskType, WorkspaceStatus
+from apps.runners.enums import ProcessStatus, TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import CaptureRequest, Workspace, WorkspaceProcess
 from apps.runners.repositories.lifecycle import TaskRepository
@@ -15,6 +15,7 @@ from apps.runners.services.capture import CaptureService
 from apps.runners.tests.factories import create_workspace
 from apps.runners.tests.support import has_busy_agent
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceStatus
 
 API = {"name": "api", "command": "python -m server", "workdir": "/srv/api"}
 WORKER = {"name": "worker", "command": "rq worker", "workdir": "/srv/worker"}
