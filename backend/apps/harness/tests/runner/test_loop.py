@@ -583,7 +583,7 @@ async def test_auth_error_is_not_retried(monkeypatch) -> None:
         ) -> AsyncIterator[Delta]:
             self.attempts += 1
             raise ProviderAuthError("nope", provider="fake")
-            yield Delta(text="unused")  # pragma: no cover
+            yield Delta(text="unused")  # pragma: no cover -- async generator marker
 
     provider = AuthFailProvider()
     events: list[dict[str, Any]] = []
@@ -637,7 +637,7 @@ async def test_retry_events_emitted_with_attempt_and_delay(monkeypatch) -> None:
         calls["n"] += 1
         if calls["n"] == 1:
             raise ProviderTimeoutError("slow", provider="script")
-            yield  # pragma: no cover
+            yield  # pragma: no cover -- makes this an async generator
         async for delta in real_stream(model, messages, tools, opts):
             yield delta
 
@@ -670,7 +670,7 @@ async def test_retry_events_rejected_without_permission_gate() -> None:
 
         async def chat_stream(self, model, messages, tools, opts=None):
             raise ProviderAuthError("bad key", provider="authfail")
-            yield  # pragma: no cover
+            yield  # pragma: no cover -- makes this an async generator
 
     events: list[dict[str, Any]] = []
     runner = HarnessRunner(

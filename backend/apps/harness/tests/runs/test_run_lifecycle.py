@@ -504,7 +504,7 @@ async def test_provider_failures_log_without_a_traceback(
     class FailingProvider(FakeProvider):
         async def chat_stream(self, model, messages, tools, opts=None):
             raise error
-            yield Delta(text="unused")  # pragma: no cover
+            yield Delta(text="unused")  # pragma: no cover -- async generator marker
 
     service, _, _events = make_service(provider=FailingProvider([]))
     session = await acreate_session(harness_workspace)
