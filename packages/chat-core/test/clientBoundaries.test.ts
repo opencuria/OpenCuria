@@ -2,69 +2,56 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
- * Architecture boundaries between chat-core and its clients.
+ * Architecture boundaries between chat-core and its clients that ESLint and
+ * dependency-cruiser cannot express.
  *
  * Rules shared by the web and native clients have exactly one
  * implementation in chat-core. Clients import them; a client function
  * named like a chat-core export is a second copy of that rule.
  *
- * Clients import chat-core from its own module paths. A client module
- * that re-exports chat-core hides the owner behind a client-local path
- * and grows a parallel namespace for the same rules.
+ * Clients import chat-core from its own module paths. ESLint bans every
+ * re-export statement and export list; an alias such as
+ * `export const name = coreName` would still hide the owner behind a
+ * client-local path, so this test bans those too.
  *
- * Chat-core itself stays framework-neutral so it runs unchanged in the
- * browser and on Hermes (React Native).
+ * Browser globals, Hermes syntax and framework imports in chat-core are
+ * ESLint (`packageConfigs` runtime "logic") and dependency-cruiser rules.
  */
 const REPO = new URL("../../../", import.meta.url);
 const CORE_SOURCES = new URL("packages/chat-core/src/", REPO);
-const CLIENT_SOURCES = ["webapp/src/", "mobile/src/"];
+const CLIENT_SOURCES = ["webapp/src/", "mobile/src/", "packages/client/src/"];
 
 const CORE_SPEC = String.raw`["']@opencuria/chat-core(?:/[\w-]+)?["']`;
-/** `export * from`, `export type * from` and `export { … } from` chat-core. */
-const REEXPORT_FROM = new RegExp(
-  String.raw`^[ \t]*export[ \t]+(?:type[ \t]+)?(?:\*|\{[^}]*\})[ \t]*from[ \t]*${CORE_SPEC}`,
-  "gm",
-);
 const CORE_IMPORT = new RegExp(
   String.raw`^[ \t]*import[ \t]+(?:type[ \t]+)?\{([^}]*)\}[ \t]*from[ \t]*${CORE_SPEC}`,
   "gm",
 );
-const LOCAL_EXPORT_LIST =
-  /^[ \t]*export[ \t]+(?:type[ \t]+)?\{([^}]*)\}(?![ \t]*from)/gm;
 /** `export const alias = name` and `export type Alias = Name` (no type arguments). */
 const EXPORT_ALIAS =
   /^[ \t]*export[ \t]+(?:const|type)[ \t]+\w+[ \t]*=[ \t]*(\w+)[ \t]*;?[ \t]*$/gm;
 
-/** Binding names of an import/export list; `local` picks the `as` alias. */
-function bindingNames(list: string, local: boolean): string[] {
+/** Local names of an import list (the `as` alias where present). */
+function importedNames(list: string): string[] {
   return list
     .split(",")
     .map((entry) => entry.trim().replace(/^type\s+/, ""))
     .filter(Boolean)
     .map((entry) => {
       const [name, alias] = entry.split(/\s+as\s+/);
-      return (local ? (alias ?? name) : name)!.trim();
+      return (alias ?? name ?? "").trim();
     });
 }
 
-/** Chat-core re-exports: `export … from` chat-core, or exports of its imports. */
-function coreReexports(source: string): string[] {
+/** Exported aliases of names imported from chat-core. */
+function coreAliases(source: string): string[] {
   const imported = new Set(
     [...source.matchAll(CORE_IMPORT)].flatMap((match) =>
-      bindingNames(match[1]!, true),
+      importedNames(match[1] ?? ""),
     ),
   );
-  return [
-    ...[...source.matchAll(REEXPORT_FROM)].map((match) =>
-      match[0].trim().replace(/\s+/g, " "),
-    ),
-    ...[...source.matchAll(LOCAL_EXPORT_LIST)].flatMap((match) =>
-      bindingNames(match[1]!, false).filter((name) => imported.has(name)),
-    ),
-    ...[...source.matchAll(EXPORT_ALIAS)]
-      .map((match) => match[1]!)
-      .filter((name) => imported.has(name)),
-  ];
+  return [...source.matchAll(EXPORT_ALIAS)]
+    .map((match) => match[1] ?? "")
+    .filter((name) => imported.has(name));
 }
 
 /** Top-level function and arrow-function declarations, exported or not. */
@@ -72,7 +59,9 @@ const DEFINITION =
   /^[ \t]*(?:export[ \t]+)?(?:(?:async[ \t]+)?function[ \t]+(\w+)|const[ \t]+(\w+)[ \t]*=[ \t]*(?:async[ \t]*)?\()/gm;
 
 function definedFunctions(source: string): string[] {
-  return [...source.matchAll(DEFINITION)].map((match) => match[1] ?? match[2]!);
+  return [...source.matchAll(DEFINITION)].map(
+    (match) => match[1] ?? match[2] ?? "",
+  );
 }
 
 function sourceFiles(dir: URL): string[] {
@@ -91,77 +80,42 @@ function sharedFunctions(): Set<string> {
         ...readFileSync(new URL(path, CORE_SOURCES), "utf8").matchAll(
           /^export[ \t]+(?:(?:async[ \t]+)?function[ \t]+(\w+)|const[ \t]+(\w+)[ \t]*=[ \t]*(?:async[ \t]*)?\()/gm,
         ),
-      ].map((match) => match[1] ?? match[2]!),
+      ].map((match) => match[1] ?? match[2] ?? ""),
     ),
   );
+}
+
+/** `finding(source)` of every client source file, prefixed with its path. */
+function clientFindings(finding: (source: string) => string[]): string[] {
+  return CLIENT_SOURCES.flatMap((root) => {
+    const dir = new URL(root, REPO);
+    return sourceFiles(dir).flatMap((path) =>
+      finding(readFileSync(new URL(path, dir), "utf8")).map(
+        (entry) => `${root}${path}: ${entry}`,
+      ),
+    );
+  });
+}
+
+/** Client functions named like a chat-core export. */
+function copiedFunctions(shared: Set<string>): (source: string) => string[] {
+  return (source) =>
+    definedFunctions(source).filter((name) => shared.has(name));
 }
 
 describe("client boundaries", () => {
   it("leaves every chat-core function to chat-core", () => {
     const shared = sharedFunctions();
     expect(shared).toContain("setMcpKind");
-    const copies = CLIENT_SOURCES.flatMap((root) => {
-      const dir = new URL(root, REPO);
-      return sourceFiles(dir).flatMap((path) =>
-        definedFunctions(readFileSync(new URL(path, dir), "utf8"))
-          .filter((name) => shared.has(name))
-          .map((name) => `${root}${path}: ${name}`),
-      );
-    });
-    expect(copies).toEqual([]);
+    expect(clientFindings(copiedFunctions(shared))).toEqual([]);
   });
 
-  it("lets clients import chat-core directly instead of re-exporting it", () => {
-    const reexports = CLIENT_SOURCES.flatMap((root) => {
-      const dir = new URL(root, REPO);
-      return sourceFiles(dir).flatMap((path) =>
-        coreReexports(readFileSync(new URL(path, dir), "utf8")).map(
-          (entry) => `${root}${path}: ${entry}`,
-        ),
-      );
-    });
-    expect(reexports).toEqual([]);
-  });
-
-  it("keeps chat-core source free from browser globals and framework imports", async () => {
-    const { readFile, readdir } = await import("node:fs/promises");
-    const { join } = await import("node:path");
-    const sourceRoot = new URL("../src/", import.meta.url);
-    const sourceFiles = (await readdir(sourceRoot)).filter((file) =>
-      file.endsWith(".ts"),
-    );
-    const forbiddenImports = [
-      /from\s+['"]vue(?:\/|['"])/,
-      /from\s+['"]@lucide\//,
-      /from\s+['"]@\//,
-    ];
-    const forbiddenGlobals = [
-      /\b(?:window|document|navigator|localStorage|sessionStorage|DragEvent|DataTransfer)\b/,
-      /\b(?:File|Blob|btoa|atob)\b/,
-    ];
-
-    for (const file of sourceFiles) {
-      const source = await readFile(join(sourceRoot.pathname, file), "utf8");
-      const executableSource = source
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/^[ \t]*\/\/.*$/gm, "");
-      // Plain string literals (e.g. an icon named "document") are no globals.
-      const codeOnly = executableSource.replace(/"(?:[^"\\\n]|\\.)*"/g, '""');
-      expect(
-        source,
-        `${file} must not use Unicode property escapes`,
-      ).not.toMatch(/\\p\{/);
-      for (const pattern of forbiddenImports) {
-        expect(
-          executableSource,
-          `${file} must not include ${pattern}`,
-        ).not.toMatch(pattern);
-      }
-      for (const pattern of forbiddenGlobals) {
-        expect(codeOnly, `${file} must not include ${pattern}`).not.toMatch(
-          pattern,
-        );
-      }
-    }
+  it("lets clients import chat-core directly instead of aliasing it", () => {
+    expect(
+      coreAliases(
+        "import { a } from '@opencuria/chat-core/x'\nexport const b = a",
+      ),
+    ).toEqual(["a"]);
+    expect(clientFindings(coreAliases)).toEqual([]);
   });
 });
