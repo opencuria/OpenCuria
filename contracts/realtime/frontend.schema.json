@@ -1,0 +1,1591 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencuria.dev/contracts/realtime/FrontendProtocol.schema.json",
+  "title": "FrontendProtocol",
+  "description": "Socket.IO protocol between the backend and web/mobile clients (namespace '/frontend'). The catalogue is the set of root properties: server_events (backend to client) and client_events (client to backend), keyed by event name. Payload objects are open: receivers ignore keys the contract does not declare.",
+  "type": "object",
+  "properties": {
+    "server_events": {
+      "title": "ServerEvents",
+      "description": "Events the backend emits to clients of the /frontend namespace.",
+      "type": "object",
+      "properties": {
+        "workspace:status_changed": {
+          "$ref": "#/$defs/WorkspaceStatusChanged"
+        },
+        "workspace:operation_changed": {
+          "$ref": "#/$defs/WorkspaceOperationChanged"
+        },
+        "workspace:disk_usage_changed": {
+          "$ref": "#/$defs/WorkspaceDiskUsageChanged"
+        },
+        "workspace:error": {
+          "$ref": "#/$defs/WorkspaceError"
+        },
+        "runner:online": {
+          "$ref": "#/$defs/RunnerConnectivity"
+        },
+        "runner:offline": {
+          "$ref": "#/$defs/RunnerConnectivity"
+        },
+        "process:status_changed": {
+          "$ref": "#/$defs/ProcessStatusChanged"
+        },
+        "process:removed": {
+          "$ref": "#/$defs/ProcessRemoved"
+        },
+        "terminal:started": {
+          "$ref": "#/$defs/TerminalStarted"
+        },
+        "terminal:output": {
+          "$ref": "#/$defs/TerminalOutput"
+        },
+        "terminal:closed": {
+          "$ref": "#/$defs/TerminalClosed"
+        },
+        "terminal:error": {
+          "$ref": "#/$defs/TerminalError"
+        },
+        "desktop:started": {
+          "$ref": "#/$defs/DesktopStarted"
+        },
+        "desktop:stopped": {
+          "$ref": "#/$defs/DesktopStopped"
+        },
+        "desktop:viewer_released": {
+          "$ref": "#/$defs/DesktopViewerReleased"
+        },
+        "files:list_result": {
+          "$ref": "#/$defs/FilesListResult"
+        },
+        "files:find_result": {
+          "$ref": "#/$defs/FilesFindResult"
+        },
+        "harness.part_updated": {
+          "$ref": "#/$defs/HarnessPartUpdated"
+        },
+        "harness.permission_required": {
+          "$ref": "#/$defs/HarnessPermissionRequired"
+        },
+        "harness.question_required": {
+          "$ref": "#/$defs/HarnessQuestionRequired"
+        },
+        "harness.session_status": {
+          "$ref": "#/$defs/HarnessSessionStatus"
+        },
+        "harness.session_summary": {
+          "$ref": "#/$defs/HarnessSessionSummary"
+        },
+        "harness.conversations_changed": {
+          "$ref": "#/$defs/HarnessConversationsChanged"
+        },
+        "harness.steer_queue": {
+          "$ref": "#/$defs/HarnessSteerQueue"
+        },
+        "harness.scheduled_messages": {
+          "$ref": "#/$defs/HarnessScheduledMessages"
+        },
+        "harness.todo_updated": {
+          "$ref": "#/$defs/HarnessTodoUpdated"
+        },
+        "harness.subtask_started": {
+          "$ref": "#/$defs/HarnessSubtaskStarted"
+        },
+        "harness.subtask_finished": {
+          "$ref": "#/$defs/HarnessSubtaskFinished"
+        }
+      },
+      "required": [
+        "desktop:started",
+        "desktop:stopped",
+        "desktop:viewer_released",
+        "files:find_result",
+        "files:list_result",
+        "harness.conversations_changed",
+        "harness.part_updated",
+        "harness.permission_required",
+        "harness.question_required",
+        "harness.scheduled_messages",
+        "harness.session_status",
+        "harness.session_summary",
+        "harness.steer_queue",
+        "harness.subtask_finished",
+        "harness.subtask_started",
+        "harness.todo_updated",
+        "process:removed",
+        "process:status_changed",
+        "runner:offline",
+        "runner:online",
+        "terminal:closed",
+        "terminal:error",
+        "terminal:output",
+        "terminal:started",
+        "workspace:disk_usage_changed",
+        "workspace:error",
+        "workspace:operation_changed",
+        "workspace:status_changed"
+      ],
+      "additionalProperties": false
+    },
+    "client_events": {
+      "title": "ClientEvents",
+      "description": "Events clients emit on the /frontend namespace; none takes an ack.",
+      "type": "object",
+      "properties": {
+        "frontend:subscribe_workspace": {
+          "$ref": "#/$defs/WorkspaceSubscription"
+        },
+        "frontend:unsubscribe_workspace": {
+          "$ref": "#/$defs/WorkspaceSubscription"
+        },
+        "frontend:terminal_input": {
+          "$ref": "#/$defs/TerminalInput"
+        },
+        "frontend:terminal_resize": {
+          "$ref": "#/$defs/TerminalResize"
+        },
+        "frontend:terminal_close": {
+          "$ref": "#/$defs/TerminalClose"
+        },
+        "frontend:files_list": {
+          "$ref": "#/$defs/FilesList"
+        },
+        "frontend:files_find": {
+          "$ref": "#/$defs/FilesFind"
+        }
+      },
+      "required": [
+        "frontend:files_find",
+        "frontend:files_list",
+        "frontend:subscribe_workspace",
+        "frontend:terminal_close",
+        "frontend:terminal_input",
+        "frontend:terminal_resize",
+        "frontend:unsubscribe_workspace"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "client_events",
+    "server_events"
+  ],
+  "additionalProperties": false,
+  "x-constants": {},
+  "$defs": {
+    "JsonValue": {
+      "description": "Any JSON value."
+    },
+    "DesktopStarted": {
+      "type": "object",
+      "description": "The desktop of a workspace runs; summaries never convey a client's own lease.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "proxy_url": {
+          "type": "string"
+        },
+        "computer_use_active": {
+          "type": "boolean"
+        },
+        "viewer_held": {
+          "type": "boolean"
+        },
+        "mcp_active": {
+          "type": "boolean"
+        },
+        "holder_count": {
+          "type": "integer"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "epoch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "proxy_url",
+        "computer_use_active",
+        "viewer_held",
+        "mcp_active",
+        "holder_count"
+      ]
+    },
+    "DesktopStopped": {
+      "type": "object",
+      "description": "The desktop of a workspace stopped.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "generation": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epoch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "task_id"
+      ]
+    },
+    "DesktopViewerReleased": {
+      "type": "object",
+      "description": "The viewer lease ended while computer use keeps the desktop.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "computer_use_active": {
+          "type": "boolean"
+        },
+        "viewer_held": {
+          "type": "boolean"
+        },
+        "mcp_active": {
+          "type": "boolean"
+        },
+        "holder_count": {
+          "type": "integer"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "epoch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "task_id",
+        "computer_use_active",
+        "viewer_held",
+        "mcp_active",
+        "holder_count"
+      ]
+    },
+    "FileEntry": {
+      "type": "object",
+      "description": "One directory entry.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "file",
+            "directory"
+          ]
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "type",
+        "size"
+      ]
+    },
+    "FilesFind": {
+      "type": "object",
+      "description": "Search workspace file names; answered by files:find_result.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "query"
+      ]
+    },
+    "FilesFindResult": {
+      "type": "object",
+      "description": "File search result; error and code are set when the request failed.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FoundFile"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "query",
+        "paths",
+        "truncated"
+      ]
+    },
+    "FilesList": {
+      "type": "object",
+      "description": "List a workspace directory; answered by files:list_result.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id"
+      ]
+    },
+    "FilesListResult": {
+      "type": "object",
+      "description": "Directory listing; error and code are set when the request failed.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileEntry"
+          }
+        },
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path",
+        "entries"
+      ]
+    },
+    "FoundFile": {
+      "type": "object",
+      "description": "A file search hit: workspace-absolute path and file name.",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "name"
+      ]
+    },
+    "HarnessConversationsChanged": {
+      "type": "object",
+      "description": "The conversation list of a workspace changed.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ]
+    },
+    "HarnessDiffPreviewLine": {
+      "type": "object",
+      "description": "One line of a bounded diff preview.",
+      "properties": {
+        "type": {
+          "enum": [
+            "add",
+            "del",
+            "context"
+          ]
+        },
+        "oldNo": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "newNo": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "oldNo",
+        "newNo",
+        "content"
+      ]
+    },
+    "HarnessPartDelta": {
+      "type": "object",
+      "description": "What changed in a part (one key per emit, plus title/call_id/state/display).",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "step_start": {
+          "type": "integer"
+        },
+        "step_finish": {
+          "type": "integer"
+        },
+        "cost": {
+          "type": "number"
+        },
+        "tokens": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "context": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "tool_started": {
+          "type": "string"
+        },
+        "tool_completed": {
+          "type": "string"
+        },
+        "tool_error": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "call_id": {
+          "type": "string"
+        },
+        "patch": {
+          "type": "string"
+        },
+        "compaction": {
+          "type": "boolean"
+        },
+        "steer": {
+          "type": "string"
+        },
+        "steer_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/HarnessPartState"
+        },
+        "display": {
+          "$ref": "#/$defs/HarnessPartDisplay"
+        },
+        "retry_scheduled": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retry_attempt": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "HarnessPartDisplay": {
+      "type": "object",
+      "description": "Bounded, safe display projection of a part.",
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "preview": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessDiffPreviewLine"
+          }
+        },
+        "additions": {
+          "type": "integer"
+        },
+        "deletions": {
+          "type": "integer"
+        },
+        "question_rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessQuestionPreviewRow"
+          }
+        },
+        "subtask_id": {
+          "type": "string"
+        },
+        "child_session_id": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "step": {
+          "type": "integer"
+        },
+        "auto": {
+          "type": "boolean"
+        },
+        "overflow": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "HarnessPartState": {
+      "enum": [
+        "pending",
+        "running",
+        "completed",
+        "error"
+      ]
+    },
+    "HarnessPartUpdated": {
+      "type": "object",
+      "description": "A streamed change of the current assistant message.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string",
+          "description": "Assistant message of the turn (routing key)."
+        },
+        "delta": {
+          "$ref": "#/$defs/HarnessPartDelta"
+        },
+        "step": {
+          "type": "integer"
+        },
+        "part_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "part_position": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "message_id",
+        "delta"
+      ]
+    },
+    "HarnessPermissionDecided": {
+      "type": "object",
+      "description": "A tool permission gate was decided.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "root_session_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string"
+        },
+        "remember": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "root_session_id",
+        "request_id",
+        "decision",
+        "remember"
+      ]
+    },
+    "HarnessPermissionRequested": {
+      "type": "object",
+      "description": "A tool permission gate is waiting for the user.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "root_session_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "call_id": {
+          "type": "string"
+        },
+        "agent_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "root_session_id",
+        "request_id",
+        "tool",
+        "pattern",
+        "title",
+        "call_id",
+        "agent_name"
+      ]
+    },
+    "HarnessPermissionRequired": {
+      "description": "harness.permission_required: a gate opened or was decided.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HarnessPermissionRequested"
+        },
+        {
+          "$ref": "#/$defs/HarnessPermissionDecided"
+        }
+      ]
+    },
+    "HarnessQuestionAsked": {
+      "type": "object",
+      "description": "A question gate is waiting for the user.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "root_session_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessQuestionItem"
+          }
+        },
+        "call_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending"
+          ]
+        },
+        "agent_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "root_session_id",
+        "request_id",
+        "questions",
+        "call_id",
+        "status",
+        "agent_name"
+      ]
+    },
+    "HarnessQuestionItem": {
+      "type": "object",
+      "description": "One question of a question gate.",
+      "properties": {
+        "header": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessQuestionOption"
+          }
+        },
+        "multiple": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "question"
+      ]
+    },
+    "HarnessQuestionOption": {
+      "type": "object",
+      "description": "One answer option.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ]
+    },
+    "HarnessQuestionPreviewRow": {
+      "type": "object",
+      "description": "A question with its answer in a part display.",
+      "properties": {
+        "header": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "answer": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessQuestionOption"
+          }
+        },
+        "multiple": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "question"
+      ]
+    },
+    "HarnessQuestionRequired": {
+      "description": "harness.question_required: a gate opened or settled.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HarnessQuestionAsked"
+        },
+        {
+          "$ref": "#/$defs/HarnessQuestionSettled"
+        }
+      ]
+    },
+    "HarnessQuestionSettled": {
+      "type": "object",
+      "description": "A question gate was answered, rejected or timed out.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "root_session_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "answered",
+            "rejected",
+            "timed_out"
+          ]
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "root_session_id",
+        "request_id",
+        "status"
+      ]
+    },
+    "HarnessScheduledMessage": {
+      "type": "object",
+      "description": "A message the server sends into its chat at send_at.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "send_at": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "sending",
+            "failed"
+          ]
+        },
+        "error": {
+          "type": "string"
+        },
+        "skill_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "created_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "session_id",
+        "content",
+        "send_at",
+        "status",
+        "created_at"
+      ]
+    },
+    "HarnessScheduledMessages": {
+      "type": "object",
+      "description": "Full snapshot of the scheduled messages of a session.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessScheduledMessage"
+          }
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "messages"
+      ]
+    },
+    "HarnessSessionStatus": {
+      "type": "object",
+      "description": "A session became busy or idle.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "busy",
+            "idle"
+          ]
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "user_message_id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "status",
+        "model",
+        "reasoning_effort"
+      ]
+    },
+    "HarnessSessionSummary": {
+      "type": "object",
+      "description": "New recap of a conversation.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "summary"
+      ]
+    },
+    "HarnessSteer": {
+      "type": "object",
+      "description": "A queued steering message.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "content",
+        "created_at"
+      ]
+    },
+    "HarnessSteerQueue": {
+      "type": "object",
+      "description": "Full snapshot of the queued steers of a session.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "steers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessSteer"
+          }
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "steers"
+      ]
+    },
+    "HarnessSubtaskFinished": {
+      "type": "object",
+      "description": "A subagent finished.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "subtask_id": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "child_session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "message_id",
+        "subtask_id",
+        "status",
+        "summary"
+      ]
+    },
+    "HarnessSubtaskStarted": {
+      "type": "object",
+      "description": "A subagent started.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "subtask_id": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "part_id": {
+          "type": "string"
+        },
+        "part_position": {
+          "type": "integer"
+        },
+        "child_session_id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "message_id",
+        "subtask_id",
+        "agent",
+        "description",
+        "part_id"
+      ]
+    },
+    "HarnessTodo": {
+      "type": "object",
+      "description": "One todo entry.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "in_progress",
+            "completed",
+            "cancelled"
+          ]
+        },
+        "priority": {
+          "type": "string"
+        },
+        "order": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "content",
+        "status",
+        "priority",
+        "order"
+      ]
+    },
+    "HarnessTodoUpdated": {
+      "type": "object",
+      "description": "Full todo list of a session.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "todos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessTodo"
+          }
+        },
+        "step": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "session_id",
+        "message_id",
+        "todos"
+      ]
+    },
+    "ProcessRemoved": {
+      "type": "object",
+      "description": "A background process was removed.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "process_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "process_id"
+      ]
+    },
+    "ProcessStatusChanged": {
+      "type": "object",
+      "description": "A background process changed its status.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "process_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pid": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "log_path": {
+          "type": "string"
+        },
+        "run_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "process_id",
+        "status",
+        "exit_code",
+        "pid"
+      ]
+    },
+    "RunnerConnectivity": {
+      "type": "object",
+      "description": "The runner of a workspace went online or offline.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "runner_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "runner_id"
+      ]
+    },
+    "TerminalClose": {
+      "type": "object",
+      "description": "Close a terminal.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id"
+      ]
+    },
+    "TerminalClosed": {
+      "type": "object",
+      "description": "A terminal ended: idle, evicted, detached, closed or exited.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id"
+      ]
+    },
+    "TerminalError": {
+      "type": "object",
+      "description": "A terminal command was refused (for example while the workspace is busy).",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error",
+        "code"
+      ]
+    },
+    "TerminalInput": {
+      "type": "object",
+      "description": "Keyboard input for a terminal.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64 encoded bytes."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id",
+        "data"
+      ]
+    },
+    "TerminalOutput": {
+      "type": "object",
+      "description": "Terminal output.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64 encoded bytes."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id",
+        "data"
+      ]
+    },
+    "TerminalResize": {
+      "type": "object",
+      "description": "Resize a terminal.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "cols": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id"
+      ]
+    },
+    "TerminalStarted": {
+      "type": "object",
+      "description": "A terminal started.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id",
+        "task_id"
+      ]
+    },
+    "WorkspaceDiskUsage": {
+      "type": "object",
+      "description": "Guest filesystem usage of a workspace.",
+      "properties": {
+        "used_bytes": {
+          "type": "integer"
+        },
+        "free_bytes": {
+          "type": "integer"
+        },
+        "total_bytes": {
+          "type": "integer"
+        },
+        "observed_at": {
+          "type": "string",
+          "description": "ISO 8601 time of the sample."
+        }
+      },
+      "required": [
+        "used_bytes",
+        "free_bytes",
+        "total_bytes",
+        "observed_at"
+      ]
+    },
+    "WorkspaceDiskUsageChanged": {
+      "type": "object",
+      "description": "New guest disk usage of a workspace.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "disk_usage": {
+          "$ref": "#/$defs/WorkspaceDiskUsage"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "disk_usage"
+      ]
+    },
+    "WorkspaceError": {
+      "type": "object",
+      "description": "A workspace task failed; task_id is absent for recovery diagnostics.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "error"
+      ]
+    },
+    "WorkspaceOperationChanged": {
+      "type": "object",
+      "description": "The running lifecycle operation of a workspace changed.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "active_operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "intervention_required": {
+          "type": "boolean"
+        },
+        "lifecycle_diagnostic": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "active_operation"
+      ]
+    },
+    "WorkspaceStatusChanged": {
+      "type": "object",
+      "description": "A workspace changed its lifecycle status.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "credentials_present": {
+          "type": "boolean"
+        },
+        "task_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "status"
+      ]
+    },
+    "WorkspaceSubscription": {
+      "type": "object",
+      "description": "Join or leave the event room of a workspace.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ]
+    }
+  }
+}

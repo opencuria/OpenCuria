@@ -793,6 +793,7 @@ paths = ["apps", "common", "config", "manage.py"]
 exclude = [
   "*/tests/*",
   "*/migrations/*",
+  "*/generated/*",
   "*/models.py",
   "*/models/*",
   "*/schemas.py",
@@ -872,6 +873,7 @@ pythonVersion = "3.11"
 # Ratchet: packages and modules checked in strict mode; only ever add.
 strict = [
   "common/*.py",
+  "common/generated",
   "apps/accounts/api_auth.py",
   "apps/accounts/auth_backends.py",
   "apps/credentials/services/provider_secrets.py",

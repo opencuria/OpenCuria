@@ -1,0 +1,3153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencuria.dev/contracts/realtime/RunnerProtocol.schema.json",
+  "title": "RunnerProtocol",
+  "description": "Socket.IO protocol between the backend and a runner (namespace '/'). The catalogue is the set of root properties: one object per direction whose properties are the event names. Payload objects are open: receivers ignore keys the contract does not declare.",
+  "type": "object",
+  "properties": {
+    "runner_to_backend": {
+      "title": "RunnerToBackendEvents",
+      "description": "Events the runner emits and the backend handles.",
+      "type": "object",
+      "properties": {
+        "runner:register": {
+          "$ref": "#/$defs/RunnerRegister"
+        },
+        "runner:heartbeat": {
+          "$ref": "#/$defs/RunnerHeartbeat"
+        },
+        "runner:inventory": {
+          "$ref": "#/$defs/RunnerInventory"
+        },
+        "runner:system_metrics": {
+          "$ref": "#/$defs/RunnerSystemMetrics"
+        },
+        "operation:heartbeat": {
+          "$ref": "#/$defs/OperationIdentity"
+        },
+        "operation:inspection": {
+          "$ref": "#/$defs/OperationEvidence"
+        },
+        "operation:result": {
+          "$ref": "#/$defs/OperationResult"
+        },
+        "workspace:error": {
+          "$ref": "#/$defs/WorkspaceError"
+        },
+        "terminal:started": {
+          "$ref": "#/$defs/TerminalStarted"
+        },
+        "terminal:output": {
+          "$ref": "#/$defs/TerminalOutput"
+        },
+        "terminal:closed": {
+          "$ref": "#/$defs/TerminalClosed"
+        },
+        "desktop:started": {
+          "$ref": "#/$defs/DesktopStarted"
+        },
+        "desktop:process": {
+          "$ref": "#/$defs/DesktopProcess"
+        },
+        "desktop:stopped": {
+          "$ref": "#/$defs/DesktopStopped"
+        },
+        "desktop:viewer_released": {
+          "$ref": "#/$defs/DesktopViewerReleased"
+        },
+        "desktop:proxy_ws_frame": {
+          "$ref": "#/$defs/DesktopProxyWsFrame"
+        },
+        "desktop:proxy_ws_closed": {
+          "$ref": "#/$defs/DesktopProxyWsClosed"
+        },
+        "files:list_result": {
+          "$ref": "#/$defs/FilesListResult"
+        },
+        "files:find_result": {
+          "$ref": "#/$defs/FilesFindResult"
+        },
+        "image:build_progress": {
+          "$ref": "#/$defs/ImageBuildProgress"
+        },
+        "harness:exec_wait_result": {
+          "$ref": "#/$defs/HarnessExecWaitResult"
+        },
+        "harness:read_file_result": {
+          "$ref": "#/$defs/HarnessReadFileResult"
+        },
+        "harness:read_file_chunk": {
+          "$ref": "#/$defs/HarnessReadFileChunk"
+        },
+        "harness:write_file_result": {
+          "$ref": "#/$defs/HarnessWriteFileResult"
+        },
+        "harness:list_result": {
+          "$ref": "#/$defs/HarnessListResult"
+        },
+        "harness:desktop_action_result": {
+          "$ref": "#/$defs/HarnessDesktopActionResult"
+        },
+        "workspace:artifact_ensure_result": {
+          "$ref": "#/$defs/ArtifactEnsureResult"
+        },
+        "git:operation_result": {
+          "$ref": "#/$defs/GitOperationResult"
+        },
+        "harness:process_start_result": {
+          "$ref": "#/$defs/ProcessStartResult"
+        },
+        "harness:process_list_result": {
+          "$ref": "#/$defs/ProcessListResult"
+        },
+        "harness:process_get_result": {
+          "$ref": "#/$defs/ProcessGetResult"
+        },
+        "harness:process_stop_result": {
+          "$ref": "#/$defs/ProcessStopResult"
+        },
+        "harness:process_verify_result": {
+          "$ref": "#/$defs/ProcessListResult"
+        }
+      },
+      "required": [
+        "desktop:process",
+        "desktop:proxy_ws_closed",
+        "desktop:proxy_ws_frame",
+        "desktop:started",
+        "desktop:stopped",
+        "desktop:viewer_released",
+        "files:find_result",
+        "files:list_result",
+        "git:operation_result",
+        "harness:desktop_action_result",
+        "harness:exec_wait_result",
+        "harness:list_result",
+        "harness:process_get_result",
+        "harness:process_list_result",
+        "harness:process_start_result",
+        "harness:process_stop_result",
+        "harness:process_verify_result",
+        "harness:read_file_chunk",
+        "harness:read_file_result",
+        "harness:write_file_result",
+        "image:build_progress",
+        "operation:heartbeat",
+        "operation:inspection",
+        "operation:result",
+        "runner:heartbeat",
+        "runner:inventory",
+        "runner:register",
+        "runner:system_metrics",
+        "terminal:closed",
+        "terminal:output",
+        "terminal:started",
+        "workspace:artifact_ensure_result",
+        "workspace:error"
+      ],
+      "additionalProperties": false
+    },
+    "runner_to_backend_calls": {
+      "title": "RunnerToBackendCalls",
+      "description": "Events the runner sends with an acknowledgement callback (payload and the backend's ack).",
+      "type": "object",
+      "properties": {
+        "workspace:stream_output": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/StreamOutput"
+            },
+            "ack": {
+              "$ref": "#/$defs/StreamOutputAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "WorkspaceStreamOutputCall"
+        },
+        "workspace:stream_closed": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/StreamClosed"
+            },
+            "ack": {
+              "$ref": "#/$defs/StreamReplyAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "WorkspaceStreamClosedCall"
+        }
+      },
+      "required": [
+        "workspace:stream_closed",
+        "workspace:stream_output"
+      ],
+      "additionalProperties": false
+    },
+    "backend_to_runner": {
+      "title": "BackendToRunnerEvents",
+      "description": "Events the backend emits and the runner handles.",
+      "type": "object",
+      "properties": {
+        "operation:ack": {
+          "$ref": "#/$defs/OperationIdentity"
+        },
+        "operation:inspect_request": {
+          "$ref": "#/$defs/OperationIdentity"
+        },
+        "inventory:refresh": {
+          "$ref": "#/$defs/InventoryRefresh"
+        },
+        "task:start_terminal": {
+          "$ref": "#/$defs/TerminalStart"
+        },
+        "terminal:input": {
+          "$ref": "#/$defs/TerminalInput"
+        },
+        "terminal:resize": {
+          "$ref": "#/$defs/TerminalResize"
+        },
+        "terminal:close": {
+          "$ref": "#/$defs/TerminalClose"
+        },
+        "terminal:renew": {
+          "$ref": "#/$defs/TerminalRenew"
+        },
+        "task:start_desktop": {
+          "$ref": "#/$defs/DesktopViewerTask"
+        },
+        "task:stop_desktop": {
+          "$ref": "#/$defs/DesktopViewerTask"
+        },
+        "desktop:proxy_ws_send": {
+          "$ref": "#/$defs/DesktopProxyWsSend"
+        },
+        "desktop:proxy_ws_close": {
+          "$ref": "#/$defs/DesktopProxyWsClose"
+        },
+        "harness:desktop_action": {
+          "$ref": "#/$defs/HarnessDesktopAction"
+        },
+        "files:list": {
+          "$ref": "#/$defs/FilesList"
+        },
+        "files:find": {
+          "$ref": "#/$defs/FilesFind"
+        },
+        "harness:read_file": {
+          "$ref": "#/$defs/HarnessReadFile"
+        },
+        "harness:write_file_start": {
+          "$ref": "#/$defs/HarnessWriteFileStart"
+        },
+        "harness:write_file_chunk": {
+          "$ref": "#/$defs/HarnessWriteFileChunk"
+        },
+        "harness:write_file_finish": {
+          "$ref": "#/$defs/HarnessWriteFileFinish"
+        },
+        "harness:list": {
+          "$ref": "#/$defs/HarnessList"
+        },
+        "harness:exec_wait": {
+          "$ref": "#/$defs/HarnessExecWait"
+        },
+        "workspace:artifact_ensure": {
+          "$ref": "#/$defs/ArtifactEnsure"
+        },
+        "harness:process_start": {
+          "$ref": "#/$defs/ProcessStart"
+        },
+        "harness:process_list": {
+          "$ref": "#/$defs/ProcessRequest"
+        },
+        "harness:process_get": {
+          "$ref": "#/$defs/ProcessRequest"
+        },
+        "harness:process_stop": {
+          "$ref": "#/$defs/ProcessRequest"
+        },
+        "harness:process_verify": {
+          "$ref": "#/$defs/ProcessVerify"
+        },
+        "harness:cancel": {
+          "$ref": "#/$defs/HarnessCancel"
+        },
+        "git:operation": {
+          "$ref": "#/$defs/GitOperation"
+        }
+      },
+      "required": [
+        "desktop:proxy_ws_close",
+        "desktop:proxy_ws_send",
+        "files:find",
+        "files:list",
+        "git:operation",
+        "harness:cancel",
+        "harness:desktop_action",
+        "harness:exec_wait",
+        "harness:list",
+        "harness:process_get",
+        "harness:process_list",
+        "harness:process_start",
+        "harness:process_stop",
+        "harness:process_verify",
+        "harness:read_file",
+        "harness:write_file_chunk",
+        "harness:write_file_finish",
+        "harness:write_file_start",
+        "inventory:refresh",
+        "operation:ack",
+        "operation:inspect_request",
+        "task:start_desktop",
+        "task:start_terminal",
+        "task:stop_desktop",
+        "terminal:close",
+        "terminal:input",
+        "terminal:renew",
+        "terminal:resize",
+        "workspace:artifact_ensure"
+      ],
+      "additionalProperties": false
+    },
+    "backend_to_runner_calls": {
+      "title": "BackendToRunnerCalls",
+      "description": "Events the backend sends with sio.call (payload and the runner's ack).",
+      "type": "object",
+      "properties": {
+        "task:create_workspace": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/LifecycleCommand"
+            },
+            "ack": {
+              "$ref": "#/$defs/CommandAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TaskCreateWorkspaceCall"
+        },
+        "task:create_workspace_from_image_instance": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/LifecycleCommand"
+            },
+            "ack": {
+              "$ref": "#/$defs/CommandAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TaskCreateWorkspaceFromImageInstanceCall"
+        },
+        "task:stop_workspace": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/LifecycleCommand"
+            },
+            "ack": {
+              "$ref": "#/$defs/CommandAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TaskStopWorkspaceCall"
+        },
+        "task:resume_workspace": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/LifecycleCommand"
+            },
+            "ack": {
+              "$ref": "#/$defs/CommandAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TaskResumeWorkspaceCall"
+        },
+        "task:update_workspace": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/LifecycleCommand"
+            },
+            "ack": {
+              "$ref": "#/$defs/CommandAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TaskUpdateWorkspaceCall"
+        },
+        "task:remove_workspace": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/LifecycleCommand"
+            },
+            "ack": {
+              "$ref": "#/$defs/CommandAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TaskRemoveWorkspaceCall"
+        },
+        "task:inject_credentials": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/LifecycleCommand"
+            },
+            "ack": {
+              "$ref": "#/$defs/CommandAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TaskInjectCredentialsCall"
+        },
+        "task:build_image": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/LifecycleCommand"
+            },
+            "ack": {
+              "$ref": "#/$defs/CommandAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TaskBuildImageCall"
+        },
+        "task:create_image_instance": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/LifecycleCommand"
+            },
+            "ack": {
+              "$ref": "#/$defs/CommandAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TaskCreateImageInstanceCall"
+        },
+        "task:delete_image_instance": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/LifecycleCommand"
+            },
+            "ack": {
+              "$ref": "#/$defs/CommandAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TaskDeleteImageInstanceCall"
+        },
+        "operation:inspect": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/OperationIdentity"
+            },
+            "ack": {
+              "$ref": "#/$defs/OperationEvidence"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "OperationInspectCall"
+        },
+        "operation:seal": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/OperationIdentity"
+            },
+            "ack": {
+              "$ref": "#/$defs/OperationEvidence"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "OperationSealCall"
+        },
+        "desktop:clipboard_write": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/DesktopClipboardWrite"
+            },
+            "ack": {
+              "$ref": "#/$defs/DesktopClipboardAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "DesktopClipboardWriteCall"
+        },
+        "desktop:clipboard_read": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/DesktopClipboardRead"
+            },
+            "ack": {
+              "$ref": "#/$defs/DesktopClipboardAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "DesktopClipboardReadCall"
+        },
+        "desktop:proxy_http_request": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/DesktopProxyHttpRequest"
+            },
+            "ack": {
+              "$ref": "#/$defs/DesktopProxyHttpResponse"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "DesktopProxyHttpRequestCall"
+        },
+        "desktop:proxy_ws_open": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/DesktopProxyWsOpen"
+            },
+            "ack": {
+              "$ref": "#/$defs/DesktopProxyWsOpenAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "DesktopProxyWsOpenCall"
+        },
+        "files:editor_read": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/FilesEditorRead"
+            },
+            "ack": {
+              "$ref": "#/$defs/FilesEditorAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "FilesEditorReadCall"
+        },
+        "files:editor_write": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/FilesEditorWrite"
+            },
+            "ack": {
+              "$ref": "#/$defs/FilesEditorAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "FilesEditorWriteCall"
+        },
+        "workspace:stream_start": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/StreamStart"
+            },
+            "ack": {
+              "$ref": "#/$defs/StreamControlAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "WorkspaceStreamStartCall"
+        },
+        "workspace:stream_input": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/StreamInput"
+            },
+            "ack": {
+              "$ref": "#/$defs/StreamControlAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "WorkspaceStreamInputCall"
+        },
+        "workspace:stream_close": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/StreamClose"
+            },
+            "ack": {
+              "$ref": "#/$defs/StreamControlAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "WorkspaceStreamCloseCall"
+        }
+      },
+      "required": [
+        "desktop:clipboard_read",
+        "desktop:clipboard_write",
+        "desktop:proxy_http_request",
+        "desktop:proxy_ws_open",
+        "files:editor_read",
+        "files:editor_write",
+        "operation:inspect",
+        "operation:seal",
+        "task:build_image",
+        "task:create_image_instance",
+        "task:create_workspace",
+        "task:create_workspace_from_image_instance",
+        "task:delete_image_instance",
+        "task:inject_credentials",
+        "task:remove_workspace",
+        "task:resume_workspace",
+        "task:stop_workspace",
+        "task:update_workspace",
+        "workspace:stream_close",
+        "workspace:stream_input",
+        "workspace:stream_start"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "backend_to_runner",
+    "backend_to_runner_calls",
+    "runner_to_backend",
+    "runner_to_backend_calls"
+  ],
+  "additionalProperties": false,
+  "x-constants": {
+    "SOCKETIO_MAX_FRAME_BYTES": {
+      "value": 16777216,
+      "description": "Largest Socket.IO message (one WebSocket frame) in either direction; larger payloads travel as chunk events. entrypoint.sh passes the same value to Uvicorn (--ws-max-size)."
+    },
+    "FILE_CHUNK_B64_SIZE": {
+      "value": 262144,
+      "description": "Base64 characters per harness:read_file_chunk / harness:write_file_chunk slice, a multiple of 4."
+    },
+    "FILE_READ_MAX_CHUNKS": {
+      "value": 560,
+      "description": "Most slices of one chunked read: 100 MiB of raw bytes encode to about 534 slices."
+    },
+    "FILE_UPLOAD_MAX_CHUNKS": {
+      "value": 64,
+      "description": "Most slices of one harness write (about 12 MiB of raw bytes)."
+    },
+    "FILE_WRITE_MAX_BYTES": {
+      "value": 10485760,
+      "description": "Largest harness write in raw bytes."
+    },
+    "FILE_READ_MAX_BYTES": {
+      "value": 104857600,
+      "description": "Largest harness read in raw bytes."
+    },
+    "FILE_READ_DEFAULT_BYTES": {
+      "value": 5242880,
+      "description": "Harness read limit when a request names no max_size."
+    },
+    "PROCESS_VERIFY_MAX_ENTRIES": {
+      "value": 100,
+      "description": "Most expected processes one harness:process_verify may carry."
+    }
+  },
+  "$defs": {
+    "JsonValue": {
+      "description": "Any JSON value."
+    },
+    "JsonObject": {
+      "type": "object",
+      "description": "A JSON object whose keys the contract does not fix.",
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "ArtifactEnsure": {
+      "type": "object",
+      "description": "Install the approved native runtime artifact into a workspace.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "artifact_id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "artifact_id",
+        "version"
+      ]
+    },
+    "ArtifactEnsureResult": {
+      "type": "object",
+      "description": "Outcome of workspace:artifact_ensure.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "artifact_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "ok"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "BackgroundProcess": {
+      "type": "object",
+      "description": "State of one background process.",
+      "properties": {
+        "process_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "pid": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "log_path": {
+          "type": "string"
+        },
+        "exit_path": {
+          "type": "string"
+        },
+        "run_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "process_id"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "CommandAck": {
+      "type": "object",
+      "description": "Acknowledgement of a lifecycle command delivered with a call.",
+      "properties": {},
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "DesktopClipboardAck": {
+      "type": "object",
+      "description": "Clipboard outcome.",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
+    "DesktopClipboardRead": {
+      "type": "object",
+      "description": "Read the desktop clipboard, optionally copying the selection first.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "copy_selection": {
+          "type": "boolean"
+        },
+        "shift": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ]
+    },
+    "DesktopClipboardWrite": {
+      "type": "object",
+      "description": "Write plain text into the desktop clipboard.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "text"
+      ]
+    },
+    "DesktopProcess": {
+      "type": "object",
+      "description": "Live desktop process of a workspace (proxy routing and holders).",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "guest_ip": {
+          "type": "string"
+        },
+        "viewer": {
+          "type": "boolean"
+        },
+        "computer_use": {
+          "type": "boolean"
+        },
+        "mcp": {
+          "type": "boolean"
+        },
+        "holder_count": {
+          "type": "integer"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "epoch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "port",
+        "guest_ip",
+        "viewer",
+        "computer_use",
+        "mcp",
+        "holder_count",
+        "generation",
+        "epoch"
+      ]
+    },
+    "DesktopProxyHttpRequest": {
+      "type": "object",
+      "description": "Fetch a static viewer asset from the guest desktop server.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "path"
+      ]
+    },
+    "DesktopProxyHttpResponse": {
+      "type": "object",
+      "description": "Proxied HTTP response; the body is base64.",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "integer"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "DesktopProxyWsClose": {
+      "type": "object",
+      "description": "Close a desktop tunnel.",
+      "properties": {
+        "tunnel_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tunnel_id"
+      ]
+    },
+    "DesktopProxyWsClosed": {
+      "type": "object",
+      "description": "The guest side closed a desktop tunnel.",
+      "properties": {
+        "tunnel_id": {
+          "type": "string"
+        },
+        "code": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tunnel_id"
+      ]
+    },
+    "DesktopProxyWsFrame": {
+      "type": "object",
+      "description": "One guest WebSocket frame of a desktop tunnel: text, or base64 binary.",
+      "properties": {
+        "tunnel_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        },
+        "encoding": {
+          "enum": [
+            "base64"
+          ]
+        }
+      },
+      "required": [
+        "tunnel_id"
+      ]
+    },
+    "DesktopProxyWsOpen": {
+      "type": "object",
+      "description": "Open a desktop WebSocket tunnel.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "tunnel_id": {
+          "type": "string"
+        },
+        "subprotocols": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "workspace_id",
+        "tunnel_id"
+      ]
+    },
+    "DesktopProxyWsOpenAck": {
+      "type": "object",
+      "description": "Tunnel handshake outcome.",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "DesktopProxyWsSend": {
+      "type": "object",
+      "description": "One browser frame for a desktop tunnel: text, or base64 binary.",
+      "properties": {
+        "tunnel_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        },
+        "encoding": {
+          "enum": [
+            "base64"
+          ]
+        }
+      },
+      "required": [
+        "tunnel_id"
+      ]
+    },
+    "DesktopStarted": {
+      "type": "object",
+      "description": "A viewer lease is held and the desktop process runs.",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "guest_ip": {
+          "type": "string"
+        },
+        "viewer": {
+          "type": "boolean"
+        },
+        "computer_use": {
+          "type": "boolean"
+        },
+        "mcp": {
+          "type": "boolean"
+        },
+        "holder_count": {
+          "type": "integer"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "epoch": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "display": {
+          "type": "string"
+        },
+        "xauthority": {
+          "type": "string"
+        },
+        "lease_ttl_seconds": {
+          "type": "integer"
+        },
+        "renew_interval_seconds": {
+          "type": "integer"
+        },
+        "viewer_held": {
+          "type": "boolean"
+        },
+        "computer_use_active": {
+          "type": "boolean"
+        },
+        "mcp_active": {
+          "type": "boolean"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "lease_state": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "stopped": {
+          "type": "boolean"
+        },
+        "process_alive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task_id",
+        "workspace_id",
+        "port",
+        "guest_ip",
+        "viewer",
+        "computer_use",
+        "mcp",
+        "holder_count",
+        "generation",
+        "epoch"
+      ]
+    },
+    "DesktopStopped": {
+      "type": "object",
+      "description": "The desktop process of a workspace ended.",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "generation": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epoch": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "display": {
+          "type": "string"
+        },
+        "xauthority": {
+          "type": "string"
+        },
+        "lease_ttl_seconds": {
+          "type": "integer"
+        },
+        "renew_interval_seconds": {
+          "type": "integer"
+        },
+        "viewer_held": {
+          "type": "boolean"
+        },
+        "computer_use_active": {
+          "type": "boolean"
+        },
+        "mcp_active": {
+          "type": "boolean"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "lease_state": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "stopped": {
+          "type": "boolean"
+        },
+        "process_alive": {
+          "type": "boolean"
+        },
+        "viewer": {
+          "type": "boolean"
+        },
+        "computer_use": {
+          "type": "boolean"
+        },
+        "mcp": {
+          "type": "boolean"
+        },
+        "holder_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "generation",
+        "epoch"
+      ]
+    },
+    "DesktopViewerReleased": {
+      "type": "object",
+      "description": "The viewer lease ended while another holder keeps the desktop.",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "viewer": {
+          "type": "boolean"
+        },
+        "computer_use": {
+          "type": "boolean"
+        },
+        "mcp": {
+          "type": "boolean"
+        },
+        "holder_count": {
+          "type": "integer"
+        },
+        "generation": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epoch": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "display": {
+          "type": "string"
+        },
+        "xauthority": {
+          "type": "string"
+        },
+        "lease_ttl_seconds": {
+          "type": "integer"
+        },
+        "renew_interval_seconds": {
+          "type": "integer"
+        },
+        "viewer_held": {
+          "type": "boolean"
+        },
+        "computer_use_active": {
+          "type": "boolean"
+        },
+        "mcp_active": {
+          "type": "boolean"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "lease_state": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "stopped": {
+          "type": "boolean"
+        },
+        "process_alive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "viewer",
+        "computer_use",
+        "mcp",
+        "holder_count",
+        "generation",
+        "epoch"
+      ]
+    },
+    "DesktopViewerTask": {
+      "type": "object",
+      "description": "Hold (task:start_desktop) or release (task:stop_desktop) a viewer lease.",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "lease_id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "viewer"
+          ]
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "epoch": {
+          "type": "string"
+        },
+        "desktop_width": {
+          "type": "integer"
+        },
+        "desktop_height": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id",
+        "workspace_id",
+        "lease_id",
+        "kind",
+        "owner_id",
+        "revision",
+        "epoch"
+      ]
+    },
+    "FileEntry": {
+      "type": "object",
+      "description": "One directory entry.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "file",
+            "directory"
+          ]
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "type",
+        "size"
+      ]
+    },
+    "FilesEditorAck": {
+      "type": "object",
+      "description": "Editor read/write outcome (content and revision on success).",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "FilesEditorRead": {
+      "type": "object",
+      "description": "Read a text file for the editor.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "path"
+      ]
+    },
+    "FilesEditorWrite": {
+      "type": "object",
+      "description": "Save a text file if its revision is unchanged.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "expected_revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "workspace_id",
+        "path",
+        "content",
+        "expected_revision"
+      ]
+    },
+    "FilesFind": {
+      "type": "object",
+      "description": "Search file names for the file explorer.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "query"
+      ]
+    },
+    "FilesFindResult": {
+      "type": "object",
+      "description": "File name search result for the file explorer.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FoundFile"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "query",
+        "paths",
+        "truncated"
+      ]
+    },
+    "FilesList": {
+      "type": "object",
+      "description": "List a directory for the file explorer.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id"
+      ]
+    },
+    "FilesListResult": {
+      "type": "object",
+      "description": "Directory listing for the file explorer.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileEntry"
+          }
+        },
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path",
+        "entries"
+      ]
+    },
+    "FoundFile": {
+      "type": "object",
+      "description": "A file search hit: workspace-absolute path and file name.",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "name"
+      ]
+    },
+    "GitOperation": {
+      "type": "object",
+      "description": "Run one git operation in a workspace repository.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "args": {
+          "$ref": "#/$defs/JsonObject"
+        },
+        "repo_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "operation"
+      ]
+    },
+    "GitOperationResult": {
+      "type": "object",
+      "description": "Outcome of git:operation; operation-specific keys beside the echo.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "operation"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "HarnessCancel": {
+      "type": "object",
+      "description": "Cancel a harness or git request by id.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id"
+      ]
+    },
+    "HarnessDesktopAction": {
+      "type": "object",
+      "description": "Desktop lease, input or recording action for the harness.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "args": {
+          "$ref": "#/$defs/JsonObject"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "action"
+      ]
+    },
+    "HarnessDesktopActionResult": {
+      "type": "object",
+      "description": "Outcome of a desktop action; action-specific keys beside the echo.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "HarnessExecWait": {
+      "type": "object",
+      "description": "Run a command and reply with its output.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "workdir": {
+          "type": "string"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "command"
+      ]
+    },
+    "HarnessExecWaitResult": {
+      "type": "object",
+      "description": "Result of harness:exec_wait: exit code and output, or an error.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id"
+      ]
+    },
+    "HarnessList": {
+      "type": "object",
+      "description": "List a directory for the harness.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path"
+      ]
+    },
+    "HarnessListEntry": {
+      "type": "object",
+      "description": "One directory entry of harness:list.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "is_dir": {
+          "type": "boolean"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "is_dir",
+        "size"
+      ]
+    },
+    "HarnessListResult": {
+      "type": "object",
+      "description": "Directory listing for the harness.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HarnessListEntry"
+          }
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path",
+        "entries"
+      ]
+    },
+    "HarnessReadFile": {
+      "type": "object",
+      "description": "Read a file for the harness (inline or chunked reply).",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "max_size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path"
+      ]
+    },
+    "HarnessReadFileChunk": {
+      "type": "object",
+      "description": "One ordered base64 slice of a large read (FILE_CHUNK_B64_SIZE chars max).",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "mime_type": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "total_chunks": {
+          "type": "integer"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path",
+        "index",
+        "total_chunks",
+        "content"
+      ]
+    },
+    "HarnessReadFileResult": {
+      "type": "object",
+      "description": "Inline base64 content, or the metadata after the last chunk, or an error.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "mime_type": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string",
+          "description": "Base64; empty when chunked."
+        },
+        "chunked": {
+          "type": "boolean"
+        },
+        "total_chunks": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path"
+      ]
+    },
+    "HarnessWriteFileChunk": {
+      "type": "object",
+      "description": "One ordered base64 slice of a harness write.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "total_chunks": {
+          "type": "integer"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path",
+        "index",
+        "total_chunks",
+        "content"
+      ]
+    },
+    "HarnessWriteFileFinish": {
+      "type": "object",
+      "description": "Finish a chunked harness write.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "total_chunks": {
+          "type": "integer"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path",
+        "total_chunks"
+      ]
+    },
+    "HarnessWriteFileResult": {
+      "type": "object",
+      "description": "Outcome of a chunked harness write.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path"
+      ]
+    },
+    "HarnessWriteFileStart": {
+      "type": "object",
+      "description": "Announce a chunked harness write.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "total_chunks": {
+          "type": "integer"
+        },
+        "mode": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "path",
+        "total_chunks"
+      ]
+    },
+    "HeartbeatWorkspace": {
+      "type": "object",
+      "description": "Last observed state of one workspace the runner hosts.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "desktop_epoch": {
+          "type": "string"
+        },
+        "desktop_generation": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "desktop_session_tracked": {
+          "type": "boolean"
+        },
+        "desktop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JsonObject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JsonObject"
+          }
+        }
+      },
+      "required": [
+        "workspace_id",
+        "status"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "ImageBuildProgress": {
+      "type": "object",
+      "description": "One log line of an image build.",
+      "properties": {
+        "build_job_id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "build_job_id",
+        "line",
+        "task_id"
+      ]
+    },
+    "InventoryRefresh": {
+      "type": "object",
+      "description": "Ask for a fresh inventory scan.",
+      "properties": {}
+    },
+    "LifecycleCommand": {
+      "type": "object",
+      "description": "A durable lifecycle command; command-specific keys beside the identity.",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer"
+        },
+        "target": {
+          "type": "string"
+        },
+        "runner_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "attempt",
+        "target",
+        "runner_id",
+        "task_id"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "OperationEvidence": {
+      "type": "object",
+      "description": "Runner evidence about a lifecycle attempt (journal state, outcome).",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer"
+        },
+        "target": {
+          "type": "string"
+        },
+        "runner_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "OperationIdentity": {
+      "type": "object",
+      "description": "Exact identity of one lifecycle execution attempt.",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer"
+        },
+        "target": {
+          "type": "string"
+        },
+        "runner_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id",
+        "attempt",
+        "target",
+        "runner_id"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "OperationResult": {
+      "type": "object",
+      "description": "Durable terminal outcome of a lifecycle command, replayed until acked.",
+      "properties": {
+        "event": {
+          "enum": [
+            "workspace:created",
+            "workspace:stopped",
+            "workspace:resumed",
+            "workspace:updated",
+            "workspace:removed",
+            "workspace:credentials_injected",
+            "workspace:error",
+            "image:built",
+            "image:build_failed",
+            "image_instance:created",
+            "image_instance:failed",
+            "image_instance:deleted",
+            "image_instance:delete_failed"
+          ]
+        },
+        "data": {
+          "$ref": "#/$defs/OperationIdentity"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ]
+    },
+    "ProcessGetResult": {
+      "type": "object",
+      "description": "Outcome of harness:process_get.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "process": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BackgroundProcess"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "process_id": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id"
+      ]
+    },
+    "ProcessListResult": {
+      "type": "object",
+      "description": "Outcome of harness:process_list or harness:process_verify.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BackgroundProcess"
+          }
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "processes"
+      ]
+    },
+    "ProcessRequest": {
+      "type": "object",
+      "description": "Address the background processes of a workspace (list) or one of them.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "process_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id"
+      ]
+    },
+    "ProcessStart": {
+      "type": "object",
+      "description": "Start a background process.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "process_id": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "workdir": {
+          "type": "string"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "log_path": {
+          "type": "string"
+        },
+        "exit_path": {
+          "type": "string"
+        },
+        "run_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "process_id",
+        "command",
+        "log_path",
+        "exit_path"
+      ]
+    },
+    "ProcessStartResult": {
+      "type": "object",
+      "description": "Outcome of harness:process_start.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "process_id": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "log_path": {
+          "type": "string"
+        },
+        "exit_path": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "run_count": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "process_id"
+      ]
+    },
+    "ProcessStopResult": {
+      "type": "object",
+      "description": "Outcome of harness:process_stop.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "process_id": {
+          "type": "string"
+        },
+        "stopped": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "ProcessVerify": {
+      "type": "object",
+      "description": "Verify and reattach the background processes the backend expects.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "expected": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JsonObject"
+          }
+        }
+      },
+      "required": [
+        "workspace_id",
+        "request_id",
+        "expected"
+      ]
+    },
+    "RunnerHeartbeat": {
+      "type": "object",
+      "description": "Transport liveness, optionally with observed workspace states.",
+      "properties": {
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeartbeatWorkspace"
+          }
+        },
+        "workspace_states_observed": {
+          "type": "boolean",
+          "description": "False on liveness-only ticks: workspaces repeats the cached list."
+        },
+        "snapshot_complete": {
+          "type": "boolean"
+        },
+        "desktop_epoch": {
+          "type": "string"
+        },
+        "inventory_epoch": {
+          "type": "string"
+        },
+        "inventory_sequence": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspaces",
+        "workspace_states_observed",
+        "snapshot_complete",
+        "desktop_epoch"
+      ]
+    },
+    "RunnerInventory": {
+      "type": "object",
+      "description": "Full scan of the runner's runtime resources (storage reconciliation).",
+      "properties": {
+        "schema_version": {
+          "type": "integer"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "runtimes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JsonObject"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "inventory_epoch": {
+          "type": "string"
+        },
+        "inventory_sequence": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schema_version",
+        "complete",
+        "inventory_epoch",
+        "inventory_sequence"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      }
+    },
+    "RunnerRegister": {
+      "type": "object",
+      "description": "First event after every (re)connect: the runner is ready for commands.",
+      "properties": {
+        "status": {
+          "enum": [
+            "ready"
+          ]
+        },
+        "inventory_epoch": {
+          "type": "string",
+          "description": "Identity of this runner process's inventory scans."
+        },
+        "desktop_leases": {
+          "type": "object",
+          "description": "Desktop lease fencing of this runner process.",
+          "properties": {
+            "epoch": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "epoch"
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "inventory_epoch",
+        "desktop_leases"
+      ]
+    },
+    "RunnerSystemMetrics": {
+      "type": "object",
+      "description": "Host metrics sampled once per minute.",
+      "properties": {
+        "timestamp": {
+          "type": "string",
+          "description": "ISO 8601 sample time."
+        },
+        "cpu_usage_percent": {
+          "type": "number"
+        },
+        "ram_used_bytes": {
+          "type": "integer"
+        },
+        "ram_total_bytes": {
+          "type": "integer"
+        },
+        "disk_used_bytes": {
+          "type": "integer"
+        },
+        "disk_total_bytes": {
+          "type": "integer"
+        },
+        "vm_metrics": {
+          "type": "object",
+          "description": "Per workspace id.",
+          "additionalProperties": {
+            "$ref": "#/$defs/VmMetric"
+          }
+        }
+      },
+      "required": [
+        "timestamp",
+        "cpu_usage_percent",
+        "ram_used_bytes",
+        "ram_total_bytes",
+        "disk_used_bytes",
+        "disk_total_bytes",
+        "vm_metrics"
+      ]
+    },
+    "StreamClose": {
+      "type": "object",
+      "description": "Half-close (eof) or close a stream.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "eof": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "connection_id"
+      ]
+    },
+    "StreamClosed": {
+      "type": "object",
+      "description": "A byte stream ended.",
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "connection_id",
+        "workspace_id"
+      ]
+    },
+    "StreamControlAck": {
+      "type": "object",
+      "description": "Outcome of a stream control call.",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "eof": {
+          "type": "boolean"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "connection_id",
+        "workspace_id"
+      ]
+    },
+    "StreamInput": {
+      "type": "object",
+      "description": "Write stdin bytes to a stream.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64 encoded bytes."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "connection_id",
+        "data"
+      ]
+    },
+    "StreamOutput": {
+      "type": "object",
+      "description": "One stdout/stderr chunk of a byte stream; the backend acks each chunk.",
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "stream": {
+          "enum": [
+            "stdout",
+            "stderr"
+          ]
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64 encoded bytes."
+        }
+      },
+      "required": [
+        "connection_id",
+        "workspace_id",
+        "stream",
+        "data"
+      ]
+    },
+    "StreamOutputAck": {
+      "type": "object",
+      "description": "Whether the backend accepted a stream output chunk.",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
+    "StreamReplyAck": {
+      "type": "object",
+      "description": "Whether the backend accepted a stream reply.",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
+    "StreamStart": {
+      "type": "object",
+      "description": "Start a process or TCP byte stream.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "process",
+            "tcp"
+          ]
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "workdir": {
+          "type": "string"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "owner": {
+          "$ref": "#/$defs/JsonObject"
+        },
+        "process_profile": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "tls": {
+          "type": "boolean"
+        },
+        "server_hostname": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "workspace_id",
+        "connection_id",
+        "kind"
+      ]
+    },
+    "TerminalClose": {
+      "type": "object",
+      "description": "Close a PTY.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id"
+      ]
+    },
+    "TerminalClosed": {
+      "type": "object",
+      "description": "A PTY ended (idle, evicted, detached, closed or exited).",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id",
+        "reason"
+      ]
+    },
+    "TerminalInput": {
+      "type": "object",
+      "description": "Keyboard input for a PTY.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64 encoded bytes."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id",
+        "data"
+      ]
+    },
+    "TerminalLease": {
+      "type": "object",
+      "description": "A terminal a frontend client is still attached to.",
+      "properties": {
+        "terminal_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminal_id",
+        "workspace_id"
+      ]
+    },
+    "TerminalOutput": {
+      "type": "object",
+      "description": "PTY output.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string",
+          "description": "Base64 encoded bytes."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id",
+        "data"
+      ]
+    },
+    "TerminalRenew": {
+      "type": "object",
+      "description": "Extend the leases of attached terminals.",
+      "properties": {
+        "terminals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerminalLease"
+          }
+        }
+      },
+      "required": [
+        "terminals"
+      ]
+    },
+    "TerminalResize": {
+      "type": "object",
+      "description": "Resize a PTY.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "cols": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id",
+        "cols",
+        "rows"
+      ]
+    },
+    "TerminalStart": {
+      "type": "object",
+      "description": "Start a PTY.",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "cols": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "task_id",
+        "workspace_id"
+      ]
+    },
+    "TerminalStarted": {
+      "type": "object",
+      "description": "A PTY started for a task:start_terminal request.",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "workspace_id",
+        "terminal_id"
+      ]
+    },
+    "VmMetric": {
+      "type": "object",
+      "description": "Host-observed counters of one workspace VM.",
+      "properties": {
+        "cpu_usage_percent": {
+          "type": "number"
+        },
+        "ram_used_bytes": {
+          "type": "integer"
+        },
+        "ram_total_bytes": {
+          "type": "integer"
+        },
+        "disk_used_bytes": {
+          "type": "integer"
+        },
+        "disk_total_bytes": {
+          "type": "integer"
+        },
+        "guest_disk_used_bytes": {
+          "type": "integer"
+        },
+        "guest_disk_free_bytes": {
+          "type": "integer"
+        },
+        "guest_disk_total_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cpu_usage_percent",
+        "ram_used_bytes",
+        "ram_total_bytes",
+        "disk_used_bytes",
+        "disk_total_bytes"
+      ]
+    },
+    "WorkspaceError": {
+      "type": "object",
+      "description": "A direct (non-lifecycle) task failed on the runner.",
+      "properties": {
+        "task_id": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "error"
+      ]
+    }
+  }
+}

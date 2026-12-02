@@ -1,0 +1,336 @@
+"""Generate the typed realtime contract modules from ``contracts/realtime``.
+
+The Socket.IO protocols (backend <-> runner, backend <-> web and mobile clients)
+are defined once as JSON Schema in ``contracts/realtime/*.schema.json``. This
+script writes each project's own typed module from them:
+
+- backend: ``backend/common/generated/realtime_{runner,frontend}.py``
+- runner: ``runner/src/generated/realtime_runner.py``
+- clients: ``packages/chat-core/src/generated/realtimeFrontend.ts``
+
+Python payload types come from datamodel-code-generator (pinned in the backend's
+and runner's requirements-dev.txt), TypeScript types from json-schema-to-typescript
+(pinned in the root package.json, run by ``realtime_types.mjs``). The event
+catalogue (names, directions, acks) and the shared constants are rendered here.
+
+Usage, with an interpreter that has a requirements-dev.txt installed::
+
+    backend/.venv/bin/python scripts/contracts/realtime.py           # regenerate
+    backend/.venv/bin/python scripts/contracts/realtime.py --check   # fail on drift
+
+``--target backend|runner|typescript`` and ``--output <path>`` (repeatable) limit
+the run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+#: A parsed JSON Schema document (or part of it).
+Json = dict[str, Any]
+
+ROOT = Path(__file__).resolve().parents[2]
+SCHEMAS = ROOT / "contracts" / "realtime"
+COMMAND = "python scripts/contracts/realtime.py"
+
+#: Catalogue directions: root property of a schema -> generated event class.
+DIRECTIONS = {
+    "runner_to_backend": (
+        "RunnerToBackendEvent",
+        "An event the runner emits and the backend handles.",
+    ),
+    "runner_to_backend_calls": (
+        "RunnerToBackendCall",
+        "An event the runner sends with an ack callback the backend answers.",
+    ),
+    "backend_to_runner": (
+        "BackendToRunnerEvent",
+        "An event the backend emits and the runner handles.",
+    ),
+    "backend_to_runner_calls": (
+        "BackendToRunnerCall",
+        "An event the backend sends with sio.call; the runner's handler answers.",
+    ),
+    "server_events": (
+        "ServerEvent",
+        "An event the backend emits to /frontend clients.",
+    ),
+    "client_events": (
+        "ClientEvent",
+        "An event a /frontend client emits and the backend handles.",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Output:
+    """One generated file: its schema, path and Python target version."""
+
+    schema: str
+    path: str
+    python: str = ""
+
+
+TARGETS: dict[str, tuple[Output, ...]] = {
+    "backend": (
+        Output("", "backend/common/generated/__init__.py"),
+        Output("runner", "backend/common/generated/realtime_runner.py", "3.11"),
+        Output("frontend", "backend/common/generated/realtime_frontend.py", "3.11"),
+    ),
+    "runner": (
+        Output("", "runner/src/generated/__init__.py"),
+        Output("runner", "runner/src/generated/realtime_runner.py", "3.10"),
+    ),
+    "typescript": (
+        Output("frontend", "packages/chat-core/src/generated/realtimeFrontend.ts"),
+    ),
+}
+
+PACKAGE_INIT = '''"""Generated contract modules. Do not edit; see scripts/contracts/realtime.py."""
+'''
+
+CATALOGUE_PREAMBLE = """
+
+# ---------------------------------------------------------------------------
+# Event catalogue and constants (scripts/contracts/realtime.py)
+# ---------------------------------------------------------------------------
+
+P = TypeVar("P")
+A = TypeVar("A")
+"""
+
+EVENT_CLASS = '''
+
+class {name}(str, Generic[P]):
+    """{doc}
+
+    The value is the event name; ``payload`` is the payload type.
+    """
+
+    payload: object
+
+    def __new__(cls, name: str, payload: object) -> Self:
+        """Name an event and attach its payload type."""
+        event = super().__new__(cls, name)
+        event.payload = payload
+        return event
+'''
+
+CALL_CLASS = '''
+
+class {name}(str, Generic[P, A]):
+    """{doc}
+
+    The value is the event name; ``payload`` and ``ack`` are the payload types.
+    """
+
+    payload: object
+    ack: object
+
+    def __new__(cls, name: str, payload: object, ack: object) -> Self:
+        """Name an event and attach its payload and ack types."""
+        event = super().__new__(cls, name)
+        event.payload = payload
+        event.ack = ack
+        return event
+'''
+
+
+def header(schema: str, comment: str) -> str:
+    """Return the generated-file header for *schema*."""
+    return (
+        f"{comment} Generated from contracts/realtime/{schema}.schema.json by\n"
+        f"{comment} scripts/contracts/realtime.py. Do not edit: change the schema and\n"
+        f"{comment} run `{COMMAND}`.\n"
+    )
+
+
+def load(schema: str) -> Json:
+    """Read one contract document."""
+    document: Json = json.loads((SCHEMAS / f"{schema}.schema.json").read_text())
+    return document
+
+
+def constant_name(event: str) -> str:
+    """Return the Python constant naming *event* (``runner:heartbeat`` -> ...)."""
+    return re.sub(r"[^A-Za-z0-9]+", "_", event).upper()
+
+
+def payload_types(document: Json, schema: str, python: str) -> str:
+    """Run datamodel-code-generator over the payload definitions."""
+    definitions = {"$defs": document["$defs"]}
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / f"{schema}.json"
+        target = Path(tmp) / f"{schema}.py"
+        source.write_text(json.dumps(definitions))
+        argv = [
+            sys.executable,
+            "-m",
+            "datamodel_code_generator",
+            "--input",
+            str(source),
+            "--input-file-type",
+            "jsonschema",
+            "--output-model-type",
+            "typing.TypedDict",
+            "--target-python-version",
+            python,
+            "--use-standard-collections",
+            "--use-union-operator",
+            "--enum-field-as-literal",
+            "all",
+            "--use-schema-description",
+            "--use-field-description",
+            "--disable-timestamp",
+            "--formatters",
+            "builtin",
+            "--custom-file-header",
+            header(schema, "#").rstrip("\n"),
+            "--output",
+            str(target),
+        ]
+        subprocess.run(argv, check=True, capture_output=True)  # noqa: S603 -- fixed argv, no shell
+        body = target.read_text()
+    # The definitions-only root has no type of its own.
+    body = body.replace("Model: TypeAlias = Any\n\n\n", "", 1)
+    body = add_imports(body, "typing", {"Final", "Generic", "TypeVar"})
+    return add_imports(body, "typing_extensions", {"Self"})
+
+
+def add_imports(body: str, module: str, names: set[str]) -> str:
+    """Add *names* to the ``from module import ...`` line of generated code."""
+    prefix = f"from {module} import "
+    lines = body.split("\n")
+    for index, line in enumerate(lines):
+        if line.startswith(prefix):
+            current = {name.strip() for name in line[len(prefix) :].split(",")}
+            lines[index] = prefix + ", ".join(sorted(current | names))
+            return "\n".join(lines)
+    raise SystemExit(f"generated code has no `{prefix}...` line")
+
+
+def ref_name(schema: Json) -> str:
+    """Return the definition name a ``$ref`` schema points to."""
+    reference: str = schema["$ref"]
+    return reference.rsplit("/", 1)[1]
+
+
+def direction_lines(direction: str, entries: Json, seen: set[str]) -> list[str]:
+    """Render one direction: its event class, event constants and their tuple."""
+    cls, doc = DIRECTIONS[direction]
+    call = direction.endswith("_calls")
+    lines = [(CALL_CLASS if call else EVENT_CLASS).format(name=cls, doc=doc), "\n\n"]
+    names: list[str] = []
+    events: Json = entries["properties"]
+    for event, schema in events.items():
+        name = constant_name(event)
+        if name in seen:
+            raise SystemExit(f"duplicate event constant {name} ({event})")
+        seen.add(name)
+        names.append(name)
+        if call:
+            payload = ref_name(schema["properties"]["payload"])
+            ack = ref_name(schema["properties"]["ack"])
+            lines.append(
+                f"{name}: Final = {cls}[{payload}, {ack}](\n"
+                f'    "{event}", {payload}, {ack}\n)\n'
+            )
+        else:
+            payload = ref_name(schema)
+            lines.append(f'{name}: Final = {cls}[{payload}]("{event}", {payload})\n')
+    members = "".join(f"\n    {name}," for name in names)
+    lines.append(
+        f"\n#: {entries['description']}\n{direction.upper()}: Final = ({members}\n)\n"
+    )
+    return lines
+
+
+def catalogue(document: Json) -> str:
+    """Render the event classes, event constants and shared constants."""
+    lines = [CATALOGUE_PREAMBLE]
+    seen: set[str] = set()
+    directions: Json = document["properties"]
+    for direction, entries in directions.items():
+        lines.extend(direction_lines(direction, entries, seen))
+    constants: Json = document.get("x-constants", {})
+    for name, constant in constants.items():
+        if name in seen:
+            raise SystemExit(f"constant {name} collides with an event constant")
+        lines.append(
+            f"\n#: {constant['description']}\n{name}: Final = {constant['value']!r}\n"
+        )
+    return "".join(lines)
+
+
+def render_python(output: Output) -> str:
+    """Return the content of one generated Python file."""
+    if not output.schema:
+        return PACKAGE_INIT
+    document = load(output.schema)
+    return payload_types(document, output.schema, output.python) + catalogue(document)
+
+
+def render_typescript() -> str:
+    """Return the content of the generated TypeScript module (Node.js)."""
+    script = Path(__file__).with_name("realtime_types.mjs")
+    result = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+        ["node", str(script), "--stdout"],  # noqa: S607 -- node from PATH like npm
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout
+
+
+def render(output: Output) -> str:
+    """Return the expected content of *output*."""
+    if output.path.endswith(".ts"):
+        return render_typescript()
+    return render_python(output)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Regenerate (or with --check compare) the selected targets."""
+    parser = argparse.ArgumentParser(description="Generate realtime contract code.")
+    parser.add_argument("--check", action="store_true", help="fail on drift")
+    parser.add_argument("--target", action="append", choices=sorted(TARGETS))
+    parser.add_argument("--output", action="append", help="only this file (path)")
+    args = parser.parse_args(argv)
+    drift: list[str] = []
+    targets: list[str] = args.target or sorted(TARGETS)
+    selected: list[str] | None = args.output
+    for target in targets:
+        for output in TARGETS[target]:
+            if selected and output.path not in selected:
+                continue
+            path = ROOT / output.path
+            content = render(output)
+            current = path.read_text() if path.exists() else None
+            if current == content:
+                continue
+            if args.check:
+                drift.append(output.path)
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            sys.stdout.write(f"wrote {output.path}\n")
+    if drift:
+        sys.stderr.write(
+            "Generated realtime contract code is out of date: "
+            + ", ".join(drift)
+            + f"\nRegenerate with `{COMMAND}`.\n"
+        )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

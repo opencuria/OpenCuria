@@ -11,6 +11,9 @@ asyncssh>=2.24,<3.0
 python-socketio[asyncio_client]>=5.16.2,<6.0
 aiohttp>=3.14.4
 
+# Generated realtime contract types (NotRequired, Self on Python 3.10)
+typing_extensions>=4.4
+
 # Configuration (pydantic: validators and models, imported directly)
 pydantic>=2.4,<3.0
 pydantic-settings>=2.14.2,<3.0

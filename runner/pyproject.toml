@@ -29,7 +29,7 @@ layers = [
   "service",
   "services",
   "runtime",
-  "config | models",
+  "config | models | generated",
 ]
 
 [[tool.importlinter.contracts]]
@@ -229,6 +229,9 @@ ancestors = ["src", "tests"]
 # Dead code in the runner (tests excluded, so code only tests use is
 # reported).
 paths = ["src"]
+# Generated contract code (scripts/contracts/realtime.py) declares the whole
+# protocol, also the backend's half.
+exclude = ["*/generated/*"]
 min_confidence = 60
 # Entry points registered by decorator: Socket.IO handlers, the typer CLI
 # commands and pydantic validators.
