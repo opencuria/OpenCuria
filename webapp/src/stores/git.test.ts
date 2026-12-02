@@ -43,7 +43,6 @@ describe('git store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    localStorage.clear()
     getDetails.mockImplementation(async (_ws, repo, hash) => ({
       ok: true,
       repo_path: repo,

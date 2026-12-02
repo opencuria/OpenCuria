@@ -40,20 +40,21 @@ import {
 } from '@/services/git.api'
 import { useNotificationStore } from '@/stores/notifications'
 import { useEditorStore } from '@/stores/editor'
+import {
+  STORED,
+  STORED_FAMILIES,
+  readStored,
+  storedFamilyKey,
+  writeStored,
+} from '@/lib/browserStorage'
 
-const CDV_HEIGHT_KEY = 'opencuria:git:cdvHeight'
 const CDV_HEIGHT_DEFAULT = 250
 const CDV_HEIGHT_MIN = 120
 const CDV_HEIGHT_MAX = 600
 
-/** Storage key of the last selected repo path of a workspace. */
-export function selectedRepoStorageKey(workspaceId: string): string {
-  return `opencuria:git:selectedRepo:${workspaceId}`
-}
-
 function loadCdvHeight(): number {
   try {
-    const parsed = Number.parseInt(localStorage.getItem(CDV_HEIGHT_KEY) ?? '', 10)
+    const parsed = Number.parseInt(readStored(STORED.commitDetailsHeight) ?? '', 10)
     if (!Number.isFinite(parsed)) return CDV_HEIGHT_DEFAULT
     return Math.min(CDV_HEIGHT_MAX, Math.max(CDV_HEIGHT_MIN, parsed))
   } catch {
@@ -102,12 +103,14 @@ export const useGitStore = defineStore('git', () => {
   function bind(id: string, visible: boolean): void {
     if (controller?.workspaceId !== id) {
       reset()
-      const key = selectedRepoStorageKey(id)
+      const key = storedFamilyKey(STORED_FAMILIES.gitRepository, id)
       const bound = new GitController(transport, id, {
         notify: ({ tone, title, message }) => notifications[tone](title, message),
         selection: {
-          load: async () => localStorage.getItem(key),
-          save: async (path) => localStorage.setItem(key, path),
+          load: async () => readStored(key),
+          save: async (path) => {
+            writeStored(key, path)
+          },
         },
       })
       unsubscribe = bound.subscribe(() => {
@@ -284,7 +287,7 @@ export const useGitStore = defineStore('git', () => {
   function setCdvHeight(height: number): void {
     cdvHeight.value = Math.min(CDV_HEIGHT_MAX, Math.max(CDV_HEIGHT_MIN, height))
     try {
-      localStorage.setItem(CDV_HEIGHT_KEY, String(cdvHeight.value))
+      writeStored(STORED.commitDetailsHeight, String(cdvHeight.value))
     } catch {
       // Storage may be unavailable (private mode); the height still applies.
     }

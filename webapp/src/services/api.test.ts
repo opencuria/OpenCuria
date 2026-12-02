@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import {
+  STORED,
+  STORED_FAMILIES,
+  readStored,
+  storedFamilyKey,
+  writeStored,
+} from '@/lib/browserStorage'
 import { ApiRequestError } from '@opencuria/client/api'
 import { get, post, postDuringClipboardGesture } from './api'
 import { connectOAuthService, reconnectOAuthCredential } from './credentials.api'
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  localStorage.clear()
-  sessionStorage.clear()
 })
 
 it('includes cookies when starting OAuth without changing the policy of other requests', async () => {
@@ -37,7 +41,7 @@ describe('synchronous clipboard-gesture requests', () => {
     ['network failure', 0, '', new Error('network internals')],
     ['malformed response', 200, '{not json', undefined],
   ])('does not retry after %s', (_kind, status, responseText, sendError) => {
-    localStorage.setItem(AUTH_KEYS.refreshToken, 'refresh-token')
+    writeStored(STORED.refreshToken, 'refresh-token')
     const xhr = {
       status,
       responseText,
@@ -76,13 +80,13 @@ describe('synchronous clipboard-gesture requests', () => {
     expect(FrameXHR).toHaveBeenCalledOnce()
     expect(xhr.send).toHaveBeenCalledOnce()
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(localStorage.getItem(AUTH_KEYS.refreshToken)).toBe('refresh-token')
+    expect(readStored(STORED.refreshToken)).toBe('refresh-token')
   })
 })
 
 describe('abortable requests', () => {
   it('passes a signal through initial and post-refresh retry fetches', async () => {
-    localStorage.setItem(AUTH_KEYS.refreshToken, 'refresh-token')
+    writeStored(STORED.refreshToken, 'refresh-token')
     const controller = new AbortController()
     const response = (status: number, data: unknown): Response =>
       ({
@@ -125,18 +129,19 @@ describe('abortable requests', () => {
 
 it('clears question drafts on confirmed authentication expiry', async () => {
   const location = { href: 'http://localhost/workspaces' }
-  const storage = window.sessionStorage
-  vi.stubGlobal('window', { location, sessionStorage: storage })
-  sessionStorage.setItem('question-input:test', 'private draft')
-  sessionStorage.setItem('chat-input-test', 'unrelated draft')
-  localStorage.setItem(AUTH_KEYS.refreshToken, 'expired-refresh-token')
+  vi.stubGlobal('window', { location })
+  const questionDraft = storedFamilyKey(STORED_FAMILIES.questionInput, 'test')
+  const chatDraft = storedFamilyKey(STORED_FAMILIES.chatInput, 'test')
+  writeStored(questionDraft, 'private draft')
+  writeStored(chatDraft, 'unrelated draft')
+  writeStored(STORED.refreshToken, 'expired-refresh-token')
   const fetchMock = vi.fn().mockResolvedValue({ status: 401 })
   vi.stubGlobal('fetch', fetchMock)
 
   await expect(get('/ordinary/')).rejects.toMatchObject({ status: 401 })
 
   expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/auth/refresh/', expect.any(Object))
-  expect(sessionStorage.getItem('question-input:test')).toBeNull()
-  expect(sessionStorage.getItem('chat-input-test')).toBe('unrelated draft')
+  expect(readStored(questionDraft)).toBeNull()
+  expect(readStored(chatDraft)).toBe('unrelated draft')
   expect(location.href).toBe('/login')
 })

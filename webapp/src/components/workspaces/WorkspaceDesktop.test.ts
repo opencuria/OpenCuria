@@ -78,7 +78,6 @@ describe('WorkspaceDesktop modal', () => {
     workspaceId = `WorkspaceDesktop-${++index}`
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    localStorage.clear()
     modalDesktopHost.value = null
     stopDesktop.mockResolvedValue({ task_id: 'task-2' })
   })

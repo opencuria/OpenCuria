@@ -2,7 +2,7 @@
 
 import { ref } from 'vue'
 
-import { activeOrganizationId } from '@/lib/authStorage'
+import { activeOrganizationId } from '@/lib/storedSession'
 import type { Workspace, WorkspaceDetail, WorkspaceOperation, WorkspaceStatus } from '@/types'
 
 export type PendingWorkspaceOperationType = 'create' | 'start' | 'stop' | 'remove'

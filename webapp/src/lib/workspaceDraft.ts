@@ -1,8 +1,16 @@
+import {
+  STORED,
+  STORED_FAMILIES,
+  readStored,
+  removeStored,
+  removeStoredFamily,
+  storedFamilyKey,
+  writeStored,
+} from '@/lib/browserStorage'
 import { createSecureUuid } from './secureUuid'
 
 export const WORKSPACE_DRAFT_TTL_MS = 60 * 60 * 1000
-const DRAFT_PREFIX = 'opencuria:workspace-draft:'
-const ACTIVE_DRAFT_KEY = 'opencuria:workspace-draft-active'
+const DRAFTS = STORED_FAMILIES.workspaceDraft
 
 export interface WorkspaceDraftFields {
   mode: 'create' | 'edit'
@@ -189,14 +197,13 @@ export function saveWorkspaceDraft(
     fields: safeFields,
   }
   try {
-    sessionStorage.setItem(`${DRAFT_PREFIX}${id}`, JSON.stringify(draft))
-    sessionStorage.setItem(ACTIVE_DRAFT_KEY, id)
+    writeStored(storedFamilyKey(DRAFTS, id), JSON.stringify(draft))
+    writeStored(STORED.activeWorkspaceDraft, id)
     return { id }
   } catch {
     try {
-      sessionStorage.removeItem(`${DRAFT_PREFIX}${id}`)
-      if (sessionStorage.getItem(ACTIVE_DRAFT_KEY) === id)
-        sessionStorage.removeItem(ACTIVE_DRAFT_KEY)
+      removeStored(storedFamilyKey(DRAFTS, id))
+      if (readStored(STORED.activeWorkspaceDraft) === id) removeStored(STORED.activeWorkspaceDraft)
     } catch {
       // Storage may be unavailable; no further cleanup is possible.
     }
@@ -218,7 +225,7 @@ export function readWorkspaceDraft(
   if (!id) return { status: 'missing' }
   let raw: string | null
   try {
-    raw = sessionStorage.getItem(`${DRAFT_PREFIX}${id}`)
+    raw = readStored(storedFamilyKey(DRAFTS, id))
   } catch {
     return { status: 'storage-error' }
   }
@@ -250,7 +257,7 @@ export function readWorkspaceDraft(
 
 export function getActiveWorkspaceDraftId(): string | null {
   try {
-    return sessionStorage.getItem(ACTIVE_DRAFT_KEY)
+    return readStored(STORED.activeWorkspaceDraft)
   } catch {
     return null
   }
@@ -258,10 +265,8 @@ export function getActiveWorkspaceDraftId(): string | null {
 
 export function clearWorkspaceDrafts(): void {
   try {
-    for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
-      const key = sessionStorage.key(index)
-      if (key?.startsWith(DRAFT_PREFIX) || key === ACTIVE_DRAFT_KEY) sessionStorage.removeItem(key)
-    }
+    removeStoredFamily(DRAFTS)
+    removeStored(STORED.activeWorkspaceDraft)
   } catch {
     // Storage may be unavailable; there is nothing else to clear.
   }
@@ -269,8 +274,8 @@ export function clearWorkspaceDrafts(): void {
 
 export function removeWorkspaceDraft(id: string): void {
   try {
-    sessionStorage.removeItem(`${DRAFT_PREFIX}${id}`)
-    if (sessionStorage.getItem(ACTIVE_DRAFT_KEY) === id) sessionStorage.removeItem(ACTIVE_DRAFT_KEY)
+    removeStored(storedFamilyKey(DRAFTS, id))
+    if (readStored(STORED.activeWorkspaceDraft) === id) removeStored(STORED.activeWorkspaceDraft)
   } catch {
     // Best-effort cleanup; draft data remains metadata-only.
   }

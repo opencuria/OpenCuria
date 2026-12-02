@@ -21,7 +21,7 @@ import {
   markHarnessSessionRead,
   markHarnessSessionUnread,
 } from '@/services/harness.api'
-import { activeOrganizationId } from '@/lib/authStorage'
+import { activeOrganizationId } from '@/lib/storedSession'
 
 const ATTENTION_REFRESH_MS = 300
 

@@ -22,7 +22,6 @@ const org: UserOrg = { id: 'org-a', name: 'A', slug: 'a', role: 'admin', created
 const nextOrg: UserOrg = { ...org, id: 'org-b' }
 
 beforeEach(() => {
-  localStorage.clear()
   setActivePinia(createPinia())
   vi.clearAllMocks()
 })

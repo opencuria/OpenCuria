@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored } from '@/lib/browserStorage'
 
 const { io } = vi.hoisted(() => ({ io: vi.fn() }))
 vi.mock('socket.io-client', () => ({ io }))
@@ -50,7 +50,6 @@ let service: typeof import('./socket')
 beforeEach(async () => {
   vi.resetModules()
   vi.clearAllMocks()
-  localStorage.clear()
   const { createPinia, setActivePinia } = await import('pinia')
   setActivePinia(createPinia())
   socket = makeSocket()
@@ -63,7 +62,6 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
-  localStorage.clear()
 })
 
 describe('browser realtime adapter', () => {
@@ -98,7 +96,7 @@ describe('browser realtime adapter', () => {
     refresh.mockResolvedValue(true)
     socket.trigger('connect_error', new Error('Unauthorized'))
     await vi.waitFor(() => expect(service.isConnected.value).toBe(true))
-    localStorage.setItem(AUTH_KEYS.accessToken, 'refreshed-token')
+    writeStored(STORED.accessToken, 'refreshed-token')
     const authenticate = io.mock.calls[0]![1].auth
     const accept = vi.fn()
     authenticate(accept)

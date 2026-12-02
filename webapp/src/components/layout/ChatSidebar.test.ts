@@ -177,7 +177,6 @@ function makeConversation(overrides: Partial<HarnessConversation> = {}): Harness
 
 describe('ChatSidebar', () => {
   beforeEach(() => {
-    localStorage.clear()
     vi.clearAllMocks()
     Object.assign(currentRoute, { path: '/', name: 'home', params: {}, query: {} })
     workspaceStore.getWorkspaceTransitionLabel.mockReturnValue(null)

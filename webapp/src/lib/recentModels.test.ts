@@ -3,7 +3,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored, removeStored } from '@/lib/browserStorage'
 
 import {
   loadRecentModels,
@@ -136,7 +136,7 @@ describe('recentModels', () => {
         }),
     )
     const first = loadRecentModels()
-    localStorage.setItem(AUTH_KEYS.activeOrganization, 'other-org')
+    writeStored(STORED.activeOrganization, 'other-org')
     try {
       listMock.mockResolvedValueOnce([
         { model: 'other', effort: 'low', harness_id: 'native', mode: 'build', last_used_at: '' },
@@ -148,7 +148,7 @@ describe('recentModels', () => {
       await first
       expect(useRecentModels().entries.value.map((entry) => entry.id)).toEqual(['other'])
     } finally {
-      localStorage.removeItem(AUTH_KEYS.activeOrganization)
+      removeStored(STORED.activeOrganization)
     }
   })
 

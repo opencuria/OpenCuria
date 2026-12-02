@@ -8,8 +8,6 @@ import { useAuthStore } from '@/stores/auth'
 import { loadQuestionInputCache, questionInputCacheKey } from '@/lib/questionInputCache'
 
 beforeEach(() => {
-  localStorage.clear()
-  sessionStorage.clear()
   setActivePinia(createPinia())
   const auth = useAuthStore()
   auth.user = { id: 1, email: 'test@example.test', first_name: '', last_name: '' }

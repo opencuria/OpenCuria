@@ -4,7 +4,7 @@
  *
  * Displays the selected workspace (name + status dot) and opens a dropdown
  * with search, a list of all non-deleted workspaces, and a footer action.
- * Default/localStorage selection logic lives in ChatHomeView; the picker
+ * Default/stored selection logic lives in ChatHomeView; the picker
  * only displays, lets the user choose, and reports newly created workspaces.
  */
 import { computed, ref } from 'vue'

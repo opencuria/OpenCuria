@@ -47,7 +47,6 @@ describe('HarnessChatInput chat upload', () => {
 
   beforeEach(() => {
     setupComposer()
-    sessionStorage.clear()
     resetWorkspaceFiles()
     vi.useRealTimers()
     vi.spyOn(useFileExplorerStore(), 'fetchDirectory').mockResolvedValue(undefined)

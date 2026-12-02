@@ -73,7 +73,6 @@ describe('GitCommitDetailsView', () => {
       value: { writeText },
     })
     stubPointerCapture()
-    localStorage.clear()
     setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
     getDetails.mockImplementation(async (_ws, repo, hash) => ({
       ok: true,

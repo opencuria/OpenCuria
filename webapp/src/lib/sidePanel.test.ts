@@ -1,25 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import {
   DEFAULT_PANEL_TAB,
   DEFAULT_PANEL_WIDTH,
   MAX_PANEL_VIEWPORT_FRACTION,
   MIN_PANEL_WIDTH,
-  PANEL_STATE_STORAGE_KEY,
-  PANEL_WIDTH_STORAGE_KEY,
   clampPanelWidth,
   loadPanelState,
   loadPanelWidth,
 } from './sidePanel'
+import { writeStored, STORED } from '@/lib/browserStorage'
 
 describe('sidePanel', () => {
   beforeEach(() => {
-    localStorage.clear()
     Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true })
-  })
-
-  afterEach(() => {
-    localStorage.clear()
   })
 
   it('clamps to the minimum width', () => {
@@ -35,18 +29,18 @@ describe('sidePanel', () => {
   })
 
   it('falls back to the default for invalid stored values', () => {
-    localStorage.setItem(PANEL_WIDTH_STORAGE_KEY, 'nope')
+    writeStored(STORED.sidePanelWidth, 'nope')
     expect(loadPanelWidth()).toBe(DEFAULT_PANEL_WIDTH)
   })
 
   it('clamps a stored width against the current viewport', () => {
     Object.defineProperty(window, 'innerWidth', { value: 800, configurable: true })
-    localStorage.setItem(PANEL_WIDTH_STORAGE_KEY, '720')
+    writeStored(STORED.sidePanelWidth, '720')
     expect(loadPanelWidth()).toBe(480)
   })
 
   it('falls back to defaults for invalid stored state', () => {
-    localStorage.setItem(PANEL_STATE_STORAGE_KEY, 'not-json')
+    writeStored(STORED.sidePanelState, 'not-json')
     expect(loadPanelState()).toEqual({ isOpen: false, activeTab: DEFAULT_PANEL_TAB })
   })
 })

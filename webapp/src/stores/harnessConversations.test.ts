@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored, removeStored } from '@/lib/browserStorage'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { useHarnessConversationStore } from '@/stores/harnessConversations'
@@ -43,11 +43,11 @@ describe('harnessConversations store unread', () => {
     vi.useFakeTimers()
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    localStorage.removeItem(AUTH_KEYS.activeOrganization)
+    removeStored(STORED.activeOrganization)
   })
 
   afterEach(() => {
-    localStorage.removeItem(AUTH_KEYS.activeOrganization)
+    removeStored(STORED.activeOrganization)
     vi.clearAllTimers()
     vi.useRealTimers()
   })
@@ -207,7 +207,7 @@ describe('harnessConversations store unread', () => {
   })
 
   it('does not follow up a waiting refresh after the organization changes', async () => {
-    localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-a')
+    writeStored(STORED.activeOrganization, 'org-a')
     let resolve!: (rows: HarnessConversation[]) => void
     listMock.mockImplementationOnce(
       () =>
@@ -220,7 +220,7 @@ describe('harnessConversations store unread', () => {
     const originalFetch = store.fetchConversations()
     store.updateSessionStatus('session-1', 'idle')
     await vi.advanceTimersByTimeAsync(300)
-    localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-b')
+    writeStored(STORED.activeOrganization, 'org-b')
     resolve([makeConversation()])
     await originalFetch
     await vi.advanceTimersByTimeAsync(1000)

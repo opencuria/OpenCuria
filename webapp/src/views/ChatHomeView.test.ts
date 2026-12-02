@@ -244,7 +244,6 @@ async function mountHome(settle = true) {
 
 describe('ChatHomeView', () => {
   beforeEach(() => {
-    localStorage.clear()
     setActivePinia(createPinia())
     vi.unstubAllGlobals()
     vi.clearAllMocks()

@@ -14,6 +14,10 @@ import {
   setEditorText,
   setupComposer,
 } from './HarnessChatInput.fixtures'
+import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
+
+/** Composer draft of `scope` (`<workspace>-<chat>-<engine>`) in browser storage. */
+const chatDraft = (scope: string) => storedFamilyKey(STORED_FAMILIES.chatInput, scope)
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -203,8 +207,6 @@ describe('HarnessChatInput', () => {
   })
 
   describe('draft persistence', () => {
-    beforeEach(() => sessionStorage.clear())
-
     it.each([
       { sessionId: null, stoppable: false },
       { sessionId: 'session-1', stoppable: false },
@@ -219,9 +221,7 @@ describe('HarnessChatInput', () => {
       expect(editorText(restored)).toBe('Send this once')
       await restored.get('[data-testid="composer-send"]').trigger('click')
       expect(restored.emitted('send')?.[0]?.[0]).toBe('Send this once')
-      expect(
-        sessionStorage.getItem(`chat-input-ws-1-${props.sessionId ?? 'default'}-native`),
-      ).toBeNull()
+      expect(readStored(chatDraft(`ws-1-${props.sessionId ?? 'default'}-native`))).toBeNull()
       restored.unmount()
 
       const remounted = mountInput(props)
@@ -236,7 +236,7 @@ describe('HarnessChatInput', () => {
       ['claude', 'native'],
     ] as const)('does not resurrect sent text after switching from %s to %s', async (from, to) => {
       enableCodex()
-      sessionStorage.setItem('chat-input-ws-2-default-native', 'Unrelated draft')
+      writeStored(chatDraft('ws-2-default-native'), 'Unrelated draft')
       const wrapper = mountInput({ harnessId: from })
       await flushPromises()
       await setEditorText(wrapper, 'Initial draft')
@@ -258,7 +258,7 @@ describe('HarnessChatInput', () => {
         expect(editorText(remounted)).toBe('')
         remounted.unmount()
       }
-      expect(sessionStorage.getItem('chat-input-ws-2-default-native')).toBe('Unrelated draft')
+      expect(readStored(chatDraft('ws-2-default-native'))).toBe('Unrelated draft')
     })
   })
 
@@ -276,7 +276,7 @@ describe('HarnessChatInput', () => {
       },
     ]
     harness.composerDirty = false
-    sessionStorage.setItem('chat-input-ws-1-default-native', 'old chat draft')
+    writeStored(chatDraft('ws-1-default-native'), 'old chat draft')
     const wrapper = mountInput({
       variant: 'scheduled-task',
       prompt: 'task prompt',
@@ -304,9 +304,9 @@ describe('HarnessChatInput', () => {
 
     await setEditorText(wrapper, 'edited task prompt')
     expect(wrapper.emitted('update:prompt')?.slice(-1)[0]).toEqual(['edited task prompt'])
-    expect(sessionStorage.getItem('chat-input-ws-1-default-native')).toBe('old chat draft')
+    expect(readStored(chatDraft('ws-1-default-native'))).toBe('old chat draft')
     wrapper.unmount()
-    expect(sessionStorage.getItem('chat-input-ws-1-default-native')).toBe('old chat draft')
+    expect(readStored(chatDraft('ws-1-default-native'))).toBe('old chat draft')
   })
 
   it('attaches a skill from the slash picker and includes it on send', async () => {
@@ -369,8 +369,6 @@ describe('HarnessChatInput', () => {
   })
 
   describe('while a run is active (steering)', () => {
-    beforeEach(() => sessionStorage.clear())
-
     function editor(wrapper: VueWrapper) {
       return wrapper.get('[data-testid="composer-textarea"]')
     }
@@ -458,7 +456,7 @@ describe('HarnessChatInput', () => {
       vm.setPrompt('second', { append: true })
       await wrapper.vm.$nextTick()
       expect(editorText(wrapper)).toBe('first\n\nsecond')
-      expect(sessionStorage.getItem('chat-input-ws-1-session-1-native')).toBe('first\n\nsecond')
+      expect(readStored(chatDraft('ws-1-session-1-native'))).toBe('first\n\nsecond')
 
       vm.setPrompt('replaced')
       await wrapper.vm.$nextTick()
@@ -493,14 +491,13 @@ describe('HarnessChatInput', () => {
       await wrapper.vm.$nextTick()
 
       expect(editorText(wrapper)).toBe('Refactor auth')
-      expect(sessionStorage.getItem('chat-input-ws-1-session-1-native')).toBe('Refactor auth')
+      expect(readStored(chatDraft('ws-1-session-1-native'))).toBe('Refactor auth')
       expect(wrapper.findAll('[data-testid="composer-skill-chip-skill-1"]')).toHaveLength(1)
     })
   })
 
   describe('send later (split send button)', () => {
     beforeEach(() => {
-      sessionStorage.clear()
       vi.useFakeTimers({ toFake: ['Date'] })
       // Wednesday, 18 Nov 2026, 14:20 local time.
       vi.setSystemTime(new Date(2026, 10, 18, 14, 20))
@@ -544,7 +541,7 @@ describe('HarnessChatInput', () => {
       expect(wrapper.emitted('send')).toBeUndefined()
       expect(editorText(wrapper)).toBe('')
       expect(wrapper.find('[data-testid="composer-skill-chip-skill-1"]').exists()).toBe(false)
-      expect(sessionStorage.getItem('chat-input-ws-1-session-1-native')).toBeNull()
+      expect(readStored(chatDraft('ws-1-session-1-native'))).toBeNull()
       wrapper.unmount()
     })
 

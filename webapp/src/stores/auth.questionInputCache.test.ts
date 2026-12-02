@@ -9,6 +9,7 @@ import {
   saveQuestionInputCache,
 } from '@/lib/questionInputCache'
 import type { User, UserOrg, UserWithOrgs } from '@/types'
+import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
 
 vi.mock('@/services/auth.api', async () => {
   const actual = await vi.importActual<typeof import('@/services/auth.api')>('@/services/auth.api')
@@ -51,8 +52,6 @@ function seedQuestionDraft(key = cacheKey(user, orgA.id)): string {
 
 describe('auth question input cache lifecycle', () => {
   beforeEach(() => {
-    localStorage.clear()
-    window.sessionStorage.clear()
     vi.clearAllMocks()
     setActivePinia(createPinia())
     getMeMock.mockResolvedValue({ ...user, organizations: [orgA, orgB] } satisfies UserWithOrgs)
@@ -63,12 +62,13 @@ describe('auth question input cache lifecycle', () => {
     auth.user = user
     auth.activeOrganizationId = orgA.id
     const key = seedQuestionDraft()
-    window.sessionStorage.setItem('harness-chat:session-a', 'chat state')
+    const chatDraft = storedFamilyKey(STORED_FAMILIES.chatInput, 'workspace-a-session-a-native')
+    writeStored(chatDraft, 'chat state')
 
     auth.logout()
 
     expect(loadQuestionInputCache(key, 1)).toBeNull()
-    expect(window.sessionStorage.getItem('harness-chat:session-a')).toBe('chat state')
+    expect(readStored(chatDraft)).toBe('chat state')
   })
 
   it('clears question drafts when the authenticated user changes', async () => {

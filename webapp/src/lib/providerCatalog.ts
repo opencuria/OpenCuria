@@ -2,7 +2,7 @@
  * Shared provider catalog fetch so chat surfaces reuse one in-flight request.
  */
 
-import { activeOrganizationId, storedUserId } from '@/lib/authStorage'
+import { activeOrganizationId, storedUserId } from '@/lib/storedSession'
 import { HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, listEngineModels } from '@/services/harness.api'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 

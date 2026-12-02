@@ -53,7 +53,6 @@ describe('WorkspaceDraftResumeHost', () => {
     routeState.query = {}
     routerReplace.mockClear()
     workspaceStore.workspaces = []
-    sessionStorage.clear()
   })
 
   it('does not let a prior close animation hide a later create-draft resume', async () => {

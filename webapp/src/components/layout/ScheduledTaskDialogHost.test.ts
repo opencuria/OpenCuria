@@ -3,7 +3,7 @@ import { defineComponent, h } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored } from '@/lib/browserStorage'
 import ScheduledTaskDialogHost from './ScheduledTaskDialogHost.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
@@ -109,7 +109,7 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-1')
+  writeStored(STORED.activeOrganization, 'org-1')
   api.list.mockResolvedValue([task('task-1'), task('task-2', '2026-10-06T10:00:00Z')])
 })
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored } from '@/lib/browserStorage'
 import { ApiRequestError } from '@opencuria/client/api'
 import { createHarnessSession, listHarnessParts, sendHarnessMessage } from './harness.api'
 
@@ -8,14 +8,13 @@ vi.mock('./config', () => ({ getConfig: () => config }))
 
 afterEach(() => {
   vi.restoreAllMocks()
-  localStorage.clear()
   config.apiBaseUrl = '/api/v1'
 })
 
 describe('web bindings for the shared harness API', () => {
   it('keeps browser credentials and resolves the current server, token and organization per call', async () => {
-    localStorage.setItem(AUTH_KEYS.accessToken, 'web-token')
-    localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-1')
+    writeStored(STORED.accessToken, 'web-token')
+    writeStored(STORED.activeOrganization, 'org-1')
     const fetch = vi
       .spyOn(globalThis, 'fetch')
       .mockImplementation(
@@ -47,8 +46,8 @@ describe('web bindings for the shared harness API', () => {
     )
 
     config.apiBaseUrl = '/curia/api/v1'
-    localStorage.setItem(AUTH_KEYS.accessToken, 'new-token')
-    localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-2')
+    writeStored(STORED.accessToken, 'new-token')
+    writeStored(STORED.activeOrganization, 'org-2')
     const controller = new AbortController()
     await listHarnessParts('session-1', controller.signal)
     expect(fetch).toHaveBeenLastCalledWith(

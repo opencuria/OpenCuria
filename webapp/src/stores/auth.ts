@@ -2,7 +2,7 @@
  * Authentication Pinia store.
  *
  * Manages JWT tokens, user state, and organization context.
- * Token persistence via localStorage.
+ * Token persistence via browser storage (`@/lib/browserStorage`).
  */
 
 import { defineStore } from 'pinia'
@@ -13,21 +13,21 @@ import * as authApi from '@/services/auth.api'
 import * as orgApi from '@/services/organizations.api'
 import { ApiRequestError } from '@opencuria/client/api'
 import { useNotificationStore } from './notifications'
+import { STORED, readStored, removeStored, writeStored, type StoredKey } from '@/lib/browserStorage'
 import {
-  AUTH_KEYS,
   accessToken as storedAccessToken,
   activeOrganizationId as storedOrganizationId,
   clearStoredAuth,
   refreshToken as storedRefreshToken,
   storeTokens,
-} from '@/lib/authStorage'
+} from '@/lib/storedSession'
 import { clearWorkspaceDrafts } from '@/lib/workspaceDraft'
 import { clearQuestionInputCaches } from '@/lib/questionInputCache'
 import { notifyProviderCatalogContextChanged } from '@/lib/providerCatalog'
 import { useEditorStore } from '@/stores/editor'
 
-function loadStoredJson<T>(key: string): T | null {
-  const rawValue = localStorage.getItem(key)
+function loadStoredJson<T>(key: StoredKey): T | null {
+  const rawValue = readStored(key)
   if (!rawValue) {
     return null
   }
@@ -35,7 +35,7 @@ function loadStoredJson<T>(key: string): T | null {
   try {
     return JSON.parse(rawValue) as T
   } catch {
-    localStorage.removeItem(key)
+    removeStored(key)
     return null
   }
 }
@@ -44,8 +44,8 @@ export const useAuthStore = defineStore('auth', () => {
   // --- State ---
   const accessToken = ref<string | null>(storedAccessToken())
   const refreshToken = ref<string | null>(storedRefreshToken())
-  const user = ref<User | null>(loadStoredJson<User>(AUTH_KEYS.user))
-  const organizations = ref<UserOrg[]>(loadStoredJson<UserOrg[]>(AUTH_KEYS.organizations) ?? [])
+  const user = ref<User | null>(loadStoredJson<User>(STORED.user))
+  const organizations = ref<UserOrg[]>(loadStoredJson<UserOrg[]>(STORED.organizations) ?? [])
   const activeOrganizationId = ref<string | null>(storedOrganizationId())
   const loading = ref(false)
   const initialized = ref(false)
@@ -75,12 +75,12 @@ export const useAuthStore = defineStore('auth', () => {
     organizations.value = organizationData
 
     if (userData) {
-      localStorage.setItem(AUTH_KEYS.user, JSON.stringify(userData))
+      writeStored(STORED.user, JSON.stringify(userData))
     } else {
-      localStorage.removeItem(AUTH_KEYS.user)
+      removeStored(STORED.user)
     }
 
-    localStorage.setItem(AUTH_KEYS.organizations, JSON.stringify(organizationData))
+    writeStored(STORED.organizations, JSON.stringify(organizationData))
   }
 
   function _clearAuth(): void {
@@ -161,7 +161,7 @@ export const useAuthStore = defineStore('auth', () => {
       }
       _saveProfile(nextUser, data.organizations)
 
-      // Sync token state from localStorage in case api.ts refreshed it
+      // Sync token state from browser storage in case api.ts refreshed it
       const storedToken = storedAccessToken()
       if (storedToken && storedToken !== accessToken.value) {
         accessToken.value = storedToken
@@ -181,18 +181,18 @@ export const useAuthStore = defineStore('auth', () => {
         if (firstOrganization) {
           organizationChanged = activeOrganizationId.value !== firstOrganization.id
           activeOrganizationId.value = firstOrganization.id
-          localStorage.setItem(AUTH_KEYS.activeOrganization, firstOrganization.id)
+          writeStored(STORED.activeOrganization, firstOrganization.id)
         } else {
           organizationChanged = Boolean(activeOrganizationId.value)
           activeOrganizationId.value = null
-          localStorage.removeItem(AUTH_KEYS.activeOrganization)
+          removeStored(STORED.activeOrganization)
         }
       }
       if (organizationChanged) useEditorStore().reset()
       if (userChanged || organizationChanged) notifyProviderCatalogContextChanged()
     } catch (e) {
       // Only clear auth state on confirmed auth failures (401 after failed refresh).
-      // api.ts already handles 401 by clearing localStorage and redirecting to /login.
+      // api.ts already handles 401 by clearing the stored session and redirecting to /login.
       // For network errors or server errors (5xx), keep tokens so the user stays
       // logged in and can retry — don't force logout on transient failures.
       if (e instanceof ApiRequestError && e.status === 401) {
@@ -208,7 +208,7 @@ export const useAuthStore = defineStore('auth', () => {
       useEditorStore().reset()
     }
     activeOrganizationId.value = orgId
-    localStorage.setItem(AUTH_KEYS.activeOrganization, orgId)
+    writeStored(STORED.activeOrganization, orgId)
     if (changed) notifyProviderCatalogContextChanged()
   }
 
@@ -281,7 +281,7 @@ export const useAuthStore = defineStore('auth', () => {
             return
           }
         }
-        // fetchMe uses whatever token is in localStorage (possibly freshly refreshed)
+        // fetchMe uses whatever token is stored (possibly freshly refreshed)
         await fetchMe()
       }
       initialized.value = true

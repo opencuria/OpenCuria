@@ -10,6 +10,7 @@ import { computed, ref } from 'vue'
 import type { GitCommitFile } from '@opencuria/chat-core/gitTypes'
 import { useGitStore } from '@/stores/git'
 import { formatDate } from '@/lib/utils'
+import { STORED, readStored, writeStored } from '@/lib/browserStorage'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ChevronDown, ChevronRight, FolderTree, List, X } from '@lucide/vue'
@@ -42,10 +43,9 @@ const totalDeletions = computed(() => files.value.reduce((sum, f) => sum + f.del
 
 // --- File view type (tree / list, persisted locally) ---
 
-const VIEW_TYPE_KEY = 'opencuria:git:cdvViewType'
 function loadViewType(): 'tree' | 'list' {
   try {
-    return localStorage.getItem(VIEW_TYPE_KEY) === 'list' ? 'list' : 'tree'
+    return readStored(STORED.commitFilesView) === 'list' ? 'list' : 'tree'
   } catch {
     return 'tree'
   }
@@ -54,7 +54,7 @@ const viewType = ref<'tree' | 'list'>(loadViewType())
 function setViewType(v: 'tree' | 'list'): void {
   viewType.value = v
   try {
-    localStorage.setItem(VIEW_TYPE_KEY, v)
+    writeStored(STORED.commitFilesView, v)
   } catch {
     // Non-fatal.
   }

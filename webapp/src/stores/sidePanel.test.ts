@@ -2,20 +2,17 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { useSidePanelStore } from './sidePanel'
-import { MIN_PANEL_WIDTH, PANEL_STATE_STORAGE_KEY, PANEL_WIDTH_STORAGE_KEY } from '@/lib/sidePanel'
+import { MIN_PANEL_WIDTH } from '@/lib/sidePanel'
+import { readStored, STORED, writeStored } from '@/lib/browserStorage'
 
 describe('sidePanel store', () => {
   beforeEach(() => {
-    localStorage.clear()
     Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true })
     setActivePinia(createPinia())
   })
 
   it('restores the persisted open state and tab', () => {
-    localStorage.setItem(
-      PANEL_STATE_STORAGE_KEY,
-      JSON.stringify({ isOpen: true, activeTab: 'files' }),
-    )
+    writeStored(STORED.sidePanelState, JSON.stringify({ isOpen: true, activeTab: 'files' }))
     const store = useSidePanelStore()
     expect(store.isOpen).toBe(true)
     expect(store.activeTab).toBe('files')
@@ -27,12 +24,12 @@ describe('sidePanel store', () => {
     store.toggle()
     expect(store.isOpen).toBe(true)
     expect(store.hasOpened).toBe(true)
-    expect(JSON.parse(localStorage.getItem(PANEL_STATE_STORAGE_KEY)!)).toMatchObject({
+    expect(JSON.parse(readStored(STORED.sidePanelState)!)).toMatchObject({
       isOpen: true,
     })
     store.toggle()
     expect(store.isOpen).toBe(false)
-    expect(JSON.parse(localStorage.getItem(PANEL_STATE_STORAGE_KEY)!)).toMatchObject({
+    expect(JSON.parse(readStored(STORED.sidePanelState)!)).toMatchObject({
       isOpen: false,
     })
   })
@@ -43,6 +40,6 @@ describe('sidePanel store', () => {
     expect(store.width).toBe(MIN_PANEL_WIDTH)
     store.setWidth(440)
     store.persistWidth()
-    expect(localStorage.getItem(PANEL_WIDTH_STORAGE_KEY)).toBe('440')
+    expect(readStored(STORED.sidePanelWidth)).toBe('440')
   })
 })

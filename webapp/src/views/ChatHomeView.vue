@@ -24,6 +24,7 @@ import {
   prefersReducedMotion,
 } from '@/lib/composerTransition'
 import { armPromptTransition } from '@/lib/promptTransition'
+import { STORED, readStored, removeStored, writeStored } from '@/lib/browserStorage'
 import { buildComposerSheets } from '@opencuria/chat-core/composerSheets'
 import { useChatDropZone, useMentionMirror } from '@/composables/composer/useComposerHost'
 import { scheduleNewChat } from '@/lib/scheduledChat'
@@ -41,8 +42,6 @@ import { subscribeToWorkspace } from '@/services/socket'
 const WorkspaceToolsSplit = defineAsyncComponent(
   () => import('@/components/workspaces/WorkspaceToolsSplit.vue'),
 )
-
-const LAST_WORKSPACE_KEY = 'opencuria:last-workspace'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -182,7 +181,7 @@ function pickInitialWorkspace(): void {
     selectedWorkspaceId.value = null
     return
   }
-  const stored = localStorage.getItem(LAST_WORKSPACE_KEY)
+  const stored = readStored(STORED.lastWorkspace)
   if (stored) {
     const storedWorkspace = workspaces.find((entry) => entry.id === stored)
     if (storedWorkspace && isWorkspaceAvailable(storedWorkspace)) {
@@ -203,9 +202,9 @@ function pickInitialWorkspace(): void {
 
 function persistSelection(id: string | null): void {
   if (id) {
-    localStorage.setItem(LAST_WORKSPACE_KEY, id)
+    writeStored(STORED.lastWorkspace, id)
   } else {
-    localStorage.removeItem(LAST_WORKSPACE_KEY)
+    removeStored(STORED.lastWorkspace)
   }
 }
 

@@ -90,7 +90,7 @@ router.beforeEach(async (to) => {
   }
 
   // If route requires an active org and user has none → create one.
-  // Skip this redirect if we have an activeOrganizationId from localStorage —
+  // Skip this redirect if we have a stored activeOrganizationId —
   // that means the user had an org before but fetchMe() may have failed to
   // reload the list (e.g. transient network error on page reload).
   if (

@@ -89,7 +89,6 @@ function makeQuestion(overrides: Partial<HarnessQuestionRequest> = {}): HarnessQ
 describe('harness store pending gate hydration', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    window.sessionStorage.clear()
     vi.clearAllMocks()
     listPartsMock.mockResolvedValue({ ...emptyTimeline, session: makeSession(), messages: [] })
     resolveQuestionMock.mockResolvedValue({ request_id: 'q-1', status: 'answered' })
@@ -277,8 +276,6 @@ describe('harness store pending gate hydration', () => {
 
 describe('question cache async navigation', () => {
   beforeEach(() => {
-    localStorage.clear()
-    sessionStorage.clear()
     setActivePinia(createPinia())
     vi.clearAllMocks()
     const auth = useAuthStore()

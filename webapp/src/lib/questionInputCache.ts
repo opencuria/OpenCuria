@@ -1,7 +1,15 @@
 import type { HarnessQuestionRequest } from '@opencuria/chat-core/harness'
 import type { QuestionDraft } from '@opencuria/chat-core/harnessQuestion'
+import {
+  STORED_FAMILIES,
+  readStored,
+  removeStored,
+  removeStoredFamily,
+  storedFamilyKey,
+  writeStored,
+} from '@/lib/browserStorage'
 
-const CACHE_PREFIX = 'question-input:'
+const CACHE = STORED_FAMILIES.questionInput
 
 interface Identity {
   userId: string | number | null | undefined
@@ -13,7 +21,7 @@ type RequestId = RequestScope & Pick<HarnessQuestionRequest, 'request_id'>
 function scopePrefix(identity: Identity, request: RequestScope): string {
   if (!identity.userId || !identity.organizationId || !request.workspace_id || !request.session_id)
     return ''
-  return `${CACHE_PREFIX}${JSON.stringify([
+  return `${JSON.stringify([
     String(identity.userId),
     identity.organizationId,
     request.workspace_id,
@@ -21,6 +29,7 @@ function scopePrefix(identity: Identity, request: RequestScope): string {
   ])}:`
 }
 
+/** Key of a question's draft within its storage family; empty unless the request is fully scoped. */
 export function questionInputCacheKey(identity: Identity, request: RequestId): string {
   const prefix = scopePrefix(identity, request)
   return prefix && request.request_id ? `${prefix}${encodeURIComponent(request.request_id)}` : ''
@@ -29,8 +38,9 @@ export function questionInputCacheKey(identity: Identity, request: RequestId): s
 /** Load a question draft from this tab, ignoring corrupt or unavailable storage. */
 export function loadQuestionInputCache(key: string, questionCount: number): QuestionDraft | null {
   if (!key || typeof window === 'undefined') return null
+  const stored = storedFamilyKey(CACHE, key)
   try {
-    const raw = window.sessionStorage.getItem(key)
+    const raw = readStored(stored)
     if (!raw) return null
     const draft: unknown = JSON.parse(raw)
     if (draft && typeof draft === 'object' && 'answers' in draft && 'custom' in draft) {
@@ -41,7 +51,7 @@ export function loadQuestionInputCache(key: string, questionCount: number): Ques
       if (valid(draft.answers) && valid(draft.custom))
         return { answers: draft.answers, custom: draft.custom }
     }
-    window.sessionStorage.removeItem(key)
+    removeStored(stored)
   } catch {
     // Storage can be disabled or contain an invalid draft; keep the form usable.
   }
@@ -53,8 +63,8 @@ export function saveQuestionInputCache(key: string, draft: QuestionDraft): void 
   if (!key || typeof window === 'undefined') return
   try {
     if ([...draft.answers, ...draft.custom].some((value) => value.length > 0))
-      window.sessionStorage.setItem(key, JSON.stringify(draft))
-    else window.sessionStorage.removeItem(key)
+      writeStored(storedFamilyKey(CACHE, key), JSON.stringify(draft))
+    else removeStored(storedFamilyKey(CACHE, key))
   } catch {
     // Quota/private-mode failures must not interrupt editing or submission.
   }
@@ -63,10 +73,7 @@ export function saveQuestionInputCache(key: string, draft: QuestionDraft): void 
 function removeCaches(matches: (key: string) => boolean): void {
   if (typeof window === 'undefined') return
   try {
-    for (let index = window.sessionStorage.length - 1; index >= 0; index--) {
-      const key = window.sessionStorage.key(index)
-      if (key?.startsWith(CACHE_PREFIX) && matches(key)) window.sessionStorage.removeItem(key)
-    }
+    removeStoredFamily(CACHE, matches)
   } catch {
     // Storage may be unavailable; the form and authentication must still work.
   }

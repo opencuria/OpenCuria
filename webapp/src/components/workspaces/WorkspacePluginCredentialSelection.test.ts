@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
@@ -169,7 +169,6 @@ beforeEach(() => {
   visibleCredentials.credentials = [credential()]
   visibleCredentials.error = null
 })
-afterEach(() => sessionStorage.clear())
 
 describe('WorkspacePluginCredentialSelection requirements', () => {
   it('lists the credentials a selected plugin needs; optional ones do not block saving', async () => {

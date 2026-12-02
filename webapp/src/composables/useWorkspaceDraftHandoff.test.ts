@@ -47,7 +47,6 @@ function setup(options: Partial<WorkspaceDraftHandoffOptions> = {}) {
 }
 
 beforeEach(() => {
-  sessionStorage.clear()
   vi.clearAllMocks()
   Object.assign(auth, { initialized: true, user: { id: 1 }, activeOrganizationId: 'org-1' })
 })

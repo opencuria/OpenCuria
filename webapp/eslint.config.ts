@@ -66,8 +66,9 @@ export default defineConfigWithVueTs(
   },
 
   {
-    name: 'app/auth-storage-owner',
-    files: ['src/lib/authStorage.ts'],
+    // The single owner of localStorage/sessionStorage: typed keys, one API.
+    name: 'app/browser-storage-owner',
+    files: ['src/lib/browserStorage.ts'],
     rules: restrictedGlobals(['localStorage', 'sessionStorage']),
   },
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored, removeStored } from '@/lib/browserStorage'
 import { flushPromises } from '@vue/test-utils'
 import * as harnessApi from '@/services/harness.api'
 import type { RecentModelUsage } from '@opencuria/client/types/harness'
@@ -230,7 +230,7 @@ describe('HarnessChatInput model selection', () => {
     await flushPromises()
     const auth = useAuthStore()
     auth.user = { ...auth.user, id: 999 } as NonNullable<typeof auth.user>
-    localStorage.setItem(AUTH_KEYS.user, JSON.stringify({ id: 999 }))
+    writeStored(STORED.user, JSON.stringify({ id: 999 }))
     await flushPromises()
     resolveFirst([codexModels[0]!])
     await flushPromises()
@@ -239,7 +239,7 @@ describe('HarnessChatInput model selection', () => {
     )
     expect(wrapper.find('[data-testid="composer-model-chatgpt/gpt-6.1-sol"]').exists()).toBe(false)
     wrapper.unmount()
-    localStorage.removeItem(AUTH_KEYS.user)
+    removeStored(STORED.user)
   })
 
   it('reports external auth/catalog failure explicitly instead of using native models', async () => {

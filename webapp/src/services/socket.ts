@@ -9,7 +9,7 @@ import type {
 } from '@opencuria/client/types/workspaces'
 import { getActivePinia } from 'pinia'
 import { ref } from 'vue'
-import { accessToken } from '@/lib/authStorage'
+import { accessToken } from '@/lib/storedSession'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { getConfig } from './config'
 import { getApiClient } from './api'

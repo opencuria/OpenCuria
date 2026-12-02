@@ -68,7 +68,6 @@ describe('SidePanelDesktop', () => {
     workspaceId = `SidePanelDesktop-${++index}`
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    localStorage.clear()
     sidebarDesktopHost.value = null
     getDesktopStatus.mockImplementation(async () => ({
       active: true,

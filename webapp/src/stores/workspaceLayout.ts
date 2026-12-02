@@ -3,14 +3,12 @@ import { defineStore } from 'pinia'
 import { useWindowSize } from '@vueuse/core'
 import { useSidePanelStore } from '@/stores/sidePanel'
 import { DEFAULT_PANEL_WIDTH, MAX_PANEL_VIEWPORT_FRACTION, MIN_PANEL_WIDTH } from '@/lib/sidePanel'
+import { STORED } from '@/lib/browserStorage'
 import {
-  CHAT_SIDE_STORAGE_KEY,
   COLLAPSED_NAVIGATION_WIDTH,
   DEFAULT_NAVIGATION_WIDTH,
-  LEFT_CHAT_WIDTH_STORAGE_KEY,
   MIN_LEFT_CHAT_WIDTH,
   MIN_NAVIGATION_WIDTH,
-  NAVIGATION_WIDTH_STORAGE_KEY,
   loadChatSide,
   loadSidebarWidth,
   maxSidebarWidth,
@@ -29,10 +27,10 @@ export const useWorkspaceLayoutStore = defineStore('workspaceLayout', () => {
   const rightPanelVisible = ref(false)
   const chatSide = ref(loadChatSide())
   const navigationWidth = ref(
-    loadSidebarWidth(NAVIGATION_WIDTH_STORAGE_KEY, DEFAULT_NAVIGATION_WIDTH, MIN_NAVIGATION_WIDTH),
+    loadSidebarWidth(STORED.navigationWidth, DEFAULT_NAVIGATION_WIDTH, MIN_NAVIGATION_WIDTH),
   )
   const leftChatWidth = ref(
-    loadSidebarWidth(LEFT_CHAT_WIDTH_STORAGE_KEY, DEFAULT_PANEL_WIDTH, MIN_LEFT_CHAT_WIDTH),
+    loadSidebarWidth(STORED.leftChatWidth, DEFAULT_PANEL_WIDTH, MIN_LEFT_CHAT_WIDTH),
   )
   const leftChatDocked = computed(
     () => isWideLayout.value && sidebarChatOpen.value && chatSide.value === 'left',
@@ -67,7 +65,7 @@ export const useWorkspaceLayoutStore = defineStore('workspaceLayout', () => {
 
   function moveChat(): void {
     chatSide.value = chatSide.value === 'right' ? 'left' : 'right'
-    saveLayoutPreference(CHAT_SIDE_STORAGE_KEY, chatSide.value)
+    saveLayoutPreference(STORED.chatSide, chatSide.value)
   }
 
   function setLeftWidth(width: number): void {
@@ -79,7 +77,7 @@ export const useWorkspaceLayoutStore = defineStore('workspaceLayout', () => {
 
   function persistLeftWidth(): void {
     saveLayoutPreference(
-      leftChatDocked.value ? LEFT_CHAT_WIDTH_STORAGE_KEY : NAVIGATION_WIDTH_STORAGE_KEY,
+      leftChatDocked.value ? STORED.leftChatWidth : STORED.navigationWidth,
       leftChatDocked.value ? leftChatWidth.value : navigationWidth.value,
     )
   }

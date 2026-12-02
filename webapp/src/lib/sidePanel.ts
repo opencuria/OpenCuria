@@ -1,9 +1,9 @@
+import { STORED, readStored, writeStored } from '@/lib/browserStorage'
+
 export const DEFAULT_PANEL_WIDTH = 400
 export const MIN_PANEL_WIDTH = 320
 /** Largest share of the viewport the side panel may occupy. */
 export const MAX_PANEL_VIEWPORT_FRACTION = 3 / 5
-export const PANEL_WIDTH_STORAGE_KEY = 'opencuria-side-panel-width'
-export const PANEL_STATE_STORAGE_KEY = 'opencuria-side-panel-state'
 
 export const SIDE_PANEL_TABS = ['git', 'desktop', 'terminal', 'files'] as const
 export type SidePanelTab = (typeof SIDE_PANEL_TABS)[number]
@@ -25,7 +25,7 @@ export function clampPanelWidth(width: number, viewportWidth: number): number {
  */
 export function loadPanelWidth(): number {
   try {
-    const raw = localStorage.getItem(PANEL_WIDTH_STORAGE_KEY)
+    const raw = readStored(STORED.sidePanelWidth)
     if (raw == null) return DEFAULT_PANEL_WIDTH
     const parsed = Number(raw)
     if (!Number.isFinite(parsed)) return DEFAULT_PANEL_WIDTH
@@ -41,7 +41,7 @@ export function loadPanelWidth(): number {
 export function savePanelWidth(width: number): void {
   try {
     const clamped = clampPanelWidth(width, window.innerWidth)
-    localStorage.setItem(PANEL_WIDTH_STORAGE_KEY, String(clamped))
+    writeStored(STORED.sidePanelWidth, String(clamped))
   } catch {
     // Ignore quota / private-mode failures.
   }
@@ -58,7 +58,7 @@ export interface SidePanelState {
 export function loadPanelState(): SidePanelState {
   const fallback: SidePanelState = { isOpen: false, activeTab: DEFAULT_PANEL_TAB }
   try {
-    const raw = localStorage.getItem(PANEL_STATE_STORAGE_KEY)
+    const raw = readStored(STORED.sidePanelState)
     if (raw == null) return fallback
     const parsed = JSON.parse(raw) as Partial<SidePanelState>
     const activeTab = SIDE_PANEL_TABS.includes(parsed.activeTab!)
@@ -75,7 +75,7 @@ export function loadPanelState(): SidePanelState {
  */
 export function savePanelState(state: SidePanelState): void {
   try {
-    localStorage.setItem(PANEL_STATE_STORAGE_KEY, JSON.stringify(state))
+    writeStored(STORED.sidePanelState, JSON.stringify(state))
   } catch {
     // Ignore quota / private-mode failures.
   }

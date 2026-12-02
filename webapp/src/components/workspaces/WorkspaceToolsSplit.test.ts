@@ -9,7 +9,8 @@ import { readEditorFile, saveEditorFile } from '@/services/editor.api'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { sidebarChatTargetKey } from '@/stores/workspaceLayout'
-import { CHAT_SIDE_STORAGE_KEY } from '@/lib/workspaceLayout'
+
+import { readStored, STORED } from '@/lib/browserStorage'
 
 enableAutoUnmount(afterEach)
 
@@ -107,7 +108,6 @@ function mountLayout() {
 }
 
 beforeEach(() => {
-  localStorage.clear()
   document.cookie = 'sidebar_state=true'
   Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
   setActivePinia(createPinia())
@@ -157,7 +157,7 @@ describe('editor and sidebar chat layout', () => {
     )
     expect(wrapper.get('[data-testid="navigation"]').isVisible()).toBe(false)
     expect(wrapper.get('[data-testid="files-tool"]').isVisible()).toBe(true)
-    expect(localStorage.getItem(CHAT_SIDE_STORAGE_KEY)).toBe('left')
+    expect(readStored(STORED.chatSide)).toBe('left')
     expect(editor.activeTab).toMatchObject({ content: 'Unsaved file', dirty: true })
     expect((chat.element as HTMLTextAreaElement).value).toBe('Keep my draft')
 

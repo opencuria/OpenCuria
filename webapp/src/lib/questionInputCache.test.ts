@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   clearQuestionInputCache,
@@ -9,6 +9,7 @@ import {
   saveQuestionInputCache,
 } from './questionInputCache'
 import type { QuestionDraft } from '@opencuria/chat-core/harnessQuestion'
+import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
 
 const identity = { userId: 17, organizationId: 'org-a' }
 const request = {
@@ -18,13 +19,14 @@ const request = {
 }
 const draft: QuestionDraft = { answers: ['blue'], custom: ['manual'] }
 
+const stored = (cacheKey: string) => storedFamilyKey(STORED_FAMILIES.questionInput, cacheKey)
+
 function key(overrides: Partial<typeof request> = {}): string {
   return questionInputCacheKey(identity, { ...request, ...overrides })
 }
 
 describe('question input cache', () => {
-  beforeEach(() => {
-    window.sessionStorage.clear()
+  afterEach(() => {
     vi.restoreAllMocks()
   })
 
@@ -38,7 +40,9 @@ describe('question input cache', () => {
       key({ request_id: 'question/two ?&' }),
     ]
 
-    expect(baseKey).toContain('question-input:["17","org-a","workspace-a","session-a"]:')
+    expect(stored(baseKey).key).toContain(
+      'question-input:["17","org-a","workspace-a","session-a"]:',
+    )
     expect(baseKey.endsWith(encodeURIComponent(request.request_id))).toBe(true)
     expect(new Set([baseKey, ...otherKeys]).size).toBe(6)
     expect(questionInputCacheKey({ userId: '17', organizationId: 'org-a' }, request)).toBe(baseKey)
@@ -46,7 +50,7 @@ describe('question input cache', () => {
 
   it('ignores corrupt JSON and unavailable storage', () => {
     const cacheKey = key()
-    window.sessionStorage.setItem(cacheKey, '{not json')
+    writeStored(stored(cacheKey), '{not json')
     expect(loadQuestionInputCache(cacheKey, 1)).toBeNull()
 
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
@@ -106,10 +110,10 @@ describe('question input cache', () => {
 
     pruneQuestionInputCaches(identity, request, ['pending/request'])
 
-    expect(window.sessionStorage.getItem(pendingKey)).not.toBeNull()
-    expect(window.sessionStorage.getItem(staleKey)).toBeNull()
+    expect(readStored(stored(pendingKey))).not.toBeNull()
+    expect(readStored(stored(staleKey))).toBeNull()
     for (const cacheKey of [otherSessionKey, otherWorkspaceKey, otherOrgKey, otherUserKey]) {
-      expect(window.sessionStorage.getItem(cacheKey)).not.toBeNull()
+      expect(readStored(stored(cacheKey))).not.toBeNull()
     }
   })
 })

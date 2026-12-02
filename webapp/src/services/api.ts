@@ -11,7 +11,7 @@ import {
   clearStoredAuth,
   refreshToken,
   storeTokens,
-} from '@/lib/authStorage'
+} from '@/lib/storedSession'
 import { clearQuestionInputCaches } from '@/lib/questionInputCache'
 import { getConfig } from './config'
 

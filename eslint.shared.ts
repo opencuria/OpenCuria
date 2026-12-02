@@ -59,9 +59,9 @@ export const VUE_BUDGETS: Linter.RulesRecord = {
 const RESTRICTED_GLOBALS = {
   fetch: "Only packages/client calls fetch; use its REST client.",
   localStorage:
-    "Only the auth storage module touches browser storage; go through it.",
+    "Only webapp/src/lib/browserStorage.ts touches browser storage; use its typed keys.",
   sessionStorage:
-    "Only the auth storage module touches browser storage; go through it.",
+    "Only webapp/src/lib/browserStorage.ts touches browser storage; use its typed keys.",
   alert: "Use the app's dialogs or toasts instead of blocking browser dialogs.",
   confirm:
     "Use a confirmation dialog component instead of blocking browser dialogs.",

@@ -1,6 +1,6 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored } from '@/lib/browserStorage'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
@@ -106,7 +106,6 @@ describe('DesktopSurface', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    localStorage.clear()
     let tickets = 0
     issueDesktopTicket.mockImplementation(async () => ({
       ticket: `ticket-${++tickets}`,
@@ -314,7 +313,7 @@ describe('DesktopSurface', () => {
   })
 
   it('opens every viewer with a fresh ticket and never an access token', async () => {
-    localStorage.setItem(AUTH_KEYS.accessToken, 'secret-access-token')
+    writeStored(STORED.accessToken, 'secret-access-token')
     const store = useDesktopStore()
     store.setConnected('ws-1', '/ws/desktop/ws-1/')
     mountSurface()

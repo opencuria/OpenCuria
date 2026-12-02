@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label'
 import { useAuthStore } from '@/stores/auth'
 import type { SsoProvider } from '@/types'
 import * as authApi from '@/services/auth.api'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored } from '@/lib/browserStorage'
 import { connect as connectSocket } from '@/services/socket'
 import OpenCuriaLogo from '@/components/branding/OpenCuriaLogo.vue'
 
@@ -59,7 +59,7 @@ function startSsoLogin() {
   }
 
   const state = buildRandomState()
-  sessionStorage.setItem(AUTH_KEYS.ssoState, state)
+  writeStored(STORED.ssoState, state)
 
   const redirectUri = `${window.location.origin}/sso/callback`
   const query = new URLSearchParams({

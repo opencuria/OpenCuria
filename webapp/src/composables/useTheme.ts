@@ -1,5 +1,6 @@
 import { ref, watchEffect, type Ref } from 'vue'
 import { usePreferredColorScheme } from '@vueuse/core'
+import { STORED, readStored, writeStored } from '@/lib/browserStorage'
 
 export type ThemeMode = 'light' | 'dark' | 'auto'
 
@@ -9,7 +10,7 @@ const mode = ref<ThemeMode>('auto')
  * Composable for managing the application theme.
  *
  * Supports three modes: 'light', 'dark', and 'auto' (system default).
- * Persists the user's choice in localStorage.
+ * Persists the user's choice in browser storage.
  */
 export function useTheme(): {
   mode: Ref<ThemeMode>
@@ -20,8 +21,8 @@ export function useTheme(): {
   const systemPreference = usePreferredColorScheme()
   const isDark = ref(false)
 
-  // Load from localStorage on first call
-  const stored = localStorage.getItem('opencuria-theme') as ThemeMode | null
+  // Load the stored choice on first call
+  const stored = readStored(STORED.theme) as ThemeMode | null
   if (stored && ['light', 'dark', 'auto'].includes(stored)) {
     mode.value = stored
   }
@@ -46,7 +47,7 @@ export function useTheme(): {
 
   function setTheme(m: ThemeMode): void {
     mode.value = m
-    localStorage.setItem('opencuria-theme', m)
+    writeStored(STORED.theme, m)
   }
 
   function toggleTheme(): void {

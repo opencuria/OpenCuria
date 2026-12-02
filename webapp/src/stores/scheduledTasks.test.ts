@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_KEYS } from '@/lib/authStorage'
+import { STORED, writeStored } from '@/lib/browserStorage'
 import { useAuthStore } from '@/stores/auth'
 import { useScheduledTaskStore } from './scheduledTasks'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
@@ -40,7 +40,7 @@ const task = (id: string, when = '2026-10-05T10:00:00Z'): ScheduledTask => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
-  localStorage.setItem(AUTH_KEYS.activeOrganization, 'org-1')
+  writeStored(STORED.activeOrganization, 'org-1')
   setActivePinia(createPinia())
   const auth = useAuthStore()
   auth.activeOrganizationId = 'org-1'
