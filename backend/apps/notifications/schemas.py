@@ -69,9 +69,9 @@ class ActivityRowOut(Schema):
     """One run on the Live Activity: running, waiting or checked off."""
 
     sessionId: str  # noqa: N815 -- shared native widget wire format
-    workspaceId: str  # noqa: N815
+    workspaceId: str  # noqa: N815 -- native widget wire format
     title: str
-    workspaceName: str  # noqa: N815
+    workspaceName: str  # noqa: N815 -- native widget wire format
     phase: Literal[
         "running",
         "waiting_for_approval",
@@ -80,13 +80,13 @@ class ActivityRowOut(Schema):
         "error",
         "interrupted",
     ]
-    finishedAt: str | None  # noqa: N815
+    finishedAt: str | None  # noqa: N815 -- native widget wire format
 
 
 class ActivitySnapshotOut(Schema):
-    organizationId: str  # noqa: N815
-    deviceId: str  # noqa: N815
-    activeCount: int  # noqa: N815
-    finishedCount: int  # noqa: N815
+    organizationId: str  # noqa: N815 -- native widget wire format
+    deviceId: str  # noqa: N815 -- native widget wire format
+    activeCount: int  # noqa: N815 -- native widget wire format
+    finishedCount: int  # noqa: N815 -- native widget wire format
     activities: list[ActivityRowOut]
-    updatedAt: str  # noqa: N815
+    updatedAt: str  # noqa: N815 -- native widget wire format
