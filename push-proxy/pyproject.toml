@@ -1,16 +1,58 @@
-[project]
-name = "opencuria-push-proxy"
-version = "0.1.0"
-description = "End-to-end encrypted APNs/FCM relay for OpenCuria installations"
-requires-python = ">=3.10"
-license = { text = "AGPL-3.0-only" }
-
 [tool.ruff]
 extend = "../ruff.toml"
 target-version = "py310"
 
 [tool.ruff.lint.isort]
 known-first-party = ["push_proxy"]
+
+[tool.importlinter]
+# Architecture contracts, checked with `lint-imports` (import-linter).
+root_packages = ["push_proxy", "tests"]
+
+[[tool.importlinter.contracts]]
+# The relay's layers: the process entry point serves the Starlette app, the app
+# validates and admits requests, then seals handles and delivers through the
+# providers. Lower layers never reach up into request handling.
+name = "push-proxy layers"
+type = "layers"
+containers = ["push_proxy"]
+exhaustive = true
+layers = [
+  "__main__",
+  "app",
+  "schemas | ratelimit",
+  "handles | vapid | providers",
+  "config | encoding",
+]
+
+[[tool.importlinter.contracts]]
+# The relay never imports its tests.
+name = "push-proxy never imports tests"
+type = "forbidden"
+source_modules = ["push_proxy"]
+forbidden_modules = ["tests"]
+
+[[tool.importlinter.contracts]]
+# No import cycles between sibling modules at any depth.
+name = "push-proxy is acyclic"
+type = "acyclic_siblings"
+ancestors = ["push_proxy", "tests"]
+
+[tool.vulture]
+# Dead code in production modules (tests excluded, so code only tests use is
+# reported). Framework entry points: pydantic validators and model settings;
+# `cls` is the required first parameter of classmethod validators.
+paths = ["push_proxy"]
+min_confidence = 60
+ignore_decorators = ["@field_validator", "@model_validator"]
+ignore_names = ["model_config", "cls"]
+
+[tool.deptry]
+# Runtime dependencies are requirements.txt, test and lint tools
+# requirements-dev.txt (which includes requirements.txt first).
+requirements_files = ["requirements.txt"]
+requirements_files_dev = ["requirements-dev.txt"]
+known_first_party = ["push_proxy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -8,6 +8,8 @@ import os
 import structlog
 import uvicorn
 
+from push_proxy.app import create_app_from_env
+
 
 def main() -> None:
     """Serve on PORT; the app reads X-Forwarded-For from FORWARDED_ALLOW_IPS only."""
@@ -25,7 +27,7 @@ def main() -> None:
         wrapper_class=structlog.make_filtering_bound_logger(level),
     )
     uvicorn.run(
-        "push_proxy.app:create_app_from_env",
+        create_app_from_env,
         factory=True,
         host=os.environ.get("HOST", "0.0.0.0"),
         port=int(os.environ.get("PORT", "8080")),
