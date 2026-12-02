@@ -1,0 +1,555 @@
+/*
+ * Doubles shared by the MainScreen tests: native modules, stores, the chat
+ * controller and the session. Import this module before ./MainScreen so its
+ * jest.mock calls apply.
+ */
+import React from "react";
+import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
+import type { Workspace } from "@opencuria/client/types/workspaces";
+import { useSession } from "../state/session/SessionContext";
+import type { NotificationState } from "../notifications/controller";
+
+export const mockNotificationState: NotificationState = {
+  ready: false,
+  busy: false,
+  notifications: false,
+  liveActivities: false,
+  permissionGranted: false,
+  capabilities: null,
+  availability: null,
+  error: null,
+  target: null,
+};
+export const mockConsumeTarget = jest.fn(
+  (target?: NotificationState["target"]) => {
+    if (target && mockNotificationState.target !== target) return;
+    mockNotificationState.target = null;
+  },
+);
+const mockNotificationController = {
+  consumeTarget: mockConsumeTarget,
+  live: { available: false },
+};
+jest.mock(
+  "remend",
+  () => ({ __esModule: true, default: (markdown: string) => markdown }),
+  { virtual: true },
+);
+
+jest.mock("../notifications/NotificationContext", () => ({
+  useNotifications: () => ({
+    controller: mockNotificationController,
+    state: mockNotificationState,
+  }),
+}));
+jest.mock("../notifications/native", () => ({
+  setViewedNotificationSession: jest.fn(),
+}));
+export const mockSavedAccount = {
+  loadDrafts: jest.fn(),
+  saveDrafts: jest.fn(),
+  loadOverview: jest.fn(),
+  saveOverview: jest.fn(),
+  chats: jest.fn(),
+  loadChat: jest.fn(),
+  markOpened: jest.fn(),
+  saveChat: jest.fn(),
+  saveMedia: jest.fn(),
+  media: jest.fn(),
+};
+jest.mock("../offline/offlineStore", () => ({
+  offlineStore: () => ({ account: () => mockSavedAccount }),
+}));
+jest.mock("../offline/useSavedChatCleanup", () => ({
+  useSavedChatCleanup: jest.fn(),
+}));
+/** Dictation as the composer gets it; `useVoiceDictation` has its own tests. */
+const mockVoice = { recording: null, clips: [], notice: null };
+const mockUseVoiceDictation = jest.fn((_options: unknown) => mockVoice);
+jest.mock("../voice/useVoiceDictation", () => ({
+  useVoiceDictation: (options: unknown) => mockUseVoiceDictation(options),
+}));
+/** The composer's last draft handler, to type any text. */
+export const mockComposer: { onDraftChange?: (value: string) => void } = {};
+/** The props the transcript got last, to call its handlers directly. */
+export const mockTranscript: {
+  props?: {
+    resolveMedia?: ((path: string) => Promise<unknown>) & {
+      describe?: (path: string) => Promise<unknown>;
+    };
+    onFork?: unknown;
+    onEdit?: (message: unknown) => void;
+    editingMessageId?: string | null;
+    emptyContent?: React.ReactElement<{
+      providerConnected: boolean;
+      isAdmin: boolean;
+    }>;
+  };
+} = {};
+
+const listeners = new Set<() => void>();
+let snapshot = {
+  sessions: [] as never[],
+  messages: [] as never[],
+  todos: [] as never[],
+  permissions: [] as never[],
+  questions: [] as never[],
+  activeSessionId: null as string | null,
+  activeSession: null,
+  activeSessionLineage: [] as never[],
+  workspaceId: null as string | null,
+  loading: false,
+  error: null as string | null,
+  connected: true,
+  busy: false,
+};
+export const mockController = {
+  subscribe: jest.fn((listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }),
+  getSnapshot: jest.fn(() => snapshot),
+  dispose: jest.fn(),
+  newChat: jest.fn(async (workspaceId: string) => {
+    snapshot = {
+      ...snapshot,
+      workspaceId,
+      activeSessionId: null,
+      activeSession: null,
+    };
+    listeners.forEach((listener) => listener());
+  }),
+  openWorkspace: jest.fn().mockResolvedValue(undefined),
+  openSession: jest.fn().mockResolvedValue(undefined),
+  refresh: jest.fn().mockResolvedValue(undefined),
+  send: jest.fn().mockResolvedValue({ mode: "build" }),
+  abort: jest.fn().mockResolvedValue(null),
+  edit: jest.fn().mockResolvedValue({}),
+  fork: jest.fn().mockResolvedValue(null),
+  requestPartDetail: jest.fn().mockResolvedValue({}),
+  resolvePermission: jest.fn().mockResolvedValue(undefined),
+  resolveQuestion: jest.fn().mockResolvedValue(undefined),
+  rename: jest.fn().mockResolvedValue({}),
+  delete: jest.fn().mockResolvedValue(undefined),
+  steer: jest.fn().mockResolvedValue(undefined),
+  stop: jest.fn().mockResolvedValue([]),
+  withdrawSteer: jest.fn().mockResolvedValue(null),
+  schedule: jest.fn().mockResolvedValue({}),
+  reschedule: jest.fn().mockResolvedValue(undefined),
+  withdrawScheduled: jest.fn().mockResolvedValue(null),
+  sendScheduledNow: jest.fn().mockResolvedValue(undefined),
+  dismissError: jest.fn(),
+  previewPrompt: jest.fn(() => jest.fn()),
+};
+export const mockUseSession = useSession as jest.MockedFunction<
+  typeof useSession
+>;
+
+jest.mock("expo-video", () => ({
+  VideoView: () => null,
+  useVideoPlayer: () => ({ play: jest.fn() }),
+}));
+jest.mock("react-native-safe-area-context", () => ({
+  ...jest.requireActual("react-native-safe-area-context"),
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+jest.mock(
+  "lucide-react-native",
+  () => new Proxy({}, { get: () => () => null }),
+);
+jest.mock("../state/chat/chatController", () => ({
+  ChatController: jest.fn(() => mockController),
+}));
+jest.mock("../state/session/SessionContext", () => ({
+  ...jest.requireActual("../state/session/SessionContext"),
+  useSession: jest.fn(),
+}));
+function mockComponents() {
+  const ReactRuntime = require("react") as typeof React;
+  const { Pressable, Text, View } =
+    require("react-native") as typeof import("react-native");
+  return {
+    ChatComposer: function MockComposer(props: {
+      draft: string;
+      settings?: { model?: string; effort?: string };
+      workspace?: { name: string };
+      placeholder?: string;
+      disabled?: boolean;
+      canSend?: boolean;
+      missingModel?: boolean;
+      onDraftChange: (value: string) => void;
+      onSend: (value: {
+        text: string;
+        skillIds: string[];
+        attachments: [];
+      }) => Promise<void>;
+      onSchedule?: (
+        value: { text: string; skillIds: string[]; attachments: [] },
+        sendAt: Date,
+      ) => Promise<void>;
+      onStop?: () => Promise<void>;
+      steering?: boolean;
+      queue?: { onEdit: (id: string) => Promise<void> };
+      voice?: unknown;
+    }) {
+      mockComposer.onDraftChange = props.onDraftChange;
+      return ReactRuntime.createElement(
+        View,
+        null,
+        props.workspace
+          ? ReactRuntime.createElement(
+              Text,
+              { testID: "composer-workspace" },
+              props.workspace.name,
+            )
+          : null,
+        ReactRuntime.createElement(
+          Text,
+          { testID: "composer-draft" },
+          props.draft,
+        ),
+        ReactRuntime.createElement(
+          Text,
+          { testID: "chat-settings" },
+          `${props.settings?.model ?? ""}|${props.settings?.effort ?? ""}`,
+        ),
+        ReactRuntime.createElement(
+          Text,
+          { testID: "composer-state" },
+          `${props.placeholder ?? ""}|${props.disabled ? "disabled" : "ready"}`,
+        ),
+        ReactRuntime.createElement(
+          Text,
+          { testID: "composer-send" },
+          props.canSend === false
+            ? "no-send"
+            : props.missingModel
+              ? "needs-model"
+              : "send",
+        ),
+        ReactRuntime.createElement(
+          Pressable,
+          {
+            accessibilityRole: "button",
+            testID: "test-send",
+            onPress: () => {
+              // The real composer takes a rejected send back into the field.
+              void Promise.resolve(
+                props.onSend({
+                  text: "hello from mobile",
+                  skillIds: [],
+                  attachments: [],
+                }),
+              ).catch(() => undefined);
+            },
+          },
+          ReactRuntime.createElement(Text, null, "Send"),
+        ),
+        ReactRuntime.createElement(
+          Text,
+          { testID: "composer-steering" },
+          props.steering ? "steering" : "idle",
+        ),
+        ReactRuntime.createElement(Pressable, {
+          testID: "test-schedule",
+          onPress: () => {
+            void props.onSchedule?.(
+              { text: "later please", skillIds: [], attachments: [] },
+              new Date("2099-01-02T08:00:00.000Z"),
+            );
+          },
+        }),
+        ReactRuntime.createElement(Pressable, {
+          testID: "test-stop",
+          onPress: () => {
+            void props.onStop?.();
+          },
+        }),
+        ReactRuntime.createElement(Pressable, {
+          testID: "test-queue-edit",
+          onPress: () => {
+            void props.queue?.onEdit("later-1");
+          },
+        }),
+      );
+    },
+    ChatLayout: ({
+      children,
+      composer,
+      overlay,
+    }: {
+      children: React.ReactNode;
+      composer?: React.ReactNode;
+      overlay?: React.ReactNode;
+    }) =>
+      ReactRuntime.createElement(
+        View,
+        { testID: "chat-layout" },
+        children,
+        composer,
+        overlay,
+      ),
+    ChatMessages: (props: {
+      loading?: boolean;
+      emptyText?: string;
+      emptyContent?: React.ReactElement;
+      resolveMedia?: (path: string) => Promise<unknown>;
+      messages: { content: string }[];
+      onEdit?: (message: unknown) => void;
+      editingMessageId?: string | null;
+      onPullUpAtEnd?: () => void;
+      onOpenFile: (path: string) => void;
+    }) => {
+      mockTranscript.props = props;
+      return ReactRuntime.createElement(
+        View,
+        null,
+        ReactRuntime.createElement(
+          Text,
+          { testID: "transcript-state" },
+          props.loading
+            ? "Loading chat"
+            : props.messages.map((item) => item.content).join("\n") ||
+                (props.emptyText ?? "Empty chat"),
+        ),
+        props.onPullUpAtEnd
+          ? ReactRuntime.createElement(Pressable, {
+              testID: "test-pull-up",
+              onPress: props.onPullUpAtEnd,
+            })
+          : null,
+        ReactRuntime.createElement(Pressable, {
+          testID: "test-file-link",
+          onPress: () => props.onOpenFile("/workspace/index.ts"),
+        }),
+      );
+    },
+  };
+}
+jest.mock("../components/composer/ChatComposer", () => ({
+  ChatComposer: mockComponents().ChatComposer,
+}));
+jest.mock("../components/ChatLayout", () => ({
+  ...jest.requireActual("../components/ChatLayout"),
+  ChatLayout: mockComponents().ChatLayout,
+}));
+jest.mock("../components/messages/ChatMessages", () => ({
+  ChatMessages: mockComponents().ChatMessages,
+}));
+jest.mock("../tools/WorkspaceToolsSheet", () => {
+  const ReactRuntime = require("react") as typeof React;
+  const { Text } = require("react-native") as typeof import("react-native");
+  return {
+    WorkspaceToolsSheet: (props: {
+      visible: boolean;
+      workspaceName: string;
+    }) =>
+      props.visible
+        ? ReactRuntime.createElement(
+            Text,
+            { testID: "workspace-tools-sheet" },
+            props.workspaceName,
+          )
+        : null,
+  };
+});
+jest.mock("../tools/git/gitController", () => ({
+  releaseGitControllers: jest.fn(),
+}));
+jest.mock("../tools/terminal/terminalSession", () => ({
+  releaseTerminalSessions: jest.fn(),
+}));
+jest.mock("../platform/media", () => ({
+  MediaCache: jest.fn().mockImplementation(() => ({
+    dispose: jest.fn(),
+    describe: jest.fn().mockResolvedValue({ size: 1024, thumbnailUrl: "" }),
+    resolvePinned: jest.fn(),
+    openFile: jest.fn(),
+    saveAttachment: jest.fn(),
+  })),
+}));
+jest.mock("../platform/pickers", () => ({
+  clearPickedPhotoCache: jest.fn(),
+  pickDocuments: jest.fn().mockResolvedValue([]),
+  pickPhoto: jest.fn().mockResolvedValue([]),
+  uploadAttachments: jest.fn().mockResolvedValue([]),
+}));
+
+export const runningWorkspace: Workspace = {
+  id: "workspace-a",
+  name: "Ready workspace",
+  status: "running",
+  runner_id: "runner",
+  active_operation: null,
+  runner_online: true,
+  has_active_session: false,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+};
+export const nativeModel: ProviderModel = {
+  id: "native-model",
+  name: "Native model",
+  provider: "test",
+  reasoning_efforts: ["low", "medium"],
+  default_effort: "medium",
+  supports_tools: true,
+  context_length: 32000,
+  max_output_tokens: 4000,
+};
+
+export function mockClient() {
+  const harness = {
+    listEngines: jest.fn().mockResolvedValue([
+      {
+        id: "native",
+        name: "OpenCuria",
+        default_model: null,
+        default_effort: null,
+        connected: true,
+        modes: ["build", "plan"],
+      },
+    ]),
+    listEngineModels: jest.fn(async (engine: string) => {
+      if (engine === "native") return [nativeModel];
+      throw new Error("Catalog unavailable");
+    }),
+    listAgentConfigs: jest.fn().mockResolvedValue([
+      {
+        agent: "build",
+        mode: "build",
+        model: "unavailable-default",
+        effort: "high",
+      },
+    ]),
+    listRecentModels: jest.fn().mockResolvedValue([]),
+    saveRecentModel: jest.fn().mockResolvedValue({
+      model: "native-model",
+      effort: "medium",
+      last_used_at: "now",
+    }),
+    markRead: jest.fn().mockResolvedValue(undefined),
+    listSessions: jest.fn().mockResolvedValue([{ id: "notified-session" }]),
+    markUnread: jest.fn().mockResolvedValue(undefined),
+    deleteSession: jest.fn().mockResolvedValue(undefined),
+  };
+  return {
+    runners: { list: jest.fn().mockResolvedValue([]) },
+    plugins: { list: jest.fn().mockResolvedValue([]) },
+    credentials: { list: jest.fn().mockResolvedValue([]) },
+    images: {
+      listCaptured: jest.fn().mockResolvedValue([]),
+      listDefinitions: jest.fn().mockResolvedValue([]),
+      listRunnerBuilds: jest.fn().mockResolvedValue([]),
+      createWorkspace: jest.fn(),
+    },
+    api: { baseUrl: "https://curia.example/api/v1" },
+    realtime: {
+      isConnected: true,
+      subscribeWorkspace: jest.fn(() => jest.fn()),
+      on: jest.fn(() => jest.fn()),
+      onReconnect: jest.fn(() => jest.fn()),
+    },
+    harness,
+    workspaces: {
+      list: jest.fn().mockResolvedValue([runningWorkspace]),
+      get: jest.fn().mockResolvedValue(runningWorkspace),
+    },
+    conversations: { list: jest.fn().mockResolvedValue([]) },
+    skills: { list: jest.fn().mockResolvedValue([]) },
+    scheduledTasks: {
+      list: jest.fn().mockResolvedValue([]),
+      runs: jest.fn().mockResolvedValue([]),
+      create: jest.fn(),
+    },
+    files: {
+      findFiles: jest.fn().mockResolvedValue({ paths: [] }),
+      readBytes: jest.fn().mockResolvedValue({
+        link: { size: 18 },
+        bytes: new TextEncoder().encode("const answer = 42;"),
+        truncated: false,
+      }),
+    },
+  };
+}
+
+/** Replaces fields of the chat snapshot and notifies its subscribers. */
+export function publishSnapshot(patch: Partial<typeof snapshot>): void {
+  snapshot = { ...snapshot, ...patch };
+  listeners.forEach((listener) => listener());
+}
+
+/** Restores every double to an empty, connected chat before a test. */
+export function resetMainScreenMocks(): void {
+  mockNotificationState.target = null;
+  jest.clearAllMocks();
+  listeners.clear();
+  mockTranscript.props = undefined;
+  mockSavedAccount.loadDrafts.mockResolvedValue([]);
+  mockSavedAccount.saveDrafts.mockResolvedValue(undefined);
+  mockSavedAccount.loadOverview.mockResolvedValue(null);
+  mockSavedAccount.saveOverview.mockResolvedValue(undefined);
+  mockSavedAccount.chats.mockResolvedValue([]);
+  mockSavedAccount.loadChat.mockResolvedValue(null);
+  mockSavedAccount.markOpened.mockResolvedValue(undefined);
+  mockSavedAccount.saveChat.mockResolvedValue(undefined);
+  mockSavedAccount.saveMedia.mockResolvedValue(undefined);
+  mockSavedAccount.media.mockResolvedValue(null);
+  snapshot = {
+    sessions: [],
+    messages: [],
+    todos: [],
+    permissions: [],
+    questions: [],
+    activeSessionId: null,
+    activeSession: null,
+    activeSessionLineage: [],
+    workspaceId: null,
+    loading: false,
+    error: null,
+    connected: true,
+    busy: false,
+  };
+  mockController.newChat.mockImplementation(async (workspaceId: string) => {
+    snapshot = {
+      ...snapshot,
+      workspaceId,
+      activeSessionId: null,
+      activeSession: null,
+      busy: false,
+    };
+    listeners.forEach((listener) => listener());
+  });
+  mockController.send.mockResolvedValue({ mode: "build" });
+}
+
+export function sessionValue(client: ReturnType<typeof mockClient>) {
+  return {
+    booting: false,
+    session: {
+      serverUrl: "https://curia.example",
+      accessToken: "a",
+      refreshToken: "r",
+      organizationId: "org-a",
+    },
+    client: client as never,
+    user: {
+      id: 1,
+      email: "user@example.test",
+      first_name: "User",
+      last_name: "",
+      organizations: [],
+    },
+    organizations: [],
+    error: null,
+    sessionExpired: false,
+    offline: false,
+    reconnecting: false,
+    login: jest.fn(),
+    retry: jest.fn(),
+    signOut: jest.fn(),
+    selectOrganization: jest.fn(),
+    clearError: jest.fn(),
+    registerResource: jest.fn(() => jest.fn()),
+    registerForegroundRefresh: jest.fn(() => jest.fn()),
+  };
+}
