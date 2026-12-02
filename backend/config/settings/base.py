@@ -68,6 +68,8 @@ INSTALLED_APPS = [
     "apps.mobile_apps",
     "apps.workspace_files",
     "apps.licensing",
+    # Composition root: process entry points (management commands) wiring the apps
+    "config",
 ]
 
 MIDDLEWARE = [
