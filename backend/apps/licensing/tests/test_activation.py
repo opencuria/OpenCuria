@@ -116,3 +116,19 @@ def test_unknown_activation_results_are_ignored(service, runner, member, activat
     assert workspace.status == WorkspaceStatus.RUNNING
     row = _row(workspace)
     assert (row.activation_status, row.checked_at) == ("pending", None)
+
+
+def test_unreadable_product_key_activates_nothing(
+    runner, admin, member, licenses, admission
+):
+    """A key encrypted under another key (or corrupted) never blocks the boot."""
+    licenses.add_key(
+        org_id=runner.organization_id, user=admin, product_key=product_key(8)
+    )
+    keyed = create(runner, member)
+    held = _row(keyed).product_key
+    assert held is not None
+    held.encrypted_key = "not-a-fernet-token"
+    held.save(update_fields=["encrypted_key"])
+
+    assert admission.activation_payload(keyed) == {"mode": "none"}

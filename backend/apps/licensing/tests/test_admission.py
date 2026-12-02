@@ -47,6 +47,10 @@ def _row(workspace) -> WindowsWorkspaceLicense | None:
     return WindowsWorkspaceLicense.objects.filter(workspace=workspace).first()
 
 
+def _held(workspace) -> WindowsWorkspaceLicense:
+    return WindowsWorkspaceLicense.objects.get(workspace=workspace)
+
+
 def _grant(licenses, organization, admin, user, seats: int = 5) -> None:
     licenses.update_policy(
         org_id=organization.id, user=admin, changes={"user_license_seats": seats}
@@ -75,13 +79,13 @@ def test_per_device_create_takes_oldest_key_with_a_free_seat(
 
     first, second, third = (create(runner, member) for _ in range(3))
 
-    assert [_row(ws).product_key_id for ws in (first, second, third)] == [
+    assert [_held(ws).product_key_id for ws in (first, second, third)] == [
         older.id,
         newer.id,
         newer.id,
     ]
-    assert {_row(ws).kind for ws in (first, second, third)} == {"device_key"}
-    assert {_row(ws).activation_status for ws in (first, second, third)} == {"pending"}
+    assert {_held(ws).kind for ws in (first, second, third)} == {"device_key"}
+    assert {_held(ws).activation_status for ws in (first, second, third)} == {"pending"}
     before = Workspace.objects.count()
     with pytest.raises(ConflictError) as error:
         create(runner, member)
@@ -110,13 +114,13 @@ def test_per_user_create_requires_an_owner_license(runner, admin, member, licens
     )
 
     _grant(licenses, runner.organization, admin, member)
-    row = _row(create(runner, member))
+    row = _held(create(runner, member))
     assert (row.kind, row.product_key_id) == ("user", None)
 
 
 def test_unlicensed_create(runner, member):
     _policy(runner.organization, mode="unlicensed")
-    row = _row(create(runner, member))
+    row = _held(create(runner, member))
     assert (row.kind, row.product_key_id) == ("unlicensed", None)
 
 
@@ -130,7 +134,7 @@ def test_running_cap_on_create(runner, member):
         "The maximum number of running Windows workspaces is reached."
     )
     settle(first, WorkspaceStatus.STOPPED)
-    assert _row(create(runner, member)).kind == "unlicensed"
+    assert _held(create(runner, member)).kind == "unlicensed"
 
 
 def test_device_seat_always_starts_after_a_mode_change(runner, admin, member, licenses):
@@ -142,7 +146,7 @@ def test_device_seat_always_starts_after_a_mode_change(runner, admin, member, li
 
     start(workspace)
 
-    row = _row(workspace)
+    row = _held(workspace)
     assert (row.kind, row.product_key_id) == ("device_key", key.id)
 
 
@@ -158,13 +162,13 @@ def test_unlicensed_workspace_takes_a_seat_when_started_in_per_device_mode(
     with pytest.raises(ConflictError) as error:
         start(workspace)
     assert error.value.code == "windows_license_unavailable"
-    assert _row(workspace).kind == "unlicensed"
+    assert _held(workspace).kind == "unlicensed"
     assert not Task.objects.filter(workspace=workspace, type="resume_workspace")
 
     key = _key(licenses, runner.organization, admin, 1)
     start(workspace)
 
-    row = _row(workspace)
+    row = _held(workspace)
     assert (row.kind, row.product_key_id) == ("device_key", key.id)
     # A new license needs a new activation.
     assert (row.activation_status, row.activation_code) == ("pending", "")
@@ -181,7 +185,7 @@ def test_revoked_owner_keeps_running_but_cannot_start_again(
 
     workspace.refresh_from_db()
     assert workspace.status == WorkspaceStatus.RUNNING
-    assert _row(workspace).kind == "user"
+    assert _held(workspace).kind == "user"
     settle(workspace, WorkspaceStatus.STOPPED)
     with pytest.raises(ConflictError) as error:
         start(workspace)
@@ -198,7 +202,7 @@ def test_per_user_start_converts_an_unlicensed_workspace(
 
     start(workspace)
 
-    assert _row(workspace).kind == "user"
+    assert _held(workspace).kind == "user"
 
 
 def test_running_cap_on_start_counts_starting_workspaces(runner, member):
@@ -229,7 +233,7 @@ def test_workspace_without_a_row_is_admitted_like_a_create(
 
     start(rowless)
 
-    assert _row(rowless).product_key_id == key.id
+    assert _held(rowless).product_key_id == key.id
 
 
 def test_recreate_keeps_the_license_of_the_workspace(
@@ -244,11 +248,11 @@ def test_recreate_keeps_the_license_of_the_workspace(
 
     RecreateService.allocate(
         workspace.id,
-        workspace.base_image_instance_id,
+        workspace.base_image_instance.pk,
         has_busy_agent=lambda _: False,
     )
 
-    assert _row(workspace).kind == "user"
+    assert _held(workspace).kind == "user"
 
 
 def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
@@ -262,7 +266,7 @@ def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
     for check in (
         admission.preflight_recreate,
         lambda ws: RecreateService.allocate(
-            ws.id, ws.base_image_instance_id, has_busy_agent=lambda _: False
+            ws.id, ws.base_image_instance.pk, has_busy_agent=lambda _: False
         ),
     ):
         with pytest.raises(ConflictError) as error:
@@ -271,7 +275,7 @@ def test_recreate_checks_the_running_cap_only_for_a_stopped_workspace(
 
     admission.preflight_recreate(running)
     RecreateService.allocate(
-        running.id, running.base_image_instance_id, has_busy_agent=lambda _: False
+        running.id, running.base_image_instance.pk, has_busy_agent=lambda _: False
     )
     # The reset keeps the slot while the old guest is gone and the new one boots.
     Workspace.objects.filter(pk=running.pk).update(status=WorkspaceStatus.STOPPED)

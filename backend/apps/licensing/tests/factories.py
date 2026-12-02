@@ -57,7 +57,7 @@ def create(
         },
         runner=runner,
         user=owner,
-        organization_id=runner.organization_id,
+        organization_id=runner.organization.id,
         credentials=[],
         plugin_ids=[],
         task_id=uuid.uuid4(),

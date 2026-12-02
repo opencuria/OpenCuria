@@ -13,9 +13,10 @@ check passed.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Protocol
 
 import structlog
+from cryptography.fernet import InvalidToken
 from django.utils import timezone
 
 from apps.licensing.models import (
@@ -45,8 +46,48 @@ REPORTED_STATUSES = {
 }
 
 
-def is_windows(workspace: Any) -> bool:
-    """Whether the workspace runs a Windows guest."""
+class LicensedRunner(Protocol):
+    """The runner of a licensed workspace: only its organization matters."""
+
+    @property
+    def organization_id(self) -> uuid.UUID:
+        """The organization that owns the runner."""
+        ...
+
+
+class LicensedWorkspace(Protocol):
+    """What admission reads of a runners ``Workspace``.
+
+    Licensing sits below the runners app and never imports its models.
+    """
+
+    @property
+    def id(self) -> uuid.UUID:
+        """The workspace id (the license row's key)."""
+        ...
+
+    @property
+    def runner(self) -> LicensedRunner:
+        """The runner the workspace runs on."""
+        ...
+
+    @property
+    def created_by_id(self) -> int | None:
+        """The owner, whose user license the per-user mode checks."""
+        ...
+
+    @property
+    def status(self) -> str:
+        """The lifecycle status (``WorkspaceStatus``)."""
+        ...
+
+
+def is_windows(workspace: object) -> bool:
+    """Whether the workspace runs a Windows guest.
+
+    ``Workspace.guest_os`` reads the base image, which may be missing; such a
+    workspace is not Windows.
+    """
     return normalize_guest_os(getattr(workspace, "guest_os", None)) == WINDOWS
 
 
@@ -59,7 +100,7 @@ class WindowsLicenseAdmission:
         self.users = WindowsUserLicenseRepository
         self.workspaces = WindowsWorkspaceLicenseRepository
 
-    def admit(self, workspace: Any) -> None:
+    def admit(self, workspace: LicensedWorkspace) -> None:
         """Admit a Windows workspace to boot and store the license it boots with.
 
         Covers create, clone, start and start retries. The caller holds the
@@ -72,7 +113,7 @@ class WindowsLicenseAdmission:
         held = self.workspaces.get(workspace.id, lock=True)
         self._admit_locked(workspace, policy, held)
 
-    def admit_recreate(self, workspace: Any) -> None:
+    def admit_recreate(self, workspace: LicensedWorkspace) -> None:
         """Admit a reset, update or capture replacement of the same workspace.
 
         The workspace identity stays, so it keeps its license row (an image
@@ -87,12 +128,12 @@ class WindowsLicenseAdmission:
         held = self.workspaces.get(workspace.id, lock=True)
         if held is None:
             self._admit_locked(workspace, policy, held)
-        elif workspace.status != WorkspaceStatus.RUNNING:
+        elif workspace.status != WorkspaceStatus.RUNNING.value:
             self._check_running_cap(policy, organization_id, workspace.id)
 
     def _admit_locked(
         self,
-        workspace: Any,
+        workspace: LicensedWorkspace,
         policy: WindowsLicensePolicy,
         held: WindowsWorkspaceLicense | None,
     ) -> None:
@@ -120,7 +161,7 @@ class WindowsLicenseAdmission:
         *,
         organization_id: uuid.UUID,
         guest_os: str | None,
-        owner_id: Any,
+        owner_id: int | None,
         workspace_id: uuid.UUID | None = None,
     ) -> None:
         """Reject an admission early, without locks or writes.
@@ -140,7 +181,7 @@ class WindowsLicenseAdmission:
         )
         self._check_running_cap(policy, organization_id, workspace_id)
 
-    def preflight_workspace(self, workspace: Any) -> None:
+    def preflight_workspace(self, workspace: LicensedWorkspace) -> None:
         """Reject starting an existing workspace early (see :meth:`preflight`)."""
         self.preflight(
             organization_id=workspace.runner.organization_id,
@@ -149,13 +190,13 @@ class WindowsLicenseAdmission:
             workspace_id=workspace.id,
         )
 
-    def preflight_recreate(self, workspace: Any) -> None:
+    def preflight_recreate(self, workspace: LicensedWorkspace) -> None:
         """Reject a recreate early (see :meth:`admit_recreate`), without locks."""
         if not is_windows(workspace):
             return
         if self.workspaces.get(workspace.id) is None:
             self.preflight_workspace(workspace)
-        elif workspace.status != WorkspaceStatus.RUNNING:
+        elif workspace.status != WorkspaceStatus.RUNNING.value:
             organization_id = workspace.runner.organization_id
             self._check_running_cap(
                 self.policies.current(organization_id), organization_id, workspace.id
@@ -166,7 +207,7 @@ class WindowsLicenseAdmission:
         policy: WindowsLicensePolicy,
         *,
         organization_id: uuid.UUID,
-        owner_id: Any,
+        owner_id: int | None,
         held: WindowsWorkspaceLicense | None,
         lock: bool,
     ) -> tuple[str, uuid.UUID | None]:
@@ -219,7 +260,7 @@ class WindowsLicenseAdmission:
 
     # -- Activation ------------------------------------------------------------
 
-    def activation_payload(self, workspace: Any) -> dict[str, str] | None:
+    def activation_payload(self, workspace: LicensedWorkspace) -> dict[str, str] | None:
         """Return the secret activation input of a delivery; None for Linux.
 
         The product key is decrypted here and must never be persisted or
@@ -233,9 +274,10 @@ class WindowsLicenseAdmission:
         if row.kind == WindowsLicenseKind.USER:
             policy = self.policies.current(workspace.runner.organization_id)
             return {"mode": "kms", "kms_host": policy.kms_host}
-        try:
-            product_key = decrypt_value(row.product_key.encrypted_key)
-        except Exception:  # noqa: BLE001 -- a broken key must not block lifecycle
+        product_key = _readable_key(row)
+        if product_key is None:
+            # A broken key must not block the lifecycle; the guest stays
+            # unactivated and admins see the failed activation.
             logger.error(
                 "windows_product_key_unreadable",
                 workspace_id=str(workspace.id),
@@ -244,12 +286,12 @@ class WindowsLicenseAdmission:
             return {"mode": "none"}
         return {"mode": "key", "product_key": product_key}
 
-    def record_activation(self, workspace_id: uuid.UUID, result: Any) -> None:
+    def record_activation(self, workspace_id: uuid.UUID, result: object) -> None:
         """Store an activation result reported by the runner; ignore bad input."""
         if not isinstance(result, dict):
             return
         status = result.get("status")
-        if status not in REPORTED_STATUSES:
+        if not isinstance(status, str) or status not in REPORTED_STATUSES:
             logger.warning(
                 "windows_activation_status_ignored",
                 workspace_id=str(workspace_id),
@@ -276,3 +318,14 @@ class WindowsLicenseAdmission:
             }
             for workspace_id, row in self.workspaces.states_many(workspace_ids).items()
         }
+
+
+def _readable_key(row: WindowsWorkspaceLicense) -> str | None:
+    """Decrypt the row's product key; None when it is missing or unreadable."""
+    if row.product_key is None:
+        return None
+    try:
+        return decrypt_value(row.product_key.encrypted_key)
+    except (InvalidToken, ValueError, TypeError):
+        # Wrong or rotated encryption key, or a corrupted ciphertext.
+        return None

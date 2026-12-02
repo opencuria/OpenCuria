@@ -89,7 +89,7 @@ def test_unconfirmed_delete_keeps_the_seat(service, runner, member, seat):
 def test_recreate_removal_keeps_the_seat(service, runner, member, seat):
     workspace = settle(create(runner, member), WorkspaceStatus.STOPPED)
     _, remove, _ = RecreateService.allocate(
-        workspace.id, workspace.base_image_instance_id, has_busy_agent=lambda _: False
+        workspace.id, workspace.base_image_instance.pk, has_busy_agent=lambda _: False
     )
 
     assert _remove_result(service, runner, workspace, remove, "deleted")

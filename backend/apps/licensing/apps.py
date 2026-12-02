@@ -1,3 +1,5 @@
+"""Django app configuration for the licensing app."""
+
 from __future__ import annotations
 
 from django.apps import AppConfig

@@ -10,14 +10,15 @@ graph → policy row → key rows).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Any
+from typing import TypedDict, Unpack
 
 from django.db import connection, transaction
 from django.db.models import Count, F, Q
 
+from apps.accounts.models import User
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 from .models import (
@@ -42,6 +43,34 @@ _RUNNING = Q(
         WorkspaceOperation.UPDATING,
     ]
 )
+
+
+class PolicyValues(TypedDict, total=False):
+    """Validated policy fields to store; absent fields stay unchanged."""
+
+    mode: str
+    kms_host: str
+    user_license_seats: int
+    max_running: int | None
+
+
+class NewProductKey(TypedDict):
+    """Fields of a product key to insert; the key is already encrypted."""
+
+    organization_id: uuid.UUID
+    label: str
+    encrypted_key: str
+    key_suffix: str
+    fingerprint: str
+    seats: int
+    created_by: User
+
+
+class ProductKeyValues(TypedDict, total=False):
+    """Validated label/seat changes of a product key."""
+
+    label: str
+    seats: int
 
 
 class WindowsLicensePolicyRepository:
@@ -70,13 +99,17 @@ class WindowsLicensePolicyRepository:
 
     @staticmethod
     @contextmanager
-    def locked(organization_id: uuid.UUID) -> Iterator[WindowsLicensePolicy]:
+    def locked(
+        organization_id: uuid.UUID,
+    ) -> Generator[WindowsLicensePolicy]:
         """Hold the policy lock for an admin edit until it commits or rolls back."""
         with transaction.atomic():
             yield WindowsLicensePolicyRepository.lock(organization_id)
 
     @staticmethod
-    def update(policy: WindowsLicensePolicy, **fields: Any) -> WindowsLicensePolicy:
+    def update(
+        policy: WindowsLicensePolicy, **fields: Unpack[PolicyValues]
+    ) -> WindowsLicensePolicy:
         """Persist validated policy fields."""
         for name, value in fields.items():
             setattr(policy, name, value)
@@ -88,13 +121,17 @@ class WindowsProductKeyRepository:
     """Product keys of an organization and their seat usage."""
 
     @staticmethod
-    def list_for_org(organization_id: uuid.UUID) -> list[WindowsProductKey]:
-        """Return keys oldest first, annotated with ``used_seats``."""
-        return list(
-            WindowsProductKey.objects.filter(organization_id=organization_id)
-            .annotate(used_seats=Count("assignments"))
-            .order_by("created_at", "id")
+    def list_for_org(
+        organization_id: uuid.UUID,
+    ) -> list[tuple[WindowsProductKey, int]]:
+        """Return keys oldest first, each with its number of used seats."""
+        keys = list(
+            WindowsProductKey.objects.filter(organization_id=organization_id).order_by(
+                "created_at", "id"
+            )
         )
+        used = WindowsProductKeyRepository.used_seats_many([key.id for key in keys])
+        return [(key, used.get(key.id, 0)) for key in keys]
 
     @staticmethod
     def get_for_org(
@@ -147,12 +184,14 @@ class WindowsProductKeyRepository:
         ).exists()
 
     @staticmethod
-    def create(**fields: Any) -> WindowsProductKey:
+    def create(**fields: Unpack[NewProductKey]) -> WindowsProductKey:
         """Persist a new key (the caller encrypts it)."""
         return WindowsProductKey.objects.create(**fields)
 
     @staticmethod
-    def update(key: WindowsProductKey, **fields: Any) -> WindowsProductKey:
+    def update(
+        key: WindowsProductKey, **fields: Unpack[ProductKeyValues]
+    ) -> WindowsProductKey:
         """Persist validated label/seat changes."""
         for name, value in fields.items():
             setattr(key, name, value)
@@ -170,7 +209,7 @@ class WindowsUserLicenseRepository:
     """Users licensed for Windows in an organization (per-user model)."""
 
     @staticmethod
-    def has(organization_id: uuid.UUID, user_id: Any) -> bool:
+    def has(organization_id: uuid.UUID, user_id: int) -> bool:
         """Whether the user holds a Windows license in the organization."""
         return WindowsUserLicense.objects.filter(
             organization_id=organization_id, user_id=user_id
@@ -184,7 +223,7 @@ class WindowsUserLicenseRepository:
         ).count()
 
     @staticmethod
-    def licensed_users(organization_id: uuid.UUID) -> list[Any]:
+    def licensed_users(organization_id: uuid.UUID) -> list[User]:
         """Return the licensed users of the organization."""
         return [
             grant.user
@@ -194,7 +233,7 @@ class WindowsUserLicenseRepository:
         ]
 
     @staticmethod
-    def grant(organization_id: uuid.UUID, user_id: Any, *, created_by: Any) -> None:
+    def grant(organization_id: uuid.UUID, user_id: int, *, created_by: User) -> None:
         """Grant a license; granting twice keeps the first grant."""
         WindowsUserLicense.objects.get_or_create(
             organization_id=organization_id,
@@ -203,7 +242,7 @@ class WindowsUserLicenseRepository:
         )
 
     @staticmethod
-    def revoke(organization_id: uuid.UUID, user_id: Any) -> bool:
+    def revoke(organization_id: uuid.UUID, user_id: int) -> bool:
         """Revoke a license; return whether one existed."""
         deleted, _ = WindowsUserLicense.objects.filter(
             organization_id=organization_id, user_id=user_id

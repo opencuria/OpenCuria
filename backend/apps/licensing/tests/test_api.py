@@ -46,7 +46,9 @@ class Api:
         }
         self.client = Client()
 
-    def __call__(self, method: str, path: str = "", body: dict | None = None):
+    def __call__(
+        self, method: str, path: str = "", body: dict[str, object] | None = None
+    ):
         return getattr(self.client, method)(
             self.base + path,
             data=json.dumps(body) if body is not None else None,
@@ -60,7 +62,7 @@ def api(admin, organization) -> Api:
     return Api(admin, organization, READ_WRITE)
 
 
-def _add_key(api: Api, number: int = 1, **body) -> dict:
+def _add_key(api: Api, number: int = 1, **body: object) -> dict[str, object]:
     response = api("post", "keys/", {"product_key": product_key(number), **body})
     assert response.status_code == 201, response.content
     return response.json()

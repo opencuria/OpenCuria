@@ -20,14 +20,17 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TypedDict
 
 import structlog
 
+from apps.accounts.models import User
 from apps.licensing.models import (
     WindowsLicenseMode,
 )
 from apps.licensing.repositories import (
+    PolicyValues,
+    ProductKeyValues,
     WindowsLicensePolicyRepository,
     WindowsProductKeyRepository,
     WindowsUserLicenseRepository,
@@ -99,6 +102,34 @@ def _invalid_kms_host() -> LicensingValidationError:
     )
 
 
+class PolicyChanges(TypedDict, total=False):
+    """A partial policy update as sent by an admin.
+
+    ``None`` leaves ``mode`` and ``user_license_seats`` unchanged; a present
+    ``kms_host: None`` clears the host and ``max_running: None`` the cap.
+    """
+
+    mode: str | None
+    kms_host: str | None
+    user_license_seats: int | None
+    max_running: int | None
+
+
+class KeyChanges(TypedDict, total=False):
+    """A label/seat change of a product key; ``None`` leaves a field unchanged."""
+
+    label: str | None
+    seats: int | None
+
+
+class LicenseMember(TypedDict):
+    """A member (or former member holding a license) in the admin view."""
+
+    user_id: str
+    label: str
+    licensed: bool
+
+
 @dataclass(frozen=True)
 class WindowsProductKeyView:
     """A product key as admins see it (never the key itself)."""
@@ -121,7 +152,7 @@ class WindowsLicensingView:
     user_license_seats: int
     max_running: int | None
     product_keys: list[WindowsProductKeyView]
-    members: list[dict[str, Any]]
+    members: list[LicenseMember]
     usage: dict[str, int]
 
 
@@ -135,13 +166,13 @@ class WindowsLicenseService:
         self.workspaces = WindowsWorkspaceLicenseRepository
         self.organizations = OrganizationService()
 
-    def licensing(self, *, org_id: uuid.UUID, user: Any) -> WindowsLicensingView:
+    def licensing(self, *, org_id: uuid.UUID, user: User) -> WindowsLicensingView:
         """Return the organization's licensing state (admins only)."""
         self.organizations.require_admin(user, org_id)
         return self._view(org_id)
 
     def update_policy(
-        self, *, org_id: uuid.UUID, user: Any, changes: dict[str, Any]
+        self, *, org_id: uuid.UUID, user: User, changes: PolicyChanges
     ) -> WindowsLicensingView:
         """Change mode, KMS host, user seats or running cap (admins only).
 
@@ -172,7 +203,7 @@ class WindowsLicenseService:
         self,
         *,
         org_id: uuid.UUID,
-        user: Any,
+        user: User,
         product_key: str,
         label: str = "",
         seats: int = 1,
@@ -210,17 +241,19 @@ class WindowsLicenseService:
         self,
         *,
         org_id: uuid.UUID,
-        user: Any,
+        user: User,
         key_id: uuid.UUID,
-        changes: dict[str, Any],
+        changes: KeyChanges,
     ) -> WindowsProductKeyView:
         """Change a key's label or seats (admins only)."""
         self.organizations.require_admin(user, org_id)
-        values: dict[str, Any] = {}
-        if changes.get("label") is not None:
-            values["label"] = self._label(changes["label"])
-        if changes.get("seats") is not None:
-            values["seats"] = self._seats(changes["seats"])
+        values: ProductKeyValues = {}
+        label = changes.get("label")
+        if label is not None:
+            values["label"] = self._label(label)
+        seats = changes.get("seats")
+        if seats is not None:
+            values["seats"] = self._seats(seats)
         with self.policies.locked(org_id):
             key = self.keys.get_for_org(key_id, org_id, lock=True)
             if key is None:
@@ -236,7 +269,7 @@ class WindowsLicenseService:
             self.keys.update(key, **values)
         return self._key_view(org_id, key_id)
 
-    def delete_key(self, *, org_id: uuid.UUID, user: Any, key_id: uuid.UUID) -> None:
+    def delete_key(self, *, org_id: uuid.UUID, user: User, key_id: uuid.UUID) -> None:
         """Delete a key without assigned seats (admins only)."""
         self.organizations.require_admin(user, org_id)
         with self.policies.locked(org_id):
@@ -258,7 +291,7 @@ class WindowsLicenseService:
         )
 
     def grant_user(
-        self, *, org_id: uuid.UUID, user: Any, user_id: Any
+        self, *, org_id: uuid.UUID, user: User, user_id: int
     ) -> WindowsLicensingView:
         """License an active member for Windows (admins only)."""
         self.organizations.require_admin(user, org_id)
@@ -275,7 +308,7 @@ class WindowsLicenseService:
         return self._view(org_id)
 
     def revoke_user(
-        self, *, org_id: uuid.UUID, user: Any, user_id: Any
+        self, *, org_id: uuid.UUID, user: User, user_id: int
     ) -> WindowsLicensingView:
         """Revoke a user license (admins only).
 
@@ -300,11 +333,11 @@ class WindowsLicenseService:
         people.update(licensed)
         members = sorted(
             (
-                {
-                    "user_id": str(person.pk),
-                    "label": owner_label(person),
-                    "licensed": person.pk in licensed,
-                }
+                LicenseMember(
+                    user_id=str(person.pk),
+                    label=owner_label(person),
+                    licensed=person.pk in licensed,
+                )
                 for person in people.values()
             ),
             key=lambda member: (member["label"].lower(), member["user_id"]),
@@ -322,6 +355,8 @@ class WindowsLicenseService:
     def _key_views(self, org_id: uuid.UUID) -> list[WindowsProductKeyView]:
         assignments: dict[uuid.UUID, list[dict[str, str]]] = {}
         for row in self.workspaces.assignments(org_id):
+            if row.product_key_id is None:  # assignments() holds key seats only
+                continue
             assignments.setdefault(row.product_key_id, []).append(
                 {
                     "owner_label": owner_label(row.workspace.created_by),
@@ -334,30 +369,31 @@ class WindowsLicenseService:
                 label=key.label,
                 key_suffix=key.key_suffix,
                 seats=key.seats,
-                used_seats=key.used_seats,
+                used_seats=used_seats,
                 created_at=key.created_at,
                 assignments=assignments.get(key.id, []),
             )
-            for key in self.keys.list_for_org(org_id)
+            for key, used_seats in self.keys.list_for_org(org_id)
         ]
 
     def _key_view(self, org_id: uuid.UUID, key_id: uuid.UUID) -> WindowsProductKeyView:
         return next(view for view in self._key_views(org_id) if view.id == key_id)
 
     @staticmethod
-    def _policy_values(changes: dict[str, Any]) -> dict[str, Any]:
+    def _policy_values(changes: PolicyChanges) -> PolicyValues:
         """Validate a partial policy update; ``max_running=None`` clears the cap."""
-        values: dict[str, Any] = {}
-        if changes.get("mode") is not None:
-            if changes["mode"] not in WindowsLicenseMode.values:
+        values: PolicyValues = {}
+        mode = changes.get("mode")
+        if mode is not None:
+            if mode not in WindowsLicenseMode.values:
                 raise LicensingValidationError(
                     "mode must be one of: " + ", ".join(WindowsLicenseMode.values)
                 )
-            values["mode"] = changes["mode"]
+            values["mode"] = mode
         if "kms_host" in changes:
             values["kms_host"] = normalize_kms_host(changes["kms_host"])
-        if changes.get("user_license_seats") is not None:
-            seats = changes["user_license_seats"]
+        seats = changes.get("user_license_seats")
+        if seats is not None:
             if not 0 <= seats <= MAX_SEATS:
                 raise LicensingValidationError(
                     f"user_license_seats must be between 0 and {MAX_SEATS}"

@@ -28,7 +28,7 @@ from common.workspace_lifecycle import WorkspaceStatus
 pytestmark = pytest.mark.django_db
 
 
-def _retry(runner, task: Task) -> dict:
+def _retry(runner, task: Task) -> dict[str, object]:
     """Retry a finished start through the operator disposition."""
     row = LifecycleCommand.objects.get(task=task)
     evidence = {
@@ -41,9 +41,9 @@ def _retry(runner, task: Task) -> dict:
         "workspace_status": "stopped",
         "identity": OperationRepository.envelope(row, {}),
     }
-    return DispositionService._dispose(
-        DispositionRepository.get(runner.organization_id, task.id), evidence, "retry"
-    )
+    state = DispositionRepository.get(runner.organization_id, task.id)
+    assert state is not None
+    return DispositionService._dispose(state, evidence, "retry")
 
 
 def test_start_retry_is_admitted_again(runner, admin, member, licenses):
@@ -96,7 +96,7 @@ def test_capture_replacement_waits_for_a_running_slot(runner, member):
     WindowsLicensePolicy.objects.filter(organization=runner.organization).update(
         max_running=1
     )
-    base = source.base_image_instance_id
+    base = source.base_image_instance.pk
     _, stop = CaptureService.allocate(
         source.id, "Snapshot", has_busy_agent=lambda _: False
     )
@@ -124,6 +124,6 @@ def test_capture_replacement_waits_for_a_running_slot(runner, member):
     assert "maximum number of running Windows workspaces" in request.diagnostic
     assert "remains stopped" in request.diagnostic
     assert source.status == WorkspaceStatus.STOPPED
-    assert source.base_image_instance_id == base
+    assert source.base_image_instance.pk == base
     assert not WorkspaceRecreateRequest.objects.filter(workspace=source).exists()
     assert WindowsWorkspaceLicense.objects.get(workspace=source).kind == "unlicensed"

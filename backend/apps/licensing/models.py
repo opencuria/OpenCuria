@@ -18,6 +18,8 @@ import uuid
 from django.conf import settings
 from django.db import models
 
+from apps.accounts.models import User
+
 
 class WindowsLicenseMode(models.TextChoices):
     """How an organization licenses its Windows workspaces."""
@@ -53,6 +55,7 @@ class WindowsLicensePolicy(models.Model):
         on_delete=models.CASCADE,
         related_name="windows_license_policy",
     )
+    organization_id: uuid.UUID
     mode = models.CharField(
         max_length=20,
         choices=WindowsLicenseMode.choices,
@@ -89,6 +92,7 @@ class WindowsProductKey(models.Model):
         on_delete=models.CASCADE,
         related_name="windows_product_keys",
     )
+    organization_id: uuid.UUID
     label = models.CharField(max_length=255, blank=True, default="")
     encrypted_key = models.TextField()
     key_suffix = models.CharField(max_length=5)
@@ -130,11 +134,13 @@ class WindowsUserLicense(models.Model):
         on_delete=models.CASCADE,
         related_name="windows_user_licenses",
     )
-    user = models.ForeignKey(
+    organization_id: uuid.UUID
+    user: models.ForeignKey[User] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="windows_user_licenses",
     )
+    user_id: int
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -166,16 +172,18 @@ class WindowsWorkspaceLicense(models.Model):
         primary_key=True,
         related_name="windows_license",
     )
+    workspace_id: uuid.UUID
     kind = models.CharField(max_length=20, choices=WindowsLicenseKind.choices)
     # RESTRICT: a key with assigned seats cannot be deleted on its own, but an
     # organization teardown that also deletes the workspaces may remove both.
-    product_key = models.ForeignKey(
+    product_key: models.ForeignKey[WindowsProductKey | None] = models.ForeignKey(
         WindowsProductKey,
         on_delete=models.RESTRICT,
         null=True,
         blank=True,
         related_name="assignments",
     )
+    product_key_id: uuid.UUID | None
     activation_status = models.CharField(
         max_length=20,
         choices=WindowsActivationStatus.choices,

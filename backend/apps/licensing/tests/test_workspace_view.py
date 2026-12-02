@@ -14,7 +14,7 @@ from common.utils import generate_api_token, hash_token
 pytestmark = pytest.mark.django_db
 
 
-def _get_workspace(user, organization, workspace) -> dict:
+def _get_workspace(user, organization, workspace) -> dict[str, object]:
     token = generate_api_token()
     APIKey.objects.create(
         user=user,
