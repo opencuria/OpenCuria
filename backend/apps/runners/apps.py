@@ -11,7 +11,7 @@ class RunnersConfig(AppConfig):
 
     def ready(self) -> None:
         """Guard plugin credentials and seed the global image recipes."""
-        from apps.runners.services import catalog  # noqa: F401
+        from apps.runners.services import catalog
 
         from . import signals  # noqa: F401
 

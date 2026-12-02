@@ -15,7 +15,7 @@ class CredentialsConfig(AppConfig):
 
     def ready(self) -> None:
         """Seed the service catalog and activations for new organizations."""
-        from apps.credentials.services import catalog  # noqa: F401
+        from apps.credentials.services import catalog
 
         from . import signals  # noqa: F401
 
