@@ -248,8 +248,7 @@ export function useWorkspaceOverview({
           setLoading(false);
       }
     },
-    // The refs and setters passed in are stable.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the refs and setters passed in are stable
     [client],
   );
   const loadOverviewRef = useRef(loadOverview);
@@ -309,8 +308,7 @@ export function useWorkspaceOverview({
       detach.forEach((off) => off());
       releases.forEach((release) => release());
     };
-    // `setError` and the refs are stable.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `setError` and the refs are stable
   }, [client, workspaceScopeKey]);
 
   return {

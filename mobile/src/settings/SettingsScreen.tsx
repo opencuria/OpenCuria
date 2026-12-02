@@ -117,10 +117,9 @@ export function SettingsScreen(
     ...(props.initialPath ?? []),
   ]);
   const [sheet, setSheet] = useState<React.ReactNode>(null);
-  // Cached pages belong to one opening, account and organization.
   const resources = useMemo(
     () => new ResourceStore(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one cache per opening, account and organization
     [client, organizationId, visible],
   );
   const initialPath = JSON.stringify(props.initialPath ?? []);

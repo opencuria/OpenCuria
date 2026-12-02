@@ -208,9 +208,8 @@ export function MainScreen(): React.JSX.Element {
     return () => {
       active = false;
     };
-    // Runs again for a new target, connection or retry; the navigation it
-    // starts must not cancel it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // The navigation it starts must not cancel it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reruns for a new target, connection or retry only
   }, [
     notifications.state.target,
     notifications.controller,

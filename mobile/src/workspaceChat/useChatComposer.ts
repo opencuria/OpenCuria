@@ -469,8 +469,7 @@ export function useChatComposer({
           ...skills.filter((id) => !current.includes(id)),
         ]);
     },
-    // `setDraft` is stable for the chat on screen.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `setDraft` is stable for the chat on screen
     [],
   );
 

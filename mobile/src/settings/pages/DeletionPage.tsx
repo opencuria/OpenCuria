@@ -119,8 +119,7 @@ export function DeletionPage({
     return () => {
       mounted.current = false;
     };
-    // The target is fixed for this page.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the target is fixed for this page
   }, []);
 
   const changed = () => {

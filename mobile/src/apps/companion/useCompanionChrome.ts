@@ -115,8 +115,7 @@ export function useCompanionLayer(
     else if (mode === "use" && region)
       setCompanionTouchMode("regions", [region]);
     else setCompanionTouchMode("none");
-    // `regionKey` identifies `region`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `regionKey` identifies `region`
   }, [sheetShown, mode, regionKey]);
 }
 

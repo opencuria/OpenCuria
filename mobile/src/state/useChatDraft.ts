@@ -85,8 +85,7 @@ export function useChatDraft(
       return;
     }
     show(scope ? cache.load(scope) : "");
-    // `key` identifies `scope`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` identifies `scope`
   }, [key, cache, show]);
 
   useEffect(() => {

@@ -224,9 +224,8 @@ export function CompanionSheet({
         },
       );
     }
-    // `hidden` is read when the sheet opens or closes; `hiddenNow` reads the
-    // latest props.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // `hiddenNow` reads the latest props.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `hidden` counts only on open/close
   }, [open, rest, offset]);
 
   // Only the grabber and the navigation bar drag the sheet; their buttons

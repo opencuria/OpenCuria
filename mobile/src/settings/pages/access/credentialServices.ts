@@ -93,8 +93,7 @@ function oauthServerUrlError(value: string): string | null {
     !match ||
     !host ||
     authority.includes("@") ||
-    // Control characters and spaces (the backend rejects everything below "!").
-    // eslint-disable-next-line no-control-regex
+    // eslint-disable-next-line no-control-regex -- the backend rejects everything below "!"
     /[\u0000- \u007f]/.test(url) ||
     (port !== null && (port < 1 || port > 65535))
   )

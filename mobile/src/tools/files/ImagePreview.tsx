@@ -57,8 +57,7 @@ export function ImagePreview({
   sizeRef.current = onSize;
   useEffect(() => {
     if (natural) sizeRef.current?.(natural);
-    // `natural` is a new object per render; its numbers identify it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `natural` is new per render; its numbers identify it
   }, [natural?.width, natural?.height]);
   const viewport = useRef<Size>({ width: 0, height: 0 });
   /** The image box in the scroll content at zoom 1. */

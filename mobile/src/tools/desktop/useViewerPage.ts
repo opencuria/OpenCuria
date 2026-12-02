@@ -147,8 +147,7 @@ export function useViewerPage({
         if (!controller.signal.aborted) recovery.markDisconnected();
       });
     return () => controller.abort();
-    // The ticket is issued together with the remount key.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the ticket is issued with the remount key
   }, [viewerKey]);
 
   useEffect(() => {

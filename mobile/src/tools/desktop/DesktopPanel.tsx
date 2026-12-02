@@ -319,7 +319,8 @@ export function DesktopPanel({
       panX.value = pan.x;
       panY.value = pan.y;
     })();
-  }, [box.width, box.height, viewport]); // eslint-disable-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `box` is new per render; its size identifies it
+  }, [box.width, box.height, viewport]);
 
   // --- Presentation ---
   const stopped = !snapshot.wanted && !snapshot.connecting;
