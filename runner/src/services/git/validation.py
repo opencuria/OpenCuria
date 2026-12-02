@@ -122,11 +122,7 @@ def normalize_relative_path(path: str) -> str:
     if os.path.isabs(cleaned):
         raise ValueError(f"path must be repo-relative: {path!r}")
     normalized = os.path.normpath(cleaned)
-    if (
-        normalized in {".", ".."}
-        or normalized.startswith("../")
-        or normalized.startswith("..\\")
-    ):
+    if normalized in {".", ".."} or normalized.startswith(("../", "..\\")):
         raise ValueError(f"path escapes repository: {path!r}")
     if normalized.startswith("/"):
         raise ValueError(f"path escapes repository: {path!r}")
@@ -140,7 +136,7 @@ def validate_branch_name(name: str, *, field: str = "branch") -> str:
     cleaned = name.strip()
     if not cleaned or cleaned in {".", ".."} or len(cleaned) > 255:
         raise ValueError(f"Invalid {field}: {name!r}")
-    if cleaned.startswith("-") or cleaned.startswith("/") or cleaned.endswith("/"):
+    if cleaned.startswith(("-", "/")) or cleaned.endswith("/"):
         raise ValueError(f"Invalid {field}: {name!r}")
     if "//" in cleaned or ".." in cleaned or "@{" in cleaned:
         raise ValueError(f"Invalid {field}: {name!r}")
@@ -148,7 +144,7 @@ def validate_branch_name(name: str, *, field: str = "branch") -> str:
         raise ValueError(f"Invalid {field}: {name!r}")
     if any(ch in _BRANCH_BAD_CHARS for ch in cleaned):
         raise ValueError(f"Invalid {field}: {name!r}")
-    if cleaned.endswith(".lock") or cleaned.endswith(".") or "/." in cleaned:
+    if cleaned.endswith((".lock", ".")) or "/." in cleaned:
         raise ValueError(f"Invalid {field}: {name!r}")
     if not _GIT_REF_RE.match(cleaned):
         raise ValueError(f"Invalid {field}: {name!r}")

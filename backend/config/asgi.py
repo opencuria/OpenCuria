@@ -60,11 +60,7 @@ async def application(scope, receive, send) -> None:
         await app_backend_gateway(scope, receive, send)
     elif path.startswith(FILES_PREFIX):
         await workspace_files_app(scope, receive, send)
-    elif (
-        path.startswith("/ws/runner")
-        or path.startswith("/ws/frontend")
-        or path.startswith("/socket.io")
-    ):
+    elif path.startswith(("/ws/runner", "/ws/frontend", "/socket.io")):
         await sio_asgi(scope, receive, send)
     else:
         await django_asgi(scope, receive, send)

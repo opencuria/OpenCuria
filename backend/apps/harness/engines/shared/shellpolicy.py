@@ -184,7 +184,7 @@ def _sed_is_print_only(tokens: list[str]) -> bool:
         flag = token.lower()
         # GNU sed accepts -iSUFFIX and --in-place=SUFFIX. Inspect the entire
         # argument list, including tokens after the script and input files.
-        if flag.startswith("-i") or flag.startswith("--in-place"):
+        if flag.startswith(("-i", "--in-place")):
             return False
         if script is None and token in read_switches:
             continue

@@ -138,9 +138,8 @@ def _is_textual_mime(mime: str) -> bool:
         not mime
         or mime.startswith("text/")
         or mime == "application/json"
-        or mime.endswith("+json")
+        or mime.endswith(("+json", "+xml"))
         or mime == "application/xml"
-        or mime.endswith("+xml")
         or mime == "application/javascript"
         or mime == "application/x-javascript"
     )

@@ -47,8 +47,7 @@ class ClaudeToolSurface:
                 continue
             if (
                 name in {"question", "todowrite"}
-                or name.startswith("process_")
-                or name.startswith("mcp_")
+                or name.startswith(("process_", "mcp_"))
                 or permission_key.startswith("mcp_")
             ):
                 eligible.register(tool)

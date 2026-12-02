@@ -278,7 +278,7 @@ def _parse_marker_rest(rest: str) -> str | None:
             return None
     if path == "/dev/null":
         return "/dev/null"
-    if path.startswith("a/") or path.startswith("b/"):
+    if path.startswith(("a/", "b/")):
         stripped = path[2:]
         return stripped if stripped else None
     return path
