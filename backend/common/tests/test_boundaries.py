@@ -234,7 +234,11 @@ def test_runners_leave_credential_classification_to_credentials(trees) -> None:
 
 
 def test_oauth_egress_stays_pinned(trees, dependencies) -> None:
-    """Only the leaf transport opens OAuth connections, through pinned egress."""
+    """Only the leaf transport opens OAuth connections, through pinned egress.
+
+    The workflows' socket-level imports are a contract ("OAuth workflows
+    reach the network only through the pinned transport").
+    """
     internal = ("apps", "common", "config", "django")
     leaves = {"apps.credentials.exceptions", "common.public_egress"}
     violations = [
@@ -249,8 +253,7 @@ def test_oauth_egress_stays_pinned(trees, dependencies) -> None:
         violations.extend(
             f"{module} -> {imported}"
             for imported in dependencies[module]
-            if imported.split(".")[0] in {"httpcore", "socket", "ssl", "ipaddress"}
-            or imported in {"httpx.Client", "httpx.HTTPTransport"}
+            if imported in {"httpx.Client", "httpx.HTTPTransport"}
         )
         violations.extend(
             f"{module}:{node.lineno} -> {node.attr}"

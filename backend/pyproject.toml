@@ -618,6 +618,21 @@ layers = [
 # Boundaries between adapters, services and persistence across apps.
 
 [[tool.importlinter.contracts]]
+# OAuth discovery, flows, tokens and grants never open sockets or TLS
+# themselves; they reach the network only through the DNS-pinned transport.
+name = "OAuth workflows reach the network only through the pinned transport"
+type = "forbidden"
+source_modules = [
+  "apps.credentials.oauth.discovery",
+  "apps.credentials.oauth.flow",
+  "apps.credentials.oauth.grants",
+  "apps.credentials.oauth.service",
+  "apps.credentials.oauth.tokens",
+]
+forbidden_modules = ["httpcore", "ipaddress", "socket", "ssl"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 # Ninja routers are mounted by the URL configuration only.
 name = "routers are mounted by config.urls only"
 type = "protected"
