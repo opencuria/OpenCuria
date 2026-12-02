@@ -236,11 +236,18 @@ export function typeScriptConfigs(
   ];
 }
 
-/** Tests are only exempt from the function length budget (the file budget bounds them). */
+/**
+ * Tests are exempt from the function length budget (the file budget bounds
+ * them) and may call `require()`: `jest.mock` factories are hoisted above the
+ * imports, so they load their modules with `require`.
+ */
 export const testRelaxations: Linter.Config = {
   name: "shared/test-relaxations",
   files: TEST_FILES,
-  rules: { "max-lines-per-function": "off" },
+  rules: {
+    "max-lines-per-function": "off",
+    "@typescript-eslint/no-require-imports": "off",
+  },
 };
 
 /** Prettier owns formatting: turns off every formatting rule. Apply last. */

@@ -1,3 +1,4 @@
+import type { Linter } from "eslint";
 import { defineConfig, globalIgnores } from "eslint/config";
 import react from "eslint-plugin-react";
 import reactHooks from "eslint-plugin-react-hooks";
@@ -16,6 +17,18 @@ const reactJsxRuntime = react.configs.flat["jsx-runtime"];
 if (!reactRecommended || !reactJsxRuntime) {
   throw new Error("eslint-plugin-react no longer ships its flat presets");
 }
+
+/**
+ * The whole react-hooks `recommended` set (rules of hooks, exhaustive deps and
+ * the React Compiler checks such as refs, immutability, purity and
+ * set-state-in-effect), every rule as an error.
+ */
+const reactHooksRecommendedAsErrors: Linter.RulesRecord = Object.fromEntries(
+  Object.keys(reactHooks.configs.recommended.rules).map((rule) => [
+    rule,
+    "error" as const,
+  ]),
+);
 
 const APP_FILES = ["**/*.{ts,tsx}"];
 const NODE_SCRIPTS = [
@@ -57,10 +70,7 @@ export default defineConfig(
     plugins: {
       "react-hooks": { meta: reactHooks.meta, rules: reactHooks.rules },
     },
-    rules: {
-      "react-hooks/rules-of-hooks": "error",
-      "react-hooks/exhaustive-deps": "error",
-    },
+    rules: reactHooksRecommendedAsErrors,
   },
 
   ...typeScriptConfigs({

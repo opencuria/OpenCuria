@@ -18,11 +18,13 @@ import {
   testRelaxations,
 } from '../eslint.shared'
 
-// Keep every typescript-eslint `no-unsafe-*` rule on for `.vue` files as well.
+// `allowComponentTypeUnsafety` keeps its default (true): typescript-eslint cannot
+// read the types of `.vue` modules, so its `no-unsafe-*` rules would flag every
+// imported component as an error-typed value. vue-tsc type-checks component use
+// under the strictest tsconfig instead, so nothing goes unchecked.
 configureVueProject({
   tsSyntaxInTemplates: true,
   scriptLangs: ['ts'],
-  allowComponentTypeUnsafety: false,
   rootDir: import.meta.dirname,
 })
 
