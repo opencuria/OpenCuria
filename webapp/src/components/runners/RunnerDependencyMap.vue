@@ -23,8 +23,8 @@ const props = defineProps<{
   generations: RunnerStorageGeneration[]
   topology?: RunnerTopology
   selectedKey?: string | null
-  vmMetrics?: Record<string, VmSystemMetrics>
-  metricsTimestamp?: string
+  vmMetrics?: Record<string, VmSystemMetrics> | undefined
+  metricsTimestamp?: string | undefined
 }>()
 const emit = defineEmits<{ select: [node: RunnerTopologyNode] }>()
 const graph = computed(

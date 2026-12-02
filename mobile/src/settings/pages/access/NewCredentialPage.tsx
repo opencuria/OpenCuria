@@ -81,8 +81,8 @@ export function NewCredentialPage({
     try {
       await client.credentials.create({
         service_id: usable.id,
-        name: name.trim() || undefined,
-        value: type === "ssh_key" ? undefined : value,
+        ...(name.trim() ? { name: name.trim() } : {}),
+        ...(type === "ssh_key" ? {} : { value }),
         organization_credential: isAdmin && shared,
       });
       await credentials.reload();

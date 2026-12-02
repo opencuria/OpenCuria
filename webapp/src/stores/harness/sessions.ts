@@ -34,6 +34,7 @@ import { useHarnessConversationStore } from '../harnessConversations'
 import { useNotificationStore } from '../notifications'
 import { useWorkspaceStore } from '../workspaces'
 import type { HarnessActions, HarnessState, SendOptions } from './state'
+import { harnessMessageIn } from '@opencuria/chat-core/harness'
 
 /** External defaults are resolved server-side; remember the admitted selection. */
 function recordComposerModelUsage(
@@ -325,13 +326,7 @@ export function createSessions(state: HarnessState, harness: HarnessActions) {
     })
     harness.messagesFor(sessionId).push(optimistic)
     try {
-      const session = await sendHarnessMessage(sessionId, {
-        prompt,
-        mode: options.mode,
-        model: options.model,
-        skill_ids: options.skillIds,
-        reasoning_effort: options.reasoningEffort,
-      })
+      const session = await sendHarnessMessage(sessionId, harnessMessageIn(prompt, options))
       upsertSession(session)
       await harness.fetchParts(sessionId)
       recordComposerModelUsage(
@@ -443,12 +438,7 @@ export function createSessions(state: HarnessState, harness: HarnessActions) {
     sessionId: string,
     messageId: string,
     prompt: string,
-    options: {
-      mode?: HarnessSessionMode
-      model?: string
-      skillIds?: string[]
-      reasoningEffort?: string
-    } = {},
+    options: SendOptions = {},
   ): Promise<void> {
     if (sessionTransitioning(sessionId)) return
     const notifications = useNotificationStore()
@@ -458,14 +448,7 @@ export function createSessions(state: HarnessState, harness: HarnessActions) {
           sessionId,
           messageId,
           { content: prompt, skillIds: options.skillIds },
-          () =>
-            editHarnessMessage(sessionId, messageId, {
-              prompt,
-              mode: options.mode,
-              model: options.model,
-              skill_ids: options.skillIds,
-              reasoning_effort: options.reasoningEffort,
-            }),
+          () => editHarnessMessage(sessionId, messageId, harnessMessageIn(prompt, options)),
         )
         upsertSession(session)
         await harness.fetchParts(sessionId)

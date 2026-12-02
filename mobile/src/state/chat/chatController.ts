@@ -17,6 +17,7 @@ import { assertHarnessSessionSelection } from "@opencuria/chat-core/harnessModel
 import { cloneMessage } from "@opencuria/chat-core/harnessSnapshots";
 import { freezeMessages, type ChatRunOptions } from "./chatSnapshot";
 import { ChatTurns } from "./chatTurns";
+import { harnessMessageIn } from "@opencuria/chat-core/harness";
 
 /** The withdrawn item, or `null` when the server no longer has it. */
 async function withdrawn<T>(request: Promise<T>): Promise<T | null> {
@@ -125,12 +126,8 @@ export class ChatController extends ChatTurns {
     if (session) assertHarnessSessionSelection(session, options);
     const revision = this.scheduledRevisions.get(sessionId) ?? 0;
     const message = await this.client.harness.scheduleMessage(sessionId, {
-      prompt,
+      ...harnessMessageIn(prompt, options),
       send_at: sendAt.toISOString(),
-      mode: options.mode,
-      model: options.model,
-      reasoning_effort: options.reasoningEffort,
-      skill_ids: options.skillIds,
     });
     const scheduled = this.scheduledBySession.get(sessionId) ?? [];
     if (

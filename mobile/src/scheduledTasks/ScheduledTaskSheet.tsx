@@ -68,7 +68,7 @@ export interface ScheduledTaskSheetProps {
   skills: SelectableSkill[];
   catalog: AgentCatalog;
   /** Initial values of a new task. */
-  prefill?: TaskPrefill;
+  prefill?: TaskPrefill | undefined;
   onClose: () => void;
   /** The server saved the task (created, edited, paused or resumed). */
   onSaved: (task: ScheduledTask) => void;

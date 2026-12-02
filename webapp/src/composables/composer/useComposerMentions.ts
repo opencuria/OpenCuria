@@ -22,12 +22,12 @@ import { useFileExplorerStore } from '@/stores/fileExplorer'
 import type { FileNode } from '@/types'
 
 export interface ComposerMentionProps {
-  workspaceId?: string
-  files?: FileNode[]
-  skillOptions?: SelectableSkill[]
-  mentionControlled?: boolean
-  mentionActiveIndex?: number
-  filesAvailable?: boolean
+  workspaceId?: string | undefined
+  files?: FileNode[] | undefined
+  skillOptions?: SelectableSkill[] | undefined
+  mentionControlled?: boolean | undefined
+  mentionActiveIndex?: number | undefined
+  filesAvailable?: boolean | undefined
 }
 
 /** What mentions need from the composer's editor; `ComposerRichEditor` exposes it. */

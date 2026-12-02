@@ -70,13 +70,13 @@ export interface TaskForm {
 
 /** Initial values of a new task, e.g. the chat it is scheduled from. */
 export interface TaskPrefill {
-  workspaceId?: string;
-  prompt?: string;
-  mode?: HarnessSessionMode;
-  harnessId?: HarnessId;
-  model?: string;
-  effort?: string;
-  skillIds?: string[];
+  workspaceId?: string | undefined;
+  prompt?: string | undefined;
+  mode?: HarnessSessionMode | undefined;
+  harnessId?: HarnessId | undefined;
+  model?: string | undefined;
+  effort?: string | undefined;
+  skillIds?: string[] | undefined;
 }
 
 export function deviceTimeZone(): string {

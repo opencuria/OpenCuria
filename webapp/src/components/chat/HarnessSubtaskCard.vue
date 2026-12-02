@@ -15,7 +15,7 @@ import HarnessDesktopMini from './HarnessDesktopMini.vue'
 
 const props = defineProps<{
   part: HarnessPart
-  models?: ProviderModel[]
+  models?: ProviderModel[] | undefined
 }>()
 
 const emit = defineEmits<{

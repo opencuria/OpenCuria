@@ -155,15 +155,15 @@ export function SidebarRow({
 }: {
   title: string;
   icon: React.ReactNode;
-  meta?: string;
-  strong?: boolean;
-  selected?: boolean;
+  meta?: string | undefined;
+  strong?: boolean | undefined;
+  selected?: boolean | undefined;
   onPress: () => void;
-  onLongPress?: () => void;
-  accessibilityLabel?: string;
-  accessibilityActions?: NativeMenuAction[];
-  onAccessibilityAction?: (id: string) => void;
-  testID?: string;
+  onLongPress?: (() => void) | undefined;
+  accessibilityLabel?: string | undefined;
+  accessibilityActions?: NativeMenuAction[] | undefined;
+  onAccessibilityAction?: ((id: string) => void) | undefined;
+  testID?: string | undefined;
 }): React.JSX.Element {
   const { theme } = useTheme();
   return (

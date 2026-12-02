@@ -44,9 +44,9 @@ export interface VoiceDictationOptions {
   /** Save drafts edited on screen now. */
   flushDrafts: () => Promise<void>;
   /** Open the settings page that sets up voice input. */
-  onOpenSettings?: () => void;
+  onOpenSettings?: (() => void) | undefined;
   /** Keep an open app's sounds playing (the companion over an app). */
-  mixWithOthers?: boolean;
+  mixWithOthers?: boolean | undefined;
 }
 
 /** Dictation for the composer, and recordings started elsewhere. */

@@ -193,6 +193,31 @@ export type HarnessSessionPatchIn = Schemas["HarnessSessionPatchIn"];
 
 export type HarnessMessageIn = Schemas["HarnessMessageIn"];
 
+/** Run options of a user turn; an absent option keeps the session's value. */
+export interface HarnessTurnOptions {
+  mode?: HarnessSessionMode | undefined;
+  model?: string | undefined;
+  reasoningEffort?: string | undefined;
+  skillIds?: string[] | undefined;
+}
+
+/** The body of a user turn: the prompt and only the run options given. */
+export function harnessMessageIn(
+  prompt: string,
+  options: HarnessTurnOptions,
+): HarnessMessageIn {
+  const { mode, model, reasoningEffort, skillIds } = options;
+  return {
+    prompt,
+    ...(mode === undefined ? {} : { mode }),
+    ...(model === undefined ? {} : { model }),
+    ...(reasoningEffort === undefined
+      ? {}
+      : { reasoning_effort: reasoningEffort }),
+    ...(skillIds === undefined ? {} : { skill_ids: skillIds }),
+  };
+}
+
 /** Schedule payload. Run options apply when the message starts a new turn. */
 export type HarnessScheduledMessageIn = Schemas["HarnessScheduledMessageIn"];
 

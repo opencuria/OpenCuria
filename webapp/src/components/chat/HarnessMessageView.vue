@@ -38,7 +38,7 @@ const props = defineProps<{
   streaming?: boolean
   models?: ProviderModel[]
   /** Brief user-goal recap, shown quietly under the final answer. */
-  summary?: string
+  summary?: string | undefined
   /** Hide edit/fork actions (read-only workspace or subagent session). */
   disabled?: boolean
   /** The session is running: fork is hidden, edit reruns after a stop confirmation. */

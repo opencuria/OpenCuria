@@ -57,7 +57,7 @@ export interface WorkspaceSidebarProps {
    * The server is unreachable: `conversations` are the chats saved on this
    * device, grouped by workspace whatever its state, without chat actions.
    */
-  offline?: boolean;
+  offline?: boolean | undefined;
   onCreate: () => void;
   /** Starts a chat in the workspace (or opens it while it is unavailable). */
   onWorkspace: (workspace: Workspace) => void;
@@ -67,21 +67,21 @@ export interface WorkspaceSidebarProps {
     action: string,
   ) => void;
   /** Opens all workspaces; the row is hidden without it. */
-  onAllWorkspaces?: () => void;
+  onAllWorkspaces?: (() => void) | undefined;
   /** Scheduled tasks that have not ended, and whether one is running. */
-  scheduledTasks?: { count: number; running: boolean };
-  onScheduledTasks?: () => void;
+  scheduledTasks?: { count: number; running: boolean } | undefined;
+  onScheduledTasks?: (() => void) | undefined;
   /** Apps agents sent that wait to be installed or updated. */
-  pendingApps?: number;
-  onApps?: () => void;
-  onMarkAllRead?: () => void;
+  pendingApps?: number | undefined;
+  onApps?: (() => void) | undefined;
+  onMarkAllRead?: (() => void) | undefined;
   /** The signed-in user's name or email, spoken with the Settings control. */
   profileTitle: string;
   /** Up to two letters on the Settings control, e.g. "AL". */
   profileInitials: string;
   onProfile: () => void;
-  error?: string | null;
-  onDismissError?: () => void;
+  error?: string | null | undefined;
+  onDismissError?: (() => void) | undefined;
 }
 
 /**

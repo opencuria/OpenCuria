@@ -36,55 +36,55 @@ interface ChatUploadDragState {
 
 const props = defineProps<{
   /** Composer fully locked (e.g. workspace not ready for prompts). */
-  disabled?: boolean
-  sending?: boolean
+  disabled?: boolean | undefined
+  sending?: boolean | undefined
   /**
    * A run is active. The composer stays editable and sends steer the running
    * turn; an empty composer shows Stop, typed text shows Send plus a compact
    * Stop. Model/mode pickers lock because they only apply at run start.
    */
-  stoppable?: boolean
-  stopping?: boolean
+  stoppable?: boolean | undefined
+  stopping?: boolean | undefined
   /** Reason the composer is unavailable (shown below the card). */
-  busyMessage?: string
-  workspaceId?: string
-  sessionId?: string | null
-  files?: FileNode[]
-  model?: string
-  effort?: string
-  mode?: HarnessSessionMode
-  harnessId?: HarnessId
-  engineLocked?: boolean
+  busyMessage?: string | undefined
+  workspaceId?: string | undefined
+  sessionId?: string | null | undefined
+  files?: FileNode[] | undefined
+  model?: string | undefined
+  effort?: string | undefined
+  mode?: HarnessSessionMode | undefined
+  harnessId?: HarnessId | undefined
+  engineLocked?: boolean | undefined
   /** New-chat surfaces opt in; existing sessions and task editors keep their selection. */
-  restoreLastSelection?: boolean
+  restoreLastSelection?: boolean | undefined
   /** Persisted session model, never the editable composer selection. */
-  sessionModel?: string
-  skillOptions?: SelectableSkill[]
+  sessionModel?: string | undefined
+  skillOptions?: SelectableSkill[] | undefined
   /**
    * External mention navigation state mirrored from the parent sheet stack.
    * When `mentionControlled` is true the input renders no popup itself and
    * emits `mention-select` instead of inserting candidates directly.
    */
-  mentionControlled?: boolean
-  mentionActiveIndex?: number
+  mentionControlled?: boolean | undefined
+  mentionActiveIndex?: number | undefined
   /**
    * True when a composer sheet is rendered directly above the input. Removes
    * the wrapper top padding so the sheet sits flush on the input card.
    */
-  attached?: boolean
-  contextUsed?: number
-  contextLimit?: number
-  contextOpen?: boolean
-  uploadDrag?: ChatUploadDragState
+  attached?: boolean | undefined
+  contextUsed?: number | undefined
+  contextLimit?: number | undefined
+  contextOpen?: boolean | undefined
+  uploadDrag?: ChatUploadDragState | undefined
   /** Scheduled-task editor uses the shared composer without chat-only state. */
-  variant?: 'chat' | 'scheduled-task'
+  variant?: 'chat' | 'scheduled-task' | undefined
   /** Subagent transcript: render only the stop control, with no composer. */
-  stopOnly?: boolean
-  prompt?: string
-  skillIds?: string[]
-  filesAvailable?: boolean
-  promptError?: string
-  resetKey?: string | number
+  stopOnly?: boolean | undefined
+  prompt?: string | undefined
+  skillIds?: string[] | undefined
+  filesAvailable?: boolean | undefined
+  promptError?: string | undefined
+  resetKey?: string | number | undefined
 }>()
 
 const emit = defineEmits<{

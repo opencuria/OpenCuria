@@ -81,7 +81,7 @@ export function modelChoice({
   value: string;
   onSelect: (id: string) => void;
   /** Label of the empty choice; omitted when a model is required. */
-  none?: string;
+  none?: string | undefined;
 }): SettingsChoice {
   const groups = new Map<string, SettingsChoice["groups"][number]>();
   for (const model of models) {

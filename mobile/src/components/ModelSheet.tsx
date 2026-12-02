@@ -68,7 +68,7 @@ export interface ModelSheetProps {
   /** Shown instead of model rows when the engine catalog is empty. */
   unavailableMessage?: string;
   /** Opens where models become available, e.g. the provider settings. */
-  onUnavailablePress?: () => void;
+  onUnavailablePress?: (() => void) | undefined;
   onModelChange: (id: string) => void;
   onEffortChange: (effort: string) => void;
   onAgentChange: (engine: HarnessId, mode: HarnessSessionMode) => void;

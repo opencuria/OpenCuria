@@ -19,7 +19,7 @@ export interface RunnerTopologyNode {
   }
   resource?: RunnerStorageResource
   generation?: RunnerStorageGeneration
-  workspace?: RunnerStorageWorkspace
+  workspace?: RunnerStorageWorkspace | undefined
   unresolved?: boolean
   unassigned?: boolean
 }

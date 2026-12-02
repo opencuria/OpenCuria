@@ -13,6 +13,7 @@ import {
 } from '@/services/harness.api'
 import { useNotificationStore } from '../notifications'
 import type { HarnessActions, HarnessState, SendOptions } from './state'
+import { harnessMessageIn } from '@opencuria/chat-core/harness'
 
 export function createQueues(state: HarnessState, harness: HarnessActions) {
   const {
@@ -135,12 +136,8 @@ export function createQueues(state: HarnessState, harness: HarnessActions) {
     const revision = scheduledRevisions.get(sessionId) ?? 0
     try {
       const message = await scheduleHarnessMessage(sessionId, {
-        prompt,
+        ...harnessMessageIn(prompt, options),
         send_at: sendAt.toISOString(),
-        mode: options.mode,
-        model: options.model,
-        reasoning_effort: options.reasoningEffort,
-        skill_ids: options.skillIds,
       })
       const messages = scheduledMessages.value[sessionId] ?? []
       // The socket snapshot normally lands first; only fill the gap. A newer

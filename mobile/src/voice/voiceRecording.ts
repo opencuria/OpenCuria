@@ -91,9 +91,9 @@ export interface StartRecordingOptions {
   /** Shows a problem where the recording was started (the composer). */
   notify: (notice: ComposerVoiceNotice) => void;
   /** Opens the settings page that sets up voice input. */
-  onOpenSettings?: () => void;
+  onOpenSettings?: (() => void) | undefined;
   /** Keep an open app's sounds playing (the app companion). */
-  mixWithOthers?: boolean;
+  mixWithOthers?: boolean | undefined;
 }
 
 function deleteFiles(uris: readonly string[]): void {

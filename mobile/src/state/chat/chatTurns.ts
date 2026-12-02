@@ -19,6 +19,7 @@ import {
   type ChatRunOptions,
 } from "./chatSnapshot";
 import { ChatEvents } from "./chatEvents";
+import { harnessMessageIn } from "@opencuria/chat-core/harness";
 
 /** Turn actions of `ChatController`; see `chatController.ts`. */
 export abstract class ChatTurns extends ChatEvents {
@@ -282,13 +283,10 @@ export abstract class ChatTurns extends ChatEvents {
     this.pendingSends.add(sessionId);
     this.publish();
     try {
-      const updated = await this.client.harness.send(sessionId, {
-        prompt,
-        mode: options.mode,
-        model: options.model,
-        reasoning_effort: options.reasoningEffort,
-        skill_ids: options.skillIds,
-      });
+      const updated = await this.client.harness.send(
+        sessionId,
+        harnessMessageIn(prompt, options),
+      );
       if (
         this.disposed ||
         this.workspaceId !== workspaceId ||

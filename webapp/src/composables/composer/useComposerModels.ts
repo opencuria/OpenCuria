@@ -28,15 +28,15 @@ import { useAuthStore } from '@/stores/auth'
 import { useHarnessStore } from '@/stores/harness'
 
 export interface ComposerSelectionProps {
-  workspaceId?: string
-  sessionId?: string | null
-  model?: string
-  effort?: string
-  mode?: HarnessSessionMode
-  harnessId?: HarnessId
-  engineLocked?: boolean
-  restoreLastSelection?: boolean
-  sessionModel?: string
+  workspaceId?: string | undefined
+  sessionId?: string | null | undefined
+  model?: string | undefined
+  effort?: string | undefined
+  mode?: HarnessSessionMode | undefined
+  harnessId?: HarnessId | undefined
+  engineLocked?: boolean | undefined
+  restoreLastSelection?: boolean | undefined
+  sessionModel?: string | undefined
 }
 
 /** The composer's draft text and its per-engine cache. */

@@ -82,7 +82,12 @@ export abstract class GitRepoState {
     title: string,
     message?: string,
   ): void {
-    if (!this.disposed) this.ports.notify({ tone, title, message });
+    if (!this.disposed)
+      this.ports.notify({
+        tone,
+        title,
+        ...(message === undefined ? {} : { message }),
+      });
   }
 
   private applySummaries(next: GitRepoSummary[]): void {

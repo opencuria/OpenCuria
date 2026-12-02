@@ -20,8 +20,8 @@ export interface PendingWorkspaceOperation {
 interface OperationEvent {
   revision: number
   operation: WorkspaceOperation | null
-  intervention_required?: boolean
-  lifecycle_diagnostic?: string
+  intervention_required?: boolean | undefined
+  lifecycle_diagnostic?: string | undefined
 }
 
 /** Organization requests run for; responses for another one are dropped. */

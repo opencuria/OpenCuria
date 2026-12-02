@@ -89,7 +89,7 @@ interface RowBase {
 export interface NativeFormItemRow extends RowBase {
   kind: "item";
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   subtitleTone?: NativeFormTone;
   /** Colored dot before the subtitle, e.g. a workspace that is running. */
   status?: NativeFormStatus;
@@ -268,7 +268,7 @@ interface NativeFormGaugeRow extends RowBase {
 interface NativeFormButtonRow extends RowBase {
   kind: "button";
   title: string;
-  symbol?: NativeSymbol;
+  symbol?: NativeSymbol | undefined;
   destructive?: boolean;
   busy?: boolean;
   onPress: () => void;

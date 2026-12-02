@@ -107,7 +107,7 @@ async function releaseSession(module: AudioModule): Promise<void> {
  * `mixWithOthers` keeps an open app's own sounds playing (app recordings).
  */
 export async function startVoiceCapture(
-  options: { mixWithOthers?: boolean } = {},
+  options: { mixWithOthers?: boolean | undefined } = {},
 ): Promise<VoiceCapture> {
   const module = audioModule();
   if (!module) throw new Error("Dictation needs an updated app.");

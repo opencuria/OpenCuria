@@ -17,7 +17,7 @@ const emit = defineEmits<{
     <div v-for="workspace in workspaces" :key="workspace.id" class="flex min-w-0 flex-col gap-2">
       <WorkspaceCard
         :workspace="workspace"
-        :show-resource-warning="warningWorkspaceIds?.[workspace.id]"
+        :show-resource-warning="warningWorkspaceIds?.[workspace.id] ?? false"
         @click="emit('select', workspace)"
       />
       <div v-if="$slots.actions" class="flex justify-end">

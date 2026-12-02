@@ -190,10 +190,10 @@ export function createHarnessGetters(state: HarnessState) {
 
 /** Run options of a new user turn (a steer falls back to them when the run ended). */
 export interface SendOptions {
-  mode?: HarnessSessionMode
-  model?: string
-  skillIds?: string[]
-  reasoningEffort?: string
+  mode?: HarnessSessionMode | undefined
+  model?: string | undefined
+  skillIds?: string[] | undefined
+  reasoningEffort?: string | undefined
 }
 
 /** Actions the modules call across module boundaries, bound once all exist. */

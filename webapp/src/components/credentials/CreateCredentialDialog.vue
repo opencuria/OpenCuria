@@ -140,8 +140,8 @@ async function handleSubmit(): Promise<void> {
   }
   const success = await credentialStore.createCredential({
     service_id: selectedServiceId.value,
-    name: name.value.trim() || undefined,
-    value: isSSHKey.value ? undefined : value.value,
+    ...(name.value.trim() ? { name: name.value.trim() } : {}),
+    ...(isSSHKey.value ? {} : { value: value.value }),
     organization_credential: isOrgCredential.value,
   })
   submitting.value = false

@@ -104,7 +104,7 @@ export interface PluginFormModel {
   skills: PluginSkillForm[];
   mcps: PluginMcpForm[];
   requirements: PluginRequirementForm[];
-  availableServices?: CredentialService[];
+  availableServices?: CredentialService[] | undefined;
 }
 
 let uidCounter = 0;

@@ -71,41 +71,41 @@ import {
 
 export interface ChatMessagesProps {
   messages: HarnessMessage[];
-  sessions?: HarnessSession[];
-  todos?: HarnessTodo[];
-  busy?: boolean;
-  loading?: boolean;
-  streamingMessageId?: string | null;
-  disabled?: boolean;
-  resolveMedia?: ChatMediaResolver;
-  onEdit?: EditMessage;
+  sessions?: HarnessSession[] | undefined;
+  todos?: HarnessTodo[] | undefined;
+  busy?: boolean | undefined;
+  loading?: boolean | undefined;
+  streamingMessageId?: string | null | undefined;
+  disabled?: boolean | undefined;
+  resolveMedia?: ChatMediaResolver | undefined;
+  onEdit?: EditMessage | undefined;
   /**
    * The prompt being edited. The transcript ends with it and notes that
    * sending the edit restarts the chat from there.
    */
-  editingMessageId?: string | null;
-  onFork?: ForkMessage;
-  onCopy?: CopyMessage;
-  onOpenSubtask?: OpenSubtask;
-  onRequestPartDetail?: RequestPartDetail;
-  onOpenFile?: OpenFile;
-  mediaScopeKey?: string | number;
+  editingMessageId?: string | null | undefined;
+  onFork?: ForkMessage | undefined;
+  onCopy?: CopyMessage | undefined;
+  onOpenSubtask?: OpenSubtask | undefined;
+  onRequestPartDetail?: RequestPartDetail | undefined;
+  onOpenFile?: OpenFile | undefined;
+  mediaScopeKey?: string | number | undefined;
   /** Extra top padding for host overlays such as status banners. */
-  contentInsetTop?: number;
+  contentInsetTop?: number | undefined;
   /**
    * Pulling up past the newest message calls this (e.g. to open workspace
    * tools). Only a touch that starts while the transcript rests at its end
    * arms the pull; scrolling to the end never opens it.
    */
-  onPullUpAtEnd?: () => void;
+  onPullUpAtEnd?: (() => void) | undefined;
   /** Hint shown while pulling, such as "Git, Desktop, Terminal & Files". */
-  pullUpLabel?: string;
-  renderPublishedApp?: RenderPublishedApp;
+  pullUpLabel?: string | undefined;
+  renderPublishedApp?: RenderPublishedApp | undefined;
   /** Shown in place of an empty chat; defaults to an invitation to ask. */
-  emptyText?: string;
+  emptyText?: string | undefined;
   /** Replaces `emptyText`, e.g. the first-run setup guide. */
-  emptyContent?: React.ReactNode;
-  testID?: string;
+  emptyContent?: React.ReactNode | undefined;
+  testID?: string | undefined;
 }
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 1 };

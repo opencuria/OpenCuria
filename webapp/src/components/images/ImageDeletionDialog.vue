@@ -31,7 +31,7 @@ import type {
   DeletionGraph,
   DeletionRequest,
 } from '@opencuria/client/types/runners'
-const props = defineProps<{ target: DeletionTarget | null; name?: string }>()
+const props = defineProps<{ target: DeletionTarget | null; name?: string | undefined }>()
 const emit = defineEmits<{ close: []; requested: [request: DeletionRequest] }>()
 const isAdmin = () => useAuthStore().isAdmin
 /** What a deferred deletion does; it never deletes workspaces. */
