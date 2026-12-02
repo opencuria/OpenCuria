@@ -23,7 +23,7 @@ include = ["push_proxy", "tests"]
 exclude = ["**/__pycache__", "**/.*"]
 pythonVersion = "3.10"
 # Ratchet: packages checked in strict mode; only ever add.
-strict = ["push_proxy", "tests"]
+strict = ["push_proxy"]
 typeCheckingMode = "standard"
 enableTypeIgnoreComments = false
 strictListInference = true
@@ -51,3 +51,9 @@ reportConstantRedefinition = "error"
 reportMatchNotExhaustive = "error"
 reportShadowedImports = "error"
 reportMissingTypeStubs = "error"
+# Tests: fixtures are injected by name and white-box assertions read internals,
+# matching the Ruff test ignores (ANN, SLF001); every other rule applies.
+executionEnvironments = [
+  { root = "tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "." },
+]

@@ -43,13 +43,14 @@ ignore = [
   "PLC0415", # imports after monkeypatching/settings overrides
   "SLF001",  # white-box assertions on internals
   "FBT",
-  "ARG001",  # fixtures requested only for their side effect
+  "ARG",     # fixtures requested for side effects; fakes implement interfaces
   "S105",    # fake secrets
   "S106",    # fake secrets
+  "TID251",  # fakes stand in for the owners of banned APIs (MockTransport, libvirt)
 ]
 "**/conftest.py" = [
   "S101", "PLR2004", "PLR0913", "PLR0917", "ANN", "D", "PLC0415", "SLF001",
-  "FBT", "ARG001", "S105", "S106",
+  "FBT", "ARG", "S105", "S106", "TID251",
 ]
 # Owners of banned APIs (flake8-tidy-imports.banned-api, TID251). An owner may
 # use only the banned API its comment names; the ignore covers the whole file,

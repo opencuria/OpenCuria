@@ -48,3 +48,9 @@ reportConstantRedefinition = "error"
 reportMatchNotExhaustive = "error"
 reportShadowedImports = "error"
 reportMissingTypeStubs = "error"
+# Tests: fixtures are injected by name and white-box assertions read internals,
+# matching the Ruff test ignores (ANN, SLF001); every other rule applies.
+executionEnvironments = [
+  { root = "tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "." },
+]

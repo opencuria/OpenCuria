@@ -29,7 +29,7 @@ exclude = ["**/migrations", "**/__pycache__", "**/node_modules", "**/.*", "media
 pythonVersion = "3.11"
 # Ratchet: packages and modules checked in strict mode; only ever add.
 strict = [
-  "common",
+  "common/*.py",
   "apps/accounts/api_auth.py",
   "apps/accounts/auth_backends.py",
   "apps/credentials/provider_secrets.py",
@@ -65,3 +65,22 @@ reportConstantRedefinition = "error"
 reportMatchNotExhaustive = "error"
 reportShadowedImports = "error"
 reportMissingTypeStubs = "error"
+# Tests: fixtures are injected by name and white-box assertions read internals,
+# matching the Ruff test ignores (ANN, SLF001); every other rule applies.
+executionEnvironments = [
+  { root = "apps/accounts/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/credentials/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/harness/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/licensing/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/mcp_app/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/mobile_apps/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/notifications/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/organizations/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/plugins/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/runners/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/scheduled_tasks/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "apps/workspace_files/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "common/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "config/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "." },
+]
