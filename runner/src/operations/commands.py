@@ -128,7 +128,7 @@ class LifecycleCommands:
             incarnation, state = observed
             evidence["observed_status"] = state
             proof = await self._evidence.journal.call(
-                "proof", str(workspace_id), incarnation
+                self._evidence.journal.proof, str(workspace_id), incarnation
             )
             # Lifecycle marks credentials unknown before a potentially partial scrub.
             # An older running checkpoint cannot prove what remains after that write.

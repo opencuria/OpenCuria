@@ -174,7 +174,9 @@ async def test_wire_outage_keeps_lifecycle_and_replays_durable_terminal_once(tmp
         await asyncio.wait_for(
             asyncio.gather(*list(interface._operations.running.values())), 5
         )
-        pending = await interface._operations.journal.call("pending")
+        pending = await interface._operations.journal.call(
+            interface._operations.journal.pending
+        )
         assert len(pending) == 1
         assert pending[0][0] == "workspace:created"
         assert applied == {}
@@ -183,7 +185,11 @@ async def test_wire_outage_keeps_lifecycle_and_replays_durable_terminal_once(tmp
         await start_backend()
         await asyncio.wait_for(registered.get(), 8)
         await asyncio.wait_for(acknowledged.wait(), 5)
-        assert (await interface._operations.journal.call("pending")) == []
+        assert (
+            await interface._operations.journal.call(
+                interface._operations.journal.pending
+            )
+        ) == []
         assert list(applied) == ["wire-create"]
         assert all(item["event"] == "workspace:created" for item in received)
         assert applied["wire-create"]["data"]["execution_finished"] is True

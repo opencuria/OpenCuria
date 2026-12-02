@@ -187,11 +187,12 @@ class WorkspaceService:
         self, workspace_id: uuid.UUID, state: str, mark: LifecycleMark
     ) -> None:
         """Do not revoke newer scrub evidence with a stale running observation."""
-        if not self.registry.observation_current(workspace_id, mark):
+        journal = self.journal
+        if journal is None or not self.registry.observation_current(workspace_id, mark):
             return
         # Queue immediately after the epoch check. Journal's FIFO IO admission
         # orders this before checkpoints from any lifecycle starting afterwards.
-        await self.journal.call("observe_workspace", str(workspace_id), state)
+        await journal.call(journal.observe_workspace, str(workspace_id), state)
 
     async def workspace_incarnation(self, workspace_id: str) -> tuple[dict, str] | None:
         """Read exact current resource identity for durable checkpoint validation."""
@@ -236,7 +237,9 @@ class WorkspaceService:
         if identity.get("workspace_id") and self.journal:
             observed = await self.workspace_incarnation(identity["workspace_id"])
             proof = (
-                await self.journal.call("proof", identity["workspace_id"], observed[0])
+                await self.journal.call(
+                    self.journal.proof, identity["workspace_id"], observed[0]
+                )
                 if observed
                 else None
             )
@@ -360,7 +363,9 @@ class WorkspaceService:
         if (
             journal is None
             or recover is None
-            or not await journal.call("owns_workspace_allocation", str(workspace_id))
+            or not await journal.call(
+                journal.owns_workspace_allocation, str(workspace_id)
+            )
         ):
             return None
         if await recover(str(workspace_id)) not in {"partial", "stopped"}:
@@ -400,7 +405,7 @@ class WorkspaceService:
         if self.journal is not None:
             observed = await self.workspace_incarnation(workspace_id)
             proof = (
-                await self.journal.call("proof", workspace_id, observed[0])
+                await self.journal.call(self.journal.proof, workspace_id, observed[0])
                 if observed is not None and observed[1] == state
                 else None
             )
@@ -425,7 +430,7 @@ class WorkspaceService:
             if not observed or self.registry.find_cached(workspace_id) is not info:
                 continue
             incarnation, state = observed
-            proof = await journal.call("proof", str(workspace_id), incarnation)
+            proof = await journal.call(journal.proof, str(workspace_id), incarnation)
             if (
                 self.registry.find_cached(workspace_id) is info
                 and self.registry.observation_current(workspace_id, mark)

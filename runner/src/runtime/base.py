@@ -298,7 +298,6 @@ class RuntimeBackend(abc.ABC):
     # transport (MCP stdio / workspace-local TCP relay).  Chunk sizes are
     # bounded so one peer can never force unbounded buffering.
     STREAM_CHUNK_SIZE = 1024 * 1024
-    STREAM_READ_TIMEOUT = 300.0
 
     @property
     def supports_managed_process(self) -> bool:

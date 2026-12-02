@@ -225,6 +225,27 @@ name = "runner is acyclic"
 type = "acyclic_siblings"
 ancestors = ["src", "tests"]
 
+[tool.vulture]
+# Dead code in the runner (tests excluded, so code only tests use is
+# reported).
+paths = ["src"]
+min_confidence = 60
+# Entry points registered by decorator: Socket.IO handlers, the typer CLI
+# commands and pydantic validators.
+ignore_decorators = ["@*.on", "@*.event", "@*.command", "@field_validator", "@model_validator"]
+# pydantic-settings model_config and the cls of classmethod validators,
+# sqlite3's row_factory, and the runner->backend wire fields serialized with
+# dataclasses.asdict (inventory) or built as TypedDict literals (metrics).
+ignore_names = [
+  "model_config", "cls",
+  "row_factory",
+  "aliases", "allocated_bytes", "collected_at", "foreign_resource_count",
+  "logical_bytes", "min_disk_size_gb", "provenance", "reclaimable_bytes",
+  "shared_bytes", "virtual_bytes", "virtual_size_bytes",
+  "cpu_usage_percent", "disk_total_bytes", "ram_total_bytes", "ram_used_bytes",
+  "timestamp",
+]
+
 [tool.deptry]
 # Runtime dependencies are requirements.txt, test and lint tools
 # requirements-dev.txt (which includes requirements.txt first). Production

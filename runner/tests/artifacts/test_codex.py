@@ -202,7 +202,7 @@ async def test_codex_package_install_cache_verify_and_poison_rejection(setup_cod
     manager._download.assert_awaited_once()
     assert len(list(installed.rglob("*"))) == len(LINUX_FILES | codex.DIRECTORIES)
     hashes = codex.inspect_package(
-        next(manager._cache_root.rglob("package.tar.gz")), TARGET
+        next((manager._state_dir / "artifacts").rglob("package.tar.gz")), TARGET
     )
     codex.verify_tree(installed, hashes)
     helper = installed / "codex-path/rg"
@@ -220,7 +220,7 @@ async def test_codex_corrupt_cache_redownloaded_and_symlink_not_followed(
 ):
     manager, _, _ = setup_codex
     await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
-    cached = next(manager._cache_root.rglob("package.tar.gz"))
+    cached = next((manager._state_dir / "artifacts").rglob("package.tar.gz"))
     cached.write_bytes(b"corrupt")
     await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
     target = tmp_path / "untouched"
@@ -262,7 +262,7 @@ async def test_codex_guest_config_path_and_artifact_symlinks_rejected(
 async def test_codex_cache_directory_symlink_rejected(setup_codex, tmp_path):
     manager, _, _ = setup_codex
     manager._state_dir.mkdir()
-    manager._cache_root.symlink_to(tmp_path, target_is_directory=True)
+    (manager._state_dir / "artifacts").symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(ArtifactProvisionError, match="unsafe"):
         await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
     manager._download.assert_not_awaited()

@@ -112,7 +112,7 @@ class OperationExecutor:
 
     async def acknowledge(self, data: dict) -> None:
         """Commit backend receipt without blocking transport health on fsync."""
-        await self.journal.call("acknowledge", data)
+        await self.journal.call(self.journal.acknowledge, data)
 
     async def drain(self) -> None:
         """Fence new deliveries and join admitted work before runner shutdown."""
@@ -147,7 +147,7 @@ class OperationExecutor:
                 or evidence.get("execution_epoch") != self._execution_epoch
             ):
                 return {**evidence, "quiescent": False, "execution_finished": False}
-            await self.journal.call("seal", identity)
+            await self.journal.call(self.journal.seal, identity)
         return await self.inspect(data)
 
     async def inspect_request(self, data: dict) -> None:
@@ -164,7 +164,7 @@ class OperationExecutor:
 
     async def inspect(self, data: dict) -> dict:
         """Inspect exact identity on this exclusive journal instance without secrets."""
-        row = await self.journal.call("lookup", data.get("operation_id"))
+        row = await self.journal.call(self.journal.lookup, data.get("operation_id"))
         if not self.is_connected():
             return {"status": "unknown", "execution_finished": False}
         response = {
@@ -301,7 +301,7 @@ class OperationExecutor:
                     disk_helpers_active
                 ):
                     complete = True
-                    unfinished = await self.journal.call("unfinished")
+                    unfinished = await self.journal.call(self.journal.unfinished)
                     for interrupted_id, identity in unfinished:
                         if interrupted_id in self.running:
                             continue
@@ -348,7 +348,7 @@ class OperationExecutor:
                                     "execution_finished": True,
                                 }
                             await self.journal.call(
-                                "finish", interrupted_id, event, result
+                                self.journal.finish, interrupted_id, event, result
                             )
                             self._unresolved.pop(interrupted_id, None)
                         except Exception:
@@ -359,7 +359,7 @@ class OperationExecutor:
                     self._recovered = complete
         if op_id is None:
             await self.heartbeat()
-        for event, data in await self.journal.call("pending", op_id):
+        for event, data in await self.journal.call(self.journal.pending, op_id):
             try:
                 await self.emit("operation:result", {"event": event, "data": data})
             except Exception:  # noqa: BLE001 - isolate transport/runtime failures
@@ -419,7 +419,7 @@ class OperationExecutor:
             }:
                 incarnation, state = observed
                 await self.journal.call(
-                    "checkpoint",
+                    self.journal.checkpoint,
                     workspace_id,
                     incarnation,
                     {
@@ -441,7 +441,7 @@ class OperationExecutor:
             except Exception:  # noqa: BLE001 - failed inspection is not proof
                 observed = None
             proof = (
-                await self.journal.call("proof", workspace_id, observed[0])
+                await self.journal.call(self.journal.proof, workspace_id, observed[0])
                 if observed
                 else None
             )
@@ -452,7 +452,9 @@ class OperationExecutor:
                 and observed[1] in {"exited", "stopped"}
             ):
                 result.update(diagnostic_code="interrupted", outcome_known=False)
-        await self.journal.call("finish", binding["operation_id"], event, result)
+        await self.journal.call(
+            self.journal.finish, binding["operation_id"], event, result
+        )
         self._unresolved.pop(binding["operation_id"], None)
         await self.replay(binding["operation_id"])
         return
@@ -532,7 +534,7 @@ class OperationExecutor:
                 await self._finish(binding, outcome.event, outcome.data)
                 return outcome.response
             except Exception:  # noqa: BLE001 - isolate runtime/transport failures
-                row = await self.journal.call("lookup", op_id)
+                row = await self.journal.call(self.journal.lookup, op_id)
                 failure_event = row[0]["failure_event"]
                 await self._finish(
                     binding,
@@ -560,7 +562,7 @@ class OperationExecutor:
                 for running_id, identity in (self._bindings | self._unresolved).items()
             ):
                 return None
-            fresh = await self.journal.call("begin", event, data)
+            fresh = await self.journal.call(self.journal.begin, event, data)
             if fresh:
                 task = asyncio.create_task(run())
                 self.running[op_id] = task
@@ -570,7 +572,7 @@ class OperationExecutor:
         if fresh:
             return await asyncio.shield(task)
         await self.replay(op_id)
-        row = await self.journal.call("lookup", op_id)
+        row = await self.journal.call(self.journal.lookup, op_id)
         if event == "task:inject_credentials" and row and row[2]:
             return {
                 **row[2],

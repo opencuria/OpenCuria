@@ -24,9 +24,13 @@ class WorkspaceEvidence:
         """Verify the durable scrub checkpoint against a fresh unchanged incarnation."""
         observed = await self._service.workspace_incarnation(str(workspace_id))
         if not observed or observed[1] not in {"exited", "stopped"}:
-            await self.journal.call("invalidate_checkpoint", str(workspace_id))
+            await self.journal.call(
+                self.journal.invalidate_checkpoint, str(workspace_id)
+            )
             return False
-        proof = await self.journal.call("proof", str(workspace_id), observed[0])
+        proof = await self.journal.call(
+            self.journal.proof, str(workspace_id), observed[0]
+        )
         return bool(
             proof
             and proof.get("credentials_present") is False
@@ -45,7 +49,9 @@ class WorkspaceEvidence:
     ) -> None:
         """Checkpoint scrub/readiness against inspected identity, not caller flags."""
         if event in {"injecting", "scrubbing"}:
-            await self.journal.call("invalidate_checkpoint", str(workspace_id))
+            await self.journal.call(
+                self.journal.invalidate_checkpoint, str(workspace_id)
+            )
             return
         try:
             observed = await self._service.workspace_incarnation(str(workspace_id))
@@ -53,7 +59,7 @@ class WorkspaceEvidence:
             observed = None
         if observed:
             await self.journal.call(
-                "checkpoint",
+                self.journal.checkpoint,
                 str(workspace_id),
                 observed[0],
                 {

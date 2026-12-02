@@ -65,7 +65,7 @@ async def test_keyed_lock_maps_retain_manager_locks() -> None:
         await background._background_start_lock(workspace_id, "proc") is background_lock
     )
     assert (
-        background._background_start_lock_map.locks[(workspace_id, "proc")]
+        background._background_start_lock_map._locks[(workspace_id, "proc")]
         is background_lock
     )
     assert (
@@ -76,7 +76,7 @@ async def test_keyed_lock_maps_retain_manager_locks() -> None:
     desktop = service.desktop
     desktop_lock = await desktop._desktop_lock(workspace_id)
     assert await desktop._desktop_lock(workspace_id) is desktop_lock
-    assert desktop._desktop_lock_map.locks[workspace_id] is desktop_lock
+    assert desktop._desktop_lock_map._locks[workspace_id] is desktop_lock
     assert await desktop._desktop_lock(uuid.uuid4()) is not desktop_lock
 
 

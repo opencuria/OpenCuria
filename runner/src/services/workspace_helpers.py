@@ -102,11 +102,6 @@ class KeyedLockMap:
         self._locks: dict[Hashable, asyncio.Lock] = {}
         self._guard = asyncio.Lock()
 
-    @property
-    def locks(self) -> dict[Hashable, asyncio.Lock]:
-        """Return the underlying key -> lock dict (live alias)."""
-        return self._locks
-
     async def get(self, key: Hashable) -> asyncio.Lock:
         """Return the lock for *key*, creating it on first use."""
         async with self._guard:

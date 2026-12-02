@@ -51,7 +51,7 @@ async def test_repeated_cancellation_drains_sqlite_before_releasing_io_queue(
 
     monkeypatch.setattr(journal, "checkpoint", delayed_checkpoint)
     writing = asyncio.create_task(
-        journal.call("checkpoint", "workspace", {"disk": "one"}, {"clean": True})
+        journal.call(journal.checkpoint, "workspace", {"disk": "one"}, {"clean": True})
     )
     try:
         assert await asyncio.to_thread(entered.wait, 2)
@@ -59,7 +59,7 @@ async def test_repeated_cancellation_drains_sqlite_before_releasing_io_queue(
         await asyncio.sleep(0)
         writing.cancel()
         reading = asyncio.create_task(
-            journal.call("proof", "workspace", {"disk": "one"})
+            journal.call(journal.proof, "workspace", {"disk": "one"})
         )
         await asyncio.sleep(0)
         assert not writing.done()
@@ -216,7 +216,7 @@ async def test_terminal_delivery_does_not_overwrite_lifecycle_checkpoint(tmp_pat
 
     async def handler(data):
         # A later lifecycle effect has already replaced the old operation proof.
-        await journal.call("checkpoint", "workspace", incarnation, newer_proof)
+        await journal.call(journal.checkpoint, "workspace", incarnation, newer_proof)
         return CommandResult("workspace:created", {"credentials_present": False})
 
     observer = SimpleNamespace(

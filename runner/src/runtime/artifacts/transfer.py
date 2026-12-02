@@ -60,7 +60,6 @@ class ArtifactTransfers:
         self._get_cached = get_cached
         self._get_runtime = get_runtime
         self._state_dir = Path(state_dir).expanduser()
-        self._cache_root = self._state_dir / "artifacts"
         if (
             not isinstance(guest_runtime_root, str)
             or not guest_runtime_root.startswith("/")

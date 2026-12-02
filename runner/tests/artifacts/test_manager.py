@@ -128,7 +128,7 @@ async def test_ensure_downloads_once_caches_hash_and_returns_pinned_path(setup_m
 async def test_cache_hash_mismatch_triggers_a_verified_redownload(setup_manager):
     manager, _runtime, _info, _payload, digest = setup_manager
     await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
-    cache = next(manager._cache_root.rglob("claude"))
+    cache = next((manager._state_dir / "artifacts").rglob("claude"))
     cache.write_bytes(b"corrupt")
 
     await manager.ensure_runtime_artifact(uuid.uuid4(), "claude-agent", "2.1.321")
@@ -655,7 +655,7 @@ async def test_real_pinned_claude_binary_install_cache_and_corruption(
         workspace_id, "claude-agent", "2.1.321"
     )
     installed = root / result["path"].lstrip("/")
-    cached_binary = next(manager._cache_root.rglob("claude"))
+    cached_binary = next((manager._state_dir / "artifacts").rglob("claude"))
     assert cached_binary.stat().st_size == size
     assert manager._hash_file(cached_binary) == expected
     assert installed.is_file()

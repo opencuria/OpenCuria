@@ -13,9 +13,12 @@ import uuid
 from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 from src.runtime.diagnostics import CODES, INTERRUPTED, failure_code
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
 
 #: Payload fields that carry secrets or recipe contents. They are resolved anew
 #: at delivery and never written to the journal.
@@ -66,7 +69,9 @@ class Journal:
         if not defer_recovery:
             self.interrupt_unproven()
 
-    async def call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+    async def call(
+        self, method: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs
+    ) -> _T:
         """Run serialized disk IO off the event loop, joining it on cancellation.
 
         Queue before starting a thread, so slow storage consumes at most one
@@ -74,9 +79,7 @@ class Journal:
         uninterruptible SQLite transaction can still commit.
         """
         async with self._io_lock:
-            work = asyncio.create_task(
-                asyncio.to_thread(getattr(self, method), *args, **kwargs)
-            )
+            work = asyncio.create_task(asyncio.to_thread(method, *args, **kwargs))
             cancelled = False
             while not work.done():
                 try:

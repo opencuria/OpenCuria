@@ -83,4 +83,4 @@ class RunnerApplication:
         try:
             await self.interface.stop()
         finally:
-            await self.journal.call("close")
+            await self.journal.call(self.journal.close)
