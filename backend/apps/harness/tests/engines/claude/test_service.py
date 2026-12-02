@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 
 import pytest
@@ -565,10 +566,8 @@ async def test_account_revocation_stops_claude_owner_and_releases_attempt(
     await sync_to_async(ProviderAccountService().delete_account)(
         session.organization_id, harness_workspace.created_by_id, account_id
     )
-    try:
+    with contextlib.suppress(asyncio.CancelledError):
         await asyncio.wait_for(asyncio.shield(owner), timeout=10)
-    except asyncio.CancelledError:
-        pass
     assistant.refresh_from_db()
     assert assistant.finish == "aborted"
     assert "no longer shared" in assistant.error

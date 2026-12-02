@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import io
 import json
@@ -255,10 +256,8 @@ class RuntimeArtifactManager(ArtifactTransfers):
                     cached_size != size
                     or await asyncio.to_thread(self._hash_file, binary) != digest
                 ):
-                    try:
+                    with contextlib.suppress(FileNotFoundError):
                         binary.unlink()
-                    except FileNotFoundError:
-                        pass
                     await self._download(url, size, digest, binary)
                 if binary.stat().st_size != size:
                     raise ArtifactProvisionError("Artifact cache size mismatch")

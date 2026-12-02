@@ -7,6 +7,7 @@ No engine, execution, account authorization or checkpoint repository is mocked.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import shutil
 from types import SimpleNamespace
@@ -382,10 +383,8 @@ async def test_revoke_captured_account_does_not_fall_back_to_new_selection(runti
     await sync_to_async(data.accounts.delete_account)(
         session.organization_id, session.created_by_id, data.account.id
     )
-    try:
+    with contextlib.suppress(asyncio.CancelledError):
         await asyncio.wait_for(asyncio.shield(task), 20)
-    except asyncio.CancelledError:
-        pass
     assert_settled(data, session, assistant, "interrupted")
     assert "no longer shared" in assistant.error
     assert assistant.finish == "aborted"

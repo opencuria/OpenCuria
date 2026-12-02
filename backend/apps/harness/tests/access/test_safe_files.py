@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import sys
 import time
@@ -33,10 +34,8 @@ class SubprocessByteStream:
     async def send_eof(self) -> None:
         if self.process.stdin is not None:
             self.process.stdin.close()
-            try:
+            with contextlib.suppress(BrokenPipeError):
                 await self.process.stdin.wait_closed()
-            except BrokenPipeError:
-                pass
 
     async def aclose(self) -> None:
         self.closed = True

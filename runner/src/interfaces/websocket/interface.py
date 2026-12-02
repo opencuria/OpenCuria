@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from functools import partial
 
@@ -333,10 +334,8 @@ class WebSocketInterface(
                     retry_delay=retry_delay,
                 )
             if not self._stopping.is_set():
-                try:
+                with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self._stopping.wait(), retry_delay)
-                except asyncio.TimeoutError:
-                    pass
                 retry_delay = min(retry_delay * 2, 30)
 
     async def stop(self) -> None:

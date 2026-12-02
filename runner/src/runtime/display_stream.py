@@ -9,6 +9,7 @@ backend still verifies every byte against its manifest.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import tarfile
 from functools import cache
@@ -106,8 +107,6 @@ class DisplayStream:
         if self.close_code is None:
             self.close_code = 1000
         self._writer.close()
-        try:
+        with contextlib.suppress(OSError, asyncio.TimeoutError):
             await asyncio.wait_for(self._writer.wait_closed(), 2)
-        except (OSError, asyncio.TimeoutError):
-            pass
         return True

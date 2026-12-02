@@ -1,6 +1,7 @@
 """Managed desktop ownership and cancellation fences."""
 
 import asyncio
+import contextlib
 from unittest.mock import AsyncMock
 
 import pytest
@@ -77,10 +78,8 @@ async def test_renew_rejection_interrupts_without_recreate(monkeypatch):
     accessor.desktop_action = action
     await lease.reserve()
     lease._renew_task.cancel()
-    try:
+    with contextlib.suppress(asyncio.CancelledError):
         await lease._renew_task
-    except asyncio.CancelledError:
-        pass
 
     async def sleep(_):
         return None

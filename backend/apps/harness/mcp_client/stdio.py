@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 import anyio
@@ -82,10 +82,8 @@ async def _fail(
     read_tx: MemoryObjectSendStream[SessionMessage | Exception],
 ) -> None:
     """Deliver one generic transport error (no payload details)."""
-    try:
+    with suppress(anyio.ClosedResourceError):
         await read_tx.send(ValueError(_STDIO_TRANSPORT_ERROR))
-    except anyio.ClosedResourceError:
-        pass
 
 
 @asynccontextmanager
@@ -188,21 +186,17 @@ async def workspace_stdio_client(
                                             logger.warning(
                                                 "mcp_stdio_tail_parse_failed"
                                             )
-                                            try:
+                                            with suppress(anyio.ClosedResourceError):
                                                 await read_tx.send(
                                                     ValueError(
                                                         "MCP stdio line parse error"
                                                     )
                                                 )
-                                            except anyio.ClosedResourceError:
-                                                pass
                                         else:
-                                            try:
+                                            with suppress(anyio.ClosedResourceError):
                                                 await read_tx.send(
                                                     SessionMessage(message)
                                                 )
-                                            except anyio.ClosedResourceError:
-                                                pass
                                     break
                                 if failed:
                                     # Framing already failed: stop reading

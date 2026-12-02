@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
 import fcntl
@@ -92,10 +93,8 @@ def safe_directory(path: Path, create: bool = False) -> None:
     for part in path.parts[1:]:
         current /= part
         if create:
-            try:
+            with contextlib.suppress(FileExistsError):
                 current.mkdir(mode=0o755)
-            except FileExistsError:
-                pass
         if not stat.S_ISDIR(current.lstat().st_mode):
             raise ValueError("Unsafe runtime directory")
 

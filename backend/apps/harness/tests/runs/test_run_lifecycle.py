@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import uuid
 from typing import Any
@@ -271,10 +272,8 @@ async def test_abort_stops_progress_when_dependency_swallows_cancellation(
             provider_calls += 1
             if boundary in {"provider", "completion"}:
                 entered.set()
-                try:
+                with contextlib.suppress(asyncio.CancelledError):
                     await asyncio.Event().wait()
-                except asyncio.CancelledError:
-                    pass
             if boundary == "tool":
                 for delta in tool_step("bash", {"command": "must not execute"}):
                     yield delta
@@ -293,10 +292,8 @@ async def test_abort_stops_progress_when_dependency_swallows_cancellation(
             key = "tool_started" if boundary == "tool" else "text"
             if event == FRONTEND_EVENT_PART and data.get("delta", {}).get(key):
                 entered.set()
-                try:
+                with contextlib.suppress(asyncio.CancelledError):
                     await asyncio.Event().wait()
-                except asyncio.CancelledError:
-                    pass
             await original_emit(event, data)
 
         service._emit = swallow_cancel

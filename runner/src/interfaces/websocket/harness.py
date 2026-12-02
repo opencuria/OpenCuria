@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 
 import structlog
@@ -147,10 +148,8 @@ class HarnessHandlers(Connection):
 
             task = asyncio.create_task(_run())
             self._running_tasks[task_key] = task
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
 
         @sio.on("harness:process_start")
         async def on_harness_process_start(data: dict) -> None:

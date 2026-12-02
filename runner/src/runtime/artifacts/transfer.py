@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import uuid
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -242,10 +242,8 @@ class ArtifactTransfers:
         except Exception as exc:
             raise ArtifactProvisionError("Artifact download failed") from exc
         finally:
-            try:
+            with suppress(FileNotFoundError):
                 temp_path.unlink()
-            except FileNotFoundError:
-                pass
 
     @staticmethod
     @asynccontextmanager

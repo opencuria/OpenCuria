@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import threading
 import uuid
@@ -178,10 +179,8 @@ def _account(org, user, local_openrouter, *, label: str, key: str):
 async def _wait_run(service: HarnessService, session_id: uuid.UUID) -> None:
     task = service.run_registry.get_task(str(session_id))
     if task is not None:
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
 
 
 async def test_http_sse_selection_is_frozen_then_next_turn_uses_new_account(

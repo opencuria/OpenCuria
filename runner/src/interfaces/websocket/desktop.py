@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 
 import aiohttp
@@ -368,7 +369,5 @@ class DesktopHandlers(Connection):
 
             task = asyncio.create_task(_run())
             self._running_tasks[task_key] = task
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass

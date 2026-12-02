@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
@@ -192,10 +193,8 @@ class DesktopLease:
         task, self._renew_task = self._renew_task, None
         if task is not None:
             task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
         async with self._lifecycle_lock:
             if self.attempted:
                 result = await self._rpc("release", self._args())

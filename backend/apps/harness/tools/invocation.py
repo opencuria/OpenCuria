@@ -440,10 +440,7 @@ class AuthorizedToolDispatcher:
                 opts=opts,
             )
         if not approved:
-            if doom_loop:
-                reason = "doom-loop guard denied"
-            else:
-                reason = "denied by permissions"
+            reason = "doom-loop guard denied" if doom_loop else "denied by permissions"
             await self._send(
                 {
                     "type": "tool_error",

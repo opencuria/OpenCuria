@@ -133,10 +133,7 @@ def resolve_claude_sdk_model(value: str | None) -> str:
 
 def normalize_claude_effort(value: str | None) -> str:
     """Normalize Claude reasoning effort and enforce the engine allowlist."""
-    if value is None:
-        effort = DEFAULT_CLAUDE_EFFORT
-    else:
-        effort = value.strip().lower()
+    effort = DEFAULT_CLAUDE_EFFORT if value is None else value.strip().lower()
     if effort not in CLAUDE_EFFORTS:
         raise ValueError(f"Invalid Claude reasoning effort {value!r}")
     return effort

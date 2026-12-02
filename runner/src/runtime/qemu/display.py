@@ -235,7 +235,5 @@ class RFBClient:
     async def close(self) -> None:
         """Close the connection without waiting for the server."""
         self._writer.close()
-        try:
+        with contextlib.suppress(OSError, asyncio.TimeoutError):
             await asyncio.wait_for(self._writer.wait_closed(), 2)
-        except (OSError, asyncio.TimeoutError):
-            pass

@@ -313,10 +313,8 @@ class RunnerStreamMux:
                 # Drain one slot for the terminal marker so a
                 # blocked receiver wakes up instead of hanging.
                 with contextlib.suppress(Exception):
-                    try:
+                    with contextlib.suppress(asyncio.QueueEmpty):
                         state.queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        pass
                     state.queue.put_nowait({"type": "closed"})
                 log.warning(
                     "stream_output_queue_full",
@@ -405,10 +403,8 @@ class RunnerStreamMux:
                     state.exit_code = None
             state.close_event.set()
             state.drained.set()
-            try:
+            with contextlib.suppress(asyncio.QueueFull):
                 state.queue.put_nowait({"type": "closed"})
-            except asyncio.QueueFull:
-                pass
             # One structured line per stream close: exit code /
             # close error plus lifecycle counters. This is the line
             # that answers "did the server die, and when" — stderr

@@ -131,14 +131,10 @@ class StreamManager(StreamStarts):
         """
         try:
             status = await runtime.get_workspace_status(instance_id)
-            if status.instance_id == instance_id and status.status in {
-                "stopped",
-                "exited",
-                "dead",
-                "removed",
-            }:
-                return True
-            return False
+            return bool(
+                status.instance_id == instance_id
+                and status.status in {"stopped", "exited", "dead", "removed"}
+            )
         except Exception:
             try:
                 return await runtime.workspace_exists(instance_id) is False

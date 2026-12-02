@@ -161,9 +161,7 @@ class FileTransferService:
         clean = "".join(content.split())
         if not clean:
             return False
-        if len(clean) > FILE_CHUNK_B64_SIZE:
-            return False
-        return True
+        return len(clean) <= FILE_CHUNK_B64_SIZE
 
     async def handle_files_result(
         self,

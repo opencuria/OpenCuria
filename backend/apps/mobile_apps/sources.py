@@ -8,6 +8,7 @@ into one archive inside the workspace and transfers it in a single read.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import io
 import json
@@ -176,10 +177,8 @@ class WorkspaceExportReader:
         members = [output, "package.json"]
         icon = config.get("icon")
         if isinstance(icon, str) and icon and "://" not in icon:
-            try:
+            with contextlib.suppress(ExportError):
                 members.append(relative_path(icon.removeprefix("./")))
-            except ExportError:
-                pass
         archive_path = f"/tmp/opencuria-app-{uuid.uuid4().hex}.tar.gz"
         try:
             packed = await accessor.exec_wait(

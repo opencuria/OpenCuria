@@ -60,9 +60,7 @@ def is_valid_recording_path(target: object) -> bool:
     segments = remainder.split("/")
     if any(seg in ("", ".", "..") for seg in segments):
         return False
-    if posixpath.normpath(candidate) != candidate:
-        return False
-    return True
+    return posixpath.normpath(candidate) == candidate
 
 
 def append_video_to_output(output: str, recording_path: str) -> str:

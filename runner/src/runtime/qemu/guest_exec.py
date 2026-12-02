@@ -481,10 +481,8 @@ class QemuGuestExec(QemuSSH):
         if handle.closed:
             return
         process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
-        try:
+        with contextlib.suppress(asyncssh.Error, OSError):
             process.stdin.write_eof()
-        except (asyncssh.Error, OSError):
-            pass
 
     async def process_wait(self, handle: ProcessHandle) -> int | None:
         """Wait for the remote process tree to exit; return exit code.
@@ -495,10 +493,8 @@ class QemuGuestExec(QemuSSH):
         if handle.closed:
             return None
         process: asyncssh.SSHClientProcess = handle.handle  # type: ignore[assignment]
-        try:
+        with contextlib.suppress(asyncssh.Error, OSError):
             await process.wait_closed()
-        except (asyncssh.Error, OSError):
-            pass
         try:
             code = process.exit_status
         except (asyncssh.Error, OSError):
@@ -541,10 +537,8 @@ class QemuGuestExec(QemuSSH):
             await self.process_write_eof(handle)
         # NOTE: process_write_eof early-returns on handle.closed, so the
         # raw write_eof is attempted directly here as well.
-        try:
+        with contextlib.suppress(asyncssh.Error, OSError):
             process.stdin.write_eof()
-        except (asyncssh.Error, OSError):
-            pass
         try:
             await asyncio.wait_for(process.wait_closed(), timeout=5)
             exited_early = True
@@ -552,17 +546,13 @@ class QemuGuestExec(QemuSSH):
             exited_early = False
         if pidfile and not control_path:
             await self._kill_stream_tree(handle.instance_id, pidfile)
-        try:
+        with contextlib.suppress(asyncssh.Error, OSError):
             process.close()
-        except (asyncssh.Error, OSError):
-            pass
         if not exited_early:
             # Single bounded grace wait after close(); never a second
             # unbounded wait — close() already tore the channel down.
-            try:
+            with contextlib.suppress(asyncio.TimeoutError, asyncssh.Error, OSError):
                 await asyncio.wait_for(process.wait_closed(), timeout=5)
-            except (asyncio.TimeoutError, asyncssh.Error, OSError):
-                pass
         try:
             final_status = process.exit_status
         except (asyncssh.Error, OSError):

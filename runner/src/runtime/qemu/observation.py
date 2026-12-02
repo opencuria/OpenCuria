@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import uuid
 import xml.etree.ElementTree as ET
@@ -467,15 +468,13 @@ class QemuObservation(QemuLifecycle):
                     if len(owners) == 1:
                         resource.metadata.update({"workspace_id": next(iter(owners))})
                     elif not owners:
-                        try:
+                        with contextlib.suppress(ValueError):
                             resource.metadata.update(
                                 {
                                     "workspace_id": str(uuid.UUID(path.stem)),
                                     "partial_create": True,
                                 }
                             )
-                        except ValueError:
-                            pass
                 else:
                     resource.state = "unknown"
                 backing = info.get("full-backing-filename") or info.get(
