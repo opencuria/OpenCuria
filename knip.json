@@ -24,7 +24,7 @@
         "src/**/*.android.{ts,tsx}!",
         "metro.config.cjs",
         "scripts/*.mjs",
-        "test/native-ui.cjs"
+        "test/native-ui/*.cjs"
       ],
       "project": [
         "app/**/*.tsx!",

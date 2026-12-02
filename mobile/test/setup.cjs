@@ -22,26 +22,34 @@ jest.mock("react-native-safe-area-context", () => {
 jest.mock("react-native-keyboard-controller", () =>
   require("react-native-keyboard-controller/jest"),
 );
-jest.mock("../src/ui/controls", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/ModalFrame", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/NativeScreen", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/MediaViewerFrame", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/ComposerSurface", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/ToastSurface", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/NativeMenu", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/ContextMenu", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/NativeList", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/NativeForm", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/selection", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/NativeTextField", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/Drawer", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/NativeSheet", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/SheetStack", () => require("./native-ui.cjs"));
-jest.mock("../src/ui/SidebarControls", () => require("./native-ui.cjs"));
-jest.mock("../src/settings/SettingsNavigator", () =>
-  require("./native-ui.cjs"),
+jest.mock("../src/ui/controls", () => require("./native-ui/controls.cjs"));
+jest.mock("../src/ui/ModalFrame", () => require("./native-ui/frames.cjs"));
+jest.mock("../src/ui/NativeScreen", () => require("./native-ui/frames.cjs"));
+jest.mock("../src/ui/MediaViewerFrame", () =>
+  require("./native-ui/frames.cjs"),
 );
-jest.mock("../src/settings/SettingsPage", () => require("./native-ui.cjs"));
+jest.mock("../src/ui/ComposerSurface", () => require("./native-ui/frames.cjs"));
+jest.mock("../src/ui/ToastSurface", () => require("./native-ui/frames.cjs"));
+jest.mock("../src/ui/NativeMenu", () => require("./native-ui/menus.cjs"));
+jest.mock("../src/ui/ContextMenu", () => require("./native-ui/menus.cjs"));
+jest.mock("../src/ui/NativeList", () => require("./native-ui/menus.cjs"));
+jest.mock("../src/ui/NativeForm", () => require("./native-ui/forms.cjs"));
+jest.mock("../src/ui/selection", () => require("./native-ui/controls.cjs"));
+jest.mock("../src/ui/NativeTextField", () =>
+  require("./native-ui/controls.cjs"),
+);
+jest.mock("../src/ui/Drawer", () => require("./native-ui/frames.cjs"));
+jest.mock("../src/ui/NativeSheet", () => require("./native-ui/frames.cjs"));
+jest.mock("../src/ui/SheetStack", () => require("./native-ui/navigation.cjs"));
+jest.mock("../src/ui/SidebarControls", () =>
+  require("./native-ui/navigation.cjs"),
+);
+jest.mock("../src/settings/SettingsNavigator", () =>
+  require("./native-ui/navigation.cjs"),
+);
+jest.mock("../src/settings/SettingsPage", () =>
+  require("./native-ui/navigation.cjs"),
+);
 jest.mock("@expo/ui/community/segmented-control", () => ({
   SegmentedControl: () => null,
 }));
