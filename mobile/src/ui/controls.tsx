@@ -3,11 +3,9 @@ import { View } from "react-native";
 import { isLiquidGlassAvailable } from "expo-glass-effect";
 import {
   Button as SwiftButton,
-  HStack,
   Host,
   Image,
   RNHostView,
-  Text,
 } from "@expo/ui/swift-ui";
 import {
   accessibilityLabel,
@@ -21,7 +19,6 @@ import {
   foregroundStyle,
   frame,
   labelStyle,
-  lineLimit,
   onLongPressGesture,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
@@ -29,7 +26,6 @@ import type {
   ButtonProps,
   IconButtonProps,
   NativeActionProps,
-  NativeSymbol,
 } from "./controls.types";
 import {
   controlContentStyle,
@@ -38,50 +34,11 @@ import {
 } from "./controlLayout";
 import { useInk } from "./ink";
 import { statusColor } from "./statusColors";
+import { ProminentLabel } from "./ProminentLabel.ios";
 import { useTheme } from "./theme";
 
 /** Floating controls are liquid glass on iOS 26 and bordered before it. */
 const FLOATING_STYLE = isLiquidGlassAvailable() ? "glass" : "bordered";
-
-/**
- * Label of a prominent button tinted with the ink. SwiftUI draws white on the
- * tint, which vanishes on the near-white ink of dark mode, so an enabled label
- * takes `primaryForeground`; a disabled one keeps the system's dimmed color.
- */
-export function ProminentLabel({
-  title,
-  symbol,
-  enabled = true,
-}: {
-  title: string;
-  symbol?: NativeSymbol;
-  enabled?: boolean;
-}): React.JSX.Element {
-  const { theme } = useTheme();
-  const color = enabled ? [foregroundStyle(theme.primaryForeground)] : [];
-  return (
-    <HStack spacing={6}>
-      {symbol ? (
-        <Image
-          systemName={symbol}
-          modifiers={[
-            font({ textStyle: "body", weight: "semibold" }),
-            ...color,
-          ]}
-        />
-      ) : null}
-      <Text
-        modifiers={[
-          font({ textStyle: "body", weight: "semibold" }),
-          lineLimit(1),
-          ...color,
-        ]}
-      >
-        {title}
-      </Text>
-    </HStack>
-  );
-}
 
 /** SwiftUI owns highlighting, hit testing, disabled state and button appearance. */
 export function Button({

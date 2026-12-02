@@ -5,8 +5,8 @@ import {
   navigationTitle,
 } from "@expo/ui/swift-ui/modifiers";
 import { visiblePrimaryAction } from "../ui/formStates";
-import { ModalToolbarItems, useSearchModifiers } from "../ui/ModalFrame.ios";
-import { NativeFormContent } from "../ui/NativeForm.ios";
+import { ModalToolbarItems, useSearchModifiers } from "../ui/ModalToolbar.ios";
+import { NativeFormContent } from "../ui/nativeForm/FormContent.ios";
 import { useSettingsNavigation } from "./SettingsContext";
 import type { SettingsPageProps } from "./SettingsPage.types";
 

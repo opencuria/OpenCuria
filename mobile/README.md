@@ -44,12 +44,15 @@ speech model at an OpenAI-compatible stand-in that returns fixed text.
 - `src/state/chat/`: the chat controller (REST hydration, live subscriptions,
   immutable snapshots), layered `chatStore` → `chatSync` → `chatEvents` →
   `chatTurns` → `chatController`.
-- `src/state/workspaceChat/`: `useWorkspaceChat` and its hooks (overview,
-  catalogs, model selection, composer actions, media), used by `MainScreen` and
-  `AppCompanionScreen` around `components/WorkspaceChatView`.
+- `src/workspaceChat/`: `WorkspaceChatView`, `useWorkspaceChat` and its hooks
+  (overview, catalogs, model selection, composer actions, media), used by
+  `MainScreen` and `AppCompanionScreen`.
 - `src/components/`: chat presentation; `messages/` (transcript), `composer/`
   (composer, its sheets and editor). `src/ui/`: native controls, one entry per
-  control with `.ios`/`.android` variants (`ui/nativeForm/` holds the form rows).
+  control: `X.tsx` (iOS, the default Metro and TypeScript resolve) and
+  `X.android.tsx` export the same values, shared props live in `X.types.ts`;
+  helpers only one platform uses are `.ios`/`.android` modules
+  (`ui/nativeForm/` holds the form rows).
 - `src/tools/`: workspace tools sheet (Git, desktop, terminal, files).
 - `src/settings/`: settings sheet and pages.
 - `src/apps/`: installing and opening published apps; `src/apps/companion/` holds

@@ -40,7 +40,7 @@ import {
   tint,
   type ModifierConfig,
 } from "@expo/ui/swift-ui/modifiers";
-import { ProminentLabel } from "../controls.ios";
+import { ProminentLabel } from "../ProminentLabel.ios";
 import type { NativeSymbol } from "../controls.types";
 import type {
   NativeFormCardRow,

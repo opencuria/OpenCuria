@@ -2,7 +2,6 @@ import React from "react";
 import {
   Button,
   Form,
-  Host,
   Image,
   ProgressView,
   Section,
@@ -27,16 +26,16 @@ import {
   scrollDismissesKeyboard,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { ProminentLabel } from "./controls.ios";
 import type {
   NativeFormEmptyState,
   NativeFormProps,
   NativeFormSection,
-} from "./NativeForm.types";
-import { useTheme } from "./theme";
-import { toneColor } from "./nativeForm/shared";
-import { PROMINENT_STYLE } from "./nativeForm/parts.ios";
-import { Row } from "./nativeForm/FormRow.ios";
+} from "../NativeForm.types";
+import { ProminentLabel } from "../ProminentLabel.ios";
+import { useTheme } from "../theme";
+import { Row } from "./FormRow.ios";
+import { PROMINENT_STYLE } from "./parts.ios";
+import { toneColor } from "./shared";
 
 function FormSection({
   section,
@@ -179,31 +178,5 @@ export function NativeFormContent({
         <FormSection key={section.id} section={section} />
       ))}
     </Form>
-  );
-}
-
-/** SwiftUI Form: grouped sections, native controls, swipe actions and context menus. */
-export function NativeForm({
-  sections,
-  onRefresh,
-  empty,
-  loading,
-  testID,
-}: NativeFormProps): React.JSX.Element {
-  const { theme } = useTheme();
-  return (
-    <Host
-      style={{ flex: 1 }}
-      colorScheme={theme.scheme}
-      seedColor={theme.primary}
-      testID={testID}
-    >
-      <NativeFormContent
-        sections={sections}
-        onRefresh={onRefresh}
-        empty={empty}
-        loading={loading}
-      />
-    </Host>
   );
 }
