@@ -22,7 +22,7 @@ from apps.credentials.exceptions import OAuthError
 from apps.credentials.models import Credential, McpOAuthAuthorizationState
 from apps.credentials.oauth import flow, tokens, transport
 from apps.credentials.oauth.service import CredentialOAuthSvc
-from apps.credentials.tests.test_mcp_oauth import _registration, context  # noqa: F401
+from apps.credentials.tests.mcp_oauth_support import create_registration
 from apps.organizations.models import Membership
 from common.public_egress import pinned_transport
 from common.utils import decrypt_value, encrypt_value
@@ -100,11 +100,11 @@ def test_requests_carry_a_deadline_and_the_flow_budget_ends_them(monkeypatch):
     assert len(deadlines) == 2
 
 
-def _start(context, monkeypatch):  # noqa: F811
+def _start(context, monkeypatch):
     user, org, service, _, server, _ = context
     settings.MCP_OAUTH_CALLBACK_URL = "https://web.example/api/v1/mcp-oauth/callback/"
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = "https://web.example/?settings=credentials"
-    registration = _registration(server)
+    registration = create_registration(server)
     monkeypatch.setattr(
         flow,
         "discover",
@@ -132,7 +132,7 @@ def _token() -> dict:
 
 @pytest.mark.django_db(transaction=True)
 def test_callback_exchanges_the_code_outside_any_transaction(
-    context,  # noqa: F811
+    context,
     monkeypatch,
 ):
     user, _, service, _, _, _ = context
@@ -157,7 +157,7 @@ def test_callback_exchanges_the_code_outside_any_transaction(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_callback_revalidates_after_the_exchange(context, monkeypatch):  # noqa: F811
+def test_callback_revalidates_after_the_exchange(context, monkeypatch):
     user, org, _, _, _, _ = context
     state, binding = _start(context, monkeypatch)
 
@@ -177,11 +177,11 @@ def test_callback_revalidates_after_the_exchange(context, monkeypatch):  # noqa:
 
 @pytest.mark.django_db
 def test_starting_a_flow_purges_expired_and_consumed_states(
-    context,  # noqa: F811
+    context,
     monkeypatch,
 ):
     user, org, service, _, server, _ = context
-    registration = _registration(server)
+    registration = create_registration(server)
     now = timezone.now()
 
     def state(**values):
@@ -213,9 +213,9 @@ def test_starting_a_flow_purges_expired_and_consumed_states(
     assert consumed.id not in remaining
 
 
-def _connected(context, *, expires_at: str, **grant) -> Credential:  # noqa: F811
+def _connected(context, *, expires_at: str, **grant) -> Credential:
     user, _, service, _, server, _ = context
-    registration = _registration(server)
+    registration = create_registration(server)
     data = {
         "access_token": "old",
         "refresh_token": "r0",
@@ -250,7 +250,7 @@ def _grant(credential: Credential) -> dict:
 
 @pytest.mark.django_db(transaction=True)
 def test_refresh_runs_outside_transactions_and_other_workers_keep_working(
-    context,  # noqa: F811
+    context,
     monkeypatch,
 ):
     _, _, service, _, server, _ = context
@@ -277,7 +277,7 @@ def test_refresh_runs_outside_transactions_and_other_workers_keep_working(
 
 @pytest.mark.django_db(transaction=True)
 def test_refresh_never_overwrites_a_grant_that_changed_meanwhile(
-    context,  # noqa: F811
+    context,
     monkeypatch,
 ):
     _, _, service, _, server, _ = context
@@ -296,7 +296,7 @@ def test_refresh_never_overwrites_a_grant_that_changed_meanwhile(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_failed_refresh_releases_its_lease(context, monkeypatch):  # noqa: F811
+def test_failed_refresh_releases_its_lease(context, monkeypatch):
     _, _, service, _, server, _ = context
     credential = _connected(context, expires_at="2000-01-01T00:00:00+00:00")
 
@@ -320,7 +320,7 @@ def test_failed_refresh_releases_its_lease(context, monkeypatch):  # noqa: F811
 
 @pytest.mark.django_db(transaction=True)
 def test_expired_token_waits_for_the_running_refresh(
-    context,  # noqa: F811
+    context,
     monkeypatch,
 ):
     _, _, service, _, server, _ = context
@@ -364,7 +364,7 @@ def test_expired_token_waits_for_the_running_refresh(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_waiting_for_a_stuck_refresh_is_bounded(context, monkeypatch):  # noqa: F811
+def test_waiting_for_a_stuck_refresh_is_bounded(context, monkeypatch):
     _, _, service, _, server, _ = context
     lease = (timezone.now() + timedelta(seconds=30)).isoformat()
     credential = _connected(
