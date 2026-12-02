@@ -11,6 +11,7 @@ import socketio
 from django.test import override_settings
 
 from common import realtime
+from common.generated import realtime_frontend, realtime_runner
 
 
 @pytest.fixture
@@ -65,8 +66,13 @@ async def test_workspace_room_publication_does_not_require_local_subscriptions(
     transport,
 ):
     """An execution process can reach authorized API rooms without local sids."""
-    payload = {"workspace_id": "workspace", "status": "running"}
-    await realtime.emit_to_frontend("workspace:status_changed", payload, "workspace")
+    payload: realtime_frontend.WorkspaceStatusChanged = {
+        "workspace_id": "workspace",
+        "status": "running",
+    }
+    await realtime.emit_to_frontend(
+        realtime_frontend.WORKSPACE_STATUS_CHANGED, payload, "workspace"
+    )
     transport.emit.assert_awaited_once_with(
         "workspace:status_changed",
         payload,
@@ -94,8 +100,9 @@ def test_subscription_indexes_are_idempotent_and_workspace_scoped(transport):
 @pytest.mark.asyncio
 async def test_room_delivery_failure_does_not_abort_later_publication(transport):
     transport.emit.side_effect = [RuntimeError("connection lost"), None]
-    await realtime.emit_to_frontend("event", {}, "one")
-    await realtime.emit_to_frontend("event", {}, "two")
+    event = realtime_frontend.HARNESS_CONVERSATIONS_CHANGED
+    await realtime.emit_to_frontend(event, {"workspace_id": "one"}, "one")
+    await realtime.emit_to_frontend(event, {"workspace_id": "two"}, "two")
     assert [call.kwargs["to"] for call in transport.emit.await_args_list] == [
         "workspace:one",
         "workspace:two",
@@ -105,9 +112,12 @@ async def test_room_delivery_failure_does_not_abort_later_publication(transport)
 @pytest.mark.asyncio
 async def test_owner_events_reach_the_workspace_room_and_the_user_room(transport):
     """One emit to both rooms: a client in both receives the event once."""
-    payload = {"workspace_id": "workspace", "status": "creating"}
+    payload: realtime_frontend.WorkspaceStatusChanged = {
+        "workspace_id": "workspace",
+        "status": "creating",
+    }
     await realtime.emit_to_frontend(
-        "workspace:status_changed", payload, "workspace", user_id="7"
+        realtime_frontend.WORKSPACE_STATUS_CHANGED, payload, "workspace", user_id="7"
     )
     transport.emit.assert_awaited_once_with(
         "workspace:status_changed",
@@ -117,18 +127,17 @@ async def test_owner_events_reach_the_workspace_room_and_the_user_room(transport
     )
 
 
-def test_frame_limit_is_shared_with_uvicorn_and_the_runner() -> None:
-    """One 16 MiB limit: Engine.IO, Uvicorn --ws-max-size and the runner."""
+def test_frame_limit_is_the_contract_limit_uvicorn_enforces() -> None:
+    """One 16 MiB limit: the realtime contract, Engine.IO and --ws-max-size."""
     from pathlib import Path
 
     assert realtime.SOCKETIO_MAX_FRAME_BYTES == 16 * 1024 * 1024
-    root = Path(__file__).resolve().parents[3]
-    entrypoint = (root / "backend" / "entrypoint.sh").read_text()
+    assert realtime.SOCKETIO_MAX_FRAME_BYTES == (
+        realtime_runner.SOCKETIO_MAX_FRAME_BYTES
+    )
+    backend = Path(__file__).resolve().parents[2]
+    entrypoint = (backend / "entrypoint.sh").read_text()
     assert "--ws-max-size $((16 * 1024 * 1024))" in entrypoint
-    runner = (
-        root / "runner" / "src" / "interfaces" / "websocket" / "connection.py"
-    ).read_text()
-    assert "SOCKETIO_MAX_FRAME_BYTES = 16 * 1024 * 1024" in runner
 
 
 def test_real_server_uses_the_bounded_packet_and_limit(monkeypatch) -> None:

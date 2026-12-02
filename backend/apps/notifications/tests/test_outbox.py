@@ -21,6 +21,7 @@ from apps.notifications.services.devices import NotificationService
 from apps.notifications.services.messages import encode
 from apps.notifications.services.outbox import NotificationOutbox
 from apps.organizations.models import Organization
+from common.generated import realtime_frontend as frontend_events
 
 from .conftest import fake_proxy, finish, registration
 
@@ -95,7 +96,9 @@ def test_gate_events_include_child_attention_and_resolutions(setup, device):
         "request_id": str(question.id),
     }
     asyncio.run(
-        harness._emit_frontend("harness.question_required", data, str(workspace.id))
+        harness._emit_frontend(
+            frontend_events.HARNESS_QUESTION_REQUIRED, data, str(workspace.id)
+        )
     )
     alert = PushDelivery.objects.select_related("device__user").get(kind="alert")
     assert alert.payload["session_id"] == str(session.id)

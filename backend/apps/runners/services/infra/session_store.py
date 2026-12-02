@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from common.generated.realtime_frontend import DesktopSummary
+
 if TYPE_CHECKING:
     from apps.runners.services.session_state import InteractiveSessionState
 
@@ -51,15 +53,19 @@ class SessionStoreService:
             )
         }
 
-    def desktop_public_summary(self, workspace_id: str) -> dict:
+    def desktop_public_summary(self, workspace_id: str) -> DesktopSummary:
         """Expose aggregate process state, never individual lease identities."""
         state = self.get_desktop_info(workspace_id) or {}
-        return {
+        summary: DesktopSummary = {
             "viewer_held": bool(state.get("viewer")),
             "mcp_active": bool(state.get("mcp")),
             "holder_count": int(state.get("holder_count", 0)),
-            **{key: state[key] for key in ("generation", "epoch") if key in state},
         }
+        if "generation" in state:
+            summary["generation"] = state["generation"]
+        if "epoch" in state:
+            summary["epoch"] = state["epoch"]
+        return summary
 
     def record_active_desktop(
         self,

@@ -50,10 +50,11 @@ from apps.runners.services.workspace_plugin_runtime import (
 )
 from common import realtime
 from common.exceptions import ConflictError
+from common.generated import realtime_frontend as frontend_events
 
 log = structlog.get_logger(__name__)
 
-EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
+EmitFn = Callable[[frontend_events.ServerEvent[Any], dict[str, Any]], Awaitable[None]]
 
 
 class HarnessService:
@@ -633,7 +634,10 @@ class HarnessService:
         )
 
     async def _emit_frontend(
-        self, event: str, data: dict[str, Any], workspace_id: str
+        self,
+        event: frontend_events.ServerEvent[Any],
+        data: dict[str, Any],
+        workspace_id: str,
     ) -> None:
         """Forward an event to subscribed frontend clients (never breaks)."""
         await publish_session_activity(event, data)

@@ -27,6 +27,7 @@ from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.events import ConversationEvents
 from apps.harness.sessions.metadata import SessionMetadataService
+from common.generated import realtime_frontend as frontend_events
 
 from .events import FRONTEND_EVENT_STATUS, publish_assistant_run_finished
 from .state import RunRegistry
@@ -43,7 +44,9 @@ class RunFinalizationPorts:
     closing: Callable[[], bool]
     conversation_events: ConversationEvents
     drop_run_tracking: Callable[[str], None]
-    emit_frontend: Callable[[str, dict[str, Any], str], Awaitable[None]]
+    emit_frontend: Callable[
+        [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+    ]
     finish_provider_hold: Callable[..., Awaitable[None]]
     finish_provider_turn: Callable[[dict[str, Any]], Awaitable[None]]
     forget_run: Callable[[str], None]

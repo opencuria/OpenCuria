@@ -11,6 +11,7 @@ from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.repositories.lifecycle import LIFECYCLE_TYPES
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from apps.runners.services.recreate import RecreateService
+from common.generated import realtime_frontend as frontend_events
 from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
@@ -283,7 +284,7 @@ class WorkspaceResultService:
                 self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
             if workspace and task.type == TaskType.REMOVE_WORKSPACE and not recreating:
                 self.frontend_bus.forward_to_frontend(
-                    "workspace:status_changed",
+                    frontend_events.WORKSPACE_STATUS_CHANGED,
                     {
                         "workspace_id": workspace_id,
                         "status": WorkspaceStatus.DELETE_FAILED,
@@ -293,7 +294,7 @@ class WorkspaceResultService:
                 )
             self.frontend_bus.forward_workspace_operation(workspace_id, None)
             self.frontend_bus.forward_to_frontend(
-                "workspace:error",
+                frontend_events.WORKSPACE_ERROR,
                 {"workspace_id": workspace_id, "task_id": task_id, "error": error},
                 workspace_id,
             )
@@ -349,7 +350,7 @@ class WorkspaceResultService:
 
         if recreating:
             self.frontend_bus.forward_to_frontend(
-                "workspace:status_changed",
+                frontend_events.WORKSPACE_STATUS_CHANGED,
                 {
                     "workspace_id": workspace_id,
                     "status": WorkspaceStatus.CREATING,
@@ -361,7 +362,7 @@ class WorkspaceResultService:
             return
 
         self.frontend_bus.forward_to_frontend(
-            "workspace:status_changed",
+            frontend_events.WORKSPACE_STATUS_CHANGED,
             {
                 "workspace_id": workspace_id,
                 "status": "deleted",

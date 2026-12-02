@@ -18,8 +18,9 @@ from django.dispatch import Signal
 
 from apps.harness.models.sessions import HarnessSession
 from common import realtime
+from common.generated import realtime_frontend as frontend_events
 
-FRONTEND_EVENT_CONVERSATIONS_CHANGED = "harness.conversations_changed"
+FRONTEND_EVENT_CONVERSATIONS_CHANGED = frontend_events.HARNESS_CONVERSATIONS_CHANGED
 
 conversation_read = Signal()
 """Sent with ``session_id`` after the user read a root conversation.
@@ -36,7 +37,9 @@ Like ``conversation_read``: synchronous, idempotent receivers whose failure
 never undoes the deletion.
 """
 
-EmitFn = Callable[[str, dict[str, Any], str], Awaitable[None]]
+EmitFn = Callable[
+    [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+]
 
 log = structlog.get_logger(__name__)
 
@@ -51,10 +54,12 @@ class ConversationEvents:
     async def emit(self, workspace_id: uuid.UUID | str) -> None:
         """Publish one best-effort invalidation to the affected workspace."""
         workspace = str(workspace_id)
-        data = {"workspace_id": workspace}
+        data: frontend_events.HarnessConversationsChanged = {"workspace_id": workspace}
         try:
             if self._emit is not None:
-                await self._emit(FRONTEND_EVENT_CONVERSATIONS_CHANGED, data, workspace)
+                await self._emit(
+                    FRONTEND_EVENT_CONVERSATIONS_CHANGED, dict(data), workspace
+                )
             else:
                 await realtime.emit_to_frontend(
                     FRONTEND_EVENT_CONVERSATIONS_CHANGED, data, workspace

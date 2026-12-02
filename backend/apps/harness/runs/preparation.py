@@ -19,12 +19,13 @@ from apps.harness.sessions.settings import SessionSettingsService
 from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import AuthenticationError
+from common.generated import realtime_frontend as frontend_events
 
 from .settings_snapshot import RunSettingsSnapshot
 
 log = structlog.get_logger(__name__)
 
-EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
+EmitFn = Callable[[frontend_events.ServerEvent[Any], dict[str, Any]], Awaitable[None]]
 
 
 @dataclass(frozen=True)

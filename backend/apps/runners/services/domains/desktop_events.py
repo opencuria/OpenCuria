@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 
 from common import realtime
+from common.generated import realtime_frontend as frontend_events
 
 from .terminal_sessions import load_runner_task
 
@@ -138,7 +139,7 @@ class DesktopEventsService:
             return
 
         await realtime.emit_to_frontend(
-            "desktop:started",
+            frontend_events.DESKTOP_STARTED,
             {
                 "workspace_id": workspace_id,
                 "task_id": task_id,
@@ -205,7 +206,7 @@ class DesktopEventsService:
             updated.get("computer_use", False),
         )
         await realtime.emit_to_frontend(
-            "desktop:started",
+            frontend_events.DESKTOP_STARTED,
             {
                 "workspace_id": workspace_id,
                 "proxy_url": f"/ws/desktop/{workspace_id}/",
@@ -277,7 +278,7 @@ class DesktopEventsService:
             computer_use_active,
         )
         await realtime.emit_to_frontend(
-            "desktop:viewer_released",
+            frontend_events.DESKTOP_VIEWER_RELEASED,
             {
                 "workspace_id": workspace_id,
                 "task_id": task_id,
@@ -357,7 +358,7 @@ class DesktopEventsService:
         logger.info("Desktop stopped: workspace=%s", workspace_id)
 
         await realtime.emit_to_frontend(
-            "desktop:stopped",
+            frontend_events.DESKTOP_STOPPED,
             {
                 "workspace_id": workspace_id,
                 "task_id": task_id,

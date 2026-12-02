@@ -21,16 +21,19 @@ from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSes
 from apps.harness.providers.base import Usage
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
+from common.generated import realtime_frontend as frontend_events
 
 from .tool_call_parts import ToolCallParts
 
-FRONTEND_EVENT_PART = "harness.part_updated"
-FRONTEND_EVENT_TODO = "harness.todo_updated"
-FRONTEND_EVENT_SUBTASK_STARTED = "harness.subtask_started"
-FRONTEND_EVENT_SUBTASK_FINISHED = "harness.subtask_finished"
+FRONTEND_EVENT_PART = frontend_events.HARNESS_PART_UPDATED
+FRONTEND_EVENT_TODO = frontend_events.HARNESS_TODO_UPDATED
+FRONTEND_EVENT_SUBTASK_STARTED = frontend_events.HARNESS_SUBTASK_STARTED
+FRONTEND_EVENT_SUBTASK_FINISHED = frontend_events.HARNESS_SUBTASK_FINISHED
 
 #: Frontend fan-out: ``(event, data, workspace_id)``.
-FrontendEmit = Callable[[str, dict[str, Any], str], Awaitable[None]]
+FrontendEmit = Callable[
+    [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+]
 
 
 def _socket_text(value: object, *, limit: int) -> str:
@@ -324,7 +327,7 @@ class RunTimeline:
         assistant: HarnessMessage,
         payload: dict[str, Any],
         *,
-        event_name: str = FRONTEND_EVENT_PART,
+        event_name: frontend_events.ServerEvent[Any] = FRONTEND_EVENT_PART,
     ) -> None:
         """Emit a live event addressed to the session's current assistant."""
         workspace_id = str(session.workspace_id)

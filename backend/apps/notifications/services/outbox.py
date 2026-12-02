@@ -32,6 +32,7 @@ from apps.notifications.policy import (
 from apps.notifications.repositories import NotificationRepository
 from apps.notifications.services.messages import ALERT_LABELS, activity_row
 from apps.organizations.services import OrganizationService
+from common.generated import realtime_frontend as frontend_events
 
 
 def activity_refresh(device: MobileDevice, *, urgent: bool = False) -> dict[str, Any]:
@@ -135,7 +136,7 @@ class NotificationOutbox:
         if source is None:
             return
         session, message = source
-        if event == "harness.session_status":
+        if event == frontend_events.HARNESS_SESSION_STATUS:
             if data.get("status") != "busy":
                 if message:
                     self.record_finished(message.id)
@@ -150,7 +151,7 @@ class NotificationOutbox:
                 "running"
                 if resolved
                 else "waiting_for_approval"
-                if event == "harness.permission_required"
+                if event == frontend_events.HARNESS_PERMISSION_REQUIRED
                 else "waiting_for_input"
             )
             key = f"gate:{data['request_id']}:{phase}"

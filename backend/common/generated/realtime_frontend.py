@@ -36,8 +36,23 @@ class DesktopStopped(TypedDict):
     """
 
     workspace_id: str
-    task_id: str
-    generation: NotRequired[int | None]
+    task_id: str | None
+    """
+    Null when the desktop stopped without a viewer task.
+    """
+    generation: NotRequired[int]
+    epoch: NotRequired[str]
+
+
+class DesktopSummary(TypedDict):
+    """
+    Aggregate desktop state clients may see (never an individual lease identity); part of desktop:started and desktop:viewer_released.
+    """
+
+    viewer_held: bool
+    mcp_active: bool
+    holder_count: int
+    generation: NotRequired[int]
     epoch: NotRequired[str]
 
 
@@ -625,9 +640,9 @@ class ServerEvent(str, Generic[P]):
     The value is the event name; ``payload`` is the payload type.
     """
 
-    payload: object
+    payload: Any
 
-    def __new__(cls, name: str, payload: object) -> Self:
+    def __new__(cls, name: str, payload: Any) -> Self:
         """Name an event and attach its payload type."""
         event = super().__new__(cls, name)
         event.payload = payload
@@ -702,9 +717,9 @@ class ClientEvent(str, Generic[P]):
     The value is the event name; ``payload`` is the payload type.
     """
 
-    payload: object
+    payload: Any
 
-    def __new__(cls, name: str, payload: object) -> Self:
+    def __new__(cls, name: str, payload: Any) -> Self:
         """Name an event and attach its payload type."""
         event = super().__new__(cls, name)
         event.payload = payload

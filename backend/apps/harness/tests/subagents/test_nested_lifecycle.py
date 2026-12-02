@@ -26,6 +26,7 @@ from apps.harness.tests.subagents.support import (
     task_parts,
     tree,
 )
+from common.generated.realtime_frontend import ServerEvent
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -185,7 +186,7 @@ async def test_root_stop_ends_parallel_children_and_grandchild(
     events: list[dict[str, Any]] = []
     original_emit = service._emit
 
-    async def emit(event: str, data: dict[str, Any]) -> None:
+    async def emit(event: ServerEvent[Any], data: dict[str, Any]) -> None:
         events.append({"event": event, **data})
         await original_emit(event, data)
 

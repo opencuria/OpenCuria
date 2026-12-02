@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from common.generated import realtime_frontend as frontend_events
+
 if TYPE_CHECKING:  # pragma: no cover -- typing only
     from apps.runners.models.workspaces import Workspace
 
@@ -33,7 +35,7 @@ class WorkspaceDiskUsage:
             observed_at=observed_at,
         )
 
-    def to_payload(self) -> dict[str, Any]:
+    def to_payload(self) -> frontend_events.WorkspaceDiskUsage:
         """Serialize for frontend realtime events (matches the REST schema)."""
         return {
             "used_bytes": self.used_bytes,

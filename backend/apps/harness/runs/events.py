@@ -14,10 +14,11 @@ import structlog
 from django.dispatch import Signal
 
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from common.generated import realtime_frontend as frontend_events
 
 log = structlog.get_logger(__name__)
 
-FRONTEND_EVENT_STATUS = "harness.session_status"
+FRONTEND_EVENT_STATUS = frontend_events.HARNESS_SESSION_STATUS
 
 assistant_run_finished = Signal()
 """Sent with ``message_id`` once an assistant run has settled.
@@ -34,8 +35,8 @@ async def publish_session_activity(event: str, data: dict) -> None:
     """Publish lifecycle changes without putting consumers on the token hot path."""
     if event not in {
         FRONTEND_EVENT_STATUS,
-        "harness.permission_required",
-        "harness.question_required",
+        frontend_events.HARNESS_PERMISSION_REQUIRED,
+        frontend_events.HARNESS_QUESTION_REQUIRED,
     }:
         return
     results = await session_activity_changed.asend_robust(

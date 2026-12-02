@@ -28,10 +28,11 @@ from apps.harness.runs.timeline import FRONTEND_EVENT_PART, RunTimeline
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from common.exceptions import ConflictError, NotFoundError
+from common.generated import realtime_frontend as frontend_events
 
 log = structlog.get_logger(__name__)
 
-FRONTEND_EVENT_STEER_QUEUE = "harness.steer_queue"
+FRONTEND_EVENT_STEER_QUEUE = frontend_events.HARNESS_STEER_QUEUE
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,9 @@ class SteeringPorts:
 
     closing: Callable[[], bool]
     conversations: ConversationService
-    emit_frontend: Callable[[str, dict[str, Any], str], Awaitable[None]]
+    emit_frontend: Callable[
+        [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+    ]
     is_running: Callable[[uuid.UUID], bool]
     parts: type[HarnessPartRepository]
     run_registry: RunRegistry

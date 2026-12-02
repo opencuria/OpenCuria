@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-from typing import TYPE_CHECKING
+import copy
+from typing import TYPE_CHECKING, TypeVar
 
+import structlog
 from asgiref.sync import async_to_sync, sync_to_async
 from django.db import transaction
 
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from common import realtime
+from common.generated import realtime_frontend as events
 from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
@@ -20,7 +22,9 @@ if TYPE_CHECKING:
 if TYPE_CHECKING:
     from apps.runners.repositories.workspaces import WorkspaceRepository
 
-logger = logging.getLogger(__name__)
+P = TypeVar("P")
+
+logger = structlog.get_logger(__name__)
 
 
 class FrontendBusService:
@@ -36,8 +40,8 @@ class FrontendBusService:
 
     def forward_to_frontend(
         self,
-        event: str,
-        data: dict,
+        event: events.ServerEvent[P],
+        data: P,
         workspace_id: str,
         *,
         owner_id: str | None = None,
@@ -54,14 +58,18 @@ class FrontendBusService:
         except RuntimeError:
             transaction.on_commit(
                 lambda: self._emit_frontend_event(
-                    event, dict(data), workspace_id, owner_id
+                    event, copy.copy(data), workspace_id, owner_id
                 )
             )
         else:
             self._emit_frontend_event(event, data, workspace_id, owner_id)
 
     def _emit_frontend_event(
-        self, event: str, data: dict, workspace_id: str, owner_id: str | None = None
+        self,
+        event: events.ServerEvent[P],
+        data: P,
+        workspace_id: str,
+        owner_id: str | None = None,
     ) -> None:
         """Deliver an event only after its originating transaction committed."""
         recipients = {"user_id": owner_id} if owner_id else {}
@@ -78,11 +86,9 @@ class FrontendBusService:
                 )
         except Exception:
             logger.exception(
-                "Failed forwarding event to frontend",
-                extra={
-                    "event": event,
-                    "workspace_id": workspace_id,
-                },
+                "frontend_forward_failed",
+                event_name=str(event),
+                workspace_id=workspace_id,
             )
 
     def forward_runner_status_to_frontend(
@@ -100,13 +106,11 @@ class FrontendBusService:
             runner_id=runner.id,
             exclude_statuses=(WorkspaceStatus.DELETED, WorkspaceStatus.FAILED),
         )
-        event = "runner:offline" if status == "offline" else "runner:online"
+        event = events.RUNNER_OFFLINE if status == "offline" else events.RUNNER_ONLINE
         for ws in workspaces:
             ws_id = str(ws.id)
             self.forward_to_frontend(
-                event,
-                {"workspace_id": ws_id, "runner_id": str(runner.id)},
-                ws_id,
+                event, {"workspace_id": ws_id, "runner_id": str(runner.id)}, ws_id
             )
 
     def forward_workspace_operation(
@@ -124,7 +128,7 @@ class FrontendBusService:
                     workspace_id, active_operation
                 )
                 self.forward_to_frontend(
-                    "workspace:operation_changed", payload, workspace_id
+                    events.WORKSPACE_OPERATION_CHANGED, payload, workspace_id
                 )
 
             transaction.on_commit(publish)
@@ -137,16 +141,17 @@ class FrontendBusService:
 
     def _project_workspace_operation(
         self, workspace_id: str, active_operation: str | None
-    ) -> dict:
+    ) -> events.WorkspaceOperationChanged:
         """Read the committed operation and lifecycle projection synchronously."""
         workspace = self.workspaces.get_by_id(workspace_id)
         operation = WorkspaceOperationRepository.project(workspace_id, active_operation)
-        payload = {"workspace_id": workspace_id, "active_operation": operation}
+        payload: events.WorkspaceOperationChanged = {
+            "workspace_id": workspace_id,
+            "active_operation": operation,
+        }
         if workspace is not None:
-            payload.update(
-                intervention_required=workspace.intervention_required,
-                lifecycle_diagnostic=workspace.lifecycle_diagnostic,
-            )
+            payload["intervention_required"] = workspace.intervention_required
+            payload["lifecycle_diagnostic"] = workspace.lifecycle_diagnostic
         return payload
 
     async def _forward_workspace_operation_async(
@@ -158,12 +163,11 @@ class FrontendBusService:
                 workspace_id, active_operation
             )
             self.forward_to_frontend(
-                "workspace:operation_changed", payload, workspace_id
+                events.WORKSPACE_OPERATION_CHANGED, payload, workspace_id
             )
         except Exception:
             logger.exception(
-                "Failed forwarding workspace operation to frontend",
-                extra={"workspace_id": workspace_id},
+                "workspace_operation_forward_failed", workspace_id=workspace_id
             )
 
     def forward_workspace_status(
@@ -178,7 +182,7 @@ class FrontendBusService:
         The owner's clients receive it even without a subscription, so their
         workspace lists pick up workspaces created or changed elsewhere.
         """
-        payload = {
+        payload: events.WorkspaceStatusChanged = {
             "workspace_id": str(workspace.id),
             "status": status or workspace.status,
             "credentials_present": bool(workspace.credentials_present),
@@ -187,7 +191,7 @@ class FrontendBusService:
             payload["task_id"] = task_id
         owner_id = workspace.created_by_id
         self.forward_to_frontend(
-            "workspace:status_changed",
+            events.WORKSPACE_STATUS_CHANGED,
             payload,
             str(workspace.id),
             owner_id=str(owner_id) if owner_id is not None else None,
@@ -205,7 +209,7 @@ class FrontendBusService:
         run_count: int | None = None,
     ) -> None:
         """Forward a background-process status change to the frontend."""
-        payload: dict = {
+        payload: events.ProcessStatusChanged = {
             "workspace_id": workspace_id,
             "process_id": process_id,
             "status": status,
@@ -216,11 +220,7 @@ class FrontendBusService:
             payload["log_path"] = log_path
         if run_count is not None:
             payload["run_count"] = run_count
-        self.forward_to_frontend(
-            "process:status_changed",
-            payload,
-            workspace_id,
-        )
+        self.forward_to_frontend(events.PROCESS_STATUS_CHANGED, payload, workspace_id)
 
     def push_process_removed(
         self,
@@ -230,10 +230,7 @@ class FrontendBusService:
     ) -> None:
         """Forward a background-process removal to the frontend."""
         self.forward_to_frontend(
-            "process:removed",
-            {
-                "workspace_id": workspace_id,
-                "process_id": process_id,
-            },
+            events.PROCESS_REMOVED,
+            {"workspace_id": workspace_id, "process_id": process_id},
             workspace_id,
         )

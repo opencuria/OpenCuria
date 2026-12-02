@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from apps.harness.providers.base import Delta, ProviderError
+from apps.harness.runs.events import FRONTEND_EVENT_STATUS
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider
 from apps.harness.tests.helpers import acreate_session, make_service
 from apps.harness.tests.mcp_client.support import ScriptedAccessor, prepared_servers
@@ -343,7 +344,7 @@ async def test_cancellation_after_admission_preserves_or_cancels_child_by_owner(
     original = service._emit_frontend
 
     async def emit(event, data, workspace_id):
-        if event == "harness.session_status" and data.get("status") == "busy":
+        if event == FRONTEND_EVENT_STATUS and data.get("status") == "busy":
             is_child = data.get("session_id") != str(parent.id)
             if is_child == child_boundary:
                 emission_entered.set()
@@ -398,7 +399,7 @@ async def test_user_stop_in_child_spawn_window_cancels_the_run(
 
     async def emit(event, data, workspace_id):
         if (
-            event == "harness.session_status"
+            event == FRONTEND_EVENT_STATUS
             and data.get("status") == "busy"
             and data.get("session_id") != str(parent.id)
         ):
@@ -493,7 +494,7 @@ async def test_cancelled_background_before_execution_entry_is_finalized(
 
     async def emit(event, data):
         await original_emit(event, data)
-        if event == "harness.session_status" and data.get("status") == "idle":
+        if event == FRONTEND_EVENT_STATUS and data.get("status") == "idle":
             idle.set()
 
     async def no_title(**kwargs):
@@ -549,7 +550,7 @@ async def test_completed_run_not_rewritten_by_cancelled_busy_emission(
     original = service._emit_frontend
 
     async def emit(event, data, workspace_id):
-        if event == "harness.session_status":
+        if event == FRONTEND_EVENT_STATUS:
             if data.get("status") == "busy":
                 busy.set()
                 await asyncio.Event().wait()

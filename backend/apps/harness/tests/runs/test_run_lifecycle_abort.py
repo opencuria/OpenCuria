@@ -33,6 +33,7 @@ from apps.harness.tests.helpers import (
     parts_for_session,
     wait_for_part,
 )
+from common.generated.realtime_frontend import ServerEvent
 
 
 @pytest.mark.django_db(transaction=True)
@@ -110,7 +111,7 @@ async def test_abort_stops_progress_when_dependency_swallows_cancellation(
         original_emit = service._emit
         assert original_emit is not None
 
-        async def swallow_cancel(event: str, data: dict[str, Any]) -> None:
+        async def swallow_cancel(event: ServerEvent[Any], data: dict[str, Any]) -> None:
             key = "tool_started" if boundary == "tool" else "text"
             if event == FRONTEND_EVENT_PART and data.get("delta", {}).get(key):
                 entered.set()

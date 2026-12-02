@@ -26,10 +26,11 @@ from apps.harness.providers.base import ProviderAdapter
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from common.exceptions import NotFoundError
+from common.generated import realtime_frontend as frontend_events
 
 log = structlog.get_logger(__name__)
 
-FRONTEND_EVENT_SUMMARY = "harness.session_summary"
+FRONTEND_EVENT_SUMMARY = frontend_events.HARNESS_SESSION_SUMMARY
 TITLE_GENERATION_TIMEOUT_SECONDS = 60
 
 
@@ -39,7 +40,9 @@ class SessionMetadataService:
     def __init__(
         self,
         *,
-        emit: Callable[[str, dict[str, Any], str], Awaitable[None]],
+        emit: Callable[
+            [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+        ],
         conversations_changed: Callable[[uuid.UUID], Awaitable[None]],
         sessions: type[HarnessSessionRepository] | None = None,
         messages: type[HarnessMessageRepository] | None = None,

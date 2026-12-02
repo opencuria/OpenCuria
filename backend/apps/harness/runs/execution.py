@@ -26,6 +26,7 @@ from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.skill import SkillCatalog, SkillTool
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
 from common.exceptions import NotFoundError
+from common.generated import realtime_frontend as frontend_events
 
 from .state import RunRegistry
 from .timeline import (
@@ -47,7 +48,7 @@ async def _refresh_plugins(
     return change
 
 
-EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
+EmitFn = Callable[[frontend_events.ServerEvent[Any], dict[str, Any]], Awaitable[None]]
 
 
 @dataclass(frozen=True)

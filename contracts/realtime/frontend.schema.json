@@ -225,17 +225,18 @@
           "type": "string"
         },
         "task_id": {
-          "type": "string"
-        },
-        "generation": {
           "anyOf": [
             {
-              "type": "integer"
+              "type": "string"
             },
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Null when the desktop stopped without a viewer task."
+        },
+        "generation": {
+          "type": "integer"
         },
         "epoch": {
           "type": "string"
@@ -244,6 +245,32 @@
       "required": [
         "workspace_id",
         "task_id"
+      ]
+    },
+    "DesktopSummary": {
+      "type": "object",
+      "description": "Aggregate desktop state clients may see (never an individual lease identity); part of desktop:started and desktop:viewer_released.",
+      "properties": {
+        "viewer_held": {
+          "type": "boolean"
+        },
+        "mcp_active": {
+          "type": "boolean"
+        },
+        "holder_count": {
+          "type": "integer"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "epoch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "viewer_held",
+        "mcp_active",
+        "holder_count"
       ]
     },
     "DesktopViewerReleased": {

@@ -8,6 +8,7 @@ from typing import Any
 
 from apps.runners.repositories.lifecycle import INSPECTION_PHASES, LIFECYCLE_TYPES
 from apps.runners.repositories.operation_results import OperationResultRepository
+from common.generated import realtime_frontend as frontend_events
 
 from .runner_diagnostics import failure_message
 
@@ -138,7 +139,7 @@ def apply_result(service: Any, runner_id: str, event: str, data: dict) -> bool:
                     str(state.workspace_id), None
                 )
                 service.frontend_bus.forward_to_frontend(
-                    "workspace:error",
+                    frontend_events.WORKSPACE_ERROR,
                     {
                         "workspace_id": str(state.workspace_id),
                         "task_id": str(state.task_id),

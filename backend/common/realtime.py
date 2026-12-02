@@ -11,20 +11,25 @@ handlers when it builds the app; this module owns no application policy.
 
 from __future__ import annotations
 
-import logging
 import os
 from collections import defaultdict
+from typing import TypeVar
 
 import socketio
+import structlog
 
-logger = logging.getLogger(__name__)
+from common.generated import realtime_runner as runner_protocol
+from common.generated.realtime_frontend import ServerEvent
 
-#: Largest Socket.IO message (one WebSocket frame) in either direction. Engine.IO
-#: decodes every message before authentication, so this bounds anonymous work.
-#: ``entrypoint.sh`` (``--ws-max-size``) and the runner
-#: (``src/interfaces/websocket/connection.py``) use the same value; larger
-#: payloads travel as chunk events.
-SOCKETIO_MAX_FRAME_BYTES = 16 * 1024 * 1024
+P = TypeVar("P")
+
+logger = structlog.get_logger(__name__)
+
+#: Largest Socket.IO message (one WebSocket frame) in either direction, from the
+#: realtime contract (``entrypoint.sh`` passes it to Uvicorn as ``--ws-max-size``).
+#: Engine.IO decodes every message before authentication, so this bounds
+#: anonymous work; larger payloads travel as chunk events.
+SOCKETIO_MAX_FRAME_BYTES = runner_protocol.SOCKETIO_MAX_FRAME_BYTES
 #: Binary attachments one packet may announce. Clients send base64 JSON, so
 #: this only stops a client from pinning many frames in memory per packet.
 MAX_BINARY_ATTACHMENTS = 8
@@ -152,8 +157,8 @@ def drop_frontend(sid: str) -> None:
 
 
 async def emit_to_frontend(
-    event: str,
-    data: dict,
+    event: ServerEvent[P],
+    data: P,
     workspace_id: str,
     *,
     user_id: str | None = None,
@@ -177,4 +182,6 @@ async def emit_to_frontend(
             namespace="/frontend",
         )
     except Exception:
-        logger.warning("Failed to emit %s to workspace %s", event, workspace_id)
+        logger.warning(
+            "frontend_emit_failed", event_name=str(event), workspace_id=workspace_id
+        )

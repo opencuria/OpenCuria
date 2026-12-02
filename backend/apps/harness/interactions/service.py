@@ -32,13 +32,16 @@ from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import NotFoundError
+from common.generated import realtime_frontend as frontend_events
 
 log = structlog.get_logger(__name__)
 
-FRONTEND_EVENT_PERMISSION = "harness.permission_required"
-FRONTEND_EVENT_QUESTION = "harness.question_required"
+FRONTEND_EVENT_PERMISSION = frontend_events.HARNESS_PERMISSION_REQUIRED
+FRONTEND_EVENT_QUESTION = frontend_events.HARNESS_QUESTION_REQUIRED
 
-EmitFn = Callable[[str, dict[str, Any], str], Awaitable[None]]
+EmitFn = Callable[
+    [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+]
 
 
 @dataclass(frozen=True)

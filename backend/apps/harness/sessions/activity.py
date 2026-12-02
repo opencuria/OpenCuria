@@ -15,6 +15,7 @@ from django.utils import timezone
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.activity import ConversationActivityRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from common.generated import realtime_frontend as frontend_events
 
 
 @dataclass(frozen=True)
@@ -190,8 +191,8 @@ class ConversationActivityService:
         """Reconstruct fresh unanswered gate events from durable harness state."""
         result = []
         for permissions, event in (
-            (True, "harness.permission_required"),
-            (False, "harness.question_required"),
+            (True, frontend_events.HARNESS_PERMISSION_REQUIRED),
+            (False, frontend_events.HARNESS_QUESTION_REQUIRED),
         ):
             for request_id, session_id in self.repo.recent_pending_requests(
                 timezone.now() - timedelta(minutes=15), permissions=permissions

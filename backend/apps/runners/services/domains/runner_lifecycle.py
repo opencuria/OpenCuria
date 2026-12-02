@@ -16,6 +16,7 @@ from apps.runners.exceptions import RunnerNotFoundError, WorkspaceNotFoundError
 from apps.runners.repositories.disk_usage import parse_vm_disk_usage
 from apps.runners.services.qemu_resources import validate_runner_qemu_limits
 from common.exceptions import AuthenticationError
+from common.generated import realtime_frontend as frontend_events
 from common.utils import generate_api_token, hash_token
 
 if TYPE_CHECKING:  # pragma: no cover -- typing only, avoids runtime cycles
@@ -258,7 +259,7 @@ class RunnerLifecycleService:
             return
         for workspace_id in self.workspaces.update_disk_usage(runner.id, usages):
             self.frontend_bus.forward_to_frontend(
-                "workspace:disk_usage_changed",
+                frontend_events.WORKSPACE_DISK_USAGE_CHANGED,
                 {
                     "workspace_id": str(workspace_id),
                     "disk_usage": usages[workspace_id].to_payload(),

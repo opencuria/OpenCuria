@@ -28,10 +28,11 @@ from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.settings import SessionSettingsService
 from common import realtime
 from common.exceptions import ConflictError, NotFoundError, ServiceError
+from common.generated import realtime_frontend as frontend_events
 
 log = structlog.get_logger(__name__)
 
-FRONTEND_EVENT_SCHEDULED_MESSAGES = "harness.scheduled_messages"
+FRONTEND_EVENT_SCHEDULED_MESSAGES = frontend_events.HARNESS_SCHEDULED_MESSAGES
 
 #: Upper bound for messages waiting in one conversation.
 MAX_SCHEDULED_PER_SESSION = 20
@@ -44,7 +45,9 @@ STALE_DELIVERY_AFTER = timedelta(minutes=15)
 
 INTERRUPTED_ERROR = "Sending was interrupted. Check the chat before sending it again."
 
-EmitFn = Callable[[str, dict[str, Any], str], Awaitable[None]]
+EmitFn = Callable[
+    [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
+]
 
 
 class HarnessDelivery(Protocol):
@@ -59,14 +62,19 @@ class HarnessDelivery(Protocol):
     async def start_run(self, session: Any, prompt: str, **kwargs: Any) -> Any: ...
 
 
-def scheduled_message_payload(row: HarnessScheduledMessage) -> dict[str, Any]:
+def scheduled_message_payload(
+    row: HarnessScheduledMessage,
+) -> frontend_events.HarnessScheduledMessage:
     """Return the wire shape shared by REST, timeline and Socket.IO."""
+    status = row.status
+    if status not in ("pending", "sending", "failed"):
+        raise ValueError(f"Unknown scheduled message status {status!r}")
     return {
         "id": str(row.id),
         "session_id": str(row.session_id),
         "content": row.prompt,
         "send_at": row.send_at.isoformat(),
-        "status": row.status,
+        "status": status,
         "error": row.error or "",
         "skill_ids": [str(skill_id) for skill_id in (row.skill_ids or [])],
         "created_at": row.created_at.isoformat(),
@@ -111,7 +119,9 @@ class ScheduledMessageService:
 
     # -- reads ---------------------------------------------------------------
 
-    def snapshot(self, session_id: uuid.UUID) -> list[dict[str, Any]]:
+    def snapshot(
+        self, session_id: uuid.UUID
+    ) -> list[frontend_events.HarnessScheduledMessage]:
         """Return the session's scheduled messages in wire shape."""
         return [
             scheduled_message_payload(row)
@@ -311,14 +321,16 @@ class ScheduledMessageService:
         except NotFoundError:
             return  # Deleted together with its messages.
         workspace_id = str(session.workspace_id)
-        data = {
+        data: frontend_events.HarnessScheduledMessages = {
             "workspace_id": workspace_id,
             "session_id": str(session.id),
             "messages": messages,
         }
         try:
             if self._emit is not None:
-                await self._emit(FRONTEND_EVENT_SCHEDULED_MESSAGES, data, workspace_id)
+                await self._emit(
+                    FRONTEND_EVENT_SCHEDULED_MESSAGES, dict(data), workspace_id
+                )
             else:
                 await realtime.emit_to_frontend(
                     FRONTEND_EVENT_SCHEDULED_MESSAGES, data, workspace_id
@@ -333,7 +345,7 @@ class ScheduledMessageService:
 
     def _publication(
         self, session_id: uuid.UUID
-    ) -> tuple[HarnessSession, list[dict[str, Any]]]:
+    ) -> tuple[HarnessSession, list[frontend_events.HarnessScheduledMessage]]:
         return self.conversations.get_session(session_id), self.snapshot(session_id)
 
     async def _settle(

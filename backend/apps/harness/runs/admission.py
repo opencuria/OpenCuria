@@ -29,6 +29,7 @@ from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.history import ProviderHistoryService
 from apps.harness.sessions.metadata import SessionMetadataService
 from common.exceptions import ConflictError, NotFoundError
+from common.generated import realtime_frontend as frontend_events
 
 from .events import FRONTEND_EVENT_STATUS
 from .preparation import PreparedRun, RunPreparation
@@ -36,7 +37,7 @@ from .state import RunRegistry
 
 log = structlog.get_logger(__name__)
 
-EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
+EmitFn = Callable[[frontend_events.ServerEvent[Any], dict[str, Any]], Awaitable[None]]
 CommitResult = TypeVar("CommitResult")
 
 
