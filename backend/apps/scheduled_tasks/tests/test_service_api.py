@@ -100,7 +100,7 @@ def _client(user, org, permissions):
 def test_run_now_links_provider_backed_chat_and_terminal_outcome(
     scheduled_run_setup, monkeypatch
 ):
-    org, owner, _, workspace, task = scheduled_run_setup
+    org, _owner, _, workspace, task = scheduled_run_setup
     service = HarnessService(provider_factory=lambda _org: TestProvider())
     service.metadata.generate_title = AsyncMock()
     ScheduledTaskRun.objects.create(
@@ -163,7 +163,7 @@ def test_run_now_links_provider_backed_chat_and_terminal_outcome(
 def test_rest_run_now_default_model_and_effort_and_unauthorized_actions(
     scheduled_run_setup, monkeypatch
 ):
-    org, owner, outsider, workspace, task = scheduled_run_setup
+    org, owner, outsider, workspace, _task = scheduled_run_setup
     from apps.harness.models import AgentConfig
 
     AgentConfig.objects.update_or_create(
@@ -249,7 +249,7 @@ def test_rest_run_now_default_model_and_effort_and_unauthorized_actions(
 
 @pytest.mark.django_db
 def test_delete_task_keeps_workspace_session_and_run_history(scheduled_run_setup):
-    org, owner, _, workspace, task = scheduled_run_setup
+    org, _owner, _, workspace, task = scheduled_run_setup
     session = HarnessSession.objects.create(
         workspace=workspace,
         organization_id=org.id,

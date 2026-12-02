@@ -90,8 +90,10 @@ def test_is_context_overflow_error_pi_patterns() -> None:
         "rate limit exceeded, slow down",
         "too many requests, retry later",
         "Too many tokens per day, please wait before trying again.",
-        "An error occurred (ThrottlingException) when calling the "
-        "ConverseStream operation: Too many tokens per day",
+        (
+            "An error occurred (ThrottlingException) when calling the "
+            "ConverseStream operation: Too many tokens per day"
+        ),
     ]
     for message in negatives:
         assert not is_context_overflow_error(RuntimeError(message)), message

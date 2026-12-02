@@ -66,7 +66,7 @@ def test_blocked_evidence_requires_exact_identity(service, runner, workspace, fi
 def test_blocked_evidence_rechecks_session_and_reservation(
     service, runner, workspace, changed
 ):
-    task, command, proof = blocked_capture(workspace)
+    _task, command, proof = blocked_capture(workspace)
     sid = runner.sid
     if changed == "wrong_session":
         sid = "obsolete-session"
@@ -99,7 +99,7 @@ def test_blocked_evidence_rechecks_session_and_reservation(
 def test_uncertainty_or_malformed_failure_cannot_request_attention(
     service, runner, workspace, invalid
 ):
-    task, command, proof = blocked_capture(workspace)
+    _task, command, proof = blocked_capture(workspace)
     assert not DispositionService.recover_inspection(
         service, str(runner.id), runner.sid, {**proof, **invalid}
     )
@@ -242,7 +242,7 @@ def test_late_known_result_reconciles_after_explicit_repair_blocker(
 def test_deletion_parent_keeps_explicit_child_repair_phase(
     service, runner, workspace, user
 ):
-    task, command, proof = blocked_capture(workspace)
+    task, _command, proof = blocked_capture(workspace)
     assert DispositionService.recover_inspection(
         service, str(runner.id), runner.sid, proof
     )

@@ -511,7 +511,7 @@ def test_exhausted_deletion_retry(runner, user):
     observe(runner, [resource(base)])
     plan = request_deletion(runner, user, base)
     service = RunnerService()
-    for attempt in range(3):
+    for _attempt in range(3):
         Progress.tick()
         parent = ImageDeletionRequest.objects.get(pk=plan["id"])
         command = LifecycleCommand.objects.get(

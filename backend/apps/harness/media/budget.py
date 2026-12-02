@@ -165,7 +165,7 @@ class MediaLoader:
 
     def _read_limit(self, key: MediaKey) -> int:
         """Return a raw-byte cap accounting for every repeated emitted block."""
-        path, kind = key
+        _path, kind = key
         uses = self._remaining[key]
         available_chars = (
             MAX_USER_CONTENT_BYTES

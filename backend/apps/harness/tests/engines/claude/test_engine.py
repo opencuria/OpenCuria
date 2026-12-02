@@ -238,7 +238,7 @@ async def test_real_cli_fresh_session_mirror_is_resumable_without_network(
         result,
         _events,
         _questions,
-        requests,
+        _requests,
         _permissions,
         store,
         accessor,

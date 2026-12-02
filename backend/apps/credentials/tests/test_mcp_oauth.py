@@ -446,7 +446,7 @@ def test_callback_consumes_mismatch_and_failure_and_stores_bound_token(
     with pytest.raises(OAuthError):
         oauth.complete_authorization(raw_state=state, binding=binding, code="code")
 
-    auth_url, binding, cookie_name = start_flow(
+    auth_url, binding, _cookie_name = start_flow(
         user=user,
         organization=org,
         service=service,
@@ -492,7 +492,7 @@ def test_callback_consumes_mismatch_and_failure_and_stores_bound_token(
 def test_request_auth_refreshes_each_call_rotates_and_invalid_grant_reconnects(
     context, monkeypatch
 ):
-    user, org, service, _, server, _ = context
+    user, _org, service, _, server, _ = context
     registration = _registration(server)
     data = {
         "access_token": "old",
@@ -568,7 +568,7 @@ def test_request_auth_refreshes_each_call_rotates_and_invalid_grant_reconnects(
 def test_auth_handler_resolves_each_request_and_never_leaks_on_redirect(
     context, monkeypatch
 ):
-    user, org, service, _, server, _ = context
+    _user, _org, service, _, server, _ = context
 
     async def resolve(credential_id, server_id, url):
         return f"token-{credential_id}"
@@ -607,7 +607,7 @@ def test_auth_handler_resolves_each_request_and_never_leaks_on_redirect(
 def test_api_requires_real_jwt_and_status_disconnect_permissions(
     context, monkeypatch, settings
 ):
-    user, org, service, plugin, server, workspace = context
+    user, org, service, plugin, server, _workspace = context
     settings.DEBUG = True
     settings.MCP_OAUTH_CALLBACK_URL = "http://127.0.0.1:8000/api/v1/mcp-oauth/callback/"
     settings.MCP_OAUTH_FRONTEND_RETURN_URL = (

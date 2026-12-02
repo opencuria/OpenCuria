@@ -182,9 +182,7 @@ STORAGES = {
 
 # --- CORS ---
 
-CORS_ALLOW_HEADERS = list(default_headers) + [
-    "X-Organization-Id",
-]
+CORS_ALLOW_HEADERS = [*default_headers, "X-Organization-Id"]
 # MCP OAuth initiation stores a host-only, state-scoped HttpOnly cookie on
 # this backend from the cross-origin browser API request.
 CORS_ALLOW_CREDENTIALS = True

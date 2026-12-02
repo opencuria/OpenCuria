@@ -65,8 +65,10 @@ async def test_todo_normalization_and_clear(
         ({"content": " \n "}, "Todo content must not be empty"),
         (
             {"content": "invalid", "status": "unknown"},
-            "Invalid status 'unknown'; expected one of "
-            "pending, in_progress, completed, cancelled",
+            (
+                "Invalid status 'unknown'; expected one of "
+                "pending, in_progress, completed, cancelled"
+            ),
         ),
     ],
 )

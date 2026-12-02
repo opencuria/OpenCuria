@@ -138,7 +138,7 @@ class ClaudeStreamProjection:
         redactor = self._stream_redactors.pop(key, None)
         if redactor is None:
             return
-        parent, session, index, field_name = key
+        parent, _session, _index, field_name = key
         state = self._step_states.setdefault(parent, StepState())
         if not state.started:
             await self._start_new_step(parent or None)

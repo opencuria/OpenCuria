@@ -133,17 +133,23 @@ def render_windows_init_script(definition: Any) -> str:
     for package in packages:
         package_id = powershell_literal(package)
         lines += [
-            f"winget install --id {package_id} --exact --silent --scope machine "
-            "--accept-package-agreements --accept-source-agreements "
-            "--disable-interactivity",
-            "if ($LASTEXITCODE -ne 0) { throw ('winget install ' + "
-            f"{package_id} + ' failed with exit code ' + $LASTEXITCODE) }}",
+            (
+                f"winget install --id {package_id} --exact --silent --scope machine "
+                "--accept-package-agreements --accept-source-agreements "
+                "--disable-interactivity"
+            ),
+            (
+                "if ($LASTEXITCODE -ne 0) { throw ('winget install ' + "
+                f"{package_id} + ' failed with exit code ' + $LASTEXITCODE) }}"
+            ),
         ]
     if packages:
         # Later steps of this build see the commands the packages installed.
         lines += [
-            "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') "
-            "+ ';' + [Environment]::GetEnvironmentVariable('Path', 'User')",
+            (
+                "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') "
+                "+ ';' + [Environment]::GetEnvironmentVariable('Path', 'User')"
+            ),
             "",
         ]
 

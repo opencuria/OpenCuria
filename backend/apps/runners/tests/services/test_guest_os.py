@@ -39,7 +39,7 @@ def built_image(runner, user, base_distro: str = "windows:11") -> ImageInstance:
         organization=runner.organization,
         base_distro=base_distro,
     )
-    job, image, task = Generations.request(
+    _job, image, task = Generations.request(
         definition=definition, runner=runner, created_by=user, rendered_input={}
     )
     command = LifecycleCommand.objects.get(task=task)

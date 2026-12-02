@@ -181,7 +181,7 @@ async def test_stdio_fragmented_lines_reassembled():
     async with anyio.create_task_group() as task_group:
         task_group.start_soon(_feed)
         task_group.start_soon(_answer_calls)
-        async with workspace_stdio_client(accessor, ["frag"]) as (read, write):
+        async with workspace_stdio_client(accessor, ["frag"]) as (read, _write):
             message = await read.receive()
             assert isinstance(message, SessionMessage)
             assert message.message.root.id == 1
@@ -212,7 +212,7 @@ async def test_stdio_invalid_json_delivered_as_exception():
 
     async with anyio.create_task_group() as task_group:
         task_group.start_soon(_feed)
-        async with workspace_stdio_client(accessor, ["bad"]) as (read, write):
+        async with workspace_stdio_client(accessor, ["bad"]) as (read, _write):
             first = await read.receive()
             assert isinstance(first, Exception)
             second = await read.receive()
@@ -236,7 +236,7 @@ async def test_stdio_framing_failure_closes_without_drain():
 
     async with anyio.create_task_group() as task_group:
         task_group.start_soon(_feed)
-        async with workspace_stdio_client(accessor, ["big"]) as (read, write):
+        async with workspace_stdio_client(accessor, ["big"]) as (read, _write):
             with anyio.fail_after(10):
                 message = await read.receive()
                 assert isinstance(message, Exception)
@@ -252,7 +252,7 @@ async def test_stdio_cancellation_closes_stream():
     release = anyio.Event()
 
     async def _run_client():
-        async with workspace_stdio_client(accessor, ["hang"]) as (read, write):
+        async with workspace_stdio_client(accessor, ["hang"]) as (_read, _write):
             entered.set()
             await release.wait()
 

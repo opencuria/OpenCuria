@@ -57,7 +57,7 @@ def test_launch_skips_workspace_its_owner_no_longer_reaches(
 
 @pytest.mark.django_db(transaction=True)
 def test_started_launch_marks_workspace_active(scheduled_run_setup):
-    org, _, _, workspace, task = scheduled_run_setup
+    _org, _, _, workspace, task = scheduled_run_setup
     stale = timezone.now() - timedelta(hours=1)
     Workspace.objects.filter(pk=workspace.pk).update(last_activity_at=stale)
 

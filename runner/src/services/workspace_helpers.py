@@ -76,9 +76,11 @@ def credential_path_helpers(
         "    return",
         "  fi",
         "  tmp_env=$(mktemp)",
-        f"  awk '/{credential_environment_start}/{{skip=1}} "
-        f"/{credential_environment_end}/{{skip=0; next}} !skip' "
-        '"$env_file" > "$tmp_env" || true',
+        (
+            f"  awk '/{credential_environment_start}/{{skip=1}} "
+            f"/{credential_environment_end}/{{skip=0; next}} !skip' "
+            '"$env_file" > "$tmp_env" || true'
+        ),
         '  cat "$tmp_env" > "$env_file"',
         '  rm -f "$tmp_env"',
         "}",

@@ -176,7 +176,7 @@ def test_handle_rotation_and_account_switch_retire_previous_binding(
 def test_one_phone_gets_the_pushes_of_each_organization_it_signed_in_to(
     setup, device, device_keys
 ):
-    org, user, *_ = setup
+    _org, user, *_ = setup
     second = Organization.objects.create(
         name="Second", slug=f"second-{uuid.uuid4().hex}"
     )

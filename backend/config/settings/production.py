@@ -45,7 +45,7 @@ if not MCP_OAUTH_CALLBACK_URL or not MCP_OAUTH_FRONTEND_RETURN_URL:
 
 ALLOWED_HOSTS = [
     h.strip()
-    for h in os.getenv("DJANGO_ALLOWED_HOSTS", "").split(",") + ["localhost"]
+    for h in [*os.getenv("DJANGO_ALLOWED_HOSTS", "").split(","), "localhost"]
     if h.strip()
 ]
 

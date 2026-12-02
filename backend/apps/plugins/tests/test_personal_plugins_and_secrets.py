@@ -340,11 +340,13 @@ def test_personal_plugin_runs_in_owner_workspace_without_release(client: Client)
         (plugin["id"], "personal")
     ]
     assert snapshot.plugin_skills == [
-        "---\n"
-        "name: guide\n"
-        'description: "Use for \\"Acme\\" API calls."\n'
-        "---\n\n"
-        "# Guide\n\nUse the v2 API.\n"
+        (
+            "---\n"
+            "name: guide\n"
+            'description: "Use for \\"Acme\\" API calls."\n'
+            "---\n\n"
+            "# Guide\n\nUse the v2 API.\n"
+        )
     ]
     assert [entry.identifier for entry in snapshot.skill_entries] == ["guide"]
 

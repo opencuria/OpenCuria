@@ -64,24 +64,22 @@ class StreamIntentStore:
                     "INSERT INTO intents (connection_id,workspace_id,instance_id,"
                     "lease_id,epoch,control_path,state,guest_token) "
                     "VALUES (?,?,?,?,?,?,?,?)",
-                    tuple(
-                        row[k]
-                        for k in (
-                            "connection_id",
-                            "workspace_id",
-                            "instance_id",
-                            "lease_id",
-                            "epoch",
-                            "control_path",
-                            "state",
-                        )
-                    )
-                    + (
-                        (
-                            json.dumps(row["guest_token"])
-                            if row.get("guest_token")
-                            else None
+                    (
+                        *tuple(
+                            row[k]
+                            for k in (
+                                "connection_id",
+                                "workspace_id",
+                                "instance_id",
+                                "lease_id",
+                                "epoch",
+                                "control_path",
+                                "state",
+                            )
                         ),
+                        json.dumps(row["guest_token"])
+                        if row.get("guest_token")
+                        else None,
                     ),
                 )
 

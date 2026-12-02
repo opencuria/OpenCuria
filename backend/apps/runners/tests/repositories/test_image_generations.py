@@ -108,7 +108,7 @@ def test_callback_wrong_task_runner_target_and_deleting(definition, runner, user
 
 @pytest.mark.django_db
 def test_local_constraints_and_creator_preservation(definition, runner, user):
-    job, image, task = request_build(definition, runner, user)
+    _job, image, _task = request_build(definition, runner, user)
     with pytest.raises(IntegrityError), transaction.atomic():
         ImageInstance.objects.filter(id=image.id).update(size_bytes=-1)
     with pytest.raises(IntegrityError), transaction.atomic():

@@ -258,8 +258,10 @@ def test_combined_diff_renames_and_copies(
         ("1\t0\t\x00\x00new.txt\x00", (0, 0)),
         ("1\t1\treal.txt\x00\x00diff --git a/a b c d/e\nold mode 100644\n", (1, 1)),
         (
-            '1\t1\treal.txt\x00\x00diff --git "a/broken "b/fixed"\n--- "a/broken\n'
-            '+++ "b/fixed"\n@@ -1 +1 @@\n-a\n+b\n',
+            (
+                '1\t1\treal.txt\x00\x00diff --git "a/broken "b/fixed"\n--- "a/broken\n'
+                '+++ "b/fixed"\n@@ -1 +1 @@\n-a\n+b\n'
+            ),
             (1, 1),
         ),
         ("", None),

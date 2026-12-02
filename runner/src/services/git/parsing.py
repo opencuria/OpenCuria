@@ -92,7 +92,7 @@ def parse_status_v2(output: str) -> dict[str, Any]:
             fields = record[2:].split(" ", 8)
             if len(fields) < 9:
                 continue
-            xy, _subm, _mh, _mi, _mw, _hh, _hi, score, path = fields
+            xy, _subm, _mh, _mi, _mw, _hh, _hi, _score, path = fields
             old_path = records[index] if index < len(records) else path
             index += 1
             x = xy[0] if len(xy) > 0 else "."
@@ -341,7 +341,7 @@ def parse_for_each_ref(
         fields = record.split(FIELD_SEP)
         if len(fields) < 7:
             continue
-        refname, short, obj, objtype, upstream, track, head = fields[:7]
+        refname, short, obj, _objtype, upstream, track, head = fields[:7]
         refname = refname.strip()
         short = short.strip()
         obj = obj.strip()

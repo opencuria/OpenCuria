@@ -319,11 +319,15 @@ def render_recording_timeline(
     body = [
         title,
         "",
-        f"Saved {saved_at.strftime('%Y-%m-%d %H:%M UTC')} · length "
-        f"{_duration(payload.duration_ms)} · {timing}.",
-        "Times are minutes:seconds from the start of the recording. "
-        f"{surfaces} Frames are in `{root}/frames/`; complete data in "
-        f"{', '.join(f'`{name}`' for name in files)} next to this file.",
+        (
+            f"Saved {saved_at.strftime('%Y-%m-%d %H:%M UTC')} · length "
+            f"{_duration(payload.duration_ms)} · {timing}."
+        ),
+        (
+            "Times are minutes:seconds from the start of the recording. "
+            f"{surfaces} Frames are in `{root}/frames/`; complete data in "
+            f"{', '.join(f'`{name}`' for name in files)} next to this file."
+        ),
         "",
         "## Dictation (cleaned)",
         "",

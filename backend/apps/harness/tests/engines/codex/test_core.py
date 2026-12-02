@@ -31,7 +31,7 @@ async def test_real_codex_managed_tool_checkpoint_cold_resume(tmp_path):
 
 
 async def test_real_codex_plan_managed_write_denied(tmp_path):
-    result, events, accessor, requests, permissions, state = await fixture_run(
+    result, events, accessor, _requests, permissions, _state = await fixture_run(
         tmp_path, mode="plan", agent="plan"
     )
     assert result.output == "Local done."
@@ -189,7 +189,7 @@ async def test_real_codex_code_mode_script_failure_is_returned(tmp_path: Path) -
 async def test_real_codex_cancel_interrupts_then_releases_process(
     tmp_path, fail_checkpoint
 ):
-    _, events, accessor, _, _, state = await fixture_run(
+    _, _events, accessor, _, _, state = await fixture_run(
         tmp_path,
         tool="exec_command",
         args={"cmd": "sleep 30", "yield_time_ms": 1000},
@@ -203,7 +203,7 @@ async def test_real_codex_cancel_interrupts_then_releases_process(
 
 async def test_real_codex_plan_build_plan_same_thread(tmp_path):
     """Cold resumes retain primary tool signatures while edit policy changes."""
-    result, events, accessor, requests, permissions, state = await fixture_run(
+    result, events, accessor, _requests, permissions, state = await fixture_run(
         tmp_path,
         agent="plan",
         mode="plan",

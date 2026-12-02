@@ -44,14 +44,18 @@ pytestmark = pytest.mark.django_db(transaction=True)
         ),
         (
             "credentials",
-            "Image saved as v1, but workspace credentials cannot be resolved; "
-            "the workspace stays on its previous version",
+            (
+                "Image saved as v1, but workspace credentials cannot be resolved; "
+                "the workspace stays on its previous version"
+            ),
             1,
         ),
         (
             "disk",
-            "Image saved as v1, but it exceeds the runner disk limit; "
-            "the workspace stays on its previous version",
+            (
+                "Image saved as v1, but it exceeds the runner disk limit; "
+                "the workspace stays on its previous version"
+            ),
             1,
         ),
     ],

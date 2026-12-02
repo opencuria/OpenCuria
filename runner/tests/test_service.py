@@ -307,8 +307,10 @@ async def test_create_workspace_clones_with_persistent_credentials(
         repos=repos,
         env_vars={"GITHUB_TOKEN": "secret", "PATH": f"{tmp_path}:{os.defpath}"},
         ssh_keys=[
-            "-----BEGIN OPENSSH PRIVATE KEY-----\n"
-            "mock\n-----END OPENSSH PRIVATE KEY-----"
+            (
+                "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+                "mock\n-----END OPENSSH PRIVATE KEY-----"
+            )
         ],
         base_image_path="/images/base.qcow2",
     )

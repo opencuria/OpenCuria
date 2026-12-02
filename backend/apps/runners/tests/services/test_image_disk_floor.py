@@ -37,7 +37,7 @@ def build(runner, user, minimum=None):
     definition = ImageDefinition.objects.create(
         name="Disk size", organization=runner.organization
     )
-    job, image, task = Generations.request(
+    _job, image, task = Generations.request(
         definition=definition, runner=runner, created_by=user, rendered_input={}
     )
     command = LifecycleCommand.objects.get(task=task)

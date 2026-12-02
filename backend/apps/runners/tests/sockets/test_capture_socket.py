@@ -147,7 +147,7 @@ async def test_normal_requests_dispatch_once(
 
 @pytest.mark.asyncio
 async def test_capture_allows_subscriptions_and_status_delivery(capture_socket):
-    server, service, workspace, access = capture_socket
+    server, service, workspace, _access = capture_socket
     workspace_id = str(workspace.id)
     data = {"workspace_id": workspace_id}
     handlers = server.handlers["/frontend"]

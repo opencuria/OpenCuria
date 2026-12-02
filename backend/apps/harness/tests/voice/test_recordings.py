@@ -151,12 +151,16 @@ async def test_app_recording_timeline_and_events(monkeypatch, app_recording) -> 
     assert timeline == [
         "- 00:00.0  screen  frames/000000.jpg  shows: Todos · Buy milk · Add",
         '- 00:00.2  said (00:00.2–00:01.8)  "Make this button green."',
-        '- 00:00.9  point  button "Add" (testID add-button)  at 270,980 on '
-        "frames/000000.jpg",
+        (
+            '- 00:00.9  point  button "Add" (testID add-button)  at 270,980 on '
+            "frames/000000.jpg"
+        ),
         '- 00:02.1  said (00:02.1–00:03.5)  "Nothing happens here."',
         "- 00:02.4  screen  frames/000001.jpg  shows: Todos · Profile",
-        '- 00:02.5  tap  text "Profile" (not tappable)  at 120,410 on '
-        "frames/000001.jpg",
+        (
+            '- 00:02.5  tap  text "Profile" (not tappable)  at 120,410 on '
+            "frames/000001.jpg"
+        ),
         "- 00:02.5  app log (warn)  No handler",
         "- 00:02.7  request  GET http://api.opencuria.local:8080/todos → 500 (120 ms)",
     ]
@@ -198,19 +202,29 @@ async def test_shown_images_and_files_timeline(monkeypatch, shown_recording) -> 
     assert timeline == [
         "- 00:00.1  view  /workspace/screens/login.png (1600×800)",
         '- 00:00.3  said (00:00.3–00:02.0)  "This button is too small."',
-        "- 00:00.6  point and drag  at 610,220 on /workspace/screens/login.png "
-        "to 905,262",
-        "- 00:01.5  view  /workspace/screens/login.png (1600×800), visible 400,0 "
-        "800×400",
+        (
+            "- 00:00.6  point and drag  at 610,220 on /workspace/screens/login.png "
+            "to 905,262"
+        ),
+        (
+            "- 00:01.5  view  /workspace/screens/login.png (1600×800), visible 400,0 "
+            "800×400"
+        ),
         "- 00:03.0  closed  /workspace/screens/login.png",
         "- 00:03.2  view  /workspace/src/cart.ts  lines 41–76 of 120",
         '- 00:05.2  said (00:05.2–00:07.0)  "And this line is wrong."',
-        '- 00:05.6  tap  line 52 of /workspace/src/cart.ts  "return items.reduce'
-        '(sum, 0);"',
-        "- 00:06.0  point and drag  line 52, column 5 of /workspace/src/cart.ts "
-        'to line 55  "return items.reduce(sum, 0);"',
-        "- 00:08.0  view  /workspace/README.md  around lines 11–30 of 120 "
-        "(rendered preview)",
+        (
+            '- 00:05.6  tap  line 52 of /workspace/src/cart.ts  "return items.reduce'
+            '(sum, 0);"'
+        ),
+        (
+            "- 00:06.0  point and drag  line 52, column 5 of /workspace/src/cart.ts "
+            'to line 55  "return items.reduce(sum, 0);"'
+        ),
+        (
+            "- 00:08.0  view  /workspace/README.md  around lines 11–30 of 120 "
+            "(rendered preview)"
+        ),
     ]
 
 

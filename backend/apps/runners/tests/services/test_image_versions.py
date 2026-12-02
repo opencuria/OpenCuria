@@ -345,7 +345,7 @@ def test_definition_generations_follow_the_same_retention(runner, user):
 
 
 def test_image_deletion_retires_line_and_cancel_restores(runner, user):
-    line, (v1, v2) = make_line(runner, user, ("ready", "ready"))
+    line, (_v1, v2) = make_line(runner, user, ("ready", "ready"))
     plan = DeletionRepository.request(
         runner.organization_id, user, "captured_image", line.id
     )

@@ -165,8 +165,8 @@ async def test_external_projections_wait_for_ancestor_lease_but_keep_independent
     root, _root_message, owner = child("claude", owned=True)
     projection, projection_message, _ = child("claude", parent=root)
     independent, independent_message, _ = child("codex", parent=root, owned=True)
-    nested, nested_message, _ = child("codex", parent=independent)
-    native, native_message, _ = child("native", parent=root)
+    _nested, nested_message, _ = child("codex", parent=independent)
+    _native, native_message, _ = child("native", parent=root)
     assert RunRecoveryService().recover_backend_restart() == 1
     native_message.refresh_from_db()
     projection_message.refresh_from_db()

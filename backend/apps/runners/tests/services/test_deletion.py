@@ -495,7 +495,7 @@ def test_runner_finished_failures_bounded_but_unknown_never_retry(runner, user):
     observe(runner, [resource(base)])
     plan = request_deletion(runner, user, base)
     service = RunnerService(sio_server=AsyncMock())
-    for attempt in range(3):
+    for _attempt in range(3):
         Progress.tick()
         task = dispatched().exclude(status="failed").get()
         command = LifecycleCommand.objects.get(task=task)

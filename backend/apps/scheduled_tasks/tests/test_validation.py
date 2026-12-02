@@ -297,22 +297,28 @@ def test_codex_schedule_stores_catalog_normalized_settings(monkeypatch):
             "codex",
             CODEX_VALIDATE,
             NotFoundError("ProviderAccount", "7"),
-            "Select a personal ChatGPT or OpenRouter account before "
-            "scheduling Codex tasks",
+            (
+                "Select a personal ChatGPT or OpenRouter account before "
+                "scheduling Codex tasks"
+            ),
         ),
         (
             "codex",
             CODEX_VALIDATE,
             AuthenticationError("ChatGPT authorization expired"),
-            "Select a personal ChatGPT or OpenRouter account before "
-            "scheduling Codex tasks",
+            (
+                "Select a personal ChatGPT or OpenRouter account before "
+                "scheduling Codex tasks"
+            ),
         ),
         (
             "codex",
             CODEX_VALIDATE,
             WorkspaceAccountRequiredError(),
-            "Select a personal ChatGPT or OpenRouter account before "
-            "scheduling Codex tasks",
+            (
+                "Select a personal ChatGPT or OpenRouter account before "
+                "scheduling Codex tasks"
+            ),
         ),
         # Only a missing Claude authorization becomes an actionable hint.
         ("claude", CLAUDE_RESOLVE, AuthenticationError("Not a member"), None),

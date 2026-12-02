@@ -78,8 +78,9 @@ class DeletionProgressRepository:
                             status="pending_deletion"
                         )
                         counts[key] = counts.get(key, 0) + 1
-                        history = plan.approval.get("failed_children", []) + [
-                            str(task.id)
+                        history = [
+                            *plan.approval.get("failed_children", []),
+                            str(task.id),
                         ]
                         plan.approval = {
                             **plan.approval,

@@ -79,12 +79,16 @@ class CredentialManager:
                 '  done < "$manifest"',
                 "fi",
                 "opencuria_strip_environment_block",
-                f"rm -f {shlex.quote(WORKSPACE_CREDENTIAL_ENV_FILE)} "
-                f"{shlex.quote(WORKSPACE_CREDENTIAL_PROFILE_D)}",
+                (
+                    f"rm -f {shlex.quote(WORKSPACE_CREDENTIAL_ENV_FILE)} "
+                    f"{shlex.quote(WORKSPACE_CREDENTIAL_PROFILE_D)}"
+                ),
                 f"if [ -f {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC)} ]; then",
                 "  tmp_bashrc=$(mktemp)",
-                f"  grep -vxF {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC_LINE)} "
-                f'{shlex.quote(WORKSPACE_CREDENTIAL_BASHRC)} > "$tmp_bashrc" || true',
+                (
+                    f"  grep -vxF {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC_LINE)} "
+                    f'{shlex.quote(WORKSPACE_CREDENTIAL_BASHRC)} > "$tmp_bashrc" || true'
+                ),
                 f'  cat "$tmp_bashrc" > {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC)}',
                 '  rm -f "$tmp_bashrc"',
                 "fi",
@@ -92,10 +96,12 @@ class CredentialManager:
                 "rm -f /root/.ssh/config /root/.ssh/known_hosts",
                 f"rm -rf {shlex.quote(WORKSPACE_CREDENTIAL_DIR)}",
                 "rm -rf /tmp/opencuria-op-*",
-                "find /var/lib/cloud/instances -type f "
-                "\\( -name 'user-data.txt' -o -name 'user-data.txt.i' "
-                "-o -name 'cloud-config.txt' -o -path '*/scripts/runcmd' \\) "
-                "-delete 2>/dev/null || true",
+                (
+                    "find /var/lib/cloud/instances -type f "
+                    "\\( -name 'user-data.txt' -o -name 'user-data.txt.i' "
+                    "-o -name 'cloud-config.txt' -o -path '*/scripts/runcmd' \\) "
+                    "-delete 2>/dev/null || true"
+                ),
             ]
         )
         exit_code, output = await runtime.exec_command_wait(
@@ -160,15 +166,23 @@ class CredentialManager:
             "#!/bin/sh",
             "set -eu",
             *helper_lines,
-            f"mkdir -p {shlex.quote(WORKSPACE_CREDENTIAL_DIR)} "
-            "/root/.ssh /etc/profile.d",
-            f"install -m 600 {shlex.quote(staging_dir + '/env.sh')} "
-            f"{shlex.quote(WORKSPACE_CREDENTIAL_ENV_FILE)}",
-            f"install -m 644 {shlex.quote(staging_dir + '/profile.d.sh')} "
-            f"{shlex.quote(WORKSPACE_CREDENTIAL_PROFILE_D)}",
+            (
+                f"mkdir -p {shlex.quote(WORKSPACE_CREDENTIAL_DIR)} "
+                "/root/.ssh /etc/profile.d"
+            ),
+            (
+                f"install -m 600 {shlex.quote(staging_dir + '/env.sh')} "
+                f"{shlex.quote(WORKSPACE_CREDENTIAL_ENV_FILE)}"
+            ),
+            (
+                f"install -m 644 {shlex.quote(staging_dir + '/profile.d.sh')} "
+                f"{shlex.quote(WORKSPACE_CREDENTIAL_PROFILE_D)}"
+            ),
             "opencuria_strip_environment_block",
-            f"printf '%s\\n' {shlex.quote(WORKSPACE_CREDENTIAL_ENVIRONMENT_START)} "
-            f">> {shlex.quote(WORKSPACE_CREDENTIAL_ENVIRONMENT)}",
+            (
+                f"printf '%s\\n' {shlex.quote(WORKSPACE_CREDENTIAL_ENVIRONMENT_START)} "
+                f">> {shlex.quote(WORKSPACE_CREDENTIAL_ENVIRONMENT)}"
+            ),
         ]
 
         env_export_lines = [
@@ -200,10 +214,14 @@ class CredentialManager:
         install_lines.extend(
             [
                 f"touch {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC)}",
-                f"if ! grep -qxF {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC_LINE)} "
-                f"{shlex.quote(WORKSPACE_CREDENTIAL_BASHRC)}; then",
-                f"  printf '%s\\n' {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC_LINE)} "
-                f">> {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC)}",
+                (
+                    f"if ! grep -qxF {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC_LINE)} "
+                    f"{shlex.quote(WORKSPACE_CREDENTIAL_BASHRC)}; then"
+                ),
+                (
+                    f"  printf '%s\\n' {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC_LINE)} "
+                    f">> {shlex.quote(WORKSPACE_CREDENTIAL_BASHRC)}"
+                ),
                 "fi",
             ]
         )
@@ -217,8 +235,10 @@ class CredentialManager:
             archive_files.append((source_relpath, content.encode("utf-8"), 0o600))
             install_lines.extend(
                 [
-                    "target_path=$(opencuria_resolve_credential_path "
-                    f"{shlex.quote(target_path)})",
+                    (
+                        "target_path=$(opencuria_resolve_credential_path "
+                        f"{shlex.quote(target_path)})"
+                    ),
                     'mkdir -p "$(dirname "$target_path")"',
                     f'install -m {mode:o} {shlex.quote(source_abspath)} "$target_path"',
                 ]
@@ -257,10 +277,14 @@ class CredentialManager:
             )
             install_lines.extend(
                 [
-                    f"install -m 600 {shlex.quote(ssh_dir + '/config')} "
-                    "/root/.ssh/config",
-                    f"install -m 600 {shlex.quote(ssh_dir + '/known_hosts')} "
-                    "/root/.ssh/known_hosts",
+                    (
+                        f"install -m 600 {shlex.quote(ssh_dir + '/config')} "
+                        "/root/.ssh/config"
+                    ),
+                    (
+                        f"install -m 600 {shlex.quote(ssh_dir + '/known_hosts')} "
+                        "/root/.ssh/known_hosts"
+                    ),
                 ]
             )
             installed_paths.extend(["/root/.ssh/config", "/root/.ssh/known_hosts"])

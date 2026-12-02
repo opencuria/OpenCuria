@@ -345,7 +345,7 @@ async def test_workflow_agents_get_own_general_scope_until_the_run_ends(
 
 
 async def test_failed_workflow_call_admits_no_agents(fake_accessor) -> None:
-    engine, bridge, _options, events = bridge_case(fake_accessor)
+    engine, bridge, _options, _events = bridge_case(fake_accessor)
     await _start_authorized_workflow(engine, "workflow-call")
     await engine._finish_tool_error(
         "workflow-call", "Script has a syntax error", parent_id=None

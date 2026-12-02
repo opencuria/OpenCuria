@@ -41,7 +41,7 @@ def qcow(path: Path, backing: Path | None = None) -> None:
     command = ["qemu-img", "create", "-f", "qcow2"]
     if backing:
         command += ["-F", "qcow2", "-b", str(backing)]
-    subprocess.run(command + [str(path), "8M"], check=True, capture_output=True)
+    subprocess.run([*command, str(path), "8M"], check=True, capture_output=True)
 
 
 def build(r: QemuRuntime, image_id: str | None = None) -> asyncio.Task:

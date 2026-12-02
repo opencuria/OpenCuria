@@ -145,8 +145,10 @@ def test_large_frame_allocation_budget() -> None:
         ("login noise\nOPENCURIA_STDOUT\nb3V0\nOPENCURIA_STDERR\nZXJy", ("out", "err")),
         ("OPENCURIA_STDERR\nZXJy\nEXIT:7\nOPENCURIA_STDOUT\nb3V0", ("out", "err")),
         (
-            "OPENCURIA_STDERR\naWdu\nEXIT:7\nOPENCURIA_STDOUT\nb3V0\n"
-            "OPENCURIA_STDERR\nZXJy\nEXIT:0",
+            (
+                "OPENCURIA_STDERR\naWdu\nEXIT:7\nOPENCURIA_STDOUT\nb3V0\n"
+                "OPENCURIA_STDERR\nZXJy\nEXIT:0"
+            ),
             ("out", "ign"),
         ),
         (
@@ -271,8 +273,10 @@ async def test_oversized_streams_keep_their_tail_and_report_the_cut(
         [
             "sh",
             "-c",
-            'head -c "$1" /dev/zero | tr "\\0" a; printf END; '
-            'head -c "$1" /dev/zero | tr "\\0" b >&2; exit 3',
+            (
+                'head -c "$1" /dev/zero | tr "\\0" a; printf END; '
+                'head -c "$1" /dev/zero | tr "\\0" b >&2; exit 3'
+            ),
             "test",
             str(HARNESS_STREAM_LIMIT + extra),
         ],

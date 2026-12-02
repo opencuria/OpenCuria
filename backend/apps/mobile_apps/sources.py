@@ -182,8 +182,16 @@ class WorkspaceExportReader:
         archive_path = f"/tmp/opencuria-app-{uuid.uuid4().hex}.tar.gz"
         try:
             packed = await accessor.exec_wait(
-                ["tar", "-czhf", archive_path, "--ignore-failed-read", "-C", project]
-                + ["--", *members],
+                [
+                    "tar",
+                    "-czhf",
+                    archive_path,
+                    "--ignore-failed-read",
+                    "-C",
+                    project,
+                    "--",
+                    *members,
+                ],
                 workdir=project,
                 timeout=ARCHIVE_TIMEOUT_SECONDS,
             )

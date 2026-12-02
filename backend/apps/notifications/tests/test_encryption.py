@@ -84,8 +84,10 @@ def test_every_message_is_one_record():
         "A" * 87,  # 65 bytes without the uncompressed-point prefix
         "B" + "A" * 86,  # prefix 0x04 but not a point on the curve
         "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZ+",
-        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZ"
-        "GH6SRpkNtoIAiw4=",
+        (
+            "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZ"
+            "GH6SRpkNtoIAiw4="
+        ),
     ],
 )
 def test_receiver_keys_must_be_uncompressed_p256_points(value):

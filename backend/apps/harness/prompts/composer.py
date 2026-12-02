@@ -218,8 +218,10 @@ async def compose_system_prompt(
         f"Date: {moment.strftime('%Y-%m-%d')}",
         f"Platform: {guest.display_name}",
         f"Working directory: {cwd}",
-        f"Mode: {mode} (plan = scope and propose; "
-        "build = implement intended changes directly)",
+        (
+            f"Mode: {mode} (plan = scope and propose; "
+            "build = implement intended changes directly)"
+        ),
     ]
     if mode == "plan":
         if agent.name == "explore":
@@ -262,8 +264,10 @@ async def compose_system_prompt(
                 f"- {name}: {description}"
                 for name, description in sorted(subagents.items())
             ],
-            "Launch independent subagents in one message with multiple task "
-            "tool calls so they run in parallel.",
+            (
+                "Launch independent subagents in one message with multiple task "
+                "tool calls so they run in parallel."
+            ),
         ]
         sections.append("\n".join(sub_lines))
 
@@ -285,9 +289,11 @@ def render_skill_catalog(catalog: list[tuple[str, str]]) -> str:
     """Render the loadable skills: names and descriptions only."""
     lines = [
         "# Skills",
-        "Skills hold specialized instructions for specific tasks. When a task "
-        "matches a skill's description, load it with the skill tool before you "
-        "start.",
+        (
+            "Skills hold specialized instructions for specific tasks. When a task "
+            "matches a skill's description, load it with the skill tool before you "
+            "start."
+        ),
         "<available_skills>",
         *[f"- {name}: {description}" for name, description in catalog],
         "</available_skills>",

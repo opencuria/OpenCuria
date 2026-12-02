@@ -94,7 +94,7 @@ async def test_runtime_skips_later_timeout_and_closes_healthy_lifo(phase: str) -
         await runtime.aclose()
     await runtime.aclose()
     prefix = [] if phase == "transport" else ["bad"]
-    assert accessor.closed == prefix + ["second", "first"]
+    assert accessor.closed == [*prefix, "second", "first"]
     assert all(
         accessor.processes[name].close_count == 1 for name in ("first", "second")
     )
@@ -120,7 +120,7 @@ async def test_cancelled_setup_closes_already_opened_connections(phase: str) -> 
     with pytest.raises(asyncio.CancelledError):
         await task
     prefix = [] if phase == "transport" else ["bad"]
-    assert accessor.closed == prefix + ["second", "first"]
+    assert accessor.closed == [*prefix, "second", "first"]
     assert all(
         accessor.processes[name].close_count == 1 for name in ("first", "second")
     )

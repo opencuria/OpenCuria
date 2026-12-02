@@ -257,7 +257,7 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
         assert entry["processes"][0]["status"] == "running"
 
     async def test_remove_workspace_cleans_processes(self) -> None:
-        service, runtime, ws_id = _service_with_workspace()
+        service, _runtime, ws_id = _service_with_workspace()
         await _start_process(service, ws_id, "p-rm", "sleep 5")
         await service.lifecycle.remove_workspace(ws_id)
         assert ws_id not in service.background._background_processes
@@ -421,7 +421,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         assert status["status"] == "running"
 
     async def test_verify_is_idempotent(self) -> None:
-        service, runtime, ws_id = _service_with_workspace()
+        service, _runtime, ws_id = _service_with_workspace()
         started = await _start_process(service, ws_id, "proc-idem", "sleep 60")
         candidate = {
             "process_id": "proc-idem",
@@ -497,7 +497,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         assert ws_id not in service.background._background_processes
 
     async def test_verify_handler_roundtrip(self) -> None:
-        service, runtime, ws_id = _service_with_workspace()
+        service, _runtime, ws_id = _service_with_workspace()
         started = await _start_process(service, ws_id, "proc-h", "sleep 30")
         service.background._background_processes.pop(ws_id, None)
         interface = self._interface(service)
@@ -522,7 +522,7 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
         assert payload["processes"][0]["status"] == "running"
 
     async def test_verify_handler_rejects_bad_payload(self) -> None:
-        service, _runtime, ws_id = _service_with_workspace()
+        service, _runtime, _ws_id = _service_with_workspace()
         interface = self._interface(service)
         handlers = interface._sio.handlers["/"]
         await handlers["harness:process_verify"](
