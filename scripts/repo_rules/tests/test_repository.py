@@ -4,7 +4,7 @@ import functools
 
 import pytest
 
-from repo_rules import file_size, scope, suppressions
+from repo_rules import duplicates, file_size, scope, suppressions
 from repo_rules.repository import (
     REPO_ROOT,
     count_lines,
@@ -95,5 +95,22 @@ def test_suppressions_match_the_committed_budgets(found_suppressions):
         suppressions.load_budgets(),
         projects,
     )
+
+    assert not problems, _report(problems)
+
+
+def test_the_copy_paste_detection_follows_the_spec():
+    problems = duplicates.repository_problems()
+
+    assert not problems, _report(problems)
+
+
+def test_no_scanned_file_hides_code_from_the_copy_paste_detection():
+    problems = [
+        problem
+        for path, text in _texts().items()
+        if text is not None and scope.in_scope(path) and duplicates.is_scanned(path)
+        for problem in duplicates.ignore_markers(path, text)
+    ]
 
     assert not problems, _report(problems)
