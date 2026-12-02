@@ -105,7 +105,7 @@ describe('clipboard operations', () => {
     expect(exec).not.toHaveBeenCalled()
   })
 
-  it('uses an HTTP legacy copy event with plain text and preserves focus and selection', async () => {
+  it('uses an HTTP execCommand copy event with plain text and preserves focus and selection', async () => {
     stubClipboard(undefined)
     const { exec, setData } = stubExecCommand(true)
     const target = document.createElement('p')
@@ -147,7 +147,7 @@ describe('clipboard operations', () => {
     expect(noCopyEvent.setData).not.toHaveBeenCalled()
   })
 
-  it('uses the no-dialog legacy async fallback with the exact produced text', async () => {
+  it('uses the no-dialog async execCommand fallback with the exact produced text', async () => {
     stubClipboard(undefined)
     vi.stubGlobal('ClipboardItem', undefined)
     const { exec, setData } = stubExecCommand(true)
@@ -170,7 +170,7 @@ describe('clipboard operations', () => {
     expect(JSON.stringify(info.mock.calls.concat(error.mock.calls))).not.toContain(secret)
   })
 
-  it('does not run the legacy async fallback after its producer is aborted', async () => {
+  it('does not run the async execCommand fallback after its producer is aborted', async () => {
     stubClipboard(undefined)
     vi.stubGlobal('ClipboardItem', undefined)
     const { exec } = stubExecCommand(true)

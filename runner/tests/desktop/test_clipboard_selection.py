@@ -220,7 +220,7 @@ class ClipboardSelectionHelperTests(unittest.TestCase):
         assert read.call_count == 2
         assert all(call.args[0] is False for call in key.call_args_list)
 
-    def test_string_target_can_preserve_legacy_text_as_utf8(self):
+    def test_string_target_can_preserve_latin1_text_as_utf8(self):
         with patch.object(
             clipboard_selection,
             "_run_xclip_read",

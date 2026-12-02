@@ -33,7 +33,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     userInterfaceStyle: "automatic",
     // Builds ship whole: no over-the-air updates (expo-updates is not installed).
     updates: { enabled: false },
-    // Rendered from brand/opencuria-app-icon.svg; also the Android legacy icon.
+    // Rendered from brand/opencuria-app-icon.svg; also the pre-adaptive Android icon.
     icon: "./assets/icon.png",
     ios: {
       // iOS 18+ home screen appearances; dark keeps its alpha for the system

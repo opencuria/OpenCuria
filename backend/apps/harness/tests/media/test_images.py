@@ -151,10 +151,10 @@ def test_images_helpers_map_and_cap_attachments() -> None:
     kept = select_persisted_tool_attachments(attachments)
     assert [item["mime"] for item in kept] == ["image/png", "application/pdf"]
     assert [item["filename"] for item in kept] == ["cat.png", "doc.pdf"]
-    legacy = [
+    without_filename = [
         {"type": "file", "mime": "image/png", "url": "data:image/png;base64,AAAA"}
     ]
-    assert select_persisted_tool_attachments(legacy)[0]["filename"] == ""
+    assert select_persisted_tool_attachments(without_filename)[0]["filename"] == ""
     non_string = [
         {
             "type": "file",

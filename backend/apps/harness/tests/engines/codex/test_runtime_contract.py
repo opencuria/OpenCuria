@@ -101,12 +101,12 @@ async def test_real_bundled_model_catalog_matches_pinned_metadata(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-async def test_real_memory_selection_preserves_legacy_and_defaults_to_v2(
-    tmp_path, legacy
+@pytest.mark.parametrize("has_v1_memories", [False, True])
+async def test_real_memory_selection_keeps_v1_memories_and_defaults_to_v2(
+    tmp_path, has_v1_memories
 ):
     for directory in ("memories", "memories_v2"):
-        if directory == "memories" and not legacy:
+        if directory == "memories" and not has_v1_memories:
             continue
         target = tmp_path / directory / "memory_summary.md"
         target.parent.mkdir()
@@ -122,7 +122,7 @@ async def test_real_memory_selection_preserves_legacy_and_defaults_to_v2(
         )
         thread_id = response["thread"]["id"]
         result = await rpc.request("thread/memory/read", {"threadId": thread_id})
-        expected = tmp_path / ("memories" if legacy else "memories_v2")
+        expected = tmp_path / ("memories" if has_v1_memories else "memories_v2")
         assert result["summary"] == (expected / "memory_summary.md").read_text()
         (expected / "memory_summary.md").unlink()
         assert await rpc.request("thread/memory/read", {"threadId": thread_id}) == {

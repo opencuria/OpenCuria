@@ -131,13 +131,13 @@ async def test_redacted_actions_keep_secret_specific_always_scope(
         )()
         == 2
     )
-    legacy_redacted_allow = await sync_to_async(permissions.allowlist.add)(
+    display_pattern_allow = await sync_to_async(permissions.allowlist.add)(
         organization_id=org_id,
         workspace_id=session.workspace_id,
         tool="bash",
         pattern=display,
     )
-    assert legacy_redacted_allow.pattern == display
+    assert display_pattern_allow.pattern == display
     second_scope = permission_scope(actions[1], display)
     first_scope = permission_scope(actions[0], display)
     assert not await sync_to_async(permissions.is_allowlisted)(

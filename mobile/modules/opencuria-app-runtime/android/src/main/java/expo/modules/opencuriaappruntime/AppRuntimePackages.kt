@@ -93,7 +93,7 @@ object AppRuntimePackages {
 }
 
 /** Expo modules of one app instance with its sandboxed services. */
-@Suppress("OVERRIDE_DEPRECATION") // The legacy ReactPackage API, as ExpoModulesPackage uses.
+@Suppress("OVERRIDE_DEPRECATION") // The older ReactPackage API, as ExpoModulesPackage uses.
 private class SandboxedExpoModulesPackage(
   private val sandbox: AppSandbox,
   private val reload: () -> Unit

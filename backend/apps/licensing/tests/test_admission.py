@@ -219,17 +219,17 @@ def test_workspace_without_a_row_is_admitted_like_a_create(
     runner, admin, member, licenses
 ):
     key = _key(licenses, runner.organization, admin, 1)
-    legacy = create_workspace(
+    rowless = create_workspace(
         runner=runner,
         created_by=member,
-        name="Legacy",
+        name="Rowless",
         status=WorkspaceStatus.STOPPED,
         base_image_instance=image(runner, member),
     )
 
-    start(legacy)
+    start(rowless)
 
-    assert _row(legacy).product_key_id == key.id
+    assert _row(rowless).product_key_id == key.id
 
 
 def test_recreate_keeps_the_license_of_the_workspace(

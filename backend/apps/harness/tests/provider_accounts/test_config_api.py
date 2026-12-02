@@ -93,8 +93,8 @@ def test_provider_defaults_roundtrip_has_only_model_fields(provider_setup):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_voice_defaults_roundtrip_and_legacy_save_preserves_choices(provider_setup):
-    """Org settings persist and old clients cannot clear voice choices."""
+def test_voice_defaults_roundtrip_and_partial_save_preserves_choices(provider_setup):
+    """Org settings persist; a save without voice fields keeps the voice choices."""
     client = api_client(
         user=provider_setup["admin"], org=provider_setup["org"], permissions=BOTH
     )
@@ -110,14 +110,14 @@ def test_voice_defaults_roundtrip_and_legacy_save_preserves_choices(provider_set
     )
     assert saved.status_code == 200
     assert saved.json()["speech_model"] == "openrouter/openai/whisper-large-v3"
-    legacy = client.put(
+    partial = client.put(
         ORG_URL,
         data=json.dumps({"small_model": "new-small"}),
         content_type="application/json",
     )
-    assert legacy.status_code == 200
-    assert legacy.json()["speech_model"] == saved.json()["speech_model"]
-    assert legacy.json()["voice_cleanup_model"] == "openrouter/acme/editor"
+    assert partial.status_code == 200
+    assert partial.json()["speech_model"] == saved.json()["speech_model"]
+    assert partial.json()["voice_cleanup_model"] == "openrouter/acme/editor"
     cleared = client.put(
         ORG_URL,
         data=json.dumps({"speech_model": "", "voice_cleanup_model": ""}),

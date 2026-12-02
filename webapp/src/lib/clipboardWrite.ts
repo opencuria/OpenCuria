@@ -15,13 +15,13 @@ export async function writeClipboardText(
       return !signal?.aborted
     }
   } catch {
-    // A denied modern write may still allow a legacy write. Otherwise the UI
+    // A denied Clipboard API write may still allow execCommand. Otherwise the UI
     // supplies a fresh gesture instead of claiming success after an await.
   }
   return !signal?.aborted && copyWithExecCommand(text, context.document)
 }
 
-/** Legacy HTTP path: no focus transfer outside a menu/dialog's focus scope. */
+/** Plain-HTTP execCommand path: no focus transfer outside a menu/dialog's focus scope. */
 export function copyWithExecCommand(text: string, document: Document = window.document): boolean {
   if (typeof document === 'undefined' || !document.body) return false
   const selection = document.getSelection()

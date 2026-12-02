@@ -166,18 +166,18 @@ def test_sso_never_links_password_or_staff_accounts_by_email(
 def test_sso_links_existing_sso_only_account_once_by_verified_email(
     service: KeycloakSsoService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Accounts provisioned by SSO before identities existed have no password."""
-    legacy = User.objects.create(email="legacy@example.com", username="legacy")
-    assert legacy.password == ""
+    """Accounts that SSO provisioned have no password."""
+    sso_only = User.objects.create(email="sso-only@example.com", username="sso-only")
+    assert sso_only.password == ""
 
-    linked = _login(service, monkeypatch, _claims(legacy.email, sub="legacy-sub"))
+    linked = _login(service, monkeypatch, _claims(sso_only.email, sub="first-sub"))
 
-    assert linked.id == legacy.id
-    assert SsoIdentity.objects.get().subject == "legacy-sub"
+    assert linked.id == sso_only.id
+    assert SsoIdentity.objects.get().subject == "first-sub"
 
     # Once bound, another subject cannot claim the account through its email.
     with pytest.raises(AuthenticationError) as error:
-        _login(service, monkeypatch, _claims(legacy.email, sub="second-sub"))
+        _login(service, monkeypatch, _claims(sso_only.email, sub="second-sub"))
     assert "already exists" in error.value.message
     assert SsoIdentity.objects.count() == 1
 

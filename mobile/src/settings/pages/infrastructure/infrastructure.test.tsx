@@ -322,7 +322,6 @@ describe("runners", () => {
         assignment_status: "active",
         size_bytes: 1024 ** 3,
         size_source: "measured",
-        is_legacy: false,
         is_current: true,
         is_pending: false,
         observed_state: "present",

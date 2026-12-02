@@ -150,7 +150,7 @@ def test_copy_through_cutoff(
 
 @pytest.mark.django_db
 def test_copy_rebuilds_displays_and_remaps_references(harness_workspace: Any) -> None:
-    """Legacy patch bodies and external child links cannot leak into a fork."""
+    """Private patch bodies and external child links cannot leak into a fork."""
     source, destination = (_session(harness_workspace) for _ in range(2))
     user = HarnessMessage.objects.create(session=source, role="user", position=0)
     answer = HarnessMessage.objects.create(session=source, role="assistant", position=1)

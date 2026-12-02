@@ -88,7 +88,7 @@ internal class AppIcons(private val context: Context) {
         Path(iconMask)
       }
     } else {
-      val radius = size * LEGACY_CORNER
+      val radius = size * PRE_ADAPTIVE_CORNER
       Path().apply {
         addRoundRect(0f, 0f, size.toFloat(), size.toFloat(), radius, radius, Path.Direction.CW)
       }
@@ -107,6 +107,6 @@ internal class AppIcons(private val context: Context) {
     const val APP_TILE_GLYPH = 0.5f
     const val PREVIEW_INSET = 0.17f
     const val PREVIEW_GAP = 0.07f
-    const val LEGACY_CORNER = 0.22f
+    const val PRE_ADAPTIVE_CORNER = 0.22f
   }
 }

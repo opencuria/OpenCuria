@@ -498,9 +498,9 @@ onBeforeUnmount(() => {
 
           <template v-else-if="provider === 'openai-compatible'">
             <div class="space-y-2">
-              <Label for="compat-base-url">Base URL</Label
+              <Label for="openai-compatible-base-url">Base URL</Label
               ><Input
-                id="compat-base-url"
+                id="openai-compatible-base-url"
                 v-model="form.baseUrl"
                 type="url"
                 autocomplete="off"
@@ -508,9 +508,9 @@ onBeforeUnmount(() => {
               />
             </div>
             <div class="space-y-2">
-              <Label for="compat-api-key">API key (optional)</Label
+              <Label for="openai-compatible-api-key">API key (optional)</Label
               ><Input
-                id="compat-api-key"
+                id="openai-compatible-api-key"
                 v-model="form.apiKey"
                 type="password"
                 autocomplete="off"
@@ -526,9 +526,9 @@ onBeforeUnmount(() => {
               </p>
             </div>
             <div class="space-y-2">
-              <Label for="compat-models">Models (one per line)</Label
+              <Label for="openai-compatible-models">Models (one per line)</Label
               ><Textarea
-                id="compat-models"
+                id="openai-compatible-models"
                 v-model="form.modelsText"
                 rows="4"
                 placeholder="ui-tars-1.5-7b&#10;my-grounding-model"
