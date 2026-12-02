@@ -149,7 +149,7 @@ async def _todos_payload(ctx: ToolContext) -> list[dict[str, Any]]:
             }
             for item in stored.items
         ]
-    except Exception:  # pragma: no cover - event must never break loop
+    except Exception:  # pragma: no cover -- event must never break loop
         return []
 
 
@@ -558,5 +558,5 @@ class AuthorizedToolDispatcher:
             return tool_name
         try:
             return tool.title(tool.coerce_args(args))
-        except Exception:  # pragma: no cover - title must never break loop
+        except Exception:  # pragma: no cover -- title must never break loop
             return tool_name

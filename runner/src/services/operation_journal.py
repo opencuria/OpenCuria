@@ -86,7 +86,7 @@ class Journal:
                     await asyncio.shield(work)
                 except asyncio.CancelledError:
                     cancelled = True
-                except BaseException:  # noqa: BLE001 - drain worker before unlock
+                except BaseException:  # noqa: BLE001 -- drain worker before unlock
                     break
             if cancelled:
                 # Consume a worker exception but preserve cancellation authority.

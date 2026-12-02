@@ -15,9 +15,7 @@ from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
 
-# Forward references remain quoted to keep model imports typing-only.
-# ruff: noqa: UP037
-if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
+if TYPE_CHECKING:  # pragma: no cover -- typing only, avoids runtime cycles
     from apps.runners.models.runners import Runner
     from apps.runners.models.workspaces import Task, WorkspaceProcess
 
@@ -104,7 +102,7 @@ class HeartbeatReconcilerService:
         organization_id: uuid.UUID | None = None,
         now: datetime | None = None,
         workspaces: list | None = None,
-    ) -> list["Task"]:
+    ) -> list[Task]:
         """Stop running workspaces whose inactivity deadline has elapsed."""
         evaluation_time = now or timezone.now()
         if workspaces is None:
@@ -121,7 +119,7 @@ class HeartbeatReconcilerService:
                     lambda: list(self.workspaces.list_all())
                 )()
 
-        dispatched: list["Task"] = []
+        dispatched: list[Task] = []
         for workspace in workspaces:
             try:
                 task = await self.auto_stop_if_inactive(
@@ -149,7 +147,7 @@ class HeartbeatReconcilerService:
         workspace_id: uuid.UUID,
         *,
         now: datetime | None = None,
-    ) -> "Task | None":
+    ) -> Task | None:
         """Stop one workspace when the inactivity policy requires it.
 
         Returns None when the workspace stays running. ``stop_workspace``
@@ -173,7 +171,7 @@ class HeartbeatReconcilerService:
 
     def handle_heartbeat(
         self,
-        runner: "Runner",
+        runner: Runner,
         workspaces: list[dict],
     ) -> list[uuid.UUID]:
         """Handle runner:heartbeat event — reconcile workspace state.
@@ -220,7 +218,7 @@ class HeartbeatReconcilerService:
         # The heartbeat itself is sync (no RPC allowed), so verification
         # against the runner happens in ``reconcile_vanished_processes``
         # (async, called by the Socket.IO handler after this returns).
-        pending_vanished: dict[str, list["WorkspaceProcess"]] = {}
+        pending_vanished: dict[str, list[WorkspaceProcess]] = {}
         for ws in backend_workspaces:
             ws_id_str = str(ws.id)
             runner_status = runner_ws_states.get(ws_id_str)
@@ -372,7 +370,7 @@ class HeartbeatReconcilerService:
 
     async def reconcile_vanished_processes(
         self,
-        runner: "Runner",
+        runner: Runner,
     ) -> list[uuid.UUID]:
         """Verify heartbeat-vanished process rows against the runner.
 

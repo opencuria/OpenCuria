@@ -66,7 +66,7 @@ class DeviceOut(Schema):
 
 
 class ActivityRowOut(Schema):
-    sessionId: str  # noqa: N815 - shared native widget wire format
+    sessionId: str  # noqa: N815 -- shared native widget wire format
     workspaceId: str  # noqa: N815
     title: str
     workspaceName: str  # noqa: N815

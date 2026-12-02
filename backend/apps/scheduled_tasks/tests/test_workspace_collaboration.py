@@ -1,8 +1,5 @@
 """Scheduled launches against real workspace, chat and auto-stop state."""
 
-# Imported pytest fixture names intentionally match injected arguments.
-# ruff: noqa: F811
-
 import asyncio
 import uuid
 from datetime import timedelta
@@ -20,9 +17,6 @@ from apps.runners.models.workspaces import Workspace
 from apps.runners.services.composition import RunnerService
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
-from apps.scheduled_tasks.tests.test_service_api import (
-    scheduled_run_setup,  # noqa: F401
-)
 
 
 class UnexpectedHarness:

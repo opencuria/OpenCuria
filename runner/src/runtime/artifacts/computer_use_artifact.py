@@ -344,5 +344,5 @@ def guest_main() -> None:
 if __name__ == "__main__":
     try:
         guest_main()
-    except Exception:  # noqa: BLE001 - guest failures must not expose environment data
+    except Exception:  # noqa: BLE001 -- guest failures must not expose environment data
         sys.exit(4)

@@ -630,7 +630,7 @@ class GitBranchOps(GitSnapshots):
                     env=env,
                     timeout=timeout,
                 )
-            except Exception:  # noqa: BLE001 - best effort return
+            except Exception:  # noqa: BLE001 -- best effort return
                 pass
             raise GitError(
                 "git_failed",

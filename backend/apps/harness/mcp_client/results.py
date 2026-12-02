@@ -70,13 +70,13 @@ def normalize_call_result(result: types.CallToolResult) -> ToolResult:
         elif block_type == "audio":
             mime = str(getattr(block, "mimeType", "") or "audio")
             texts.append(f"[audio content ({mime}) not supported]")
-        else:  # pragma: no cover - forward-compatible
+        else:  # pragma: no cover -- forward-compatible
             texts.append(f"[unsupported MCP content: {block_type}]")
     structured = getattr(result, "structuredContent", None)
     if structured:
         try:
             rendered = json.dumps(structured, ensure_ascii=False, sort_keys=True)
-        except Exception:  # pragma: no cover - defensive
+        except Exception:  # pragma: no cover -- defensive
             rendered = str(structured)
         if not texts or (
             rendered

@@ -25,7 +25,7 @@ def sanitize_stderr_excerpt(raw: bytes | bytearray | None) -> str:
         return ""
     try:
         text = bytes(raw).decode("utf-8", errors="replace")
-    except Exception:  # pragma: no cover - defensive
+    except Exception:  # pragma: no cover -- defensive
         return ""
     text = "".join(ch if (ch.isprintable() or ch in "\n\t") else " " for ch in text)
     text = re.sub(r"[ \t]+", " ", text)

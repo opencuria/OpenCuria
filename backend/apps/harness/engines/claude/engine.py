@@ -195,7 +195,7 @@ class ClaudeEngine(
             await self._emit(self._sanitize_event(event))
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # pragma: no cover - observer isolation
+        except Exception as exc:  # pragma: no cover -- observer isolation
             log.warning(
                 "claude_engine_emit_failed",
                 event_type=event.get("type"),
@@ -215,7 +215,7 @@ class ClaudeEngine(
             await self.on_child_event(parent_tool_use_id, self._sanitize_event(event))
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # pragma: no cover - observer isolation
+        except Exception as exc:  # pragma: no cover -- observer isolation
             log.warning("claude_child_event_failed", error=type(exc).__name__)
 
     async def _notify_owner(self, lease: Any, phase: str) -> None:

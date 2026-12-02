@@ -6,7 +6,7 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk  # noqa: E402 - select the GI namespace first
+from gi.repository import Gtk  # noqa: E402 -- select the GI namespace first
 
 window = Gtk.Window(
     title=os.environ.get("CUA_TEST_TITLE", "OpenCuria Computer Use Test")

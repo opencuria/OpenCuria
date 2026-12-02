@@ -54,7 +54,7 @@ def validate_repository_url(url: str) -> str:
         return url
     try:
         parts = urlsplit(url)
-        parts.port  # noqa: B018 - validates the port
+        parts.port  # noqa: B018 -- validates the port
     except ValueError as exc:
         raise ValueError(_REPOSITORY_URL_ERROR) from exc
     allowed_user = parts.scheme == "ssh" and parts.password is None

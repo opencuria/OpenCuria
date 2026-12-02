@@ -228,7 +228,7 @@ class WorkspaceExportReader:
                 await accessor.exec_wait(
                     ["rm", "-f", archive_path], timeout=ARCHIVE_TIMEOUT_SECONDS
                 )
-            except Exception:  # noqa: BLE001 - cleanup must not mask the result
+            except Exception:  # noqa: BLE001 -- cleanup must not mask the result
                 log.warning(
                     "app_archive_cleanup_failed", workspace_id=str(workspace_id)
                 )

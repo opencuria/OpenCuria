@@ -33,7 +33,7 @@ from apps.harness.agents.definitions import AgentDefinition
 
 from .opencuria import opencuria_context
 
-if TYPE_CHECKING:  # pragma: no cover - import cycle guard for typing only
+if TYPE_CHECKING:  # pragma: no cover -- import cycle guard for typing only
     from apps.harness.access.base import WorkspaceAccessor
     from apps.harness.providers.base import ToolSchema
 
@@ -79,7 +79,7 @@ def _walk_up_directories(cwd: str) -> list[str]:
         parent = normalized.rsplit("/", 1)[0] or "/"
         chain.append(parent)
         normalized = parent
-        if len(chain) > 32:  # pragma: no cover - pathological depth guard
+        if len(chain) > 32:  # pragma: no cover -- pathological depth guard
             break
     if HARNESS_WORKSPACE_ROOT not in chain:
         chain.append(HARNESS_WORKSPACE_ROOT)

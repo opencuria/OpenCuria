@@ -716,7 +716,7 @@ class _DeadStream:
         # the npx process died during initialize with 0 stdout bytes.
         return b""
 
-    async def send(self, data: bytes) -> None:  # pragma: no cover - no read
+    async def send(self, data: bytes) -> None:  # pragma: no cover -- no read
         raise AssertionError("no writes expected after early EOF")
 
     async def send_eof(self) -> None:

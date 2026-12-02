@@ -113,7 +113,7 @@ class LifecycleCommands:
         """Progress delivery is best effort; transport loss cannot cancel effects."""
         try:
             await self._publish_progress(event, data)
-        except Exception:  # noqa: BLE001 - inspection/transport is not proof
+        except Exception:  # noqa: BLE001 -- inspection/transport is not proof
             logger.debug("command_progress_offline", command_event=event)
 
     async def _workspace_failure_evidence(
@@ -143,7 +143,7 @@ class LifecycleCommands:
                     evidence.update(
                         credentials_present=credentials_present, outcome_known=True
                     )
-        except Exception:  # noqa: BLE001 - inspection/transport is not proof
+        except Exception:  # noqa: BLE001 -- inspection/transport is not proof
             # Neither stale cache entries nor a failed inspection prove an outcome.
             logger.debug(
                 "workspace_evidence_unavailable", workspace_id=str(workspace_id)

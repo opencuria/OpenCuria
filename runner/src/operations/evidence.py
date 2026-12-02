@@ -55,7 +55,7 @@ class WorkspaceEvidence:
             return
         try:
             observed = await self._service.workspace_incarnation(str(workspace_id))
-        except Exception:  # noqa: BLE001 - inspection/transport is not proof
+        except Exception:  # noqa: BLE001 -- inspection/transport is not proof
             observed = None
         if observed:
             await self.journal.call(

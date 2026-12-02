@@ -206,7 +206,7 @@ class FakeByteStream:
     async def aclose(self) -> None:
         self.closed = True
 
-    async def wait_closed(self):  # pragma: no cover - unused
+    async def wait_closed(self):  # pragma: no cover -- unused
         return None
 
 

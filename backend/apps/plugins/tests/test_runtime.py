@@ -9,7 +9,6 @@ values are logged or returned through the API-shaped payloads.
 from __future__ import annotations
 
 import uuid
-import uuid as _uuid  # noqa: F401  (service ids arrive as strings)
 from collections.abc import Callable
 
 import pytest

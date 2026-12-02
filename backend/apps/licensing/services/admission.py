@@ -235,7 +235,7 @@ class WindowsLicenseAdmission:
             return {"mode": "kms", "kms_host": policy.kms_host}
         try:
             product_key = decrypt_value(row.product_key.encrypted_key)
-        except Exception:  # noqa: BLE001 - a broken key must not block lifecycle
+        except Exception:  # noqa: BLE001 -- a broken key must not block lifecycle
             logger.error(
                 "windows_product_key_unreadable",
                 workspace_id=str(workspace.id),

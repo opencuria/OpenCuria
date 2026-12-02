@@ -350,7 +350,7 @@ async def test_cancel_during_retry_sleep_propagates() -> None:
             from apps.harness.providers.base import ProviderTimeoutError
 
             raise ProviderTimeoutError("slow", provider="fake")
-            yield  # pragma: no cover
+            yield  # pragma: no cover -- makes this an async generator
 
     from apps.harness.tools import default_tool_registry
 

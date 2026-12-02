@@ -10,7 +10,7 @@ import base64
 import hashlib
 import os
 
-from .base import *  # noqa: F403
+from .base import *  # noqa: F403 -- extends the base settings
 from .base import BASE_DIR
 
 DEBUG = True

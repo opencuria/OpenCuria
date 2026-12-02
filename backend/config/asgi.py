@@ -15,15 +15,15 @@ from config.settings import select_settings_module
 select_settings_module()
 django.setup()
 
-from django.core.asgi import get_asgi_application  # noqa: E402
+from django.core.asgi import get_asgi_application  # noqa: E402 -- after django.setup()
 
-from apps.mobile_apps.gateway_protocol import GATEWAY_PREFIX  # noqa: E402
-from apps.mobile_apps.realtime.gateway import app_backend_gateway  # noqa: E402
-from apps.runners.realtime.desktop_proxy import desktop_proxy_app  # noqa: E402
-from apps.runners.realtime.frontend_socket import register_frontend_handlers  # noqa: E402
-from apps.runners.realtime.sio_server import create_sio_app  # noqa: E402
-from apps.workspace_files.realtime.file_links import PREFIX as FILES_PREFIX  # noqa: E402
-from apps.workspace_files.realtime.file_links import workspace_files_app  # noqa: E402
+from apps.mobile_apps.gateway_protocol import GATEWAY_PREFIX  # noqa: E402 -- after django.setup()
+from apps.mobile_apps.realtime.gateway import app_backend_gateway  # noqa: E402 -- after django.setup()
+from apps.runners.realtime.desktop_proxy import desktop_proxy_app  # noqa: E402 -- after django.setup()
+from apps.runners.realtime.frontend_socket import register_frontend_handlers  # noqa: E402 -- after django.setup()
+from apps.runners.realtime.sio_server import create_sio_app  # noqa: E402 -- after django.setup()
+from apps.workspace_files.realtime.file_links import PREFIX as FILES_PREFIX  # noqa: E402 -- after django.setup()
+from apps.workspace_files.realtime.file_links import workspace_files_app  # noqa: E402 -- after django.setup()
 
 django_asgi = get_asgi_application()
 sio_asgi = create_sio_app(register_frontend_handlers)

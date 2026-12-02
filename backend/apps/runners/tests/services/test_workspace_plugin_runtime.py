@@ -1,8 +1,5 @@
 """Workspace plugin runtime preparation for harness runs."""
 
-# Imported pytest fixture names intentionally match injected arguments.
-# ruff: noqa: F811
-
 from __future__ import annotations
 
 import uuid
@@ -10,13 +7,19 @@ import uuid
 import pytest
 
 from apps.plugins.services.runtime import PluginCredentialConfigError
-from apps.plugins.tests.test_runtime_queries import (
-    _plugin,
-    runtime_catalogue,  # noqa: F401
+from apps.plugins.tests.factories import (
+    RuntimeCatalogue,
+    create_runtime_catalogue,
+    create_runtime_plugin,
 )
 from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
 )
+
+
+@pytest.fixture
+def runtime_catalogue(db: None) -> RuntimeCatalogue:
+    return create_runtime_catalogue()
 
 
 @pytest.mark.parametrize("count", [1, 15])
@@ -26,7 +29,7 @@ def test_run_preparation_queries_are_bounded(
     """Exercise run preparation including workspace reads and real decryption."""
     org, _, workspace, services = runtime_catalogue
     for index in range(count):
-        _plugin(workspace, services, index)
+        create_runtime_plugin(workspace, services, index)
     with django_assert_num_queries(10):
         prepared = WorkspacePluginRuntimeService().prepare(workspace.id, org.id)
     assert len(prepared.snapshot.plugins) == count
@@ -49,7 +52,7 @@ def test_empty_selection_skips_credential_resolution(runtime_catalogue) -> None:
 def test_foreign_organization_fails_closed(runtime_catalogue) -> None:
     """A run in another organization never sees the workspace's plugins."""
     _, foreign, workspace, services = runtime_catalogue
-    _plugin(workspace, services, 0)
+    create_runtime_plugin(workspace, services, 0)
     with pytest.raises(PluginCredentialConfigError, match="organization mismatch"):
         WorkspacePluginRuntimeService().prepare(workspace.id, foreign.id)
 

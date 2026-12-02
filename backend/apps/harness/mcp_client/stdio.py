@@ -56,7 +56,7 @@ def accessor_diagnostics(accessor: Any) -> dict[str, Any]:
         return {}
     try:
         result = get_diagnostics()
-    except Exception:  # pragma: no cover - logs must never break
+    except Exception:  # pragma: no cover -- logs must never break
         return {}
     return dict(result) if isinstance(result, dict) else {}
 
@@ -68,13 +68,13 @@ def accessor_stderr_excerpt(accessor: Any) -> str:
         return ""
     try:
         raw = get_excerpt()
-    except Exception:  # pragma: no cover - never break teardown for logs
+    except Exception:  # pragma: no cover -- never break teardown for logs
         return ""
     if isinstance(raw, str):
         return raw[: stream_diagnostics.MAX_STDERR_EXCERPT_CHARS]
     try:
         return stream_diagnostics.sanitize_stderr_excerpt(raw)
-    except Exception:  # pragma: no cover - defensive
+    except Exception:  # pragma: no cover -- defensive
         return ""
 
 
@@ -284,12 +284,12 @@ async def workspace_stdio_client(
                                     tail_bytes = 0
                                     try:
                                         decoder.reset()
-                                    except Exception:  # pragma: no cover - best effort
+                                    except Exception:  # pragma: no cover -- best effort
                                         pass
                     finally:
                         try:
                             await stream.send_eof()
-                        except Exception:  # pragma: no cover - best effort
+                        except Exception:  # pragma: no cover -- best effort
                             pass
 
                 async def _stdin_writer() -> None:
@@ -318,12 +318,12 @@ async def workspace_stdio_client(
                                     break
                     except anyio.get_cancelled_exc_class():
                         raise
-                    except Exception:  # pragma: no cover - transport error
+                    except Exception:  # pragma: no cover -- transport error
                         logger.warning("mcp_stdio_write_failed")
                     finally:
                         try:
                             await stream.send_eof()
-                        except Exception:  # pragma: no cover - best effort
+                        except Exception:  # pragma: no cover -- best effort
                             pass
 
                 task_group.start_soon(_stdout_reader)
@@ -344,7 +344,7 @@ async def workspace_stdio_client(
                 for closer in (read_tx.close, write_tx.close):
                     try:
                         closer()
-                    except Exception:  # pragma: no cover - best effort
+                    except Exception:  # pragma: no cover -- best effort
                         pass
 
     supervisor: asyncio.Task | None = None
@@ -372,7 +372,7 @@ async def workspace_stdio_client(
                     await _asyncio.shield(supervisor)
                 except (asyncio.CancelledError, anyio.get_cancelled_exc_class()):
                     pass
-                except BaseException:  # pragma: no cover - teardown must not raise
+                except BaseException:  # pragma: no cover -- teardown must not raise
                     pass
             # Teardown: exactly one structured line so a failure always
             # carries the sanitized stderr tail — this is the excerpt that
@@ -380,7 +380,7 @@ async def workspace_stdio_client(
             # bad flag, chrome crash). Secrets never appear verbatim.
             try:
                 excerpt = accessor_stderr_excerpt(accessor)
-            except Exception:  # pragma: no cover - never break teardown
+            except Exception:  # pragma: no cover -- never break teardown
                 excerpt = ""
             logger.bind(
                 server=desc,
@@ -391,9 +391,9 @@ async def workspace_stdio_client(
             )
             try:
                 await stream.send_eof()
-            except Exception:  # pragma: no cover - best effort
+            except Exception:  # pragma: no cover -- best effort
                 pass
             try:
                 await stream.aclose()
-            except Exception:  # pragma: no cover - best effort
+            except Exception:  # pragma: no cover -- best effort
                 pass

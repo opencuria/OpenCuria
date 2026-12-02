@@ -129,7 +129,6 @@ async def test_http_cross_origin_redirect_fails_closed():
 
     def responder(host, port, tls):
         if host == "localhost":
-            body = b""  # noqa: F841
             head = (
                 b"HTTP/1.1 302 Found\r\nLocation: http://evil:8123/mcp\r\n"
                 b"Content-Length: 0\r\nConnection: close\r\n\r\n"

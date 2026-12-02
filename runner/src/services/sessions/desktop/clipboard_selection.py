@@ -416,7 +416,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     try:
         result = copy_selection(shift=args[0] == "shift")
-    except Exception:  # noqa: BLE001 - never expose clipboard data or guest details.
+    except Exception:  # noqa: BLE001 -- never expose clipboard data or guest details.
         sys.stderr.write("clipboard selection failed\n")
         return 1
     sys.stdout.write(result)

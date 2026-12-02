@@ -65,7 +65,7 @@ class ClaudeSessionFiles:
         """Return the installed SDK version, rejecting a mismatched runtime."""
         try:
             from claude_agent_sdk import __version__
-        except ImportError as exc:  # pragma: no cover - deployment dependency
+        except ImportError as exc:  # pragma: no cover -- deployment dependency
             raise RuntimeError("claude-agent-sdk is not installed") from exc
         if __version__ != CLAUDE_AGENT_SDK_VERSION:
             raise RuntimeError(

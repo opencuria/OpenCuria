@@ -362,7 +362,7 @@ class OperationExecutor:
         for event, data in await self.journal.call(self.journal.pending, op_id):
             try:
                 await self.emit("operation:result", {"event": event, "data": data})
-            except Exception:  # noqa: BLE001 - isolate transport/runtime failures
+            except Exception:  # noqa: BLE001 -- isolate transport/runtime failures
                 return
 
     async def heartbeat(self) -> None:
@@ -370,7 +370,7 @@ class OperationExecutor:
         for identity in list(self._bindings.values()):
             try:
                 await self.emit("operation:heartbeat", identity)
-            except Exception:  # noqa: BLE001 - isolate transport/runtime failures
+            except Exception:  # noqa: BLE001 -- isolate transport/runtime failures
                 return
 
     async def _finish(self, binding: dict, event: str, data: dict) -> None:
@@ -410,7 +410,7 @@ class OperationExecutor:
             workspace_id = binding["workspace_id"]
             try:
                 observed = await self.observer.workspace_incarnation(workspace_id)
-            except Exception:  # noqa: BLE001 - failed inspection is not proof
+            except Exception:  # noqa: BLE001 -- failed inspection is not proof
                 observed = None
             if observed and event in {
                 "workspace:created",
@@ -438,7 +438,7 @@ class OperationExecutor:
             workspace_id = binding.get("workspace_id", "")
             try:
                 observed = await self.observer.workspace_incarnation(workspace_id)
-            except Exception:  # noqa: BLE001 - failed inspection is not proof
+            except Exception:  # noqa: BLE001 -- failed inspection is not proof
                 observed = None
             proof = (
                 await self.journal.call(self.journal.proof, workspace_id, observed[0])
@@ -533,7 +533,7 @@ class OperationExecutor:
                     await asyncio.sleep(2**execution_attempt)
                 await self._finish(binding, outcome.event, outcome.data)
                 return outcome.response
-            except Exception:  # noqa: BLE001 - isolate runtime/transport failures
+            except Exception:  # noqa: BLE001 -- isolate runtime/transport failures
                 row = await self.journal.call(self.journal.lookup, op_id)
                 failure_event = row[0]["failure_event"]
                 await self._finish(

@@ -151,7 +151,7 @@ class SessionMetadataService:
                     },
                     str(workspace_id),
                 )
-        except Exception:  # pragma: no cover - summary must never break runs
+        except Exception:  # pragma: no cover -- summary must never break runs
             log.warning("harness_summary_generation_failed", session_id=str(session_id))
 
     async def generate_title(

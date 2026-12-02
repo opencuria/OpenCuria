@@ -130,7 +130,7 @@ class RunCancellation:
                 self.ports.spawn_background(
                     self.ports.emit_empty_steer_queue(key, workspace_id)
                 )
-            except RuntimeError:  # pragma: no cover - no running loop
+            except RuntimeError:  # pragma: no cover -- no running loop
                 pass
         self.ports.run_registry.release_context(key)
         self.ports.run_registry.release_event_lock(key)
@@ -216,7 +216,7 @@ class RunCancellation:
         except asyncio.CancelledError:
             if not task.done():
                 raise
-        except Exception:  # pragma: no cover - abort must not raise
+        except Exception:  # pragma: no cover -- abort must not raise
             log.exception("harness_abort_run_error", session_id=key)
         # The done callback may have replaced a pre-entry task. Join that
         # owner too, without cancelling it: it is already settling.

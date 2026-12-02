@@ -267,7 +267,7 @@ class DailyQuotaRateLimitProvider(ProviderAdapter):
             "Too many tokens per day, please wait before trying again.",
             is_retryable=False,
         )
-        yield  # pragma: no cover - make this an async generator
+        yield  # pragma: no cover -- make this an async generator
 
 
 class OverflowRetryProvider(ProviderAdapter):

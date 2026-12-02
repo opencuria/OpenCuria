@@ -8,4 +8,4 @@ class ScheduledTasksConfig(AppConfig):
 
     def ready(self) -> None:
         """Subscribe task history to harness run events."""
-        from . import signals  # noqa: F401
+        from . import signals  # noqa: F401 -- registers the receivers

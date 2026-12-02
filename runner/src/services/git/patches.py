@@ -153,7 +153,7 @@ def _c_style_unquote(token: str) -> str:
             if len(digits) == 3 and digits.isdigit():
                 raw_bytes.append(int(digits, 8) & 0xFF)
                 index += 4
-            else:  # pragma: no cover - defensive, git always emits 3 digits
+            else:  # pragma: no cover -- defensive, git always emits 3 digits
                 _flush()
                 out.append(nxt)
                 index += 2

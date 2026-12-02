@@ -2,31 +2,23 @@ from __future__ import annotations
 
 import asyncio
 import json
-import uuid
 from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.agent_settings.service import AgentConfigService
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
-from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
 from apps.harness.services import HarnessService
-from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.runners.enums import RunnerStatus
-from apps.runners.models.runners import Runner
-from apps.runners.tests.factories import create_workspace
-from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
+from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.utils import generate_api_token, hash_token
-from common.workspace_lifecycle import WorkspaceStatus
 
 
 class TestProvider(ProviderAdapter):
@@ -34,55 +26,6 @@ class TestProvider(ProviderAdapter):
 
     async def chat_stream(self, model, messages, tools, opts=None):
         yield Delta(text="scheduled answer", usage=Usage(1, 1, 2))
-
-
-@pytest.fixture
-def scheduled_run_setup(db):
-    org = Organization.objects.create(
-        name="Scheduled run", slug=f"scheduled-run-{uuid.uuid4().hex}"
-    )
-    user_model = get_user_model()
-    owner = user_model.objects.create_user(
-        email=f"scheduled-run-{uuid.uuid4().hex}@example.com", password="secret"
-    )
-    outsider = user_model.objects.create_user(
-        email=f"scheduled-outsider-{uuid.uuid4().hex}@example.com", password="secret"
-    )
-    Membership.objects.create(user=owner, organization=org, role=MembershipRole.MEMBER)
-    Membership.objects.create(
-        user=outsider, organization=org, role=MembershipRole.MEMBER
-    )
-    runner = Runner.objects.create(
-        organization=org,
-        api_token_hash=uuid.uuid4().hex,
-        status=RunnerStatus.ONLINE,
-    )
-    workspace = create_workspace(
-        runner=runner,
-        created_by=owner,
-        name="Scheduled chat workspace",
-        status=WorkspaceStatus.RUNNING,
-    )
-    task = ScheduledTask.objects.create(
-        organization=org,
-        owner=owner,
-        workspace=workspace,
-        name="Integration run",
-        prompt="Review this workspace",
-        recurrence="daily",
-        local_time="09:00",
-        timezone_name="UTC",
-        model="openrouter/openai/gpt-test",
-        reasoning_effort="high",
-        next_run_at="2030-01-01T09:00:00Z",
-    )
-    ProviderAccountService().save_account(
-        user=owner,
-        organization_id=org.id,
-        provider="openrouter",
-        payload={"api_key": "sk-test", "base_url": "https://example.com/v1"},
-    )
-    return org, owner, outsider, workspace, task
 
 
 def _client(user, org, permissions):

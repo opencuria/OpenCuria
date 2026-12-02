@@ -459,7 +459,7 @@ class RunExecution:
                             if current is not None and current.cancelling():
                                 raise
                             log.warning("mcp_runtime_close_interrupted", session_id=key)
-                        except Exception:  # pragma: no cover - best effort
+                        except Exception:  # pragma: no cover -- best effort
                             log.exception("mcp_runtime_close_failed", session_id=key)
                 finally:
                     await self.ports.cleanup_session_processes(

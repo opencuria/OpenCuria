@@ -131,7 +131,7 @@ class ClaudeWorkspaceTransport(_SdkTransport):
             if exit_code not in (None, 0):
                 try:
                     from claude_agent_sdk import ProcessError
-                except ImportError:  # pragma: no cover - SDK required at runtime
+                except ImportError:  # pragma: no cover -- SDK required at runtime
                     raise RuntimeError("Claude Code process exited unsuccessfully")
                 raise ProcessError(
                     "Claude Code process exited unsuccessfully", exit_code

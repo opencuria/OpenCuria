@@ -38,6 +38,6 @@ def mcp_tool_name(plugin_slug: str, server_slug: str, tool_name: str) -> str:
         head = f"{plugin}_{server}"[: max(1, keep)].strip("_") or "srv"
         candidate = f"mcp_{head}_{short_tool}_{digest}"
     candidate = candidate[:MAX_TOOL_NAME_LEN]
-    if not TOOL_NAME_RE.match(candidate):  # pragma: no cover - defensive
+    if not TOOL_NAME_RE.match(candidate):  # pragma: no cover -- defensive
         candidate = re.sub(r"[^A-Za-z0-9_-]+", "_", candidate)[:MAX_TOOL_NAME_LEN]
     return candidate

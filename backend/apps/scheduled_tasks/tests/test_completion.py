@@ -1,8 +1,5 @@
 """Durable assistant-to-ledger completion and deferred auto-stop regressions."""
 
-# Imported pytest fixture names intentionally match injected arguments.
-# ruff: noqa: F811
-
 import asyncio
 from datetime import timedelta
 from unittest.mock import AsyncMock
@@ -18,9 +15,6 @@ from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
-from apps.scheduled_tasks.tests.test_service_api import (
-    scheduled_run_setup,  # noqa: F401
-)
 
 
 @pytest.fixture

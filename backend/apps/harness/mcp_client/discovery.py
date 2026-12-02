@@ -218,7 +218,7 @@ async def discover_tools(
         for tool in tools:
             try:
                 serialized = json.dumps(tool.inputSchema or {}).encode("utf-8")
-            except Exception:  # pragma: no cover - defensive
+            except Exception:  # pragma: no cover -- defensive
                 serialized = b"{}"
             if len(serialized) > MAX_SCHEMA_SERIALIZED_BYTES:
                 raise McpServerHealthError(

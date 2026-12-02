@@ -206,7 +206,7 @@ class RunnerStreamMux:
             return ""
         try:
             return state.stderr_excerpt()
-        except Exception:  # pragma: no cover - logs must never break
+        except Exception:  # pragma: no cover -- logs must never break
             return ""
 
     def diagnostics(self, connection_id: str = "") -> dict[str, Any]:
@@ -221,7 +221,7 @@ class RunnerStreamMux:
             return {}
         try:
             now = asyncio.get_running_loop().time()
-        except RuntimeError:  # pragma: no cover - no running loop
+        except RuntimeError:  # pragma: no cover -- no running loop
             now = state.opened_at
         return {
             "connection_id": state.connection_id,

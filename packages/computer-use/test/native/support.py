@@ -168,7 +168,7 @@ class FakeBus:
         for bus, path, interface, method, args, signature in requests:
             try:
                 results.append(self.call(bus, path, interface, method, args, signature))
-            except Exception as exc:  # noqa: BLE001 - mirrors the real batch API
+            except Exception as exc:  # noqa: BLE001 -- mirrors the real batch API
                 results.append(exc)
         return results
 

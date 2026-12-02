@@ -318,7 +318,7 @@ class NativeProviderSteps:
             raw = str(slot.get("arguments", "") or "")
             try:
                 title = self._tool_title(name, _parse_arguments(raw))
-            except Exception:  # pragma: no cover - title never breaks loop
+            except Exception:  # pragma: no cover -- title never breaks loop
                 title = name
             await self._send(
                 {
@@ -573,6 +573,6 @@ class NativeProviderSteps:
                 }
             )
             return compacted
-        except Exception as exc:  # pragma: no cover - compaction must not abort
+        except Exception as exc:  # pragma: no cover -- compaction must not abort
             log.warning("compaction_failed", error=str(exc))
             return messages

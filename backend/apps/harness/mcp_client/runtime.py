@@ -283,7 +283,7 @@ class McpRuntime:
                         )
                         try:
                             await connection.aclose()
-                        except Exception:  # pragma: no cover - best effort
+                        except Exception:  # pragma: no cover -- best effort
                             pass
                         continue
                 try:
@@ -311,7 +311,7 @@ class McpRuntime:
                         connection.healthy = False
                         try:
                             await connection.aclose()
-                        except Exception:  # pragma: no cover - best effort
+                        except Exception:  # pragma: no cover -- best effort
                             pass
                     continue
                 connection.harness_tools = tools
@@ -336,7 +336,7 @@ class McpRuntime:
         except BaseException:
             try:
                 await self._stack.aclose()
-            except Exception:  # pragma: no cover - best effort
+            except Exception:  # pragma: no cover -- best effort
                 pass
             self.connections = []
             raise
@@ -595,7 +595,7 @@ class McpRuntime:
             finally:
                 await self.close_children()
                 await self._stack.aclose()
-        except Exception:  # pragma: no cover - best effort
+        except Exception:  # pragma: no cover -- best effort
             log.warning("mcp_runtime_close_failed")
         finally:
             self.connections = []

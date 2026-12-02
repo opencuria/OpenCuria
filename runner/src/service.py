@@ -161,7 +161,7 @@ class WorkspaceService:
         marks = self.registry.lifecycle_marks()
         try:
             scan = await runtime.inventory()
-        except Exception:  # noqa: BLE001 - failed scan is incomplete evidence
+        except Exception:  # noqa: BLE001 -- failed scan is incomplete evidence
             scan = RuntimeInventory(errors=["Runtime unavailable"])
         if self.journal:
             for resource in scan.resources:

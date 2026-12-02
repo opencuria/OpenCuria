@@ -132,7 +132,7 @@ class HarnessRunner(NativeProviderSteps, AuthorizedToolDispatcher):
             await self._emit(event)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # pragma: no cover - defensive
+        except Exception as exc:  # pragma: no cover -- defensive
             log.warning("emit_failed", error=str(exc), event_type=event.get("type"))
 
     async def _run_step_tools(

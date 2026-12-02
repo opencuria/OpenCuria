@@ -568,7 +568,7 @@ class McpServerConnection(McpTransports):
                 return normalize_call_result(result)
             except ToolError:
                 raise
-            except Exception as exc:  # pragma: no cover - defensive
+            except Exception as exc:  # pragma: no cover -- defensive
                 raise ToolError("MCP result invalid", tool=original_name) from exc
 
     async def finish(self) -> None:
@@ -608,7 +608,7 @@ class McpServerConnection(McpTransports):
             return
         try:
             await stack.aclose()
-        except Exception:  # pragma: no cover - best effort
+        except Exception:  # pragma: no cover -- best effort
             log.warning("mcp_server_close_failed", server=self.desc)
         finally:
             await self._close_desktop_lease()

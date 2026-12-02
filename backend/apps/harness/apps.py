@@ -17,7 +17,7 @@ class HarnessConfig(AppConfig):
             register_harness_gateway,
         )
 
-        from . import signals  # noqa: F401
+        from . import signals  # noqa: F401 -- registers the receivers
         from .runner_gateway import RunnerHarnessGateway
 
         register_harness_gateway(RunnerHarnessGateway())

@@ -563,7 +563,7 @@ class AppBackendService:
             await self._runners().workspace_lifecycle.touch_workspace_activity(
                 workspace_id
             )
-        except Exception:  # noqa: BLE001 - activity is best effort
+        except Exception:  # noqa: BLE001 -- activity is best effort
             log.warning("app_backend_touch_failed", workspace_id=str(workspace_id))
 
 

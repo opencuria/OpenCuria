@@ -293,7 +293,7 @@ class BedrockAdapter(ProviderAdapter):
             if isinstance(metadata, dict):
                 pending_usage = self._map_usage(metadata.get("usage"))
 
-        # pragma: no cover - loop exits via StopAsyncIteration
+        # pragma: no cover -- loop exits via StopAsyncIteration
 
     def _event_to_deltas(
         self,

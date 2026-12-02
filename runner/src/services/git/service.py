@@ -103,7 +103,7 @@ class GitService(GitDiffs, GitWorktreeOps, GitBranchOps):
                 "stderr": "",
                 "exit_code": None,
             }
-        except Exception as exc:  # noqa: BLE001 - contract is structured errors
+        except Exception as exc:  # noqa: BLE001 -- contract is structured errors
             is_transport_failure = getattr(runtime, "is_transport_failure", None)
             if is_transport_failure is not None and is_transport_failure(exc):
                 return git_unreachable_payload()

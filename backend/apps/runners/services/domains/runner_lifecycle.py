@@ -18,7 +18,7 @@ from apps.runners.services.qemu_resources import validate_runner_qemu_limits
 from common.exceptions import AuthenticationError
 from common.utils import generate_api_token, hash_token
 
-if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
+if TYPE_CHECKING:  # pragma: no cover -- typing only, avoids runtime cycles
     from apps.runners.models.runners import Runner, RunnerSystemMetrics
     from apps.runners.models.workspaces import Workspace
 

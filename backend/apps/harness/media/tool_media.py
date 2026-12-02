@@ -114,7 +114,7 @@ class ToolMediaStore:
                 if accessor is None:
                     accessor = await self._accessor(workspace_id)
                 await accessor.write_file(path, payload)
-            except Exception as exc:  # noqa: BLE001 - never fail the tool part
+            except Exception as exc:  # noqa: BLE001 -- never fail the tool part
                 log.warning(
                     "tool_media_not_persisted",
                     workspace_id=workspace_id,

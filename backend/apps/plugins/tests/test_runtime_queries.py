@@ -2,13 +2,8 @@
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
-from django.contrib.auth import get_user_model
 
-from apps.credentials.models import Credential, CredentialService
-from apps.organizations.models import Organization
 from apps.plugins.models import (
     OrgPluginActivation,
     Plugin,
@@ -20,114 +15,31 @@ from apps.plugins.models import (
 from apps.plugins.services.runtime import (
     build_workspace_plugin_snapshot,
 )
-from apps.runners.models.runners import Runner
-from apps.runners.models.workspaces import Workspace
-from apps.runners.tests.factories import create_workspace
-from common.utils import encrypt_value
+from apps.plugins.tests.factories import (
+    RuntimeCatalogue,
+    create_runtime_catalogue,
+    create_runtime_plugin,
+)
 
 
 @pytest.fixture
-def runtime_catalogue(
-    db: None,
-) -> tuple[Organization, Organization, Workspace, list[CredentialService]]:
-    """Keep seeded plugins out of query-count and selection assertions."""
-    Plugin.objects.all().delete()
-    org = Organization.objects.create(name="Runtime", slug="runtime")
-    foreign = Organization.objects.create(name="Foreign", slug="foreign")
-    owner = get_user_model().objects.create_user(email="runtime@example.test")
-    runner = Runner.objects.create(organization=org, api_token_hash=uuid.uuid4().hex)
-    workspace = create_workspace(runner=runner, created_by=owner)
-    services = [
-        CredentialService.objects.create(
-            name="Token", slug="runtime-token", credential_type="env"
-        ),
-        CredentialService.objects.create(
-            name="OAuth",
-            slug="runtime-oauth",
-            credential_type="mcp_oauth",
-            oauth_server_url="https://example.test/mcp",
-        ),
-    ]
-    workspace.credentials.add(
-        Credential.objects.create(
-            organization=org,
-            service=services[0],
-            name="Runtime token",
-            encrypted_value=encrypt_value("synthetic-token"),
-        )
-    )
-    return org, foreign, workspace, services
-
-
-def _plugin(
-    workspace: Workspace,
-    services: list[CredentialService],
-    index: int,
-    *,
-    org: Organization | None = None,
-) -> Plugin:
-    """Create effective plugins with interleaved component names and bindings."""
-    plugin = Plugin.objects.create(
-        organization=org, name=f"Plugin {index:03}", slug=f"runtime-{index}"
-    )
-    OrgPluginActivation.objects.create(
-        organization=workspace.runner.organization, plugin=plugin
-    )
-    WorkspacePluginActivation.objects.create(workspace=workspace, plugin=plugin)
-    for position, name in [(0, "Zulu"), (1, "Middle"), (0, "Alpha")]:
-        PluginSkill.objects.create(
-            plugin=plugin,
-            name=name,
-            slug=name.lower(),
-            position=position,
-            body=f"Guide for {plugin.slug}: {name}",
-        )
-    PluginMcpServer.objects.create(
-        plugin=plugin,
-        name="Zulu",
-        slug="stdio",
-        command="synthetic-mcp",
-        args=["--example"],
-        cwd="/workspace/tools",
-        env={"TOKEN": "{{credential.api_key}}"},
-        resources={"desktop": {"activation": "first_tool"}},
-        startup_timeout_seconds=45,
-        request_timeout_seconds=90,
-    )
-    PluginMcpServer.objects.create(
-        plugin=plugin,
-        name="Alpha",
-        slug="oauth",
-        transport="streamable_http",
-        url=services[1].oauth_server_url,
-        auth_type="oauth",
-        oauth_requirement_key="oauth",
-        headers={"X-Example": plugin.slug},
-    )
-    for index, key in [(1, "oauth"), (0, "api_key")]:
-        PluginCredentialRequirement.objects.create(
-            plugin=plugin,
-            key=key,
-            credential_service=services[index],
-            required=index == 0,
-            description=f"Requirement for {plugin.slug}: {key}",
-        )
-    return plugin
+def runtime_catalogue(db: None) -> RuntimeCatalogue:
+    return create_runtime_catalogue()
 
 
 def test_snapshot_preserves_selection_order_and_bindings(runtime_catalogue) -> None:
     """Batching must preserve visibility, activation, ordering and OAuth binding."""
     org, foreign, workspace, services = runtime_catalogue
-    global_plugin = _plugin(workspace, services, 2)
-    owned = _plugin(workspace, services, 1, org=org)
-    _plugin(workspace, services, 0, org=foreign)
+    global_plugin = create_runtime_plugin(workspace, services, 2)
+    owned = create_runtime_plugin(workspace, services, 1, org=org)
+    create_runtime_plugin(workspace, services, 0, org=foreign)
     for index, field in [(3, "enabled"), (4, "published")]:
-        plugin = _plugin(workspace, services, index)
+        plugin = create_runtime_plugin(workspace, services, index)
         Plugin.objects.filter(pk=plugin.id).update(**{field: False})
-    inactive = _plugin(workspace, services, 5)
+    inactive = create_runtime_plugin(workspace, services, 5)
     OrgPluginActivation.objects.filter(plugin=inactive, organization=org).delete()
     OrgPluginActivation.objects.create(plugin=inactive, organization=foreign)
-    unselected = _plugin(workspace, services, 6)
+    unselected = create_runtime_plugin(workspace, services, 6)
     WorkspacePluginActivation.objects.filter(plugin=unselected).delete()
     empty = Plugin.objects.create(name="Empty", slug="empty", organization=org)
     OrgPluginActivation.objects.create(plugin=empty, organization=org)
@@ -166,7 +78,7 @@ def test_snapshot_preserves_selection_order_and_bindings(runtime_catalogue) -> N
 def test_snapshot_refreshes_edits_and_revoked_activation(runtime_catalogue) -> None:
     """Later calls see edits without changing previously returned snapshots."""
     org, _, workspace, services = runtime_catalogue
-    plugin = _plugin(workspace, services, 0)
+    plugin = create_runtime_plugin(workspace, services, 0)
     before = build_workspace_plugin_snapshot(workspace=workspace, org_id=org.id)
     PluginSkill.objects.filter(plugin=plugin).update(body="Changed instructions")
     PluginMcpServer.objects.filter(plugin=plugin).delete()
@@ -189,7 +101,7 @@ def test_snapshot_queries_are_bounded(
     """One query per component kind, independent of effective plugin count."""
     org, _, workspace, services = runtime_catalogue
     for index in range(count):
-        _plugin(workspace, services, index)
+        create_runtime_plugin(workspace, services, index)
     with django_assert_num_queries(6):
         snapshot = build_workspace_plugin_snapshot(workspace=workspace, org_id=org.id)
     assert len(snapshot.plugins) == count

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from apps.organizations.services import OrganizationService
 from apps.runners.exceptions import WorkspaceNotFoundError
 
-if TYPE_CHECKING:  # pragma: no cover - typing only, avoids runtime cycles
+if TYPE_CHECKING:  # pragma: no cover -- typing only, avoids runtime cycles
     from apps.accounts.models import User
     from apps.organizations.models import Membership
     from apps.runners.models.workspaces import Workspace

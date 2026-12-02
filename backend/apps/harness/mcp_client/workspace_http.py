@@ -120,11 +120,11 @@ class WorkspaceNetworkStream(httpcore.AsyncNetworkStream):
         self._closed = True
         try:
             await self._stream.send_eof()
-        except Exception:  # pragma: no cover - best effort
+        except Exception:  # pragma: no cover -- best effort
             pass
         try:
             await self._stream.aclose()
-        except Exception:  # pragma: no cover - best effort
+        except Exception:  # pragma: no cover -- best effort
             pass
 
     async def start_tls(
@@ -158,11 +158,11 @@ class WorkspaceNetworkStream(httpcore.AsyncNetworkStream):
         old, self._stream = self._stream, None
         try:
             await old.send_eof()
-        except Exception:  # pragma: no cover - best effort
+        except Exception:  # pragma: no cover -- best effort
             pass
         try:
             await old.aclose()
-        except Exception:  # pragma: no cover - best effort
+        except Exception:  # pragma: no cover -- best effort
             pass
         raw = await self._accessor.open_tcp(
             self._host,
@@ -232,7 +232,7 @@ class WorkspaceNetworkBackend(httpcore.AsyncNetworkBackend):
         path: str,
         timeout: float | None = None,
         socket_options: Any | None = None,
-    ) -> WorkspaceNetworkStream:  # pragma: no cover - never used
+    ) -> WorkspaceNetworkStream:  # pragma: no cover -- never used
         raise RuntimeError("unix sockets are not supported for MCP HTTP")
 
     @override
