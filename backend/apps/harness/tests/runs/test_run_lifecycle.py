@@ -1,9 +1,8 @@
-"""Native run lifecycle: admission, scheduled runs, abort and session settings."""
+"""Native run lifecycle: admission, persistence, errors and status events."""
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import uuid
 from typing import Any
@@ -13,33 +12,23 @@ import structlog.testing
 from asgiref.sync import sync_to_async
 from django.core.exceptions import SynchronousOnlyOperation
 
-from apps.harness.interactions.service import (
-    FRONTEND_EVENT_PERMISSION,
-    FRONTEND_EVENT_QUESTION,
-)
-from apps.harness.models.interactions import QuestionRequest
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionAllowlist, PermissionRequest
-from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import (
     Delta,
     ProviderAuthError,
     Usage,
 )
-from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS, assistant_run_finished
-from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.services import HarnessService
-from apps.harness.sessions.access import SessionAccessService
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, text_step, tool_step
 from apps.harness.tests.helpers import (
     acreate_session,
     make_service,
     parts_for_session,
-    wait_for_part,
 )
 from common.exceptions import ConflictError
 
@@ -209,217 +198,6 @@ async def test_double_run_rejected_with_conflict(harness_workspace) -> None:
     gate.set()
     await service.run_registry.get_task(str(session.id))
     assert assistant_first.id is not None
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_abort_marks_message_and_parts(harness_workspace) -> None:
-    """Abort cancels the task and keeps streamed reasoning content."""
-    gate = asyncio.Event()
-    streamed = asyncio.Event()
-
-    class HangingProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):
-            yield Delta(reasoning="considering the layout")
-            streamed.set()
-            await gate.wait()
-            yield Delta(text="never", usage=Usage(1, 1, 2))
-
-    hanging = HangingProvider([])
-    service, _, events = make_service(provider=hanging)
-    session = await acreate_session(harness_workspace)
-    await service.start_run(
-        session,
-        "hanging run",
-        organization_id=harness_workspace.runner.organization_id,
-        workspace_id=str(harness_workspace.id),
-    )
-    await asyncio.wait_for(streamed.wait(), timeout=2)
-    await wait_for_part(session.id, part_type="reasoning")
-    assert service.is_running(session.id)
-    aborted = await service.abort_run(session.id)
-    assert aborted.status == "idle"
-    assert not service.is_running(session.id)
-
-    stored = HarnessMessageRepository.list_for_session(session.id)
-    assistant = [m for m in stored if m.role == "assistant"][0]
-    assert assistant.finish == "aborted"
-    assert assistant.error == "aborted by user"
-    parts = parts_for_session(session.id)
-    reasoning = [p for p in parts if p.type == "reasoning"]
-    assert reasoning
-    assert reasoning[0].state == "completed"
-    assert reasoning[0].output == "considering the layout"
-    idle_events = [e for e in events if e["event"] == "harness.session_status"]
-    assert idle_events
-    assert idle_events[-1]["status"] == "idle"
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("boundary", ["provider", "event", "tool", "completion"])
-async def test_abort_stops_progress_when_dependency_swallows_cancellation(
-    harness_workspace: Any, boundary: str
-) -> None:
-    """A swallowed cancellation must not allow another model or tool step."""
-    entered = asyncio.Event()
-    continued = asyncio.Event()
-    provider_calls = 0
-
-    class CancellationSwallowingProvider(FakeProvider):
-        async def chat_stream(self, model, messages, tools, opts=None):
-            nonlocal provider_calls
-            provider_calls += 1
-            if boundary in {"provider", "completion"}:
-                entered.set()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.Event().wait()
-            if boundary == "tool":
-                for delta in tool_step("bash", {"command": "must not execute"}):
-                    yield delta
-            elif boundary != "completion":
-                yield Delta(text="streamed text")
-                continued.set()
-            yield Delta(usage=Usage(1, 1, 2))
-
-    provider = CancellationSwallowingProvider([])
-    service, _, events = make_service(provider=provider)
-    if boundary in {"event", "tool"}:
-        original_emit = service._emit
-        assert original_emit is not None
-
-        async def swallow_cancel(event: str, data: dict[str, Any]) -> None:
-            key = "tool_started" if boundary == "tool" else "text"
-            if event == FRONTEND_EVENT_PART and data.get("delta", {}).get(key):
-                entered.set()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.Event().wait()
-            await original_emit(event, data)
-
-        service._emit = swallow_cancel
-    if boundary == "tool":
-        from apps.harness.tests.fakes import FakeAccessor
-
-        accessor = FakeAccessor()
-
-        async def get_accessor(_workspace_id: str) -> FakeAccessor:
-            return accessor
-
-        service._accessor_factory = get_accessor
-    session = await acreate_session(harness_workspace)
-    assistant = await service.start_run(
-        session,
-        "stop this run",
-        organization_id=session.organization_id,
-        workspace_id=str(session.workspace_id),
-    )
-    await asyncio.wait_for(entered.wait(), timeout=2)
-    await asyncio.wait_for(service.abort_run(session.id), timeout=2)
-
-    assistant.refresh_from_db()
-    assert assistant.finish == "aborted"
-    assert assistant.error == "aborted by user"
-    assert not continued.is_set()
-    assert provider_calls == 1
-    if boundary == "tool":
-        assert accessor.exec_calls == []
-    assert not service.is_running(session.id)
-    assert events[-2]["status"] == "idle"
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_abort_rejects_pending_permission_and_question(
-    harness_workspace,
-) -> None:
-    """Abort marks leftover user gates rejected and notifies the frontend."""
-    service, _, events = make_service()
-    session = await acreate_session(harness_workspace)
-    permission = await sync_to_async(PermissionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
-        session_id=session.id,
-        workspace_id=harness_workspace.id,
-        tool="bash",
-        pattern="reboot",
-        title="$ reboot",
-    )
-    question = await sync_to_async(QuestionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
-        session_id=session.id,
-        workspace_id=harness_workspace.id,
-        questions=[{"question": "Continue?"}],
-    )
-    await service.abort_run(session.id)
-
-    stored_permission = await sync_to_async(PermissionRequest.objects.get)(
-        id=permission.id
-    )
-    stored_question = await sync_to_async(QuestionRequest.objects.get)(id=question.id)
-    assert stored_permission.status == "rejected"
-    assert stored_question.status == "rejected"
-    assert any(
-        event["event"] == FRONTEND_EVENT_PERMISSION
-        and event.get("request_id") == str(permission.id)
-        and event.get("decision") == "reject"
-        and event.get("root_session_id") == str(session.id)
-        for event in events
-    )
-    assert any(
-        event["event"] == FRONTEND_EVENT_QUESTION
-        and event.get("request_id") == str(question.id)
-        and event.get("status") == "rejected"
-        and event.get("root_session_id") == str(session.id)
-        for event in events
-    )
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_abort_run_child_session_pending_gates_without_sync_orm(
-    harness_workspace, monkeypatch
-) -> None:
-    """Aborting a child with pending gates must keep ORM calls off the event loop."""
-    service, _, events = make_service()
-    parent = await acreate_session(harness_workspace)
-    child = await acreate_session(
-        harness_workspace, title="child", agent_name="general", parent_id=parent.id
-    )
-    permission = await sync_to_async(PermissionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
-        session_id=child.id,
-        workspace_id=harness_workspace.id,
-        tool="bash",
-        pattern="reboot",
-        title="$ reboot",
-    )
-    question = await sync_to_async(QuestionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
-        session_id=child.id,
-        workspace_id=harness_workspace.id,
-        questions=[{"question": "Continue?"}],
-    )
-    monkeypatch.delenv("DJANGO_ALLOW_ASYNC_UNSAFE", raising=False)
-    try:
-        aborted = await service.abort_run(child.id)
-    except SynchronousOnlyOperation:
-        pytest.fail("abort_run called Django ORM from an async context")
-    finally:
-        os.environ["DJANGO_ALLOW_ASYNC_UNSAFE"] = "true"
-    assert aborted.status == "idle"
-    stored_permission = await sync_to_async(PermissionRequest.objects.get)(
-        id=permission.id
-    )
-    stored_question = await sync_to_async(QuestionRequest.objects.get)(id=question.id)
-    assert stored_permission.status == "rejected"
-    assert stored_question.status == "rejected"
-    assert any(
-        event["event"] == FRONTEND_EVENT_PERMISSION
-        and event.get("request_id") == str(permission.id)
-        and event.get("root_session_id") == str(parent.id)
-        for event in events
-    )
-    assert any(
-        event["event"] == FRONTEND_EVENT_QUESTION
-        and event.get("request_id") == str(question.id)
-        and event.get("root_session_id") == str(parent.id)
-        for event in events
-    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -625,89 +403,6 @@ async def test_execute_run_loads_selected_provider_without_sync_orm(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_session_access_rejects_user_prompts_to_child(harness_workspace) -> None:
-    """Users cannot prompt subagent child sessions; root sessions stay open."""
-    service, _, _ = make_service()
-    parent = service.create_session(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="parent",
-    )
-    child = service.create_session(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="child",
-        parent_id=parent.id,
-    )
-    SessionAccessService.require_user_promptable(parent.parent_id)
-    with pytest.raises(ValueError, match="subagent"):
-        SessionAccessService.require_user_promptable(child.parent_id)
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("hidden_agent", ["title", "compaction"])
-def test_create_session_child_rejects_hidden_agent(
-    harness_workspace, hidden_agent: str
-) -> None:
-    """Hidden agents cannot be spawned as subagent child sessions."""
-    service, _, _ = make_service()
-    parent = service.create_session(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
-        prompt="parent",
-    )
-    with pytest.raises(ValueError, match="subagent child"):
-        service.create_session(
-            workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
-            prompt="child",
-            parent_id=parent.id,
-            agent_name=hidden_agent,
-        )
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(
-    ("agent", "requested_effort", "expected_effort"),
-    [("build", "", "high"), ("plan", "", "low"), ("build", "low", "low")],
-)
-def test_create_session_uses_agent_effort_unless_explicit(
-    harness_workspace, agent, requested_effort, expected_effort
-) -> None:
-    """Agent-specific defaults apply without a ProviderConfig row."""
-    from apps.harness.agent_settings.service import AgentConfigService
-
-    org_id = harness_workspace.runner.organization_id
-    AgentConfigService().save_configs(
-        org_id,
-        [
-            {"agent": "build", "model": "build-model", "effort": "high"},
-            {"agent": "plan", "model": "plan-model", "effort": "low"},
-        ],
-    )
-    service, _, _ = make_service()
-    session = service.create_session(
-        workspace_id=harness_workspace.id,
-        organization_id=org_id,
-        prompt="think hard",
-        mode=agent,
-        reasoning_effort=requested_effort,
-    )
-    assert session.reasoning_effort == expected_effort
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_set_mode_aligns_agent_name(harness_workspace) -> None:
-    """set_mode(plan) also sets agent_name to plan."""
-    service, _, _ = make_service()
-    session = await acreate_session(harness_workspace)
-    assert session.agent_name == "build"
-    updated = await sync_to_async(service.session_settings.set_mode)(session.id, "plan")
-    assert updated.mode == "plan"
-    assert updated.agent_name == "plan"
-
-
-@pytest.mark.django_db(transaction=True)
 async def test_missing_provider_config_raises(harness_workspace) -> None:
     """start_run without a model or agent default is refused before a task runs."""
     collected: list[dict[str, Any]] = []
@@ -731,88 +426,6 @@ async def test_missing_provider_config_raises(harness_workspace) -> None:
             organization_id=harness_workspace.runner.organization_id,
             workspace_id=str(harness_workspace.id),
         )
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_abort_run_cancels_child_session_task(
-    harness_workspace,
-) -> None:
-    """Aborting a parent also cancels in-flight child session tasks."""
-    service, _, _ = make_service()
-    parent = await acreate_session(harness_workspace)
-    child = await sync_to_async(HarnessSessionRepository.create)(
-        workspace_id=parent.workspace_id,
-        organization_id=parent.organization_id,
-        title="child",
-        parent_id=parent.id,
-        agent_name="explore",
-        mode="build",
-        model="fake-model",
-    )
-    hang = asyncio.Event()
-
-    async def never() -> None:
-        await hang.wait()
-
-    child_task = asyncio.create_task(never())
-    service.run_registry.start_execution(str(child.id), child_task)
-    await service.abort_run(parent.id)
-    assert child_task.done()
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_abort_busy_computeruse_leaves_parent_running(
-    harness_workspace,
-) -> None:
-    """Take-control aborts computer-use children without aborting the parent."""
-    service, _, _ = make_service()
-    parent = await acreate_session(harness_workspace)
-    computeruse = await sync_to_async(HarnessSessionRepository.create)(
-        workspace_id=parent.workspace_id,
-        organization_id=parent.organization_id,
-        title="cu",
-        parent_id=parent.id,
-        agent_name="computeruse",
-        mode="build",
-        model="fake-model",
-    )
-    explore = await sync_to_async(HarnessSessionRepository.create)(
-        workspace_id=parent.workspace_id,
-        organization_id=parent.organization_id,
-        title="explore",
-        parent_id=parent.id,
-        agent_name="explore",
-        mode="build",
-        model="fake-model",
-    )
-    hang = asyncio.Event()
-
-    async def never() -> None:
-        await hang.wait()
-
-    parent_task = asyncio.create_task(never())
-    cu_task = asyncio.create_task(never())
-    explore_task = asyncio.create_task(never())
-    service.run_registry.start_execution(str(parent.id), parent_task)
-    service.run_registry.start_execution(str(computeruse.id), cu_task)
-    service.run_registry.start_execution(str(explore.id), explore_task)
-    await sync_to_async(HarnessSessionRepository.mark_status)(parent, "busy")
-    await sync_to_async(HarnessSessionRepository.mark_status)(computeruse, "busy")
-    await sync_to_async(HarnessSessionRepository.mark_status)(explore, "busy")
-
-    aborted = await service.abort_busy_computeruse_for_workspace(parent.workspace_id)
-
-    assert [session.id for session in aborted] == [computeruse.id]
-    assert cu_task.done()
-    assert not parent_task.done()
-    assert not explore_task.done()
-    hang.set()
-    parent_task.cancel()
-    explore_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await parent_task
-    with pytest.raises(asyncio.CancelledError):
-        await explore_task
 
 
 # ---------------------------------------------------------------------------
