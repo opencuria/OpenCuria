@@ -15,6 +15,7 @@ from ninja.throttling import AnonRateThrottle
 
 from apps.accounts.api_auth import JWTAuth
 from apps.accounts.auth_backends import DjangoJWTBackend, get_auth_backend
+from apps.accounts.models import APIKeyPermission
 from apps.accounts.services.api_keys import APIKeyService
 from apps.accounts.services.sso import KeycloakSsoService, get_sso_provider_config
 from common.exceptions import (
@@ -28,6 +29,7 @@ from .schemas import (
     APIKeyCreatedOut,
     APIKeyCreateIn,
     APIKeyOut,
+    APIKeyPermissionOut,
     APIKeyUpdateIn,
     AuthProvidersOut,
     LoginIn,
@@ -284,14 +286,12 @@ def delete_api_key(request: HttpRequest, key_id: uuid.UUID):
 
 @auth_router.get(
     "/api-key-permissions/",
-    response=list[dict],
+    response=list[APIKeyPermissionOut],
     summary="List available API key permissions",
     auth=None,
 )
-def list_api_key_permissions(request: HttpRequest):
+def list_api_key_permissions(request: HttpRequest) -> list[APIKeyPermissionOut]:  # noqa: ARG001 -- Ninja view
     """Return all available permission strings with descriptions."""
-    from .models import APIKeyPermission
-
     permission_descriptions = {
         APIKeyPermission.WORKSPACES_READ: "List and view workspaces",
         APIKeyPermission.WORKSPACES_CREATE: "Create new workspaces",
@@ -347,11 +347,11 @@ def list_api_key_permissions(request: HttpRequest):
     }
 
     return [
-        {
-            "value": perm.value,
-            "label": perm.value.replace(":", " → ").replace("_", " ").title(),
-            "description": permission_descriptions.get(perm, ""),
-            "group": perm.value.split(":")[0],
-        }
+        APIKeyPermissionOut(
+            value=perm.value,
+            label=perm.value.replace(":", " → ").replace("_", " ").title(),
+            description=permission_descriptions.get(perm, ""),
+            group=perm.value.split(":")[0],
+        )
         for perm in APIKeyPermission
     ]

@@ -1,6 +1,4 @@
-"""
-Pydantic schemas for the plugins REST API.
-"""
+"""Pydantic schemas for the plugins REST API."""
 
 from __future__ import annotations
 
@@ -10,6 +8,7 @@ from typing import Literal
 
 from ninja import Schema
 from pydantic import ConfigDict, Field, model_serializer
+from typing_extensions import TypedDict
 
 
 class DesktopResource(Schema):
@@ -19,6 +18,18 @@ class DesktopResource(Schema):
     activation: Literal["server_start", "first_tool"] = "server_start"
 
 
+class DesktopResourceDict(TypedDict):
+    """A managed desktop declaration as serialized."""
+
+    activation: Literal["server_start", "first_tool"]
+
+
+class PluginResourcesDict(TypedDict, total=False):
+    """Declared runtime resources as serialized; ``desktop`` only when declared."""
+
+    desktop: DesktopResourceDict
+
+
 class PluginResources(Schema):
     """Declared runtime resources; omission means no managed desktop."""
 
@@ -26,11 +37,15 @@ class PluginResources(Schema):
     desktop: DesktopResource | None = None
 
     @model_serializer
-    def serialize_resources(self) -> dict:
+    def serialize_resources(self) -> PluginResourcesDict:
         """Absent resources serialize as {}, not a null desktop declaration."""
-        return (
-            {"desktop": self.desktop.model_dump()} if self.desktop is not None else {}
-        )
+        if self.desktop is None:
+            return {}
+        return {"desktop": {"activation": self.desktop.activation}}
+
+
+class PluginResourcesOut(PluginResources):
+    """Declared runtime resources as returned (its own response schema)."""
 
 
 # --- Nested component inputs ---
@@ -50,6 +65,10 @@ class McpToolPolicy(Schema):
     on_run_end: str = ""
     desktop_kind: Literal["mcp", "computeruse"] = "mcp"
     exclusive_input: bool = False
+
+
+class McpToolPolicyOut(McpToolPolicy):
+    """An MCP server's tool policy as returned: every field present."""
 
 
 class RuntimeArtifact(Schema):
@@ -134,8 +153,8 @@ class PluginMcpServerOut(Schema):
     command: str
     args: list[str]
     cwd: str
-    resources: PluginResources = Field(default_factory=PluginResources)
-    tool_policy: McpToolPolicy = Field(default_factory=McpToolPolicy)
+    resources: PluginResourcesOut = Field(default_factory=PluginResourcesOut)
+    tool_policy: McpToolPolicyOut = Field(default_factory=McpToolPolicyOut)
     runtime_artifact: RuntimeArtifact | None = None
     env: dict[str, str]
     url: str

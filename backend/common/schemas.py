@@ -7,7 +7,20 @@ to describe an error response.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from ninja import Schema
+
+
+class CredentialGapOut(Schema):
+    """A plugin credential a workspace still lacks (metadata, never secrets)."""
+
+    plugin_id: str
+    plugin_name: str
+    key: str
+    service_id: str
+    service_name: str
+    credential_type: str
 
 
 class ErrorOut(Schema):
@@ -15,6 +28,11 @@ class ErrorOut(Schema):
 
     detail: str
     code: str = "error"
-    # For missing_plugin_credentials: plugin_id, plugin_name, key, service_id,
-    # service_name, credential_type. Contains metadata only; never secret data.
-    gaps: list[dict] | None = None
+    #: The missing plugin credentials of a ``missing_plugin_credentials`` error.
+    gaps: list[CredentialGapOut] | None = None
+
+
+class HealthOut(Schema):
+    """Liveness answer of the unauthenticated health check."""
+
+    status: Literal["ok"]

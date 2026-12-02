@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from ninja import Schema
 from pydantic import ConfigDict, Field
@@ -151,7 +151,8 @@ class HarnessPermissionResolveIn(Schema):
 class HarnessQuestionResolveIn(Schema):
     """Request schema for answering a harness question request."""
 
-    answers: list[Any] = []
+    #: One answer per question; a multi-select answer is a list of labels.
+    answers: list[str | list[str]] = []
     reject: bool = False
 
 
@@ -178,7 +179,7 @@ class HarnessSessionOut(Schema):
     reasoning_effort: str = ""
     status: str
     cost: float
-    tokens: dict = {}
+    tokens: dict[str, int] = {}
     skill_ids: list[str] = []
     unread: bool = False
     manual_unread: bool = False

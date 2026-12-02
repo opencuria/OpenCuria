@@ -121,6 +121,15 @@ class APIKeyOut(Schema):
     permissions: list[str] = Field(default_factory=list)
 
 
+class APIKeyPermissionOut(Schema):
+    """A permission an API key can be granted, for the key editor."""
+
+    value: str
+    label: str
+    description: str
+    group: str
+
+
 class APIKeyCreatedOut(APIKeyOut):
     """Response schema returned once at key creation, includes the raw token."""
 

@@ -15,12 +15,17 @@ from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.schemas.runners import (
+    OperationReconciledOut,
+    OperationReleasedOut,
+    OperationRetriedOut,
+    OperationSummaryOut,
     RunnerCreateIn,
     RunnerCreateOut,
     RunnerOut,
     RunnerStorageOut,
     RunnerSystemMetricsOut,
     RunnerUpdateIn,
+    StorageRefreshOut,
 )
 from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.reply_routing import notify_runner_disconnected
@@ -319,7 +324,7 @@ def runner_storage(request: HttpRequest, runner_id: uuid.UUID):
 
 @runner_router.post(
     "/{runner_id}/storage/refresh/",
-    response={202: dict, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    response={202: StorageRefreshOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
 )
 async def refresh_runner_storage(request: HttpRequest, runner_id: uuid.UUID):
     """Explicitly request a full inventory scan; cached GET never dispatches."""
@@ -341,7 +346,8 @@ async def refresh_runner_storage(request: HttpRequest, runner_id: uuid.UUID):
 
 
 @runner_router.get(
-    "/operations/{operation_id}/", response={200: dict, 403: ErrorOut, 404: ErrorOut}
+    "/operations/{operation_id}/",
+    response={200: OperationSummaryOut, 403: ErrorOut, 404: ErrorOut},
 )
 async def inspect_lifecycle_operation(request: HttpRequest, operation_id: uuid.UUID):
     """Read fresh journal evidence, or explicit unknown when offline."""
@@ -364,7 +370,12 @@ async def inspect_lifecycle_operation(request: HttpRequest, operation_id: uuid.U
 
 @runner_router.post(
     "/operations/{operation_id}/{action}/",
-    response={200: dict, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    response={
+        200: OperationReconciledOut | OperationRetriedOut | OperationReleasedOut,
+        403: ErrorOut,
+        404: ErrorOut,
+        409: ErrorOut,
+    },
 )
 async def dispose_lifecycle_operation(
     request: HttpRequest, operation_id: uuid.UUID, action: str

@@ -44,6 +44,7 @@ class RunnerSystemMetricsOut(Schema):
     ram_total_bytes: int
     disk_used_bytes: int
     disk_total_bytes: int
+    #: Per-workspace VM usage keyed by workspace id, as the runner reports it.
     vm_metrics: dict[str, Any] | None = None
 
 
@@ -112,6 +113,25 @@ class StorageResourceOut(Schema):
     file_identity: str | None
 
 
+class StorageFilesystemOut(Schema):
+    """Capacity of one filesystem holding runner storage, as last scanned."""
+
+    filesystem_id: str | None = None
+    path: str
+    capacity_bytes: int
+    used_bytes: int
+    available_bytes: int
+
+
+class StorageDiagnosticsOut(Schema):
+    """Completeness of the latest inventory scan of one runtime."""
+
+    complete: bool
+    errors: list[str]
+    collected_at: datetime
+    foreign_resource_count: int
+
+
 class StorageRuntimeOut(Schema):
     fresh: bool
     snapshot_id: int | None
@@ -119,9 +139,9 @@ class StorageRuntimeOut(Schema):
     sequence: int | None
     collected_at: datetime | None
     received_at: datetime | None
-    filesystems: list[dict[str, Any]]
+    filesystems: list[StorageFilesystemOut]
     resources: list[StorageResourceOut]
-    diagnostics: dict[str, Any] | None
+    diagnostics: StorageDiagnosticsOut | None
 
 
 class StorageGenerationOut(Schema):
@@ -167,6 +187,41 @@ class RunnerActivityOut(Schema):
     created_at: datetime
 
 
+class StorageOperationOut(Schema):
+    """An unfinished lifecycle command on the runner (no command inputs)."""
+
+    task_id: uuid.UUID
+    task__type: str
+    task__status: str
+    task__error: str
+    task__workspace_id: uuid.UUID | None
+    #: Only set for the viewer's own workspaces.
+    task__workspace__name: str | None
+    task__workspace__current_task_id: uuid.UUID | None
+    phase: str
+    target: str
+    heartbeat_at: datetime | None
+    deadline_at: datetime
+    deliveries: int
+    created_at: datetime
+
+
+class StorageCaptureRequestOut(Schema):
+    """A workspace capture in progress or waiting on the runner."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    image_id: uuid.UUID
+    image__name: str
+    phase: str
+    child_id: uuid.UUID | None
+    image__creating_task_id: uuid.UUID | None
+    prior_running: bool
+    resume_suppressed: bool
+    diagnostic: str
+    created_at: datetime
+
+
 class RunnerStorageOut(Schema):
     runner_id: str
     runner_online: bool
@@ -174,6 +229,54 @@ class RunnerStorageOut(Schema):
     latest_complete: bool
     runtimes: list[StorageRuntimeOut]
     generations: list[StorageGenerationOut]
-    capture_requests: list[dict[str, Any]]
-    operations: list[dict[str, Any]]
+    capture_requests: list[StorageCaptureRequestOut]
+    operations: list[StorageOperationOut]
     activities: list[RunnerActivityOut] = []
+
+
+class StorageRefreshOut(Schema):
+    """Acknowledgement that a full inventory scan was requested."""
+
+    requested: bool
+    runner_id: str
+    requested_at: datetime
+
+
+class OperationSummaryOut(Schema):
+    """A lifecycle operation, its runner journal evidence and the next steps."""
+
+    operation_id: str
+    task_type: str
+    status: str
+    phase: str
+    runner_id: str
+    target: str
+    attempt: int
+    diagnostic: str
+    intervention_required: bool
+    #: The runner journal's own report (runner protocol), or an offline note.
+    evidence: dict[str, Any]
+    permitted_actions: list[str]
+    review_message: str
+
+
+class OperationReconciledOut(Schema):
+    """The operation took the journal's exact terminal outcome."""
+
+    operation_id: str
+    reconciled: Literal[True]
+
+
+class OperationRetriedOut(Schema):
+    """A new attempt of the operation was queued."""
+
+    operation_id: str
+    previous_operation_id: str
+
+
+class OperationReleasedOut(Schema):
+    """The operation was released; its resources were kept."""
+
+    operation_id: str
+    released: Literal[True]
+    resources_preserved: Literal[True]

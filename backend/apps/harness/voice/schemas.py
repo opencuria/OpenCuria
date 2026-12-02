@@ -83,11 +83,15 @@ class VoiceSegment(Schema):
         return self
 
 
+class VoiceSegmentOut(VoiceSegment):
+    """A transcript phrase as returned: every field present."""
+
+
 class VoiceTranscript(Schema):
     """Global edited text with independently timed ASR source phrases."""
 
     text: str
-    segments: list[VoiceSegment]
+    segments: list[VoiceSegmentOut]
     timing: Literal["provider", "approximate"]
     segments_kind: Literal["source"] = "source"
     cleanup_warning: str = ""

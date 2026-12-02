@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 
 from ninja import Schema
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from .workspaces import GuestOs
 
@@ -258,3 +258,98 @@ class ImageDeletionIn(Schema):
     target_id: uuid.UUID
     mode: str = "deferred"
     fingerprint: str = ""
+
+
+class DeletionImageOut(Schema):
+    """An image a deletion removes."""
+
+    id: str
+    runner_id: str
+    owner_id: str | None
+    owner_label: str
+    name: str
+
+
+class DeletionWorkspaceOut(Schema):
+    """A workspace a forced deletion removes; only its owner sees the name."""
+
+    id: str
+    runner_id: str
+    owner_id: str | None
+    owner_label: str
+    name: str
+
+
+class DeletionResourceOut(Schema):
+    """A runner storage resource a deletion removes."""
+
+    key: str
+    image_id: str | None
+    workspace_id: str | None
+    kind: str
+    managed: bool
+    aliases: list[str]
+
+
+class DeletionSnapshotOut(Schema):
+    """The inventory snapshot of a runner the graph was computed from."""
+
+    runner_id: str
+    snapshot_id: int
+
+
+class DeletionCountsOut(Schema):
+    """How many images and workspaces a deletion removes."""
+
+    images: int
+    workspaces: int
+
+
+class DeletionGraphOut(Schema):
+    """Everything a forced deletion would remove, and what blocks it.
+
+    ``edges`` are resource dependencies and ``pins`` workspace-to-image
+    pins, both as key pairs; ``fingerprint`` approves exactly this graph.
+    """
+
+    roots: list[str]
+    images: list[DeletionImageOut]
+    workspaces: list[DeletionWorkspaceOut]
+    resources: list[DeletionResourceOut]
+    edges: list[tuple[str, str]]
+    pins: list[tuple[str, str]]
+    blockers: list[str]
+    snapshots: list[DeletionSnapshotOut]
+    counts: DeletionCountsOut
+    fingerprint: str
+
+
+class DeletionApprovalOut(DeletionGraphOut):
+    """The approved graph of a request; retries add their bookkeeping keys."""
+
+    model_config = ConfigDict(extra="allow")
+
+
+class DeletionRequestOut(Schema):
+    """A persisted deletion request and the graph it was approved with."""
+
+    id: str
+    target_type: str
+    target_id: str
+    mode: str
+    phase: str
+    diagnostic: str
+    fingerprint: str
+    can_cancel: bool
+    released_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    #: Task id per removed resource key.
+    children: dict[str, str]
+    approval: DeletionApprovalOut
+
+
+class RunnerBuildLogOut(Schema):
+    """The build log of an image definition on one runner."""
+
+    build_log: str

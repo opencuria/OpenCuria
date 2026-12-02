@@ -16,6 +16,8 @@ from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.schemas.images import (
     CapturedImageOut,
     CapturedImageUpdateIn,
+    DeletionGraphOut,
+    DeletionRequestOut,
     ImageDeletionIn,
     ImageInstanceCreateIn,
     ImageInstanceCreateOut,
@@ -61,7 +63,7 @@ def _deletion_response(request, action, *args):
 
 @image_instance_router.post(
     "/deletions/preview/",
-    response={200: dict, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    response={200: DeletionGraphOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
 )
 def preview_image_deletion(request: HttpRequest, payload: ImageDeletionIn):
     """Read-only structural cascade preview; no retirement or tasks."""
@@ -71,7 +73,8 @@ def preview_image_deletion(request: HttpRequest, payload: ImageDeletionIn):
 
 
 @image_instance_router.post(
-    "/deletions/", response={200: dict, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut}
+    "/deletions/",
+    response={200: DeletionRequestOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
 )
 def request_image_deletion(request: HttpRequest, payload: ImageDeletionIn):
     """Retire now and persist deferred or exact fingerprint-approved force intent."""
@@ -87,7 +90,12 @@ def request_image_deletion(request: HttpRequest, payload: ImageDeletionIn):
 
 @image_instance_router.get(
     "/deletions/",
-    response={200: list[dict], 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    response={
+        200: list[DeletionRequestOut],
+        403: ErrorOut,
+        404: ErrorOut,
+        409: ErrorOut,
+    },
 )
 def list_image_deletions(request: HttpRequest):
     return _deletion_response(request, "list")
@@ -95,7 +103,7 @@ def list_image_deletions(request: HttpRequest):
 
 @image_instance_router.post(
     "/deletions/{request_id}/cancel/",
-    response={200: dict, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    response={200: DeletionRequestOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
 )
 def cancel_image_deletion(request: HttpRequest, request_id: uuid.UUID):
     return _deletion_response(request, "cancel", request_id)

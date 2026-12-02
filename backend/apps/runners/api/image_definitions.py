@@ -24,6 +24,7 @@ from apps.runners.schemas.images import (
     ImageDefinitionDuplicateIn,
     ImageDefinitionOut,
     ImageDefinitionUpdateIn,
+    RunnerBuildLogOut,
 )
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.image_definitions import ImageDefinitionService
@@ -243,7 +244,7 @@ async def update_image_definition_runner_build(
 
 @image_definition_router.get(
     "/{definition_id}/runner-builds/{runner_id}/log/",
-    response={200: dict, 404: ErrorOut, 403: ErrorOut},
+    response={200: RunnerBuildLogOut, 404: ErrorOut, 403: ErrorOut},
     summary="Get runner build log",
 )
 def get_image_definition_runner_build_log(
@@ -257,4 +258,4 @@ def get_image_definition_runner_build_log(
         )
     except _IMAGE_RECIPE_ERRORS as exc:
         return _image_recipe_error(exc)
-    return Status(200, {"build_log": build_log})
+    return Status(200, RunnerBuildLogOut(build_log=build_log))
