@@ -5,8 +5,8 @@ import json
 import pytest
 
 from apps.accounts.models import APIKeyPermission
+from apps.harness.agent_settings.service import ComputerUseConfigService
 from apps.harness.models.agent_settings import ComputerUseConfig
-from apps.harness.services import ComputerUseConfigService
 from apps.harness.tests.helpers import api_client
 
 URL = "/api/v1/computer-use-config/"

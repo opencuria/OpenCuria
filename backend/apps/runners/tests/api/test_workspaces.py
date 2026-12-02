@@ -18,7 +18,7 @@ from apps.organizations.models import Membership
 from apps.plugins.models import Plugin, WorkspacePluginActivation
 from apps.runners.models.images import ImageDefinition, ImageInstance
 from apps.runners.models.workspaces import Task, Workspace
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.tests.factories import (
     api_client,
     build_version_fields,
@@ -344,7 +344,7 @@ def test_create_attaches_selected_credentials_and_dispatches_secrets(
 def test_create_rejects_another_users_credential_without_side_effects(
     runner, owner, colleague, organization, emit
 ):
-    from apps.credentials.services import CredentialSvc
+    from apps.credentials.services.credentials import CredentialSvc
 
     service_credential = create_env_credential(organization, colleague)
     foreign = CredentialSvc().create_personal_credential(

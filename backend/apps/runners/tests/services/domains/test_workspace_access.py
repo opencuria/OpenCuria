@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.exceptions import WorkspaceNotFoundError
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.tests.factories import create_member, create_org, create_user
 
 pytestmark = pytest.mark.django_db

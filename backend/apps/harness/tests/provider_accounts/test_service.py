@@ -7,7 +7,7 @@ import uuid
 import pytest
 from django.contrib.auth import get_user_model
 
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.harness.models.provider_accounts import ProviderConnection, ProviderSelection
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.provider_accounts.validation import validate_credentials
@@ -347,7 +347,7 @@ def test_catalog_tracks_selected_account_revision_and_never_caches_private_visib
     account_members,
 ):
     """Same provider/model namespace uses only the selected account's catalog."""
-    from apps.harness.services import ProviderConfigService
+    from apps.harness.agent_settings.service import ProviderConfigService
 
     org, _admin, owner, other, service = account_members
     a = service.save_account(

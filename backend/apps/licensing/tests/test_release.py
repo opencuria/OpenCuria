@@ -17,7 +17,7 @@ from apps.runners.models.workspaces import (
 )
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.repositories.workspaces import WorkspaceRepository
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recreate import RecreateService
 from common.exceptions import ConflictError

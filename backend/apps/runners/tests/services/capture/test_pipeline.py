@@ -165,7 +165,7 @@ def test_unknown_handler_failure_and_delayed_unknown_result_hold_fence(
 def test_capture_resume_child_retains_exact_qemu_resources(
     service, runner, workspace, monkeypatch
 ):
-    from apps.credentials.services import CredentialSvc
+    from apps.credentials.services.credentials import CredentialSvc
 
     def unresolvable(self, ws):
         raise RuntimeError("credential revoked")

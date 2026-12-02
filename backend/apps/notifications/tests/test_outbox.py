@@ -7,19 +7,19 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.accounts.models import User
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.runs.events import publish_assistant_run_finished
+from apps.harness.services import HarnessService
 from apps.harness.sessions.activity import ConversationActivityService
-from apps.notifications.delivery import NotificationDelivery
 from apps.notifications.encryption import ACTIVITY_PADDED_SIZE
-from apps.notifications.messages import encode
 from apps.notifications.models import PushDelivery
-from apps.notifications.outbox import NotificationOutbox
 from apps.notifications.schemas import DeviceRegistrationIn
-from apps.notifications.services import NotificationService
+from apps.notifications.services.delivery import NotificationDelivery
+from apps.notifications.services.devices import NotificationService
+from apps.notifications.services.messages import encode
+from apps.notifications.services.outbox import NotificationOutbox
 from apps.organizations.models import Organization
 
 from .conftest import fake_proxy, finish, registration

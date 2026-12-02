@@ -47,7 +47,7 @@ class HarnessRecoveryWorker:
 
     async def _accessor(self, session_id: uuid.UUID) -> Any:
         from apps.harness.access.runner_accessor import create_harness_accessor
-        from apps.runners.services import get_runner_service
+        from apps.runners.services.composition import get_runner_service
 
         session = await sync_to_async(HarnessSessionRepository.get_by_id)(session_id)
         return await create_harness_accessor(

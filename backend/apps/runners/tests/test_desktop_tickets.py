@@ -12,8 +12,8 @@ from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
 
-from apps.runners import desktop_tickets
-from apps.runners.desktop_tickets import (
+from apps.runners.services import desktop_tickets
+from apps.runners.services.desktop_tickets import (
     issue_desktop_cookie,
     issue_desktop_ticket,
     read_desktop_cookie,

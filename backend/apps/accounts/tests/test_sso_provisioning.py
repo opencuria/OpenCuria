@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from apps.accounts.models import SsoIdentity, User
-from apps.accounts.sso import KeycloakSsoService, SsoProviderConfig
+from apps.accounts.services.sso import KeycloakSsoService, SsoProviderConfig
 from common.exceptions import AuthenticationError
 
 pytestmark = pytest.mark.django_db

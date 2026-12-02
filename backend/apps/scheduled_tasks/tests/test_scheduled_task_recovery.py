@@ -12,7 +12,7 @@ from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask
-from apps.scheduled_tasks.repositories import ScheduledTaskRepository
+from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
 from common.workspace_lifecycle import WorkspaceStatus
 
 

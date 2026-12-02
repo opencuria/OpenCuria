@@ -6,7 +6,7 @@ import logging
 import uuid
 from typing import TYPE_CHECKING
 
-from apps.licensing.admission import WindowsLicenseAdmission
+from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.repositories.lifecycle import LIFECYCLE_TYPES
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository

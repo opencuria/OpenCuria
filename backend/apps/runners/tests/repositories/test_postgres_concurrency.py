@@ -31,7 +31,7 @@ from apps.runners.repositories.image_generations import (
 )
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from apps.runners.tests.support import (
@@ -209,8 +209,8 @@ def test_cancel_and_build_completion_reconcile_under_runner_lock(runner, user):
 @pytest.mark.parametrize("launch", ["manual", "scheduled", "child"])
 def test_capture_allocation_vs_harness_admission(runner, workspace, launch):
     """Capture and every harness admission contend on real PostgreSQL locks."""
-    from apps.harness.harness_service import HarnessService
     from apps.harness.models.sessions import HarnessSession
+    from apps.harness.services import HarnessService
     from apps.runners.models.workspaces import CaptureRequest
     from apps.runners.services.capture import CaptureService as Capture
 

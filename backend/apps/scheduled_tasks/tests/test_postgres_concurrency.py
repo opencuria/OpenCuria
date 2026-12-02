@@ -13,9 +13,9 @@ import pytest
 from django.db import connection, connections
 
 from apps.accounts.models import User
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.services import HarnessService
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
@@ -23,7 +23,7 @@ from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.models import ScheduledTask
-from apps.scheduled_tasks.repositories import ScheduledTaskRepository
+from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
 pytestmark = pytest.mark.skipif(

@@ -12,9 +12,8 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
+from apps.runners.services.composition import RunnerService, get_runner_service
 from common.exceptions import NotFoundError, ServiceError
-
-from . import RunnerService, get_runner_service
 
 if TYPE_CHECKING:
     from apps.accounts.models import User

@@ -7,11 +7,12 @@ import uuid
 from django.conf import settings
 from django.db import models
 
-from apps.runners.guest_os import GUEST_OS_CHOICES, LINUX
+from common.guest_os import LINUX, WINDOWS
 
 from .runners import Runner
 from .workspaces import Task, Workspace
 
+GUEST_OS_CHOICES = ((LINUX, "Linux"), (WINDOWS, "Windows"))
 
 class ImageDefinition(models.Model):
     """DB-managed definition of a buildable workspace image."""

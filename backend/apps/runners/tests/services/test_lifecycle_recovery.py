@@ -131,8 +131,8 @@ async def test_old_session_heartbeat_callback_fenced(runner):
     from asgiref.sync import sync_to_async
 
     from apps.runners.models.runners import Runner
+    from apps.runners.realtime.sio_server import _require_runner_id
     from apps.runners.repositories.runners import RunnerRepository
-    from apps.runners.sio_server import _require_runner_id
 
     transport = AsyncMock()
     transport.get_session.return_value = {"runner_id": str(runner.id)}

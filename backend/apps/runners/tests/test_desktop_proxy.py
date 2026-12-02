@@ -14,24 +14,24 @@ import pytest
 
 from apps.accounts.auth_backends import get_auth_backend
 from apps.organizations.models import MembershipRole
-from apps.runners import kasmvnc_client
-from apps.runners.desktop_proxy import (
+from apps.runners.models.runners import Runner
+from apps.runners.realtime import kasmvnc_client
+from apps.runners.realtime.desktop_proxy import (
     _get_desktop_proxy_target,
     _user_can_access_workspace,
     desktop_proxy_app,
     inject_kasm_idle_guard,
 )
-from apps.runners.desktop_stream import (
+from apps.runners.realtime.desktop_stream import (
     MAX_BROWSER_FRAME_BYTES,
     proxy_websocket,
     ws_proxy_loop,
 )
-from apps.runners.desktop_tickets import (
+from apps.runners.services.desktop_tickets import (
     issue_desktop_cookie,
     issue_desktop_ticket,
     read_desktop_cookie,
 )
-from apps.runners.models.runners import Runner
 from apps.runners.services.infra.desktop_tunnels import (
     _WS_TUNNELS,
     push_runner_ws_closed,
@@ -48,7 +48,7 @@ def available_desktop_workspace(monkeypatch):
     """Existing isolated proxy tests model an available workspace."""
     for module in ("desktop_proxy", "desktop_stream"):
         monkeypatch.setattr(
-            f"apps.runners.{module}.desktop_workspace_available",
+            f"apps.runners.realtime.{module}.desktop_workspace_available",
             AsyncMock(return_value=True),
         )
 
@@ -82,11 +82,11 @@ def pinned_client(monkeypatch) -> dict[str, bytes]:
 
 def _authorize(monkeypatch) -> None:
     monkeypatch.setattr(
-        "apps.runners.desktop_proxy._user_can_access_workspace",
+        "apps.runners.realtime.desktop_proxy._user_can_access_workspace",
         AsyncMock(return_value=True),
     )
     monkeypatch.setattr(
-        "apps.runners.desktop_proxy._get_desktop_proxy_target",
+        "apps.runners.realtime.desktop_proxy._get_desktop_proxy_target",
         AsyncMock(return_value=TARGET),
     )
 
@@ -170,10 +170,10 @@ async def test_proxy_access_is_limited_to_the_workspace_owner(
         assert await _user_can_access_workspace(user_id, target) is False
     proxy_http = AsyncMock()
     monkeypatch.setattr(
-        "apps.runners.desktop_proxy._get_desktop_proxy_target",
+        "apps.runners.realtime.desktop_proxy._get_desktop_proxy_target",
         AsyncMock(return_value=TARGET),
     )
-    monkeypatch.setattr("apps.runners.desktop_proxy._proxy_http", proxy_http)
+    monkeypatch.setattr("apps.runners.realtime.desktop_proxy._proxy_http", proxy_http)
     ticket = issue_desktop_ticket(workspace.id, member.id)
 
     events = await _call_http(
@@ -191,7 +191,7 @@ async def test_proxy_access_is_limited_to_the_workspace_owner(
 async def test_proxy_target_needs_an_active_desktop_and_a_connected_runner(
     workspace, monkeypatch
 ):
-    from apps.runners.services import get_runner_service
+    from apps.runners.services.composition import get_runner_service
 
     workspace_id = str(workspace.id)
     assert await _get_desktop_proxy_target(workspace_id) is None
@@ -434,12 +434,12 @@ async def test_runner_disconnect_closes_only_its_desktop_transport(monkeypatch):
     """A vanished runner transport must not leave a seemingly connected viewer."""
     import socketio
 
-    from apps.runners import sio_server
+    from apps.runners.realtime import sio_server
 
     server = socketio.AsyncServer(async_mode="asgi")
     sio_server._register_event_handlers(server)
     service = Mock()
-    monkeypatch.setattr("apps.runners.services._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
     old_id, new_id = uuid.uuid4().hex, uuid.uuid4().hex
     old_queue = register_ws_tunnel(
         old_id, "workspace", "runner-1", runner_sid="old-sid"
@@ -598,7 +598,7 @@ async def test_proxy_websocket_unregisters_tunnel_after_loop(monkeypatch):
     sio.call = AsyncMock(return_value={"ok": True})
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     monkeypatch.setattr(
-        "apps.runners.desktop_stream.ws_proxy_loop",
+        "apps.runners.realtime.desktop_stream.ws_proxy_loop",
         AsyncMock(return_value=None),
     )
     sent = []
@@ -729,7 +729,7 @@ async def test_manual_tunnel_renews_existing_lease_and_closes_without_release(
     monkeypatch,
 ):
     """Live tunnel renewal does not depend on visible-tab browser timers."""
-    from apps.runners.services import get_runner_service
+    from apps.runners.services.composition import get_runner_service
 
     workspace_id, client_id = str(uuid.uuid4()), str(uuid.uuid4())
     service = get_runner_service()
@@ -778,7 +778,7 @@ async def test_manual_tunnel_renews_existing_lease_and_closes_without_release(
 
 async def test_renew_lookup_failure_explicitly_closes_browser(monkeypatch):
     from apps.runners.exceptions import WorkspaceNotFoundError
-    from apps.runners.services import get_runner_service
+    from apps.runners.services.composition import get_runner_service
 
     service = get_runner_service()
     renew = AsyncMock()
@@ -829,11 +829,11 @@ async def test_windows_desktops_serve_only_the_pinned_novnc_client(monkeypatch):
 
     monkeypatch.setattr(kasmvnc_client, "client_files", files)
     monkeypatch.setattr(
-        "apps.runners.desktop_proxy._user_can_access_workspace",
+        "apps.runners.realtime.desktop_proxy._user_can_access_workspace",
         AsyncMock(return_value=True),
     )
     monkeypatch.setattr(
-        "apps.runners.desktop_proxy._get_desktop_proxy_target",
+        "apps.runners.realtime.desktop_proxy._get_desktop_proxy_target",
         AsyncMock(return_value={**TARGET, "guest_os": "windows"}),
     )
     sio = _runner_sio(monkeypatch, _runner_answer(novnc["core/rfb.js"]))

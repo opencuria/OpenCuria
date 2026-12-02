@@ -13,7 +13,7 @@ from apps.runners.models.workspaces import (
     Workspace,
 )
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.runner_diagnostics import FAILED
 

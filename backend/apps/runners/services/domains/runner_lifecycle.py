@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING
 from django.utils import timezone
 
 from apps.organizations.services import OrganizationService
-from apps.runners.disk_usage import parse_vm_disk_usage
 from apps.runners.exceptions import RunnerNotFoundError, WorkspaceNotFoundError
+from apps.runners.repositories.disk_usage import parse_vm_disk_usage
 from apps.runners.services.qemu_resources import validate_runner_qemu_limits
 from common.exceptions import AuthenticationError
 from common.utils import generate_api_token, hash_token

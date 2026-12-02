@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import socketio
 
-from apps.runners import sio_server
 from apps.runners.enums import RunnerStatus
-from apps.runners.services import RunnerService
+from apps.runners.realtime import sio_server
+from apps.runners.services.composition import RunnerService
 
 REPLIES = [
     ("harness:exec_wait_result", "handle_harness_reply"),
@@ -49,7 +49,7 @@ def rpc_socket(monkeypatch, runner):
             pace_stream_reply=AsyncMock(),
         ),
     )
-    monkeypatch.setattr("apps.runners.services._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
     server.service = service
     return server, consumers
 

@@ -15,7 +15,7 @@ from apps.mcp_app.errors import ToolError
 from apps.mcp_app.registry import ToolSpec, registrar
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, enum, limit, obj, string
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError
 
 TOOLS: list[ToolSpec] = []

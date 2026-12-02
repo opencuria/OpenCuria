@@ -12,7 +12,7 @@ from apps.runners.enums import RunnerStatus
 from apps.runners.models.images import ImageDefinition
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.tests.factories import (
     create_org,
     create_runner,

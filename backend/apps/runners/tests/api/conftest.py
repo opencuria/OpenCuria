@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.organizations.models import MembershipRole
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from apps.runners.tests.factories import create_member
 
 

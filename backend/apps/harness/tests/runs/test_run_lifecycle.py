@@ -13,7 +13,6 @@ import structlog.testing
 from asgiref.sync import sync_to_async
 from django.core.exceptions import SynchronousOnlyOperation
 
-from apps.harness.harness_service import HarnessService
 from apps.harness.interactions.service import (
     FRONTEND_EVENT_PERMISSION,
     FRONTEND_EVENT_QUESTION,
@@ -33,6 +32,7 @@ from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS, assistant_run_finished
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
+from apps.harness.services import HarnessService
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.tests.fakes import FakeAccessor, FakeProvider, text_step, tool_step
 from apps.harness.tests.helpers import (
@@ -556,9 +556,9 @@ async def test_execute_run_loads_selected_provider_without_sync_orm(
     harness_workspace, provider_account_factory, monkeypatch
 ) -> None:
     """Production path (no provider_factory) must not hit ORM from asyncio."""
+    from apps.harness.agent_settings.service import ProviderConfigService
     from apps.harness.providers.models_catalog import ProviderModel
     from apps.harness.providers.openrouter import OpenRouterAdapter
-    from apps.harness.services import ProviderConfigService
 
     org_id = harness_workspace.runner.organization_id
     account = provider_account_factory("openrouter")
@@ -677,7 +677,7 @@ def test_create_session_uses_agent_effort_unless_explicit(
     harness_workspace, agent, requested_effort, expected_effort
 ) -> None:
     """Agent-specific defaults apply without a ProviderConfig row."""
-    from apps.harness.services import AgentConfigService
+    from apps.harness.agent_settings.service import AgentConfigService
 
     org_id = harness_workspace.runner.organization_id
     AgentConfigService().save_configs(

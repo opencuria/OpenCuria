@@ -11,10 +11,10 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from apps.runners.enums import RunnerStatus
-from apps.runners.locking import lock_runner
 from apps.runners.models.images import ImageBuildJob, ImageInstance
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
 from apps.runners.models.workspaces import Workspace
+from apps.runners.repositories.locking import lock_runner
 from common.exceptions import ConflictError
 
 

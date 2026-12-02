@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from asgiref.sync import async_to_sync, sync_to_async
 from django.utils import timezone
 
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus

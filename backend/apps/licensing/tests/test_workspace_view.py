@@ -8,7 +8,7 @@ from django.test import Client
 from apps.accounts.models import APIKey, APIKeyPermission
 from apps.licensing.models import WindowsLicensePolicy, WindowsWorkspaceLicense
 from apps.licensing.tests.factories import create
-from apps.runners.guest_os import LINUX
+from common.guest_os import LINUX
 from common.utils import generate_api_token, hash_token
 
 pytestmark = pytest.mark.django_db

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 from django.db import connection
 
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.runners.models.images import (
     CapturedImage,
     ImageInstance,
@@ -20,8 +20,8 @@ from apps.runners.models.workspaces import (
 )
 from apps.runners.repositories import capture as capture_repository
 from apps.runners.repositories.lifecycle import OperationRepository
-from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.tests.support import has_busy_agent, result
 

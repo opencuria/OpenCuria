@@ -5,7 +5,6 @@ import uuid
 
 import pytest
 
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.sessions import HarnessSessionStatus
 from apps.harness.providers.base import (
     Delta,
@@ -14,6 +13,7 @@ from apps.harness.providers.base import (
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.events import FRONTEND_EVENT_STATUS
+from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeProvider
 from apps.harness.tests.helpers import (
     acreate_session,
@@ -203,9 +203,9 @@ async def test_scheduled_plugin_credential_failure_finishes_run(
         PluginMcpServer,
         WorkspacePluginActivation,
     )
-    from apps.scheduled_tasks.launcher import ScheduledRunLauncher
     from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-    from apps.scheduled_tasks.repositories import ScheduledTaskRepository
+    from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
+    from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 
     org = harness_workspace.runner.organization
     task = ScheduledTask.objects.create(

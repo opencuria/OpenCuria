@@ -9,15 +9,15 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
+from apps.runners.domain.git_validation import (
+    GIT_ALLOWED_ARGS,
+    validate_git_args,
+    validate_repo_path,
+)
 from apps.runners.exceptions import (
     RunnerOfflineError,
     RunnerTimeoutError,
     WorkspaceNotFoundError,
-)
-from apps.runners.git_validation import (
-    GIT_ALLOWED_ARGS,
-    validate_git_args,
-    validate_repo_path,
 )
 from apps.runners.services.infra.rpc_registry import PendingGitRequest
 from common.exceptions import ConflictError

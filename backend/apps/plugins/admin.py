@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from django.contrib import admin
 
-from .catalog import BUILTIN_PLUGINS
+from apps.plugins.services.catalog import BUILTIN_PLUGINS
+
 from .models import (
     OrgPluginActivation,
     Plugin,

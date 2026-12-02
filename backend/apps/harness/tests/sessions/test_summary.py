@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.harness_service import HarnessService
+from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.models.sessions import (
     HarnessMessageRole,
     HarnessSession,
@@ -24,7 +24,7 @@ from apps.harness.providers.openrouter import OpenRouterAdapter
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.harness.services import ProviderConfigService
+from apps.harness.services import HarnessService
 from apps.harness.sessions.metadata import (
     SessionMetadataService,
     _normalize_generated_summary,

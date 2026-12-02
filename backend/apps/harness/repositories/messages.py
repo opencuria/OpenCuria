@@ -27,7 +27,7 @@ from apps.harness.models.sessions import (
     HarnessPart,
     HarnessSession,
 )
-from apps.harness.repositories.part_display import (
+from apps.harness.part_display import (
     TIMELINE_TEXT_PART_TYPES,
 )
 from apps.harness.repositories.parts import FORK_COPY_BATCH_SIZE, HarnessPartRepository

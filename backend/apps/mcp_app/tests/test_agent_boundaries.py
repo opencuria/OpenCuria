@@ -11,18 +11,18 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
-from apps.credentials.services import CredentialSvc
-from apps.harness.harness_service import HarnessService
+from apps.credentials.services.credentials import CredentialSvc
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
+from apps.harness.services import HarnessService
 from apps.harness.tools.base import ToolError as HarnessToolError
 from apps.harness.tools.base import ToolRegistry
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.inprocess import agent_context
 from apps.mcp_app.server import approval_reason
-from apps.plugins.catalog import OPENCURIA_PLUGIN_ID
 from apps.plugins.models import OrgPluginActivation, WorkspacePluginActivation
+from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID
 from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
 )

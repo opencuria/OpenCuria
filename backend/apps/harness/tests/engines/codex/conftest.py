@@ -10,15 +10,15 @@ import pytest
 from aiohttp import web
 
 from apps.harness import tools as harness_tools
-from apps.harness.harness_service import HarnessService
 from apps.harness.provider_accounts.catalog import clear_models_cache
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.models_catalog import (
     normalize_openrouter_catalog,
 )
+from apps.harness.services import HarnessService
 from apps.harness.tests.engines.codex.service_support import Responses, ServiceAccessor
 from apps.harness.tests.engines.codex.support import PINNED, McpWriteTool
-from apps.plugins.runtime_snapshot import (
+from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
 )

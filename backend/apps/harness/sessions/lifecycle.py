@@ -14,6 +14,7 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
+from apps.harness.agent_settings.service import AgentConfigService
 from apps.harness.agents.definitions import get_agent, normalize_mode
 from apps.harness.engines.codex.catalog import codex_provider
 from apps.harness.interactions.service import InteractionService
@@ -26,8 +27,7 @@ from apps.harness.repositories.sessions import (
     EditedRunOptions,
     HarnessSessionRepository,
 )
-from apps.harness.services import AgentConfigService
-from apps.plugins.skills import PluginSkillService
+from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 

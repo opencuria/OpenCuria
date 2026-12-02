@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import uuid
 
+from apps.harness.agent_settings.service import (
+    AgentConfigService,
+    ProviderConfigService,
+)
 from apps.harness.agents.definitions import normalize_mode
 from apps.harness.engines.catalog import (
     DEFAULT_CLAUDE_MODEL,
@@ -19,8 +23,7 @@ from apps.harness.engines.service import EngineCatalogService
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.harness.services import AgentConfigService, ProviderConfigService
-from apps.plugins.skills import PluginSkillService
+from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from common.exceptions import NotFoundError
 

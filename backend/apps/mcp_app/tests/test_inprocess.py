@@ -15,9 +15,9 @@ from apps.mcp_app.context import ContextError
 from apps.mcp_app.inprocess import agent_context
 from apps.mcp_app.tools import TOOLS
 from apps.organizations.models import Membership
-from apps.plugins.catalog import OPENCURIA_PLUGIN_ID
 from apps.plugins.models import OrgPluginActivation, WorkspacePluginActivation
-from apps.plugins.runtime_snapshot import PreparedPluginRuntime
+from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID
+from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
 )

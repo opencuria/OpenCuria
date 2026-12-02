@@ -73,7 +73,7 @@ def _build_world() -> World:
 async def world(transactional_db, monkeypatch) -> World:
     """Organization member with one online runner and one running workspace."""
     from apps.harness.execution import service as process_service
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.services import HarnessService
 
     # Domain adapter tests inject an execution service explicitly. Cross-process
     # production composition has its own durable-command integration tests.

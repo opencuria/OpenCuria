@@ -80,7 +80,7 @@ def test_sso_callback_issues_local_tokens(client: Client, monkeypatch):
         return user
 
     monkeypatch.setattr(
-        "apps.accounts.sso.KeycloakSsoService.exchange_code_for_user",
+        "apps.accounts.services.sso.KeycloakSsoService.exchange_code_for_user",
         _fake_exchange,
     )
 

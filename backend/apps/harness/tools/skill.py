@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from apps.plugins.runtime_snapshot import SkillEntry
+from apps.plugins.services.runtime_snapshot import SkillEntry
 
 from .base import Tool, ToolContext, ToolError, ToolResult
 

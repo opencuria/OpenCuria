@@ -9,11 +9,11 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.services import HarnessService
 from apps.mcp_app.tools import chat_transcripts, chats
 from apps.organizations.models import Membership, MembershipRole
 from common.workspace_lifecycle import WorkspaceStatus

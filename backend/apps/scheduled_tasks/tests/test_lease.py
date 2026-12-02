@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from apps.scheduled_tasks.lease import LEASE_KEY, ScheduledTaskLease
+from apps.scheduled_tasks.repositories.lease import LEASE_KEY, ScheduledTaskLease
 
 
 @pytest.mark.django_db(transaction=True)

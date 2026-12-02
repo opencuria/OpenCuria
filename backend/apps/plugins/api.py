@@ -19,6 +19,8 @@ from ninja import Router, Status
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.services import OrganizationService
+from apps.plugins.services.plugins import PluginPermissionError, PluginService
+from apps.plugins.services.skills import PluginSkillService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
@@ -34,8 +36,6 @@ from .schemas import (
     PluginUpdateIn,
     SkillOut,
 )
-from .services import PluginPermissionError, PluginService
-from .skills import PluginSkillService
 
 
 def _get_org_service() -> OrganizationService:

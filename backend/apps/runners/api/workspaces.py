@@ -10,9 +10,9 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.services import OrganizationService
-from apps.plugins.workspace_selection import WorkspacePluginService
+from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.schemas.workspaces import (
     TaskOut,
@@ -24,7 +24,7 @@ from apps.runners.schemas.workspaces import (
     WorkspaceUpdateIn,
     WorkspaceUpdateOut,
 )
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from apps.runners.services.workspace_reads import WorkspaceReadService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError

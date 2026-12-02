@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.runners.enums import TaskStatus
 from apps.runners.models.workspaces import (
     CaptureRequest,

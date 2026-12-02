@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from apps.mobile_apps import services
-from apps.mobile_apps.export import ExportError
+from apps.mobile_apps.services import published_apps as services
+from apps.mobile_apps.services.export import ExportError
 from apps.mobile_apps.tests.conftest import FakeReader, build_files
 from apps.runners.exceptions import RunnerOfflineError
 

@@ -28,13 +28,13 @@ from common.process_ownership import ExecutionProcessGuard, execution_process_lo
 from .commands import HarnessCommandDispatcher
 
 if TYPE_CHECKING:
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.services import HarnessService
 
 log = structlog.get_logger(__name__)
 
 
 async def _start_transport() -> None:
-    from apps.runners.reply_routing import start_runner_reply_relay
+    from apps.runners.services.reply_routing import start_runner_reply_relay
     from common.realtime import get_sio_server
 
     get_sio_server().manager.initialize()
@@ -42,7 +42,7 @@ async def _start_transport() -> None:
 
 
 async def _stop_transport() -> None:
-    from apps.runners.reply_routing import stop_runner_reply_relay
+    from apps.runners.services.reply_routing import stop_runner_reply_relay
 
     await stop_runner_reply_relay()
 

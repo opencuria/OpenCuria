@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import socketio
 
-from apps.runners import frontend_socket
-from apps.runners.services import RunnerRepositories, RunnerService
+from apps.runners.realtime import frontend_socket
+from apps.runners.services.composition import RunnerRepositories, RunnerService
 from common import realtime
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -49,7 +49,7 @@ def capture_socket(monkeypatch):
     )
     service.workspaces.get_by_id.return_value = workspace
     service.runner_transport.emit_to_runner = AsyncMock()
-    monkeypatch.setattr("apps.runners.services._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
     monkeypatch.setattr(realtime, "get_sio_server", lambda: server)
     return server, service, workspace, access
 

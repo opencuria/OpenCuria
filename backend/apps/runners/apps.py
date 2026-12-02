@@ -11,6 +11,8 @@ class RunnersConfig(AppConfig):
 
     def ready(self) -> None:
         """Guard plugin credentials and seed the global image recipes."""
-        from . import catalog, signals  # noqa: F401
+        from apps.runners.services import catalog  # noqa: F401
+
+        from . import signals  # noqa: F401
 
         post_migrate.connect(catalog.seed, sender=self)

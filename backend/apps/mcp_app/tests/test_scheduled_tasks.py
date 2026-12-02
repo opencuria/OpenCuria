@@ -8,10 +8,10 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.harness.harness_service import HarnessService
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
+from apps.harness.services import HarnessService
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
+from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 
 from .conftest import fails, ok
 

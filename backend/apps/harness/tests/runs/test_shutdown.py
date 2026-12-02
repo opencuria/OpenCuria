@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from apps.harness.harness_service import HarnessService
 from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
 from apps.harness.runs.state import RunPhase
+from apps.harness.services import HarnessService
 from common.exceptions import ConflictError
 
 

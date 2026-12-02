@@ -6,12 +6,12 @@ import re
 import shlex
 from typing import Any
 
-from apps.credentials.service_definitions import CredentialServiceSvc
+from apps.credentials.services.service_definitions import CredentialServiceSvc
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
 from apps.mcp_app.results import compact, preview
-from apps.plugins.validation import placeholder_keys
+from apps.plugins.services.validation import placeholder_keys
 
 _EXACT_PLACEHOLDER = re.compile(r"^\{\{\s*credential\.([A-Za-z0-9_.-]{1,128})\s*\}\}$")
 

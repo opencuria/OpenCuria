@@ -9,9 +9,9 @@ import pytest
 from django.contrib.auth import get_user_model
 
 from apps.harness.api import common as harness_api
-from apps.harness.harness_service import HarnessService
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
+from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeProvider, drop_emit, text_step
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus

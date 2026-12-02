@@ -18,7 +18,7 @@ def test_resolve_strategy_effort() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_agent_config_service_validation(harness_workspace) -> None:
-    from apps.harness.services import AgentConfigService
+    from apps.harness.agent_settings.service import AgentConfigService
 
     org_id = harness_workspace.runner.organization_id
     svc = AgentConfigService()
@@ -68,7 +68,10 @@ async def test_run_subagent_inherit_uses_parent_model(
 ) -> None:
     """Inherit-mode subagent reuses parent model; lowest strategy resolves catalog."""
 
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.agent_settings.service import (
+        AgentConfigService,
+        ProviderConfigService,
+    )
     from apps.harness.permissions.evaluator import PermissionEvaluator
     from apps.harness.permissions.service import PermissionService
     from apps.harness.providers.base import (
@@ -77,7 +80,7 @@ async def test_run_subagent_inherit_uses_parent_model(
         Usage,
     )
     from apps.harness.repositories.sessions import HarnessSessionRepository
-    from apps.harness.services import AgentConfigService, ProviderConfigService
+    from apps.harness.services import HarnessService
     from apps.harness.tools.subagents import TaskArgs
 
     class FakeProvider(ProviderAdapter):

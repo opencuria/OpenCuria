@@ -8,9 +8,8 @@ from django.db import transaction
 from django.db.models import Q, Value
 from django.utils import timezone
 
+from apps.runners.domain.guest_os import guest_os_for_distro
 from apps.runners.enums import TaskStatus, TaskType
-from apps.runners.guest_os import guest_os_for_distro
-from apps.runners.locking import lock_runner
 from apps.runners.models.images import (
     CapturedImage,
     ImageBuildJob,
@@ -19,6 +18,7 @@ from apps.runners.models.images import (
     ImageRevision,
 )
 from apps.runners.models.workspaces import Task, Workspace
+from apps.runners.repositories.locking import lock_runner
 
 from .image_lines import ImageLineRepository
 from .images import (

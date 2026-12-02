@@ -8,7 +8,7 @@ import uuid
 from apps.credentials.enums import CredentialType
 from apps.credentials.exceptions import OAuthError
 from apps.credentials.models import Credential, CredentialService
-from apps.credentials.repositories import (
+from apps.credentials.repositories.credentials import (
     CredentialRepository,
     CredentialServiceRepository,
     OrgCredentialServiceActivationRepository,

@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from apps.harness.harness_service import HarnessService
+from apps.harness.services import HarnessService
 from apps.harness.sessions.access import SessionAccessService
 from common.exceptions import AuthenticationError
 

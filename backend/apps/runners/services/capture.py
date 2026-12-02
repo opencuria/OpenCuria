@@ -11,8 +11,9 @@ from collections.abc import Callable
 
 import structlog
 
-from apps.credentials.services import CredentialSvc
-from apps.licensing.admission import WindowsLicenseAdmission
+from apps.credentials.services.credentials import CredentialSvc
+from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.runners.domain.provisioning import disk_size_for
 from apps.runners.models.images import CapturedImage
 from apps.runners.models.workspaces import (
     CaptureRequest,
@@ -20,7 +21,6 @@ from apps.runners.models.workspaces import (
     Workspace,
     WorkspaceRecreateRequest,
 )
-from apps.runners.provisioning import disk_size_for
 from apps.runners.repositories.capture import CaptureRepository
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from common.exceptions import ConflictError, NotFoundError

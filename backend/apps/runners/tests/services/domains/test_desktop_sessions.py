@@ -12,13 +12,13 @@ import socketio
 from pydantic import ValidationError
 
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.runners import sio_server
-from apps.runners.desktop_proxy import build_vnc_redirect_url
-from apps.runners.desktop_stream import viewer_query
 from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.models.workspaces import Task
+from apps.runners.realtime import sio_server
+from apps.runners.realtime.desktop_proxy import build_vnc_redirect_url
+from apps.runners.realtime.desktop_stream import viewer_query
 from apps.runners.schemas.workspaces import DesktopViewerIntentIn
-from apps.runners.services import RunnerRepositories, RunnerService
+from apps.runners.services.composition import RunnerRepositories, RunnerService
 from apps.runners.services.domains.desktop_sessions import DesktopSessionsService
 from apps.runners.tests.factories import create_member, create_runner, create_workspace
 from common.exceptions import ConflictError
@@ -45,7 +45,7 @@ def state():
 def service(runner, monkeypatch):
     service = RunnerService(sio_server=AsyncMock())
     service.session_store.set_runner_desktop_epoch(str(runner.id), "desktop-epoch")
-    monkeypatch.setattr("apps.runners.services._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
     return service
 
 
@@ -438,7 +438,7 @@ async def test_renew_extends_a_matching_lease_and_status_stays_private():
 
 
 async def test_start_sends_the_workspace_framebuffer_size(service, workspace, user):
-    from apps.runners.desktop import validate_desktop_dimension
+    from apps.runners.domain.desktop import validate_desktop_dimension
 
     workspace.desktop_width, workspace.desktop_height = 1280, 720
     workspace.save(update_fields=["desktop_width", "desktop_height"])

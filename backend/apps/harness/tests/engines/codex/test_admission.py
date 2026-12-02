@@ -13,7 +13,7 @@ from apps.harness.models.sessions import HarnessMessage
 from apps.harness.tests.engines.codex.support import create_codex_session
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.subagents import TaskArgs
-from apps.plugins.skills import PluginSkillService
+from apps.plugins.services.skills import PluginSkillService
 from common.exceptions import AuthenticationError
 
 pytestmark = pytest.mark.django_db(transaction=True)

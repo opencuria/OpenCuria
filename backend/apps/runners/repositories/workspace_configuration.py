@@ -11,9 +11,9 @@ from typing import Any
 from django.db import transaction
 from django.db.models import prefetch_related_objects
 
-from apps.runners.locking import lock_runner
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import Workspace
+from apps.runners.repositories.locking import lock_runner
 from common.exceptions import NotFoundError
 
 from .image_generations import ImageGenerationRepository

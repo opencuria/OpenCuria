@@ -12,12 +12,15 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from apps.workspace_files.services.files import (
+    FileAccessError,
+    get_workspace_file_service,
+)
 from common.api_errors import api_key_permission_denied, error_status
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
 from .schemas import FileLinkOut, FileLinksIn, FileLinksOut, FileUploadIn, FileUploadOut
-from .services import FileAccessError, get_workspace_file_service
 
 workspace_file_router = Router(tags=["workspace-files"])
 _ERRORS = dict.fromkeys((400, 403, 404, 409, 413, 503), ErrorOut)

@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.plugins.skills import PluginSkillService
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
+from apps.plugins.services.skills import PluginSkillService
 from apps.scheduled_tasks.models import ScheduledTaskRun
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 
 
 class Repository:

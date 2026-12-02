@@ -16,10 +16,9 @@ from apps.credentials.models import (
     CredentialService,
     OrgCredentialServiceActivation,
 )
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
-from apps.runners.guest_os import LINUX
 from apps.runners.models.images import (
     CapturedImage,
     ImageBuildJob,
@@ -29,6 +28,7 @@ from apps.runners.models.images import (
 )
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
+from common.guest_os import LINUX
 from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 

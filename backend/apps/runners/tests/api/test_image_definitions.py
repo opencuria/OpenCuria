@@ -9,13 +9,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.accounts.models import APIKeyPermission
-from apps.runners.catalog import WINDOWS_11_ID
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
     ImageDeletionRequest,
     ImageInstance,
 )
+from apps.runners.services.catalog import WINDOWS_11_ID
 from apps.runners.tests.factories import (
     api_client,
     build_version_fields,
@@ -80,7 +80,7 @@ def _fake_lifecycle(monkeypatch, build) -> SimpleNamespace:
         activate_build_job=AsyncMock(return_value=build),
     )
     monkeypatch.setattr(
-        "apps.runners.services._runner_service",
+        "apps.runners.services.composition._runner_service",
         SimpleNamespace(image_lifecycle=lifecycle),
     )
     return lifecycle

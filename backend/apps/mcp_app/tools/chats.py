@@ -35,7 +35,7 @@ from apps.mcp_app.schema import (
     string,
     string_list,
 )
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
 

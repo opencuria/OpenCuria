@@ -17,13 +17,13 @@ django.setup()
 
 from django.core.asgi import get_asgi_application  # noqa: E402
 
-from apps.mobile_apps.gateway import app_backend_gateway  # noqa: E402
 from apps.mobile_apps.gateway_protocol import GATEWAY_PREFIX  # noqa: E402
-from apps.runners.desktop_proxy import desktop_proxy_app  # noqa: E402
-from apps.runners.frontend_socket import register_frontend_handlers  # noqa: E402
-from apps.runners.sio_server import create_sio_app  # noqa: E402
-from apps.workspace_files.http import PREFIX as FILES_PREFIX  # noqa: E402
-from apps.workspace_files.http import workspace_files_app  # noqa: E402
+from apps.mobile_apps.realtime.gateway import app_backend_gateway  # noqa: E402
+from apps.runners.realtime.desktop_proxy import desktop_proxy_app  # noqa: E402
+from apps.runners.realtime.frontend_socket import register_frontend_handlers  # noqa: E402
+from apps.runners.realtime.sio_server import create_sio_app  # noqa: E402
+from apps.workspace_files.realtime.file_links import PREFIX as FILES_PREFIX  # noqa: E402
+from apps.workspace_files.realtime.file_links import workspace_files_app  # noqa: E402
 
 django_asgi = get_asgi_application()
 sio_asgi = create_sio_app(register_frontend_handlers)
@@ -32,7 +32,7 @@ sio_asgi = create_sio_app(register_frontend_handlers)
 async def application(scope, receive, send) -> None:
     """Route API traffic; only transport infrastructure shares this lifetime."""
     if scope["type"] == "lifespan":
-        from apps.runners.reply_routing import (
+        from apps.runners.services.reply_routing import (
             start_runner_reply_relay,
             stop_runner_reply_relay,
         )
@@ -51,7 +51,6 @@ async def application(scope, receive, send) -> None:
                 await stop_runner_reply_relay()
                 await send({"type": "lifespan.shutdown.complete"})
                 return
-        return
     path = scope.get("path", "")
 
     if path.startswith("/ws/desktop/"):

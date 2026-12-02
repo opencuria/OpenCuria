@@ -10,6 +10,7 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.agents.definitions import get_agent
 from apps.harness.commit_messages.prompt import (
     MAX_DIFF_CHARS,
@@ -18,7 +19,6 @@ from apps.harness.commit_messages.prompt import (
 )
 from apps.harness.commit_messages.service import CommitMessageService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
-from apps.harness.services import ProviderConfigService
 from common.exceptions import ConflictError
 from common.utils import hash_token
 

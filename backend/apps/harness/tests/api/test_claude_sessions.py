@@ -17,7 +17,6 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.engines.connections import EngineConnectionService
 from apps.harness.engines.runs import HarnessRunService
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.engine_runs import HarnessRunStatus
 from apps.harness.models.sessions import (
     HarnessMessage,
@@ -28,6 +27,7 @@ from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Usage
 from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeAccessor
 from apps.runners.tests.factories import create_workspace
 from common.utils import generate_api_token, hash_token

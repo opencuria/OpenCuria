@@ -7,12 +7,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from apps.runners.disk_usage import parse_vm_disk_usage
 from apps.runners.models.runners import (
     Runner,
     RunnerSystemMetrics,
 )
-from apps.runners.services import RunnerService
+from apps.runners.repositories.disk_usage import parse_vm_disk_usage
+from apps.runners.services.composition import RunnerService
 from apps.runners.tests.factories import create_workspace
 from common.utils import hash_token
 

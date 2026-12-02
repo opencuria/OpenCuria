@@ -8,7 +8,6 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
-from apps.runners.locking import lock_runner
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -17,6 +16,7 @@ from apps.runners.models.images import (
 )
 from apps.runners.models.inventory import InventoryResource, InventorySnapshot
 from apps.runners.models.workspaces import LifecycleCommand, Task, Workspace
+from apps.runners.repositories.locking import lock_runner
 
 from .deletion_graph import DONE, DeletionGraphRepository
 from .image_lines import ImageLineRepository

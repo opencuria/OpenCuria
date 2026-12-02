@@ -10,9 +10,9 @@ import pytest
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import MembershipRole
-from apps.runners.desktop_tickets import redeem_desktop_ticket
 from apps.runners.enums import RunnerStatus
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
+from apps.runners.services.desktop_tickets import redeem_desktop_ticket
 from apps.runners.tests.factories import (
     api_client,
     create_member,
@@ -41,7 +41,7 @@ def desktop(workspace, monkeypatch):
     monkeypatch.setitem(
         service.session_store.state.desktops, str(workspace.id), {"computer_use": False}
     )
-    monkeypatch.setattr("apps.runners.services._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
     return service, gateway
 
 
@@ -176,9 +176,9 @@ def test_take_control_without_execution_worker_answers_unavailable(
         HarnessCommandClient,
         RemoteHarnessService,
     )
-    from apps.harness.harness_service import HarnessService
     from apps.harness.models.commands import HarnessCommand
     from apps.harness.runner_gateway import RunnerHarnessGateway
+    from apps.harness.services import HarnessService
 
     service, _ = desktop
     service._harness_gateway = RunnerHarnessGateway()

@@ -220,7 +220,7 @@ async def test_recovery_publication_preserves_a_newly_admitted_turn(
 
 
 def test_recovery_clears_only_matching_stop_intent_and_external_projections():
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.services import HarnessService
 
     service = HarnessService()
     registry = service.run_registry
@@ -267,7 +267,7 @@ def test_recovery_clears_only_matching_stop_intent_and_external_projections():
 
 
 async def test_recovery_preserves_new_admission_and_only_drops_old_projections():
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.services import HarnessService
 
     service = HarnessService()
     registry = service.run_registry
@@ -303,7 +303,7 @@ async def test_recovery_preserves_new_admission_and_only_drops_old_projections()
 
 
 async def test_recovery_never_drops_a_matching_task_or_admission_reference():
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.services import HarnessService
 
     service = HarnessService()
     registry = service.run_registry
@@ -326,7 +326,7 @@ async def test_recovery_never_drops_a_matching_task_or_admission_reference():
 async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
     monkeypatch,
 ):
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.services import HarnessService
 
     service = HarnessService()
     service._emit_frontend = AsyncMock()
@@ -360,7 +360,7 @@ async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
 
 @pytest.mark.parametrize("recovered", [False, True])
 async def test_explicit_attempt_cleanup_reconciles_only_after_confirmation(recovered):
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.services import HarnessService
     from common.exceptions import ConflictError
 
     attempt = SimpleNamespace(

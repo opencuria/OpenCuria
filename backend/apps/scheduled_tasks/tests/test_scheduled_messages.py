@@ -19,9 +19,12 @@ from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
-from apps.scheduled_tasks.messages import MISSED_ERROR, ScheduledMessageDispatcher
-from apps.scheduled_tasks.scheduler import ScheduledTaskScheduler
+from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services.messages import (
+    MISSED_ERROR,
+    ScheduledMessageDispatcher,
+)
+from apps.scheduled_tasks.services.scheduler import ScheduledTaskScheduler
 from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 

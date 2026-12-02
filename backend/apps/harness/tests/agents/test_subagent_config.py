@@ -6,9 +6,9 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
+from apps.harness.agent_settings.service import SubagentConfigService
 from apps.harness.constants import DEFAULT_MAX_DEPTH, MAX_SUBAGENT_DEPTH
 from apps.harness.models.agent_settings import SubagentConfig
-from apps.harness.services import SubagentConfigService
 from apps.harness.tests.helpers import api_client
 from apps.organizations.models import Organization
 

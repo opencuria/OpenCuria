@@ -10,16 +10,16 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.organizations.models import MembershipRole
-from apps.runners import frontend_socket, sio_server
 from apps.runners.enums import RunnerStatus, TaskStatus, TaskType
-from apps.runners.frontend_socket import _frontend_user_can_access_workspace
 from apps.runners.models.inventory import InventorySnapshot
 from apps.runners.models.runners import (
     Runner,
     RunnerSystemMetrics,
 )
+from apps.runners.realtime import frontend_socket, sio_server
+from apps.runners.realtime.frontend_socket import _frontend_user_can_access_workspace
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.operation_results import RESULT_METHODS
 from apps.runners.tests.factories import create_member, create_user, create_workspace
 from common.utils import hash_token
@@ -55,7 +55,7 @@ def runner_sio(monkeypatch, runner):
     server.emit = AsyncMock()
     server.get_session = AsyncMock(return_value={"runner_id": str(runner.id)})
     service = RunnerService(sio_server=server)
-    monkeypatch.setattr("apps.runners.services._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
     return server
 
 

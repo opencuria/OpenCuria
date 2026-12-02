@@ -12,7 +12,7 @@ from apps.credentials.models import (
     CredentialService,
     McpOAuthClientRegistration,
 )
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Organization
 from apps.plugins.models import (
     OrgPluginActivation,
@@ -21,7 +21,7 @@ from apps.plugins.models import (
     PluginMcpServer,
     WorkspacePluginActivation,
 )
-from apps.plugins.workspace_selection import WorkspacePluginService
+from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_workspace

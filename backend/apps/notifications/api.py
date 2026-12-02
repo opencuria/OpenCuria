@@ -9,6 +9,7 @@ from django.http import HttpRequest
 from ninja import Router, Status
 
 from apps.accounts.api_auth import JWTAuth
+from apps.notifications.services.devices import NotificationService
 from common.api_errors import error_status
 from common.exceptions import AuthenticationError, NotFoundError
 from common.request_context import get_organization_id
@@ -21,7 +22,6 @@ from .schemas import (
     DeviceRegistrationIn,
     PushCapabilitiesOut,
 )
-from .services import NotificationService
 
 notification_router = Router(tags=["mobile notifications"], auth=JWTAuth())
 

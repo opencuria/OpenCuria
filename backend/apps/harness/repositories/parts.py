@@ -18,7 +18,7 @@ from django.db.models.functions import Concat
 from django.utils import timezone
 
 from apps.harness.models.sessions import HarnessMessage, HarnessMessageRole, HarnessPart
-from apps.harness.repositories.part_display import (
+from apps.harness.part_display import (
     TIMELINE_TEXT_PART_TYPES,
     append_part_display,
     build_part_display,

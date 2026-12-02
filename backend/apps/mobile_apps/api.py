@@ -17,13 +17,14 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from apps.mobile_apps.services.backends import get_app_backend_service
+from apps.mobile_apps.services.published_apps import AppListing, AppManifest, AppService
 from apps.organizations.services import OrganizationService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
 
-from .backends import get_app_backend_service
 from .gateway_protocol import BACKEND_DOMAIN
 from .models import AppVersion
 from .schemas import (
@@ -35,7 +36,6 @@ from .schemas import (
     AppOut,
     AppVersionOut,
 )
-from .services import AppListing, AppManifest, AppService
 
 app_router = Router(tags=["apps"])
 

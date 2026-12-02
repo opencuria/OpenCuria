@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.harness_service import HarnessService
 from apps.harness.interactions.service import FRONTEND_EVENT_PERMISSION
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
@@ -22,6 +21,7 @@ from apps.harness.runs.timeline import (
     FRONTEND_EVENT_SUBTASK_STARTED,
     FRONTEND_EVENT_TODO,
 )
+from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import FRONTEND_EVENT_CONVERSATIONS_CHANGED
 from apps.harness.tests.fakes import FakeProvider, text_step

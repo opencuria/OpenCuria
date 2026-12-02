@@ -9,12 +9,12 @@ from typing import Literal
 from ninja import Schema
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
-from apps.runners.desktop import (
+from apps.runners.domain.desktop import (
     DEFAULT_DESKTOP_HEIGHT,
     DEFAULT_DESKTOP_WIDTH,
     validate_desktop_dimension,
 )
-from apps.runners.provisioning import validate_repository_urls
+from apps.runners.domain.provisioning import validate_repository_urls
 
 #: Operating system of an image and the workspaces started from it.
 GuestOs = Literal["linux", "windows"]

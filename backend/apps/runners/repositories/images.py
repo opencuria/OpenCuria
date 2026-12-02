@@ -12,7 +12,6 @@ from django.db.models.functions import Length
 from django.utils import timezone
 
 from apps.runners.enums import TaskStatus
-from apps.runners.locking import lock_runner
 from apps.runners.models.images import (
     ImageBuildJob,
     ImageDefinition,
@@ -21,6 +20,7 @@ from apps.runners.models.images import (
 )
 from apps.runners.models.inventory import InventoryResource
 from apps.runners.models.workspaces import Task
+from apps.runners.repositories.locking import lock_runner
 
 
 @dataclass(frozen=True)

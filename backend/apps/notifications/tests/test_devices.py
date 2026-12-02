@@ -12,7 +12,7 @@ from apps.accounts.models import User
 from apps.notifications.models import MobileDevice, PushDelivery
 from apps.notifications.policy import MAX_DEVICES_PER_MEMBER
 from apps.notifications.schemas import ActivityRegistrationIn, DeviceRegistrationIn
-from apps.notifications.services import NotificationService
+from apps.notifications.services.devices import NotificationService
 from apps.organizations.models import Membership, Organization
 from common.utils import decrypt_value
 

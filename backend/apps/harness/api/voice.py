@@ -22,8 +22,8 @@ from apps.harness.voice.schemas import (
 )
 from apps.harness.voice.service import VoiceService
 from apps.organizations.services import OrganizationService
-from apps.runners.api.common import git_error_to_response
-from apps.runners.services import get_runner_service
+from apps.runners.schemas.errors import git_error_to_response
+from apps.runners.services.composition import get_runner_service
 from common.api_errors import api_key_permission_denied
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut

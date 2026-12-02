@@ -8,16 +8,16 @@ from unittest.mock import AsyncMock
 import pytest
 
 from apps.runners.exceptions import ImageRecipeValidationError
-from apps.runners.image_recipes import (
-    powershell_literal,
-    render_init_script,
-    validate_recipe,
-)
 from apps.runners.models.images import (
     ImageDefinition,
     ImageInstance,
 )
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
+from apps.runners.services.image_recipes import (
+    powershell_literal,
+    render_init_script,
+    validate_recipe,
+)
 
 
 def recipe(base_distro: str, **fields) -> SimpleNamespace:

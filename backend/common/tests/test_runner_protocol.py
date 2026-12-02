@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from apps.harness.access import runner_files
-from apps.runners import protocol
+from apps.runners.domain import protocol
 from apps.runners.services.domains.process_state import ProcessStateService
 
 RUNNER_SRC = Path(__file__).resolve().parents[3] / "runner" / "src"

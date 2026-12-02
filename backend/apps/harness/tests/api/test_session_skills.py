@@ -10,11 +10,11 @@ import pytest
 
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.tests.fakes import FakeProvider, drop_emit, text_step
 from apps.harness.tests.helpers import api_client, attach_run_context

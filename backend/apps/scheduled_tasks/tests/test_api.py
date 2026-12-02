@@ -100,7 +100,7 @@ def test_task_endpoints_report_dispatch_state(schedule_api_setup, status):
 
 
 def test_create_list_and_pause_schedule_owner_scoped(schedule_api_setup, monkeypatch):
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.services import HarnessService
 
     monkeypatch.setattr(
         HarnessService,
@@ -152,7 +152,7 @@ def test_create_list_and_pause_schedule_owner_scoped(schedule_api_setup, monkeyp
 def test_patch_moves_schedule_to_another_owned_workspace(
     schedule_api_setup, monkeypatch
 ):
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.services import HarnessService
 
     monkeypatch.setattr(
         HarnessService,
@@ -221,7 +221,7 @@ def test_create_requires_harness_run_permission(schedule_api_setup):
 
 
 def test_history_and_missing_org_header_are_mapped(schedule_api_setup, monkeypatch):
-    from apps.harness.harness_service import HarnessService
+    from apps.harness.services import HarnessService
 
     monkeypatch.setattr(
         HarnessService,

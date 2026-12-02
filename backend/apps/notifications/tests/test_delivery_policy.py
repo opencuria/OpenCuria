@@ -13,11 +13,11 @@ import pytest
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.notifications.delivery import NotificationDelivery
 from apps.notifications.models import MobileDevice, PushDelivery
-from apps.notifications.outbox import NotificationOutbox
 from apps.notifications.proxy import DeliveryResult
-from apps.notifications.worker import NotificationWorker
+from apps.notifications.services.delivery import NotificationDelivery
+from apps.notifications.services.outbox import NotificationOutbox
+from apps.notifications.services.worker import NotificationWorker
 from apps.organizations.models import Membership, Organization
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -129,8 +129,10 @@ def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
     org, user, *_ = setup
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr("apps.notifications.worker.time.monotonic", lambda: 1000.0)
-    monkeypatch.setattr("apps.notifications.outbox.time.time", lambda: 1200.0)
+    monkeypatch.setattr(
+        "apps.notifications.services.worker.time.monotonic", lambda: 1000.0
+    )
+    monkeypatch.setattr("apps.notifications.services.outbox.time.time", lambda: 1200.0)
     devices = {}
     for name, fields in {
         "fresh": {},

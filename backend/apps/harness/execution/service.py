@@ -10,8 +10,8 @@ import uuid
 from typing import Any
 
 from apps.harness.access.runner_accessor import create_harness_accessor
-from apps.harness.harness_service import HarnessService
-from apps.runners.services import get_runner_service
+from apps.harness.services import HarnessService
+from apps.runners.services.composition import get_runner_service
 
 from .commands import RemoteHarnessService
 
@@ -57,9 +57,3 @@ def configure_execution_service(service: HarnessService) -> None:
     if _default_harness_service is not None and _default_harness_service is not service:
         raise RuntimeError("Harness service already configured in this process")
     _default_harness_service = service
-
-
-def reset_default_harness_service() -> None:
-    """Drop the process singleton (tests)."""
-    global _default_harness_service
-    _default_harness_service = None

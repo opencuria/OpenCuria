@@ -18,8 +18,8 @@ from apps.runners.models.workspaces import (
 )
 from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
-from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.operation_results import apply_result
 from common.exceptions import ConflictError

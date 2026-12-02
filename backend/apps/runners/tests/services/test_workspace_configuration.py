@@ -13,10 +13,10 @@ from apps.credentials.models import (
     CredentialService,
     OrgCredentialServiceActivation,
 )
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.plugins.models import Plugin, WorkspacePluginActivation
-from apps.plugins.repositories import WorkspacePluginActivationRepository
-from apps.plugins.services import PluginService
+from apps.plugins.repositories.plugins import WorkspacePluginActivationRepository
+from apps.plugins.services.plugins import PluginService
 from apps.runners.enums import TaskType
 from apps.runners.models.images import (
     CapturedImage,

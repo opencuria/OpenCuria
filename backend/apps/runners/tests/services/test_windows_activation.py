@@ -18,7 +18,6 @@ from apps.licensing.models import (
 )
 from apps.organizations.models import Membership, MembershipRole
 from apps.runners.enums import TaskType
-from apps.runners.guest_os import LINUX, WINDOWS
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import (
     LifecycleCommand,
@@ -29,9 +28,10 @@ from apps.runners.repositories.lifecycle import (
     WINDOWS_ACTIVATION_KEY,
     TaskRepository,
 )
-from apps.runners.services import RunnerService, get_runner_service
+from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.tests.factories import capture_version_fields, create_workspace
+from common.guest_os import LINUX, WINDOWS
 from common.utils import encrypt_value, generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 

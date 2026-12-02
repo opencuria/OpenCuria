@@ -7,6 +7,7 @@ import json
 import httpx
 import pytest
 
+from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.providers.base import (
     ChatOptions,
     LLMMessage,
@@ -22,7 +23,6 @@ from apps.harness.providers.model_ref import (
 )
 from apps.harness.providers.models_catalog import openai_compatible_models
 from apps.harness.providers.openai_compatible import OpenAICompatibleAdapter
-from apps.harness.services import ProviderConfigService
 
 
 def _completion_body(text: str = "hello", usage: dict | None = None) -> bytes:

@@ -6,7 +6,7 @@ from typing import Any
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.licensing.admission import WindowsLicenseAdmission
+from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.lifecycle import OperationRepository
 
@@ -47,7 +47,7 @@ class RecoveryService:
         finished = await stage("capture", CaptureService.tick)
         finished += await stage("recreate", RecreateService.tick)
         if finished:
-            from . import RunnerService
+            from apps.runners.services.composition import RunnerService
 
             service = RunnerService(transport)
             for result in finished:
@@ -116,7 +116,7 @@ class RecoveryService:
                     *BOOT_EVENTS,
                     "task:inject_credentials",
                 }:
-                    from apps.credentials.services import CredentialSvc
+                    from apps.credentials.services.credentials import CredentialSvc
 
                     from .domains.credential_sync import CredentialSyncService
 

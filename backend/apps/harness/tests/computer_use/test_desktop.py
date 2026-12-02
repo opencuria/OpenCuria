@@ -19,7 +19,7 @@ from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.tools.base import ToolContext, ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.bundled.computer_use import TOOL_POLICY
-from apps.plugins.runtime_snapshot import (
+from apps.plugins.services.runtime_snapshot import (
     DesktopResourceSnapshot,
     EffectivePluginSnapshot,
     PluginMcpServerSnapshot,
@@ -635,7 +635,6 @@ async def test_child_scope_opens_only_desktop_servers_with_frozen_config(
                 description="",
                 service_id=uuid4(),
                 service_slug="token",
-                service_name="Token",
             ),
         ),
     )
@@ -724,8 +723,8 @@ def _windows_accessor(world):  # type: ignore[no-untyped-def]
 
 
 def _guest_aware_plugins() -> tuple[EffectivePluginSnapshot, ...]:
-    from apps.plugins.catalog import PLAYWRIGHT_MCP_ARGS
-    from apps.plugins.runtime import GLOBAL_SERVER_GUEST_OVERRIDES
+    from apps.plugins.services.catalog import PLAYWRIGHT_MCP_ARGS
+    from apps.plugins.services.runtime import GLOBAL_SERVER_GUEST_OVERRIDES
 
     servers = {
         "computer-use": ("cua_repl", ["--stdio"]),
@@ -764,7 +763,7 @@ async def test_windows_runtime_skips_computer_use_and_runs_edge_playwright(
     desktop_workspace, monkeypatch
 ):
     """Windows: no Computer Use, Edge Playwright, no X11 env, working leases."""
-    from apps.plugins.catalog import PLAYWRIGHT_MCP_WINDOWS_ARGS
+    from apps.plugins.services.catalog import PLAYWRIGHT_MCP_WINDOWS_ARGS
 
     world = desktop_workspace
     accessor = _windows_accessor(world)

@@ -22,8 +22,8 @@ from apps.mcp_app.schema import (
     string,
     string_list,
 )
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 
 from .chat_transcripts import reply_since, wait_for_chat
 

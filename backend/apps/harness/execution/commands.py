@@ -30,8 +30,8 @@ from common.exceptions import (
 )
 
 if TYPE_CHECKING:
-    from apps.harness.harness_service import HarnessService
     from apps.harness.interactions.service import InteractionService
+    from apps.harness.services import HarnessService
 
 
 class HarnessCommandClient:

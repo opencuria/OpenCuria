@@ -132,8 +132,8 @@ async def test_deleting_a_root_tells_the_apps_built_on_the_harness(
     harness_workspace, monkeypatch
 ) -> None:
     """Consumers learn of deleted root chats, with their owner, once gone."""
-    from apps.harness.harness_service import HarnessService
     from apps.harness.mcp_client.session_host import session_hosts
+    from apps.harness.services import HarnessService
 
     org_id = harness_workspace.runner.organization_id
     root = await sync_to_async(HarnessSessionRepository.create)(

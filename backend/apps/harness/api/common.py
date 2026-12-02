@@ -12,7 +12,7 @@ from django.http import HttpRequest
 from ninja import Status
 
 from apps.organizations.services import OrganizationService
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from common.exceptions import NotFoundError
 
 

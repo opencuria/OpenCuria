@@ -10,7 +10,6 @@ from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from apps.runners.desktop_tickets import DESKTOP_TICKET_MAX_AGE_SECONDS
 from apps.runners.schemas.workspaces import (
     DesktopClipboardReadIn,
     DesktopClipboardReadOut,
@@ -25,7 +24,8 @@ from apps.runners.schemas.workspaces import (
     TerminalStartIn,
     TerminalStartOut,
 )
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
+from apps.runners.services.desktop_tickets import DESKTOP_TICKET_MAX_AGE_SECONDS
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id

@@ -29,7 +29,7 @@ from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.tests.engines.codex.support import create_codex_session
 from apps.organizations.models import Membership
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError
 
 

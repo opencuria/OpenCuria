@@ -141,7 +141,7 @@ def _discovered(name: str, namespaced: str) -> object:
 
 
 async def test_runtime_collision_first_wins_collider_closed():
-    from apps.plugins.runtime_snapshot import (
+    from apps.plugins.services.runtime_snapshot import (
         EffectivePluginSnapshot,
         PluginMcpServerSnapshot,
         PreparedPluginRuntime,
@@ -239,7 +239,7 @@ async def test_runtime_collision_first_wins_collider_closed():
 
 async def test_runtime_same_server_normalized_name_collision_skips_server(monkeypatch):
     """A normalized alias collision skips only that server and closes it."""
-    from apps.plugins.runtime_snapshot import (
+    from apps.plugins.services.runtime_snapshot import (
         EffectivePluginSnapshot,
         PluginMcpServerSnapshot,
         PreparedPluginRuntime,
@@ -574,7 +574,7 @@ def test_workspace_org_mismatch_fails_closed(db):
     from django.contrib.auth import get_user_model
 
     from apps.organizations.models import Organization
-    from apps.plugins import runtime as plugin_runtime
+    from apps.plugins.services import runtime as plugin_runtime
     from apps.runners.models.runners import Runner
     from common.utils import hash_token
 
@@ -600,12 +600,12 @@ def test_foreign_credential_attach_ignored(db, caplog):
 
     from django.contrib.auth import get_user_model
 
-    from apps.credentials.service_definitions import CredentialServiceSvc
-    from apps.credentials.services import CredentialSvc
+    from apps.credentials.services.credentials import CredentialSvc
+    from apps.credentials.services.service_definitions import CredentialServiceSvc
     from apps.organizations.models import Membership, MembershipRole, Organization
-    from apps.plugins import runtime as plugin_runtime
     from apps.plugins.models import Plugin
-    from apps.plugins.services import PluginService
+    from apps.plugins.services import runtime as plugin_runtime
+    from apps.plugins.services.plugins import PluginService
     from apps.runners.models.runners import Runner
     from common.utils import hash_token
 
@@ -663,7 +663,7 @@ def test_foreign_credential_attach_ignored(db, caplog):
     workspace.plugin_activations.create(plugin=plugin)
     # Attach a credential owned by the OTHER org directly (simulated
     # corruption bypassing attach-time guards).
-    from apps.credentials.service_definitions import CredentialServiceSvc
+    from apps.credentials.services.service_definitions import CredentialServiceSvc
 
     foreign_svc = CredentialServiceSvc().create_service(
         name="S",

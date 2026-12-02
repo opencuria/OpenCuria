@@ -85,7 +85,7 @@ DEFAULT_TIMEOUT = 60.0
 
 
 # Maps in-flight request_id -> owning accessor instance. Runner reply
-# handlers in ``apps.runners.sio_server`` route through this registry.
+# handlers in ``apps.runners.realtime.sio_server`` route through this registry.
 _ACCESSORS_BY_REQUEST: dict[str, RunnerWorkspaceAccessor] = {}
 
 
@@ -530,7 +530,7 @@ async def create_harness_accessor(
         except RunnerOfflineError as exc:
             raise RunnerAccessorError(f"{event} failed: {exc}") from exc
 
-    from apps.runners.desktop import (
+    from apps.runners.domain.desktop import (
         DEFAULT_DESKTOP_HEIGHT,
         DEFAULT_DESKTOP_WIDTH,
     )

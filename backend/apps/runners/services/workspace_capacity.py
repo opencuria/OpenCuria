@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from apps.licensing.admission import WindowsLicenseAdmission
+from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.repositories.capacity import WorkspaceCapacityRepository

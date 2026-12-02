@@ -11,6 +11,7 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
+from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.models.provider_accounts import ProviderConfig
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.chatgpt_oauth import (
@@ -18,7 +19,6 @@ from apps.harness.providers.chatgpt_oauth import (
     DeviceFlowStart,
     OAuthTokens,
 )
-from apps.harness.services import ProviderConfigService
 from apps.harness.tests.helpers import api_client
 from apps.organizations.models import Membership, MembershipRole, Organization
 from common.exceptions import NotFoundError

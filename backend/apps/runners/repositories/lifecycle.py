@@ -11,11 +11,12 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.runners.enums import TaskStatus, TaskType
-from apps.runners.locking import lock_runner
 from apps.runners.models.images import ImageBuildJob, ImageInstance, ImageRevision
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import LifecycleCommand, Task, Workspace
+from apps.runners.repositories.locking import lock_runner
 from common.exceptions import ConflictError
+from common.workspace_lifecycle import WorkspaceOperation
 
 from .images import ImageAssignmentRepository
 from .workspace_operations import (
@@ -38,14 +39,14 @@ LIFECYCLE_TYPES = {
 
 
 OPERATIONS = {
-    "create_workspace": "creating",
-    "create_workspace_from_image_instance": "creating",
-    "stop_workspace": "stopping",
-    "resume_workspace": "starting",
-    "update_workspace": "restarting",
-    "remove_workspace": "removing",
-    "create_image_instance": "capturing_image",
-    "inject_credentials": "synchronizing_credentials",
+    "create_workspace": WorkspaceOperation.CREATING,
+    "create_workspace_from_image_instance": WorkspaceOperation.CREATING,
+    "stop_workspace": WorkspaceOperation.STOPPING,
+    "resume_workspace": WorkspaceOperation.STARTING,
+    "update_workspace": WorkspaceOperation.RESTARTING,
+    "remove_workspace": WorkspaceOperation.REMOVING,
+    "create_image_instance": WorkspaceOperation.CAPTURING_IMAGE,
+    "inject_credentials": WorkspaceOperation.SYNCHRONIZING_CREDENTIALS,
 }
 
 

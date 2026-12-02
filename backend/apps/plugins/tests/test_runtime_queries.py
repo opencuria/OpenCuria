@@ -17,7 +17,7 @@ from apps.plugins.models import (
     PluginSkill,
     WorkspacePluginActivation,
 )
-from apps.plugins.runtime import (
+from apps.plugins.services.runtime import (
     build_workspace_plugin_snapshot,
 )
 from apps.runners.models.runners import Runner

@@ -29,7 +29,7 @@ from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_workspace
-from apps.workspace_files import services as file_services
+from apps.workspace_files.services import files as file_services
 from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -191,7 +191,7 @@ async def asgi_call(
     disconnect_after: int | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
     """Run one request through the ASGI file transport."""
-    from apps.workspace_files.http import workspace_files_app
+    from apps.workspace_files.realtime.file_links import workspace_files_app
 
     path, _, query = url.partition("?")
     scope = {

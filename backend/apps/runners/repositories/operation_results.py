@@ -11,9 +11,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.runners.locking import lock_runner
 from apps.runners.models.images import ImageBuildJob, ImageInstance
 from apps.runners.models.workspaces import LifecycleCommand, Task, Workspace
+from apps.runners.repositories.locking import lock_runner
 
 from .lifecycle import OperationRepository, TaskRepository
 

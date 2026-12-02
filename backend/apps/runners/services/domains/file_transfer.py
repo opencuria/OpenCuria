@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from apps.runners.protocol import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
+from apps.runners.domain.protocol import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
 from common import realtime
 
 if TYPE_CHECKING:

@@ -9,16 +9,10 @@ from django.core.management.sql import emit_post_migrate_signal
 from django.db import DEFAULT_DB_ALIAS
 from django.forms.models import model_to_dict
 
-from apps.credentials.catalog import NOTION_OAUTH_SERVICE_ID
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
+from apps.credentials.services.catalog import NOTION_OAUTH_SERVICE_ID
 from apps.organizations.models import Organization
 from apps.plugins.bundled import computer_use
-from apps.plugins.catalog import (
-    NOTION_PLUGIN_ID,
-    OPENCURIA_PLUGIN_ID,
-    PLAYWRIGHT_MCP_ARGS,
-    PLAYWRIGHT_PLUGIN_ID,
-)
 from apps.plugins.models import (
     OrgPluginActivation,
     Plugin,
@@ -26,11 +20,17 @@ from apps.plugins.models import (
     PluginMcpServer,
     PluginSkill,
 )
-from apps.runners.catalog import UBUNTU_24_04_ID, WINDOWS_11_ID
+from apps.plugins.services.catalog import (
+    NOTION_PLUGIN_ID,
+    OPENCURIA_PLUGIN_ID,
+    PLAYWRIGHT_MCP_ARGS,
+    PLAYWRIGHT_PLUGIN_ID,
+)
 from apps.runners.models.images import (
     ImageDefinition,
     ImageRevision,
 )
+from apps.runners.services.catalog import UBUNTU_24_04_ID, WINDOWS_11_ID
 
 pytestmark = pytest.mark.django_db
 

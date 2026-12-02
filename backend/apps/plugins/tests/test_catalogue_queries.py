@@ -14,7 +14,7 @@ from apps.plugins.models import (
     PluginMcpServer,
     PluginSkill,
 )
-from apps.plugins.services import PluginService
+from apps.plugins.services.plugins import PluginService
 
 
 @pytest.fixture

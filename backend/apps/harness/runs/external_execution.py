@@ -24,7 +24,7 @@ from apps.harness.repositories.engine_transcripts import (
     HarnessEngineRepository,
 )
 from apps.harness.runs.timeline import tail_remainder
-from apps.plugins.skills import PluginSkillService
+from apps.plugins.services.skills import PluginSkillService
 from common.exceptions import ConflictError
 
 if TYPE_CHECKING:
@@ -35,7 +35,7 @@ from apps.harness.permissions.service import PermissionService
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
 
-log = structlog.get_logger("apps.harness.harness_service")
+log = structlog.get_logger("apps.harness.services")
 
 
 def _cli_total_cost_update(result: Any) -> dict[str, float] | None:
@@ -143,7 +143,7 @@ async def execute_external_run(
             session.workspace_id, organization_id
         )
         tools = default_tool_registry(guest_of(accessor))
-        from apps.harness.services import ComputerUseConfigService
+        from apps.harness.agent_settings.service import ComputerUseConfigService
 
         computer_options = await sync_to_async(
             ComputerUseConfigService().get_or_default

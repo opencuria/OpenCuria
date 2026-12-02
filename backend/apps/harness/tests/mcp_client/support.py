@@ -10,7 +10,7 @@ import anyio
 import anyio.lowlevel
 
 from apps.harness.mcp_client.connection import McpServerConnection
-from apps.plugins.runtime_snapshot import (
+from apps.plugins.services.runtime_snapshot import (
     EffectivePluginSnapshot,
     PluginMcpServerSnapshot,
     PreparedPluginRuntime,

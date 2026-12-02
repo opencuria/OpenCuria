@@ -5,14 +5,14 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from apps.credentials.services import CredentialSvc
-from apps.licensing.admission import WindowsLicenseAdmission
-from apps.plugins.workspace_selection import (
+from apps.credentials.services.credentials import CredentialSvc
+from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.plugins.services.workspace_selection import (
     PluginSelectionError,
     WorkspacePluginService,
 )
+from apps.runners.domain.provisioning import disk_size_for
 from apps.runners.enums import TaskType
-from apps.runners.provisioning import disk_size_for
 from apps.runners.repositories.lifecycle import TaskRepository
 from apps.runners.repositories.workspace_configuration import (
     WorkspaceConfigurationRepository,

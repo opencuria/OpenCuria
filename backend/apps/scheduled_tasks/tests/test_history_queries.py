@@ -18,8 +18,8 @@ from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from apps.scheduled_tasks.api import _run_out
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-from apps.scheduled_tasks.repositories import ScheduledTaskRepository
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 
 
 @pytest.fixture

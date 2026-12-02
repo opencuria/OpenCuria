@@ -17,7 +17,6 @@ import pytest
 
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.harness_service import HarnessService
 from apps.harness.mcp_client.discovery import McpTool
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.service import PermissionService
@@ -27,6 +26,7 @@ from apps.harness.providers.base import (
     ToolSchema,
     Usage,
 )
+from apps.harness.services import HarnessService
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext, ToolRegistry, ToolResult
 
@@ -295,7 +295,7 @@ async def test_harness_service_mcp_missing_credentials_fail_run(harness_workspac
         skipped: list[dict] = []
 
         async def setup(self, **kwargs):  # type: ignore[no-untyped-def]
-            from apps.plugins.runtime import PluginCredentialConfigError
+            from apps.plugins.services.runtime import PluginCredentialConfigError
 
             raise PluginCredentialConfigError("missing required credential 'api_key'")
 

@@ -6,7 +6,7 @@ import uuid
 from typing import Any
 
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from common.exceptions import ConflictError
 
 from .base import (

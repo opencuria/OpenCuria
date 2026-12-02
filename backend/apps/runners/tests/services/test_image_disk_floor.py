@@ -22,8 +22,8 @@ from apps.runners.repositories.image_generations import (
 )
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
-from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from apps.runners.tests.support import has_busy_agent, scan

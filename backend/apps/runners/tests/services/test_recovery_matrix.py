@@ -21,7 +21,7 @@ from apps.runners.repositories.lifecycle import (
     OperationRepository,
     TaskRepository,
 )
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.tests.factories import (

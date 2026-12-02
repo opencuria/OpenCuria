@@ -8,7 +8,6 @@ import uuid
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.harness_service import HarnessService
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionAllowlist, PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
@@ -16,6 +15,7 @@ from apps.harness.permissions.scopes import permission_scope
 from apps.harness.permissions.service import PermissionService
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.services import HarnessService
 
 
 def _service() -> PermissionService:

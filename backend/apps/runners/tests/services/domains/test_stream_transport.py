@@ -9,8 +9,8 @@ import socketio
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.harness.access import runner_streams
-from apps.runners import sio_server
-from apps.runners.services import RunnerService
+from apps.runners.realtime import sio_server
+from apps.runners.services.composition import RunnerService
 
 
 @pytest.mark.django_db(transaction=True)
@@ -64,7 +64,7 @@ async def test_stream_output_ack_rejects_unknown_connection(
     server = socketio.AsyncServer(async_mode="asgi")
     sio_server._register_event_handlers(server)
     server.get_session = AsyncMock(return_value={"runner_id": str(runner.id)})
-    monkeypatch.setattr("apps.runners.services._runner_service", RunnerService())
+    monkeypatch.setattr("apps.runners.services.composition._runner_service", RunnerService())
     result = await server.handlers["/"]["workspace:stream_output"](
         runner.sid,
         {

@@ -10,15 +10,15 @@ from ninja import NinjaAPI
 
 from apps.accounts.api import auth_router
 from apps.accounts.api_auth import APIKeyBearer, APIKeyInHeader, JWTAuth
-from apps.credentials.api import (
+from apps.credentials.api.credentials import (
     credential_router,
     credential_service_router,
     org_credential_service_router,
 )
-from apps.credentials.oauth.api import (
+from apps.credentials.api.oauth import (
     callback as mcp_oauth_callback,
 )
-from apps.credentials.oauth.api import credential_oauth_router, service_oauth_router
+from apps.credentials.api.oauth import credential_oauth_router, service_oauth_router
 from apps.harness.api.commit_messages import commit_message_router
 from apps.harness.api.conversations import conversation_router
 from apps.harness.api.engines import engines_router
@@ -30,8 +30,8 @@ from apps.harness.api.voice import voice_router, voice_settings_router
 from apps.licensing.api import licensing_router
 from apps.mobile_apps.api import app_router
 from apps.notifications.api import notification_router
-from apps.organizations.api import org_router
-from apps.organizations.member_profile_api import member_profile_router
+from apps.organizations.api.member_profile import member_profile_router
+from apps.organizations.api.organizations import org_router
 from apps.plugins.api import plugin_router, skill_router
 from apps.runners.api.git import git_router
 from apps.runners.api.image_definitions import image_definition_router

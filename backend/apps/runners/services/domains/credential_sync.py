@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from apps.credentials.services import CredentialSvc, ResolvedCredentials
+from apps.credentials.services.credentials import CredentialSvc, ResolvedCredentials
 from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.services.runner_diagnostics import failure_message

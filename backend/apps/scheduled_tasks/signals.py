@@ -7,8 +7,7 @@ import uuid
 from django.dispatch import receiver
 
 from apps.harness.runs.events import assistant_run_finished
-
-from .services import ScheduledTaskService
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 
 
 @receiver(assistant_run_finished)

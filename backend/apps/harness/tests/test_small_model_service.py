@@ -10,7 +10,9 @@ from unittest.mock import Mock
 
 import pytest
 
+from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.native.small_model import build_small_model_runner
 from apps.harness.provider_accounts.resolver import (
     AccountBoundAdapter,
     StaticModelResolver,
@@ -22,8 +24,6 @@ from apps.harness.providers.base import (
     ProviderAdapter,
     ToolSchema,
 )
-from apps.harness.services import ProviderConfigService
-from apps.harness.small_model_service import build_small_model_runner
 from apps.organizations.models import Organization
 
 pytestmark = pytest.mark.django_db(transaction=True)

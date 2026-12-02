@@ -16,6 +16,7 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.access.runner_accessor import create_harness_accessor
+from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.provider_accounts.validation import provider_private_hosts
 from apps.harness.providers.base import ChatOptions, LLMMessage
@@ -25,8 +26,7 @@ from apps.harness.repositories.agent_settings import (
     AgentConfigRepository,
     ProviderConfigRepository,
 )
-from apps.harness.services import ProviderConfigService
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from common.exceptions import ConflictError
 
 from .provider import VoiceAccount, VoiceProvider

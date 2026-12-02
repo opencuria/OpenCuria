@@ -7,8 +7,8 @@ from typing import Any
 
 import structlog
 
-from apps.plugins import runtime as plugin_runtime
-from apps.plugins.runtime_snapshot import (
+from apps.plugins.services import runtime as plugin_runtime
+from apps.plugins.services.runtime_snapshot import (
     McpServerUnavailableError,
     PreparedPluginRuntime,
 )

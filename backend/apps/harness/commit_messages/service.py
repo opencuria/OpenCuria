@@ -6,9 +6,9 @@ import uuid
 from collections.abc import Callable
 
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.native.small_model import build_small_model_runner
 from apps.harness.providers.base import ProviderAdapter
-from apps.harness.small_model_service import build_small_model_runner
-from apps.runners.services import RunnerService, get_runner_service
+from apps.runners.services.composition import RunnerService, get_runner_service
 from common.exceptions import ConflictError
 
 from .prompt import (

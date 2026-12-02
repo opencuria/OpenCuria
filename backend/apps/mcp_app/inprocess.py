@@ -20,7 +20,7 @@ from mcp.shared.memory import create_client_server_memory_streams
 
 from apps.harness.mcp_client.builtin import BuiltinServer
 from apps.organizations.services import OrganizationService
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 
 from .context import ContextError, ToolContext
 from .server import approval_reason, create_mcp_server

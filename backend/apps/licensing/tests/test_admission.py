@@ -14,7 +14,6 @@ from apps.licensing.models import (
     WindowsWorkspaceLicense,
 )
 from apps.licensing.tests.factories import create, image, product_key, settle, start
-from apps.runners.guest_os import LINUX
 from apps.runners.models.workspaces import (
     Task,
     Workspace,
@@ -22,6 +21,7 @@ from apps.runners.models.workspaces import (
 from apps.runners.services.recreate import RecreateService
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError
+from common.guest_os import LINUX
 from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db

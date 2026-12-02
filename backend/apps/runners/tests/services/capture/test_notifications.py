@@ -7,7 +7,7 @@ import pytest
 from asgiref.sync import async_to_sync
 from django.db import transaction
 
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
@@ -176,7 +176,7 @@ def test_deadline_intervention_tick_and_recovery_flags(
             assert CaptureService.tick() == []
             raise RuntimeError("notification probe")
     monkeypatch.setattr(
-        "apps.runners.services.RunnerService", lambda transport: service
+        "apps.runners.services.composition.RunnerService", lambda transport: service
     )
     async_to_sync(RecoveryService().tick)(sio_mock)
     assert CaptureService.tick() == []
@@ -210,7 +210,7 @@ def test_completed_duplicate_ticks_notify_exactly_once(
         size_bytes=123,
     )
     monkeypatch.setattr(
-        "apps.runners.services.RunnerService", lambda transport: service
+        "apps.runners.services.composition.RunnerService", lambda transport: service
     )
     async_to_sync(RecoveryService().tick)(sio_mock)
     assert CaptureRequest.objects.get(workspace=workspace).phase == "completed"

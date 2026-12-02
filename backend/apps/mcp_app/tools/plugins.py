@@ -17,9 +17,9 @@ from apps.mcp_app.errors import ToolError
 from apps.mcp_app.registry import ToolSpec, registrar
 from apps.mcp_app.results import compact, paginate, preview
 from apps.mcp_app.schema import OFFSET, array, boolean, enum, limit, obj, string
-from apps.plugins.services import PluginService
-from apps.plugins.workspace_selection import WorkspacePluginService
-from apps.runners.services import get_runner_service
+from apps.plugins.services.plugins import PluginService
+from apps.plugins.services.workspace_selection import WorkspacePluginService
+from apps.runners.services.composition import get_runner_service
 
 from .plugin_payloads import plugin_components, plugin_details, plugin_summary
 

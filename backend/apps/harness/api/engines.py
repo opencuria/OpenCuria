@@ -9,12 +9,9 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
-from apps.harness.engines.schemas import (
-    EngineModelOut,
-    HarnessEngineOut,
-    engine_model_to_out,
-)
+from apps.harness.engines.schemas import EngineModelOut, HarnessEngineOut
 from apps.harness.engines.service import EngineCatalogService
+from apps.harness.presenters import engine_model_to_out
 from apps.organizations.services import OrganizationService
 from common.api_errors import api_key_permission_denied
 from common.exceptions import AuthenticationError, NotFoundError

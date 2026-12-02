@@ -16,13 +16,13 @@ from apps.credentials.models import (
     CredentialService,
     OrgCredentialServiceActivation,
 )
-from apps.credentials.services import CredentialSvc, ResolvedCredentials
+from apps.credentials.services.credentials import CredentialSvc, ResolvedCredentials
 from apps.runners.enums import TaskType
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import LifecycleCommand, Task
 from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
-from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.tests.factories import create_env_credential, create_workspace

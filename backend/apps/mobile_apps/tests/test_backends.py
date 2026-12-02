@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import pytest
 
 from apps.harness.access.base import ExecResult
-from apps.mobile_apps import backends
-from apps.mobile_apps.backends import AppBackendService, BackendError
 from apps.mobile_apps.gateway_protocol import BackendAddress
 from apps.mobile_apps.models import App
+from apps.mobile_apps.services import backends
+from apps.mobile_apps.services.backends import AppBackendService, BackendError
 from apps.runners.repositories.workspaces import WorkspaceLaunchState
 from common.exceptions import ConflictError, NotFoundError
 

@@ -1,7 +1,4 @@
-"""Request/response schemas and DTO mappers for the harness engine adapters.
-
-Pure mapping for the REST router (``engines/api.py``).
-"""
+"""Response schemas of the harness engine router (``apps.harness.api.engines``)."""
 
 from __future__ import annotations
 
@@ -30,17 +27,3 @@ class EngineModelOut(Schema):
     supports_tools: bool = False
     context_length: int = 0
     max_output_tokens: int = 0
-
-
-def engine_model_to_out(model) -> EngineModelOut:  # type: ignore[no-untyped-def]
-    """Convert the shared provider-model shape into this engine's API schema."""
-    return EngineModelOut(
-        id=model.id,
-        name=model.name,
-        provider=model.provider,
-        reasoning_efforts=list(model.reasoning_efforts),
-        default_effort=model.default_effort,
-        supports_tools=model.supports_tools,
-        context_length=model.context_length,
-        max_output_tokens=model.max_output_tokens,
-    )

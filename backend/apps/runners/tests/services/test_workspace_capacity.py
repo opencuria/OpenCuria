@@ -157,7 +157,7 @@ def test_unknown_create_outcome_keeps_capacity_until_resolved(runner, user):
         create(runner, user)
     assert Workspace.objects.count() == 1
 
-    from apps.runners.services import RunnerService
+    from apps.runners.services.composition import RunnerService
     from apps.runners.services.disposition import DispositionService
     from apps.runners.tests.support import evidence
 
@@ -293,7 +293,7 @@ def test_create_uses_current_runner_resource_limits_under_lock(runner, user, dim
 @pytest.mark.parametrize("dimension", ["vcpus", "memory_mb", "disk_size_gb"])
 def test_failed_guest_resource_reservation(runner, user, observed, dimension):
     """Workflow failure does not imply that its preserved VM bytes disappeared."""
-    from apps.runners.services import RunnerService
+    from apps.runners.services.composition import RunnerService
     from apps.runners.services.disposition import DispositionService
     from apps.runners.tests.support import evidence
 
@@ -403,7 +403,7 @@ def test_new_attempt_does_not_inherit_absence_proof(runner, workspace, user):
 def test_terminal_result_records_runtime_evidence(
     runner, workspace, user, kind, event, details, expected
 ):
-    from apps.runners.services import RunnerService
+    from apps.runners.services.composition import RunnerService
     from apps.runners.services.operation_results import apply_result
 
     task = TaskRepository.create(

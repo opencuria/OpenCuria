@@ -272,7 +272,7 @@ async def test_clone_with_missing_plugin_credentials_rolls_back_everything(
         Plugin,
         PluginCredentialRequirement,
     )
-    from apps.plugins.workspace_selection import PluginSelectionError
+    from apps.plugins.services.workspace_selection import PluginSelectionError
 
     organization = runner.organization
     required = CredentialService.objects.create(

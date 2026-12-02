@@ -7,6 +7,7 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from apps.harness.presenters import computer_use_config_to_out, provider_config_to_out
 from apps.harness.schemas import (
     AgentConfigOut,
     AgentConfigSaveIn,
@@ -18,8 +19,6 @@ from apps.harness.schemas import (
     RecentModelSaveIn,
     SubagentConfigIn,
     SubagentConfigOut,
-    computer_use_config_to_out,
-    provider_config_to_out,
 )
 from apps.organizations.services import OrganizationService
 from common.api_errors import api_key_permission_denied
@@ -67,7 +66,7 @@ def list_recent_models(request: HttpRequest):
     try:
         org_id = get_organization_id(request)
         OrganizationService().require_membership(request.user, org_id)
-        from apps.harness.services import RecentModelService
+        from apps.harness.agent_settings.service import RecentModelService
 
         rows = RecentModelService().list_for_user(org_id, request.user.id)
         return Status(200, [_recent_model_to_out(row) for row in rows])
@@ -89,7 +88,7 @@ def save_recent_model(request: HttpRequest, payload: RecentModelSaveIn):
     try:
         org_id = get_organization_id(request)
         OrganizationService().require_membership(request.user, org_id)
-        from apps.harness.services import RecentModelService
+        from apps.harness.agent_settings.service import RecentModelService
 
         model_id = (payload.model or "").strip()
         if not model_id:
@@ -129,7 +128,7 @@ def list_org_agent_configs(request: HttpRequest):
     try:
         org_id = get_organization_id(request)
         OrganizationService().require_membership(request.user, org_id)
-        from apps.harness.services import AgentConfigService
+        from apps.harness.agent_settings.service import AgentConfigService
 
         rows = AgentConfigService().list_configs(org_id)
         return Status(200, [_agent_config_to_out(row) for row in rows])
@@ -152,7 +151,7 @@ def save_org_agent_configs(request: HttpRequest, payload: AgentConfigSaveIn):
         org_id = get_organization_id(request)
         if denied := common.org_admin_denied(request, org_id):
             return denied
-        from apps.harness.services import AgentConfigService
+        from apps.harness.agent_settings.service import AgentConfigService
 
         rows = AgentConfigService().save_configs(
             org_id,
@@ -179,7 +178,7 @@ def get_org_subagent_config(request: HttpRequest):
     try:
         org_id = get_organization_id(request)
         OrganizationService().require_membership(request.user, org_id)
-        from apps.harness.services import SubagentConfigService
+        from apps.harness.agent_settings.service import SubagentConfigService
 
         return Status(
             200, SubagentConfigOut(**SubagentConfigService().get_or_default(org_id))
@@ -203,7 +202,7 @@ def save_org_subagent_config(request: HttpRequest, payload: SubagentConfigIn):
         org_id = get_organization_id(request)
         if denied := common.org_admin_denied(request, org_id):
             return denied
-        from apps.harness.services import SubagentConfigService
+        from apps.harness.agent_settings.service import SubagentConfigService
 
         return Status(
             200,
@@ -231,7 +230,7 @@ def get_org_computer_use_config(request: HttpRequest):
     try:
         org_id = get_organization_id(request)
         OrganizationService().require_membership(request.user, org_id)
-        from apps.harness.services import ComputerUseConfigService
+        from apps.harness.agent_settings.service import ComputerUseConfigService
 
         return Status(
             200,
@@ -258,7 +257,7 @@ def save_org_computer_use_config(request: HttpRequest, payload: ComputerUseConfi
         org_id = get_organization_id(request)
         if denied := common.org_admin_denied(request, org_id):
             return denied
-        from apps.harness.services import ComputerUseConfigService
+        from apps.harness.agent_settings.service import ComputerUseConfigService
 
         # Partial payloads merge: only explicitly sent fields are updated.
         row = ComputerUseConfigService().save_config(
@@ -285,7 +284,7 @@ def get_org_provider_config(request: HttpRequest):
     try:
         org_id = get_organization_id(request)
         OrganizationService().require_membership(request.user, org_id)
-        from apps.harness.services import ProviderConfigService
+        from apps.harness.agent_settings.service import ProviderConfigService
 
         return Status(
             200, provider_config_to_out(ProviderConfigService().find_config(org_id))
@@ -312,7 +311,7 @@ def save_org_provider_config(request: HttpRequest, payload: ProviderConfigIn):
         org_id = get_organization_id(request)
         if denied := common.org_admin_denied(request, org_id):
             return denied
-        from apps.harness.services import ProviderConfigService
+        from apps.harness.agent_settings.service import ProviderConfigService
 
         config = ProviderConfigService().save_config(
             organization_id=org_id, **payload.model_dump()

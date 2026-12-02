@@ -92,8 +92,8 @@ async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_mod
 ):
     from asgiref.sync import sync_to_async
 
-    from apps.harness.harness_service import HarnessService
     from apps.harness.repositories.sessions import HarnessSessionRepository
+    from apps.harness.services import HarnessService
     from apps.harness.tests.fakes import FakeProvider
     from apps.harness.tests.helpers import create_session
 

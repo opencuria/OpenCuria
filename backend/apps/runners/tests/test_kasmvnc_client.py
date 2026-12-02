@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from apps.runners import kasmvnc_client
+from apps.runners.realtime import kasmvnc_client
 
 
 def test_manifest_lists_only_typed_runtime_files():
@@ -23,7 +23,7 @@ def test_manifest_lists_only_typed_runtime_files():
 def test_manifest_matches_the_kasmvnc_release_installed_in_desktop_images():
     """Regenerate the manifest with scripts/kasmvnc_client_manifest.py on upgrade."""
     recipe = (
-        Path(kasmvnc_client.__file__).parent / "scripts" / "qemu_desktop_session.sh"
+        Path(kasmvnc_client.__file__).parents[1] / "scripts" / "qemu_desktop_session.sh"
     ).read_text()
     versions = set(re.findall(r"KasmVNC/releases/download/v([\d.]+)/", recipe))
 

@@ -17,7 +17,7 @@ from apps.credentials.models import (
     McpOAuthClientRegistration,
     OrgCredentialServiceActivation,
 )
-from apps.credentials.repositories import CredentialServiceRepository
+from apps.credentials.repositories.credentials import CredentialServiceRepository
 
 
 def _lock_queryset_self(query: QuerySet) -> QuerySet:

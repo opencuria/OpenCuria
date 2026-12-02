@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from apps.runners.guest_os import WINDOWS, guest_minimums, normalize_guest_os
+from apps.runners.domain.guest_os import guest_minimums
 from common.exceptions import ConflictError
+from common.guest_os import WINDOWS, normalize_guest_os
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner

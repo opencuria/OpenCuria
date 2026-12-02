@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from apps.mobile_apps.listening_ports import LISTENING_COMMAND, parse_listening
+from apps.mobile_apps.services.listening_ports import LISTENING_COMMAND, parse_listening
 
 SS = """\
 LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=501,fd=14))

@@ -13,7 +13,7 @@ from apps.harness.access.base import (
     WorkspaceAccessor,
     validate_harness_env,
 )
-from apps.plugins.skill_documents import (
+from apps.plugins.services.skill_documents import (
     parse_skill_markdown,
     render_skill_markdown,
     skill_identifier,

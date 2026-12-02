@@ -9,13 +9,13 @@ from unittest.mock import AsyncMock
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.harness_service import HarnessService
+from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.providers.base import Delta, ProviderAdapter
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.finalization import RunFinalization
-from apps.harness.services import ProviderConfigService
+from apps.harness.services import HarnessService
 from apps.harness.sessions.metadata import (
     SessionMetadataService,
     title_from_prompt,

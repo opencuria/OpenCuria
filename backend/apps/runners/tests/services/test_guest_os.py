@@ -9,15 +9,14 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.accounts.models import APIKeyPermission
-from apps.runners.guest_os import LINUX, WINDOWS
 from apps.runners.models.images import CapturedImage, ImageDefinition, ImageInstance
 from apps.runners.models.workspaces import LifecycleCommand, Workspace
 from apps.runners.repositories.image_generations import (
     ImageGenerationRepository as Generations,
 )
 from apps.runners.repositories.lifecycle import OperationRepository
-from apps.runners.services import RunnerService
 from apps.runners.services.capture import CaptureService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.tests.factories import (
@@ -29,6 +28,7 @@ from apps.runners.tests.factories import (
 )
 from apps.runners.tests.support import has_busy_agent
 from common.exceptions import ConflictError
+from common.guest_os import LINUX, WINDOWS
 from common.workspace_lifecycle import WorkspaceStatus
 
 

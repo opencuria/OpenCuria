@@ -11,11 +11,11 @@ from collections.abc import Callable
 
 import structlog
 
-from apps.licensing.admission import WindowsLicenseAdmission
+from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.runners.domain.provisioning import disk_size_for, provisioning_command
 from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import Task, Workspace, WorkspaceRecreateRequest
-from apps.runners.provisioning import disk_size_for, provisioning_command
 from apps.runners.repositories.image_lines import ImageLineRepository
 from apps.runners.repositories.recreate import RecreateRepository
 from apps.runners.repositories.workspace_operations import (

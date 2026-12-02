@@ -8,7 +8,7 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from apps.accounts.models import APIKeyPermission
-from apps.licensing.admission import WindowsLicenseAdmission
+from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.organizations.services import OrganizationService
 from apps.runners.repositories.disposition import (
     DispositionRepository,

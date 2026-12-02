@@ -20,7 +20,6 @@ from apps.harness.execution.commands import (
     RemoteHarnessService,
 )
 from apps.harness.execution.worker import ExecutionWorker
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.commands import (
     EXECUTION_HEARTBEAT_TTL_SECONDS,
     HarnessCommand,
@@ -32,6 +31,7 @@ from apps.harness.repositories.commands import (
 from apps.harness.repositories.commands import (
     HarnessCommandRepository as Commands,
 )
+from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeProvider
 from apps.harness.tests.helpers import create_session
 from common.exceptions import NotFoundError, ServiceUnavailableError

@@ -6,7 +6,7 @@ import pytest
 
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts.service import WorkspaceAccountRequiredError
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError
 
 CLAUDE_RESOLVE = "apps.harness.engines.connections.EngineConnectionService.resolve"

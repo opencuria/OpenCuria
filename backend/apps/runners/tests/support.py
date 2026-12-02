@@ -13,9 +13,8 @@ import pytest
 from django.db import connection, connections, transaction
 from django.utils import timezone
 
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.runners.enums import TaskType
-from apps.runners.locking import lock_runner
 from apps.runners.models.images import ImageDefinition, ImageInstance
 from apps.runners.models.inventory import InventorySnapshot
 from apps.runners.models.runners import Runner
@@ -28,6 +27,7 @@ from apps.runners.repositories.deletion import DeletionRepository
 from apps.runners.repositories.image_generations import ImageGenerationRepository
 from apps.runners.repositories.inventory import InventoryRepository
 from apps.runners.repositories.lifecycle import OperationRepository
+from apps.runners.repositories.locking import lock_runner
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.infra.harness_gateway import get_harness_gateway
 from apps.runners.services.operation_results import apply_result

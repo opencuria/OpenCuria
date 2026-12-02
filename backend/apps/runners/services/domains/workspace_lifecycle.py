@@ -11,15 +11,15 @@ from typing import TYPE_CHECKING
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.licensing.admission import WindowsLicenseAdmission
-from apps.runners.desktop import validate_desktop_geometry
+from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.runners.domain.desktop import validate_desktop_geometry
+from apps.runners.domain.provisioning import disk_size_for
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import (
     RunnerOfflineError,
     WorkspaceNotFoundError,
     WorkspaceStateError,
 )
-from apps.runners.provisioning import disk_size_for
 from apps.runners.services.qemu_resources import (
     resolve_qemu_resources,
     validate_runner_qemu_limits,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.provider_accounts.resolver import (
@@ -11,7 +12,6 @@ from apps.harness.provider_accounts.resolver import (
     StaticModelResolver,
 )
 from apps.harness.providers.openrouter import OpenRouterAdapter
-from apps.harness.services import ProviderConfigService
 from apps.harness.tests.fakes import FakeProvider, text_step
 
 

@@ -16,7 +16,7 @@ from apps.harness.access.runner_accessor import (
     RunnerWorkspaceAccessor,
     create_harness_accessor,
 )
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.domains.file_transfer import FileTransferService
 
 pytestmark = pytest.mark.django_db
@@ -144,12 +144,12 @@ def runner_interface(monkeypatch, tmp_path: Path):
 @pytest.fixture
 def artifact_reply(runner, monkeypatch):
     """The backend's registered artifact reply handler for ``runner``'s session."""
-    import apps.runners.sio_server as sio_server
+    import apps.runners.realtime.sio_server as sio_server
 
     service = RunnerService()
     sio = sio_server.socketio.AsyncServer(async_mode="asgi")
     sio_server._register_event_handlers(sio)
-    monkeypatch.setattr("apps.runners.services._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
     monkeypatch.setattr(
         sio, "get_session", AsyncMock(return_value={"runner_id": str(runner.id)})
     )

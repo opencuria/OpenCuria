@@ -9,7 +9,7 @@ import pytest
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
-from apps.plugins.services import PluginService
+from apps.plugins.services.plugins import PluginService
 from apps.runners.models.workspaces import Workspace
 from common.exceptions import ConflictError
 

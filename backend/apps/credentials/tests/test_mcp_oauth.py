@@ -32,13 +32,13 @@ from apps.credentials.oauth.discovery import _post_registration, discover
 from apps.credentials.oauth.flow import start_flow
 from apps.credentials.oauth.repositories import McpOAuthRepository
 from apps.credentials.oauth.tokens import McpOAuthHTTPAuth
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.plugins.models import Plugin, PluginCredentialRequirement, PluginMcpServer
-from apps.plugins.services import PluginService
-from apps.plugins.workspace_selection import WorkspacePluginService
+from apps.plugins.services.plugins import PluginService
+from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.models.runners import Runner
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.tests.factories import api_headers, create_workspace
 from common import public_egress
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
@@ -861,8 +861,8 @@ def test_disconnect_preserves_attachment_and_allows_workspace_detach(context):
         credentials=[credential],
         plugin_ids=[plugin.id],
     )
-    from apps.credentials.deletion_guards import collect_deletion_blockers
     from apps.credentials.oauth.tokens import disconnect_credential
+    from apps.credentials.services.deletion_guards import collect_deletion_blockers
 
     assert disconnect_credential(credential.id)
     credential.refresh_from_db()

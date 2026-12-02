@@ -1,7 +1,7 @@
 """Harness implementation of the runners ``HarnessGateway`` port.
 
 Registered from :meth:`HarnessConfig.ready`, so the runner service reaches
-harness accessors and sessions without importing ``apps.harness``.
+harness accessors and session activity without importing ``apps.harness``.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 
 from apps.harness.execution.service import get_harness_service
 from apps.harness.mcp_client.session_host import session_hosts
-from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.sessions.activity import WorkspaceSessionActivity
 from apps.runners.exceptions import HarnessActionError
 
 from .access import runner_accessor, runner_streams
@@ -71,17 +71,15 @@ class RunnerHarnessGateway:
 
     def has_busy_computeruse_session(self, workspace_id: uuid.UUID) -> bool:
         """Return True when a computer-use session is busy in the workspace."""
-        return bool(
-            HarnessSessionRepository.list_busy_computeruse_for_workspace(workspace_id)
-        )
+        return WorkspaceSessionActivity.has_busy_computeruse_session(workspace_id)
 
     def has_busy_session(self, workspace_id: uuid.UUID) -> bool:
         """Return True when any agent session in the workspace is busy."""
-        return HarnessSessionRepository.has_busy_for_workspace(workspace_id)
+        return WorkspaceSessionActivity.has_busy_session(workspace_id)
 
     def busy_workspace_ids(self, workspace_ids: list[uuid.UUID]) -> set[uuid.UUID]:
         """Return requested workspaces with busy sessions in one batch."""
-        return HarnessSessionRepository.busy_workspace_ids(workspace_ids)
+        return WorkspaceSessionActivity.busy_workspace_ids(workspace_ids)
 
     async def abort_busy_computeruse(self, workspace_id: uuid.UUID) -> list[uuid.UUID]:
         """Abort busy computer-use sessions and return their session ids."""

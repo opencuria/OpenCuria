@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.activity import ConversationActivityRepository
+from apps.harness.repositories.sessions import HarnessSessionRepository
 
 
 @dataclass(frozen=True)
@@ -229,3 +230,24 @@ class ConversationActivityService:
         if error or finish == "error":
             return "error"
         return "completed"
+
+
+class WorkspaceSessionActivity:
+    """Which workspaces have busy agent sessions, for runner-side decisions."""
+
+    @staticmethod
+    def has_busy_computeruse_session(workspace_id: uuid.UUID) -> bool:
+        """Return True when a computer-use session is busy in the workspace."""
+        return bool(
+            HarnessSessionRepository.list_busy_computeruse_for_workspace(workspace_id)
+        )
+
+    @staticmethod
+    def has_busy_session(workspace_id: uuid.UUID) -> bool:
+        """Return True when any agent session in the workspace is busy."""
+        return HarnessSessionRepository.has_busy_for_workspace(workspace_id)
+
+    @staticmethod
+    def busy_workspace_ids(workspace_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Return requested workspaces with busy root or child sessions."""
+        return HarnessSessionRepository.busy_workspace_ids(workspace_ids)

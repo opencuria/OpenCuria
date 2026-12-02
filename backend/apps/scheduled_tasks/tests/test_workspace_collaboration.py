@@ -17,9 +17,9 @@ from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.organizations.models import Membership, Organization
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
-from apps.runners.services import RunnerService
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
+from apps.runners.services.composition import RunnerService
 from apps.scheduled_tasks.models import ScheduledTaskRun
+from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.tests.test_service_api import (
     scheduled_run_setup,  # noqa: F401
 )

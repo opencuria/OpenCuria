@@ -10,6 +10,7 @@ from ninja import Query, Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from apps.harness.presenters import part_to_out, timeline_to_out
 from apps.harness.schemas import (
     HarnessConversationOut,
     HarnessPermissionOut,
@@ -18,8 +19,6 @@ from apps.harness.schemas import (
     HarnessQuestionResolveIn,
     HarnessTodoOut,
     TimelineWindowIn,
-    part_to_out,
-    timeline_to_out,
 )
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService

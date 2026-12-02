@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from django.utils import timezone
 
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.runners.enums import ProcessStatus
 from apps.runners.models.runners import Runner

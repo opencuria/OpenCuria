@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTaskRun
-from apps.scheduled_tasks.scheduler import ScheduledTaskScheduler
+from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services.scheduler import ScheduledTaskScheduler
 
 
 class FakeRepository:
@@ -37,7 +37,9 @@ async def test_scheduler_fails_duplicate_start_before_recovery(monkeypatch):
         async def release(self):
             events.append("release")
 
-    monkeypatch.setattr("apps.scheduled_tasks.scheduler.ScheduledTaskLease", FakeLease)
+    monkeypatch.setattr(
+        "apps.scheduled_tasks.services.scheduler.ScheduledTaskLease", FakeLease
+    )
     scheduler = ScheduledTaskScheduler(
         launcher=ScheduledRunLauncher(repository=FakeRepository())
     )
@@ -72,7 +74,9 @@ async def test_scheduler_recovers_under_lease_before_dispatch(
     async def skip_due():
         events.append("skip_due")
 
-    monkeypatch.setattr("apps.scheduled_tasks.scheduler.ScheduledTaskLease", FakeLease)
+    monkeypatch.setattr(
+        "apps.scheduled_tasks.services.scheduler.ScheduledTaskLease", FakeLease
+    )
     service = ScheduledRunLauncher(repository=FakeRepository())
     service.skip_due_on_startup = skip_due
     scheduler = ScheduledTaskScheduler(launcher=service, recovery=FakeRecovery())
@@ -121,7 +125,9 @@ async def test_scheduler_does_not_dispatch_until_harness_repair_finishes(monkeyp
     async def dispatch():
         events.append("dispatch")
 
-    monkeypatch.setattr("apps.scheduled_tasks.scheduler.ScheduledTaskLease", FakeLease)
+    monkeypatch.setattr(
+        "apps.scheduled_tasks.services.scheduler.ScheduledTaskLease", FakeLease
+    )
     service = ScheduledRunLauncher(repository=FakeRepository())
     service.skip_due_on_startup = skip_due
     scheduler = ScheduledTaskScheduler(launcher=service, recovery=FakeRecovery())

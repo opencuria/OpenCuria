@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from apps.plugins.runtime import PluginCredentialConfigError
+from apps.plugins.services.runtime import PluginCredentialConfigError
 from apps.plugins.tests.test_runtime_queries import (
     _plugin,
     runtime_catalogue,  # noqa: F401

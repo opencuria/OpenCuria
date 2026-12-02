@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from apps.licensing.admission import WindowsLicenseAdmission
+from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.repositories.lifecycle import WINDOWS_ACTIVATION_KEY
 
 

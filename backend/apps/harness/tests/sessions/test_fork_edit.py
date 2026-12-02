@@ -13,7 +13,6 @@ import uuid
 import pytest
 from asgiref.sync import sync_to_async
 
-from apps.harness.harness_service import HarnessService
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.providers.base import (
@@ -24,6 +23,7 @@ from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.tests.fakes import FakeProvider, text_step
 from apps.harness.tests.helpers import acreate_session, make_service, parts_for_session
@@ -545,7 +545,7 @@ async def test_edit_preserves_auto_model_and_effort(
     """Resolved per-turn defaults must not become persistent edit overrides."""
     from unittest.mock import AsyncMock
 
-    from apps.harness.services import AgentConfigService
+    from apps.harness.agent_settings.service import AgentConfigService
 
     # This settings regression owns no Socket.IO lifecycle or network transport.
     service = HarnessService(emit=AsyncMock())

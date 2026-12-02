@@ -10,13 +10,13 @@ import structlog
 from django.utils import timezone
 
 from apps.harness.models.sessions import HarnessMessage
-from apps.notifications.delivery import NotificationDelivery
 from apps.notifications.models import MobileDevice, PushDelivery
-from apps.notifications.outbox import NotificationOutbox
 from apps.notifications.policy import CLAIM_LEASE, MAX_ATTEMPTS
 from apps.notifications.proxy import DeliveryResult
 from apps.notifications.repositories import NotificationRepository
-from apps.notifications.services import NotificationService
+from apps.notifications.services.delivery import NotificationDelivery
+from apps.notifications.services.devices import NotificationService
+from apps.notifications.services.outbox import NotificationOutbox
 from apps.organizations.models import Membership
 
 from .conftest import fake_proxy, finish, registration, sent

@@ -9,9 +9,9 @@ from typing import Any
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.engines.connections import AuthConfiguration
 from apps.harness.engines.runs import HarnessRunService
-from apps.harness.harness_service import HarnessService
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Usage
+from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeAccessor
 
 

@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
+from apps.runners.domain.guest_os import is_supported_base_distro
 from apps.runners.exceptions import WorkspaceNotFoundError
-from apps.runners.guest_os import is_supported_base_distro
-from apps.runners.image_recipes import render_init_script
 from apps.runners.services.capture import CaptureService
+from apps.runners.services.image_recipes import render_init_script
 from common.exceptions import ConflictError
 
 if TYPE_CHECKING:

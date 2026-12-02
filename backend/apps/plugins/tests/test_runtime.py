@@ -20,12 +20,12 @@ from apps.credentials.models import (
     CredentialService,
     OrgCredentialServiceActivation,
 )
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.plugins import runtime as plugin_runtime
 from apps.plugins.models import Plugin
-from apps.plugins.services import PluginService
-from apps.plugins.workspace_selection import WorkspacePluginService
+from apps.plugins.services import runtime as plugin_runtime
+from apps.plugins.services.plugins import PluginService
+from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError, NotFoundError
@@ -473,7 +473,7 @@ def test_no_secret_values_in_snapshot(caplog, org_ctx):
 @pytest.mark.django_db
 def test_prepared_runtime_repr_hides_plaintexts(org_ctx):
     """PreparedPluginRuntime repr must never carry decrypted secrets."""
-    from apps.plugins.runtime_snapshot import PreparedPluginRuntime
+    from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 
     payload = _make_plugin(org_ctx["org"], org_ctx["user"])
     plugin_id = payload["id"]
@@ -673,8 +673,11 @@ def test_plugin_runtime_rejects_internal_provider_attachments(
 def test_seeded_servers_carry_their_windows_deviations(org_ctx):
     """Global Playwright and Computer Use resolve per guest OS; org copies do not."""
     from apps.plugins.bundled import computer_use
-    from apps.plugins.catalog import PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_WINDOWS_ARGS
-    from apps.plugins.runtime_snapshot import McpServerUnavailableError
+    from apps.plugins.services.catalog import (
+        PLAYWRIGHT_MCP_ARGS,
+        PLAYWRIGHT_MCP_WINDOWS_ARGS,
+    )
+    from apps.plugins.services.runtime_snapshot import McpServerUnavailableError
     from apps.runners.services.workspace_configuration import (
         WorkspaceConfigurationService,
     )

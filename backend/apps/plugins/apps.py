@@ -15,6 +15,6 @@ class PluginsConfig(AppConfig):
 
     def ready(self) -> None:
         """Seed the built-in and catalog plugins after every migrate."""
-        from . import catalog
+        from apps.plugins.services import catalog
 
         post_migrate.connect(catalog.seed, sender=self)

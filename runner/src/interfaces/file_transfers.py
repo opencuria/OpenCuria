@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 #: Base64 characters per chunk event, a multiple of 4 so concatenated chunks
 #: stay valid without re-padding. Equal to ``FILE_CHUNK_B64_SIZE`` in
-#: ``backend/apps/runners/protocol.py`` (checked by the backend's
+#: ``backend/apps/runners/domain/protocol.py`` (checked by the backend's
 #: ``common/tests/test_runner_protocol.py``).
 CHUNK_B64_SIZE = 256 * 1024
 

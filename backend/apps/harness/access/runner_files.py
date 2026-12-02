@@ -9,7 +9,7 @@ from typing import Any
 
 import structlog
 
-from apps.runners.protocol import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
+from apps.runners.domain.protocol import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
 
 from .base import (
     RunnerAccessorError,

@@ -9,7 +9,7 @@ duplicate guard, caps); tool calls are serialized per server with an
 A server-level failure never takes down the run: the server is skipped
 and a structured health warning is logged; only missing *required*
 credentials fail the run before any provider call (configured in
-:mod:`apps.plugins.runtime`).
+:mod:`apps.plugins.services.runtime`).
 """
 
 from __future__ import annotations

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from django.dispatch import receiver
 
+from apps.credentials.services.service_definitions import (
+    OrgCredentialServiceActivationSvc,
+)
 from apps.organizations.events import organization_created
 from apps.organizations.models import Organization
-
-from .service_definitions import OrgCredentialServiceActivationSvc
 
 
 @receiver(organization_created)

@@ -5,7 +5,6 @@ from unittest.mock import Mock
 import pytest
 from django.db import connection
 
-from apps.runners import locking
 from apps.runners.models.images import ImageDeletionRequest
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import (
@@ -13,12 +12,13 @@ from apps.runners.models.workspaces import (
     Task,
     WorkspaceRecreateRequest,
 )
+from apps.runners.repositories import locking
 from apps.runners.repositories.lifecycle import (
     UNKNOWN_CHILD_DIAGNOSTIC,
     OperationRepository,
     TaskRepository,
 )
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.recreate import RecreateService
 from apps.runners.tests.factories import make_line, qemu_workspace
 from apps.runners.tests.support import drive, has_busy_agent, result

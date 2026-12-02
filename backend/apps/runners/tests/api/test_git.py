@@ -20,7 +20,7 @@ from apps.runners.schemas.git import (
     EDITOR_MAX_ENCODED_BYTES,
     EditorFileWriteIn,
 )
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.tests.factories import api_client, create_member, create_org
 from common.exceptions import ConflictError, NotFoundError
 
@@ -46,7 +46,7 @@ def runner_service(monkeypatch):
             editor_file_operation=AsyncMock(return_value=result)
         ),
     )
-    monkeypatch.setattr("apps.runners.services._runner_service", fake)
+    monkeypatch.setattr("apps.runners.services.composition._runner_service", fake)
     return fake
 
 

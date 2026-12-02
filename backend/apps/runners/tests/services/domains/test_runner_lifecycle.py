@@ -20,7 +20,7 @@ from apps.runners.models.workspaces import (
     LifecycleCommand,
     Task,
 )
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.tests.factories import create_workspace
 from common.exceptions import ConflictError

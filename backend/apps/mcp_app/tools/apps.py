@@ -12,9 +12,9 @@ from apps.mcp_app.errors import ToolError
 from apps.mcp_app.registry import ToolSpec, registrar
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, limit, obj, string
-from apps.mobile_apps.export import MAX_NOTES_CHARS, ExportError
 from apps.mobile_apps.runtime import app_runtime
-from apps.mobile_apps.services import AppService
+from apps.mobile_apps.services.export import MAX_NOTES_CHARS, ExportError
+from apps.mobile_apps.services.published_apps import AppService
 from common.exceptions import ServiceError
 
 TOOLS: list[ToolSpec] = []

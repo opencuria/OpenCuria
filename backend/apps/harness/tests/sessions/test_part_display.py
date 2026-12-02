@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from apps.harness.repositories import part_display as timeline
-from apps.harness.repositories.part_display import build_part_display
+from apps.harness import part_display as timeline
+from apps.harness.part_display import build_part_display
 from apps.harness.tests.helpers import parts_for_message
 
 
@@ -273,7 +273,7 @@ def test_patch_updates_and_forks_rebuild_the_same_projection(
 
 
 def test_published_app_projection_offers_the_install():
-    from apps.harness.repositories.part_display import (
+    from apps.harness.part_display import (
         APP_PUBLISH_TOOL,
         build_part_display,
     )

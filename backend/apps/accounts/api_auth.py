@@ -15,7 +15,7 @@ import logging
 from django.http import HttpRequest
 from ninja.security import APIKeyHeader, HttpBearer
 
-from .services import API_KEY_TOKEN_PREFIX, APIKeyService
+from apps.accounts.services.api_keys import API_KEY_TOKEN_PREFIX, APIKeyService
 
 logger = logging.getLogger(__name__)
 

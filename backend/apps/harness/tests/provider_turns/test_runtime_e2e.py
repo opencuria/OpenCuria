@@ -14,12 +14,12 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.finalization import RunFinalization
+from apps.harness.services import HarnessService
 from apps.organizations.models import Membership, MembershipRole
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -396,9 +396,9 @@ async def test_follower_inherits_snapshot_and_remains_revocable_after_root_finis
     harness_workspace, provider_member, local_openrouter, monkeypatch, follower
 ):
     """Background titles/recaps retain the answer's accounts and revocation."""
+    from apps.harness.agent_settings.service import ProviderConfigService
     from apps.harness.models.provider_turns import ProviderTurn
     from apps.harness.providers.base import Delta, ProviderAdapter
-    from apps.harness.services import ProviderConfigService
 
     org = harness_workspace.runner.organization
     accounts = ProviderAccountService()

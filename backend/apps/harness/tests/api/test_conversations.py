@@ -10,7 +10,6 @@ from django.utils import timezone
 
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.sessions import (
     HarnessMessage,
     HarnessMessageRole,
@@ -22,6 +21,7 @@ from apps.harness.permissions.service import PermissionService
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.tests.fakes import FakeProvider, text_step
 from apps.harness.tests.helpers import api_client

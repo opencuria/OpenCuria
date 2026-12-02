@@ -10,7 +10,7 @@ from ninja import Router, Status
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.runners.schemas.workspaces import ProcessOut
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from apps.runners.services.process_controls import (
     ProcessControlService,
     TemporaryProcessControlError,

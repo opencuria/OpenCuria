@@ -4,26 +4,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.harness.sessions.conversations import ConversationService
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
 from apps.mcp_app.results import compact, timestamp
-from apps.plugins.services import PluginService
-from apps.plugins.workspace_selection import WorkspacePluginService
+from apps.plugins.services.plugins import PluginService
+from apps.plugins.services.workspace_selection import WorkspacePluginService
+from apps.runners.domain.guest_os import distro_guest_os, image_minimums
 from apps.runners.enums import RunnerStatus
-from apps.runners.guest_os import (
-    WINDOWS,
-    distro_guest_os,
-    image_minimums,
-    normalize_guest_os,
-)
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from apps.runners.services.image_definitions import ImageDefinitionService
 from apps.runners.services.image_versions import ImageVersionService
 from apps.runners.services.workspace_reads import WorkspaceReadService
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
+from common.guest_os import WINDOWS, normalize_guest_os
 
 #: Image recipe states hidden from new workspaces (mirrors the webapp).
 _HIDDEN_DEFINITION_STATUSES = frozenset(

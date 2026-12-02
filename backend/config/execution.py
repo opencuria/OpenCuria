@@ -6,10 +6,10 @@ imports scheduled-task or notification implementations built on harness events.
 
 from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
 from apps.harness.execution.worker import ExecutionWorker
-from apps.harness.harness_service import HarnessService
-from apps.notifications.worker import NotificationWorker
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
-from apps.scheduled_tasks.scheduler import ScheduledTaskScheduler
+from apps.harness.services import HarnessService
+from apps.notifications.services.worker import NotificationWorker
+from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services.scheduler import ScheduledTaskScheduler
 
 
 def create_execution_worker(service: HarnessService) -> ExecutionWorker:

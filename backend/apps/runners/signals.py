@@ -6,8 +6,8 @@ import uuid
 
 from django.dispatch import receiver
 
-from apps.credentials.deletion_guards import credential_deletion_requested
 from apps.credentials.models import Credential
+from apps.credentials.services.deletion_guards import credential_deletion_requested
 
 from .services.workspace_configuration import WorkspaceConfigurationService
 

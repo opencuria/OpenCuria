@@ -14,7 +14,7 @@ from apps.runners.enums import RunnerStatus
 from apps.runners.models.images import ImageBuildJob, ImageInstance
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
 from apps.runners.repositories.lifecycle import TaskRepository
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from apps.runners.tests.factories import (
     api_client,
     create_built_image,

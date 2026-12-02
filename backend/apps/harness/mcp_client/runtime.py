@@ -23,8 +23,8 @@ from apps.harness.mcp_client.session_host import (
 )
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
-from apps.plugins import runtime as plugin_runtime
-from apps.plugins.runtime_snapshot import (
+from apps.plugins.services import runtime as plugin_runtime
+from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
 )
 

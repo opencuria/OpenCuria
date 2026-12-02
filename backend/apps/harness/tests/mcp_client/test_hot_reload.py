@@ -18,8 +18,8 @@ from apps.harness.mcp_client.reload import PluginChange, PluginReloader
 from apps.harness.mcp_client.runtime import McpRuntime, RuntimeChange
 from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry
 from apps.harness.tools.skill import SkillCatalog, SkillTool
-from apps.plugins.runtime import PluginCredentialConfigError
-from apps.plugins.runtime_snapshot import (
+from apps.plugins.services.runtime import PluginCredentialConfigError
+from apps.plugins.services.runtime_snapshot import (
     DesktopResourceSnapshot,
     EffectivePluginSnapshot,
     PluginMcpServerSnapshot,

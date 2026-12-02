@@ -6,7 +6,7 @@ from apps.organizations.models import Membership
 from apps.runners.models.workspaces import LifecycleCommand
 from apps.runners.repositories.disposition import DispositionRepository
 from apps.runners.repositories.lifecycle import OperationRepository
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.tests.support import finish_build, request_build

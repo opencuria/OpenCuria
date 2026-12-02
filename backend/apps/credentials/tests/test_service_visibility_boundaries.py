@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 
 from apps.credentials.models import Credential, CredentialService
 from apps.credentials.oauth.service import CredentialOAuthSvc
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Organization
 
 

@@ -9,20 +9,20 @@ from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
 
-from apps.licensing.admission import WindowsLicenseAdmission
-from apps.runners.desktop import (
+from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.runners.domain.desktop import (
     DEFAULT_DESKTOP_HEIGHT,
     DEFAULT_DESKTOP_WIDTH,
     validate_desktop_geometry,
 )
-from apps.runners.enums import TaskType
-from apps.runners.exceptions import RunnerOfflineError
-from apps.runners.provisioning import (
+from apps.runners.domain.provisioning import (
     clones_image_instance,
     disk_size_for,
     provisioning_command,
     validate_repository_urls,
 )
+from apps.runners.enums import TaskType
+from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.services.qemu_resources import (
     resolve_qemu_resources,
     validate_runner_qemu_limits,

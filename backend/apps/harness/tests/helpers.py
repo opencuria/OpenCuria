@@ -26,8 +26,8 @@ from apps.harness.tools import default_tool_registry
 from common.utils import generate_api_token, hash_token
 
 if TYPE_CHECKING:
-    from apps.harness.harness_service import HarnessService
     from apps.harness.models.sessions import HarnessMessage, HarnessSession
+    from apps.harness.services import HarnessService
 
 
 def attach_run_context(
@@ -114,9 +114,9 @@ def make_service(
     accessor: FakeAccessor | None = None,
 ) -> tuple[HarnessService, FakeProvider, list[dict[str, Any]]]:
     """Build an allow-all native service that records every frontend event."""
-    from apps.harness.harness_service import HarnessService
     from apps.harness.permissions.evaluator import PermissionEvaluator
     from apps.harness.permissions.service import PermissionService
+    from apps.harness.services import HarnessService
 
     collected: list[dict[str, Any]] = events if events is not None else []
     fake = provider or FakeProvider(final=text_step("hello"))

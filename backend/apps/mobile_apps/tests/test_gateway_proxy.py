@@ -22,7 +22,7 @@ from wsproto.events import (
 
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.mobile_apps.gateway_protocol import BackendAddress
-from apps.mobile_apps.proxy import (
+from apps.mobile_apps.realtime.proxy import (
     MAX_CHUNK,
     Upstream,
     UpstreamError,
@@ -30,7 +30,7 @@ from apps.mobile_apps.proxy import (
     send_error,
     upstream_headers,
 )
-from apps.mobile_apps.websocket_proxy import _UpstreamSocket, forward_websocket
+from apps.mobile_apps.realtime.websocket_proxy import _UpstreamSocket, forward_websocket
 
 from .conftest import SocketStream
 

@@ -12,7 +12,7 @@ from apps.accounts.models import APIKey, APIKeyPermission
 from apps.runners.api import processes as process_api
 from apps.runners.enums import ProcessStatus
 from apps.runners.models.workspaces import WorkspaceProcess
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.tests.factories import api_client
 
 pytestmark = pytest.mark.django_db
@@ -40,7 +40,7 @@ def rpc(monkeypatch) -> AsyncMock:
     service = RunnerService()
     rpc = AsyncMock(return_value={"pid": 4242})
     service.process_rpc.call = rpc
-    monkeypatch.setattr("apps.runners.services._runner_service", service)
+    monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
     return rpc
 
 

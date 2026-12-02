@@ -9,7 +9,6 @@ from __future__ import annotations
 
 LINUX = "linux"
 WINDOWS = "windows"
-GUEST_OS_CHOICES = ((LINUX, "Linux"), (WINDOWS, "Windows"))
 
 
 def normalize_guest_os(value: str | None) -> str:

@@ -13,8 +13,8 @@ from django.db import IntegrityError, close_old_connections, connection, connect
 from django.utils import timezone
 
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.part_display import build_part_display
 from apps.harness.repositories.messages import HarnessMessageRepository
-from apps.harness.repositories.part_display import build_part_display
 
 
 def _session(workspace: Any) -> HarnessSession:

@@ -19,7 +19,7 @@ from apps.harness.access.runner_accessor import (
 )
 from apps.harness.provider_accounts.resolver import StaticModelResolver
 from apps.harness.tests.fakes import RecordingRunnerService
-from apps.runners.protocol import FILE_CHUNK_B64_SIZE
+from apps.runners.domain.protocol import FILE_CHUNK_B64_SIZE
 
 
 class FakeTransport:

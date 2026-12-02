@@ -15,7 +15,8 @@ from ninja.throttling import AnonRateThrottle
 
 from apps.accounts.api_auth import JWTAuth
 from apps.accounts.auth_backends import DjangoJWTBackend, get_auth_backend
-from apps.accounts.sso import KeycloakSsoService, get_sso_provider_config
+from apps.accounts.services.api_keys import APIKeyService
+from apps.accounts.services.sso import KeycloakSsoService, get_sso_provider_config
 from common.exceptions import (
     AuthenticationError,
     NotFoundError,
@@ -35,7 +36,6 @@ from .schemas import (
     SsoProviderOut,
     TokenOut,
 )
-from .services import APIKeyService
 
 auth_router = Router(tags=["auth"])
 

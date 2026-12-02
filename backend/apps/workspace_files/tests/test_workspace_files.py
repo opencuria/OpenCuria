@@ -16,8 +16,8 @@ from PIL import Image
 
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import Membership
-from apps.workspace_files import thumbnails, tokens, transfers
-from apps.workspace_files.http import parse_range
+from apps.workspace_files.realtime.file_links import parse_range
+from apps.workspace_files.services import thumbnails, tokens, transfers
 
 from .conftest import call
 

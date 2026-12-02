@@ -6,8 +6,8 @@ import uuid
 
 import pytest
 
-from apps.mobile_apps.export import ExportError
-from apps.mobile_apps.sources import WorkspaceExportReader, unpack_archive
+from apps.mobile_apps.services.export import ExportError
+from apps.mobile_apps.services.sources import WorkspaceExportReader, unpack_archive
 
 from .conftest import FakeAccessor, build_files, tarball
 
@@ -106,7 +106,7 @@ def _archive(members: dict[str, bytes]) -> bytes:
 
 
 def test_unpack_counts_skipped_members_against_the_size_limit(monkeypatch):
-    from apps.mobile_apps import sources
+    from apps.mobile_apps.services import sources
 
     monkeypatch.setattr(sources, "MAX_UNPACKED_BYTES", 1000)
     # The escaping member is skipped but still decompressed.
@@ -116,7 +116,7 @@ def test_unpack_counts_skipped_members_against_the_size_limit(monkeypatch):
 
 
 def test_unpack_bounds_decompressed_bytes(monkeypatch):
-    from apps.mobile_apps import sources
+    from apps.mobile_apps.services import sources
 
     # Tar pads archives to 10 KiB records.
     monkeypatch.setattr(sources, "MAX_DECOMPRESSED_BYTES", 16 * 1024)

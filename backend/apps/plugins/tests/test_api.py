@@ -21,10 +21,10 @@ from apps.credentials.models import (
     CredentialService,
     OrgCredentialServiceActivation,
 )
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.plugins.catalog import OPENCURIA_PLUGIN_ID
 from apps.plugins.models import Plugin, WorkspacePluginActivation
+from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.tests.factories import create_image, create_workspace
@@ -81,7 +81,7 @@ def _prepare_plugin_dependencies(body: dict, headers: dict) -> dict:
     """Adapt concise test fixtures to the top-level service_id API contract."""
     if "credential_requirements" not in body:
         return body
-    from apps.credentials.service_definitions import (
+    from apps.credentials.services.service_definitions import (
         CredentialServiceSvc,
         OrgCredentialServiceActivationSvc,
     )
@@ -279,7 +279,7 @@ def test_cross_org_plugin_is_404(client: Client):
 @pytest.mark.django_db
 def test_oauth_plugin_references_existing_service_endpoint(client: Client):
     ctx = _ctx()
-    from apps.credentials.service_definitions import CredentialServiceSvc
+    from apps.credentials.services.service_definitions import CredentialServiceSvc
 
     service = CredentialServiceSvc().create_service(
         name="Reusable MCP",
@@ -330,7 +330,7 @@ def test_oauth_plugin_references_existing_service_endpoint(client: Client):
 def test_plugin_rejects_oauth_endpoint_change(client: Client):
     """OAuth plugin endpoints cannot diverge from their service endpoint."""
     ctx = _ctx()
-    from apps.credentials.service_definitions import CredentialServiceSvc
+    from apps.credentials.services.service_definitions import CredentialServiceSvc
 
     service = CredentialServiceSvc().create_service(
         name="Connect One",
@@ -390,7 +390,7 @@ def test_plugin_rejects_oauth_endpoint_change(client: Client):
 
 @pytest.mark.django_db
 def test_oauth_server_urls_require_clean_https_urls(client: Client):
-    from apps.plugins.validation import normalize_mcp_payload
+    from apps.plugins.services.validation import normalize_mcp_payload
 
     base = {
         "name": "OAuth MCP",
@@ -556,7 +556,7 @@ def test_activation_inheritance_and_workspace_flow(client: Client):
 @pytest.mark.django_db
 def test_workspace_selection_create_validation_is_atomic(client: Client):
     """Missing requirements prevent a workspace/task row from being created."""
-    from apps.plugins.workspace_selection import PluginSelectionError
+    from apps.plugins.services.workspace_selection import PluginSelectionError
     from apps.runners.models.workspaces import Task
     from apps.runners.services.workspace_configuration import (
         WorkspaceConfigurationService,

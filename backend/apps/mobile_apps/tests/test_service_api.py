@@ -9,7 +9,7 @@ from asgiref.sync import async_to_sync
 
 from apps.accounts.models import APIKeyPermission
 from apps.mobile_apps.models import App, AppBlob, AppVersion
-from apps.mobile_apps.services import VERSION_RETENTION, AppService
+from apps.mobile_apps.services.published_apps import VERSION_RETENTION, AppService
 
 from .conftest import PNG, AppWorld, FakeReader, build_files
 

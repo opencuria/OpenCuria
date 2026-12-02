@@ -9,8 +9,8 @@ from asgiref.sync import async_to_sync, sync_to_async
 from django.utils import timezone
 
 from apps.accounts.models import User
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.services import HarnessService
 from apps.organizations.models import Membership, Organization
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import (
@@ -18,8 +18,8 @@ from apps.runners.models.workspaces import (
     Workspace,
 )
 from apps.runners.tests.factories import create_workspace
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
+from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 
 
 @pytest.fixture

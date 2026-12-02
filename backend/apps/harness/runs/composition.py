@@ -12,6 +12,10 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
+from apps.harness.agent_settings.service import (
+    AgentConfigService,
+    ProviderConfigService,
+)
 from apps.harness.interactions.service import InteractionService
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.native.runner import HarnessRunner
@@ -32,15 +36,15 @@ from apps.harness.runs.provider_turns import (
     ProviderTurnLifecyclePorts,
 )
 from apps.harness.runs.state import RunRegistry
+from apps.harness.runs.steering import SteeringPorts, SteeringService
 from apps.harness.runs.timeline import RunTimeline
-from apps.harness.services import AgentConfigService, ProviderConfigService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import ConversationEvents
 from apps.harness.sessions.history import ProviderHistoryService
 from apps.harness.sessions.lifecycle import SessionLifecycle, SessionLifecyclePorts
 from apps.harness.sessions.metadata import SessionMetadataService
 from apps.harness.sessions.settings import SessionSettingsService
-from apps.plugins.skills import PluginSkillService
+from apps.plugins.services.skills import PluginSkillService
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
 from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
@@ -51,7 +55,6 @@ from .cancellation import RunCancellation, RunCancellationPorts
 from .execution import RunExecution, RunExecutionPorts
 from .finalization import RunFinalization, RunFinalizationPorts
 from .preparation import RunPreparation, RunPreparationPorts
-from .steering_service import SteeringPorts, SteeringService
 from .subagent_coordinator import SubagentCoordinator, SubagentCoordinatorPorts
 
 

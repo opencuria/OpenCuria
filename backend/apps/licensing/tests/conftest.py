@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from apps.licensing.admission import WindowsLicenseAdmission
-from apps.licensing.services import WindowsLicenseService
+from apps.licensing.services.administration import WindowsLicenseService
+from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.licensing.tests.factories import make_user
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus

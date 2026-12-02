@@ -98,8 +98,8 @@ class RunExecution:
     ) -> None:
         """Run the loop, persist events, and finalize the assistant message."""
         from apps.harness.access.guest import guest_of
+        from apps.harness.agent_settings.service import ProviderConfigService
         from apps.harness.provider_accounts.resolver import StaticModelResolver
-        from apps.harness.services import ProviderConfigService
         from apps.harness.tools import default_tool_registry
 
         key = str(session.id)
@@ -213,7 +213,7 @@ class RunExecution:
             if self.ports.accessor_factory is not None:
                 accessor = await self.ports.accessor_factory(str(session.workspace_id))
             tools = default_tool_registry(guest_of(accessor))
-            from apps.harness.services import ComputerUseConfigService
+            from apps.harness.agent_settings.service import ComputerUseConfigService
 
             computer_options = await sync_to_async(
                 ComputerUseConfigService().get_or_default

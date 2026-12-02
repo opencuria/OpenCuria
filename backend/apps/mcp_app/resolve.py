@@ -13,11 +13,11 @@ import uuid
 from collections.abc import Callable, Iterable
 from typing import Any, TypeVar
 
-from apps.credentials.services import CredentialSvc
-from apps.plugins.services import PluginService
-from apps.plugins.skills import PluginSkillService
-from apps.runners.services import get_runner_service
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.credentials.services.credentials import CredentialSvc
+from apps.plugins.services.plugins import PluginService
+from apps.plugins.services.skills import PluginSkillService
+from apps.runners.services.composition import get_runner_service
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 
 from .context import ToolContext
 from .errors import ToolError

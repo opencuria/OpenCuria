@@ -13,7 +13,6 @@ from django.utils import timezone
 
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.runs import HarnessRunService, RunOwnership
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.engine_runs import HarnessRunStatus
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.provider_turns import ProviderTurn
@@ -30,6 +29,7 @@ from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeAccessor
 from common.exceptions import ConflictError
 

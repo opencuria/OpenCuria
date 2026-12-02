@@ -9,8 +9,7 @@ from django.dispatch import receiver
 
 from apps.harness.runs.events import assistant_run_finished, session_activity_changed
 from apps.harness.sessions.events import conversation_deleted, conversation_read
-
-from .outbox import NotificationOutbox
+from apps.notifications.services.outbox import NotificationOutbox
 
 
 @receiver(assistant_run_finished)

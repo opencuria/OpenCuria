@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from apps.runners.git_validation import validate_git_args, validate_repo_path
+from apps.runners.domain.git_validation import validate_git_args, validate_repo_path
 from apps.runners.schemas.git import GitOperationIn
 
 

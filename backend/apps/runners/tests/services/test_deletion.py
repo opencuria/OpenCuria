@@ -24,7 +24,7 @@ from apps.runners.repositories.deletion import DeletionRepository as Repo
 from apps.runners.repositories.deletion_progress import (
     DeletionProgressRepository as Progress,
 )
-from apps.runners.services import RunnerService
+from apps.runners.services.composition import RunnerService
 from apps.runners.services.deletion import DeletionService
 from apps.runners.services.operation_results import apply_result
 from apps.runners.tests.factories import (

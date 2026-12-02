@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from apps.credentials.services import CredentialSvc, ResolvedCredentials
+from apps.credentials.services.credentials import CredentialSvc, ResolvedCredentials
 from apps.runners.repositories import workspace_configuration
-from apps.runners.services import RunnerRepositories, RunnerService
+from apps.runners.services.composition import RunnerRepositories, RunnerService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from common.exceptions import ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus

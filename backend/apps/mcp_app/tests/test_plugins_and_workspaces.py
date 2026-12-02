@@ -11,14 +11,14 @@ from asgiref.sync import sync_to_async
 
 from apps.accounts.models import User
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole
 from apps.plugins.models import OrgPluginActivation, Plugin
 from apps.runners.models.images import (
     ImageInstance,
 )
 from apps.runners.models.workspaces import Workspace
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from apps.runners.services.domains.workspace_lifecycle import (
     WorkspaceLifecycleService,
 )

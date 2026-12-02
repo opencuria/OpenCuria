@@ -9,23 +9,27 @@ from unittest.mock import AsyncMock
 import pytest
 from django.utils import timezone
 
-from apps.harness.harness_service import HarnessService
 from apps.harness.mcp_client.session_host import session_hosts
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.services import HarnessService
 from apps.harness.sessions.activity import ActivityRow, ConversationActivity
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import ConversationEvents
 from apps.notifications import policy
-from apps.notifications.delivery import NotificationDelivery
 from apps.notifications.encryption import ACTIVITY_PADDED_SIZE
-from apps.notifications.messages import MAX_ACTIVITY_ROWS, activity_snapshot, encode
 from apps.notifications.models import MobileDevice, PushDelivery
-from apps.notifications.outbox import NotificationOutbox
 from apps.notifications.policy import CLAIM_LEASE
 from apps.notifications.proxy import DeliveryResult
 from apps.notifications.repositories import NotificationRepository
 from apps.notifications.schemas import ActivityRegistrationIn
-from apps.notifications.services import NotificationService
+from apps.notifications.services.delivery import NotificationDelivery
+from apps.notifications.services.devices import NotificationService
+from apps.notifications.services.messages import (
+    MAX_ACTIVITY_ROWS,
+    activity_snapshot,
+    encode,
+)
+from apps.notifications.services.outbox import NotificationOutbox
 from common import realtime
 from common.utils import encrypt_value
 

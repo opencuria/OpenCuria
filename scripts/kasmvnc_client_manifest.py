@@ -10,7 +10,7 @@ desktop upstream returns match the recorded SHA-256. Two clients exist:
     dpkg-deb -x kasmvncserver_jammy_<version>_amd64.deb /tmp/kasmvnc
     python3 scripts/kasmvnc_client_manifest.py <version> \\
         /tmp/kasmvnc/usr/share/kasmvnc/www \\
-        > backend/apps/runners/kasmvnc_client.json
+        > backend/apps/runners/realtime/kasmvnc_client.json
 
 * ``novnc``: the noVNC client of Windows guests, whose display QEMU serves.
   Regenerate it when ``runner/src/runtime/assets/novnc-<version>.tar.gz``
@@ -18,7 +18,7 @@ desktop upstream returns match the recorded SHA-256. Two clients exist:
 
     tar -xzf runner/src/runtime/assets/novnc-<version>.tar.gz -C /tmp
     python3 scripts/kasmvnc_client_manifest.py --client novnc <version> \\
-        /tmp/noVNC-<version> > backend/apps/runners/novnc_client.json
+        /tmp/noVNC-<version> > backend/apps/runners/realtime/novnc_client.json
 """
 
 from __future__ import annotations

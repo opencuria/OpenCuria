@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from apps.credentials.provider_secrets import ProviderSecretService
+from apps.credentials.services.provider_secrets import ProviderSecretService
 from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.repositories.provider_accounts import ProviderAccountRepository
 from apps.harness.repositories.provider_turns import ProviderTurnRepository

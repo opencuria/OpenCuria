@@ -13,18 +13,18 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.accounts.models import APIKey, APIKeyPermission
-from apps.harness.harness_service import HarnessService
+from apps.harness.agent_settings.service import AgentConfigService
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import Delta, ProviderAdapter, Usage
-from apps.harness.services import AgentConfigService
+from apps.harness.services import HarnessService
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.tests.factories import create_workspace
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -110,7 +110,7 @@ def test_run_now_links_provider_backed_chat_and_terminal_outcome(
         status=ScheduledTaskRun.Status.SKIPPED,
     )
     monkeypatch.setattr(
-        "apps.scheduled_tasks.launcher.get_harness_service", lambda: service
+        "apps.scheduled_tasks.services.launcher.get_harness_service", lambda: service
     )
     monkeypatch.setattr(
         HarnessService,
@@ -172,12 +172,12 @@ def test_rest_run_now_default_model_and_effort_and_unauthorized_actions(
         agent="build",
         defaults={"model": "openrouter/openai/gpt-agent", "effort": "low"},
     )
-    from apps.harness.execution.service import reset_default_harness_service
+    from apps.harness.execution import service as harness_process
 
-    reset_default_harness_service()
+    monkeypatch.setattr(harness_process, "_default_harness_service", None)
     harness = HarnessService(provider_factory=lambda _org: TestProvider())
     monkeypatch.setattr(
-        "apps.scheduled_tasks.launcher.get_harness_service", lambda: harness
+        "apps.scheduled_tasks.services.launcher.get_harness_service", lambda: harness
     )
     monkeypatch.setattr(
         HarnessService,

@@ -15,6 +15,8 @@ class CredentialsConfig(AppConfig):
 
     def ready(self) -> None:
         """Seed the service catalog and activations for new organizations."""
-        from . import catalog, signals  # noqa: F401
+        from apps.credentials.services import catalog  # noqa: F401
+
+        from . import signals  # noqa: F401
 
         post_migrate.connect(catalog.seed, sender=self)

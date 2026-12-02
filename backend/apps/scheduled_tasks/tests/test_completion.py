@@ -11,13 +11,13 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.utils import timezone
 
-from apps.harness.harness_service import HarnessService
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
-from apps.runners.services import RunnerService
-from apps.scheduled_tasks.launcher import ScheduledRunLauncher
+from apps.harness.services import HarnessService
+from apps.runners.services.composition import RunnerService
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-from apps.scheduled_tasks.repositories import ScheduledTaskRepository
-from apps.scheduled_tasks.services import ScheduledTaskService
+from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
+from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from apps.scheduled_tasks.tests.test_service_api import (
     scheduled_run_setup,  # noqa: F401
 )

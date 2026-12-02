@@ -9,12 +9,12 @@ from ninja import Router, Status
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from apps.harness.presenters import session_to_out_with_unread
 from apps.harness.schemas import (
     HarnessScheduledMessageIn,
     HarnessScheduledMessageOut,
     HarnessScheduledMessagePatchIn,
     HarnessSessionOut,
-    session_to_out_with_unread,
 )
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService

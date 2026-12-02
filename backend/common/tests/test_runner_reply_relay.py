@@ -247,7 +247,7 @@ async def test_remote_git_reply_resolves_real_registry_after_domain_checks(
     """Relay acceptance means an actual waiter passed workspace/operation fencing."""
     from asgiref.sync import sync_to_async
 
-    from apps.runners.services import RunnerService
+    from apps.runners.services.composition import RunnerService
     from apps.runners.services.infra.rpc_registry import PendingGitRequest
 
     url, _ = relay_redis
@@ -322,7 +322,7 @@ async def test_remote_harness_reply_resolves_real_accessor(relay_redis, monkeypa
         RunnerWorkspaceAccessor,
         owns_runner_reply,
     )
-    from apps.runners.services import RunnerService
+    from apps.runners.services.composition import RunnerService
 
     url, _ = relay_redis
     channel = uuid.uuid4().hex

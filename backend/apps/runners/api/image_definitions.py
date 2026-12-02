@@ -25,7 +25,7 @@ from apps.runners.schemas.images import (
     ImageDefinitionOut,
     ImageDefinitionUpdateIn,
 )
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from apps.runners.services.image_definitions import ImageDefinitionService
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, ServiceError

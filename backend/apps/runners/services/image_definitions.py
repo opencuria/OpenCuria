@@ -14,18 +14,18 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from apps.organizations.services import OrganizationService
+from apps.runners.domain.guest_os import distro_guest_os, is_supported_base_distro
 from apps.runners.exceptions import (
     AdminRoleRequiredError,
     ImageRecipeNotFoundError,
     ImageRecipeValidationError,
 )
-from apps.runners.guest_os import distro_guest_os, is_supported_base_distro
-from apps.runners.image_recipes import validate_recipe
 from apps.runners.repositories.images import (
     ImageBuildJobRepository,
     ImageDefinitionRepository,
 )
 from apps.runners.repositories.runners import RunnerRepository
+from apps.runners.services.image_recipes import validate_recipe
 from common.exceptions import ConflictError
 
 #: Recipe fields an organization admin may set on create and update.

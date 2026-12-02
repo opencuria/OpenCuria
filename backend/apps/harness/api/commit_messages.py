@@ -16,9 +16,9 @@ from ninja import Router, Schema, Status
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
 from apps.harness.commit_messages.service import CommitMessageService
-from apps.runners.api.common import git_error_to_response
+from apps.runners.schemas.errors import git_error_to_response
 from apps.runners.schemas.git import GitRepoQuery
-from apps.runners.services import get_runner_service
+from apps.runners.services.composition import get_runner_service
 from common.api_errors import api_key_permission_denied
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut

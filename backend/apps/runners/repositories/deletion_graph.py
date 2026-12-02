@@ -12,7 +12,6 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from apps.runners.locking import lock_runner
 from apps.runners.models.images import (
     CapturedImage,
     ImageBuildJob,
@@ -27,6 +26,7 @@ from apps.runners.models.inventory import (
 )
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Task
+from apps.runners.repositories.locking import lock_runner
 from common.exceptions import ConflictError, NotFoundError
 from common.user_labels import owner_label
 

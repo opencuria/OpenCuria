@@ -11,7 +11,7 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from apps.harness.execution.service import get_harness_service
-from apps.harness.schemas import part_to_out, timeline_to_out
+from apps.harness.presenters import part_to_out, timeline_to_out
 from apps.harness.sessions.conversations import ConversationService
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext

@@ -24,23 +24,23 @@ from apps.credentials.models import (
     CredentialService,
     OrgCredentialServiceActivation,
 )
-from apps.credentials.service_definitions import CredentialServiceSvc
-from apps.credentials.services import CredentialSvc
+from apps.credentials.services.credentials import CredentialSvc
+from apps.credentials.services.service_definitions import CredentialServiceSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
-from apps.plugins import runtime as plugin_runtime
 from apps.plugins.models import (
     OrgPluginActivation,
     Plugin,
     PluginSkill,
     WorkspacePluginActivation,
 )
-from apps.plugins.services import PluginPermissionError, PluginService
-from apps.plugins.skills import PluginSkillService
-from apps.plugins.validation import (
+from apps.plugins.services import runtime as plugin_runtime
+from apps.plugins.services.plugins import PluginPermissionError, PluginService
+from apps.plugins.services.skills import PluginSkillService
+from apps.plugins.services.validation import (
     normalize_mcp_payload,
     normalize_skill_payload,
 )
-from apps.plugins.workspace_selection import WorkspacePluginService
+from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.runners.services.workspace_configuration import (

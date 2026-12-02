@@ -21,8 +21,8 @@ from asgiref.sync import sync_to_async
 
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.skill import SkillCatalog
-from apps.plugins.runtime import PluginCredentialConfigError
-from apps.plugins.runtime_snapshot import PreparedPluginRuntime
+from apps.plugins.services.runtime import PluginCredentialConfigError
+from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 
 from .runtime import McpRuntime, RuntimeChange
 

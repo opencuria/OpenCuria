@@ -34,7 +34,6 @@ from apps.harness.models.sessions import HarnessMessage
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.events import ConversationEvents
 from apps.notifications.configuration import get_push_settings, normalize_proxy_url
-from apps.notifications.delivery import NotificationDelivery
 from apps.notifications.encryption import (
     ACTIVITY_PADDED_SIZE,
     ALERT_PADDED_SIZE,
@@ -42,7 +41,6 @@ from apps.notifications.encryption import (
     encrypt,
 )
 from apps.notifications.models import MobileDevice
-from apps.notifications.outbox import NotificationOutbox
 from apps.notifications.policy import ACTIVITY_STALE_SECONDS
 from apps.notifications.proxy import (
     MAX_RESPONSE_BYTES,
@@ -55,7 +53,9 @@ from apps.notifications.schemas import (
     ActivityRegistrationIn,
     DeviceRegistrationIn,
 )
-from apps.notifications.services import NotificationService
+from apps.notifications.services.delivery import NotificationDelivery
+from apps.notifications.services.devices import NotificationService
+from apps.notifications.services.outbox import NotificationOutbox
 from apps.notifications.vapid import TOKEN_LIFETIME, derive_identity
 
 from .conftest import PROXY_URL, deferred_delay, finish, registration

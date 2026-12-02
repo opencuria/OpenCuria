@@ -11,11 +11,15 @@ import pytest
 from asgiref.sync import async_to_sync
 
 from apps.accounts.models import APIKeyPermission
-from apps.mobile_apps import gateway
-from apps.mobile_apps.backends import AppBackendService, BackendError, BackendTarget
-from apps.mobile_apps.export import backend_labels
 from apps.mobile_apps.gateway_protocol import SESSION_HEADER
-from apps.mobile_apps.services import AppService
+from apps.mobile_apps.realtime import gateway
+from apps.mobile_apps.services.backends import (
+    AppBackendService,
+    BackendError,
+    BackendTarget,
+)
+from apps.mobile_apps.services.export import backend_labels
+from apps.mobile_apps.services.published_apps import AppService
 
 from .conftest import FakeReader, SocketStream, build_files
 from .test_backends import FakeRunners, make_app, process

@@ -15,7 +15,6 @@ from apps.harness.contracts.steering import (
     NO_ACTIVE_RUN_CODE,
     SteeringChannel,
 )
-from apps.harness.harness_service import HarnessService
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
@@ -30,8 +29,9 @@ from apps.harness.providers.base import (
 )
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
-from apps.harness.runs.steering_service import FRONTEND_EVENT_STEER_QUEUE
+from apps.harness.runs.steering import FRONTEND_EVENT_STEER_QUEUE
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
+from apps.harness.services import HarnessService
 from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tests.helpers import parts_for_session
 from apps.harness.tools import default_tool_registry

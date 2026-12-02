@@ -8,7 +8,7 @@ from typing import Literal
 from ninja import Schema
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
-from apps.runners.git_validation import (
+from apps.runners.domain.git_validation import (
     validate_branch,
     validate_git_args,
     validate_repo_path,
