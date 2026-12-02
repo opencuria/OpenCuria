@@ -19,6 +19,7 @@ from apps.runners.models.images import (
 )
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.repositories.locking import lock_runner
+from common.generated import realtime_runner as runner_events
 
 from .image_lines import ImageLineRepository
 from .images import (
@@ -131,7 +132,9 @@ class ImageGenerationRepository:
                 "image_instance_id": str(image.id),
             }
             payload["image_path"] = runner_ref
-            OperationRepository.prepare(str(task.id), "task:build_image", payload)
+            OperationRepository.prepare(
+                str(task.id), runner_events.TASK_BUILD_IMAGE, payload
+            )
             return ImageBuildJobRepository.get_by_id(job.id), image, task
 
     @staticmethod

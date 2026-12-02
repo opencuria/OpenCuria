@@ -48,13 +48,16 @@ import asyncio
 import contextlib
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, TypeVar
 
 import structlog
 
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
+from common.generated import realtime_runner as runner_events
 
 from .base import (
+    CallFn,
+    EmitFn,
     ExecResult,
     ProcessProfile,
     RunnerAccessorError,
@@ -72,13 +75,13 @@ from .runner_files import (
 from .runner_processes import RunnerProcessControl
 from .runner_streams import (
     STREAM_CALL_TIMEOUT,
-    CallFn,
-    EmitFn,
     RunnerStreamMux,
     owns_stream,
 )
 
 log = structlog.get_logger(__name__)
+
+P = TypeVar("P")
 
 
 DEFAULT_TIMEOUT = 60.0
@@ -91,7 +94,10 @@ _ACCESSORS_BY_REQUEST: dict[str, RunnerWorkspaceAccessor] = {}
 
 def owns_runner_reply(event: str, data: dict[str, Any]) -> bool:
     """Return whether this execution process owns a reply's live correlation."""
-    if event in {"workspace:stream_output", "workspace:stream_closed"}:
+    if event in {
+        runner_events.WORKSPACE_STREAM_OUTPUT,
+        runner_events.WORKSPACE_STREAM_CLOSED,
+    }:
         return owns_stream(str(data.get("connection_id", "")))
     return str(data.get("request_id", "")) in _ACCESSORS_BY_REQUEST
 
@@ -251,8 +257,8 @@ class RunnerWorkspaceAccessor(
         """Best-effort cancel notification for an abandoned request."""
         with contextlib.suppress(Exception):
             await asyncio.shield(
-                self._emit(
-                    "harness:cancel",
+                self._send(
+                    runner_events.HARNESS_CANCEL,
                     {
                         "request_id": request_id,
                         "workspace_id": self.workspace_id,
@@ -263,8 +269,8 @@ class RunnerWorkspaceAccessor(
     async def _await_result(
         self,
         request_id: str,
-        event: str,
-        payload: dict[str, Any],
+        event: runner_events.BackendToRunnerEvent[P],
+        payload: P,
         timeout: float | None,
     ) -> dict[str, Any]:
         """Emit a unary request and wait for its correlated result."""
@@ -275,7 +281,7 @@ class RunnerWorkspaceAccessor(
         self._register(request_id, future=future)
         completed = False
         try:
-            await self._emit(event, payload)
+            await self._send(event, payload)
             result = await asyncio.wait_for(future, timeout_s)
             completed = True
             return result
@@ -312,7 +318,7 @@ class RunnerWorkspaceAccessor(
         request_id = uuid.uuid4().hex
         result = await self._await_result(
             request_id,
-            "harness:exec_wait",
+            runner_events.HARNESS_EXEC_WAIT,
             {
                 "request_id": request_id,
                 "workspace_id": self.workspace_id,
@@ -323,7 +329,7 @@ class RunnerWorkspaceAccessor(
             },
             timeout,
         )
-        self._raise_for_error(result, "harness:exec_wait")
+        self._raise_for_error(result, runner_events.HARNESS_EXEC_WAIT)
         return ExecResult(
             exit_code=int(result.get("exit_code", 0)),
             stdout=str(result.get("stdout", "")),
@@ -336,7 +342,7 @@ class RunnerWorkspaceAccessor(
         request_id = uuid.uuid4().hex
         result = await self._await_result(
             request_id,
-            "harness:list",
+            runner_events.HARNESS_LIST,
             {
                 "request_id": request_id,
                 "workspace_id": self.workspace_id,
@@ -344,7 +350,7 @@ class RunnerWorkspaceAccessor(
             },
             None,
         )
-        self._raise_for_error(result, "harness:list")
+        self._raise_for_error(result, runner_events.HARNESS_LIST)
         entries: list[DirEntry] = []
         raw_entries = result.get("entries", [])
         if not isinstance(raw_entries, list):
@@ -378,7 +384,7 @@ class RunnerWorkspaceAccessor(
         request_id = uuid.uuid4().hex
         result = await self._await_result(
             request_id,
-            "harness:desktop_action",
+            runner_events.HARNESS_DESKTOP_ACTION,
             {
                 "request_id": request_id,
                 "workspace_id": self.workspace_id,
@@ -387,7 +393,7 @@ class RunnerWorkspaceAccessor(
             },
             timeout,
         )
-        self._raise_for_error(result, "harness:desktop_action")
+        self._raise_for_error(result, runner_events.HARNESS_DESKTOP_ACTION)
         return result
 
     # -- Background processes (direct RunnerService calls) ----------------
@@ -403,7 +409,7 @@ class RunnerWorkspaceAccessor(
         request_id = uuid.uuid4().hex
         result = await self._await_result(
             request_id,
-            "workspace:artifact_ensure",
+            runner_events.WORKSPACE_ARTIFACT_ENSURE,
             {
                 "workspace_id": self.workspace_id,
                 "request_id": request_id,
@@ -412,7 +418,7 @@ class RunnerWorkspaceAccessor(
             },
             600.0,
         )
-        self._raise_for_error(result, "workspace:artifact_ensure")
+        self._raise_for_error(result, runner_events.WORKSPACE_ARTIFACT_ENSURE)
         if result.get("ok") is not True or result.get("version") != version:
             raise RunnerAccessorError("Runtime artifact provisioning was not confirmed")
         return result
@@ -515,11 +521,16 @@ async def create_harness_accessor(
             )
         return live_runner
 
-    async def _emit(event: str, payload: dict[str, Any]) -> None:
+    async def _emit(
+        event: runner_events.BackendToRunnerEvent[P]
+        | runner_events.BackendToRunnerCall[P, Any],
+        payload: P,
+    ) -> None:
         """Emit *event* to the workspace's current runner SID."""
         cleanup_release = (
             allow_lease_cleanup
-            and event == "harness:desktop_action"
+            and event == runner_events.HARNESS_DESKTOP_ACTION
+            and isinstance(payload, dict)
             and payload.get("action") == "release"
         )
         live_runner = await _live_runner(event, fenced=not cleanup_release)
@@ -543,7 +554,9 @@ async def create_harness_accessor(
         return int(current.desktop_width), int(current.desktop_height)
 
     async def _call(
-        event: str, payload: dict[str, Any], timeout: float | None = None
+        event: runner_events.BackendToRunnerCall[P, Any],
+        payload: P,
+        ack_timeout: float | None = None,
     ) -> dict[str, Any]:
         """ACKed call to the workspace's current runner (stream control)."""
         live_runner = await _live_runner(event)
@@ -552,7 +565,9 @@ async def create_harness_accessor(
                 live_runner,
                 event,
                 payload,
-                timeout=timeout if timeout is not None else STREAM_CALL_TIMEOUT,
+                ack_timeout=(
+                    ack_timeout if ack_timeout is not None else STREAM_CALL_TIMEOUT
+                ),
             )
         except RunnerOfflineError as exc:
             raise RunnerAccessorError(f"{event} failed: {exc}") from exc

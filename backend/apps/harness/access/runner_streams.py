@@ -6,12 +6,16 @@ import asyncio
 import base64
 import contextlib
 import uuid
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 import structlog
 
+from common.generated import realtime_runner as runner_events
+
 from .base import (
+    CallFn,
+    EmitFn,
     ProcessProfile,
     RunnerAccessorError,
     StreamClosedError,
@@ -30,8 +34,7 @@ from .stream_state import (
 
 log = structlog.get_logger(__name__)
 
-EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
-CallFn = Callable[[str, dict[str, Any], float | None], Awaitable[dict[str, Any]]]
+P = TypeVar("P")
 
 
 #: ACK timeout for stream control events (start/input/close).
@@ -152,10 +155,19 @@ class RunnerStreamMux:
         # connection_id -> StreamState (bounded queues).
         self._byte_streams: dict[str, StreamState] = {}
 
+    async def _send(
+        self,
+        event: runner_events.BackendToRunnerEvent[P]
+        | runner_events.BackendToRunnerCall[P, Any],
+        payload: P,
+    ) -> None:
+        """Send a catalogue event to the runner without waiting for an ack."""
+        await self._emit(event, payload)
+
     async def _call_ack(
         self,
-        event: str,
-        payload: dict[str, Any],
+        event: runner_events.BackendToRunnerCall[P, Any],
+        payload: P,
         timeout: float | None,
     ) -> dict[str, Any]:
         """Send a stream control event and wait for the runner ACK."""
@@ -358,8 +370,8 @@ class RunnerStreamMux:
         async def _close() -> None:
             with contextlib.suppress(Exception):
                 await asyncio.shield(
-                    self._emit(
-                        "workspace:stream_close",
+                    self._send(
+                        runner_events.WORKSPACE_STREAM_CLOSE,
                         {
                             "connection_id": connection_id,
                             "workspace_id": self.workspace_id,
@@ -508,13 +520,15 @@ class RunnerStreamMux:
                 "stream write exceeds "
                 f"{WorkspaceByteStream.MAX_CHUNK_SIZE} byte chunk limit"
             )
-        payload = {
+        payload: runner_events.StreamInput = {
             "connection_id": connection_id,
             "workspace_id": self.workspace_id,
             "data": base64.b64encode(bytes(data)).decode("ascii"),
         }
         try:
-            result = await self._call_ack("workspace:stream_input", payload, None)
+            result = await self._call_ack(
+                runner_events.WORKSPACE_STREAM_INPUT, payload, None
+            )
         except StreamClosedError:
             raise
         except (TimeoutError, RunnerAccessorError) as exc:
@@ -535,7 +549,7 @@ class RunnerStreamMux:
         with contextlib.suppress(Exception):
             await asyncio.shield(
                 self._call_ack(
-                    "workspace:stream_close",
+                    runner_events.WORKSPACE_STREAM_CLOSE,
                     {
                         "connection_id": connection_id,
                         "workspace_id": self.workspace_id,
@@ -552,7 +566,7 @@ class RunnerStreamMux:
         try:
             result = await cleanup_rpc(
                 self._call_ack(
-                    "workspace:stream_close",
+                    runner_events.WORKSPACE_STREAM_CLOSE,
                     {
                         "connection_id": connection_id,
                         "workspace_id": self.workspace_id,
@@ -593,7 +607,7 @@ class RunnerStreamMux:
 
     async def _open(
         self,
-        start_payload: dict[str, Any],
+        start_payload: runner_events.StreamStart,
         timeout: float | None,
     ) -> RunnerByteStream:
         """Register state, ACK the open, and return the byte stream.
@@ -611,7 +625,7 @@ class RunnerStreamMux:
         state.managed = start_payload.get("owner") is not None
         try:
             result = await self._call_ack(
-                "workspace:stream_start", start_payload, timeout
+                runner_events.WORKSPACE_STREAM_START, start_payload, timeout
             )
         except BaseException:
             # Startup deadlines and user aborts cancel the open task.
@@ -667,24 +681,20 @@ class RunnerStreamMux:
             command=argv[0],
             workdir=safe_workdir,
         )
+        start: runner_events.StreamStart = {
+            "connection_id": connection_id,
+            "workspace_id": self.workspace_id,
+            "kind": "process",
+            "command": argv,
+            "workdir": safe_workdir,
+            "env": dict(env or {}),
+        }
+        if owner is not None:
+            start["owner"] = dict(owner)
+        if process_profile is not None:
+            start["process_profile"] = process_profile
         try:
-            return await self._open(
-                {
-                    "connection_id": connection_id,
-                    "workspace_id": self.workspace_id,
-                    "kind": "process",
-                    "command": argv,
-                    "workdir": safe_workdir,
-                    "env": dict(env or {}),
-                    **({"owner": dict(owner)} if owner is not None else {}),
-                    **(
-                        {"process_profile": process_profile}
-                        if process_profile is not None
-                        else {}
-                    ),
-                },
-                timeout,
-            )
+            return await self._open(start, timeout)
         except Exception as exc:
             log.warning(
                 "stream_open_failed",

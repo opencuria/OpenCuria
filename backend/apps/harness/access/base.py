@@ -11,6 +11,7 @@ from __future__ import annotations
 import abc
 import os
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -19,6 +20,11 @@ from .guest import HARNESS_WORKSPACE_ROOT, LINUX_GUEST, GuestPlatform
 from .safe_files import read_file_no_follow
 
 ProcessProfile = Literal["agent", "helper"]
+
+#: Sends a catalogue event (or a call without waiting) to the workspace's runner.
+EmitFn = Callable[..., Awaitable[None]]
+#: Calls a catalogue event of the workspace's runner and returns its ack.
+CallFn = Callable[..., Awaitable[dict[str, Any]]]
 
 #: Env vars never forwarded to the workspace (injected shell/runtime
 #: hijack surface). Matched case-insensitively by prefix; exact names

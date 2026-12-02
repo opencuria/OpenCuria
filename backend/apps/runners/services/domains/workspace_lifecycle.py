@@ -29,6 +29,8 @@ from apps.runners.services.windows_activation import windows_activation_payload
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from common.exceptions import ConflictError, NotFoundError
+from common.generated import realtime_frontend as frontend_events
+from common.generated import realtime_runner as runner_events
 from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
 
@@ -244,7 +246,7 @@ class WorkspaceLifecycleService:
             task_id = task.id
             await self.task_dispatch.dispatch_workspace_task(
                 runner=workspace.runner,
-                event="task:update_workspace",
+                event=runner_events.TASK_UPDATE_WORKSPACE,
                 task=task,
                 workspace=workspace,
                 operation=task_workspace_operation(TaskType.UPDATE_WORKSPACE),
@@ -362,7 +364,7 @@ class WorkspaceLifecycleService:
 
             await self.task_dispatch.dispatch_workspace_task(
                 runner=runner,
-                event="task:stop_workspace",
+                event=runner_events.TASK_STOP_WORKSPACE,
                 task=task,
                 workspace=workspace,
                 operation=task_workspace_operation(TaskType.STOP_WORKSPACE),
@@ -435,7 +437,7 @@ class WorkspaceLifecycleService:
 
         await self.task_dispatch.dispatch_workspace_task(
             runner=runner,
-            event="task:resume_workspace",
+            event=runner_events.TASK_RESUME_WORKSPACE,
             task=task,
             workspace=workspace,
             operation=task_workspace_operation(TaskType.RESUME_WORKSPACE),
@@ -577,7 +579,7 @@ class WorkspaceLifecycleService:
             try:
                 await self.task_dispatch.dispatch_workspace_task(
                     runner=runner,
-                    event="task:remove_workspace",
+                    event=runner_events.TASK_REMOVE_WORKSPACE,
                     task=task,
                     workspace=workspace,
                     operation=task_workspace_operation(TaskType.REMOVE_WORKSPACE),
@@ -596,7 +598,7 @@ class WorkspaceLifecycleService:
             await sync_to_async(self.workspaces.mark_pending_deletion)(workspace_id)
             await self.runner_transport.emit_to_runner(
                 runner,
-                "task:remove_workspace",
+                runner_events.TASK_REMOVE_WORKSPACE,
                 {
                     "task_id": str(task.id),
                     "workspace_id": str(workspace_id),
@@ -604,7 +606,7 @@ class WorkspaceLifecycleService:
             )
 
         self.frontend_bus.forward_to_frontend(
-            "workspace:status_changed",
+            frontend_events.WORKSPACE_STATUS_CHANGED,
             {
                 "workspace_id": str(workspace_id),
                 "status": WorkspaceStatus.DELETING

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from asgiref.sync import sync_to_async
 
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from apps.runners.repositories.lifecycle import TaskRepository
     from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.infra.frontend_bus import FrontendBusService
-    from apps.runners.services.ports import RunnerTransport
+    from apps.runners.services.ports import LifecycleEvent, RunnerTransport
 
 
 class TaskDispatchService:
@@ -40,8 +40,8 @@ class TaskDispatchService:
         self,
         *,
         runner: Runner,
-        event: str,
-        payload: dict,
+        event: LifecycleEvent,
+        payload: dict[str, Any],
         task: Task,
         workspace: Workspace | None = None,
         operation: WorkspaceOperation | None = None,

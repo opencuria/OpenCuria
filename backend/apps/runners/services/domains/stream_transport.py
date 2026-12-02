@@ -6,7 +6,9 @@ import logging
 import re
 import uuid
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TypeVar
+
+from common.generated import realtime_runner as runner_events
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
@@ -15,6 +17,8 @@ if TYPE_CHECKING:
     from apps.runners.services.ports import HarnessGateway, RunnerTransport
 
 logger = logging.getLogger(__name__)
+
+P = TypeVar("P")
 
 #: Base64 alphabet (whitespace tolerated); strict decoding happens once, in
 #: the consuming byte stream.
@@ -52,8 +56,8 @@ class StreamTransportService:
 
     _STREAM_RESULT_EVENTS = frozenset(
         {
-            "workspace:stream_output",
-            "workspace:stream_closed",
+            runner_events.WORKSPACE_STREAM_OUTPUT,
+            runner_events.WORKSPACE_STREAM_CLOSED,
         }
     )
 
@@ -157,18 +161,18 @@ class StreamTransportService:
                     workspace_id,
                 )
                 return False
-        if event == "workspace:stream_output":
-            if not self._validate_stream_chunk_payload(
-                data if isinstance(data, dict) else {}
-            ):
-                logger.warning(
-                    "%s rejected: invalid chunk payload for connection %s",
-                    event,
-                    connection_id,
-                )
-                return False
+        if (
+            event == runner_events.WORKSPACE_STREAM_OUTPUT
+            and not self._validate_stream_chunk_payload(data)
+        ):
+            logger.warning(
+                "%s rejected: invalid chunk payload for connection %s",
+                event,
+                connection_id,
+            )
+            return False
         harness = self.harness()
-        if event == "workspace:stream_output":
+        if event == runner_events.WORKSPACE_STREAM_OUTPUT:
             return harness.route_stream_output(data)
         return harness.route_stream_closed(data)
 
@@ -179,22 +183,22 @@ class StreamTransportService:
         backpressure up to the workspace process instead of overflowing
         the byte stream's bounded queue.
         """
-        if event == "workspace:stream_output" and isinstance(data, dict):
+        if event == runner_events.WORKSPACE_STREAM_OUTPUT:
             await self.harness().wait_stream_capacity(data)
 
     async def call_stream_event(
         self,
         runner: Runner,
-        event: str,
-        payload: dict,
-        timeout: float | None = None,
-    ) -> dict:
+        event: runner_events.BackendToRunnerCall[P, Any],
+        payload: P,
+        ack_timeout: float | None = None,
+    ) -> dict[str, Any]:
         """ACKed call for stream control events (start/input/close)."""
         return await self.runner_transport.call_runner(
             runner,
             event,
             payload,
-            timeout=int(timeout or self._STREAM_CALL_TIMEOUT_SECONDS),
+            ack_timeout=int(ack_timeout or self._STREAM_CALL_TIMEOUT_SECONDS),
         )
 
     def fail_streams_for_runner(self, runner_id: str) -> None:

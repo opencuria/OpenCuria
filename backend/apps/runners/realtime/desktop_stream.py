@@ -23,6 +23,7 @@ from apps.runners.services.infra.desktop_tunnels import (
     unregister_ws_tunnel,
 )
 from common import realtime
+from common.generated import realtime_runner as runner_events
 
 logger = logging.getLogger(__name__)
 
@@ -93,15 +94,13 @@ async def proxy_websocket(
     loop_owns_cleanup = False
 
     try:
+        request: runner_events.DesktopProxyWsOpen = {
+            "workspace_id": workspace_id,
+            "tunnel_id": tunnel_id,
+            "subprotocols": client_protocols,
+        }
         response = await realtime.get_sio_server().call(
-            "desktop:proxy_ws_open",
-            {
-                "workspace_id": workspace_id,
-                "tunnel_id": tunnel_id,
-                "subprotocols": client_protocols,
-            },
-            to=runner_sid,
-            timeout=15,
+            runner_events.DESKTOP_PROXY_WS_OPEN, request, to=runner_sid, timeout=15
         )
 
         if not isinstance(response, dict) or response.get("ok") is not True:
@@ -152,10 +151,9 @@ async def proxy_websocket(
 async def retire_runner_tunnel(runner_sid: str, tunnel_id: str) -> None:
     """Retire a runner tunnel without exposing upstream request details."""
     try:
+        close: runner_events.DesktopProxyWsClose = {"tunnel_id": tunnel_id}
         await realtime.get_sio_server().emit(
-            "desktop:proxy_ws_close",
-            {"tunnel_id": tunnel_id},
-            to=runner_sid,
+            runner_events.DESKTOP_PROXY_WS_CLOSE, close, to=runner_sid
         )
     except Exception:
         logger.error("Desktop WebSocket runner tunnel close failed")
@@ -234,26 +232,18 @@ async def ws_proxy_loop(
                         )
                         await close_client(1009)
                         return
+                    frame: runner_events.DesktopProxyWsSend | None = None
                     if message.get("bytes"):
-                        await realtime.get_sio_server().emit(
-                            "desktop:proxy_ws_send",
-                            {
-                                "tunnel_id": tunnel_id,
-                                "data": base64.b64encode(message["bytes"]).decode(
-                                    "ascii"
-                                ),
-                                "encoding": "base64",
-                            },
-                            to=runner_sid,
-                        )
+                        frame = {
+                            "tunnel_id": tunnel_id,
+                            "data": base64.b64encode(message["bytes"]).decode("ascii"),
+                            "encoding": "base64",
+                        }
                     elif message.get("text"):
+                        frame = {"tunnel_id": tunnel_id, "text": message["text"]}
+                    if frame is not None:
                         await realtime.get_sio_server().emit(
-                            "desktop:proxy_ws_send",
-                            {
-                                "tunnel_id": tunnel_id,
-                                "text": message["text"],
-                            },
-                            to=runner_sid,
+                            runner_events.DESKTOP_PROXY_WS_SEND, frame, to=runner_sid
                         )
                 elif msg_type == "websocket.disconnect":
                     await close_runner_tunnel()

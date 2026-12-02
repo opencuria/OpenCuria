@@ -93,14 +93,12 @@ async def test_capture_blocks_interactive_dispatch(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "event",
-    ["files:list", "files:find"],
-)
-async def test_capture_blocks_every_file_dispatch(interaction_service, event):
+@pytest.mark.parametrize("method", ["forward_files_list", "forward_files_find"])
+async def test_capture_blocks_every_file_dispatch(interaction_service, method):
     service, workspace = interaction_service
+    request = {"workspace_id": str(workspace.id), "request_id": "r", "query": "q"}
     with pytest.raises(ConflictError):
-        await service.file_transfer.forward_files_event(str(workspace.id), event, {})
+        await getattr(service.file_transfer, method)(str(workspace.id), request)
     service.runner_transport.emit_to_runner.assert_not_awaited()
 
 
@@ -303,11 +301,15 @@ async def test_file_runner_results_not_blocked_during_capture(
     interaction_service, monkeypatch
 ):
     service, workspace = interaction_service
-    service.runner_transport.route_harness_reply = Mock(return_value=None)
     emit = AsyncMock()
     monkeypatch.setattr("common.realtime.emit_to_frontend", emit)
-    payload = {"workspace_id": str(workspace.id), "entries": []}
-    await service.file_transfer.handle_files_result("files:list_result", payload)
+    payload = {
+        "workspace_id": str(workspace.id),
+        "request_id": "r",
+        "path": "/workspace",
+        "entries": [],
+    }
+    await service.file_transfer.handle_files_list_result(payload)
     emit.assert_awaited_once_with("files:list_result", payload, str(workspace.id))
 
 
@@ -322,8 +324,9 @@ async def test_file_normal_dispatch_and_offline_error(
     workspace.runner.is_online = online
     emit = AsyncMock()
     monkeypatch.setattr("common.realtime.emit_to_frontend", emit)
-    await service.file_transfer.forward_files_event(
-        str(workspace.id), "files:list", {"request_id": "list", "path": "/x"}
+    await service.file_transfer.forward_files_list(
+        str(workspace.id),
+        {"workspace_id": str(workspace.id), "request_id": "list", "path": "/x"},
     )
     if online:
         service.runner_transport.emit_to_runner.assert_awaited_once()

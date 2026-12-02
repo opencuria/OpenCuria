@@ -23,6 +23,7 @@ from apps.runners.services.infra.rpc_registry import (
 )
 from apps.runners.tests.factories import create_runner, create_workspace
 from common.exceptions import ConflictError, NotFoundError
+from common.generated import realtime_runner as runner_events
 from common.workspace_lifecycle import WorkspaceStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -524,8 +525,8 @@ async def test_unsuccessful_delivery_leaves_no_pending_request(failure):
     with pytest.raises(expected):
         await service.call(
             request_id="request",
-            event="harness:process_start",
-            payload={"workspace_id": str(uuid.uuid4())},
+            event=runner_events.HARNESS_PROCESS_LIST,
+            payload={"workspace_id": str(uuid.uuid4()), "request_id": "request"},
             runner=SimpleNamespace(id=uuid.uuid4()),
             timeout=0.001,
         )

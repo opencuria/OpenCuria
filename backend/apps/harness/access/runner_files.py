@@ -5,19 +5,29 @@ from __future__ import annotations
 import asyncio
 import base64
 import uuid
-from typing import Any
+from typing import Any, TypeVar
 
 import structlog
 
-from apps.runners.domain.protocol import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
+from common.generated import realtime_runner as runner_events
+from common.generated.realtime_runner import (
+    FILE_CHUNK_B64_SIZE,
+    FILE_READ_DEFAULT_BYTES,
+    FILE_READ_MAX_BYTES,
+    FILE_READ_MAX_CHUNKS,
+    FILE_WRITE_MAX_BYTES,
+)
 
 from .base import (
+    EmitFn,
     RunnerAccessorError,
     sanitize_harness_path,
 )
 from .file_types import FileContent, guess_mime_type
 
 log = structlog.get_logger(__name__)
+
+P = TypeVar("P")
 
 #: Max buffered base64 chars for one chunked harness read. 100 MiB of raw
 #: bytes encode to ~139.81 M base64 chars; cap slightly above so valid
@@ -27,21 +37,20 @@ log = structlog.get_logger(__name__)
 HARNESS_READ_MAX_CHARS = 141 * 1024 * 1024
 
 
-#: Max decoded bytes for a chunked harness write. Matches the runner's
-#: ``FILE_UPLOAD_MAX_SIZE`` (10 MiB) so the backend never buffers more.
-HARNESS_WRITE_MAX_BYTES = 10 * 1024 * 1024
+#: Max decoded bytes for a chunked harness write: the contract's write limit,
+#: which the runner enforces too, so the backend never buffers more.
+HARNESS_WRITE_MAX_BYTES = FILE_WRITE_MAX_BYTES
 
 
-#: Max raw bytes for one chunked harness read. Matches the runner's
-#: absolute read cap so the backend never buffers more than the runner
-#: can legitimately send.
-HARNESS_READ_MAX_BYTES = 100 * 1024 * 1024
+#: Max raw bytes for one chunked harness read: the contract's absolute read
+#: cap, so the backend never buffers more than the runner can legitimately send.
+HARNESS_READ_MAX_BYTES = FILE_READ_MAX_BYTES
 
 
-#: Default read budget (raw bytes) when the caller passes max_size=None.
-#: Mirrors the runner's FILE_READ_DEFAULT_MAX_SIZE (5 MiB) — NOT the
-#: absolute 100 MiB cap. Explicit max_size may still go up to 100 MiB.
-HARNESS_READ_DEFAULT_BYTES = 5 * 1024 * 1024
+#: Default read budget (raw bytes) when the caller passes max_size=None: the
+#: contract's default, not the absolute cap. Explicit max_size may still go up
+#: to HARNESS_READ_MAX_BYTES.
+HARNESS_READ_DEFAULT_BYTES = FILE_READ_DEFAULT_BYTES
 
 
 def resolve_future(
@@ -62,6 +71,17 @@ def resolve_future_exception(
 
 class RunnerFileTransfer:
     """Chunked ``harness:read_file``/``write_file`` transfers of the accessor."""
+
+    _emit: EmitFn
+
+    async def _send(
+        self,
+        event: runner_events.BackendToRunnerEvent[P]
+        | runner_events.BackendToRunnerCall[P, Any],
+        payload: P,
+    ) -> None:
+        """Send a catalogue event to the workspace's runner."""
+        await self._emit(event, payload)
 
     def _accept_read_final(
         self,
@@ -295,7 +315,7 @@ class RunnerFileTransfer:
     async def _await_chunked_read_result(
         self,
         request_id: str,
-        payload: dict[str, Any],
+        payload: runner_events.HarnessReadFile,
         timeout: float | None,
     ) -> dict[str, Any]:
         """Emit ``harness:read_file`` and reassemble chunked replies.
@@ -316,14 +336,8 @@ class RunnerFileTransfer:
         # announced total. max_chars follows the negotiated read cap:
         # the runner default of 5 MiB applies when max_size is omitted;
         # an explicit max_size may go up to the absolute 100 MiB cap.
-        try:
-            read_limit = (
-                int(payload.get("max_size"))
-                if payload.get("max_size") is not None
-                else HARNESS_READ_DEFAULT_BYTES
-            )
-        except (TypeError, ValueError):
-            read_limit = HARNESS_READ_DEFAULT_BYTES
+        max_size = payload.get("max_size")
+        read_limit = max_size if max_size is not None else HARNESS_READ_DEFAULT_BYTES
         if read_limit <= 0 or read_limit > HARNESS_READ_MAX_BYTES:
             read_limit = HARNESS_READ_DEFAULT_BYTES
         max_chars = (read_limit + 2) // 3 * 4 + 4
@@ -332,8 +346,8 @@ class RunnerFileTransfer:
             "chunks": {},
             "buffered": 0,
             "meta": {},
-            "workspace_id": str(payload.get("workspace_id", "")),
-            "path": str(payload.get("path", "")),
+            "workspace_id": payload["workspace_id"],
+            "path": payload["path"],
             "max_chars": max_chars,
             # Validated chunked final; set by _accept_read_final.
             "final": None,
@@ -341,7 +355,7 @@ class RunnerFileTransfer:
         state = self._file_chunks[request_id]
         completed = False
         try:
-            await self._emit("harness:read_file", payload)
+            await self._send(runner_events.HARNESS_READ_FILE, payload)
             result = await asyncio.wait_for(future, timeout_s)
             completed = True
             if result.get("error"):
@@ -427,8 +441,8 @@ class RunnerFileTransfer:
         self._register(request_id, future=completion)
         completed = False
         try:
-            await self._emit(
-                "harness:write_file_start",
+            await self._send(
+                runner_events.HARNESS_WRITE_FILE_START,
                 {
                     "request_id": request_id,
                     "workspace_id": self.workspace_id,
@@ -438,8 +452,8 @@ class RunnerFileTransfer:
                 },
             )
             for index, piece in enumerate(slices):
-                await self._emit(
-                    "harness:write_file_chunk",
+                await self._send(
+                    runner_events.HARNESS_WRITE_FILE_CHUNK,
                     {
                         "request_id": request_id,
                         "workspace_id": self.workspace_id,
@@ -449,8 +463,8 @@ class RunnerFileTransfer:
                         "content": piece,
                     },
                 )
-            await self._emit(
-                "harness:write_file_finish",
+            await self._send(
+                runner_events.HARNESS_WRITE_FILE_FINISH,
                 {
                     "request_id": request_id,
                     "workspace_id": self.workspace_id,

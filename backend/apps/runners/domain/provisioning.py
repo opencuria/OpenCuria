@@ -9,11 +9,18 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any, TypeAlias
 from urllib.parse import urlsplit
 
 from apps.runners.domain.guest_os import image_minimums
 from apps.runners.enums import TaskType
+from common.generated import realtime_runner as runner_events
 from common.guest_os import normalize_guest_os
+
+#: A durable lifecycle command of the runner protocol.
+LifecycleEvent: TypeAlias = runner_events.BackendToRunnerCall[
+    runner_events.LifecycleCommand, runner_events.CommandAck
+]
 
 
 @dataclass(frozen=True)
@@ -21,8 +28,8 @@ class ProvisioningCommand:
     """Task type, Socket.IO event and secret-free payload for one provisioning."""
 
     task_type: str
-    event: str
-    payload: dict
+    event: LifecycleEvent
+    payload: dict[str, Any]
 
 
 #: scp-like SSH clone address, e.g. ``git@github.com:acme/api.git``.
@@ -110,7 +117,7 @@ def provisioning_command(
     if clones_image_instance(image):
         return ProvisioningCommand(
             TaskType.CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
-            "task:create_workspace_from_image_instance",
+            runner_events.TASK_CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
             {
                 "workspace_id": str(workspace_id),
                 "workspace_name": workspace_name,
@@ -121,7 +128,7 @@ def provisioning_command(
         )
     return ProvisioningCommand(
         TaskType.CREATE_WORKSPACE,
-        "task:create_workspace",
+        runner_events.TASK_CREATE_WORKSPACE,
         {
             "workspace_id": str(workspace_id),
             "repos": list(repos),

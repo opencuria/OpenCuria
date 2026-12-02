@@ -47,6 +47,7 @@ from apps.runners.services.desktop_tickets import (
     redeem_desktop_ticket,
 )
 from common import realtime
+from common.generated import realtime_runner as runner_events
 
 logger = logging.getLogger(__name__)
 
@@ -387,11 +388,12 @@ async def _fetch_client_file(
     runner_sid: str, workspace_id: str, file: ClientFile
 ) -> bytes | None:
     """Read *file* from the workspace; None unless it is the pinned file."""
+    request: runner_events.DesktopProxyHttpRequest = {
+        "workspace_id": workspace_id,
+        "path": f"/{file.path}",
+    }
     response = await realtime.get_sio_server().call(
-        "desktop:proxy_http_request",
-        {"workspace_id": workspace_id, "path": f"/{file.path}"},
-        to=runner_sid,
-        timeout=15,
+        runner_events.DESKTOP_PROXY_HTTP_REQUEST, request, to=runner_sid, timeout=15
     )
     if not isinstance(response, dict) or response.get("status") != 200:
         return None

@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from asgiref.sync import sync_to_async
 
-from apps.runners.domain.protocol import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
 from common import realtime
+from common.generated import realtime_frontend as frontend_events
+from common.generated import realtime_runner as runner_events
+from common.generated.realtime_runner import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
 
 if TYPE_CHECKING:
+    from apps.runners.models.workspaces import Workspace
     from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.domains.workspace_lifecycle import (
         WorkspaceLifecycleService,
@@ -47,8 +50,8 @@ class FileTransferService:
         self,
         workspace_id: uuid.UUID,
         operation: str,
-        payload: dict,
-    ) -> dict:
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
         """Relay an owned editor read/save through the existing runner channel."""
         if operation not in {"read", "write"}:
             raise ValueError("Invalid editor operation")
@@ -58,65 +61,88 @@ class FileTransferService:
 
             raise WorkspaceNotFoundError(str(workspace_id))
         runner = self.ownership.ensure_git_dispatchable(workspace)
-        result = await self.runner_transport.call_runner(
-            runner,
-            f"files:editor_{operation}",
-            {**payload, "workspace_id": str(workspace_id)},
-            timeout=60,
-        )
+        if operation == "read":
+            read: runner_events.FilesEditorRead = {
+                "workspace_id": str(workspace_id),
+                "path": payload["path"],
+            }
+            result = await self.runner_transport.call_runner(
+                runner, runner_events.FILES_EDITOR_READ, read, ack_timeout=60
+            )
+        else:
+            write: runner_events.FilesEditorWrite = {
+                "workspace_id": str(workspace_id),
+                "path": payload["path"],
+                "content": payload["content"],
+                "expected_revision": payload["expected_revision"],
+            }
+            result = await self.runner_transport.call_runner(
+                runner, runner_events.FILES_EDITOR_WRITE, write, ack_timeout=60
+            )
         await self.workspace_lifecycle.touch_workspace_activity(workspace_id)
         return result
 
-    async def forward_files_event(
-        self,
-        workspace_id: str,
-        event: str,
-        data: dict,
+    async def forward_files_list(
+        self, workspace_id: str, data: runner_events.FilesList
     ) -> None:
-        """Forward a file explorer event from frontend to the runner.
+        """Forward a file explorer listing request from a client to the runner.
 
-        Looks up the workspace's runner and emits the event directly.
-        When the runner is offline, a synthetic error result is sent back
-        to the frontend so callers do not get stuck waiting indefinitely.
+        When the runner is offline the client gets a synthetic error result,
+        so it does not wait for an answer that never comes.
         """
-        # Map request event → result event for error responses.
-        _result_event: dict[str, str] = {
-            "files:list": "files:list_result",
-            "files:find": "files:find_result",
+        workspace = await self._file_request_workspace(workspace_id)
+        if workspace is None:
+            return
+        if workspace.runner.is_online:
+            await self.runner_transport.emit_to_runner(
+                workspace.runner, runner_events.FILES_LIST, data
+            )
+            await sync_to_async(self.workspaces.touch_activity)(workspace)
+            return
+        offline: frontend_events.FilesListResult = {
+            "workspace_id": workspace_id,
+            "request_id": data.get("request_id", ""),
+            "path": data.get("path", ""),
+            "entries": [],
+            "error": "Runner is offline",
         }
-        if event not in _result_event:
-            raise ValueError(f"Unsupported file event: {event}")
+        await realtime.emit_to_frontend(
+            frontend_events.FILES_LIST_RESULT, offline, workspace_id
+        )
 
+    async def forward_files_find(
+        self, workspace_id: str, data: runner_events.FilesFind
+    ) -> None:
+        """Forward a workspace file search from a client to the runner."""
+        workspace = await self._file_request_workspace(workspace_id)
+        if workspace is None:
+            return
+        if workspace.runner.is_online:
+            await self.runner_transport.emit_to_runner(
+                workspace.runner, runner_events.FILES_FIND, data
+            )
+            await sync_to_async(self.workspaces.touch_activity)(workspace)
+            return
+        offline: frontend_events.FilesFindResult = {
+            "workspace_id": workspace_id,
+            "request_id": data.get("request_id", ""),
+            "query": data.get("query", ""),
+            "paths": [],
+            "truncated": False,
+            "error": "Runner is offline",
+        }
+        await realtime.emit_to_frontend(
+            frontend_events.FILES_FIND_RESULT, offline, workspace_id
+        )
+
+    async def _file_request_workspace(self, workspace_id: str) -> Workspace | None:
+        """Return the workspace of a file request if it exists and is available."""
         workspace = await sync_to_async(self.workspaces.get_by_id)(
             uuid.UUID(workspace_id)
         )
-        if workspace is None:
-            return
-
-        self.ownership.ensure_workspace_available(workspace)
-        runner = workspace.runner
-        if not runner.is_online:
-            result_event = _result_event.get(event)
-            if result_event:
-                error_payload: dict = {
-                    "workspace_id": workspace_id,
-                    "request_id": data.get("request_id", ""),
-                    "path": data.get("path", ""),
-                    "error": "Runner is offline",
-                }
-                if result_event == "files:list_result":
-                    error_payload["entries"] = []
-                else:
-                    error_payload["paths"] = []
-                    error_payload["query"] = data.get("query", "")
-                    error_payload["truncated"] = False
-                await realtime.emit_to_frontend(
-                    result_event, error_payload, workspace_id
-                )
-            return
-
-        await self.runner_transport.emit_to_runner(runner, event, data)
-        await sync_to_async(self.workspaces.touch_activity)(workspace)
+        if workspace is not None:
+            self.ownership.ensure_workspace_available(workspace)
+        return workspace
 
     # Runner→backend harness read chunks: dropped/invalid payloads are
     # logged and never routed. Whitespace is normalized and JSON framing
@@ -130,7 +156,7 @@ class FileTransferService:
         range, and non-empty string content whose whitespace-cleaned form
         fits ``FILE_CHUNK_B64_SIZE``.
         """
-        if event != "harness:read_file_chunk":
+        if event != runner_events.HARNESS_READ_FILE_CHUNK:
             return True
         if not isinstance(data, dict):
             return False
@@ -163,57 +189,53 @@ class FileTransferService:
             return False
         return len(clean) <= FILE_CHUNK_B64_SIZE
 
-    async def handle_files_result(
-        self,
-        event: str,
-        data: dict,
-        runner_id: str | None = None,
+    async def handle_files_list_result(
+        self, data: runner_events.FilesListResult, runner_id: str | None = None
     ) -> None:
-        """Forward a listing result from runner to subscribed frontends.
+        """Forward a runner's directory listing to subscribed frontends."""
+        workspace_id = data["workspace_id"]
+        if await self._result_owned(
+            runner_events.FILES_LIST_RESULT, workspace_id, runner_id
+        ):
+            await realtime.emit_to_frontend(
+                frontend_events.FILES_LIST_RESULT, data, workspace_id
+            )
 
-        Ownership stays fail-closed: a missing/invalid ``workspace_id``
-        never bypasses the owner check, it drops the payload.
+    async def handle_files_find_result(
+        self, data: runner_events.FilesFindResult, runner_id: str | None = None
+    ) -> None:
+        """Forward a runner's file search result to subscribed frontends."""
+        workspace_id = data["workspace_id"]
+        if await self._result_owned(
+            runner_events.FILES_FIND_RESULT, workspace_id, runner_id
+        ):
+            await realtime.emit_to_frontend(
+                frontend_events.FILES_FIND_RESULT, data, workspace_id
+            )
+
+    async def _result_owned(
+        self, event: str, workspace_id: str, runner_id: str | None
+    ) -> bool:
+        """Return whether a result of *runner_id* may reach the workspace's clients.
+
+        Ownership is fail-closed: with a runner claim present, only a valid
+        workspace_id owned by that runner may fan out; missing or malformed
+        ids drop (they must never bypass ownership).
         """
-        routed = self.runner_transport.route_harness_reply(
-            event, data, runner_id=runner_id
-        )
-        if routed is not None:
-            return
-        workspace_id = data.get("workspace_id", "") if isinstance(data, dict) else ""
-        # Ownership is fail-closed: with a runner claim present, only a
-        # valid workspace_id owned by that runner may fan out. Missing or
-        # malformed ids drop (they must never bypass ownership).
-        if runner_id:
-            try:
-                workspace_uuid = uuid.UUID(workspace_id)
-            except (ValueError, TypeError, AttributeError):
-                logger.warning(
-                    "%s rejected: invalid workspace_id %s", event, workspace_id
-                )
-                return
-            try:
-                workspace = await sync_to_async(self.workspaces.get_by_id)(
-                    workspace_uuid
-                )
-                if workspace is None or str(workspace.runner_id) != runner_id:
-                    logger.warning(
-                        "%s rejected: workspace %s does not belong to runner %s",
-                        event,
-                        workspace_id,
-                        runner_id,
-                    )
-                    return
-            except (ValueError, TypeError):
-                logger.warning(
-                    "%s rejected: invalid workspace_id %s", event, workspace_id
-                )
-                return
-        if not self.validate_runner_file_chunk(event, data):
+        if not runner_id:
+            return True
+        try:
+            workspace_uuid = uuid.UUID(workspace_id)
+        except ValueError:
+            logger.warning("%s rejected: invalid workspace_id %s", event, workspace_id)
+            return False
+        owner = await sync_to_async(self.workspaces.get_runner_id)(workspace_uuid)
+        if owner is None or str(owner) != runner_id:
             logger.warning(
-                "%s rejected: invalid chunk payload for workspace %s",
+                "%s rejected: workspace %s does not belong to runner %s",
                 event,
                 workspace_id,
+                runner_id,
             )
-            return
-
-        await realtime.emit_to_frontend(event, data, workspace_id)
+            return False
+        return True

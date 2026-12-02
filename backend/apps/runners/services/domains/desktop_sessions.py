@@ -6,7 +6,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from asgiref.sync import sync_to_async
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
@@ -19,6 +19,7 @@ from apps.runners.exceptions import (
 )
 from apps.runners.services.desktop_tickets import issue_desktop_ticket
 from common.exceptions import ConflictError
+from common.generated import realtime_runner as runner_events
 from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
@@ -34,6 +35,14 @@ if TYPE_CHECKING:
     from .workspace_access import WorkspaceAccessService
 
 logger = logging.getLogger(__name__)
+
+
+class ViewerIdentity(TypedDict):
+    """Backend-derived identity of one viewer lease (never client-provided)."""
+
+    lease_id: str
+    owner_id: str
+    kind: Literal["viewer"]
 
 
 class DesktopSessionsService:
@@ -66,7 +75,7 @@ class DesktopSessionsService:
     @staticmethod
     def viewer_identity(
         workspace_id: uuid.UUID, user_id: uuid.UUID, viewer_client_id: uuid.UUID
-    ) -> dict:
+    ) -> ViewerIdentity:
         """Derive a viewer identity; caller-provided owner IDs are never accepted."""
         client = uuid.UUID(str(viewer_client_id))
         return {
@@ -240,7 +249,6 @@ class DesktopSessionsService:
             raise ValueError("intent_revision must be positive")
         identity = self.viewer_identity(workspace_id, user.id, viewer_client_id)
         binding = await self._viewer_rpc(workspace_id, "binding", {})
-        ownership = {**identity, "revision": intent_revision, "epoch": binding["epoch"]}
 
         if workspace.status != WorkspaceStatus.RUNNING:
             raise WorkspaceStateError("Workspace must be running")
@@ -257,11 +265,13 @@ class DesktopSessionsService:
 
         await self.runner_transport.emit_to_runner(
             runner,
-            "task:start_desktop",
+            runner_events.TASK_START_DESKTOP,
             {
                 "task_id": str(task_id),
                 "workspace_id": str(workspace_id),
-                **ownership,
+                **identity,
+                "revision": intent_revision,
+                "epoch": binding["epoch"],
                 "desktop_width": workspace.desktop_width,
                 "desktop_height": workspace.desktop_height,
             },
@@ -295,7 +305,6 @@ class DesktopSessionsService:
             raise ValueError("intent_revision must be positive")
         identity = self.viewer_identity(workspace_id, user.id, viewer_client_id)
         binding = await self._viewer_rpc(workspace_id, "binding", {})
-        ownership = {**identity, "revision": intent_revision, "epoch": binding["epoch"]}
 
         from common.utils import generate_uuid
 
@@ -309,11 +318,13 @@ class DesktopSessionsService:
 
         await self.runner_transport.emit_to_runner(
             runner,
-            "task:stop_desktop",
+            runner_events.TASK_STOP_DESKTOP,
             {
                 "task_id": str(task_id),
                 "workspace_id": str(workspace_id),
-                **ownership,
+                **identity,
+                "revision": intent_revision,
+                "epoch": binding["epoch"],
             },
         )
 
@@ -347,14 +358,14 @@ class DesktopSessionsService:
 
         response = await self.runner_transport.call_runner(
             runner,
-            "desktop:clipboard_write",
+            runner_events.DESKTOP_CLIPBOARD_WRITE,
             {
                 "workspace_id": str(workspace_id),
                 "text": text,
             },
-            timeout=120,
+            ack_timeout=120,
         )
-        if isinstance(response, dict) and response.get("ok") is False:
+        if response.get("ok") is False:
             raise RuntimeError(str(response.get("error") or "Clipboard write failed"))
         await sync_to_async(self.workspaces.touch_activity)(workspace)
 
@@ -400,33 +411,31 @@ class DesktopSessionsService:
                         "Unable to copy the desktop selection. Try again."
                     )
 
-            args = {"workspace_id": str(workspace_id)}
+            args: runner_events.DesktopClipboardRead = {
+                "workspace_id": str(workspace_id)
+            }
             if copy_selection:
                 args["copy_selection"] = True
                 if shift:
                     args["shift"] = True
             response = await self.runner_transport.call_runner(
                 runner,
-                "desktop:clipboard_read",
+                runner_events.DESKTOP_CLIPBOARD_READ,
                 args,
-                timeout=3.5 if copy_selection else 120,
+                ack_timeout=3.5 if copy_selection else 120,
             )
             await sync_to_async(self.workspaces.touch_activity)(workspace)
             if copy_selection:
-                if (
-                    not isinstance(response, dict)
-                    or response.get("ok") is not True
-                    or not isinstance(response.get("text"), str)
+                if response.get("ok") is not True or not isinstance(
+                    response.get("text"), str
                 ):
                     raise RuntimeError("Unable to copy the desktop selection")
                 return response["text"]
 
-            if isinstance(response, dict) and response.get("ok") is False:
+            if response.get("ok") is False:
                 raise RuntimeError(
                     str(response.get("error") or "Clipboard read failed")
                 )
-            if not isinstance(response, dict):
-                return ""
             value = response.get("text", "")
             return value if isinstance(value, str) else str(value)
 

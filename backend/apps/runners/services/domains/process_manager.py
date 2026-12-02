@@ -12,6 +12,7 @@ from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from apps.runners.services.process_lookup import ProcessLookupService
 from common.exceptions import ConflictError
+from common.generated import realtime_runner as runner_events
 from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -295,7 +296,7 @@ class ProcessManagerService:
         try:
             result = await self.rpc.call(
                 request_id=request_id,
-                event="harness:process_start",
+                event=runner_events.HARNESS_PROCESS_START,
                 payload={
                     "request_id": request_id,
                     "workspace_id": str(workspace_id),

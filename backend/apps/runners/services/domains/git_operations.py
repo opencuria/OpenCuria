@@ -21,6 +21,7 @@ from apps.runners.exceptions import (
 )
 from apps.runners.services.infra.rpc_registry import PendingGitRequest
 from common.exceptions import ConflictError
+from common.generated import realtime_runner as runner_events
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
@@ -142,7 +143,7 @@ class GitOperationsService:
         pending future is resolved; unknown ``request_id`` values are
         logged once and dropped.
         """
-        if event != "git:operation_result":
+        if event != runner_events.GIT_OPERATION_RESULT:
             return False
         if not isinstance(data, dict):
             logger.warning("git:operation_result rejected: malformed payload")
@@ -214,7 +215,7 @@ class GitOperationsService:
         request_id: str,
         workspace_id: uuid.UUID,
         operation: str,
-        payload: dict,
+        payload: runner_events.GitOperation,
         runner: Runner,
         timeout: float,
     ) -> dict:
@@ -227,7 +228,9 @@ class GitOperationsService:
             operation=operation,
         )
         try:
-            await self.runner_transport.emit_to_runner(runner, "git:operation", payload)
+            await self.runner_transport.emit_to_runner(
+                runner, runner_events.GIT_OPERATION, payload
+            )
             return await asyncio.wait_for(future, timeout)
         except TimeoutError as exc:
             raise RunnerTimeoutError("git:operation", timeout) from exc
@@ -297,7 +300,7 @@ class GitOperationsService:
             repo_path = validate_repo_path(repo_path)
 
         request_id = uuid.uuid4().hex
-        payload: dict = {
+        payload: runner_events.GitOperation = {
             "request_id": request_id,
             "workspace_id": str(workspace_id),
             "operation": operation,

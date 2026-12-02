@@ -17,6 +17,7 @@ from apps.runners.models.images import (
 from apps.runners.models.inventory import InventoryResource, InventorySnapshot
 from apps.runners.models.workspaces import LifecycleCommand, Task, Workspace
 from apps.runners.repositories.locking import lock_runner
+from common.generated import realtime_runner as runner_events
 
 from .deletion_graph import DONE, DeletionGraphRepository
 from .image_lines import ImageLineRepository
@@ -355,7 +356,9 @@ class DeletionProgressRepository:
                     )
                 OperationRepository.prepare(
                     str(task.id),
-                    "task:remove_workspace" if ws else "task:delete_image_instance",
+                    runner_events.TASK_REMOVE_WORKSPACE
+                    if ws
+                    else runner_events.TASK_DELETE_IMAGE_INSTANCE,
                     payload,
                 )
                 plan.children = {**plan.children, key: str(task.id)}

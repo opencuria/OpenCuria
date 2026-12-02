@@ -31,6 +31,7 @@ from apps.runners.services.windows_activation import windows_activation_payload
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import WorkspaceConfigurationService
 from common.exceptions import ConflictError, NotFoundError
+from common.generated import realtime_runner as runner_events
 from common.utils import generate_uuid
 
 from .workspace_lifecycle import task_workspace_operation
@@ -408,7 +409,7 @@ class WorkspaceProvisioningService:
 
         await self.task_dispatch.dispatch_workspace_task(
             runner=runner,
-            event="task:create_workspace_from_image_instance",
+            event=runner_events.TASK_CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
             task=task,
             workspace=workspace,
             operation=task_workspace_operation(

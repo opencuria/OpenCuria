@@ -440,7 +440,10 @@ class HarnessExecWait(TypedDict):
 
     workspace_id: str
     request_id: str
-    command: list[str]
+    command: list[str] | str
+    """
+    An argv list, or a shell command line.
+    """
     workdir: NotRequired[str]
     env: NotRequired[dict[str, str]]
     timeout: NotRequired[float | None]
@@ -500,7 +503,10 @@ class HarnessReadFile(TypedDict):
     workspace_id: str
     request_id: str
     path: str
-    max_size: NotRequired[int]
+    max_size: NotRequired[int | None]
+    """
+    Raw byte limit; null reads up to FILE_READ_DEFAULT_BYTES.
+    """
 
 
 class HarnessReadFileChunk(TypedDict):
@@ -560,7 +566,10 @@ class HarnessWriteFileFinish(TypedDict):
     workspace_id: str
     request_id: str
     path: str
-    total_chunks: int
+    total_chunks: NotRequired[int]
+    """
+    Repeats the announced count; the runner checks it when present.
+    """
     size: NotRequired[int]
 
 

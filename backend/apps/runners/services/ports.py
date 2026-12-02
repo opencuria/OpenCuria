@@ -30,26 +30,68 @@ transport adapter.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
-from typing import Any, Protocol
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any, Protocol, TypeAlias, TypeVar, overload
+
+from common.generated import realtime_runner as protocol
+
+if TYPE_CHECKING:
+    from apps.runners.models.runners import Runner
+
+P = TypeVar("P")
+
+#: A durable lifecycle command; callers pass the command-specific request.
+LifecycleEvent: TypeAlias = protocol.BackendToRunnerCall[
+    protocol.LifecycleCommand, protocol.CommandAck
+]
 
 
 class RunnerTransport(Protocol):
-    """Socket.IO transport towards a connected runner."""
+    """Socket.IO transport towards a connected runner (catalogue events only)."""
 
-    async def emit_to_runner(self, runner: Any, event: str, data: dict) -> None:
+    @overload
+    async def emit_to_runner(
+        self, runner: Runner, event: LifecycleEvent, data: Mapping[str, Any]
+    ) -> None: ...
+
+    @overload
+    async def emit_to_runner(
+        self,
+        runner: Runner,
+        event: protocol.BackendToRunnerEvent[P] | protocol.BackendToRunnerCall[P, Any],
+        data: P,
+    ) -> None: ...
+
+    async def emit_to_runner(
+        self,
+        runner: Runner,
+        event: protocol.BackendToRunnerEvent[Any]
+        | protocol.BackendToRunnerCall[Any, Any],
+        data: object,
+    ) -> None:
         """Send a fire-and-forget event to *runner*."""
         ...
 
     async def call_runner(
         self,
-        runner: Any,
-        event: str,
-        data: dict,
+        runner: Runner,
+        event: protocol.BackendToRunnerCall[P, Any],
+        data: P,
         *,
-        timeout: int = 15,
-    ) -> dict:
+        ack_timeout: float = 15,
+    ) -> dict[str, Any]:
         """Send a request/response call to *runner* and return the reply."""
+        ...
+
+    async def call_lifecycle(
+        self,
+        runner: Runner,
+        event: LifecycleEvent,
+        request: Mapping[str, Any],
+        *,
+        ack_timeout: float,
+    ) -> dict[str, Any]:
+        """Deliver a durable lifecycle command with a call; return its ack."""
         ...
 
     def route_harness_reply(

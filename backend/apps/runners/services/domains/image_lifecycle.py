@@ -14,6 +14,7 @@ from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.services.capture import CaptureService
 from apps.runners.services.image_recipes import render_init_script
 from common.exceptions import ConflictError
+from common.generated import realtime_runner as runner_events
 
 if TYPE_CHECKING:
     from apps.runners.models.workspaces import Task, Workspace
@@ -164,7 +165,9 @@ class ImageLifecycleService:
             "image_instance_id": str(image.id),
         }
         payload["image_path"] = image.runner_ref
-        await self.runner_transport.emit_to_runner(runner, "task:build_image", payload)
+        await self.runner_transport.emit_to_runner(
+            runner, runner_events.TASK_BUILD_IMAGE, payload
+        )
         if runner.sid:
             await sync_to_async(self.tasks.mark_in_progress)(task)
         return build
@@ -281,7 +284,6 @@ class ImageLifecycleService:
         task_id: str,
         workspace_id: str,
         runner_ref: str,
-        name: str,
         size_bytes: int = 0,
         runner_id: str | None = None,
         min_disk_size_gb: int | None = None,
@@ -307,16 +309,6 @@ class ImageLifecycleService:
             runner_ref,
         )
 
-        self.frontend_bus.forward_to_frontend(
-            "image_instance:created",
-            {
-                "workspace_id": workspace_id,
-                "image_ref": runner_ref,
-                "name": name,
-                "size_bytes": size_bytes,
-            },
-            workspace_id,
-        )
         self.frontend_bus.forward_workspace_operation(workspace_id, None)
 
     def handle_image_instance_failed(
@@ -346,11 +338,6 @@ class ImageLifecycleService:
             error,
         )
 
-        self.frontend_bus.forward_to_frontend(
-            "image_instance:failed",
-            {"workspace_id": workspace_id, "task_id": task_id, "error": error},
-            workspace_id,
-        )
         self.frontend_bus.forward_workspace_operation(workspace_id, None)
 
     def handle_image_instance_deleted(

@@ -17,6 +17,8 @@ from apps.runners.exceptions import (
 )
 from apps.runners.services.session_state import TerminalRoute, TerminalStart
 from common import realtime
+from common.generated import realtime_frontend as frontend_events
+from common.generated import realtime_runner as runner_events
 from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
@@ -135,7 +137,7 @@ class TerminalSessionsService:
         )
         await self.runner_transport.emit_to_runner(
             runner,
-            "task:start_terminal",
+            runner_events.TASK_START_TERMINAL,
             {
                 "task_id": str(task_id),
                 "workspace_id": str(workspace_id),
@@ -208,7 +210,7 @@ class TerminalSessionsService:
             )
             await self._close_runner_terminal(workspace_id, terminal_id)
             await realtime.emit_to_frontend(
-                "workspace:error",
+                frontend_events.WORKSPACE_ERROR,
                 {
                     "workspace_id": workspace_id,
                     "task_id": task_id,
@@ -228,7 +230,7 @@ class TerminalSessionsService:
         )
 
         await realtime.emit_to_frontend(
-            "terminal:started",
+            frontend_events.TERMINAL_STARTED,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,
@@ -260,7 +262,7 @@ class TerminalSessionsService:
             return
 
         await realtime.emit_to_frontend(
-            "terminal:output",
+            frontend_events.TERMINAL_OUTPUT,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,
@@ -306,10 +308,15 @@ class TerminalSessionsService:
             terminal_id,
             reason,
         )
-        payload = {"workspace_id": workspace_id, "terminal_id": terminal_id}
+        payload: frontend_events.TerminalClosed = {
+            "workspace_id": workspace_id,
+            "terminal_id": terminal_id,
+        }
         if reason:
             payload["reason"] = reason
-        await realtime.emit_to_frontend("terminal:closed", payload, workspace_id)
+        await realtime.emit_to_frontend(
+            frontend_events.TERMINAL_CLOSED, payload, workspace_id
+        )
 
     async def release_frontend_terminals(
         self, sid: str, workspace_id: str | None = None
@@ -350,7 +357,7 @@ class TerminalSessionsService:
         routes) are closed by the runner after its lease timeout.
         """
         runner_id = str(runner.id)
-        leases = [
+        leases: list[runner_events.TerminalLease] = [
             {"terminal_id": terminal_id, "workspace_id": route.workspace_id}
             for terminal_id, route in self.state.terminals.items()
             if route.runner_id == runner_id and route.owners
@@ -358,7 +365,7 @@ class TerminalSessionsService:
         if not leases:
             return
         await self.runner_transport.emit_to_runner(
-            runner, "terminal:renew", {"terminals": leases}
+            runner, runner_events.TERMINAL_RENEW, {"terminals": leases}
         )
 
     async def _close_runner_terminal(self, workspace_id: str, terminal_id: str) -> None:
@@ -370,7 +377,7 @@ class TerminalSessionsService:
             return
         await self.runner_transport.emit_to_runner(
             workspace.runner,
-            "terminal:close",
+            runner_events.TERMINAL_CLOSE,
             {"workspace_id": workspace_id, "terminal_id": terminal_id},
         )
 
@@ -394,7 +401,7 @@ class TerminalSessionsService:
 
         await self.runner_transport.emit_to_runner(
             runner,
-            "terminal:input",
+            runner_events.TERMINAL_INPUT,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,
@@ -424,7 +431,7 @@ class TerminalSessionsService:
 
         await self.runner_transport.emit_to_runner(
             runner,
-            "terminal:resize",
+            runner_events.TERMINAL_RESIZE,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,
@@ -456,7 +463,7 @@ class TerminalSessionsService:
 
         await self.runner_transport.emit_to_runner(
             runner,
-            "terminal:close",
+            runner_events.TERMINAL_CLOSE,
             {
                 "workspace_id": workspace_id,
                 "terminal_id": terminal_id,

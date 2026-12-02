@@ -185,7 +185,7 @@ async def test_ordinary_reconciliation_resumes_including_removal(
 @pytest.mark.asyncio
 async def test_explicit_lifecycle_credential_delivery_is_not_fenced(credential_service):
     service, workspace = credential_service
-    service.runner_transport.call_runner = AsyncMock(
+    service.runner_transport.call_lifecycle = AsyncMock(
         return_value={
             "ok": True,
             "credentials_present": True,
@@ -203,6 +203,6 @@ async def test_explicit_lifecycle_credential_delivery_is_not_fenced(credential_s
         )
         is True
     )
-    service.runner_transport.call_runner.assert_awaited_once()
+    service.runner_transport.call_lifecycle.assert_awaited_once()
     service.credential_sync.apply_operation_result.assert_called_once()
     service.tasks.complete.assert_not_called()

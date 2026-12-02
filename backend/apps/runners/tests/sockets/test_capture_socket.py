@@ -13,6 +13,7 @@ import socketio
 from apps.runners.realtime import frontend_socket
 from apps.runners.services.composition import RunnerRepositories, RunnerService
 from common import realtime
+from common.generated import realtime_frontend as frontend_events
 from common.workspace_lifecycle import WorkspaceStatus
 
 # The completion events the clients wait for when a relay is refused.
@@ -20,8 +21,8 @@ RELAYS = [
     ("terminal_input", "forward_terminal_input", "terminal:error"),
     ("terminal_resize", "forward_terminal_resize", "terminal:error"),
     ("terminal_close", "forward_terminal_close", "terminal:error"),
-    ("files_list", "forward_files_event", "files:list_result"),
-    ("files_find", "forward_files_event", "files:find_result"),
+    ("files_list", "forward_files_list", "files:list_result"),
+    ("files_find", "forward_files_find", "files:find_result"),
 ]
 
 
@@ -52,6 +53,14 @@ def capture_socket(monkeypatch):
     monkeypatch.setattr("apps.runners.services.composition._runner_service", service)
     monkeypatch.setattr(realtime, "get_sio_server", lambda: server)
     return server, service, workspace, access
+
+
+#: Request keys each completion repeats, as its contract declares them.
+ECHOED = {
+    "terminal:error": ("workspace_id", "terminal_id"),
+    "files:list_result": ("workspace_id", "request_id", "path"),
+    "files:find_result": ("workspace_id", "request_id", "query"),
+}
 
 
 def request(workspace):
@@ -85,14 +94,7 @@ async def test_capture_conflict_completes_request_once(
     assert args[0] == result_event
     assert kwargs == {"to": "caller", "namespace": "/frontend"}
     payload = args[1]
-    for key in (
-        "workspace_id",
-        "request_id",
-        "upload_id",
-        "terminal_id",
-        "path",
-        "query",
-    ):
+    for key in ECHOED[result_event]:
         assert payload[key] == data[key]
     assert "captur" in payload["error"]
     assert payload["code"] == "conflict"
@@ -157,8 +159,13 @@ async def test_capture_allows_subscriptions_and_status_delivery(capture_socket):
     )
     assert realtime._frontend_subscriptions[workspace_id] == {"caller"}
     assert realtime._frontend_sid_workspaces["caller"] == {workspace_id}
-    status = {**data, "status": "running", "active_operation": "capturing_image"}
-    await realtime.emit_to_frontend("workspace:status_changed", status, workspace_id)
+    status: frontend_events.WorkspaceStatusChanged = {
+        "workspace_id": workspace_id,
+        "status": "running",
+    }
+    await realtime.emit_to_frontend(
+        frontend_events.WORKSPACE_STATUS_CHANGED, status, workspace_id
+    )
     server.emit.assert_awaited_once_with(
         "workspace:status_changed",
         status,

@@ -1784,10 +1784,18 @@
           "type": "string"
         },
         "command": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "An argv list, or a shell command line."
         },
         "workdir": {
           "type": "string"
@@ -1931,7 +1939,15 @@
           "type": "string"
         },
         "max_size": {
-          "type": "integer"
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Raw byte limit; null reads up to FILE_READ_DEFAULT_BYTES."
         }
       },
       "required": [
@@ -2069,7 +2085,8 @@
           "type": "string"
         },
         "total_chunks": {
-          "type": "integer"
+          "type": "integer",
+          "description": "Repeats the announced count; the runner checks it when present."
         },
         "size": {
           "type": "integer"
@@ -2078,8 +2095,7 @@
       "required": [
         "workspace_id",
         "request_id",
-        "path",
-        "total_chunks"
+        "path"
       ]
     },
     "HarnessWriteFileResult": {

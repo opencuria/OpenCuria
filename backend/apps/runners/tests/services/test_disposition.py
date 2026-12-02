@@ -122,7 +122,10 @@ async def test_retry_workflow_keeps_rpc_and_response_contract(
     assert result["previous_operation_id"] == str(row.task_id)
     assert result["operation_id"] != str(row.task_id)
     transport.runner_transport.call_runner.assert_awaited_once_with(
-        runner, "operation:inspect", OperationRepository.envelope(row, {}), timeout=60
+        runner,
+        "operation:inspect",
+        OperationRepository.envelope(row, {}),
+        ack_timeout=60,
     )
     row.refresh_from_db()
     assert row.phase == "disposed"

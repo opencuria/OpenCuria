@@ -416,7 +416,7 @@ class RecordingRunnerService:
         self.emitted: list[tuple[str, str, dict]] = []
         self.called: list[tuple[str, str, dict]] = []
 
-    async def call_stream_event(self, runner, event, payload, timeout=None) -> dict:
+    async def call_stream_event(self, runner, event, payload, ack_timeout=None) -> dict:
         self.called.append((str(runner.sid), event, payload))
         return {"ok": True}
 

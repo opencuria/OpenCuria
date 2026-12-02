@@ -517,8 +517,8 @@ async def _files_list_result(
     _sid: str, runner_id: str, data: protocol.FilesListResult
 ) -> None:
     """Forward a directory listing to the frontend."""
-    await get_runner_service().file_transfer.handle_files_result(
-        protocol.FILES_LIST_RESULT, dict(data), runner_id=runner_id
+    await get_runner_service().file_transfer.handle_files_list_result(
+        data, runner_id=runner_id
     )
 
 
@@ -526,8 +526,8 @@ async def _files_find_result(
     _sid: str, runner_id: str, data: protocol.FilesFindResult
 ) -> None:
     """Forward a file search result to the frontend."""
-    await get_runner_service().file_transfer.handle_files_result(
-        protocol.FILES_FIND_RESULT, dict(data), runner_id=runner_id
+    await get_runner_service().file_transfer.handle_files_find_result(
+        data, runner_id=runner_id
     )
 
 

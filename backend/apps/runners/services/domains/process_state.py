@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from common.exceptions import ConflictError
+from common.generated import realtime_runner as runner_events
 
 from .process_rpc import ProcessRpc, process_log_paths
 
@@ -34,7 +35,7 @@ class ProcessStateService:
     #: Max vanished candidates sent in one process_verify RPC. Mirrors the
     #: runner-side cap (``_BACKGROUND_VERIFY_MAX_ENTRIES``); larger sets
     #: are chunked into multiple RPCs.
-    VERIFY_BATCH_SIZE = 100
+    VERIFY_BATCH_SIZE = runner_events.PROCESS_VERIFY_MAX_ENTRIES
     #: Max age of a RUNNING row that never got a pid (start RPC never
     #: acknowledged, e.g. backend restart during start). Older rows are
     #: swept to FAILED so they cannot stay RUNNING forever.
@@ -74,7 +75,7 @@ class ProcessStateService:
         request_id = uuid.uuid4().hex
         result = await self.rpc.call(
             request_id=request_id,
-            event="harness:process_stop",
+            event=runner_events.HARNESS_PROCESS_STOP,
             payload={
                 "request_id": request_id,
                 "workspace_id": str(workspace_id),
@@ -103,7 +104,7 @@ class ProcessStateService:
                     retry_request_id = uuid.uuid4().hex
                     result = await self.rpc.call(
                         request_id=retry_request_id,
-                        event="harness:process_stop",
+                        event=runner_events.HARNESS_PROCESS_STOP,
                         payload={
                             "request_id": retry_request_id,
                             "workspace_id": str(workspace_id),
@@ -258,7 +259,7 @@ class ProcessStateService:
                 request_id = uuid.uuid4().hex
                 result = await self.rpc.call(
                     request_id=request_id,
-                    event="harness:process_verify",
+                    event=runner_events.HARNESS_PROCESS_VERIFY,
                     payload={
                         "request_id": request_id,
                         "workspace_id": str(workspace.id),
@@ -298,7 +299,7 @@ class ProcessStateService:
             request_id = uuid.uuid4().hex
             result = await self.rpc.call(
                 request_id=request_id,
-                event="harness:process_list",
+                event=runner_events.HARNESS_PROCESS_LIST,
                 payload={
                     "request_id": request_id,
                     "workspace_id": str(workspace.id),
@@ -335,7 +336,7 @@ class ProcessStateService:
             request_id = uuid.uuid4().hex
             result = await self.rpc.call(
                 request_id=request_id,
-                event="harness:process_get",
+                event=runner_events.HARNESS_PROCESS_GET,
                 payload={
                     "request_id": request_id,
                     "workspace_id": str(workspace_id),

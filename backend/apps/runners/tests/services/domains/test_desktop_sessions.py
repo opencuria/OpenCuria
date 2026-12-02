@@ -514,7 +514,7 @@ def selection(monkeypatch):
 @pytest.mark.parametrize(
     "failure",
     [
-        None,
+        {},
         {"ok": True, "text": 42},
         {"ok": False, "text": "sensitive secret"},
         {"ok": "true", "text": "selection"},

@@ -9,8 +9,10 @@ import socketio
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.harness.access import runner_streams
+from apps.runners.models.runners import Runner
 from apps.runners.realtime import sio_server
 from apps.runners.services.composition import RunnerService
+from common.generated import realtime_runner as runner_events
 
 
 @pytest.mark.django_db(transaction=True)
@@ -64,7 +66,9 @@ async def test_stream_output_ack_rejects_unknown_connection(
     server = socketio.AsyncServer(async_mode="asgi")
     sio_server._register_event_handlers(server)
     server.get_session = AsyncMock(return_value={"runner_id": str(runner.id)})
-    monkeypatch.setattr("apps.runners.services.composition._runner_service", RunnerService())
+    monkeypatch.setattr(
+        "apps.runners.services.composition._runner_service", RunnerService()
+    )
     result = await server.handlers["/"]["workspace:stream_output"](
         runner.sid,
         {
@@ -80,24 +84,47 @@ async def test_stream_output_ack_rejects_unknown_connection(
 @pytest.mark.parametrize(
     "response",
     [
-        {"ok": True, "closed": True},
-        {"ok": False, "closed": False, "error": "unverified"},
+        {"ok": True, "connection_id": "conn", "workspace_id": "w", "closed": True},
+        {
+            "ok": False,
+            "connection_id": "conn",
+            "workspace_id": "w",
+            "closed": False,
+            "error": "unverified",
+        },
     ],
 )
 async def test_stream_control_returns_the_runner_ack(response: dict) -> None:
     """The runner's ACK is authoritative, including negative close evidence."""
     sio = SimpleNamespace(call=AsyncMock(return_value=response))
     service = RunnerService(sio_server=sio)
-    payload = {"workspace_id": "workspace", "connection_id": "conn"}
+    payload: runner_events.StreamClose = {
+        "workspace_id": "workspace",
+        "connection_id": "conn",
+    }
 
     result = await service.stream_transport.call_stream_event(
-        SimpleNamespace(sid="sid"), "workspace:stream_close", payload
+        Runner(sid="sid"), runner_events.WORKSPACE_STREAM_CLOSE, payload
     )
 
-    assert result is response
+    assert result == response
     sio.call.assert_awaited_once_with(
         "workspace:stream_close", payload, to="sid", timeout=15
     )
+
+
+async def test_stream_control_ack_off_contract_counts_as_missing() -> None:
+    """An ACK without the contract's fields is no evidence (``{}``, not ok)."""
+    sio = SimpleNamespace(call=AsyncMock(return_value={"ok": True, "closed": True}))
+    service = RunnerService(sio_server=sio)
+
+    result = await service.stream_transport.call_stream_event(
+        Runner(sid="sid"),
+        runner_events.WORKSPACE_STREAM_CLOSE,
+        {"workspace_id": "workspace", "connection_id": "conn"},
+    )
+
+    assert result == {}
 
 
 async def test_stream_control_ack_timeout() -> None:
@@ -105,7 +132,10 @@ async def test_stream_control_ack_timeout() -> None:
     sio = SimpleNamespace(call=AsyncMock(side_effect=SocketIOTimeoutError))
     service = RunnerService(sio_server=sio)
 
-    with pytest.raises(RuntimeError, match="timed out.*workspace:stream_close"):
+    with pytest.raises(RuntimeError, match=r"timed out.*workspace:stream_close"):
         await service.stream_transport.call_stream_event(
-            SimpleNamespace(sid="sid"), "workspace:stream_close", {}, timeout=2
+            Runner(sid="sid"),
+            runner_events.WORKSPACE_STREAM_CLOSE,
+            {"workspace_id": "workspace", "connection_id": "conn"},
+            ack_timeout=2,
         )

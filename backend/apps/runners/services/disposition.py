@@ -16,6 +16,8 @@ from apps.runners.repositories.disposition import (
 )
 from apps.runners.repositories.lifecycle import OperationRepository
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
+from common.generated import realtime_frontend as frontend_events
+from common.generated import realtime_runner as runner_events
 
 from .operation_results import apply_result
 from .runner_diagnostics import recovered_message
@@ -82,7 +84,7 @@ class DispositionService:
                 workspace_id = str(row.workspace_id)
                 service.frontend_bus.forward_workspace_operation(workspace_id, None)
                 service.frontend_bus.forward_to_frontend(
-                    "workspace:error",
+                    frontend_events.WORKSPACE_ERROR,
                     {"workspace_id": workspace_id, "error": diagnostic},
                     workspace_id,
                 )
@@ -346,9 +348,9 @@ class DispositionService:
         try:
             evidence = await transport.runner_transport.call_runner(
                 row.runner,
-                "operation:inspect",
+                runner_events.OPERATION_INSPECT,
                 row.identity,
-                timeout=60,
+                ack_timeout=60,
             )
             # Recheck connection binding after RPC: old SID responses cannot resolve.
             current = await sync_to_async(DispositionService.authorized)(
@@ -432,9 +434,9 @@ class DispositionService:
         ):
             evidence = await transport.runner_transport.call_runner(
                 row.runner,
-                "operation:seal",
+                runner_events.OPERATION_SEAL,
                 row.identity,
-                timeout=60,
+                ack_timeout=60,
             )
             if evidence.get("status") != "terminal":
                 raise ConflictError("Runner could not seal delayed delivery identity")

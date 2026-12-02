@@ -31,6 +31,7 @@ from apps.runners.repositories.lifecycle import (
 from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.recovery import RecoveryService
 from apps.runners.tests.factories import capture_version_fields, create_workspace
+from common.generated import realtime_runner as runner_events
 from common.guest_os import LINUX, WINDOWS
 from common.utils import encrypt_value, generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
@@ -221,7 +222,7 @@ def test_transport_delivers_live_activation_only(runner, user, key):
 
     async_to_sync(RunnerService(sio_server=sio).runner_transport.emit_to_runner)(
         runner,
-        "task:resume_workspace",
+        runner_events.TASK_RESUME_WORKSPACE,
         {
             "task_id": str(task.id),
             "workspace_id": str(workspace.id),

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import structlog
 
 from apps.runners.services.infra.rpc_registry import PendingProcessRequest
 from common.exceptions import ConflictError
+from common.generated import realtime_runner as runner_events
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
@@ -18,6 +19,14 @@ if TYPE_CHECKING:
     from apps.runners.services.ports import RunnerTransport
 
 logger = structlog.get_logger(__name__)
+
+#: The payload of one ``harness:process_*`` request.
+ProcessPayload = TypeVar(
+    "ProcessPayload",
+    runner_events.ProcessStart,
+    runner_events.ProcessRequest,
+    runner_events.ProcessVerify,
+)
 
 
 def process_log_paths(
@@ -46,11 +55,11 @@ class ProcessRpc:
     LIVE_TIMEOUT_SECONDS = 10
     RESULT_EVENTS = frozenset(
         {
-            "harness:process_start_result",
-            "harness:process_list_result",
-            "harness:process_get_result",
-            "harness:process_stop_result",
-            "harness:process_verify_result",
+            runner_events.HARNESS_PROCESS_START_RESULT,
+            runner_events.HARNESS_PROCESS_LIST_RESULT,
+            runner_events.HARNESS_PROCESS_GET_RESULT,
+            runner_events.HARNESS_PROCESS_STOP_RESULT,
+            runner_events.HARNESS_PROCESS_VERIFY_RESULT,
         }
     )
 
@@ -114,11 +123,11 @@ class ProcessRpc:
         self,
         *,
         request_id: str,
-        event: str,
-        payload: dict,
+        event: runner_events.BackendToRunnerEvent[ProcessPayload],
+        payload: ProcessPayload,
         runner: Runner,
         timeout: float,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Emit a process RPC and wait for its correlated result."""
         loop = asyncio.get_running_loop()
         future: asyncio.Future = loop.create_future()

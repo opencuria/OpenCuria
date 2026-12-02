@@ -14,6 +14,7 @@ from apps.runners.enums import TaskStatus, TaskType
 from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.services.runner_diagnostics import failure_message
 from common.exceptions import ConflictError
+from common.generated import realtime_runner as runner_events
 from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -174,11 +175,11 @@ class CredentialSyncService:
         try:
             if wait:
                 await sync_to_async(self.tasks.mark_in_progress)(task)
-                response = await self.runner_transport.call_runner(
+                response = await self.runner_transport.call_lifecycle(
                     runner,
-                    "task:inject_credentials",
+                    runner_events.TASK_INJECT_CREDENTIALS,
                     payload,
-                    timeout=_CREDENTIAL_INJECT_TIMEOUT_SECONDS,
+                    ack_timeout=_CREDENTIAL_INJECT_TIMEOUT_SECONDS,
                 )
                 # An ACK is another delivery of the exact journal result. Use
                 # the common callback boundary; never complete an unbound task
@@ -221,7 +222,7 @@ class CredentialSyncService:
                 return None
 
             await self.runner_transport.emit_to_runner(
-                runner, "task:inject_credentials", payload
+                runner, runner_events.TASK_INJECT_CREDENTIALS, payload
             )
             await sync_to_async(self.tasks.mark_in_progress)(task)
             return None

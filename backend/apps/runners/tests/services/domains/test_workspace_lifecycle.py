@@ -127,10 +127,9 @@ async def test_terminal_and_file_events_touch_workspace_activity(service, worksp
     )
     workspace.refresh_from_db()
     after_terminal = workspace.last_activity_at
-    await service.file_transfer.forward_files_event(
-        workspace_id=str(workspace.id),
-        event="files:list",
-        data={"workspace_id": str(workspace.id), "request_id": "r", "path": "/"},
+    await service.file_transfer.forward_files_list(
+        str(workspace.id),
+        {"workspace_id": str(workspace.id), "request_id": "r", "path": "/"},
     )
     workspace.refresh_from_db()
 

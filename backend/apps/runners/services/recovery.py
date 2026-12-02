@@ -9,6 +9,8 @@ from asgiref.sync import sync_to_async
 from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.lifecycle import OperationRepository
+from common.generated import realtime_frontend as frontend_events
+from common.generated import realtime_runner as runner_events
 
 from .capture import CaptureService
 from .image_retention import ImageRetentionService
@@ -17,9 +19,15 @@ from .windows_activation import windows_activation_payload
 
 #: Deliveries that boot a workspace and carry its Windows activation input.
 BOOT_EVENTS = {
-    "task:create_workspace",
-    "task:create_workspace_from_image_instance",
-    "task:resume_workspace",
+    runner_events.TASK_CREATE_WORKSPACE,
+    runner_events.TASK_CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
+    runner_events.TASK_RESUME_WORKSPACE,
+}
+#: Persisted lifecycle event names, resolved back to their catalogue events.
+LIFECYCLE_EVENTS = {
+    str(event): event
+    for event in runner_events.BACKEND_TO_RUNNER_CALLS
+    if event.startswith("task:")
 }
 
 logger = structlog.get_logger(__name__)
@@ -55,7 +63,7 @@ class RecoveryService:
                     workspace_id = result["workspace_id"]
                     if result.get("status"):
                         await sync_to_async(service.frontend_bus.forward_to_frontend)(
-                            "workspace:status_changed",
+                            frontend_events.WORKSPACE_STATUS_CHANGED,
                             {"workspace_id": workspace_id, "status": result["status"]},
                             workspace_id,
                         )
@@ -64,7 +72,7 @@ class RecoveryService:
                     )(workspace_id, None)
                     if result["diagnostic"]:
                         await sync_to_async(service.frontend_bus.forward_to_frontend)(
-                            "workspace:error",
+                            frontend_events.WORKSPACE_ERROR,
                             {
                                 "workspace_id": workspace_id,
                                 "error": result["diagnostic"],
@@ -81,7 +89,9 @@ class RecoveryService:
         refreshes = await stage("inventory", InventoryRepository.refresh_candidates)
         for refresh in refreshes:
             try:
-                await transport.emit("inventory:refresh", {}, room=refresh.runner.sid)
+                await transport.emit(
+                    runner_events.INVENTORY_REFRESH, {}, room=refresh.runner.sid
+                )
             except Exception:
                 logger.exception(
                     "inventory_refresh_deferred", runner_id=str(refresh.runner_id)
@@ -90,7 +100,7 @@ class RecoveryService:
         for row in unresolved:
             try:
                 await transport.emit(
-                    "operation:inspect_request",
+                    runner_events.OPERATION_INSPECT_REQUEST,
                     OperationRepository.envelope(row, {}),
                     room=row.task.runner.sid,
                 )
@@ -114,7 +124,7 @@ class RecoveryService:
                 )
                 if command.task.workspace_id and command.event in {
                     *BOOT_EVENTS,
-                    "task:inject_credentials",
+                    runner_events.TASK_INJECT_CREDENTIALS,
                 }:
                     from apps.credentials.services.credentials import CredentialSvc
 
@@ -133,7 +143,9 @@ class RecoveryService:
                         )
                     )
                 data = OperationRepository.envelope(command, payload)
-                await transport.emit(command.event, data, room=command.task.runner.sid)
+                await transport.emit(
+                    LIFECYCLE_EVENTS[command.event], data, room=command.task.runner.sid
+                )
             except Exception:
                 # Retain lease/backoff: transient credential/DB/transport failures
                 # must not irreversibly fail an execution that has never started.
