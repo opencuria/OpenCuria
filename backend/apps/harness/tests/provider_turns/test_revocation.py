@@ -1,4 +1,4 @@
-"""Revocation signal coverage for provider-account access changes."""
+"""Provider-turn revocation when owners or memberships are deleted (via signals)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def test_membership_delete_revokes_only_that_members_shared_account_turn(
     harness_workspace, monkeypatch
 ):
     """Deleting a membership cancels only its dependent run and notifies post-commit."""
-    from apps.harness import signals
+    from apps.harness.provider_turns import revocation
 
     organization = harness_workspace.runner.organization
     member = harness_workspace.created_by
@@ -67,7 +67,7 @@ def test_membership_delete_revokes_only_that_members_shared_account_turn(
         holder_tokens=[str(uuid.uuid4())],
     )
     notifications = []
-    monkeypatch.setattr(signals, "_notify", notifications.append)
+    monkeypatch.setattr(revocation, "notify_account_revoked", notifications.append)
 
     membership.delete()
 
@@ -84,7 +84,7 @@ def test_membership_delete_revokes_turns_using_personal_accounts(
     harness_workspace, monkeypatch
 ):
     """A member losing org access cannot keep a run on their personal account."""
-    from apps.harness import signals
+    from apps.harness.provider_turns import revocation
 
     organization = harness_workspace.runner.organization
     member = harness_workspace.created_by
@@ -109,7 +109,7 @@ def test_membership_delete_revokes_turns_using_personal_accounts(
         holder_tokens=[str(uuid.uuid4())],
     )
     notifications = []
-    monkeypatch.setattr(signals, "_notify", notifications.append)
+    monkeypatch.setattr(revocation, "notify_account_revoked", notifications.append)
 
     Membership.objects.get(user=member, organization=organization).delete()
 
@@ -149,7 +149,7 @@ def test_user_delete_uses_fence_and_revokes_before_account_cascade(
     organization, monkeypatch
 ):
     """Owner deletion acquires the common fence before cascading provider rows."""
-    from apps.harness import signals
+    from apps.harness.provider_turns import revocation
     from apps.harness.repositories.provider_turns import ProviderTurnRepository
 
     user = get_user_model().objects.create_user(
@@ -180,10 +180,12 @@ def test_user_delete_uses_fence_and_revokes_before_account_cascade(
         ),
     )
     monkeypatch.setattr(
-        signals, "_notify", lambda account_id: calls.append(("notify", account_id))
+        revocation,
+        "notify_account_revoked",
+        lambda account_id: calls.append(("notify", account_id)),
     )
     monkeypatch.setattr(
-        signals.transaction,
+        revocation.transaction,
         "on_commit",
         lambda callback, using=None: callback(),
     )
