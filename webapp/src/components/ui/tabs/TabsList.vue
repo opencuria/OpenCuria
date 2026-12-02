@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type { TabsListProps } from 'reka-ui'
 import type { HTMLAttributes } from 'vue'
-import type { TabsListVariants } from '.'
+import type { TabsListVariants } from './variants'
 import { reactiveOmit } from '@vueuse/core'
 import { TabsList } from 'reka-ui'
 import { cn } from '@/lib/utils'
-import { tabsListVariants } from '.'
+import { tabsListVariants } from './variants'
 
 const props = withDefaults(
   defineProps<
