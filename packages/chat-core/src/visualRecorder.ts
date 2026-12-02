@@ -526,7 +526,7 @@ export class VisualRecorder {
     await Promise.all(
       this.surfaces
         .filter((surface) => surface instanceof FrameSurface)
-        .map((surface) => (surface as FrameSurface).settled()),
+        .map((surface) => surface.settled()),
     );
     await this.capturing?.run;
     this.close();

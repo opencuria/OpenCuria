@@ -376,7 +376,7 @@ export function projectRunnerTopology(graph: RunnerTopology): RunnerTopology {
       const values = capacity.map((resources) => measured(resources, metric, true))
       storage[field] =
         values.length && values.every((value) => value != null)
-          ? values.reduce<number>((sum, value) => sum + value!, 0)
+          ? values.reduce<number>((sum, value) => sum + value, 0)
           : null
     }
     nodes.push(workspace)

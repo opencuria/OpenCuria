@@ -251,11 +251,7 @@ export function enforceChildBeforeParent(commits: GitCommit[]): GitCommit[] {
         }
       }
       if (earliestParent !== -1 && earliestParent < i) {
-        ordered.splice(
-          earliestParent,
-          0,
-          ...(ordered.splice(i, 1) as GitCommit[]),
-        );
+        ordered.splice(earliestParent, 0, ...ordered.splice(i, 1));
         reindex();
         moved = true;
         break;
@@ -318,7 +314,7 @@ export function computeGitGraphLayout(
     const commit = commits[i] as GitCommit;
     for (let j = 0; j < commit.parents.length; j++) {
       const parentHash = commit.parents[j] as string;
-      const parentIndex = commitLookup[parentHash] as number | undefined;
+      const parentIndex = commitLookup[parentHash];
       const vertex = vertices[i] as EngineVertex;
       if (typeof parentIndex === "number") {
         vertex.addParent(vertices[parentIndex] as EngineVertex);
@@ -330,7 +326,7 @@ export function computeGitGraphLayout(
   }
 
   if (headHash !== null && typeof commitLookup[headHash] === "number") {
-    (vertices[commitLookup[headHash] as number] as EngineVertex).setCurrent();
+    (vertices[commitLookup[headHash]] as EngineVertex).setCurrent();
   }
 
   function getAvailableColour(startAt: number): number {

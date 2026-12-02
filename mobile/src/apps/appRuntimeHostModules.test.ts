@@ -19,7 +19,7 @@ interface ExpoModuleConfig {
 }
 
 const isPrivate = (name: string) =>
-  (PRIVATE as RegExp[]).some((pattern) => pattern.test(name));
+  PRIVATE.some((pattern) => pattern.test(name));
 
 /** The first capture of `pattern` in a native source. */
 function capture(file: string, pattern: RegExp): string {
@@ -59,13 +59,13 @@ function hostOnlyPackages(): Map<string, string> {
     readFileSync(join(MOBILE, "package.json"), "utf8"),
   );
   for (const name of Object.keys(manifest.dependencies).filter(isPrivate)) {
-    const dir = packageDir(name) as string;
+    const dir = packageDir(name);
     packages.set(name, dir);
     const own = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
     for (const dependency of Object.keys(own.dependencies ?? {}).filter(
       isPrivate,
     )) {
-      packages.set(dependency, packageDir(dependency) as string);
+      packages.set(dependency, packageDir(dependency));
     }
   }
   return packages;

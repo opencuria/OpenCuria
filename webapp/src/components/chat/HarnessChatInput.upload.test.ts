@@ -39,7 +39,7 @@ function makeFileList(files: File[]): FileList {
   for (let i = 0; i < files.length; i++) {
     list[i] = files[i]!
   }
-  return list as FileList
+  return list
 }
 
 describe('HarnessChatInput chat upload', () => {

@@ -27,7 +27,7 @@ const auth = vi.hoisted(() => ({
   initialized: true,
 }))
 const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
-const routeState = vi.hoisted(() => ({ path: '/', query: {} as Record<string, unknown> }))
+const routeState = vi.hoisted(() => ({ path: '/', query: {} }))
 const replace = vi.hoisted(() => vi.fn(async () => undefined))
 const push = vi.hoisted(() => vi.fn(async () => undefined))
 vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => credentials }))

@@ -98,7 +98,7 @@ const reasoningPreview = computed(() => {
 
 const detailComponent = computed<Component>(() => {
   const tool = resolveToolName(props.part).toLowerCase()
-  if (DETAIL_BY_TOOL[tool]) return DETAIL_BY_TOOL[tool]!
+  if (DETAIL_BY_TOOL[tool]) return DETAIL_BY_TOOL[tool]
   if (isComputerUseTool(props.part)) return ToolDetailComputerUse
   return ToolDetailDefault
 })

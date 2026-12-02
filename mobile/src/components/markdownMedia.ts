@@ -88,7 +88,7 @@ export function splitMarkdownMedia(markdown: string): MarkdownPiece[] {
     return source ? [{ kind: "markdown", text: source }] : [];
   let tokens: unknown[];
   try {
-    tokens = marked.lexer(source) as unknown[];
+    tokens = marked.lexer(source);
   } catch {
     return [{ kind: "markdown", text: source }];
   }

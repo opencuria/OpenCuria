@@ -116,7 +116,7 @@ export const useGitStore = defineStore('git', () => {
       controller = bound
       workspaceId.value = id
     }
-    controller!.setVisible(visible)
+    controller.setVisible(visible)
   }
 
   /** Stop polling and drop all state (workspace switch, tools hidden). */

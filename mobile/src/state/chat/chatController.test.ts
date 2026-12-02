@@ -734,7 +734,7 @@ describe("ChatController", () => {
         return {
           ...timeline(root, structuredClone(shown)),
           older_count: first,
-        } as never;
+        };
       },
     );
     const controller = new ChatController(client);

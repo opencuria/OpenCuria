@@ -174,7 +174,7 @@ export function parseQuestionRows(part: HarnessPart): HarnessQuestionRow[] {
     try {
       const parsed: unknown = JSON.parse(part.output);
       if (parsed && typeof parsed === "object" && "answers" in parsed) {
-        answers = asAnswerList((parsed as { answers: unknown }).answers);
+        answers = asAnswerList(parsed.answers);
       }
     } catch {
       answers = [];

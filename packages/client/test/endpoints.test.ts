@@ -327,7 +327,7 @@ describe("apps", () => {
         : jsonResponse([]),
     );
     const options = clientOptions();
-    const client = options.create(fetch as unknown as typeof globalThis.fetch);
+    const client = options.create(fetch);
 
     await client.apps.list();
     await client.apps.manifest("app 1", "v/1", "ios");
@@ -358,7 +358,7 @@ describe("apps", () => {
       }),
     );
     const client = clientOptions({ wsBaseUrl: "wss://api.example/" }).create(
-      fetch as unknown as typeof globalThis.fetch,
+      fetch,
     );
 
     const session = await client.apps.gatewaySession("app 1");

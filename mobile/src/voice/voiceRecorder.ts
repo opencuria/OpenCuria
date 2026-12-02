@@ -118,9 +118,7 @@ export async function startVoiceCapture(
   });
   let recorder: Recorder | null = null;
   try {
-    recorder = new module.AudioModule.AudioRecorder(
-      recorderOptions(module) as never,
-    );
+    recorder = new module.AudioModule.AudioRecorder(recorderOptions(module));
     await recorder.prepareToRecordAsync();
     recorder.record();
   } catch (error) {

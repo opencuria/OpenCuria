@@ -474,7 +474,7 @@ function refreshMentionBadgeTones(): void {
   if (!root || typeof document === 'undefined') return
   for (const badge of Array.from(root.querySelectorAll('[data-mention-badge]'))) {
     const kind = badge.getAttribute('data-mention-badge') === 'agent' ? 'agent' : 'file'
-    badge.className = mentionBadgeClass + badgeTone(kind as 'file' | 'agent')
+    badge.className = mentionBadgeClass + badgeTone(kind)
   }
 }
 
@@ -501,7 +501,7 @@ function enhanceMentionBadges(): void {
     const textNodes: Text[] = []
     const visit = (node: Node): void => {
       if (node.nodeType === 3) {
-        if (node.nodeValue?.includes('@') && !isSkippedMentionAncestor(node as Text)) {
+        if (node.nodeValue?.includes('@') && !isSkippedMentionAncestor(node)) {
           textNodes.push(node as Text)
         }
         return

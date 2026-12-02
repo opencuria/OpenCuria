@@ -156,7 +156,7 @@ describe("realtime and file transfers", () => {
     const sockets: MockSocket[] = [];
     let organization = "org-a";
     const client = clientOptions().create(
-      vi.fn(async () => jsonResponse({})) as any,
+      vi.fn(async () => jsonResponse({})),
       {
         socketFactory: (
           _uri: string,
@@ -167,7 +167,7 @@ describe("realtime and file transfers", () => {
           return socket;
         },
         getOrganizationId: () => organization,
-      } as any,
+      },
     );
     client.realtime.connect();
     sockets[0].connect();
@@ -188,7 +188,7 @@ describe("realtime and file transfers", () => {
     const sockets: MockSocket[] = [];
     let organization = "org-a";
     const client = clientOptions().create(
-      vi.fn(async () => jsonResponse({})) as any,
+      vi.fn(async () => jsonResponse({})),
       {
         socketFactory: (
           _uri: string,
@@ -199,7 +199,7 @@ describe("realtime and file transfers", () => {
           return socket;
         },
         getOrganizationId: () => organization,
-      } as any,
+      },
     );
     client.realtime.connect();
     sockets[0].connect();
@@ -269,7 +269,7 @@ describe("realtime and file transfers", () => {
   it("normalizes the actual runner find DTO object entries to trusted full workspace paths", async () => {
     const sockets: MockSocket[] = [];
     const client = clientOptions().create(
-      vi.fn(async () => jsonResponse({})) as any,
+      vi.fn(async () => jsonResponse({})),
       {
         socketFactory: mockSocketFactory(sockets),
         createFileRequestId: () => "find-dto",
@@ -304,13 +304,10 @@ describe("realtime and file transfers", () => {
   it("fails pending file requests and leaves their room when the organization changes", async () => {
     const sockets: MockSocket[] = [];
     let organization = "org-a";
-    const client = clientOptions().create(
-      vi.fn() as any,
-      {
-        socketFactory: mockSocketFactory(sockets),
-        getOrganizationId: () => organization,
-      } as any,
-    );
+    const client = clientOptions().create(vi.fn() as any, {
+      socketFactory: mockSocketFactory(sockets),
+      getOrganizationId: () => organization,
+    });
     client.realtime.connect();
     sockets[0].connect();
     const list = client.files.listFiles("ws-1", "/workspace");
@@ -327,7 +324,7 @@ describe("realtime and file transfers", () => {
   it("rejects mismatched workspace/path results and ignores late results", async () => {
     const sockets: MockSocket[] = [];
     const client = clientOptions().create(
-      vi.fn(async () => jsonResponse({})) as any,
+      vi.fn(async () => jsonResponse({})),
       {
         socketFactory: mockSocketFactory(sockets),
         createFileRequestId: () => "req-1",

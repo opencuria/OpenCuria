@@ -16,8 +16,8 @@ import {
 const mocks = vi.hoisted(() => ({ push: vi.fn(), error: vi.fn() }))
 const auth = reactive({
   initialized: true,
-  user: { id: 1 } as { id: number } | null,
-  activeOrganizationId: 'org-1' as string | null,
+  user: { id: 1 },
+  activeOrganizationId: 'org-1',
 })
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))

@@ -59,15 +59,12 @@ describe('GitBranchDialog', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
-    runOp.mockImplementation(
-      async (_ws, payload) =>
-        ({
-          ok: true,
-          snapshot: makeRepoSnapshot(),
-          repo_path: '/workspace/repo-app',
-          operation: payload.operation,
-        }) as never,
-    )
+    runOp.mockImplementation(async (_ws, payload) => ({
+      ok: true,
+      snapshot: makeRepoSnapshot(),
+      repo_path: '/workspace/repo-app',
+      operation: payload.operation,
+    }))
   })
 
   it('creates a branch and closes on success', async () => {
@@ -80,7 +77,7 @@ describe('GitBranchDialog', () => {
       ok: true,
       snapshot: makeRepoSnapshot(),
       repo_path: '/workspace/repo-app',
-    } as never)
+    })
     await wrapper.find('#git-branch-form').trigger('submit')
     await flushPromises()
 
@@ -104,7 +101,7 @@ describe('GitBranchDialog', () => {
       ok: true,
       snapshot: makeRepoSnapshot(),
       repo_path: '/workspace/repo-app',
-    } as never)
+    })
     await wrapper.find('#git-branch-form').trigger('submit')
     await flushPromises()
 

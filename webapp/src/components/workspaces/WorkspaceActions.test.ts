@@ -84,7 +84,7 @@ function menuItem(label: string) {
     (item) => item.textContent?.trim() === label,
   )
   expect(element, `Menu item: ${label}`).toBeTruthy()
-  return new DOMWrapper(element!)
+  return new DOMWrapper(element)
 }
 
 describe('WorkspaceActions menu', () => {

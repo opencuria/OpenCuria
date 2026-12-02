@@ -167,7 +167,7 @@ describe('question draft restoration', () => {
       (wrapper.findAll('[data-testid="composer-question-custom"]')[1]!.element as HTMLInputElement)
         .value,
     ).toBe('')
-    auth.user = { ...auth.user!, id: 1 }
+    auth.user = { ...auth.user, id: 1 }
     await wrapper.vm.$nextTick()
     expect(
       (wrapper.findAll('[data-testid="composer-question-custom"]')[1]!.element as HTMLInputElement)

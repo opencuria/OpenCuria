@@ -260,14 +260,11 @@ export function setupGitRepos(
     repo_path: repos[0]?.path ?? '/workspace/repo-app',
     details: makeCommitDetails(hash),
   }))
-  mocked.runGitOperation.mockImplementation(
-    async (_ws, payload) =>
-      ({
-        ok: true,
-        snapshot: { ...(repos[0] ?? makeRepoSnapshot()) },
-        repo_path: repos[0]?.path ?? '/workspace/repo-app',
-        operation: payload.operation,
-      }) as never,
-  )
+  mocked.runGitOperation.mockImplementation(async (_ws, payload) => ({
+    ok: true,
+    snapshot: { ...(repos[0] ?? makeRepoSnapshot()) },
+    repo_path: repos[0]?.path ?? '/workspace/repo-app',
+    operation: payload.operation,
+  }))
   return mocked
 }

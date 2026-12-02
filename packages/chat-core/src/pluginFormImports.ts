@@ -198,7 +198,7 @@ export function parseMcpConfig(text: string): McpImport {
     const isServer = (value: unknown) =>
       !!value &&
       typeof value === "object" &&
-      ("command" in (value as object) || "url" in (value as object));
+      ("command" in value || "url" in value);
     let entries: [string, unknown][];
     if (isServer(record)) entries = [["", record]];
     else {

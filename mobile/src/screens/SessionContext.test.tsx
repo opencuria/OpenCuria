@@ -497,7 +497,7 @@ describe("SessionProvider", () => {
     jest
       .mocked(SecureStore.getItemAsync)
       .mockResolvedValue(
-        jest.mocked(SecureStore.setItemAsync).mock.lastCall![1] as string,
+        jest.mocked(SecureStore.setItemAsync).mock.lastCall![1],
       );
     mainRoot.unmount();
     await waitFor(() =>

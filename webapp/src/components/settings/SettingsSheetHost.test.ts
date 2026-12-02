@@ -15,7 +15,7 @@ const replaceMock = mockState.replaceMock
 
 vi.mock('vue-router', async () => {
   const { reactive } = await import('vue')
-  const route = reactive({ path: '/', query: {} as Record<string, unknown> })
+  const route = reactive({ path: '/', query: {} })
   mockState.route = route
   return {
     useRoute: () => route,

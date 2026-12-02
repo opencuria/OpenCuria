@@ -88,7 +88,7 @@ describe("API authentication and errors", () => {
     const client = setup.create(
       vi.fn(async () =>
         jsonResponse({ detail: "conflict", code: "conflict" }, 409),
-      ) as any,
+      ),
     );
     await expect(client.api.get("/thing")).rejects.toMatchObject({
       name: "ApiRequestError",

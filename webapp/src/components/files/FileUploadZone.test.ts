@@ -33,7 +33,7 @@ function makeFileList(list: File[]): FileList {
     item: (index: number) => list[index] ?? null,
   } as unknown as FileList & Record<number, File>
   for (let i = 0; i < list.length; i++) fileList[i] = list[i]!
-  return fileList as FileList
+  return fileList
 }
 
 /** Dispatch a real DOM drop event carrying our files onto the zone element. */

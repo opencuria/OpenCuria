@@ -42,7 +42,7 @@ function message(id: string, content = id): HarnessMessage {
     role: "assistant",
     content,
     parts: [],
-  } as HarnessMessage;
+  };
 }
 
 function conversation(

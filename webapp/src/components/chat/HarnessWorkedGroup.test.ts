@@ -78,14 +78,14 @@ describe('HarnessWorkedGroup', () => {
     expect(wrapper.findAll('[data-testid="harness-work-row"]')).toHaveLength(0)
     await wrapper.get('[data-slot="collapsible-trigger"]').trigger('click')
     expect(wrapper.findAll('[data-testid="harness-work-row"]')).toHaveLength(80)
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 1 of 13')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 1 of 13')
     expect(wrapper.findAll('[data-testid="harness-page-next"]')).toHaveLength(1)
 
     // Page forward to the middle; rows remain bounded and in input order.
     for (let index = 0; index < 6; index += 1) {
       await wrapper.get('[data-testid="harness-page-next"]').trigger('click')
     }
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 7 of 13')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 7 of 13')
     expect(wrapper.findAll('[data-testid="harness-work-row"]')).toHaveLength(80)
     expect(wrapper.find('[data-part-id="tool-480"]').exists()).toBe(true)
 
@@ -93,7 +93,7 @@ describe('HarnessWorkedGroup', () => {
     for (let index = 0; index < 6; index += 1) {
       await wrapper.get('[data-testid="harness-page-next"]').trigger('click')
     }
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 13 of 13')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 13 of 13')
     expect(wrapper.findAll('[data-testid="harness-work-row"]')).toHaveLength(40)
     expect(wrapper.find('[data-part-id="tool-999"]').exists()).toBe(true)
     expect(

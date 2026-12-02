@@ -154,7 +154,7 @@ function isExpanded(hash: string): boolean {
 function rowStyle(index: number): CSSProperties {
   return {
     '--git-graph-color': gitBranchColor(vertexColours.value[index] ?? 0),
-  } as CSSProperties
+  }
 }
 
 function onRowClick(hash: string, event: MouseEvent): void {

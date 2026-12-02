@@ -12,7 +12,7 @@ const runnerStore = reactive({
 })
 const imageStore = reactive({
   imageDefinitions: [] as Record<string, unknown>[],
-  runnerBuildsByDefinition: {} as Record<string, Record<string, unknown>[]>,
+  runnerBuildsByDefinition: {},
   capturedImages: [] as unknown[],
   error: null as string | null,
   definitionsError: null as string | null,

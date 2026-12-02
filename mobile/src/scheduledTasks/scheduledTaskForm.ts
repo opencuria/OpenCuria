@@ -263,7 +263,7 @@ export function taskFormPatch(
   }
   if (SCHEDULE_KEYS.some((key) => key in patch))
     for (const key of SCHEDULE_KEYS) patch[key] = next[key];
-  return patch as ScheduledTaskPatch;
+  return patch;
 }
 
 export interface TaskFormErrors {

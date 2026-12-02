@@ -38,7 +38,7 @@ export function wallClockDate(mode: "date" | "time", value: string): Date {
   const [hour, minute] = value.split(":").map(Number);
   const date = new Date(2000, 0, 1, 0, 0);
   if (Number.isFinite(hour) && Number.isFinite(minute))
-    date.setHours(hour!, minute!);
+    date.setHours(hour!, minute);
   return date;
 }
 

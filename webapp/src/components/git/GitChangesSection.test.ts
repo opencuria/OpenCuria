@@ -88,15 +88,12 @@ describe('GitChangesSection', () => {
         file_changes: [],
       },
     })
-    runOp.mockImplementation(
-      async (_ws, payload) =>
-        ({
-          ok: true,
-          snapshot: makeRepoSnapshot(),
-          repo_path: '/workspace/repo-app',
-          operation: payload.operation,
-        }) as never,
-    )
+    runOp.mockImplementation(async (_ws, payload) => ({
+      ok: true,
+      snapshot: makeRepoSnapshot(),
+      repo_path: '/workspace/repo-app',
+      operation: payload.operation,
+    }))
   })
 
   afterEach(() => {
@@ -140,7 +137,7 @@ describe('GitChangesSection', () => {
       ok: true,
       snapshot: empty,
       repo_path: '/workspace/repo-app',
-    } as never)
+    })
     await commitButton.trigger('click')
     await flushPromises()
 
@@ -318,7 +315,7 @@ describe('GitChangesSection', () => {
       ok: true,
       snapshot: cleared,
       repo_path: '/workspace/repo-app',
-    } as never)
+    })
     ;(confirm as HTMLElement).click()
     await flushPromises()
     await nextTick()
@@ -382,7 +379,7 @@ describe('GitChangesSection', () => {
       ok: true,
       snapshot: cleared,
       repo_path: '/workspace/repo-app',
-    } as never)
+    })
     ;(confirm as HTMLElement).click()
     await flushPromises()
     await nextTick()

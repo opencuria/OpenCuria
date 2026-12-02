@@ -135,7 +135,7 @@ export function ProvidersPage(): React.JSX.Element {
           kind: "value",
           id,
           label,
-          value: modelLabel(options as typeof catalog, value, none),
+          value: modelLabel(options, value, none),
           onPress: () =>
             navigation.choose(
               modelChoice({

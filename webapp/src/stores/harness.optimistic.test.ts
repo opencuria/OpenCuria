@@ -85,7 +85,7 @@ describe('harness store optimistic prompts', () => {
 
     const sending = store.sendMessage('session-1', 'next step', { skillIds: ['skill-1'] })
 
-    const shown = store.messagesBySession['session-1']!
+    const shown = store.messagesBySession['session-1']
     expect(shown.map((message) => message.content)).toEqual(['hi', 'next step'])
     const prompt = shown[1]!
     expect(prompt.id).toMatch(/^local-user-/)
@@ -94,7 +94,7 @@ describe('harness store optimistic prompts', () => {
     accepted.resolve(session({ status: 'busy' }))
     await expect(sending).resolves.toBe(true)
 
-    const rows = store.messagesBySession['session-1']!
+    const rows = store.messagesBySession['session-1']
     expect(rows.map((message) => message.id)).toEqual(['u1', 'u2', 'a2'])
     expect(messageRenderKey(rows[1]!)).toBe(prompt.id)
   })

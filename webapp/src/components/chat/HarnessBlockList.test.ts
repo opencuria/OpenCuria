@@ -50,14 +50,14 @@ describe('HarnessBlockList', () => {
 
     expect(wrapper.findAll('[data-block-kind]')).toHaveLength(80)
     expect(wrapper.findAll('[data-testid="harness-work-row"]')).toHaveLength(27)
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 1 of 13')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 1 of 13')
     expect(wrapper.find('[data-part-id="part-0"]').exists()).toBe(true)
     expect(wrapper.find('[data-part-id="part-80"]').exists()).toBe(false)
 
     for (let index = 0; index < 6; index += 1) {
       await wrapper.get('[data-testid="harness-page-next"]').trigger('click')
     }
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 7 of 13')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 7 of 13')
     expect(wrapper.findAll('[data-block-kind]')).toHaveLength(80)
     expect(wrapper.find('[data-part-id="part-480"]').exists()).toBe(true)
     expect(wrapper.find('[data-part-id="part-479"]').exists()).toBe(false)
@@ -65,7 +65,7 @@ describe('HarnessBlockList', () => {
     for (let index = 0; index < 6; index += 1) {
       await wrapper.get('[data-testid="harness-page-next"]').trigger('click')
     }
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 13 of 13')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 13 of 13')
     expect(wrapper.findAll('[data-block-kind]')).toHaveLength(40)
     expect(wrapper.find('[data-part-id="part-999"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="harness-patch-card"]').exists()).toBe(true)
@@ -99,7 +99,7 @@ describe('HarnessBlockList', () => {
     }
     await wrapper.setProps({ blocks: grown })
 
-    expect(wrapper.find('[data-testid="harness-page-status"]')!.text()).toContain('Page 2 of 2')
+    expect(wrapper.find('[data-testid="harness-page-status"]').text()).toContain('Page 2 of 2')
     expect(wrapper.find('[data-block-kind]').exists()).toBe(true)
     expect(wrapper.find('[data-part-id="part-79"]').exists()).toBe(false)
     expect(wrapper.find('[data-part-id="part-100"]').text()).toContain('Live answer')

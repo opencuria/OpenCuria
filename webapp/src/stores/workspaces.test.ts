@@ -131,7 +131,7 @@ describe('workspace transition state', () => {
     const duplicate = store.fetchWorkspaceDetail('workspace-1')
     expect(workspacesApi.getWorkspace).toHaveBeenCalledTimes(1)
     await store.fetchWorkspaceDetail('workspace-2')
-    resolveFirst(first as never)
+    resolveFirst(first)
     await Promise.all([a, duplicate])
     expect(store.activeWorkspace?.id).toBe('workspace-2')
   })
@@ -236,7 +236,7 @@ describe('automatic capture fence', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     vi.mocked(workspacesApi.getWorkspace).mockResolvedValue(
-      makeWorkspace({ active_operation: WorkspaceOperation.CAPTURING_IMAGE }) as never,
+      makeWorkspace({ active_operation: WorkspaceOperation.CAPTURING_IMAGE }),
     )
   })
 
@@ -307,7 +307,7 @@ describe('automatic capture fence', () => {
     resolveDetail(makeWorkspace() as never)
     await detail
     expect(store.isWorkspaceTransitioning('workspace-1')).toBe(true)
-    vi.mocked(workspacesApi.getWorkspace).mockResolvedValue(makeWorkspace() as never)
+    vi.mocked(workspacesApi.getWorkspace).mockResolvedValue(makeWorkspace())
     await store.fetchWorkspaceDetail('workspace-1')
     expect(store.isWorkspaceTransitioning('workspace-1')).toBe(false)
   })
@@ -335,7 +335,7 @@ it.each(['list', 'detail'])(
         vi.mocked(workspacesApi.getWorkspace).mockImplementationOnce(
           () =>
             new Promise((done) => {
-              resolve = () => done(stale as never)
+              resolve = () => done(stale)
             }),
         )
       }
@@ -359,10 +359,10 @@ it('reconciles missed completion via a fresh fetch after acceptance, without joi
     .mockImplementationOnce(
       () =>
         new Promise((done) => {
-          resolve = () => done(makeWorkspace() as never)
+          resolve = () => done(makeWorkspace())
         }),
     )
-    .mockResolvedValueOnce(makeWorkspace() as never)
+    .mockResolvedValueOnce(makeWorkspace())
   const old = store.fetchWorkspaceDetail('workspace-1')
   await store.captureImage('workspace-1', async () => {})
   expect(workspacesApi.getWorkspace).toHaveBeenCalledTimes(2)
@@ -400,7 +400,7 @@ it('releases Capturing on unknown completion but preserves intervention until ex
   const store = useWorkspaceStore()
   store.workspaces = [makeWorkspace()]
   vi.mocked(workspacesApi.getWorkspace).mockResolvedValue(
-    makeWorkspace({ active_operation: WorkspaceOperation.CAPTURING_IMAGE }) as never,
+    makeWorkspace({ active_operation: WorkspaceOperation.CAPTURING_IMAGE }),
   )
   await store.captureImage('workspace-1', async () => {})
   store.updateWorkspaceOperation('workspace-1', null, true, 'Capture outcome unknown')
@@ -430,7 +430,7 @@ it('restores persisted intervention and preserves newer intervention flags durin
   vi.mocked(workspacesApi.getWorkspace).mockImplementationOnce(
     () =>
       new Promise((done) => {
-        resolve = () => done(makeWorkspace({ intervention_required: false }) as never)
+        resolve = () => done(makeWorkspace({ intervention_required: false }))
       }),
   )
   const flight = store.fetchWorkspaceDetail('workspace-1')

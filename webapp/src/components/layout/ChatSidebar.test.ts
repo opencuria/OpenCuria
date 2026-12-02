@@ -88,8 +88,8 @@ const routerPush = vi.fn()
 const currentRoute = reactive({
   path: '/',
   name: 'home',
-  params: {} as Record<string, string>,
-  query: {} as Record<string, string>,
+  params: {},
+  query: {},
   meta: {},
 })
 

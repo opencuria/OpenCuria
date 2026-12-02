@@ -117,15 +117,12 @@ describe('GitGraphSection', () => {
       repo_path: repo,
       details: makeCommitDetails(hash),
     }))
-    runOp.mockImplementation(
-      async (_ws, payload) =>
-        ({
-          ok: true,
-          snapshot: makeRepoSnapshot(),
-          repo_path: '/workspace/repo-app',
-          operation: payload.operation,
-        }) as never,
-    )
+    runOp.mockImplementation(async (_ws, payload) => ({
+      ok: true,
+      snapshot: makeRepoSnapshot(),
+      repo_path: '/workspace/repo-app',
+      operation: payload.operation,
+    }))
   })
 
   it('checks out a commit via its context menu with a typed payload', async () => {
@@ -139,7 +136,7 @@ describe('GitGraphSection', () => {
       ok: true,
       snapshot: checkedOut,
       repo_path: '/workspace/repo-app',
-    } as never)
+    })
     await wrapper.find('[data-testid="git-commit-checkout-9c2f1e7"]').trigger('click')
     await flushPromises()
 

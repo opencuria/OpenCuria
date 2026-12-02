@@ -229,7 +229,7 @@ export const useEditorStore = defineStore('editor', () => {
         isBinary: false,
       }
     }
-    return { key, document: documents.value[key]! }
+    return { key, document: documents.value[key] }
   }
 
   /**

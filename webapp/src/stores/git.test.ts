@@ -49,15 +49,12 @@ describe('git store', () => {
       repo_path: repo,
       details: makeCommitDetails(hash),
     }))
-    runOp.mockImplementation(
-      async (_ws, payload) =>
-        ({
-          ok: true,
-          snapshot: makeRepoSnapshot(),
-          repo_path: '/workspace/repo-app',
-          operation: payload.operation,
-        }) as never,
-    )
+    runOp.mockImplementation(async (_ws, payload) => ({
+      ok: true,
+      snapshot: makeRepoSnapshot(),
+      repo_path: '/workspace/repo-app',
+      operation: payload.operation,
+    }))
   })
 
   it('mirrors the controller snapshot of the bound workspace', async () => {
@@ -117,7 +114,7 @@ describe('git store', () => {
     runOp.mockResolvedValueOnce({
       ok: true,
       snapshot: makeRepoSnapshot({ changes: [makeRawChange('both.ts', { unstaged: 'M' })] }),
-    } as never)
+    })
     await store.unstage('both.ts')
     expect(store.viewingDiffStaged).toBe(false)
 

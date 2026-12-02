@@ -20,7 +20,7 @@ function makeRect(overrides: Partial<DOMRect> = {}): DOMRect {
     height: 80,
     toJSON: () => ({}),
     ...overrides,
-  } as DOMRect
+  }
 }
 
 function stubMatchMedia(matches: boolean): void {

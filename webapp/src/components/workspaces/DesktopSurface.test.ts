@@ -75,7 +75,7 @@ function setHostRect(
     width,
     height,
     toJSON: () => ({}),
-  } as DOMRect)
+  })
 }
 
 function mountSurface() {

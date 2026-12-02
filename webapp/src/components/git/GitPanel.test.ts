@@ -54,7 +54,7 @@ function stubContainerRect(): void {
     x: 0,
     y: 0,
     toJSON: () => ({}),
-  } as DOMRect)
+  })
 }
 
 function mountPanel() {
@@ -91,15 +91,12 @@ describe('GitPanel', () => {
         file_changes: [],
       },
     })
-    runOp.mockImplementation(
-      async (_ws, payload) =>
-        ({
-          ok: true,
-          snapshot: makeRepoSnapshot(),
-          repo_path: '/workspace/repo-app',
-          operation: payload.operation,
-        }) as never,
-    )
+    runOp.mockImplementation(async (_ws, payload) => ({
+      ok: true,
+      snapshot: makeRepoSnapshot(),
+      repo_path: '/workspace/repo-app',
+      operation: payload.operation,
+    }))
   })
 
   it('shows an error state with retry', async () => {

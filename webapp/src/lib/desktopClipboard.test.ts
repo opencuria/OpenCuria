@@ -64,11 +64,11 @@ describe('bindDesktopClipboard', () => {
     })
     const forwarded: { type: string; key: string; code: string; ctrl: boolean }[] = []
     canvas.addEventListener('keydown', (event) => {
-      const key = event as KeyboardEvent
+      const key = event
       forwarded.push({ type: 'keydown', key: key.key, code: key.code, ctrl: key.ctrlKey })
     })
     canvas.addEventListener('keyup', (event) => {
-      const key = event as KeyboardEvent
+      const key = event
       forwarded.push({ type: 'keyup', key: key.key, code: key.code, ctrl: key.ctrlKey })
     })
 
@@ -104,11 +104,11 @@ describe('bindDesktopClipboard', () => {
     })
     const forwarded: [string, string, string, boolean][] = []
     canvas.addEventListener('keydown', (event) => {
-      const key = event as KeyboardEvent
+      const key = event
       forwarded.push(['keydown', key.key, key.code, key.ctrlKey])
     })
     canvas.addEventListener('keyup', (event) => {
-      const key = event as KeyboardEvent
+      const key = event
       forwarded.push(['keyup', key.key, key.code, key.ctrlKey])
     })
 
@@ -185,7 +185,7 @@ describe('bindDesktopClipboard', () => {
     const forwarded: [string, string, boolean, boolean][] = []
     for (const type of ['keydown', 'keyup'] as const) {
       canvas.addEventListener(type, (event) => {
-        const key = event as KeyboardEvent
+        const key = event
         forwarded.push([type, key.key, key.ctrlKey, key.shiftKey])
       })
     }
@@ -244,7 +244,7 @@ describe('bindDesktopClipboard', () => {
       paste: failedPaste,
     })
     const forwarded: string[] = []
-    canvas.addEventListener('keydown', (event) => forwarded.push((event as KeyboardEvent).key))
+    canvas.addEventListener('keydown', (event) => forwarded.push(event.key))
     keyboard(win, canvas, 'keydown', { key: 'v', ctrlKey: true })
     const input = doc.querySelector<HTMLTextAreaElement>('[aria-label="Desktop clipboard input"]')!
     pasteEvent(win, input, 'rejected')

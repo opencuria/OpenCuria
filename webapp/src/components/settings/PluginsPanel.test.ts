@@ -13,7 +13,7 @@ import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 const routerPush = vi.fn()
 const routerReplace = vi.fn(async () => undefined)
-const routeState = reactive({ path: '/', query: {} as Record<string, unknown> })
+const routeState = reactive({ path: '/', query: {} })
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: routerPush, replace: routerReplace }),
   useRoute: () => routeState,
@@ -22,7 +22,7 @@ const pluginStore = reactive({
   plugins: [] as Plugin[],
   loading: false,
   error: null as string | null,
-  loadedOrgId: 'org-1' as string | null,
+  loadedOrgId: 'org-1',
   togglingIds: [] as string[],
   reload: vi.fn(),
   toggleActivation: vi.fn(async () => true),

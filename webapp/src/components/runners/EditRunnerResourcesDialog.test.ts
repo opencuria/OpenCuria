@@ -45,7 +45,7 @@ function makeRunner(overrides: Partial<Runner> = {}): Runner {
     qemu_max_active_disk_size_gb: overrides.qemu_max_active_disk_size_gb ?? null,
     created_at: overrides.created_at ?? '2026-04-01T10:00:00.000Z',
     updated_at: overrides.updated_at ?? '2026-04-01T10:00:00.000Z',
-  } as Runner
+  }
 }
 
 type DialogVm = typeof EditRunnerResourcesDialog extends never

@@ -19,8 +19,8 @@ describe("useSavedChatCleanup", () => {
     jest
       .spyOn(AppState, "addEventListener")
       .mockImplementation((_event, listener) => {
-        changes.push(listener as (state: AppStateStatus) => void);
-        return { remove } as never;
+        changes.push(listener);
+        return { remove };
       });
   });
 

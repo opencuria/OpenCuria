@@ -43,7 +43,7 @@ export function controlLayout(style: PressableProps["style"]): ViewStyle {
     keys
       .filter((key) => resolved[key] !== undefined)
       .map((key) => [key, resolved[key]]),
-  ) as ViewStyle;
+  );
 }
 
 /**
@@ -79,5 +79,5 @@ export function controlContentStyle(style: PressableProps["style"]): ViewStyle {
     Object.entries(resolved).filter(
       ([key]) => !(key in layout) || sizes.has(key),
     ),
-  ) as ViewStyle;
+  );
 }

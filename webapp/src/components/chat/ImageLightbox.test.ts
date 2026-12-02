@@ -51,7 +51,7 @@ function downloadLink(): HTMLAnchorElement {
 }
 
 function percent(dialog: HTMLElement): string {
-  return dialog.querySelector('[aria-label="Zoom level"]')!.textContent!.trim()
+  return dialog.querySelector('[aria-label="Zoom level"]')!.textContent.trim()
 }
 
 function view(dialog: HTMLElement): { x: number; y: number; scale: number } {

@@ -111,7 +111,7 @@ it("saves when the app leaves the foreground and on unmount", async () => {
     .spyOn(AppState, "addEventListener")
     .mockImplementation((_type, listener) => {
       listeners.push(listener as (state: string) => void);
-      return { remove: jest.fn() } as never;
+      return { remove: jest.fn() };
     });
   const device = account();
   device.release();

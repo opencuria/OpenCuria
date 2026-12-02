@@ -112,14 +112,14 @@ export function clientOptions(overrides: Record<string, unknown> = {}) {
       fetch,
       ...extra,
       ...overrides,
-    } as any);
+    });
   return {
     create,
     setOrganization: (value: string | null) => {
       organization = value ?? "";
     },
-    access: () => access as string,
-    refresh: () => refresh as string,
+    access: () => access,
+    refresh: () => refresh,
     setTokens,
     onAuthenticationExpired,
   };

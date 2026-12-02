@@ -121,7 +121,7 @@ beforeEach(() => {
     stop: vi.fn().mockResolvedValue(null),
     cancel: vi.fn(),
     audioActivity: vi.fn(),
-  } as unknown as ReturnType<typeof startPointing>)
+  })
 })
 afterEach(() => {
   sessions.forEach((session) => session.cancel())

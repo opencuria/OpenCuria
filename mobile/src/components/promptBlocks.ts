@@ -59,7 +59,7 @@ export function promptLayout(markdown: string): PromptLayout {
   };
   let tokens: LexToken[];
   try {
-    tokens = marked.lexer(markdown) as LexToken[];
+    tokens = marked.lexer(markdown);
   } catch {
     return { blocks: plain(markdown), images: [] };
   }

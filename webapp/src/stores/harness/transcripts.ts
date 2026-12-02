@@ -43,7 +43,7 @@ export function createTranscripts(state: HarnessState, harness: HarnessActions) 
     if (!messagesBySession.value[sessionId]) {
       messagesBySession.value[sessionId] = []
     }
-    return messagesBySession.value[sessionId]!
+    return messagesBySession.value[sessionId]
   }
 
   /** Keep Vue row references reactive while the shared controller replaces snapshots. */

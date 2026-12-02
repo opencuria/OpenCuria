@@ -312,9 +312,9 @@ export class SavedChatWriter {
     const opened = saved?.sessionId !== session.id;
     if (
       !opened &&
-      sameMessages(saved!.messages, chat.messages) &&
-      sameValue(saved!.todos, chat.todos) &&
-      sameValue(saved!.session, session)
+      sameMessages(saved.messages, chat.messages) &&
+      sameValue(saved.todos, chat.todos) &&
+      sameValue(saved.session, session)
     )
       return;
     this.saved = {

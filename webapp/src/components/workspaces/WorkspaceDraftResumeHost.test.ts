@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import WorkspaceDraftResumeHost from './WorkspaceDraftResumeHost.vue'
 import { saveWorkspaceDraft } from '@/lib/workspaceDraft'
 
-const routeState = reactive({ path: '/', query: {} as Record<string, unknown> })
+const routeState = reactive({ path: '/', query: {} })
 const routerReplace = vi.fn(async ({ query }: { query: Record<string, unknown> }) => {
   routeState.query = query
 })

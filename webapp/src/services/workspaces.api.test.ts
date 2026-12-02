@@ -76,7 +76,7 @@ describe('clipboard selection transport', () => {
   it.each([undefined, null, {}, { text: 42 }, { text: null }])(
     'rejects a malformed or non-string response (%s)',
     (response) => {
-      vi.mocked(postDuringClipboardGesture).mockReturnValueOnce(response as never)
+      vi.mocked(postDuringClipboardGesture).mockReturnValueOnce(response)
       expect(() => copyDesktopSelectionDuringGesture('ws', window)).toThrow(
         'Invalid clipboard response',
       )

@@ -25,7 +25,7 @@ const visibleCredentials = vi.hoisted(() => ({
 const auth = vi.hoisted(() => ({
   activeOrganizationId: 'org-1',
   isAdmin: false,
-  user: { id: 7 } as { id: number } | null,
+  user: { id: 7 },
 }))
 vi.mock('@/stores/plugins', () => ({ usePluginStore: () => catalog }))
 vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => visibleCredentials }))
