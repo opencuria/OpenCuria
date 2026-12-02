@@ -9,7 +9,7 @@
     "android": "APP_VARIANT=development expo run:android",
     "ios": "APP_VARIANT=development expo run:ios",
     "prebuild": "APP_VARIANT=development expo prebuild",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.node.json",
     "lint": "eslint --max-warnings 0 .",
     "lint:fix": "eslint --fix .",
     "test": "npm run test:logic && npm run test:ui",
@@ -103,6 +103,7 @@
   "devDependencies": {
     "@testing-library/react-native": "^13.3.3",
     "@types/jest": "^29.5.14",
+    "@types/node": "^24.19.4",
     "@types/react": "~19.2.2",
     "eslint-plugin-react": "7.37.5",
     "eslint-plugin-react-hooks": "7.1.1",

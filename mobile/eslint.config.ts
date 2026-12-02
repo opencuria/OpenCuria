@@ -11,6 +11,12 @@ import {
   typeScriptConfigs,
 } from "../eslint.shared";
 
+const reactRecommended = react.configs.flat["recommended"];
+const reactJsxRuntime = react.configs.flat["jsx-runtime"];
+if (!reactRecommended || !reactJsxRuntime) {
+  throw new Error("eslint-plugin-react no longer ships its flat presets");
+}
+
 const APP_FILES = ["**/*.{ts,tsx}"];
 const NODE_SCRIPTS = [
   "*.cjs",
@@ -38,19 +44,19 @@ export default defineConfig(
     plugins: { react },
     settings: { react: { version: "detect" } },
     languageOptions: {
-      ...react.configs.flat.recommended.languageOptions,
+      ...reactRecommended.languageOptions,
       globals: globals["react-native"],
     },
-    rules: {
-      ...react.configs.flat.recommended.rules,
-      ...react.configs.flat["jsx-runtime"].rules,
-    },
+    rules: { ...reactRecommended.rules, ...reactJsxRuntime.rules },
   },
 
   {
     name: "mobile/react-hooks",
     files: APP_FILES,
-    plugins: { "react-hooks": reactHooks },
+    // Only meta and rules: the plugin's own `configs` typing does not match ESLint's.
+    plugins: {
+      "react-hooks": { meta: reactHooks.meta, rules: reactHooks.rules },
+    },
     rules: {
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",

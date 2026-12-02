@@ -1,11 +1,11 @@
 {
+  "extends": "../../tsconfig.strictest.json",
   "compilerOptions": {
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "resolveJsonModule": true,
     "esModuleInterop": true,
-    "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
     "types": ["node"],

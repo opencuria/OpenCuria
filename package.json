@@ -14,7 +14,7 @@
     "dev:mobile": "npm run start -w mobile",
     "test:shared": "vitest run --config packages/chat-core/vitest.config.ts && vitest run --config packages/client/vitest.config.ts",
     "test:mobile": "npm run test -w mobile",
-    "type-check": "npm run type-check -w webapp && npm run type-check -w mobile && tsc -b packages/client && npm run type-check -w packages/computer-use",
+    "type-check": "npm run type-check --workspaces",
     "test": "npm run test:computer-use && npm run test:shared && npm run test:mobile && npm test -w webapp",
     "test:computer-use": "npm test -w packages/computer-use",
     "format": "prettier --write --no-error-on-unmatched-pattern \"*.{ts,mjs,cjs}\" \"{webapp,mobile,packages}/**/*.{ts,tsx,vue,js,mjs,cjs,css}\"",
@@ -26,6 +26,7 @@
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
     "@eslint/js": "9.39.5",
+    "@types/node": "^24.19.4",
     "eslint": "9.39.5",
     "eslint-config-prettier": "10.1.8",
     "globals": "17.15.0",

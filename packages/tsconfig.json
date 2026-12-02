@@ -1,8 +1,0 @@
-{
-  "files": [],
-  "references": [
-    { "path": "./chat-core" },
-    { "path": "./client" },
-    { "path": "./computer-use" }
-  ]
-}
