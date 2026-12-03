@@ -11,7 +11,7 @@ import re
 import time
 from typing import Any
 
-from Xlib import X, display, protocol
+from Xlib import X, display
 
 from actions import ActionMixin
 from atspi import AtspiBus
@@ -269,15 +269,7 @@ class LinuxDriver(
                 await self._visible_center(bound, ref)
             return self._to_screenshot(bound, self._extents(ref, bound))
         if op == "activate":
-            bound.window.configure(stack_mode=X.Above)
-            self.root.send_event(
-                protocol.event.ClientMessage(
-                    window=bound.window,
-                    client_type=self.connection.intern_atom("_NET_ACTIVE_WINDOW"),
-                    data=(32, [2, X.CurrentTime, 0, 0, 0]),
-                ),
-                event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask,
-            )
+            self._request_activation(bound.window)
             bound.window.set_input_focus(X.RevertToParent, X.CurrentTime)
             self.connection.sync()
             await asyncio.sleep(0.15)

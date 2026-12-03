@@ -55,19 +55,23 @@ class InputMixin:
             )
         return bound.real_input
 
-    def _ensure_active(self, bound: BoundWindow) -> None:
-        """Real input goes to the focused window: activate the bound one."""
-        if self._focused(bound.window):
-            return
-        bound.window.configure(stack_mode=X.Above)
+    def _request_activation(self, window: Any) -> None:
+        """Raise a window and ask the window manager to activate it."""
+        window.configure(stack_mode=X.Above)
         self.root.send_event(
             protocol.event.ClientMessage(
-                window=bound.window,
+                window=window,
                 client_type=self.connection.intern_atom("_NET_ACTIVE_WINDOW"),
                 data=(32, [2, X.CurrentTime, 0, 0, 0]),
             ),
             event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask,
         )
+
+    def _ensure_active(self, bound: BoundWindow) -> None:
+        """Real input goes to the focused window: activate the bound one."""
+        if self._focused(bound.window):
+            return
+        self._request_activation(bound.window)
         with contextlib.suppress(error.XError):
             bound.window.set_input_focus(X.RevertToParent, X.CurrentTime)
         self.connection.sync()
