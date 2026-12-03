@@ -27,4 +27,14 @@ describe("platform randomness", () => {
     expect(platformRandomUuid()).toBeUndefined();
     expect(platformRandomBytes(16)).toBeUndefined();
   });
+
+  it("builds version 4 UUIDs with or without Web Crypto", () => {
+    expect(randomUuidV4()).toMatch(UUID_V4);
+    vi.stubGlobal("crypto", {
+      getRandomValues: (array: Uint8Array) => array.fill(255),
+    });
+    expect(randomUuidV4()).toBe("ffffffff-ffff-4fff-bfff-ffffffffffff");
+    vi.stubGlobal("crypto", undefined);
+    expect(randomUuidV4()).toMatch(UUID_V4);
+  });
 });
