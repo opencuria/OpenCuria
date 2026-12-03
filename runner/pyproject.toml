@@ -266,10 +266,6 @@ target-version = "py310"
 [tool.ruff.lint.isort]
 known-first-party = ["src", "tests"]
 
-[tool.ruff.lint.extend-per-file-ignores]
-# The stub mirrors python-socketio's exception names (ConnectionError, TimeoutError).
-"typings/socketio/exceptions.pyi" = ["A001"]
-
 [tool.pyright]
 # Pyright resolves imports through an interpreter; pass the one whose
 # environment has requirements-dev.txt installed, e.g.

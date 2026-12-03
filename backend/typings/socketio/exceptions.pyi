@@ -1,10 +1,9 @@
-"""python-socketio exceptions.
-
-The backend catches ``TimeoutError`` and raises ``ConnectionRefusedError``;
-every exception the library defines is a ``SocketIOError`` subclass. Module
-``__getattr__`` names them without shadowing the builtins of the same name.
-"""
+"""python-socketio exceptions the backend uses; names mirror the library."""
 
 class SocketIOError(Exception): ...
+class ConnectionError(SocketIOError): ...
 
-def __getattr__(name: str) -> type[SocketIOError]: ...
+class ConnectionRefusedError(ConnectionError):
+    def __init__(self, *args: object) -> None: ...
+
+class TimeoutError(SocketIOError): ...

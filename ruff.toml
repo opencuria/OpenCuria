@@ -55,6 +55,9 @@ ignore = [
   "S101", "PLR2004", "PLR0913", "PLR0917", "ANN", "D", "PLC0415", "SLF001",
   "FBT", "ARG", "S105", "S106", "TID251",
 ]
+# Local stubs mirror the names of the libraries they type (socketio's
+# ConnectionError, TimeoutError, ConnectionRefusedError shadow builtins there).
+"**/typings/socketio/exceptions.pyi" = ["A001"]
 # Owners of banned APIs (flake8-tidy-imports.banned-api, TID251). An owner may
 # use only the banned API its comment names; the ignore covers the whole file,
 # so keep every other banned API out of it.
