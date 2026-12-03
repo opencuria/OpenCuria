@@ -107,7 +107,7 @@ export function isValidDate(value: string): boolean {
 }
 
 function localDate(instant: Date, timezone: string): string {
-  const parts = Object.fromEntries(
+  const parts = new Map(
     new Intl.DateTimeFormat("en-US", {
       timeZone: timezone,
       year: "numeric",
@@ -117,7 +117,14 @@ function localDate(instant: Date, timezone: string): string {
       .formatToParts(instant)
       .map((part) => [part.type, part.value]),
   );
-  return `${parts.year}-${parts.month}-${parts.day}`;
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.get(type) ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+/** Hour and minute of a valid HH:MM clock time (see CLOCK). */
+export function hourAndMinute(time: string): [hour: number, minute: number] {
+  return [Number(time.slice(0, 2)), Number(time.slice(3, 5))];
 }
 
 /** Local YYYY-MM-DD date of the next `time` (HH:MM) after `now` in `timezone`. */
@@ -127,11 +134,13 @@ export function nextDateAt(
   now = new Date(),
 ): string {
   const zone = isValidTimeZone(timezone) ? timezone : "UTC";
-  const [hour, minute] = CLOCK.test(time)
-    ? time.split(":").map(Number)
-    : [9, 0];
+  const [hour, minute] = CLOCK.test(time) ? hourAndMinute(time) : [9, 0];
   return localDate(
-    nextCronOccurrences(`${minute} ${hour} * * *`, zone, now)[0] ?? now,
+    nextCronOccurrences(
+      `${String(minute)} ${String(hour)} * * *`,
+      zone,
+      now,
+    )[0] ?? now,
     zone,
   );
 }
@@ -148,19 +157,18 @@ export function onceOccurrence(
   timezone: string,
 ): Date | null {
   if (!isValidDate(date) || !CLOCK.test(time)) return null;
-  const [, month, day] = date.split("-").map(Number) as [
-    number,
-    number,
-    number,
-  ];
-  const [hour, minute] = time.split(":").map(Number) as [number, number];
+  const month = Number(date.slice(5, 7));
+  const day = Number(date.slice(8, 10));
+  const [hour, minute] = hourAndMinute(time);
   const midnight = new Date(`${date}T00:00:00Z`).getTime();
   return (
     cronOccurrencesBetween(
-      `${minute} ${hour} ${day} ${month} *`,
+      `${String(minute)} ${String(hour)} ${String(day)} ${String(month)} *`,
       timezone,
-      new Date(midnight - DAY_MS),
-      new Date(midnight + 2 * DAY_MS),
+      {
+        start: new Date(midnight - DAY_MS),
+        end: new Date(midnight + 2 * DAY_MS),
+      },
       1,
     )[0] ?? null
   );
@@ -188,7 +196,7 @@ export function isScheduleVisibleInSidebar(
   task: ScheduledTask,
   now = new Date(),
 ): boolean {
-  return !!task.is_running || task.enabled || !isScheduleEnded(task, now);
+  return task.is_running || task.enabled || !isScheduleEnded(task, now);
 }
 
 /** Run state takes precedence over the schedule's enabled flag. */

@@ -1,3 +1,5 @@
+import { consecutivePairs, firstAndLast } from "./lists";
+
 /**
  * Five-field cron support mirroring backend/apps/scheduled_tasks/recurrence.py:
  * Vixie day-of-month/day-of-week semantics, names, macros, `;`-separated
@@ -46,61 +48,93 @@ const MACROS: Record<string, string> = {
   "@hourly": "0 * * * *",
 };
 
-function parseValue(
-  raw: string,
-  label: string,
-  names?: string[],
-  offset = 0,
-): number {
-  const named = names?.indexOf(raw.toUpperCase()) ?? -1;
-  if (named >= 0) return named + offset;
-  if (!/^\d+$/.test(raw)) throw new Error(`Invalid ${label} value “${raw}”.`);
+/** One cron field: its name for messages, value range and value names. */
+interface CronField {
+  label: string;
+  low: number;
+  high: number;
+  names?: readonly string[];
+  /** Value of the first name (months count from 1). */
+  nameOffset?: number;
+}
+
+const MINUTE: CronField = { label: "minute", low: 0, high: 59 };
+const HOUR: CronField = { label: "hour", low: 0, high: 23 };
+const DAY_OF_MONTH: CronField = { label: "day-of-month", low: 1, high: 31 };
+const MONTH: CronField = {
+  label: "month",
+  low: 1,
+  high: 12,
+  names: MONTH_NAMES,
+  nameOffset: 1,
+};
+const DAY_OF_WEEK: CronField = {
+  label: "day-of-week",
+  low: 0,
+  high: 7,
+  names: DAY_NAMES,
+};
+
+const capitalize = (text: string): string =>
+  text.charAt(0).toUpperCase() + text.slice(1);
+
+function parseValue(raw: string, field: CronField): number {
+  const named = field.names?.indexOf(raw.toUpperCase()) ?? -1;
+  if (named >= 0) return named + (field.nameOffset ?? 0);
+  if (!/^\d+$/.test(raw))
+    throw new Error(`Invalid ${field.label} value “${raw}”.`);
   return Number(raw);
 }
 
-export function parseCronField(
-  raw: string,
-  low: number,
-  high: number,
-  label: string,
-  names?: string[],
-  nameOffset = 0,
-): Set<number> {
-  const values = new Set<number>();
-  for (const part of raw.split(",")) {
-    if (!part) throw new Error(`Empty list item in the ${label} field.`);
-    const [base = "", stepRaw, extra] = part.split("/");
-    if (extra !== undefined)
-      throw new Error(`Invalid step in the ${label} field.`);
-    let step = 1;
-    if (stepRaw !== undefined) {
-      if (!/^\d+$/.test(stepRaw) || Number(stepRaw) < 1)
-        throw new Error(`Invalid step “/${stepRaw}” in the ${label} field.`);
-      step = Number(stepRaw);
-    }
-    let start: number;
-    let end: number;
-    if (base === "*" || base === "?") {
-      start = low;
-      end = high;
-    } else if (base.includes("-")) {
-      const [startRaw = "", endRaw = ""] = base.split("-", 2);
-      start = parseValue(startRaw, label, names, nameOffset);
-      end = parseValue(endRaw, label, names, nameOffset);
-    } else {
-      start = parseValue(base, label, names, nameOffset);
-      end = stepRaw !== undefined ? high : start;
-    }
-    if (start < low || start > high || end < low || end > high) {
-      throw new Error(
-        `${label[0]!.toUpperCase()}${label.slice(1)} values must be between ${low} and ${high}.`,
-      );
-    }
-    if (start > end)
-      throw new Error(`Invalid range “${base}” in the ${label} field.`);
-    for (let value = start; value <= end; value += step) values.add(value);
+function parseStep(stepRaw: string | undefined, label: string): number {
+  if (stepRaw === undefined) return 1;
+  if (!/^\d+$/.test(stepRaw) || Number(stepRaw) < 1)
+    throw new Error(`Invalid step “/${stepRaw}” in the ${label} field.`);
+  return Number(stepRaw);
+}
+
+/** First and last value of one list item's range (before its step). */
+function itemRange(
+  base: string,
+  stepped: boolean,
+  field: CronField,
+): [start: number, end: number] {
+  if (base === "*" || base === "?") return [field.low, field.high];
+  if (base.includes("-")) {
+    const [startRaw = "", endRaw = ""] = base.split("-", 2);
+    return [parseValue(startRaw, field), parseValue(endRaw, field)];
   }
+  const start = parseValue(base, field);
+  return [start, stepped ? field.high : start];
+}
+
+function parseCronItem(part: string, field: CronField): number[] {
+  const { label, low, high } = field;
+  if (!part) throw new Error(`Empty list item in the ${label} field.`);
+  const [base = "", stepRaw, extra] = part.split("/");
+  if (extra !== undefined)
+    throw new Error(`Invalid step in the ${label} field.`);
+  const step = parseStep(stepRaw, label);
+  const [start, end] = itemRange(base, stepRaw !== undefined, field);
+  if (start < low || start > high || end < low || end > high) {
+    throw new Error(
+      `${capitalize(label)} values must be between ${String(low)} and ${String(high)}.`,
+    );
+  }
+  if (start > end)
+    throw new Error(`Invalid range “${base}” in the ${label} field.`);
+  const values: number[] = [];
+  for (let value = start; value <= end; value += step) values.push(value);
   return values;
+}
+
+function parseCronField(raw: string, field: CronField): Set<number> {
+  return new Set(raw.split(",").flatMap((part) => parseCronItem(part, field)));
+}
+
+/** Days of a cron day-of-week field (0 and 7 = Sunday … 6 = Saturday). */
+export function parseCronWeekdays(raw: string): Set<number> {
+  return parseCronField(raw, DAY_OF_WEEK);
 }
 
 const sortNumbers = (values: Iterable<number>): number[] =>
@@ -122,13 +156,13 @@ export function parseCron(expression: string): CronSpec {
     string,
     string,
   ];
-  const weekdays = parseCronField(dow, 0, 7, "day-of-week", DAY_NAMES);
+  const weekdays = parseCronField(dow, DAY_OF_WEEK);
   if (weekdays.delete(7)) weekdays.add(0);
   return {
-    minutes: sortNumbers(parseCronField(minute, 0, 59, "minute")),
-    hours: sortNumbers(parseCronField(hour, 0, 23, "hour")),
-    days: parseCronField(dom, 1, 31, "day-of-month"),
-    months: parseCronField(month, 1, 12, "month", MONTH_NAMES, 1),
+    minutes: sortNumbers(parseCronField(minute, MINUTE)),
+    hours: sortNumbers(parseCronField(hour, HOUR)),
+    days: parseCronField(dom, DAY_OF_MONTH),
+    months: parseCronField(month, MONTH),
     weekdays,
     dayRestricted: !/^[*?]/.test(dom),
     weekdayRestricted: !/^[*?]/.test(dow),
@@ -158,41 +192,53 @@ export function cronMatchesDate(
   return spec.dayRestricted && spec.weekdayRestricted ? dom || dow : dom && dow;
 }
 
-/** Return a user-facing error for an invalid expression list, or null. */
-export function validateCronExpression(value: string): string | null {
-  if (!value.trim()) return "Enter a cron expression.";
-  if (value.length > MAX_CRON_LENGTH)
-    return `Use ${MAX_CRON_LENGTH} characters or fewer.`;
-  const parts = splitCronExpressions(value);
-  if (parts.length > MAX_CRON_EXPRESSIONS)
-    return `Use at most ${MAX_CRON_EXPRESSIONS} expressions.`;
+/** Whether a spec matches any date within the search window from today. */
+function matchesSomeDate(spec: CronSpec): boolean {
   const today = new Date();
-  for (const part of parts) {
-    let spec: CronSpec;
-    try {
-      spec = parseCron(part);
-    } catch (error) {
-      return parts.length > 1
-        ? `“${part}”: ${(error as Error).message}`
-        : (error as Error).message;
-    }
-    let matches = false;
-    for (let offset = 0; offset < SEARCH_DAYS && !matches; offset += 1) {
-      const day = new Date(
-        Date.UTC(
-          today.getUTCFullYear(),
-          today.getUTCMonth(),
-          today.getUTCDate() + offset,
-        ),
-      );
-      matches = cronMatchesDate(
+  for (let offset = 0; offset < SEARCH_DAYS; offset += 1) {
+    const day = new Date(
+      Date.UTC(
+        today.getUTCFullYear(),
+        today.getUTCMonth(),
+        today.getUTCDate() + offset,
+      ),
+    );
+    if (
+      cronMatchesDate(
         spec,
         day.getUTCFullYear(),
         day.getUTCMonth() + 1,
         day.getUTCDate(),
-      );
-    }
-    if (!matches) return `“${part}” never matches a date.`;
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+/** Why one expression of a list is invalid, or null. */
+function expressionError(part: string, several: boolean): string | null {
+  let spec: CronSpec;
+  try {
+    spec = parseCron(part);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return several ? `“${part}”: ${message}` : message;
+  }
+  return matchesSomeDate(spec) ? null : `“${part}” never matches a date.`;
+}
+
+/** Return a user-facing error for an invalid expression list, or null. */
+export function validateCronExpression(value: string): string | null {
+  if (!value.trim()) return "Enter a cron expression.";
+  if (value.length > MAX_CRON_LENGTH)
+    return `Use ${String(MAX_CRON_LENGTH)} characters or fewer.`;
+  const parts = splitCronExpressions(value);
+  if (parts.length > MAX_CRON_EXPRESSIONS)
+    return `Use at most ${String(MAX_CRON_EXPRESSIONS)} expressions.`;
+  for (const part of parts) {
+    const error = expressionError(part, parts.length > 1);
+    if (error) return error;
   }
   return null;
 }
@@ -225,12 +271,21 @@ function zoneFormatter(
     zoneFormatters.set(timezone, formatter);
   }
   const zoned = formatter;
-  return (instant) =>
-    Object.fromEntries(
+  return (instant) => {
+    const parts = new Map(
       zoned
         .formatToParts(instant)
         .map((part) => [part.type, Number(part.value)]),
-    ) as ZonedParts;
+    );
+    const part = (type: keyof ZonedParts): number => parts.get(type) ?? NaN;
+    return {
+      year: part("year"),
+      month: part("month"),
+      day: part("day"),
+      hour: part("hour"),
+      minute: part("minute"),
+    };
+  };
 }
 
 /** Wall-clock date and time of an instant in an IANA zone; null for an unknown zone. */
@@ -250,88 +305,143 @@ export function nextCronOccurrences(
   count = 1,
 ): Date[] {
   return collectCronOccurrences(
-    expression,
-    timezone,
-    now,
-    count,
-    Number.POSITIVE_INFINITY,
+    { expression, timezone },
+    { after: now, count, untilMs: Number.POSITIVE_INFINITY },
   );
+}
+
+/** A half-open time range `[start, end)`. */
+export interface CronRange {
+  start: Date;
+  end: Date;
 }
 
 /** Occurrences in `[start, end)`, capped at `limit`, with the same zone rules. */
 export function cronOccurrencesBetween(
   expression: string,
   timezone: string,
-  start: Date,
-  end: Date,
+  { start, end }: CronRange,
   limit = 5000,
 ): Date[] {
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return [];
   return collectCronOccurrences(
-    expression,
-    timezone,
-    new Date(start.getTime() - 1),
-    limit,
-    end.getTime(),
+    { expression, timezone },
+    {
+      after: new Date(start.getTime() - 1),
+      count: limit,
+      untilMs: end.getTime(),
+    },
   );
 }
 
 // No IANA zone is further than 14 h from UTC; one extra hour of slack.
 const MAX_ZONE_OFFSET_MS = 15 * 3_600_000;
 
-function collectCronOccurrences(
-  expression: string,
-  timezone: string,
-  now: Date,
-  count: number,
-  untilMs: number,
-): Date[] {
-  const localParts = zoneFormatter(timezone);
-  if (!localParts || Number.isNaN(now.getTime()) || count < 1) return [];
-  let specs: CronSpec[];
+interface CronSchedule {
+  expression: string;
+  timezone: string;
+}
+
+/** Which occurrences to collect: after an instant, before `untilMs`, at most `count`. */
+interface OccurrenceWindow {
+  after: Date;
+  count: number;
+  untilMs: number;
+}
+
+/** A local calendar date with its UTC midnight. */
+interface LocalDay {
+  year: number;
+  month: number;
+  day: number;
+  midnightMs: number;
+}
+
+function parsedSpecs(expression: string): CronSpec[] {
   try {
-    specs = splitCronExpressions(expression).map(parseCron);
+    return splitCronExpressions(expression).map(parseCron);
   } catch {
     return [];
   }
-  if (!specs.length) return [];
-  const nowLocal = localParts(now);
-  const afterMs = now.getTime();
-  const results: Date[] = [];
+}
 
-  for (
-    let offset = 0;
-    offset < SEARCH_DAYS && results.length < count;
-    offset += 1
+/** Wall-clock minutes of the day at which any spec runs on a date, sorted. */
+export function cronWallTimes(
+  specs: readonly CronSpec[],
+  date: Pick<LocalDay, "year" | "month" | "day">,
+): number[] {
+  const wallTimes = new Set<number>();
+  for (const spec of specs) {
+    if (!cronMatchesDate(spec, date.year, date.month, date.day)) continue;
+    for (const hour of spec.hours)
+      for (const minute of spec.minutes) wallTimes.add(hour * 60 + minute);
+  }
+  return sortNumbers(wallTimes);
+}
+
+/** Collects occurrences of parsed specs in one zone, day by day. */
+class OccurrenceCollector {
+  private readonly afterMs: number;
+  private readonly results: Date[] = [];
+
+  constructor(
+    private readonly specs: readonly CronSpec[],
+    private readonly localParts: (instant: Date) => ZonedParts,
+    private readonly window: OccurrenceWindow,
   ) {
-    const date = new Date(
-      Date.UTC(nowLocal.year, nowLocal.month - 1, nowLocal.day + offset),
-    );
-    if (date.getTime() - MAX_ZONE_OFFSET_MS >= untilMs) break;
-    const [year, month, day] = [
-      date.getUTCFullYear(),
-      date.getUTCMonth() + 1,
-      date.getUTCDate(),
-    ];
-    const wallTimes = new Set<number>();
-    for (const spec of specs) {
-      if (!cronMatchesDate(spec, year, month, day)) continue;
-      for (const hour of spec.hours)
-        for (const minute of spec.minutes) wallTimes.add(hour * 60 + minute);
-    }
-    if (!wallTimes.size) continue;
+    this.afterMs = window.after.getTime();
+  }
 
-    const midnightMs = Date.UTC(year, month - 1, day);
+  collect(): Date[] {
+    const nowLocal = this.localParts(this.window.after);
+    for (
+      let offset = 0;
+      offset < SEARCH_DAYS && this.results.length < this.window.count;
+      offset += 1
+    ) {
+      const date = new Date(
+        Date.UTC(nowLocal.year, nowLocal.month - 1, nowLocal.day + offset),
+      );
+      if (date.getTime() - MAX_ZONE_OFFSET_MS >= this.window.untilMs) break;
+      this.collectDay({
+        year: date.getUTCFullYear(),
+        month: date.getUTCMonth() + 1,
+        day: date.getUTCDate(),
+        midnightMs: date.getTime(),
+      });
+    }
+    return this.results.slice(0, this.window.count);
+  }
+
+  private collectDay(date: LocalDay): void {
+    const wallTimes = cronWallTimes(this.specs, date);
+    if (!wallTimes.length) return;
+    const offsets = this.zoneOffsetsAround(date.midnightMs);
+    const dayResults: number[] = [];
+    for (const wall of wallTimes) {
+      const first = this.firstInstant(date, wall, offsets);
+      if (first === undefined) continue;
+      dayResults.push(first);
+      if (this.results.length + dayResults.length >= this.window.count) break;
+    }
+    this.results.push(
+      ...dayResults.sort((a, b) => a - b).map((ms) => new Date(ms)),
+    );
+  }
+
+  /**
+   * IANA offsets can change close to the target date. Sample a wide UTC
+   * window around the day, including both sides of nearby transitions.
+   */
+  private zoneOffsetsAround(midnightMs: number): Set<number> {
     const offsets = new Set<number>();
-    // IANA offsets can change close to the target date. Sample a wide UTC
-    // window around the day, including both sides of nearby transitions.
     for (
       let deltaMinutes = -36 * 60;
       deltaMinutes <= 60 * 60;
       deltaMinutes += 30
     ) {
       const sampleMs = midnightMs + deltaMinutes * 60_000;
-      const sample = localParts(new Date(sampleMs));
+      const sample = this.localParts(new Date(sampleMs));
       offsets.add(
         Date.UTC(
           sample.year,
@@ -342,34 +452,55 @@ function collectCronOccurrences(
         ) - sampleMs,
       );
     }
-
-    const dayResults: number[] = [];
-    for (const wall of sortNumbers(wallTimes)) {
-      const wallMs = midnightMs + wall * 60_000;
-      const candidates = [...offsets].map((offsetMs) => wallMs - offsetMs);
-      if (candidates.every((candidateMs) => candidateMs <= afterMs)) continue;
-      const matches: number[] = [];
-      for (const candidateMs of candidates) {
-        const actual = localParts(new Date(candidateMs));
-        if (
-          actual.year === year &&
-          actual.month === month &&
-          actual.day === day &&
-          actual.hour * 60 + actual.minute === wall
-        )
-          matches.push(candidateMs);
-      }
-      // An ambiguous fall-back time has two matches; only the first (fold=0)
-      // runs. If it has passed, skip rather than run in the repeated hour.
-      const first = matches.sort((a, b) => a - b)[0];
-      if (first !== undefined && first > afterMs && first < untilMs) {
-        dayResults.push(first);
-        if (results.length + dayResults.length >= count) break;
-      }
-    }
-    results.push(...dayResults.sort((a, b) => a - b).map((ms) => new Date(ms)));
+    return offsets;
   }
-  return results.slice(0, count);
+
+  /**
+   * The instant a wall-clock time of a date runs at, if it falls in the
+   * window. An ambiguous fall-back time has two matches; only the first
+   * (fold=0) runs. If it has passed, skip rather than run in the repeated hour.
+   */
+  private firstInstant(
+    date: LocalDay,
+    wall: number,
+    offsets: ReadonlySet<number>,
+  ): number | undefined {
+    const wallMs = date.midnightMs + wall * 60_000;
+    const candidates = [...offsets].map((offsetMs) => wallMs - offsetMs);
+    if (candidates.every((candidateMs) => candidateMs <= this.afterMs))
+      return undefined;
+    const first = candidates
+      .filter((candidateMs) => this.runsAt(candidateMs, date, wall))
+      .sort((a, b) => a - b)[0];
+    return first !== undefined &&
+      first > this.afterMs &&
+      first < this.window.untilMs
+      ? first
+      : undefined;
+  }
+
+  /** Whether an instant shows the date and wall-clock time in the zone. */
+  private runsAt(instantMs: number, date: LocalDay, wall: number): boolean {
+    const actual = this.localParts(new Date(instantMs));
+    return (
+      actual.year === date.year &&
+      actual.month === date.month &&
+      actual.day === date.day &&
+      actual.hour * 60 + actual.minute === wall
+    );
+  }
+}
+
+function collectCronOccurrences(
+  schedule: CronSchedule,
+  window: OccurrenceWindow,
+): Date[] {
+  const localParts = zoneFormatter(schedule.timezone);
+  if (!localParts || Number.isNaN(window.after.getTime()) || window.count < 1)
+    return [];
+  const specs = parsedSpecs(schedule.expression);
+  if (!specs.length) return [];
+  return new OccurrenceCollector(specs, localParts, window).collect();
 }
 
 // ---------------------------------------------------------------------------
@@ -408,14 +539,39 @@ export function describeCronWeekdays(days: Iterable<number>): string {
     .join(", ");
 }
 
-function arithmeticStep(values: number[]): number | null {
-  if (values.length < 2) return null;
-  const step = values[1]! - values[0]!;
-  return values.every(
-    (value, index) => index === 0 || value - values[index - 1]! === step,
-  )
+function arithmeticStep(values: readonly number[]): number | null {
+  const pairs = consecutivePairs(values);
+  const [firstPair] = pairs;
+  if (!firstPair) return null;
+  const step = firstPair[1] - firstPair[0];
+  return pairs.every(([previous, value]) => value - previous === step)
     ? step
     : null;
+}
+
+/** A single minute past several hours, e.g. "Every 2 h at :30, 08:30–16:30". */
+function describeHourly(hours: readonly number[], minute: number): string {
+  const at = minute ? ` at :${pad(minute)}` : "";
+  if (hours.length === 24) return `Every hour${at}`;
+  const hourStep = arithmeticStep(hours);
+  if (!hourStep)
+    return `At :${pad(minute)} past ${hours.map(String).join(", ")}`;
+  const [firstHour, lastHour] = firstAndLast(hours);
+  const spansDay = firstHour < hourStep && lastHour + hourStep > 23;
+  const span = spansDay
+    ? ""
+    : `, ${formatClock(firstHour, minute)}–${formatClock(lastHour, minute)}`;
+  return `Every ${hourStep === 1 ? "hour" : `${String(hourStep)} h`}${at}${span}`;
+}
+
+/** Several minutes of the hour, e.g. "Every 15 min" or "At :05, :35". */
+function describeMinutes(minutes: readonly number[]): string {
+  if (minutes.length === 60) return "Every minute";
+  const minuteStep = arithmeticStep(minutes);
+  const [firstMinute, lastMinute] = firstAndLast(minutes);
+  return minuteStep && firstMinute < minuteStep && lastMinute + minuteStep >= 60
+    ? `Every ${String(minuteStep)} min`
+    : `At :${minutes.map(pad).join(", :")}`;
 }
 
 function describeTimes(spec: CronSpec): string {
@@ -425,36 +581,17 @@ function describeTimes(spec: CronSpec): string {
       .flatMap((hour) => minutes.map((minute) => formatClock(hour, minute)))
       .join(", ");
   }
-  const fullDay = hours.length === 24;
+  const [minute] = minutes;
+  if (minutes.length === 1 && minute !== undefined)
+    return describeHourly(hours, minute);
+  const everyMinutes = describeMinutes(minutes);
+  if (hours.length === 24) return everyMinutes;
+  const [firstHour, lastHour] = firstAndLast(hours);
   const range =
     arithmeticStep(hours) === 1
-      ? `${formatClock(hours[0]!, 0)}–${formatClock(hours[hours.length - 1]!, 59)}`
-      : null;
-  if (minutes.length === 1) {
-    const hourStep = arithmeticStep(hours);
-    const at = minutes[0] ? ` at :${pad(minutes[0])}` : "";
-    if (fullDay) return `Every hour${at}`;
-    if (hourStep) {
-      const spansDay =
-        hours[0]! < hourStep && hours[hours.length - 1]! + hourStep > 23;
-      const span = spansDay
-        ? ""
-        : `, ${formatClock(hours[0]!, minutes[0]!)}–${formatClock(hours[hours.length - 1]!, minutes[0]!)}`;
-      return `Every ${hourStep === 1 ? "hour" : `${hourStep} h`}${at}${span}`;
-    }
-    return `At :${pad(minutes[0]!)} past ${hours.map(String).join(", ")}`;
-  }
-  const minuteStep = arithmeticStep(minutes);
-  const everyMinutes =
-    minutes.length === 60
-      ? "Every minute"
-      : minuteStep &&
-          minutes[0]! < minuteStep &&
-          minutes[minutes.length - 1]! + minuteStep >= 60
-        ? `Every ${minuteStep} min`
-        : `At :${minutes.map(pad).join(", :")}`;
-  if (fullDay) return everyMinutes;
-  return `${everyMinutes}, ${range ?? `hours ${hours.join(", ")}`}`;
+      ? `${formatClock(firstHour, 0)}–${formatClock(lastHour, 59)}`
+      : `hours ${hours.join(", ")}`;
+  return `${everyMinutes}, ${range}`;
 }
 
 function describeDays(spec: CronSpec): string {
@@ -464,7 +601,7 @@ function describeDays(spec: CronSpec): string {
   if (spec.dayRestricted && spec.weekdayRestricted) {
     parts.push(`${describeCronWeekdays(spec.weekdays)} or ${dayList} of month`);
   } else if (spec.dayRestricted) {
-    parts.push(`${dayList[0]!.toUpperCase()}${dayList.slice(1)} of month`);
+    parts.push(`${capitalize(dayList)} of month`);
   } else {
     parts.push(describeCronWeekdays(spec.weekdays));
   }
