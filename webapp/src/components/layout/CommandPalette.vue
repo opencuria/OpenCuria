@@ -111,7 +111,7 @@ function openWorkspace(workspace: Workspace): void {
 }
 
 function chatItem(conversation: HarnessConversation, group: string): PaletteItem {
-  const attention = Boolean(conversation.needs_attention)
+  const attention = conversation.needs_attention
   return {
     id: `chat-${conversation.session_id}`,
     group,
@@ -180,7 +180,7 @@ const groups = computed(() => {
   const result: { heading: string; items: PaletteItem[] }[] = []
   for (const item of items.value) {
     const last = result[result.length - 1]
-    if (last && last.heading === item.group) {
+    if (last?.heading === item.group) {
       last.items.push(item)
     } else {
       result.push({ heading: item.group, items: [item] })

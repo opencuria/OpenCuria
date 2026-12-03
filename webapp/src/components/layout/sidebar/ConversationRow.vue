@@ -55,8 +55,8 @@ const editTitle = ref('')
 const inputRef = ref<{ $el: HTMLInputElement } | null>(null)
 
 const title = computed(() => conversationTitle(props.conversation))
-const needsAttention = computed(() => Boolean(props.conversation.needs_attention))
-const attentionKind = computed<HarnessAttentionKind>(() => props.conversation.attention_kind ?? '')
+const needsAttention = computed(() => props.conversation.needs_attention)
+const attentionKind = computed<HarnessAttentionKind>(() => props.conversation.attention_kind)
 const attentionIcon = computed(() => {
   if (attentionKind.value === 'question') return MessageCircleQuestion
   if (attentionKind.value === 'permission') return ShieldAlert
@@ -117,8 +117,8 @@ async function startRename(): Promise<void> {
   editing.value = true
   editTitle.value = title.value
   await nextTick()
-  inputRef.value?.$el?.focus()
-  inputRef.value?.$el?.select()
+  inputRef.value?.$el.focus()
+  inputRef.value?.$el.select()
 }
 
 function cancelRename(): void {

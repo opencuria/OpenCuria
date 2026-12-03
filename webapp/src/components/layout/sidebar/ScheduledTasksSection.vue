@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick } from 'vue'
-import { useNow } from '@vueuse/core'
+import { useIntervalFn, useNow } from '@vueuse/core'
 import { CalendarClock, CalendarDays, CirclePause, LoaderCircle, Plus } from '@lucide/vue'
 import { useSidebar } from '@/components/ui/sidebar'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,7 @@ const props = defineProps<{ tasks: ScheduledTask[] }>()
 const emit = defineEmits<{ 'open-all': [] }>()
 const tasksStore = useScheduledTaskStore()
 const { isMobile, setOpenMobile } = useSidebar()
-const now = useNow({ interval: 15_000 })
+const now = useNow({ scheduler: (update) => useIntervalFn(update, 15_000) })
 const visibleTasks = computed(() =>
   props.tasks.filter((task) => isScheduleVisibleInSidebar(task, now.value)),
 )

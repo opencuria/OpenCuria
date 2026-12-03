@@ -45,14 +45,14 @@ const transitionLabel = computed(() =>
   workspaceStore.getWorkspaceTransitionLabel(props.group.workspaceId),
 )
 const runnerOffline = computed(() => props.group.workspace?.runner_online === false)
-const operating = computed(() =>
-  Boolean(
-    transitionLabel.value || (props.group.workspace && isOperatingWorkspace(props.group.workspace)),
-  ),
-)
+const operating = computed(() => {
+  if (transitionLabel.value) return true
+  const workspace = props.group.workspace
+  return workspace ? isOperatingWorkspace(workspace) : false
+})
 const busy = computed(
   () =>
-    props.group.workspace?.has_active_session ||
+    (props.group.workspace?.has_active_session ?? false) ||
     props.group.conversations.some((conversation) => conversation.status === 'busy'),
 )
 const stopped = computed(() => props.group.workspace?.status === 'stopped')

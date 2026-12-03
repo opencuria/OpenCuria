@@ -242,24 +242,18 @@ function subscribeVisibleWorkspaces(): void {
   }
 }
 
-function setupSocketListeners(): void {
-  subscribeVisibleWorkspaces()
-
-  // Mutations and completed runs emit an invalidation once, rather than
-  // requiring a continuous conversations poll while the socket is healthy.
-  cleanupFns.push(
+/** Conversation list and attention badges follow the harness events. */
+function conversationListeners(): (() => void)[] {
+  return [
+    // Mutations and completed runs emit an invalidation once, rather than
+    // requiring a continuous conversations poll while the socket is healthy.
     onEvent('harness.conversations_changed', () => {
       conversationStore.scheduleAttentionRefresh()
     }),
-  )
-  cleanupFns.push(
     onReconnect(() => {
       void workspaceStore.fetchWorkspaces()
       void conversationStore.fetchConversations()
     }),
-  )
-
-  cleanupFns.push(
     onEvent('harness.session_status', (data) => {
       conversationStore.updateSessionStatus(
         data.session_id,
@@ -271,9 +265,6 @@ function setupSocketListeners(): void {
         reasoning_effort: data.reasoning_effort,
       })
     }),
-  )
-
-  cleanupFns.push(
     onEvent('harness.permission_required', (data) => {
       const sessionId = data.root_session_id || data.session_id
       if ('decision' in data) {
@@ -282,20 +273,20 @@ function setupSocketListeners(): void {
       }
       conversationStore.setAttention(sessionId, 'permission')
     }),
-  )
-
-  cleanupFns.push(
     onEvent('harness.question_required', (data) => {
       const sessionId = data.root_session_id || data.session_id
-      if (data.status && data.status !== 'pending') {
+      if (data.status !== 'pending') {
         conversationStore.clearAttention(sessionId)
         return
       }
       conversationStore.setAttention(sessionId, 'question')
     }),
-  )
+  ]
+}
 
-  cleanupFns.push(
+/** Workspace rows follow status, operation, disk and runner events. */
+function workspaceListeners(): (() => void)[] {
+  return [
     onEvent('workspace:status_changed', (data) => {
       // Owners also hear about workspaces created on another device or tab.
       if (!workspaceStore.workspaces.some((workspace) => workspace.id === data.workspace_id)) {
@@ -308,9 +299,6 @@ function setupSocketListeners(): void {
         data.credentials_present,
       )
     }),
-  )
-
-  cleanupFns.push(
     onEvent('workspace:operation_changed', (data) => {
       workspaceStore.updateWorkspaceOperation(
         data.workspace_id,
@@ -319,31 +307,24 @@ function setupSocketListeners(): void {
         data.lifecycle_diagnostic,
       )
     }),
-  )
-
-  cleanupFns.push(
     onEvent('workspace:error', (data) => {
       workspaceStore.handleWorkspaceError(data.workspace_id, data.error)
     }),
-  )
-
-  cleanupFns.push(
     onEvent('workspace:disk_usage_changed', (data) => {
       workspaceStore.updateWorkspaceDiskUsage(data.workspace_id, data.disk_usage)
     }),
-  )
-
-  cleanupFns.push(
     onEvent('runner:offline', (data) => {
       workspaceStore.updateWorkspaceRunnerOnline(data.workspace_id, false)
     }),
-  )
-
-  cleanupFns.push(
     onEvent('runner:online', (data) => {
       workspaceStore.updateWorkspaceRunnerOnline(data.workspace_id, true)
     }),
-  )
+  ]
+}
+
+function setupSocketListeners(): void {
+  subscribeVisibleWorkspaces()
+  cleanupFns.push(...conversationListeners(), ...workspaceListeners())
 }
 
 function cleanupSocket(): void {

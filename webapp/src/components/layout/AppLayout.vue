@@ -30,8 +30,8 @@ const isFullBleed = computed(
 
 function protectUnsavedFiles(event: BeforeUnloadEvent): void {
   if (!editorStore.hasUnsavedChanges) return
+  // Every current browser asks before leaving once the event is cancelled.
   event.preventDefault()
-  event.returnValue = ''
 }
 onMounted(() => {
   window.addEventListener('beforeunload', protectUnsavedFiles)

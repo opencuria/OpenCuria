@@ -39,38 +39,39 @@ const cleanupStatus = onEvent('harness.session_status', scheduleRefresh)
 const cleanupConversations = onEvent('harness.conversations_changed', scheduleRefresh)
 const open = computed(() => taskStore.dialogOpen)
 
-async function openFromQuery(): Promise<void> {
-  const raw = route.query['scheduledTask']
-  if (typeof raw !== 'string' || !raw || stripping || raw === lastHandledQuery) return
-  lastHandledQuery = raw
-  const organizationId = authStore.activeOrganizationId
-  if (raw === 'new') taskStore.openNew()
-  else {
-    let loadFailed = false
-    if (!taskStore.tasks.length) {
-      try {
-        await taskStore.refresh()
-      } catch {
-        loadFailed = true
-      }
-    }
-    if (
-      disposed ||
-      route.query['scheduledTask'] !== raw ||
-      organizationId !== authStore.activeOrganizationId
-    )
-      return
-    const taskId = raw === 'latest' ? taskStore.tasks[0]?.id : raw
-    if (taskId) taskStore.openTask(taskId)
-    else if (loadFailed) taskStore.openTask(raw)
-    else {
-      taskStore.loadError = 'No scheduled tasks are available.'
-      taskStore.openTask('latest')
-    }
+/** The query still asks for `raw` and the host is alive. */
+function queryIsCurrent(raw: string): boolean {
+  return !disposed && route.query['scheduledTask'] === raw
+}
+
+/** Load the task list when it is empty; false when loading failed. */
+async function ensureTasksLoaded(): Promise<boolean> {
+  if (taskStore.tasks.length) return true
+  try {
+    await taskStore.refresh()
+    return true
+  } catch {
+    return false
   }
-  if (disposed || route.query['scheduledTask'] !== raw) return
-  await nextTick()
-  if (disposed || route.query['scheduledTask'] !== raw) return
+}
+
+/** Open the task `raw` names (an id or `latest`); false when the query went stale. */
+async function openTaskFromQuery(raw: string): Promise<boolean> {
+  const organizationId = authStore.activeOrganizationId
+  const loaded = await ensureTasksLoaded()
+  if (!queryIsCurrent(raw) || organizationId !== authStore.activeOrganizationId) return false
+  const taskId = raw === 'latest' ? taskStore.tasks[0]?.id : raw
+  if (taskId) taskStore.openTask(taskId)
+  else if (!loaded) taskStore.openTask(raw)
+  else {
+    taskStore.loadError = 'No scheduled tasks are available.'
+    taskStore.openTask('latest')
+  }
+  return true
+}
+
+/** Drop the handled query parameter without a history entry. */
+function stripTaskQuery(): void {
   const query = { ...route.query }
   delete query['scheduledTask']
   stripping = true
@@ -82,16 +83,27 @@ async function openFromQuery(): Promise<void> {
     })
 }
 
+async function openFromQuery(): Promise<void> {
+  const raw = route.query['scheduledTask']
+  if (typeof raw !== 'string' || !raw || stripping || raw === lastHandledQuery) return
+  lastHandledQuery = raw
+  if (raw === 'new') taskStore.openNew()
+  else if (!(await openTaskFromQuery(raw))) return
+  if (!queryIsCurrent(raw)) return
+  await nextTick()
+  if (queryIsCurrent(raw)) stripTaskQuery()
+}
+
 watch(
   () => route.query['scheduledTask'],
   (value) => {
-    if (typeof value === 'string' && value) openFromQuery()
+    if (typeof value === 'string' && value) void openFromQuery()
     else lastHandledQuery = null
   },
 )
 onMounted(() => {
   start()
-  openFromQuery()
+  void openFromQuery()
 })
 
 function handleOpenChange(value: boolean): void {
