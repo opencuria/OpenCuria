@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ConversationEvents } from './conversationEvents'
 /** Shared workspace navigation and chat history, online first. */
 import { computed } from 'vue'
 import { CheckCheck, Container, PowerOff, Plus } from '@lucide/vue'
@@ -24,19 +25,16 @@ const props = defineProps<{
   loading?: boolean
 }>()
 
-const emit = defineEmits<{
-  open: [workspaceId: string]
-  'open-all': []
-  create: []
-  'new-workspace': []
-  select: [conversation: HarnessConversation]
-  rename: [conversation: HarnessConversation, title: string]
-  delete: [conversation: HarnessConversation]
-  'mark-read': [conversation: HarnessConversation]
-  'mark-unread': [conversation: HarnessConversation]
-  'mark-all-read': []
-  'set-collapsed': [workspaceId: string, collapsed: boolean]
-}>()
+const emit = defineEmits<
+  ConversationEvents & {
+    open: [workspaceId: string]
+    'open-all': []
+    create: []
+    'new-workspace': []
+    'mark-all-read': []
+    'set-collapsed': [workspaceId: string, collapsed: boolean]
+  }
+>()
 
 // Controlled by ChatSidebar so closing the mobile drawer does not reset pagination.
 const visibleCounts = defineModel<Record<string, number>>('visibleCounts', { default: () => ({}) })

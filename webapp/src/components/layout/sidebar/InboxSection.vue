@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ConversationEvents } from './conversationEvents'
 /**
  * Shared inbox for pending gates and unread, idle plan/build chats.
  */
@@ -13,13 +14,7 @@ const props = defineProps<{
   activeSessionId: string | null
 }>()
 
-const emit = defineEmits<{
-  select: [conversation: HarnessConversation]
-  rename: [conversation: HarnessConversation, title: string]
-  delete: [conversation: HarnessConversation]
-  'mark-read': [conversation: HarnessConversation]
-  'mark-unread': [conversation: HarnessConversation]
-}>()
+const emit = defineEmits<ConversationEvents>()
 </script>
 
 <template>

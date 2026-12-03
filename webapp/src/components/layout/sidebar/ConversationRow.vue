@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ConversationEvents } from './conversationEvents'
 /**
  * One-line conversation row: status slot, truncated title, trailing
  * time/workspace replaced by a hover menu (rename / mark read / unread / delete).
@@ -42,13 +43,7 @@ const props = withDefaults(
   { active: false, showWorkspace: false, inbox: false, actionsDisabled: false },
 )
 
-const emit = defineEmits<{
-  select: [conversation: HarnessConversation]
-  rename: [conversation: HarnessConversation, title: string]
-  delete: [conversation: HarnessConversation]
-  'mark-read': [conversation: HarnessConversation]
-  'mark-unread': [conversation: HarnessConversation]
-}>()
+const emit = defineEmits<ConversationEvents>()
 
 const editing = ref(false)
 const editTitle = ref('')

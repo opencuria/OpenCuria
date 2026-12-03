@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
+import WorkspaceDraftAccess from './WorkspaceDraftAccess.vue'
 import { useAuthStore } from '@/stores/auth'
 import {
   useWorkspaceDraftHandoff,
@@ -441,15 +441,14 @@ const isValid = computed(
             :missing="imageReadiness.checked.value && !selectedImageOption"
           />
 
-          <WorkspacePluginCredentialSelection
+          <WorkspaceDraftAccess
             v-model:plugin-ids="selectedPluginIds"
             v-model:credential-ids="selectedCredentialIds"
             :active="open"
+            :draft-error="draftError"
             @validity-change="pluginSelectionValid = $event"
-            @add-credential="(serviceId) => navigateToCredentials(serviceId ? { serviceId } : {})"
-            @reconnect-credential="(reconnectId) => navigateToCredentials({ reconnectId })"
+            @credentials="navigateToCredentials"
           />
-          <p v-if="draftError" class="text-xs text-destructive" role="alert">{{ draftError }}</p>
           <p v-if="!resourceSelectionValid" class="text-xs text-destructive" role="alert">
             The restored QEMU resource values are outside this runner's limits. Adjust them before
             saving.

@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useImageStore } from '@/stores/images'
-import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
+import WorkspaceDraftAccess from './WorkspaceDraftAccess.vue'
 import {
   useWorkspaceDraftHandoff,
   workspaceReturnPath,
@@ -112,15 +112,14 @@ function navigateToCredentials(link: CredentialLink): Promise<void> {
             >
             <Input v-model="name" placeholder="e.g. feature-x" />
           </div>
-          <WorkspacePluginCredentialSelection
+          <WorkspaceDraftAccess
             v-model:plugin-ids="selectedPluginIds"
             v-model:credential-ids="selectedCredentialIds"
             :active="open"
+            :draft-error="draftError"
             @validity-change="pluginSelectionValid = $event"
-            @add-credential="(serviceId) => navigateToCredentials(serviceId ? { serviceId } : {})"
-            @reconnect-credential="(reconnectId) => navigateToCredentials({ reconnectId })"
+            @credentials="navigateToCredentials"
           />
-          <p v-if="draftError" class="text-xs text-destructive" role="alert">{{ draftError }}</p>
           <p v-if="!isValid" class="text-xs text-destructive">
             Choose all required credentials and resolve unavailable selections before cloning.
           </p>

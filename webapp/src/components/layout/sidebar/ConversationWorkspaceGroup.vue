@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ConversationEvents } from './conversationEvents'
 /** One workspace's chat history with independent four-row pagination. */
 import { computed, watch } from 'vue'
 import { ChevronRight, Loader2 } from '@lucide/vue'
@@ -10,7 +11,6 @@ import {
   WORKSPACE_CONVERSATION_PAGE_SIZE,
   type WorkspaceConversationGroup,
 } from '@opencuria/chat-core/conversationGroups'
-import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import ConversationRow from './ConversationRow.vue'
 
 const props = defineProps<{
@@ -19,14 +19,11 @@ const props = defineProps<{
   activeWorkspaceId: string | null
 }>()
 
-const emit = defineEmits<{
-  open: [workspaceId: string]
-  select: [conversation: HarnessConversation]
-  rename: [conversation: HarnessConversation, title: string]
-  delete: [conversation: HarnessConversation]
-  'mark-read': [conversation: HarnessConversation]
-  'mark-unread': [conversation: HarnessConversation]
-}>()
+const emit = defineEmits<
+  ConversationEvents & {
+    open: [workspaceId: string]
+  }
+>()
 
 const collapsed = defineModel<boolean>('collapsed', { default: false })
 
