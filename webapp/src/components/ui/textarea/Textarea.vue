@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { HTMLAttributes } from 'vue'
 import { useVModel } from '@vueuse/core'
-import { cn } from '@/lib/utils'
+import { cn, definedProps } from '@/lib/utils'
 
 const props = defineProps<{
   class?: HTMLAttributes['class']
@@ -13,7 +13,7 @@ const emits = defineEmits<(e: 'update:modelValue', payload: string | number) => 
 
 const modelValue = useVModel(props, 'modelValue', emits, {
   passive: true,
-  defaultValue: props.defaultValue,
+  ...definedProps({ defaultValue: props.defaultValue }),
 })
 </script>
 

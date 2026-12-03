@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { DropdownMenuRootEmits, DropdownMenuRootProps } from 'reka-ui'
 import { DropdownMenuRoot, useForwardPropsEmits } from 'reka-ui'
+import { definedProps } from '@/lib/utils'
 
 const props = defineProps<DropdownMenuRootProps>()
 const emits = defineEmits<DropdownMenuRootEmits>()
@@ -9,7 +10,7 @@ const forwarded = useForwardPropsEmits(props, emits)
 </script>
 
 <template>
-  <DropdownMenuRoot v-slot="slotProps" data-slot="dropdown-menu" v-bind="forwarded">
+  <DropdownMenuRoot v-slot="slotProps" data-slot="dropdown-menu" v-bind="definedProps(forwarded)">
     <slot v-bind="slotProps" />
   </DropdownMenuRoot>
 </template>

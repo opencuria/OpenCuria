@@ -1,6 +1,6 @@
 import { defineComponent, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, assert, describe, expect, it } from 'vitest'
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './index'
 
@@ -29,11 +29,11 @@ describe('DialogContent', () => {
 
     const content = document.body.querySelector('[data-slot="dialog-content"]')
     const overlay = document.body.querySelector('[data-slot="dialog-overlay"]')
-    expect(content).not.toBeNull()
-    expect(overlay).not.toBeNull()
-    expect(content!.className).toContain('z-(--z-desktop-modal)')
-    expect(content!.className).not.toContain('z-50')
-    expect(overlay!.className).toContain('z-(--z-desktop-modal)')
-    expect(overlay!.className).not.toContain('z-50')
+    assert.exists(content)
+    assert.exists(overlay)
+    expect(content.className).toContain('z-(--z-desktop-modal)')
+    expect(content.className).not.toContain('z-50')
+    expect(overlay.className).toContain('z-(--z-desktop-modal)')
+    expect(overlay.className).not.toContain('z-50')
   })
 })

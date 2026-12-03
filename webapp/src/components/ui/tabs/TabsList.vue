@@ -4,7 +4,7 @@ import type { HTMLAttributes } from 'vue'
 import type { TabsListVariants } from './variants'
 import { reactiveOmit } from '@vueuse/core'
 import { TabsList } from 'reka-ui'
-import { cn } from '@/lib/utils'
+import { cn, definedProps } from '@/lib/utils'
 import { tabsListVariants } from './variants'
 
 const props = withDefaults(
@@ -15,6 +15,7 @@ const props = withDefaults(
     }
   >(),
   {
+    class: undefined,
     variant: 'default',
   },
 )
@@ -26,7 +27,7 @@ const delegatedProps = reactiveOmit(props, 'class', 'variant')
   <TabsList
     data-slot="tabs-list"
     :data-variant="variant"
-    v-bind="delegatedProps"
+    v-bind="definedProps(delegatedProps)"
     :class="cn(tabsListVariants({ variant }), props.class)"
   >
     <slot />

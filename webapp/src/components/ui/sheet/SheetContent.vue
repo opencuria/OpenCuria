@@ -5,7 +5,7 @@ import type { DialogContentEmits, DialogContentProps } from 'reka-ui'
 import type { HTMLAttributes } from 'vue'
 import { reactiveOmit } from '@vueuse/core'
 import { DialogClose, DialogContent, DialogPortal, useForwardPropsEmits } from 'reka-ui'
-import { cn } from '@/lib/utils'
+import { cn, definedProps } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import SheetOverlay from './SheetOverlay.vue'
 
@@ -20,6 +20,7 @@ defineOptions({
 })
 
 const props = withDefaults(defineProps<SheetContentProps>(), {
+  class: undefined,
   side: 'right',
   showCloseButton: true,
 })
@@ -42,7 +43,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
           props.class,
         )
       "
-      v-bind="{ ...$attrs, ...forwarded }"
+      v-bind="{ ...$attrs, ...definedProps(forwarded) }"
     >
       <slot />
 

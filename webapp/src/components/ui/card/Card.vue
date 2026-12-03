@@ -8,6 +8,7 @@ const props = withDefaults(
     size?: 'default' | 'sm'
   }>(),
   {
+    class: undefined,
     size: 'default',
   },
 )

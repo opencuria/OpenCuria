@@ -16,10 +16,11 @@ import {
 const props = withDefaults(
   defineProps<{
     defaultOpen?: boolean
-    open?: boolean
+    open?: boolean | undefined
     class?: HTMLAttributes['class']
   }>(),
   {
+    class: undefined,
     defaultOpen: !defaultDocument?.cookie.includes(`${SIDEBAR_COOKIE_NAME}=false`),
     open: undefined,
   },
@@ -33,7 +34,7 @@ const isMobile = useMediaQuery('(max-width: 768px)')
 const openMobile = ref(false)
 
 const open = useVModel(props, 'open', emits, {
-  defaultValue: props.defaultOpen ?? false,
+  defaultValue: props.defaultOpen,
   passive: (props.open === undefined) as false,
 }) as Ref<boolean>
 
@@ -41,7 +42,7 @@ function setOpen(value: boolean) {
   open.value = value // emits('update:open', value)
 
   // This sets the cookie to keep the sidebar state.
-  document.cookie = `${SIDEBAR_COOKIE_NAME}=${open.value}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`
+  document.cookie = `${SIDEBAR_COOKIE_NAME}=${String(open.value)}; path=/; max-age=${String(SIDEBAR_COOKIE_MAX_AGE)}`
 }
 
 function setOpenMobile(value: boolean) {
@@ -50,7 +51,8 @@ function setOpenMobile(value: boolean) {
 
 // Helper to toggle the sidebar.
 function toggleSidebar() {
-  return isMobile.value ? setOpenMobile(!openMobile.value) : setOpen(!open.value)
+  if (isMobile.value) setOpenMobile(!openMobile.value)
+  else setOpen(!open.value)
 }
 
 useEventListener('keydown', (event: KeyboardEvent) => {

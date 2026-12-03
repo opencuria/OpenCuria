@@ -5,7 +5,7 @@ import type { DialogContentEmits, DialogContentProps } from 'reka-ui'
 import type { HTMLAttributes } from 'vue'
 import { reactiveOmit } from '@vueuse/core'
 import { DialogClose, DialogContent, DialogPortal, useForwardPropsEmits } from 'reka-ui'
-import { cn } from '@/lib/utils'
+import { cn, definedProps } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import DialogOverlay from './DialogOverlay.vue'
 
@@ -22,6 +22,8 @@ const props = withDefaults(
     }
   >(),
   {
+    class: undefined,
+    overlayClass: undefined,
     showCloseButton: true,
   },
 )
@@ -37,7 +39,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
     <DialogOverlay :class="props.overlayClass" />
     <DialogContent
       data-slot="dialog-content"
-      v-bind="{ ...$attrs, ...forwarded }"
+      v-bind="{ ...$attrs, ...definedProps(forwarded) }"
       :class="
         cn(
           'bg-popover text-popover-foreground data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 ring-foreground/5 flex flex-col max-w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] gap-6 rounded-4xl p-6 text-sm ring-1 duration-100 sm:max-w-md fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 overflow-hidden outline-none',

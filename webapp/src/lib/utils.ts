@@ -7,6 +7,29 @@ export function cn(...inputs: ClassValue[]): string {
 }
 
 /**
+ * `T` without `undefined` values: keys that may hold `undefined` become optional
+ * keys without it, every other key stays as it is.
+ */
+export type DefinedProps<T> = {
+  [K in keyof T as undefined extends T[K] ? K : never]?: Exclude<T[K], undefined>
+} & {
+  [K in keyof T as undefined extends T[K] ? never : K]: T[K]
+}
+
+/**
+ * Drop the keys whose value is `undefined`.
+ *
+ * Vue reads every optional prop a parent leaves out as `undefined`; components
+ * that declare their optional props without `| undefined` (reka-ui, VueUse
+ * options) take absent keys instead. A child prop that is `undefined` and one
+ * that is absent resolve to the same default, so forwarding is unchanged.
+ */
+export function definedProps<T extends object>(props: T): DefinedProps<T>
+export function definedProps(props: object): object {
+  return Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined))
+}
+
+/**
  * Format an ISO date string for display.
  */
 export function formatDate(date: string | null | undefined): string {

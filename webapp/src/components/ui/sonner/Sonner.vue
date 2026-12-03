@@ -10,7 +10,7 @@ import {
 
 import type { ToasterProps } from 'vue-sonner'
 import { Toaster as Sonner } from 'vue-sonner'
-import { cn } from '@/lib/utils'
+import { cn, definedProps } from '@/lib/utils'
 
 const props = defineProps<ToasterProps>()
 </script>
@@ -30,7 +30,7 @@ const props = defineProps<ToasterProps>()
       '--gray12': 'var(--popover-foreground)',
     }"
     v-bind="{
-      ...props,
+      ...definedProps(props),
       toastOptions: {
         ...props.toastOptions,
         classes: {
