@@ -47,6 +47,7 @@ class BoundedPacket(socketio.packet.Packet):
     only the emitting request fails and its handler reports the error.
     """
 
+    @override
     def encode(self) -> str | bytes | list[str | bytes]:
         """Encode like python-socketio, then enforce the frame limit."""
         encoded: str | bytes | list[str | bytes] = super().encode()

@@ -17,6 +17,7 @@ from typing import TypeVar
 
 import socketio
 import structlog
+from typing_extensions import override
 
 from common.generated import realtime_runner as runner_protocol
 from common.generated.realtime_frontend import ServerEvent
@@ -44,17 +45,20 @@ class BoundedPacket(socketio.packet.Packet):
     closing the whole connection; the emitting caller gets ``ValueError``.
     """
 
-    def decode(self, encoded_packet):  # type: ignore[no-untyped-def]
+    @override
+    def decode(self, encoded_packet: str | bytes) -> int:
         """Decode like python-socketio, then enforce the attachment cap."""
         attachments = super().decode(encoded_packet)
         if attachments and attachments > MAX_BINARY_ATTACHMENTS:
             raise ValueError(f"Socket.IO packet announces {attachments} attachments")
         return attachments
 
-    def encode(self):  # type: ignore[no-untyped-def]
+    @override
+    def encode(self) -> str | bytes | list[str | bytes]:
         """Encode like python-socketio, then enforce the frame limit."""
         encoded = super().encode()
-        for frame in encoded if isinstance(encoded, list) else [encoded]:
+        frames = encoded if isinstance(encoded, list) else [encoded]
+        for frame in frames:
             size = len(frame)
             if isinstance(frame, str) and 4 * size >= SOCKETIO_MAX_FRAME_BYTES:
                 size = len(frame.encode())  # only large frames need exact bytes

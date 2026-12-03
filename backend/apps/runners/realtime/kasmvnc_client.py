@@ -16,6 +16,7 @@ import json
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path, PurePosixPath
+from typing import TypedDict
 
 KASMVNC = "kasmvnc"
 NOVNC = "novnc"
@@ -52,9 +53,17 @@ class ClientFile:
     content_type: str
 
 
+class _Manifest(TypedDict):
+    """A pinned viewer manifest (``scripts/kasmvnc_client_manifest.py``)."""
+
+    version: str
+    files: dict[str, str]
+
+
 @cache
-def _manifest(client: str = KASMVNC) -> dict[str, object]:
-    return json.loads(_MANIFESTS[client].read_text())
+def _manifest(client: str = KASMVNC) -> _Manifest:
+    manifest: _Manifest = json.loads(_MANIFESTS[client].read_text())
+    return manifest
 
 
 def client_for_guest(guest_os: str | None) -> str:
@@ -64,7 +73,7 @@ def client_for_guest(guest_os: str | None) -> str:
 
 def client_files(client: str = KASMVNC) -> dict[str, str]:
     """Return the pinned client files and their SHA-256 digests."""
-    return dict(_manifest(client)["files"])  # type: ignore[arg-type]
+    return dict(_manifest(client)["files"])
 
 
 def lookup_client_file(rest_path: str, client: str = KASMVNC) -> ClientFile | None:

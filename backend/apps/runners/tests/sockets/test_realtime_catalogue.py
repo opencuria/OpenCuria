@@ -10,7 +10,9 @@ event name out.
 from __future__ import annotations
 
 import ast
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import socketio
 
@@ -57,7 +59,7 @@ def _constants(module: object, events: tuple[str, ...]) -> dict[str, str]:
     return {names[event]: str(event) for event in events}
 
 
-def _handlers() -> dict[str, dict[str, object]]:
+def _handlers() -> dict[str, dict[str, Callable[..., Any]]]:
     """Register every handler on a fresh server, as config.asgi does."""
     sio = socketio.AsyncServer()
     sio_server._register_event_handlers(sio)

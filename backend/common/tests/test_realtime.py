@@ -169,7 +169,9 @@ def test_packets_announcing_too_many_attachments_are_rejected() -> None:
 def test_oversized_messages_fail_the_emit_not_the_connection() -> None:
     limit = realtime.SOCKETIO_MAX_FRAME_BYTES
     small = realtime.BoundedPacket(socketio.packet.EVENT, data=["e", "x" * 1024])
-    assert small.encode().startswith('2["e"')
+    encoded = small.encode()
+    assert isinstance(encoded, str)
+    assert encoded.startswith('2["e"')
     with pytest.raises(ValueError, match="frame limit"):
         realtime.BoundedPacket(socketio.packet.EVENT, data=["e", "x" * limit]).encode()
     # JSON escapes count: 3 MiB of control characters become 18 MiB.
