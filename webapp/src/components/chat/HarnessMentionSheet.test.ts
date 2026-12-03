@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 
 import HarnessMentionSheet from './HarnessMentionSheet.vue'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
+import { nth } from '@/components/queries.fixtures'
 
 function fileCandidate(index: number): MentionCandidate {
   return {
@@ -24,8 +25,8 @@ describe('HarnessMentionSheet', () => {
       },
     })
     const options = wrapper.findAll('[data-testid="composer-mention-option"]')
-    expect(options[0]!.text()).toContain('Lint rules')
-    expect(options[0]!.text()).toContain('Team tools')
-    expect(options[1]!.text()).toBe('f1.ts')
+    expect(nth(options, 0).text()).toContain('Lint rules')
+    expect(nth(options, 0).text()).toContain('Team tools')
+    expect(nth(options, 1).text()).toBe('f1.ts')
   })
 })

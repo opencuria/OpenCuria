@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import CredentialServicesTab from './CredentialServicesTab.vue'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { nth } from '@/components/queries.fixtures'
 
 const auth = vi.hoisted(() => ({ activeOrganizationId: 'org-1' }))
 const credentialStore = vi.hoisted(() => ({ services: [] as unknown[], fetchServices: vi.fn() }))
@@ -102,7 +103,7 @@ describe('CredentialServicesTab', () => {
     expect(wrapper.text()).toContain('Creates an organization-owned service')
     const selects = wrapper.findAllComponents({ name: 'Select' })
     expect(selects).toHaveLength(1)
-    selects[0]!.vm.$emit('update:modelValue', 'mcp_oauth')
+    nth(selects, 0).vm.$emit('update:modelValue', 'mcp_oauth')
     await flushPromises()
     await wrapper.find('#service-name').setValue('Notion OAuth')
     await wrapper.find('#service-oauth-url').setValue('https://mcp.notion.test/mcp')

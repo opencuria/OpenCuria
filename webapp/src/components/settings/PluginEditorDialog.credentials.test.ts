@@ -25,6 +25,7 @@ import {
   credentialStoreMock,
   pluginStoreMock,
 } from './PluginEditorDialog.stores.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -169,9 +170,11 @@ describe('PluginEditorDialog credentials', () => {
     ]
     const wrapper = mountEditor(makePlugin())
     await flushPromises()
-    const select = wrapper
-      .findAllComponents(Select)
-      .find((entry) => entry.find('[data-testid="plugin-requirement-credential-0"]').exists())!
+    const select = present(
+      wrapper
+        .findAllComponents(Select)
+        .find((entry) => entry.find('[data-testid="plugin-requirement-credential-0"]').exists()),
+    )
     expect(select.props('modelValue')).not.toBe('cred-pw')
     // Only credentials of the requirement's service are offered.
     expect(select.findAllComponents(SelectItem).map((item) => item.text())).toEqual([

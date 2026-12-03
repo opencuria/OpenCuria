@@ -5,6 +5,7 @@ import { resetWorkspaceFiles, workspaceFiles } from '@/services/workspaceFiles.f
 import { CHAT_UPLOAD_DIR } from '@opencuria/chat-core/chatUploads'
 import { FileTransferError } from '@opencuria/client/files'
 import { editorText, mountInput, setupComposer } from './HarnessChatInput.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -37,7 +38,7 @@ function makeFileList(files: File[]): FileList {
     item: (index: number) => files[index] ?? null,
   } as unknown as FileList & Record<number, File>
   for (let i = 0; i < files.length; i++) {
-    list[i] = files[i]!
+    list[i] = present(files[i])
   }
   return list
 }
@@ -118,7 +119,10 @@ describe('HarnessChatInput chat upload', () => {
     await vi.waitFor(() => {
       expect(editorText(wrapper)).toContain(`@file:${CHAT_UPLOAD_DIR}/drop.txt `)
     })
-    expect(files.upload.mock.calls[0]![1]).toMatchObject({ directory: CHAT_UPLOAD_DIR, body: file })
+    expect(nth(files.upload.mock.calls, 0)[1]).toMatchObject({
+      directory: CHAT_UPLOAD_DIR,
+      body: file,
+    })
   })
 
   it('uploads a doubly-handled drop only once (composer card + parent zone)', async () => {
@@ -137,7 +141,7 @@ describe('HarnessChatInput chat upload', () => {
     })
     const second = vm.uploadChatFiles(list)
     await new Promise((resolve) => setTimeout(resolve, 20))
-    pending[0]!.resolve(`${CHAT_UPLOAD_DIR}/drop.txt`)
+    nth(pending, 0).resolve(`${CHAT_UPLOAD_DIR}/drop.txt`)
     await Promise.all([first, second])
 
     expect(files.upload).toHaveBeenCalledTimes(1)
@@ -190,7 +194,7 @@ describe('HarnessChatInput chat upload', () => {
 
     await wrapper.setProps({ workspaceId: 'ws-2' })
     await upload
-    expect(pending[0]!.input.signal?.aborted).toBe(true)
+    expect(nth(pending, 0).input.signal?.aborted).toBe(true)
     expect(wrapper.emitted('uploading')?.slice(-1)[0]).toEqual([false])
     expect(editorText(wrapper)).toBe('')
     expect(wrapper.emitted('update:prompt')).toBeUndefined()
@@ -201,8 +205,8 @@ describe('HarnessChatInput chat upload', () => {
     await vi.waitFor(() => {
       expect(pending).toHaveLength(2)
     })
-    expect(files.upload.mock.calls[1]![0]).toBe('ws-2')
-    pending[1]!.resolve(`${CHAT_UPLOAD_DIR}/retry.txt`)
+    expect(nth(files.upload.mock.calls, 1)[0]).toBe('ws-2')
+    nth(pending, 1).resolve(`${CHAT_UPLOAD_DIR}/retry.txt`)
     await retry
     expect(editorText(wrapper)).toContain(`@file:${CHAT_UPLOAD_DIR}/retry.txt `)
     wrapper.unmount()

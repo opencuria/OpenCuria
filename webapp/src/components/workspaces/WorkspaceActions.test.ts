@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceActions from './WorkspaceActions.vue'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { nth } from '@/components/queries.fixtures'
 
 const mocks = vi.hoisted(() => ({
   isWorkspaceTransitioning: vi.fn(),
@@ -152,7 +153,7 @@ describe('WorkspaceActions menu', () => {
       await openMenu(wrapper)
       expect(menuItem('Capture image').attributes('data-disabled')).toBeDefined()
       await menuItem('View recovery status').trigger('click')
-      expect(event.mock.calls[0]![0].detail).toEqual({
+      expect(nth(event.mock.calls, 0)[0].detail).toEqual({
         tab: 'runners',
         runnerId: 'runner-1',
         runnerActivity: true,

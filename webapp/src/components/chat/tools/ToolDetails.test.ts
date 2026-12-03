@@ -68,7 +68,7 @@ describe('tool detail components', () => {
   })
 
   it('renders only text when read meta attachments are broken', () => {
-    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       for (const meta of [
         undefined,

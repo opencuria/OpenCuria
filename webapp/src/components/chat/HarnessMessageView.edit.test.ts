@@ -7,6 +7,7 @@ import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harnes
 import { resetProviderCatalogCache } from '@/services/providerCatalog'
 import { useHarnessStore } from '@/stores/harness'
 import { useSkillStore } from '@/stores/skills'
+import { nth } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -256,8 +257,8 @@ describe('HarnessMessageView edit/fork', () => {
     const pills = wrapper.findAll('[data-testid="message-skill-pill"]')
     expect(wrapper.find('[data-testid="message-skills"]').exists()).toBe(true)
     expect(pills).toHaveLength(1)
-    expect(pills[0]!.text()).toContain('Lint rules')
-    expect(pills[0]!.classes()).toContain('bg-primary/10')
-    expect(pills[0]!.classes()).toContain('text-primary')
+    expect(nth(pills, 0).text()).toContain('Lint rules')
+    expect(nth(pills, 0).classes()).toContain('bg-primary/10')
+    expect(nth(pills, 0).classes()).toContain('text-primary')
   })
 })

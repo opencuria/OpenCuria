@@ -8,6 +8,7 @@ import ChatSidebar from './ChatSidebar.vue'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 
@@ -141,7 +142,7 @@ vi.mock('@/services/socket', () => ({
     socketHandlers.set(event, handler)
     return () => socketHandlers.delete(event)
   },
-  onReconnect: () => () => {},
+  onReconnect: () => () => undefined,
 }))
 
 const SidebarTestWrapper = defineComponent({
@@ -352,7 +353,7 @@ describe('ChatSidebar', () => {
     const inbox = wrapper.get('[data-testid="inbox-section"]')
     expect(inbox.get('[data-testid="inbox-result-icon"]').attributes('data-kind')).toBe('build')
     for (const label of ['Rename', 'Delete']) {
-      const action = inbox.findAll('button').find((button) => button.text() === label)!
+      const action = present(inbox.findAll('button').find((button) => button.text() === label))
       expect(action.attributes('disabled')).toBeDefined()
       await action.trigger('click')
     }

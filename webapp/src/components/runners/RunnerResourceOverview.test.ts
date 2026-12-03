@@ -4,6 +4,7 @@ import type { RunnerSystemMetrics, RunnerStorageRuntime } from '@opencuria/clien
 import { getRunnerMetricsHistory, getRunnerMetricsLatest } from '@/services/runners.api'
 import RunnerResourceOverview from './RunnerResourceOverview.vue'
 import { buildRunner, buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/runners.api', () => ({
   getRunnerMetricsLatest: vi.fn(),
@@ -67,10 +68,9 @@ describe('RunnerResourceOverview', () => {
     expect(wrapper.text()).toContain('High utilization')
     expect(wrapper.text()).toContain('Unlimited')
     expect(wrapper.find('svg[viewBox="0 0 100 100"]').exists()).toBe(true)
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text().includes('QEMU caps'))!
-      .trigger('click')
+    await present(
+      wrapper.findAll('button').find((button) => button.text().includes('QEMU caps')),
+    ).trigger('click')
     expect(wrapper.text()).toContain('Default 2 vCPU · Min 1 · Max 4')
     expect(wrapper.text()).toContain('not actual usage or host capacity')
   })
@@ -126,7 +126,7 @@ describe('RunnerResourceOverview', () => {
     expect(wrapper.find('[aria-live="polite"]').text()).toContain(
       'Host sample could not be refreshed',
     )
-    const retry = wrapper.findAll('button').find((button) => button.text() === 'Retry')!
+    const retry = present(wrapper.findAll('button').find((button) => button.text() === 'Retry'))
     await retry.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('70.0%')

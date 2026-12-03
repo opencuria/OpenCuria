@@ -6,6 +6,7 @@ import * as harnessApi from '@/services/harness.api'
 import type { ProviderAccount } from '@opencuria/chat-core/providerAccounts'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 import { buildProviderAccount } from '@opencuria/chat-core/providerAccounts.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -76,10 +77,9 @@ describe('ProviderConnectionDialog account management', () => {
     expect(wrapper.text()).toContain('Personal')
     expect(wrapper.text()).toContain('Org key')
     expect(wrapper.find('[data-testid="edit-account-shared-uuid"]').exists()).toBe(false)
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Use')!
-      .trigger('click')
+    await present(wrapper.findAll('button').find((button) => button.text() === 'Use')).trigger(
+      'click',
+    )
     await flushPromises()
     expect(harnessApi.selectProviderAccount).toHaveBeenCalledWith('openrouter', 'shared-uuid')
 
@@ -153,10 +153,9 @@ describe('ProviderConnectionDialog account management', () => {
 
     expect(wrapper.find('[data-testid="edit-account-shared-uuid"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="delete-account"]').exists()).toBe(false)
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Use')!
-      .trigger('click')
+    await present(wrapper.findAll('button').find((button) => button.text() === 'Use')).trigger(
+      'click',
+    )
     await flushPromises()
 
     expect(harnessApi.selectProviderAccount).toHaveBeenCalledWith('openrouter', 'shared-uuid')

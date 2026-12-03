@@ -5,25 +5,28 @@ import CapturedImagesPanel from './CapturedImagesPanel.vue'
 import type { CapturedImage, ImageInstance } from '@opencuria/client/types/images'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 import { buildCapturedImage, buildImageInstance } from '@opencuria/client/types/images.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 const { requestDeletion } = vi.hoisted(() => ({
-  requestDeletion: vi.fn(async () => ({
-    id: 'request',
-    phase: 'waiting_dependency',
-    diagnostic: 'Pinned workspace',
-    can_cancel: true,
-  })),
+  requestDeletion: vi.fn(() =>
+    Promise.resolve({
+      id: 'request',
+      phase: 'waiting_dependency',
+      diagnostic: 'Pinned workspace',
+      can_cancel: true,
+    }),
+  ),
 }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isAdmin: false }) }))
 vi.mock('@/services/runnerStorage.api', () => ({
-  listDeletions: vi.fn(async () => []),
+  listDeletions: vi.fn(() => Promise.resolve([])),
   requestDeletion,
   cancelDeletion: vi.fn(),
   previewDeletion: vi.fn(),
 }))
 
-const fetchCapturedImages = vi.fn(async () => undefined)
-const renameCapturedImage = vi.fn(async () => true)
+const fetchCapturedImages = vi.fn(() => Promise.resolve(undefined))
+const renameCapturedImage = vi.fn(() => Promise.resolve(true))
 
 function version(patch: Partial<ImageInstance>): ImageInstance {
   return buildImageInstance({
@@ -133,12 +136,12 @@ describe('CapturedImagesPanel', () => {
       expect(wrapper.text()).toContain('2 versions')
       expect(wrapper.text()).toContain('used by 1 workspace')
       const rows = wrapper.findAll('[data-testid="image-version-row"]')
-      expect(rows[0]!.text()).toContain('v2')
-      expect(rows[0]!.text()).toContain('Latest')
-      expect(rows[1]!.text()).toContain('Kept')
+      expect(nth(rows, 0).text()).toContain('v2')
+      expect(nth(rows, 0).text()).toContain('Latest')
+      expect(nth(rows, 1).text()).toContain('Kept')
       // Usage is a count; which workspaces use a version stays private.
-      expect(rows[1]!.text()).toContain('Used by 1 workspace')
-      expect(rows[0]!.text()).not.toContain('Used by')
+      expect(nth(rows, 1).text()).toContain('Used by 1 workspace')
+      expect(nth(rows, 0).text()).not.toContain('Used by')
       expect(wrapper.get('[data-testid="new-workspace"]').attributes('data-image')).toBe('line-1')
     } finally {
       wrapper.unmount()
@@ -151,12 +154,9 @@ describe('CapturedImagesPanel', () => {
     try {
       const deletes = wrapper.findAll('[data-testid="image-version-delete"]')
       expect(deletes).toHaveLength(1)
-      await deletes[0]!.trigger('click')
+      await nth(deletes, 0).trigger('click')
       await flushPromises()
-      await wrapper
-        .findAll('button')
-        .find((b) => b.text() === 'Delete')!
-        .trigger('click')
+      await present(wrapper.findAll('button').find((b) => b.text() === 'Delete')).trigger('click')
       await flushPromises()
       expect(requestDeletion).toHaveBeenCalledWith(
         { target_type: 'image', target_id: 'v1' },
@@ -181,7 +181,7 @@ describe('CapturedImagesPanel', () => {
 
       const deleteBtn = wrapper.findAll('button').find((b) => b.text() === 'Delete')
       expect(deleteBtn).toBeTruthy()
-      await deleteBtn!.trigger('click')
+      await present(deleteBtn).trigger('click')
       await flushPromises()
 
       expect(requestDeletion).toHaveBeenCalledWith(

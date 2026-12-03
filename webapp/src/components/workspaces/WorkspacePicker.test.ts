@@ -6,6 +6,7 @@ import WorkspacePicker from './WorkspacePicker.vue'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const workspaceStore = {
   isWorkspaceTransitioning(id: string): boolean {
@@ -65,7 +66,7 @@ describe('WorkspacePicker', () => {
       .findAll('[data-testid="workspace-picker-option"]')
       .find((item) => item.text().includes('Beta'))
     expect(option).toBeTruthy()
-    await option!.trigger('click')
+    await present(option).trigger('click')
 
     expect(wrapper.emitted('update:modelValue')).toEqual([['ws-2']])
   })

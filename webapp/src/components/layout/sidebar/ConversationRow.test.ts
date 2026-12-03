@@ -4,6 +4,7 @@ import { mount } from '@vue/test-utils'
 import ConversationRow from './ConversationRow.vue'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const dropdownStubs = {
   Tooltip: { template: '<div><slot /></div>' },
@@ -95,7 +96,7 @@ describe('ConversationRow', () => {
 
     const rename = wrapper.findAll('button').find((button) => button.text().includes('Rename'))
     expect(rename).toBeTruthy()
-    await rename!.trigger('click')
+    await present(rename).trigger('click')
 
     const input = wrapper.get('[data-testid="conversation-rename-input"]')
     await input.setValue('Renamed chat')
@@ -106,8 +107,8 @@ describe('ConversationRow', () => {
 
   it('disables mutations but keeps navigation and read state available', async () => {
     const wrapper = mountRow({}, { actionsDisabled: true })
-    const rename = wrapper.findAll('button').find((button) => button.text() === 'Rename')!
-    const remove = wrapper.findAll('button').find((button) => button.text() === 'Delete')!
+    const rename = present(wrapper.findAll('button').find((button) => button.text() === 'Rename'))
+    const remove = present(wrapper.findAll('button').find((button) => button.text() === 'Delete'))
 
     expect(rename.attributes('disabled')).toBeDefined()
     expect(remove.attributes('disabled')).toBeDefined()
@@ -125,10 +126,9 @@ describe('ConversationRow', () => {
 
   it('closes an in-progress rename when workspace actions become disabled', async () => {
     const wrapper = mountRow()
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Rename')!
-      .trigger('click')
+    await present(wrapper.findAll('button').find((button) => button.text() === 'Rename')).trigger(
+      'click',
+    )
     await wrapper.get('[data-testid="conversation-rename-input"]').setValue('Renamed')
     await wrapper.setProps({ actionsDisabled: true })
 

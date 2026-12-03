@@ -42,10 +42,10 @@ vi.mock('@/services/recentModels', () => ({
   recentCatalogModels: () => [],
 }))
 vi.mock('@/services/socket', () => ({
-  listWorkspaceFiles: vi.fn(async () => ({ entries: [] })),
+  listWorkspaceFiles: vi.fn(() => Promise.resolve({ entries: [] })),
   findWorkspaceFiles: vi.fn(),
-  onEvent: vi.fn(() => () => {}),
-  subscribeToWorkspace: vi.fn(() => () => {}),
+  onEvent: vi.fn(() => () => undefined),
+  subscribeToWorkspace: vi.fn(() => () => undefined),
 }))
 
 const task: ScheduledTask = buildScheduledTask({
@@ -300,13 +300,15 @@ beforeEach(() => {
   providerMocks.load.mockResolvedValue([])
   api.listScheduledTasks.mockResolvedValue([task])
   api.listScheduledTaskRuns.mockResolvedValue([run])
-  api.createScheduledTask.mockImplementation(async (values: Partial<ScheduledTask>) => ({
-    ...task,
-    ...values,
-    id: 'task-new',
-  }))
-  api.updateScheduledTask.mockImplementation(
-    async (_id: string, values: Partial<ScheduledTask>) => ({ ...task, ...values }),
+  api.createScheduledTask.mockImplementation((values: Partial<ScheduledTask>) =>
+    Promise.resolve({
+      ...task,
+      ...values,
+      id: 'task-new',
+    }),
+  )
+  api.updateScheduledTask.mockImplementation((_id: string, values: Partial<ScheduledTask>) =>
+    Promise.resolve({ ...task, ...values }),
   )
   api.runScheduledTaskNow.mockResolvedValue(run)
   api.deleteScheduledTask.mockResolvedValue(undefined)

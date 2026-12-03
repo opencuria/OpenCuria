@@ -8,6 +8,7 @@ import HarnessMessageFooter from './HarnessMessageFooter.vue'
 import type { HarnessMessage, HarnessPart, HarnessPartDelta } from '@opencuria/chat-core/harness'
 import { applyPartDelta } from '@opencuria/chat-core/harnessReducer'
 import { resetProviderCatalogCache } from '@/services/providerCatalog'
+import { nth } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -182,8 +183,8 @@ describe('HarnessMessageView', () => {
 
     await expandWorkedFor(wrapper)
     const rows = wrapper.findAll('[data-testid="harness-subtask-row"]')
-    await rows[0]!.trigger('click')
-    await rows[1]!.trigger('click')
+    await nth(rows, 0).trigger('click')
+    await nth(rows, 1).trigger('click')
     expect(wrapper.emitted('openSubtask')).toEqual([['child-a'], ['child-b']])
   })
 
@@ -241,7 +242,7 @@ describe('HarnessMessageView', () => {
     expect(text.indexOf('Grep foo')).toBeLessThan(text.indexOf('Final answer'))
   })
 
-  it('keeps a delivered steer visible between two Worked for cards in chronological order', async () => {
+  it('keeps a delivered steer visible between two Worked for cards in chronological order', () => {
     const wrapper = mount(HarnessMessageView, {
       props: {
         message: makeAssistant([
@@ -286,7 +287,7 @@ describe('HarnessMessageView live store updates', () => {
     const updates = new Map<string, number>()
     const messages = reactive([makeAssistant(parts, { completed_at: null })]) as HarnessMessage[]
     const wrapper = mount(HarnessMessageView, {
-      props: { message: messages[0]!, streaming: true, models: [] },
+      props: { message: nth(messages, 0), streaming: true, models: [] },
       global: {
         mixins: [
           {

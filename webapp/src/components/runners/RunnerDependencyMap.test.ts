@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it } from 'vitest'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import type { RunnerStorageGeneration, RunnerStorageRuntime } from '@opencuria/client/types/runners'
+import { nth, present } from '@/components/queries.fixtures'
 
 const generations = [
   {
@@ -60,10 +61,9 @@ it('discloses other resource count without showing raw IDs, while retaining link
   expect(wrapper.text()).toContain('Unresolved · missing')
   expect(wrapper.text()).not.toContain('/private/disks')
   expect(wrapper.find('button[aria-label="Inspect loose"]').exists()).toBe(false)
-  await wrapper
-    .findAll('button')
-    .find((b) => b.text().includes('Other resources (2)'))!
-    .trigger('click')
+  await present(
+    wrapper.findAll('button').find((b) => b.text().includes('Other resources (2)')),
+  ).trigger('click')
   expect(wrapper.find('button[aria-label="Inspect loose"]').exists()).toBe(true)
   wrapper.unmount()
 })
@@ -143,13 +143,16 @@ it('does not color cached observed states as current or show telemetry on an exi
     false,
   )
   expect(wrapper.find('[title="Last confirmed observed state: running"]').exists()).toBe(true)
-  await wrapper.setProps({ runtimes: [{ ...runtimes[0]!, fresh: true }] })
+  await wrapper.setProps({ runtimes: [{ ...nth(runtimes, 0), fresh: true }] })
   expect(wrapper.get('button[aria-label="Inspect Cached VM"]').find('.bg-success').exists()).toBe(
     true,
   )
   await wrapper.setProps({
     runtimes: [
-      { ...runtimes[0]!, resources: [{ ...runtimes[0]!.resources[0]!, state: 'exited' }] },
+      {
+        ...nth(runtimes, 0),
+        resources: [{ ...nth(nth(runtimes, 0).resources, 0), state: 'exited' }],
+      },
     ],
     vmMetrics: {
       ws: {

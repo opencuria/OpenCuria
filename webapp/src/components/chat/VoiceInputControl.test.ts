@@ -9,6 +9,7 @@ import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
 import { pointingEngaged, pointingError } from '@/services/voicePointing'
 import { buildVoiceSettings } from '@opencuria/client/types/voice.fixtures'
 import { FakeResizeObserver } from '@/components/observers.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 let deliverResult: (text: string, path?: string) => void
 let voice: ReturnType<typeof makeVoice>
@@ -31,14 +32,16 @@ function makeVoice() {
     pointingFailed: ref(false),
     waiting: ref(false),
     busy: computed(() => state.value !== 'idle'),
-    start: vi.fn(async () => {
+    start: vi.fn(() => {
       state.value = 'recording'
+      return Promise.resolve()
     }),
-    stop: vi.fn(async () => {
+    stop: vi.fn(() => {
       state.value = 'processing'
+      return Promise.resolve()
     }),
-    retry: vi.fn(async () => {}),
-    useDictationOnly: vi.fn(async () => {}),
+    retry: vi.fn(() => Promise.resolve()),
+    useDictationOnly: vi.fn(() => Promise.resolve()),
     cancel: vi.fn(() => {
       state.value = 'idle'
     }),
@@ -66,7 +69,7 @@ function namedButton(text: string) {
     (button) => button.textContent?.includes(text),
   )
   expect(result, `button ${text}`).toBeDefined()
-  return result!
+  return present(result)
 }
 async function record(wrapper: VueWrapper) {
   await wrapper.get('[data-testid="composer-voice"]').trigger('click')
@@ -145,7 +148,7 @@ describe('VoiceInputControl', () => {
     )
     const wrapper = create({ workspaceId: 'workspace-1', contextKey: 'chat-1' })
     await wrapper.get('[data-testid="composer-voice"]').trigger('click')
-    const signal = vi.mocked(getVoiceConfig).mock.calls[0]![1]!
+    const signal = present(nth(vi.mocked(getVoiceConfig).mock.calls, 0)[1])
     await wrapper.setProps({ workspaceId: 'workspace-2', contextKey: 'chat-2' })
     expect(signal.aborted).toBe(true)
     resolve(config)

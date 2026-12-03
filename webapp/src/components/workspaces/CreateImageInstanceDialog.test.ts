@@ -8,7 +8,7 @@ import type { Workspace } from '@opencuria/client/types/workspaces'
 
 vi.mock('@/services/workspaces.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/workspaces.api')>()),
-  listCapturedImages: vi.fn(async () => []),
+  listCapturedImages: vi.fn(() => Promise.resolve([])),
 }))
 
 beforeEach(() => setActivePinia(createPinia()))

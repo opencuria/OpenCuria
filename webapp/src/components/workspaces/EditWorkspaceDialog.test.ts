@@ -59,7 +59,7 @@ vi.mock('@/stores/plugins', () => ({
     error: null,
     loadedOrgId: 'org-1',
     clear: vi.fn(),
-    reload: vi.fn(async () => undefined),
+    reload: vi.fn(() => Promise.resolve(undefined)),
   }),
 }))
 vi.mock('vue-sonner', () => ({

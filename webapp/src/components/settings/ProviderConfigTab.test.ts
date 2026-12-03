@@ -14,6 +14,7 @@ import type { ProviderAccount } from '@opencuria/chat-core/providerAccounts'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { buildProviderAccount } from '@opencuria/chat-core/providerAccounts.fixtures'
 import { buildVoiceSettings } from '@opencuria/client/types/voice.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -89,12 +90,14 @@ describe('ProviderConfigTab', () => {
     vi.spyOn(providerCatalog, 'loadProviderModelsCached').mockResolvedValue(catalog)
     vi.spyOn(providerCatalog, 'loadEngineModelsCached').mockResolvedValue([])
     vi.mocked(harnessApi.getProviderConfig).mockResolvedValue(config)
-    vi.mocked(harnessApi.saveProviderConfig).mockImplementation(async (payload) => ({
-      ...config,
-      ...payload,
-      speech_model: payload.speech_model ?? '',
-      voice_cleanup_model: payload.voice_cleanup_model ?? '',
-    }))
+    vi.mocked(harnessApi.saveProviderConfig).mockImplementation((payload) =>
+      Promise.resolve({
+        ...config,
+        ...payload,
+        speech_model: payload.speech_model ?? '',
+        voice_cleanup_model: payload.voice_cleanup_model ?? '',
+      }),
+    )
     vi.mocked(harnessApi.listProviderAccounts).mockResolvedValue([account])
     vi.mocked(getVoiceSettings).mockResolvedValue(
       buildVoiceSettings({
@@ -130,12 +133,16 @@ describe('ProviderConfigTab', () => {
   it('persists speech and cleanup choices through the existing defaults endpoint', async () => {
     const wrapper = mountTab()
     await flushPromises()
-    const speech = wrapper
-      .findAllComponents(ModelPicker)
-      .find((picker) => picker.props('inputId') === 'provider-speech-model')!
-    const cleanup = wrapper
-      .findAllComponents(ModelPicker)
-      .find((picker) => picker.props('inputId') === 'provider-voice-cleanup-model')!
+    const speech = present(
+      wrapper
+        .findAllComponents(ModelPicker)
+        .find((picker) => picker.props('inputId') === 'provider-speech-model'),
+    )
+    const cleanup = present(
+      wrapper
+        .findAllComponents(ModelPicker)
+        .find((picker) => picker.props('inputId') === 'provider-voice-cleanup-model'),
+    )
     expect(speech.props('models').map((model) => model.id)).toEqual(['openrouter/speech'])
     expect(speech.props('showEffort')).toBe(false)
     await speech.vm.$emit('update:model', 'openrouter/speech')

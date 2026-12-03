@@ -5,7 +5,7 @@ import type { ImageVersionRef } from '@opencuria/client/types/workspaces'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
-const store = vi.hoisted(() => ({ recreateWorkspace: vi.fn(async () => true) }))
+const store = vi.hoisted(() => ({ recreateWorkspace: vi.fn(() => Promise.resolve(true)) }))
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => store }))
 
 const stubs = {

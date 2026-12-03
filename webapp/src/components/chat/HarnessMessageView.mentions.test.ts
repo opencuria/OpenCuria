@@ -90,8 +90,8 @@ describe('HarnessMessageView mentions', () => {
   })
 
   it('asks before loading a large image mention in a user bubble', async () => {
-    vi.mocked(workspaceFiles().link).mockImplementation(async (_workspaceId, path) =>
-      makeFileLink(path, { size: 8 * 1024 * 1024 }),
+    vi.mocked(workspaceFiles().link).mockImplementation((_workspaceId, path) =>
+      Promise.resolve(makeFileLink(path, { size: 8 * 1024 * 1024 })),
     )
     const wrapper = mountView(makeUser('See @file:/workspace/big.png'))
     await flush()

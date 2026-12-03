@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
 const lines = vi.hoisted(() => ({ value: [] as CapturedImage[] }))
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => api }))
 vi.mock('@/services/workspaces.api', () => ({
-  listCapturedImages: vi.fn(async () => lines.value),
+  listCapturedImages: vi.fn(() => Promise.resolve(lines.value)),
 }))
 
 const stubs = {

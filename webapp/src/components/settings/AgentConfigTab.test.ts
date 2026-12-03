@@ -10,6 +10,7 @@ import * as harnessApi from '@/services/harness.api'
 import type { AgentConfig } from '@opencuria/chat-core/harnessAgents'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
@@ -110,14 +111,18 @@ describe('AgentConfigTab', () => {
     vi.spyOn(agentConfigs, 'loadAgentConfigsCached').mockResolvedValue(configs)
     vi.spyOn(providerCatalog, 'loadProviderModelsCached').mockResolvedValue(catalog)
     vi.spyOn(harnessApi, 'getSubagentConfig').mockResolvedValue({ max_depth: 2 })
-    vi.spyOn(harnessApi, 'saveSubagentConfig').mockImplementation(async (payload) => payload)
-    vi.spyOn(harnessApi, 'saveAgentConfigs').mockImplementation(async (payload) =>
-      configs.map(
-        (config) =>
-          ({
-            ...config,
-            ...payload.find((item) => item.agent === config.agent),
-          }) as AgentConfig,
+    vi.spyOn(harnessApi, 'saveSubagentConfig').mockImplementation((payload) =>
+      Promise.resolve(payload),
+    )
+    vi.spyOn(harnessApi, 'saveAgentConfigs').mockImplementation((payload) =>
+      Promise.resolve(
+        configs.map(
+          (config) =>
+            ({
+              ...config,
+              ...payload.find((item) => item.agent === config.agent),
+            }) as AgentConfig,
+        ),
       ),
     )
   })
@@ -136,9 +141,9 @@ describe('AgentConfigTab', () => {
     const save = vi.mocked(harnessApi.saveAgentConfigs)
     expect(save).toHaveBeenCalled()
     expect(harnessApi.saveSubagentConfig).not.toHaveBeenCalled()
-    const payload = save.mock.calls[0]![0]
+    const payload = nth(save.mock.calls, 0)[0]
     expect(payload).toHaveLength(1)
-    const cu = payload.find((c) => c.agent === 'computeruse')!
+    const cu = present(payload.find((c) => c.agent === 'computeruse'))
     expect(cu.model).toBe('')
     expect(cu.inherit_model).toBe(true)
     expect(toast.success).not.toHaveBeenCalled()
@@ -152,7 +157,7 @@ describe('AgentConfigTab', () => {
     await row.get('[data-testid="composer-model-openrouter/model-big"]').trigger('click')
     await autosave()
     await flushPromises()
-    expect(vi.mocked(harnessApi.saveAgentConfigs).mock.calls[0]![0]).toContainEqual({
+    expect(nth(vi.mocked(harnessApi.saveAgentConfigs).mock.calls, 0)[0]).toContainEqual({
       agent: 'explore',
       model: 'openrouter/model-big',
       effort: 'medium',
@@ -167,7 +172,7 @@ describe('AgentConfigTab', () => {
     expect(row.get('[data-testid="composer-effort-row"]').text()).toContain('Lowest')
     await autosave()
     await flushPromises()
-    expect(vi.mocked(harnessApi.saveAgentConfigs).mock.lastCall![0]).toContainEqual({
+    expect(present(vi.mocked(harnessApi.saveAgentConfigs).mock.lastCall)[0]).toContainEqual({
       agent: 'explore',
       model: '',
       effort: '',
@@ -179,10 +184,10 @@ describe('AgentConfigTab', () => {
   it('saves depth alone without primary models and reloads persisted depth', async () => {
     vi.mocked(agentConfigs.loadAgentConfigsCached).mockResolvedValue([])
     let persisted = { max_depth: 2 }
-    vi.mocked(harnessApi.getSubagentConfig).mockImplementation(async () => persisted)
-    vi.mocked(harnessApi.saveSubagentConfig).mockImplementation(async (payload) => {
+    vi.mocked(harnessApi.getSubagentConfig).mockImplementation(() => Promise.resolve(persisted))
+    vi.mocked(harnessApi.saveSubagentConfig).mockImplementation((payload) => {
       persisted = payload
-      return persisted
+      return Promise.resolve(persisted)
     })
     const wrapper = mountTab()
     await flushPromises()

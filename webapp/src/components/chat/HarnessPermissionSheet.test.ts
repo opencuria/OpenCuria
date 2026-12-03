@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 import HarnessPermissionSheet from './HarnessPermissionSheet.vue'
+import { present } from '@/components/queries.fixtures'
 
 function makeRequest() {
   return {
@@ -50,7 +51,7 @@ describe('HarnessPermissionSheet', () => {
     const buttons = wrapper.findAll('button')
     const approveOnce = buttons.find((button) => button.text().includes('Approve once'))
     expect(approveOnce).toBeTruthy()
-    await approveOnce!.trigger('click')
+    await present(approveOnce).trigger('click')
 
     expect(wrapper.emitted('resolve')).toEqual([['req-1', 'once']])
   })
@@ -78,7 +79,7 @@ describe('HarnessPermissionSheet', () => {
     expect(wrapper.text()).toContain('$ git diff')
     const buttons = wrapper.findAll('button')
     const always = buttons.find((button) => button.text().includes('Always allow'))
-    await always!.trigger('click')
+    await present(always).trigger('click')
     expect(wrapper.emitted('resolve')).toEqual([['req-2', 'always']])
   })
 })

@@ -7,6 +7,7 @@ import { updateImageDefinition } from '@/services/workspaces.api'
 import type { ApiKey } from '@opencuria/client/types/credentials'
 import type { ImageDefinition } from '@opencuria/client/types/images'
 import { buildImageDefinition } from '@opencuria/client/types/images.fixtures'
+import { nth } from '@/components/queries.fixtures'
 
 const stores = vi.hoisted(() => ({
   keys: {
@@ -24,12 +25,12 @@ vi.mock('@/stores/apiKeys', () => ({ useApiKeyStore: () => stores.keys }))
 vi.mock('@/services/workspaces.api', () => ({
   updateImageDefinition: vi.fn(),
   createImageDefinition: vi.fn(),
-  listImageDefinitions: vi.fn(async () => []),
-  listRunnerImageBuilds: vi.fn(async () => []),
+  listImageDefinitions: vi.fn(() => Promise.resolve([])),
+  listRunnerImageBuilds: vi.fn(() => Promise.resolve([])),
 }))
 vi.mock('@/services/api', async () => ({
   ...(await vi.importActual<typeof import('@/services/api')>('@/services/api')),
-  get: vi.fn(async () => []),
+  get: vi.fn(() => Promise.resolve([])),
 }))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn() } }))
 
@@ -86,14 +87,14 @@ describe('API key permission autosave', () => {
   it('saves restricted permissions without closing and requires explicit full access', async () => {
     const wrapper = mount(ApiKeyCard, { props: { apiKey } })
     await wrapper.get('button:not([title])').trigger('click')
-    await wrapper.findAll('[role="checkbox"]')[0]!.trigger('click')
+    await nth(wrapper.findAll('[role="checkbox"]'), 0).trigger('click')
     await autosave()
     expect(stores.keys.updateKeyPermissions).toHaveBeenCalledExactlyOnceWith(
       'key-1',
       ['workspaces:create'],
       { silent: true },
     )
-    expect(wrapper.findAll('[role="checkbox"]')[1]!.attributes('disabled')).toBeDefined()
+    expect(nth(wrapper.findAll('[role="checkbox"]'), 1).attributes('disabled')).toBeDefined()
     await wrapper.get('[role="switch"]').trigger('click')
     await autosave()
     expect(stores.keys.updateKeyPermissions).toHaveBeenLastCalledWith('key-1', [], { silent: true })
@@ -104,7 +105,7 @@ describe('API key permission autosave', () => {
     stores.keys.updateKeyPermissions.mockResolvedValueOnce(false)
     const wrapper = mount(ApiKeyCard, { props: { apiKey } })
     await wrapper.get('button:not([title])').trigger('click')
-    await wrapper.findAll('[role="checkbox"]')[0]!.trigger('click')
+    await nth(wrapper.findAll('[role="checkbox"]'), 0).trigger('click')
     await autosave()
     expect(wrapper.text()).toContain('Changes not saved')
     await wrapper.get('[role="status"] button').trigger('click')

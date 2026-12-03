@@ -6,6 +6,7 @@ import HarnessQuestionSheet from './HarnessQuestionSheet.vue'
 import type { HarnessQuestionRequest } from '@opencuria/chat-core/harness'
 import { useAuthStore } from '@/stores/auth'
 import { loadQuestionInputCache, questionInputCacheKey } from '@/lib/questionInputCache'
+import { nth, present } from '@/components/queries.fixtures'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -41,7 +42,7 @@ describe('HarnessQuestionSheet', () => {
 
     await wrapper.find('[data-testid="composer-question-sheet"]').trigger('keydown', { key: 'b' })
     const options = wrapper.findAll('[data-testid="composer-question-option"]')
-    expect(options[1]!.attributes('data-variant')).toBe('default')
+    expect(nth(options, 1).attributes('data-variant')).toBe('default')
 
     await wrapper.find('[data-testid="composer-question-submit"]').trigger('click')
     expect(wrapper.emitted('submit')).toEqual([['q-1', ['Option B', '']]])
@@ -64,8 +65,8 @@ describe('HarnessQuestionSheet', () => {
   it('submits custom text instead of a selected option', async () => {
     const wrapper = mount(HarnessQuestionSheet, { props: { requests: [makeRequest()] } })
 
-    await wrapper.findAll('[data-testid="composer-question-option"]')[0]!.trigger('click')
-    await wrapper.findAll('[data-testid="composer-question-custom"]')[0]!.setValue('neither')
+    await nth(wrapper.findAll('[data-testid="composer-question-option"]'), 0).trigger('click')
+    await nth(wrapper.findAll('[data-testid="composer-question-custom"]'), 0).setValue('neither')
     await wrapper.find('[data-testid="composer-question-submit"]').trigger('click')
     expect(wrapper.emitted('submit')).toEqual([['q-1', ['neither', '']]])
   })
@@ -91,8 +92,8 @@ describe('HarnessQuestionSheet', () => {
     })
 
     const options = wrapper.findAll('[data-testid="composer-question-option"]')
-    await options[0]!.trigger('click')
-    await options[1]!.trigger('click')
+    await nth(options, 0).trigger('click')
+    await nth(options, 1).trigger('click')
     await wrapper.get('[data-testid="composer-question-custom"]').setValue('extra')
     await wrapper.find('[data-testid="composer-question-submit"]').trigger('click')
     expect(wrapper.emitted('submit')).toEqual([
@@ -106,8 +107,8 @@ describe('question draft restoration', () => {
     const request = makeRequest()
     const key = questionInputCacheKey({ userId: 1, organizationId: 'org-1' }, request)
     const wrapper = mount(HarnessQuestionSheet, { props: { requests: [request] } })
-    await wrapper.findAll('[data-testid="composer-question-option"]')[1]!.trigger('click')
-    const input = wrapper.findAll('[data-testid="composer-question-custom"]')[1]!
+    await nth(wrapper.findAll('[data-testid="composer-question-option"]'), 1).trigger('click')
+    const input = nth(wrapper.findAll('[data-testid="composer-question-custom"]'), 1)
     ;(input.element as HTMLInputElement).value = '  unfinished answer  '
     const edit = input.trigger('input')
     // No nextTick/unmount hook is required for the last keystroke to be safe.
@@ -121,11 +122,15 @@ describe('question draft restoration', () => {
 
     const restored = mount(HarnessQuestionSheet, { props: { requests: [request] } })
     expect(
-      restored.findAll('[data-testid="composer-question-option"]')[1]!.attributes('aria-checked'),
+      nth(restored.findAll('[data-testid="composer-question-option"]'), 1).attributes(
+        'aria-checked',
+      ),
     ).toBe('true')
     expect(
-      (restored.findAll('[data-testid="composer-question-custom"]')[1]!.element as HTMLInputElement)
-        .value,
+      (
+        nth(restored.findAll('[data-testid="composer-question-custom"]'), 1)
+          .element as HTMLInputElement
+      ).value,
     ).toBe('  unfinished answer  ')
     await restored.get('[data-testid="composer-question-submit"]').trigger('click')
     expect(restored.emitted('submit')).toEqual([['q-1', ['Option B', 'unfinished answer']]])
@@ -137,7 +142,7 @@ describe('question draft restoration', () => {
   it('isolates a reused request id across chat, workspace, user and organization changes', async () => {
     const request = makeRequest()
     const wrapper = mount(HarnessQuestionSheet, { props: { requests: [request] } })
-    await wrapper.findAll('[data-testid="composer-question-custom"]')[1]!.setValue('original')
+    await nth(wrapper.findAll('[data-testid="composer-question-custom"]'), 1).setValue('original')
     for (const changed of [
       makeRequest({ session_id: 'other-session' }),
       makeRequest({ workspace_id: 'other-workspace' }),
@@ -145,7 +150,7 @@ describe('question draft restoration', () => {
       await wrapper.setProps({ requests: [changed] })
       expect(
         (
-          wrapper.findAll('[data-testid="composer-question-custom"]')[1]!
+          nth(wrapper.findAll('[data-testid="composer-question-custom"]'), 1)
             .element as HTMLInputElement
         ).value,
       ).toBe('')
@@ -155,21 +160,27 @@ describe('question draft restoration', () => {
     auth.activeOrganizationId = 'org-2'
     await wrapper.vm.$nextTick()
     expect(
-      (wrapper.findAll('[data-testid="composer-question-custom"]')[1]!.element as HTMLInputElement)
-        .value,
+      (
+        nth(wrapper.findAll('[data-testid="composer-question-custom"]'), 1)
+          .element as HTMLInputElement
+      ).value,
     ).toBe('')
     auth.activeOrganizationId = 'org-1'
-    auth.user = { ...auth.user!, id: 2 }
+    auth.user = { ...present(auth.user), id: 2 }
     await wrapper.vm.$nextTick()
     expect(
-      (wrapper.findAll('[data-testid="composer-question-custom"]')[1]!.element as HTMLInputElement)
-        .value,
+      (
+        nth(wrapper.findAll('[data-testid="composer-question-custom"]'), 1)
+          .element as HTMLInputElement
+      ).value,
     ).toBe('')
     auth.user = { ...auth.user, id: 1 }
     await wrapper.vm.$nextTick()
     expect(
-      (wrapper.findAll('[data-testid="composer-question-custom"]')[1]!.element as HTMLInputElement)
-        .value,
+      (
+        nth(wrapper.findAll('[data-testid="composer-question-custom"]'), 1)
+          .element as HTMLInputElement
+      ).value,
     ).toBe('original')
     wrapper.unmount()
   })
@@ -179,7 +190,7 @@ describe('question draft restoration', () => {
       throw new Error('quota')
     })
     const wrapper = mount(HarnessQuestionSheet, { props: { requests: [makeRequest()] } })
-    await wrapper.findAll('[data-testid="composer-question-custom"]')[0]!.setValue('manual')
+    await nth(wrapper.findAll('[data-testid="composer-question-custom"]'), 0).setValue('manual')
     await wrapper.get('[data-testid="composer-question-submit"]').trigger('click')
     expect(wrapper.emitted('submit')).toEqual([['q-1', ['manual', '']]])
     wrapper.unmount()

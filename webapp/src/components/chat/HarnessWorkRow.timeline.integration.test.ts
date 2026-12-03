@@ -9,6 +9,7 @@ import type { HarnessTimeline } from '@opencuria/client/types/harness'
 import { getHarnessPart, listHarnessParts } from '@/services/harness.api'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -125,7 +126,7 @@ describe('timeline detail hydration integration', () => {
       store.pinPartDetail(sessionId, partId, pinned)
     })
     const wrapper = mount(HarnessWorkRow, {
-      props: { part: part! },
+      props: { part: present(part) },
       global: {
         provide: {
           [requestHarnessPartDetailKey as symbol]: (sessionId: string, partId: string) =>

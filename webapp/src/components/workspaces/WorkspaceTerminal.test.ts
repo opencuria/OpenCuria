@@ -6,6 +6,8 @@ import type { VueWrapper } from '@vue/test-utils'
 import WorkspaceTerminal from './WorkspaceTerminal.vue'
 import * as socket from '@/services/socket'
 import * as workspacesApi from '@/services/workspaces.api'
+import { FakeResizeObserver } from '@/components/observers.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 type Handler = (data: Record<string, string>) => void
 const handlers = new Map<string, Set<Handler>>()
@@ -27,7 +29,7 @@ vi.mock('@/services/socket', () => ({
   }),
   onEvent: vi.fn((event: string, handler: Handler) => {
     if (!handlers.has(event)) handlers.set(event, new Set())
-    handlers.get(event)!.add(handler)
+    present(handlers.get(event)).add(handler)
     return () => handlers.get(event)?.delete(handler)
   }),
   onReconnect: vi.fn((callback: () => void) => {
@@ -47,20 +49,20 @@ vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80
     rows = 24
-    loadAddon(): void {}
-    open(): void {}
-    onData(): void {}
-    onResize(): void {}
-    write(): void {}
-    writeln(): void {}
-    focus(): void {}
-    dispose(): void {}
+    loadAddon = vi.fn()
+    open = vi.fn()
+    onData = vi.fn()
+    onResize = vi.fn()
+    write = vi.fn()
+    writeln = vi.fn()
+    focus = vi.fn()
+    dispose = vi.fn()
   },
 }))
 
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class {
-    fit(): void {}
+    fit = vi.fn()
   },
 }))
 
@@ -88,13 +90,7 @@ function setup(): void {
   reconnects.clear()
   rooms.clear()
   vi.clearAllMocks()
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe(): void {}
-      disconnect(): void {}
-    },
-  )
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0)
     return 0
@@ -113,13 +109,7 @@ describe('WorkspaceTerminal start failures', () => {
     setActivePinia(createPinia())
     handlers.clear()
     vi.clearAllMocks()
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe(): void {}
-        disconnect(): void {}
-      },
-    )
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
       callback(0)
       return 0

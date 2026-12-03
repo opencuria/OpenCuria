@@ -1,6 +1,5 @@
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
-import { defineComponent } from 'vue'
 import type {
   RunnerStorageGeneration,
   RunnerStorageResource,
@@ -9,6 +8,7 @@ import type {
 import type { RunnerTopologyNode } from '@/lib/runnerTopology'
 import RunnerNodeInspector from './RunnerNodeInspector.vue'
 import { buildStorageGeneration } from '@opencuria/client/types/runners.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 // Keep Button and Collapsible real; inline menus isolate action gating from portals.
 vi.mock('@/components/ui/dropdown-menu', () => ({
@@ -16,10 +16,10 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenuTrigger: { template: '<span><slot /></span>' },
   DropdownMenuContent: { template: '<div role="menu"><slot /></div>' },
   DropdownMenuSeparator: { template: '<hr />' },
-  DropdownMenuItem: defineComponent({
+  DropdownMenuItem: {
     emits: ['select'],
     template: '<button role="menuitem" @click="$emit(\'select\')"><slot /></button>',
-  }),
+  },
 }))
 const workspace: RunnerStorageWorkspace = {
   id: 'workspace-secret',
@@ -105,16 +105,16 @@ function setup(
     },
     global: {
       stubs: {
-        RouterLink: defineComponent({
+        RouterLink: {
           props: ['to'],
           template: '<a :href="to" @click.prevent><slot /></a>',
-        }),
+        },
       },
     },
   })
 }
 function button(text: string) {
-  return w.findAll('button').find((b) => b.text().includes(text))!
+  return w.findAll('button').find((b) => b.text().includes(text))
 }
 describe('selected runner resource inspector', () => {
   it('separates current default, observed state and lifecycle while hiding identifiers until requested', async () => {
@@ -137,8 +137,8 @@ describe('selected runner resource inspector', () => {
       'private-alias',
     ])
       expect(w.text()).not.toContain(text)
-    expect(button('Technical details').attributes('aria-expanded')).toBe('false')
-    await button('Technical details').trigger('click')
+    expect(present(button('Technical details')).attributes('aria-expanded')).toBe('false')
+    await present(button('Technical details')).trigger('click')
     await flushPromises()
     for (const text of [
       'image-secret',
@@ -158,7 +158,7 @@ describe('selected runner resource inspector', () => {
       expect(w.text()).not.toContain('Current default')
       expect(button('Build new generation')).toBeUndefined()
       expect(button('Delete runner assignment')).toBeUndefined()
-      await button('Delete this generation').trigger('click')
+      await present(button('Delete this generation')).trigger('click')
       expect(w.emitted('delete')).toEqual([
         [{ target_type: 'image', target_id: 'image-secret' }, 'Base v2'],
       ])
@@ -184,11 +184,11 @@ describe('selected runner resource inspector', () => {
         status: 'building',
       }),
     ])
-    expect(button('Build new generation').attributes('disabled')).toBeUndefined()
+    expect(present(button('Build new generation')).attributes('disabled')).toBeUndefined()
     await w.setProps({ busy: true })
-    expect(button('Build new generation').attributes('disabled')).toBeDefined()
+    expect(present(button('Build new generation')).attributes('disabled')).toBeDefined()
     expect(w.get('[aria-label="Image actions"]').attributes('disabled')).toBeDefined()
-    await button('Build new generation').trigger('click')
+    await present(button('Build new generation')).trigger('click')
     expect(w.emitted('rebuild')).toBeUndefined()
   })
   it('never invents recipe or revision information for independent captures', async () => {
@@ -202,7 +202,7 @@ describe('selected runner resource inspector', () => {
       build_job_id: null,
     })
     setup()
-    await button('Technical details').trigger('click')
+    await present(button('Technical details')).trigger('click')
     await flushPromises()
     expect(w.text()).toContain('Capture')
     for (const text of [

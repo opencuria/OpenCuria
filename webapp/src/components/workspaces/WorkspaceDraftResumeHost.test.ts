@@ -6,8 +6,9 @@ import WorkspaceDraftResumeHost from './WorkspaceDraftResumeHost.vue'
 import { saveWorkspaceDraft } from '@/lib/workspaceDraft'
 
 const routeState = reactive({ path: '/', query: {} })
-const routerReplace = vi.fn(async ({ query }: { query: Record<string, unknown> }) => {
+const routerReplace = vi.fn(({ query }: { query: Record<string, unknown> }) => {
   routeState.query = query
+  return Promise.resolve()
 })
 vi.mock('vue-router', () => ({
   useRoute: () => routeState,
@@ -21,7 +22,7 @@ const auth = vi.hoisted(() => ({
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 const workspaceStore = vi.hoisted(() => ({
   workspaces: [],
-  fetchWorkspaces: vi.fn(async () => undefined),
+  fetchWorkspaces: vi.fn(() => Promise.resolve(undefined)),
 }))
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => workspaceStore }))
 vi.mock('@/stores/notifications', () => ({

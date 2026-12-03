@@ -14,14 +14,15 @@ import { clearComposerTransition } from '@/lib/composerTransition'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { emptyTimeline } from '@/stores/harness.fixtures'
 import { HarnessChatInputStub, makeSession, stubs } from './HarnessChatPanel.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 
 vi.mock('@/services/socket', () => ({
-  subscribeToWorkspace: vi.fn(() => () => {}),
+  subscribeToWorkspace: vi.fn(() => () => undefined),
   unsubscribeFromWorkspace: vi.fn(),
-  onEvent: vi.fn(() => () => {}),
-  onReconnect: vi.fn(() => () => {}),
+  onEvent: vi.fn(() => () => undefined),
+  onReconnect: vi.fn(() => () => undefined),
 }))
 
 vi.mock('@/services/harness.api', async () => {
@@ -66,19 +67,21 @@ describe('HarnessChatPanel route navigation', () => {
       routes: [{ path: '/workspaces/:id', component: { template: '<div />' } }],
     })
     await router.push('/workspaces/ws-1?session=session-root')
-    vi.mocked(listHarnessParts).mockImplementation(async (sessionId) => ({
-      ...emptyTimeline,
-      session: makeSession({ id: sessionId }),
-      messages: [
-        {
-          id: `message-${sessionId}`,
-          session_id: sessionId,
-          role: 'user',
-          content: `Transcript ${sessionId}`,
-          parts: [],
-        },
-      ],
-    }))
+    vi.mocked(listHarnessParts).mockImplementation((sessionId) =>
+      Promise.resolve({
+        ...emptyTimeline,
+        session: makeSession({ id: sessionId }),
+        messages: [
+          {
+            id: `message-${sessionId}`,
+            session_id: sessionId,
+            role: 'user',
+            content: `Transcript ${sessionId}`,
+            parts: [],
+          },
+        ],
+      }),
+    )
   })
 
   afterEach(() => {
@@ -110,7 +113,7 @@ describe('HarnessChatPanel route navigation', () => {
     expect(store.activeSessionId).toBe('session-second')
     expect(store.viewingSessionId).toBe('session-second')
     expect(store.activeMessages[0]?.content).toBe('Transcript session-second')
-    expect(wrapper!.findComponent(HarnessChatInputStub).props('mode')).toBe('plan')
+    expect(present(wrapper).findComponent(HarnessChatInputStub).props('mode')).toBe('plan')
     expect(listHarnessSessions).toHaveBeenCalledTimes(1)
 
     router.back()
@@ -159,7 +162,7 @@ describe('HarnessChatPanel route navigation', () => {
     expect(store.activeSessionId).toBe('session-second')
     expect(store.viewingSessionId).toBe('session-second')
     expect(store.activeMessages[0]?.content).toBe('Transcript session-second')
-    expect(wrapper!.findComponent(HarnessChatInputStub).props('mode')).toBe('plan')
+    expect(present(wrapper).findComponent(HarnessChatInputStub).props('mode')).toBe('plan')
     expect(listHarnessSessions).toHaveBeenCalledTimes(2)
   })
 
@@ -272,7 +275,7 @@ describe('HarnessChatPanel', () => {
     })
     expect(listSessions).toHaveBeenCalledTimes(1)
 
-    const session = useHarnessStore().activeSession!
+    const session = present(useHarnessStore().activeSession)
     session.status = 'busy'
     await wrapper.vm.$nextTick()
     expect(listSessions).toHaveBeenCalledTimes(1)
@@ -553,13 +556,14 @@ describe('HarnessChatPanel', () => {
     store.setActiveSession('session-root')
     await flushPromises()
     const calls: string[] = []
-    const abort = vi.spyOn(store, 'abortSession').mockImplementation(async () => {
+    const abort = vi.spyOn(store, 'abortSession').mockImplementation(() => {
       calls.push('abort')
       store.sessions = [makeSession({ status: 'idle' })]
-      return ['queued steer']
+      return Promise.resolve(['queued steer'])
     })
-    const edit = vi.spyOn(store, 'editMessage').mockImplementation(async () => {
+    const edit = vi.spyOn(store, 'editMessage').mockImplementation(() => {
       calls.push('edit')
+      return Promise.resolve()
     })
 
     wrapper

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CreateWorkspaceDialog from './CreateWorkspaceDialog.vue'
 import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 import { saveWorkspaceDraft } from '@/lib/workspaceDraft'
+import { nth } from '@/components/queries.fixtures'
 
 const routerPush = vi.fn()
 const fetchCredentials = vi.fn()
@@ -186,7 +187,7 @@ describe('CreateWorkspaceDialog', () => {
   })
 
   it('creates with the image runner defaults when resources are left untouched', async () => {
-    const runner = runnerStore.runners[0]!
+    const runner = nth(runnerStore.runners, 0)
     const original = { ...runner }
     Object.assign(runner, {
       qemu_max_vcpus: 4,
@@ -294,7 +295,7 @@ describe('CreateWorkspaceDialog with a Windows image', () => {
   })
 
   it('labels Windows images and raises untouched resources to their minimums', async () => {
-    const runner = runnerStore.runners[0]!
+    const runner = nth(runnerStore.runners, 0)
     const original = { ...runner }
     Object.assign(runner, { qemu_default_vcpus: 1, qemu_default_memory_mb: 2048 })
     try {
@@ -354,7 +355,7 @@ describe('CreateWorkspaceDialog without a workspace image', () => {
     SelectLabel: slot,
   }
   const capturedImages = imageStore.capturedImages
-  const runner = runnerStore.runners[0]!
+  const runner = nth(runnerStore.runners, 0)
 
   async function openDialog(props: Record<string, unknown> = {}) {
     const wrapper = mount(CreateWorkspaceDialog, {
@@ -405,7 +406,7 @@ describe('CreateWorkspaceDialog without a workspace image', () => {
     const action = wrapper.get('[data-testid="create-workspace-image-setup"]')
     expect(action.text()).toBe(label)
     await action.trigger('click')
-    expect((listener.mock.calls[0]![0] as CustomEvent).detail).toEqual({ tab })
+    expect((nth(listener.mock.calls, 0)[0] as CustomEvent).detail).toEqual({ tab })
     expect((wrapper.vm as typeof wrapper.vm & { open: boolean }).open).toBe(false)
     window.removeEventListener(OPEN_SETTINGS_EVENT, listener)
   })

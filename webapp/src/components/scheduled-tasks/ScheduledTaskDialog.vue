@@ -218,11 +218,12 @@ async function confirmDelete(): Promise<void> {
     deleting.value = false
   }
 }
-async function openRunChat(run: ScheduledTaskRun): Promise<void> {
-  if (!run.session_id || busy.value) return
+function openRunChat(run: ScheduledTaskRun): void {
+  const sessionId = run.session_id
+  if (!sessionId || busy.value) return
   requestClose(async () => {
     const workspaceId = scheduleRunWorkspaceId(run, selectedTask.value ?? form.value)
-    const path = `/workspaces/${workspaceId}?session=${encodeURIComponent(run.session_id!)}`
+    const path = `/workspaces/${workspaceId}?session=${encodeURIComponent(sessionId)}`
     closeDialog()
     await nextTick()
     await router.push(path)

@@ -16,6 +16,7 @@ import {
   setEditorText,
   setupComposer,
 } from './HarnessChatInput.fixtures'
+import { nth } from '@/components/queries.fixtures'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -225,14 +226,14 @@ describe('HarnessChatInput model selection', () => {
             resolveFirst = done
           }),
       )
-      .mockResolvedValueOnce([codexModels[1]!])
+      .mockResolvedValueOnce([nth(codexModels, 1)])
     const wrapper = mountInput({ harnessId: 'codex', model: 'openrouter/vendor/codex' })
     await flushPromises()
     const auth = useAuthStore()
     auth.user = { ...auth.user, id: 999 } as NonNullable<typeof auth.user>
     writeStored(STORED.user, JSON.stringify({ id: 999 }))
     await flushPromises()
-    resolveFirst([codexModels[0]!])
+    resolveFirst([nth(codexModels, 0)])
     await flushPromises()
     expect(wrapper.find('[data-testid="composer-model-openrouter/vendor/codex"]').exists()).toBe(
       true,

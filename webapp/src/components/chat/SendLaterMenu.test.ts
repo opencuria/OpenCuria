@@ -4,6 +4,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import SendLaterMenu from './SendLaterMenu.vue'
 import SendLaterDialog from './SendLaterDialog.vue'
 import { sendLaterOptions } from '@opencuria/chat-core/sendLater'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 
@@ -39,16 +40,16 @@ describe('SendLaterMenu', () => {
     await wrapper.get('[data-testid="trigger"]').trigger('keydown', { key: 'Enter' })
     await flushPromises()
 
-    const menu = menuItem('send-later-menu')!
+    const menu = present(menuItem('send-later-menu'))
     expect(menu.textContent).toContain('Send later')
     const [inOneHour, tomorrow, monday] = sendLaterOptions(new Date(2026, 10, 18, 16, 5))
-    expect(menuItem('send-later-in-1-hour')?.textContent).toContain(inOneHour!.detail)
+    expect(menuItem('send-later-in-1-hour')?.textContent).toContain(present(inOneHour).detail)
     expect(menuItem('send-later-in-1-hour')?.textContent).toContain('In 1 hour')
-    expect(menuItem('send-later-tomorrow')?.textContent).toContain(tomorrow!.detail)
-    expect(menuItem('send-later-monday')?.textContent).toContain(monday!.label)
+    expect(menuItem('send-later-tomorrow')?.textContent).toContain(present(tomorrow).detail)
+    expect(menuItem('send-later-monday')?.textContent).toContain(present(monday).label)
     expect(menuItem('send-later-custom')?.textContent).toContain('Choose date & time…')
 
-    menuItem('send-later-tomorrow')!.click()
+    present(menuItem('send-later-tomorrow')).click()
     await flushPromises()
     expect(wrapper.emitted('pick')).toEqual([[new Date(2026, 10, 19, 9, 0)]])
   })
@@ -58,7 +59,7 @@ describe('SendLaterMenu', () => {
     await wrapper.get('[data-testid="trigger"]').trigger('keydown', { key: 'Enter' })
     await flushPromises()
 
-    menuItem('send-later-custom')!.click()
+    present(menuItem('send-later-custom')).click()
     await flushPromises()
     const dialog = wrapper.getComponent(SendLaterDialog)
     expect(dialog.props()).toMatchObject({

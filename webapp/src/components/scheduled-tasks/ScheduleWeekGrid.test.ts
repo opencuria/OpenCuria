@@ -6,6 +6,7 @@ import { addDays, buildCalendarBlocks } from '@/lib/scheduleCalendar'
 import type { CalendarOccurrence } from '@/lib/scheduleCalendar'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
 import { buildScheduledTask } from '@opencuria/chat-core/scheduledTasks.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const HOUR_PX = 48
 const COLUMN_PX = 100
@@ -78,7 +79,7 @@ describe('ScheduleWeekGrid', () => {
     await wrapper
       .get('[data-testid="schedule-day-2"]')
       .trigger('click', { clientY: 10.6 * HOUR_PX })
-    const [day, minute] = wrapper.emitted('create')![0] as [Date, number]
+    const [day, minute] = present(wrapper.emitted('create'))[0] as [Date, number]
     expect(day.getTime()).toBe(Date.UTC(2026, 5, 17))
     expect(minute).toBe(10 * 60 + 30)
   })
@@ -95,7 +96,7 @@ describe('ScheduleWeekGrid', () => {
     expect(wrapper.get('[data-testid="schedule-drag-ghost"]').text()).toContain('10:30')
     await pointer(block.element, 'pointerup')
     await block.trigger('click')
-    const [, day, minute] = wrapper.emitted('move')![0] as [unknown, Date, number]
+    const [, day, minute] = present(wrapper.emitted('move'))[0] as [unknown, Date, number]
     expect(day.getTime()).toBe(Date.UTC(2026, 5, 18))
     expect(minute).toBe(10 * 60 + 30)
     expect(wrapper.emitted('select')).toBeUndefined()

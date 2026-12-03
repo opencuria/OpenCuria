@@ -21,6 +21,7 @@ import type {
 import { dialogStubs, dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
 import { buildPluginMcpServer } from '@opencuria/chat-core/plugins.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 /*
  * Builders and DOM helpers shared by the PluginEditorDialog tests. Test files
@@ -177,12 +178,12 @@ export async function save(wrapper: VueWrapper): Promise<void> {
 
 export function created(): PluginCreateIn {
   expect(pluginStoreMock.createPlugin).toHaveBeenCalledTimes(1)
-  return pluginStoreMock.createPlugin.mock.calls[0]![0]
+  return nth(pluginStoreMock.createPlugin.mock.calls, 0)[0]
 }
 
 export function updated(): PluginUpdateIn {
   expect(pluginStoreMock.updatePlugin).toHaveBeenCalledTimes(1)
-  return pluginStoreMock.updatePlugin.mock.calls[0]![1]
+  return nth(pluginStoreMock.updatePlugin.mock.calls, 0)[1]
 }
 
 export function mcp(wrapper: VueWrapper, index = 0) {
@@ -201,7 +202,7 @@ export async function choose(wrapper: VueWrapper, testId: string, value: string)
     .findAllComponents(Select)
     .find((candidate) => candidate.find(`[data-testid="${testId}"]`).exists())
   expect(select, testId).toBeDefined()
-  select!.vm.$emit('update:modelValue', value)
+  present(select).vm.$emit('update:modelValue', value)
   await flushPromises()
 }
 
@@ -218,7 +219,7 @@ function menuOf(wrapper: VueWrapper, index: number): Element {
     .get(`[data-testid="plugin-variable-menu-${String(index)}"]`)
     .element.closest('[data-stub="dropdown-menu"]')
   expect(menu, `menu of variable ${String(index + 1)}`).toBeTruthy()
-  return menu!
+  return present(menu)
 }
 
 /** Entries of the source menu of variable `index`. */
@@ -254,7 +255,7 @@ export async function chooseSource(
 ): Promise<void> {
   const item = variableMenu(wrapper, index).find((entry) => entryName(entry) === name)
   expect(item, name).toBeDefined()
-  await item!.trigger('click')
+  await present(item).trigger('click')
 }
 
 /** Adds a variable to the first server and names it. */
@@ -276,12 +277,14 @@ export function resetEditorMocks(): void {
   vi.clearAllMocks()
   authMock.isAdmin = false
   pluginStoreMock.lastError = null
-  pluginStoreMock.createPlugin.mockImplementation(async (data: PluginCreateIn) => ({
-    ...makePlugin(),
-    id: 'new',
-    name: data.name,
-  }))
-  pluginStoreMock.updatePlugin.mockImplementation(async () => makePlugin())
+  pluginStoreMock.createPlugin.mockImplementation((data: PluginCreateIn) =>
+    Promise.resolve({
+      ...makePlugin(),
+      id: 'new',
+      name: data.name,
+    }),
+  )
+  pluginStoreMock.updatePlugin.mockImplementation(() => Promise.resolve(makePlugin()))
   credentialStoreMock.credentials = []
   credentialStoreMock.servicesLoaded = true
   credentialStoreMock.services = [

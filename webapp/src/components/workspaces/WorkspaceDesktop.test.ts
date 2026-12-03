@@ -30,7 +30,7 @@ vi.mock('@/services/config', () => ({
 }))
 
 vi.mock('@/services/socket', () => ({
-  onEvent: vi.fn(() => () => {}),
+  onEvent: vi.fn(() => () => undefined),
 }))
 
 const stopDesktop = vi.mocked(workspacesApi.stopDesktop)

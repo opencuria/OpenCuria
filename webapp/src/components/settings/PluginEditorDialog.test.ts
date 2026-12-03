@@ -16,6 +16,7 @@ import {
 } from './PluginEditorDialog.fixtures'
 import { authMock, pluginStoreMock } from './PluginEditorDialog.stores.fixtures'
 import { buildMcpToolPolicy } from '@opencuria/chat-core/plugins.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -34,10 +35,9 @@ describe('PluginEditorDialog', () => {
       await wrapper.get('[data-testid="plugin-name"]').setValue('Draft name')
       await vi.advanceTimersByTimeAsync(1000)
       expect(pluginStoreMock.updatePlugin).not.toHaveBeenCalled()
-      await wrapper
-        .findAll('button')
-        .find((button) => button.text() === 'Cancel')!
-        .trigger('click')
+      await present(wrapper.findAll('button').find((button) => button.text() === 'Cancel')).trigger(
+        'click',
+      )
       expect(wrapper.emitted('update:open')).toEqual([[false]])
       wrapper.unmount()
       expect(pluginStoreMock.updatePlugin).not.toHaveBeenCalled()
@@ -48,9 +48,9 @@ describe('PluginEditorDialog', () => {
   })
 
   it('shows the backend failure and retains the edit for another Save attempt', async () => {
-    pluginStoreMock.updatePlugin.mockImplementationOnce(async () => {
+    pluginStoreMock.updatePlugin.mockImplementationOnce(() => {
       pluginStoreMock.lastError = 'A plugin with this name already exists.'
-      return null
+      return Promise.resolve(null)
     })
     const wrapper = mountEditor(makePlugin())
     await wrapper.get('[data-testid="plugin-name"]').setValue('Updated plugin')
@@ -66,7 +66,7 @@ describe('PluginEditorDialog', () => {
 
     await save(wrapper)
     expect(pluginStoreMock.updatePlugin).toHaveBeenCalledTimes(2)
-    expect(pluginStoreMock.updatePlugin.mock.calls[1]![1]).toMatchObject({
+    expect(nth(pluginStoreMock.updatePlugin.mock.calls, 1)[1]).toMatchObject({
       name: 'Updated plugin',
     })
     expect(wrapper.emitted('update:open')).toEqual([[false]])
@@ -102,7 +102,7 @@ describe('PluginEditorDialog', () => {
       'false',
     ])
     // Making a plain variable secret keeps the typed value as the secret.
-    await toggles[2]!.trigger('click')
+    await nth(toggles, 2).trigger('click')
     expect(server.get('[aria-label="WORKSPACE_ID is secret"]').attributes('aria-pressed')).toBe(
       'true',
     )
@@ -182,7 +182,7 @@ describe('PluginEditorDialog', () => {
     await row.get('[aria-label="Remove OLD_KEY"]').trigger('click')
     await save(wrapper)
 
-    expect(pluginStoreMock.updatePlugin.mock.calls[0]![0]).toBe('plugin-1')
+    expect(nth(pluginStoreMock.updatePlugin.mock.calls, 0)[0]).toBe('plugin-1')
     const payload = updated()
     expect(payload.mcp_servers?.[0]).toMatchObject({
       id: 'm-1',

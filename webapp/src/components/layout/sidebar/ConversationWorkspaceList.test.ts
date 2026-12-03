@@ -8,6 +8,7 @@ import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 beforeEach(() => setActivePinia(createPinia()))
@@ -96,10 +97,9 @@ describe('ConversationWorkspaceList', () => {
       expect(alpha.get('[data-testid="workspace-row"]').text()).toContain('Runner offline')
       expect(alpha.find('[data-testid="workspace-busy"]').exists()).toBe(false)
       expect(
-        alpha
-          .findAll('button')
-          .find((button) => button.text() === 'Rename')!
-          .attributes('disabled'),
+        present(alpha.findAll('button').find((button) => button.text() === 'Rename')).attributes(
+          'disabled',
+        ),
       ).toBeDefined()
     },
   )
@@ -135,9 +135,9 @@ describe('ConversationWorkspaceList', () => {
       'true',
     )
     expect(
-      wrapper
-        .get('[aria-label="Open workspace Alpha"]')
-        .element.parentElement!.classList.contains('bg-primary/10'),
+      present(
+        wrapper.get('[aria-label="Open workspace Alpha"]').element.parentElement,
+      ).classList.contains('bg-primary/10'),
     ).toBe(true)
     expect(wrapper.get(groupSelector('Beta')).findAll(rows)).toHaveLength(4)
     await wrapper.setProps({ activeSessionId: 'Beta-4', activeWorkspaceId: 'Beta' })
@@ -156,7 +156,7 @@ describe('ConversationWorkspaceList', () => {
 
   it('shows stopped history only in All workspaces, without unread controls in the sidebar', () => {
     const history = chats('Stopped', 2)
-    history[0]!.unread = true
+    nth(history, 0).unread = true
     const wrapper = mountList({
       workspaces: [workspace('Stopped', { status: 'stopped' })],
       conversations: history,
@@ -215,7 +215,7 @@ describe('ConversationWorkspaceList', () => {
       for (const id of ['Alpha', 'Beta']) {
         const group = wrapper.get(groupSelector(id))
         for (const label of ['Rename', 'Delete']) {
-          const action = group.findAll('button').find((button) => button.text() === label)!
+          const action = present(group.findAll('button').find((button) => button.text() === label))
           expect(action.attributes('disabled') !== undefined).toBe(id === 'Alpha')
         }
       }

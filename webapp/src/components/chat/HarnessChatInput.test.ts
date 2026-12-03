@@ -15,6 +15,7 @@ import {
   setupComposer,
 } from './HarnessChatInput.fixtures'
 import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
+import { nth } from '@/components/queries.fixtures'
 
 /** Composer draft of `scope` (`<workspace>-<chat>-<engine>`) in browser storage. */
 const chatDraft = (scope: string) => storedFamilyKey(STORED_FAMILIES.chatInput, scope)
@@ -201,11 +202,11 @@ describe('HarnessChatInput', () => {
     await textarea.trigger('keydown', { key: 'Enter' })
     const sends = wrapper.emitted('send') ?? []
     expect(sends.length).toBeGreaterThan(0)
-    expect(sends[0]![0]).toBe('hello world')
-    expect(sends[0]![1]).toBe('plan')
-    expect(typeof sends[0]![2]).toBe('string')
-    expect(sends[0]![3]).toEqual([])
-    expect(typeof sends[0]![4]).toBe('string')
+    expect(nth(sends, 0)[0]).toBe('hello world')
+    expect(nth(sends, 0)[1]).toBe('plan')
+    expect(typeof nth(sends, 0)[2]).toBe('string')
+    expect(nth(sends, 0)[3]).toEqual([])
+    expect(typeof nth(sends, 0)[4]).toBe('string')
   })
 
   describe('draft persistence', () => {
@@ -341,7 +342,7 @@ describe('HarnessChatInput', () => {
     await textarea.trigger('keydown', { key: 'Enter' })
     const sends = wrapper.emitted('send') ?? []
     expect(sends.length).toBeGreaterThan(0)
-    expect(sends[0]![3]).toEqual(['skill-1'])
+    expect(nth(sends, 0)[3]).toEqual(['skill-1'])
   })
 
   it('blocks steering while stopping and preserves the draft', async () => {
@@ -364,7 +365,7 @@ describe('HarnessChatInput', () => {
     expect((input.element as HTMLInputElement).multiple).toBe(true)
     const clickSpy = vi
       .spyOn(input.element as HTMLInputElement, 'click')
-      .mockImplementation(() => {})
+      .mockImplementation(() => undefined)
     await wrapper.find('[data-testid="composer-attach"]').trigger('click')
     expect(clickSpy).toHaveBeenCalledTimes(1)
     clickSpy.mockRestore()
@@ -397,9 +398,9 @@ describe('HarnessChatInput', () => {
       expect(send.attributes('title')).toBe('Steer the agent')
       const stops = wrapper.findAll('[data-testid="composer-stop"]')
       expect(stops).toHaveLength(1)
-      expect(stops[0]!.classes()).not.toContain('bg-primary')
+      expect(nth(stops, 0).classes()).not.toContain('bg-primary')
 
-      await stops[0]!.trigger('click')
+      await nth(stops, 0).trigger('click')
       expect(wrapper.emitted('stop')).toHaveLength(1)
       expect(editorText(wrapper)).toBe('Use pnpm instead')
 

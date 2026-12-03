@@ -17,10 +17,12 @@ describe('ComputerUseConfigPanel', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
     vi.mocked(api.getComputerUseConfig).mockResolvedValue(defaults)
-    vi.mocked(api.saveComputerUseConfig).mockImplementation(async (data) => ({
-      ...defaults,
-      ...data,
-    }))
+    vi.mocked(api.saveComputerUseConfig).mockImplementation((data) =>
+      Promise.resolve({
+        ...defaults,
+        ...data,
+      }),
+    )
   })
   it('loads and autosaves only changed execution limits', async () => {
     const wrapper = mount(ComputerUseConfigPanel)

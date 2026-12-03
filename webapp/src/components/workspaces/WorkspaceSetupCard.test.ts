@@ -8,7 +8,7 @@ const authStore = reactive({ isAdmin: true })
 const runnerStore = reactive({
   runners: [] as { id: string; name: string; status: string }[],
   error: null as string | null,
-  fetchRunners: vi.fn(async () => undefined),
+  fetchRunners: vi.fn(() => Promise.resolve(undefined)),
 })
 const imageStore = reactive({
   imageDefinitions: [] as Record<string, unknown>[],
@@ -16,8 +16,8 @@ const imageStore = reactive({
   capturedImages: [] as unknown[],
   error: null as string | null,
   definitionsError: null as string | null,
-  fetchCapturedImages: vi.fn(async () => undefined),
-  fetchImageDefinitionsWithBuilds: vi.fn(async () => undefined),
+  fetchCapturedImages: vi.fn(() => Promise.resolve(undefined)),
+  fetchImageDefinitionsWithBuilds: vi.fn(() => Promise.resolve(undefined)),
 })
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => authStore }))
@@ -28,11 +28,11 @@ const providerCatalog = vi.hoisted(() => ({
   engines: [] as { id: string; connected: boolean }[],
 }))
 vi.mock('@/services/providerCatalog', () => ({
-  loadEngineModelsCached: vi.fn(async () => providerCatalog.models),
+  loadEngineModelsCached: vi.fn(() => Promise.resolve(providerCatalog.models)),
 }))
 vi.mock('@/services/harness.api', () => ({
   HARNESS_ENGINE_CONNECTION_CHANGED_EVENT: 'harness:engine-connection-changed',
-  listHarnessEngines: vi.fn(async () => providerCatalog.engines),
+  listHarnessEngines: vi.fn(() => Promise.resolve(providerCatalog.engines)),
 }))
 vi.mock('@/composables/usePolling', () => ({
   usePolling: (fetch: () => Promise<void>) => ({

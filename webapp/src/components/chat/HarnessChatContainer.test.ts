@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 
 import HarnessChatContainer from './HarnessChatContainer.vue'
 import type { HarnessMessage } from '@opencuria/chat-core/harness'
+import { nth } from '@/components/queries.fixtures'
 
 function makeMessage(overrides: Partial<HarnessMessage> = {}): HarnessMessage {
   return {
@@ -115,7 +116,7 @@ describe('HarnessChatContainer', () => {
       props: { messages: [makeMessage({ id: 'u1', position: 0 }), prompt] },
       global: { stubs: { HarnessMessageView: HarnessMessageViewStub } },
     })
-    const before = wrapper.findAllComponents({ name: 'HarnessMessageView' })[1]!
+    const before = nth(wrapper.findAllComponents({ name: 'HarnessMessageView' }), 1)
     expect(before.props('message').id).toBe('local-user-1')
 
     await wrapper.setProps({
@@ -126,7 +127,7 @@ describe('HarnessChatContainer', () => {
       ],
     })
 
-    const after = wrapper.findAllComponents({ name: 'HarnessMessageView' })[1]!
+    const after = nth(wrapper.findAllComponents({ name: 'HarnessMessageView' }), 1)
     expect(after.props('message').id).toBe('u2')
     expect(after.vm).toBe(before.vm)
     wrapper.unmount()

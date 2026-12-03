@@ -19,3 +19,14 @@ export function documentElement(selector: string): HTMLElement {
   assert.exists(element, `No element matches ${selector}`)
   return element
 }
+
+/** `value`, failing the test when it is null or undefined. */
+export function present<T>(value: T | null | undefined, what = 'value'): T {
+  assert.exists(value, `Missing ${what}`)
+  return value
+}
+
+/** The item at `index`, failing the test when the list is shorter. */
+export function nth<T>(items: readonly T[], index: number): T {
+  return present(items[index], `item ${String(index)} of ${String(items.length)}`)
+}

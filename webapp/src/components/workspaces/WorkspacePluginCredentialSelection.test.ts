@@ -6,13 +6,14 @@ import { Select, SelectItem } from '@/components/ui/select'
 import type { Credential } from '@opencuria/client/types/credentials'
 import type { Plugin, PluginCredentialRequirement } from '@opencuria/chat-core/plugins'
 import { buildCredential } from '@opencuria/client/types/credentials.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 const catalog = vi.hoisted(() => ({
   plugins: [] as Plugin[],
   error: null as string | null,
   loading: false,
   loadedOrgId: 'org-1',
-  reload: vi.fn(async () => undefined),
+  reload: vi.fn(() => Promise.resolve(undefined)),
   clear: vi.fn(),
 }))
 const visibleCredentials = vi.hoisted(() => ({
@@ -20,8 +21,8 @@ const visibleCredentials = vi.hoisted(() => ({
   error: null as string | null,
   loading: false,
   servicesLoaded: true,
-  fetchCredentials: vi.fn(async () => undefined),
-  fetchServices: vi.fn(async () => undefined),
+  fetchCredentials: vi.fn(() => Promise.resolve(undefined)),
+  fetchServices: vi.fn(() => Promise.resolve(undefined)),
 }))
 const auth = vi.hoisted(() => ({
   activeOrganizationId: 'org-1',
@@ -243,7 +244,7 @@ describe('WorkspacePluginCredentialSelection requirements', () => {
     ]
     const wrapper = mountSelection(['plugin-1'], ['cred-1', 'cred-other'])
     await flushPromises()
-    const select = requirementSelect(wrapper, 'GitHub')!
+    const select = present(requirementSelect(wrapper, 'GitHub'))
     const offered = select.findAllComponents(SelectItem).map((item) => item.text())
     expect(offered).toEqual(['Personal GitHub', 'Work GitHub'])
 
@@ -292,7 +293,7 @@ describe('WorkspacePluginCredentialSelection OAuth', () => {
       .findAll('button')
       .find((button) => button.text() === 'Reconnect Personal Notion')
     expect(reconnect).toBeDefined()
-    await reconnect!.trigger('click')
+    await present(reconnect).trigger('click')
     expect(wrapper.emitted('reconnectCredential')).toEqual([['oauth-1']])
     expect(wrapper.emitted('update:credentialIds')).toBeUndefined()
   })

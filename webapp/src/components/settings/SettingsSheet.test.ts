@@ -8,6 +8,7 @@ import { OPEN_SETTINGS_EVENT } from '../../lib/settingsTabs'
 import * as harnessApi from '@/services/harness.api'
 import * as providerCatalog from '@/services/providerCatalog'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
   const actual =
@@ -15,40 +16,46 @@ vi.mock('@/services/harness.api', async () => {
   return {
     ...actual,
     getProviderConfig: vi.fn(),
-    getSubagentConfig: vi.fn(async () => ({ max_depth: 2 })),
+    getSubagentConfig: vi.fn(() => Promise.resolve({ max_depth: 2 })),
     saveProviderConfig: vi.fn(),
   }
 })
 
 vi.mock('@/services/organizations.api', () => ({
-  getOrganization: vi.fn(async () => ({
-    id: 'org-1',
-    name: 'Acme',
-    slug: 'acme',
-    role: 'admin',
-    workspace_auto_stop_timeout_minutes: null,
-    created_at: '2026-01-01T00:00:00.000Z',
-  })),
-  updateOrganizationWorkspacePolicy: vi.fn(async (id: string) => ({
-    id,
-    name: 'Acme',
-    slug: 'acme',
-    role: 'admin',
-    workspace_auto_stop_timeout_minutes: null,
-    created_at: '2026-01-01T00:00:00.000Z',
-  })),
+  getOrganization: vi.fn(() =>
+    Promise.resolve({
+      id: 'org-1',
+      name: 'Acme',
+      slug: 'acme',
+      role: 'admin',
+      workspace_auto_stop_timeout_minutes: null,
+      created_at: '2026-01-01T00:00:00.000Z',
+    }),
+  ),
+  updateOrganizationWorkspacePolicy: vi.fn((id: string) =>
+    Promise.resolve({
+      id,
+      name: 'Acme',
+      slug: 'acme',
+      role: 'admin',
+      workspace_auto_stop_timeout_minutes: null,
+      created_at: '2026-01-01T00:00:00.000Z',
+    }),
+  ),
 }))
 
 vi.mock('@/services/licensing.api', () => ({
-  getWindowsLicensing: vi.fn(async () => ({
-    mode: 'per_device',
-    kms_host: '',
-    user_license_seats: 0,
-    max_running: null,
-    product_keys: [],
-    members: [],
-    usage: { windows_workspaces: 0, running: 0, device_key: 0, user: 0, unlicensed: 0 },
-  })),
+  getWindowsLicensing: vi.fn(() =>
+    Promise.resolve({
+      mode: 'per_device',
+      kms_host: '',
+      user_license_seats: 0,
+      max_running: null,
+      product_keys: [],
+      members: [],
+      usage: { windows_workspaces: 0, running: 0, device_key: 0, user: 0, unlicensed: 0 },
+    }),
+  ),
   updateWindowsLicensing: vi.fn(),
   addWindowsProductKey: vi.fn(),
   updateWindowsProductKey: vi.fn(),
@@ -57,11 +64,14 @@ vi.mock('@/services/licensing.api', () => ({
 }))
 
 vi.mock('@/services/api', () => ({
-  getApiClient: () => ({ request: vi.fn(async () => []), get: vi.fn(async () => []) }),
-  get: vi.fn(async () => []),
-  post: vi.fn(async () => ({})),
-  patch: vi.fn(async () => ({})),
-  del: vi.fn(async () => ({})),
+  getApiClient: () => ({
+    request: vi.fn(() => Promise.resolve([])),
+    get: vi.fn(() => Promise.resolve([])),
+  }),
+  get: vi.fn(() => Promise.resolve([])),
+  post: vi.fn(() => Promise.resolve({})),
+  patch: vi.fn(() => Promise.resolve({})),
+  del: vi.fn(() => Promise.resolve({})),
 }))
 
 const authMock = {
@@ -133,8 +143,8 @@ vi.mock('@/stores/runners', () => ({
 }))
 
 vi.mock('@/services/workspaces.api', () => ({
-  listImageDefinitions: vi.fn(async () => []),
-  listRunnerImageBuilds: vi.fn(async () => []),
+  listImageDefinitions: vi.fn(() => Promise.resolve([])),
+  listRunnerImageBuilds: vi.fn(() => Promise.resolve([])),
   createImageDefinition: vi.fn(),
   updateImageDefinition: vi.fn(),
   activateImageDefinition: vi.fn(),
@@ -190,7 +200,7 @@ async function settleAsyncComponents(): Promise<void> {
 const mountedWrappers: { unmount: () => void }[] = []
 
 afterEach(() => {
-  while (mountedWrappers.length) mountedWrappers.pop()!.unmount()
+  while (mountedWrappers.length) present(mountedWrappers.pop()).unmount()
 })
 
 describe('SettingsSheet', () => {

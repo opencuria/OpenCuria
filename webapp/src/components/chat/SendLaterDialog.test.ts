@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 
 import SendLaterDialog from './SendLaterDialog.vue'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 
@@ -9,7 +10,7 @@ enableAutoUnmount(afterEach)
 const NOW = new Date(2026, 10, 16, 14, 20)
 
 function field(testId: string): HTMLInputElement {
-  return document.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`)!
+  return present(document.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`))
 }
 
 async function setField(testId: string, value: string): Promise<void> {
@@ -40,7 +41,7 @@ describe('SendLaterDialog', () => {
     mountDialog()
     await flushPromises()
 
-    const dialog = document.querySelector('[data-testid="send-later-dialog"]')!
+    const dialog = present(document.querySelector('[data-testid="send-later-dialog"]'))
     expect(dialog.textContent).toContain('Send later')
     expect(field('send-later-date').value).toBe('2026-11-16')
     expect(field('send-later-date').min).toBe('2026-11-16')
@@ -57,7 +58,7 @@ describe('SendLaterDialog', () => {
     await setField('send-later-date', '2026-11-20')
     await setField('send-later-time', '08:45')
 
-    document.querySelector<HTMLButtonElement>('[data-testid="send-later-confirm"]')!.click()
+    present(document.querySelector<HTMLButtonElement>('[data-testid="send-later-confirm"]')).click()
     await flushPromises()
 
     expect(wrapper.emitted('confirm')).toEqual([[new Date(2026, 10, 20, 8, 45)]])
@@ -73,11 +74,13 @@ describe('SendLaterDialog', () => {
     expect(error?.textContent).toContain('Choose a time in the future.')
     expect(error?.getAttribute('role')).toBe('alert')
     expect(field('send-later-time').getAttribute('aria-invalid')).toBe('true')
-    const confirm = document.querySelector<HTMLButtonElement>('[data-testid="send-later-confirm"]')!
+    const confirm = present(
+      document.querySelector<HTMLButtonElement>('[data-testid="send-later-confirm"]'),
+    )
     expect(confirm.disabled).toBe(true)
-    document
-      .querySelector<HTMLFormElement>('form')!
-      .dispatchEvent(new Event('submit', { cancelable: true }))
+    present(document.querySelector<HTMLFormElement>('form')).dispatchEvent(
+      new Event('submit', { cancelable: true }),
+    )
     await flushPromises()
     expect(wrapper.emitted('confirm')).toBeUndefined()
 
@@ -93,7 +96,7 @@ describe('SendLaterDialog', () => {
     await setField('send-later-time', '14:30')
     vi.setSystemTime(new Date(2026, 10, 16, 14, 31))
 
-    document.querySelector<HTMLButtonElement>('[data-testid="send-later-confirm"]')!.click()
+    present(document.querySelector<HTMLButtonElement>('[data-testid="send-later-confirm"]')).click()
     await flushPromises()
 
     expect(wrapper.emitted('confirm')).toBeUndefined()

@@ -14,6 +14,7 @@ import {
   buildStorageGeneration,
   buildStorageRuntime,
 } from '@opencuria/client/types/runners.fixtures'
+import { nth, present } from '@/components/queries.fixtures'
 
 const ws: RunnerStorageWorkspace = {
   id: 'ws',
@@ -84,20 +85,22 @@ function render(
   generations: RunnerStorageGeneration[] = [],
 ) {
   const topology = projectRunnerTopology(buildRunnerTopology(runtimes, generations))
-  const workspaceNode = topology.nodes.find((node) => node.workspace?.id === ws.id)!
+  const workspaceNode = topology.nodes.find((node) => node.workspace?.id === ws.id)
   const imageNode = topology.nodes.find(
     (node) => node.resource?.kind === 'image' || node.generation,
-  )!
+  )
   const wrapper = mount(RunnerStorageDonut, {
-    props: { runtimes, topology, selectedKey: selected ? workspaceNode.key : null },
+    props: { runtimes, topology, selectedKey: selected ? present(workspaceNode).key : null },
   })
   wrappers.push(wrapper)
   return { wrapper, workspaceNode, imageNode }
 }
 const segment = (wrapper: VueWrapper, key: string) =>
-  wrapper
-    .findAll('path[data-segment-key]')
-    .find((path) => path.attributes('data-segment-key') === key)!
+  present(
+    wrapper
+      .findAll('path[data-segment-key]')
+      .find((path) => path.attributes('data-segment-key') === key),
+  )
 
 describe('RunnerStorageDonut', () => {
   it('renders accessible inner totals and outer allocations with exact capacity proportions', () => {
@@ -159,7 +162,7 @@ describe('RunnerStorageDonut', () => {
       await activate(`outer-${workspaceNode.key}`)
       await activate(`outer-${imageNode.key}`)
       expect(wrapper.emitted('select')).toEqual([[workspaceNode], [imageNode]])
-      expect(toRaw(wrapper.emitted('select')![0]![0])).toBe(workspaceNode)
+      expect(toRaw(nth(present(wrapper.emitted('select')), 0)[0])).toBe(workspaceNode)
       await wrapper.setProps({ selectedKey: workspaceNode.key })
       expect(segment(wrapper, `outer-${workspaceNode.key}`).attributes('aria-pressed')).toBe('true')
       expect(segment(wrapper, `outer-${imageNode.key}`).attributes('aria-pressed')).toBe('false')
@@ -167,7 +170,7 @@ describe('RunnerStorageDonut', () => {
   )
   it('retains a physically missing image as an Unknown selectable legend entry, never a guessed ring', async () => {
     const runtimes = fixture()
-    runtimes[0]!.resources = []
+    nth(runtimes, 0).resources = []
     const generation: RunnerStorageGeneration = buildStorageGeneration({
       id: 'missing',
       name: 'Missing image',
@@ -195,14 +198,14 @@ describe('RunnerStorageDonut', () => {
     expect(child.text()).not.toContain('999999')
     expect(wrapper.text()).toContain('unmeasured · group totals are partial.')
     await child.trigger('click')
-    expect(toRaw(wrapper.emitted('select')![0]![0])).toBe(imageNode)
+    expect(toRaw(nth(present(wrapper.emitted('select')), 0)[0])).toBe(imageNode)
     await wrapper.setProps({ selectedKey: imageNode.key })
     expect(child.attributes('aria-pressed')).toBe('true')
   })
   it('honestly labels stale and partial inventories', () => {
     const runtimes = fixture()
-    runtimes[0]!.fresh = false
-    runtimes[0]!.resources[0]!.allocated_bytes = null
+    nth(runtimes, 0).fresh = false
+    nth(nth(runtimes, 0).resources, 0).allocated_bytes = null
     const { wrapper } = render(runtimes)
     expect(wrapper.text()).toContain('Last confirmed inventory · Outdated')
     expect(wrapper.text()).toContain('1 file allocation unmeasured · group totals are partial.')
@@ -215,8 +218,8 @@ describe('RunnerStorageDonut', () => {
     'shows an honest unavailable state for %s inventory without a guessed chart',
     (mode) => {
       const runtimes = mode === 'absent' ? [] : fixture()
-      if (mode === 'filesystem') runtimes[0]!.filesystems = []
-      if (mode === 'identity') runtimes[0]!.resources[0]!.file_identity = null
+      if (mode === 'filesystem') nth(runtimes, 0).filesystems = []
+      if (mode === 'identity') nth(nth(runtimes, 0).resources, 0).file_identity = null
       const { wrapper } = render(runtimes)
       expect(wrapper.find('svg[aria-label="Two-ring storage chart"]').exists()).toBe(false)
       expect(wrapper.find('[aria-label="Storage legend"]').exists()).toBe(false)

@@ -29,8 +29,8 @@ const auth = vi.hoisted(() => ({
 }))
 const notices = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 const routeState = vi.hoisted(() => ({ path: '/', query: {} }))
-const replace = vi.hoisted(() => vi.fn(async () => undefined))
-const push = vi.hoisted(() => vi.fn(async () => undefined))
+const replace = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
+const push = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
 vi.mock('@/stores/credentials', () => ({ useCredentialStore: () => credentials }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/stores/notifications', () => ({ useNotificationStore: () => notices }))
@@ -76,8 +76,9 @@ const stubs = {
 function mountPanel(props: Record<string, unknown> = {}) {
   setActivePinia(createPinia())
   const initialCredentials = [...credentials.credentials]
-  credentials.fetchCredentials.mockImplementation(async () => {
+  credentials.fetchCredentials.mockImplementation(() => {
     credentials.credentials = initialCredentials
+    return Promise.resolve()
   })
   return mount(CredentialsPanel, { props, global: { stubs } })
 }

@@ -9,6 +9,7 @@ import ImageLightbox from './ImageLightbox.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 import { resetWorkspaceFiles, workspaceFiles } from '@/services/workspaceFiles.fixtures'
 import { FakeResizeObserver } from '@/components/observers.fixtures'
+import { nth } from '@/components/queries.fixtures'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -72,18 +73,18 @@ describe('HarnessMarkdown mentions', () => {
     const files = wrapper.findAll('[data-testid="mention-badge-file"]')
     expect(files).toHaveLength(1)
     // Badge shows filename only; full path stays in the title tooltip.
-    expect(files[0]!.text()).toBe('a.ts')
-    expect(files[0]!.text()).not.toContain('src/a.ts')
-    expect(files[0]!.attributes('data-path')).toBe('/workspace/src/a.ts')
-    expect(files[0]!.attributes('title')).toBe('/workspace/src/a.ts')
-    expect(files[0]!.classes().join(' ')).toContain('bg-primary-foreground/15')
-    expect(files[0]!.find('[data-testid="mention-badge-icon"]').exists()).toBe(true)
+    expect(nth(files, 0).text()).toBe('a.ts')
+    expect(nth(files, 0).text()).not.toContain('src/a.ts')
+    expect(nth(files, 0).attributes('data-path')).toBe('/workspace/src/a.ts')
+    expect(nth(files, 0).attributes('title')).toBe('/workspace/src/a.ts')
+    expect(nth(files, 0).classes().join(' ')).toContain('bg-primary-foreground/15')
+    expect(nth(files, 0).find('[data-testid="mention-badge-icon"]').exists()).toBe(true)
 
     const agents = wrapper.findAll('[data-testid="mention-badge-agent"]')
     expect(agents).toHaveLength(1)
-    expect(agents[0]!.text()).toBe('@agent:plan')
-    expect(agents[0]!.attributes('data-agent')).toBe('plan')
-    expect(agents[0]!.classes().join(' ')).toContain('text-primary-foreground')
+    expect(nth(agents, 0).text()).toBe('@agent:plan')
+    expect(nth(agents, 0).attributes('data-agent')).toBe('plan')
+    expect(nth(agents, 0).classes().join(' ')).toContain('text-primary-foreground')
 
     // The raw `@file:` text is replaced by the badge; the agent badge keeps
     // its `@agent:name` label (query by data-testid, not raw text).
@@ -171,12 +172,12 @@ describe('HarnessMentionImages', () => {
     const tiles = wrapper.findAll('.relative.w-20')
     expect(tiles).toHaveLength(2)
     const buttons = wrapper.findAll('[data-testid="workspace-media-button"]')
-    expect(buttons[0]!.classes()).toContain('h-14')
-    expect(buttons[0]!.classes()).toContain('w-full')
-    expect(wrapper.findAll('[data-testid="workspace-media-image"]')[0]!.classes()).toContain(
+    expect(nth(buttons, 0).classes()).toContain('h-14')
+    expect(nth(buttons, 0).classes()).toContain('w-full')
+    expect(nth(wrapper.findAll('[data-testid="workspace-media-image"]'), 0).classes()).toContain(
       'object-contain',
     )
-    await buttons[0]!.trigger('click')
+    await nth(buttons, 0).trigger('click')
     expect(wrapper.findComponent(ImageLightbox).props('src')).toBe(
       'https://files.test/content/workspace/wide.png',
     )

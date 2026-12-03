@@ -19,7 +19,7 @@ vi.mock('@/services/scheduledTasks.api', () => ({
   deleteScheduledTask: vi.fn(),
 }))
 vi.mock('@/services/socket', () => ({
-  onReconnect: vi.fn(() => () => {}),
+  onReconnect: vi.fn(() => () => undefined),
   onEvent: vi.fn((event: string, callback: () => void) => {
     socket.listeners.set(event, callback)
     return () => socket.listeners.delete(event)
@@ -57,7 +57,7 @@ const dialogStub = defineComponent({
         : null
   },
 })
-const page = defineComponent({ template: '<div />' })
+const page = { template: '<div />' }
 let wrapper: VueWrapper | null = null
 
 async function mountHost(url: string) {
@@ -74,7 +74,7 @@ async function mountHost(url: string) {
   setActivePinia(pinia)
   const auth = useAuthStore()
   auth.activeOrganizationId = 'org-1'
-  const app = defineComponent({
+  const app = {
     setup() {
       const store = useScheduledTaskStore()
       return () =>
@@ -92,7 +92,7 @@ async function mountHost(url: string) {
           h(ScheduledTaskDialogHost),
         ])
     },
-  })
+  }
   wrapper = mount(app, {
     attachTo: document.body,
     global: { plugins: [pinia, router], stubs: { ScheduledTaskDialog: dialogStub } },

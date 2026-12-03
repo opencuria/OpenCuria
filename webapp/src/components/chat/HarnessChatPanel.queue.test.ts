@@ -13,14 +13,15 @@ import { clearComposerTransition } from '@/lib/composerTransition'
 import type { HarnessScheduledMessage, HarnessSession } from '@opencuria/chat-core/harness'
 import type { ScheduledTask } from '@opencuria/chat-core/scheduledTasks'
 import { HarnessChatInputStub, makeSession, stubs } from './HarnessChatPanel.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
 
 vi.mock('@/services/socket', () => ({
-  subscribeToWorkspace: vi.fn(() => () => {}),
+  subscribeToWorkspace: vi.fn(() => () => undefined),
   unsubscribeFromWorkspace: vi.fn(),
-  onEvent: vi.fn(() => () => {}),
-  onReconnect: vi.fn(() => () => {}),
+  onEvent: vi.fn(() => () => undefined),
+  onReconnect: vi.fn(() => () => undefined),
 }))
 
 vi.mock('@/services/harness.api', async () => {
@@ -86,7 +87,7 @@ describe('HarnessChatPanel queues', () => {
       const handlers: Record<string, (data: unknown) => void> = {}
       vi.mocked(onEvent).mockImplementation(((event: string, handler: (data: unknown) => void) => {
         handlers[event] = handler
-        return () => {}
+        return () => undefined
       }) as unknown as typeof onEvent)
       return handlers
     }
@@ -121,7 +122,7 @@ describe('HarnessChatPanel queues', () => {
 
     it('does not restore into another session after the user switched away', async () => {
       const { store, input } = await mountBusyRoot()
-      let resolveSteer: (accepted: boolean) => void = () => {}
+      let resolveSteer: (accepted: boolean) => void = () => undefined
       vi.spyOn(store, 'steerSession').mockReturnValue(
         new Promise((resolve) => (resolveSteer = resolve)),
       )
@@ -162,21 +163,21 @@ describe('HarnessChatPanel queues', () => {
       const handlers = socketHandlers()
       const { store } = await mountBusyRoot()
 
-      handlers['harness.steer_queue']!({
+      present(handlers['harness.steer_queue'])({
         workspace_id: 'ws-other',
         session_id: 'session-root',
         steers: [makeSteer('nope')],
       })
       expect(store.activeQueuedSteers).toEqual([])
 
-      handlers['harness.steer_queue']!({
+      present(handlers['harness.steer_queue'])({
         workspace_id: 'ws-1',
         session_id: 'session-root',
         steers: [makeSteer('a'), makeSteer('b')],
       })
       expect(store.activeQueuedSteers.map((steer) => steer.id)).toEqual(['a', 'b'])
 
-      handlers['harness.steer_queue']!({
+      present(handlers['harness.steer_queue'])({
         workspace_id: 'ws-1',
         session_id: 'session-root',
         steers: [],
@@ -322,25 +323,25 @@ describe('HarnessChatPanel queues', () => {
       const handlers: Record<string, (data: unknown) => void> = {}
       vi.mocked(onEvent).mockImplementation(((event: string, handler: (data: unknown) => void) => {
         handlers[event] = handler
-        return () => {}
+        return () => undefined
       }) as unknown as typeof onEvent)
       const { store } = await mountPanel([makeSession()])
 
-      handlers['harness.scheduled_messages']!({
+      present(handlers['harness.scheduled_messages'])({
         workspace_id: 'ws-other',
         session_id: 'session-root',
         messages: [makeScheduled('nope')],
       })
       expect(store.activeScheduledMessages).toEqual([])
 
-      handlers['harness.scheduled_messages']!({
+      present(handlers['harness.scheduled_messages'])({
         workspace_id: 'ws-1',
         session_id: 'session-root',
         messages: [makeScheduled('a', { status: 'sending' })],
       })
       expect(store.activeScheduledMessages).toEqual([makeScheduled('a', { status: 'sending' })])
 
-      handlers['harness.scheduled_messages']!({
+      present(handlers['harness.scheduled_messages'])({
         workspace_id: 'ws-1',
         session_id: 'session-root',
         messages: [],

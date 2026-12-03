@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import SettingsSheetHost from './SettingsSheetHost.vue'
 import { OPEN_SETTINGS_EVENT } from '../../lib/settingsTabs'
+import { present } from '@/components/queries.fixtures'
 
 const mockState = vi.hoisted(() => ({
   replaceMock: vi.fn().mockResolvedValue(undefined),
@@ -30,7 +31,7 @@ vi.mock('@/stores/auth', () => ({
 }))
 
 function setQuery(query: Record<string, unknown>) {
-  mockState.route!.query = query
+  present(mockState.route).query = query
 }
 
 async function flush() {

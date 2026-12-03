@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 import ImageLightbox from './ImageLightbox.vue'
 import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
 import { activePointingWorkspace, pointingEngaged, pointingError } from '@/services/voicePointing'
+import { present } from '@/components/queries.fixtures'
 
 let wrapper: VueWrapper
 let stageRect: DOMRect
@@ -12,7 +13,7 @@ let stageTransformScale: number
 const disconnect = vi.fn()
 
 async function loadImage(dialog: HTMLElement, width = 2000, height = 1400): Promise<void> {
-  const image = dialog.querySelector('img')!
+  const image = present(dialog.querySelector('img'))
   Object.defineProperties(image, {
     naturalWidth: { value: width, configurable: true },
     naturalHeight: { value: height, configurable: true },
@@ -28,7 +29,7 @@ async function mountLightbox(load = true): Promise<HTMLElement> {
   })
   await nextTick()
   await nextTick()
-  const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+  const dialog = present(document.body.querySelector<HTMLElement>('[role="dialog"]'))
   const captured = new Set<number>()
   const stage = viewport(dialog)
   stage.setPointerCapture = vi.fn((id) => captured.add(id))
@@ -39,28 +40,31 @@ async function mountLightbox(load = true): Promise<HTMLElement> {
 }
 
 function viewport(dialog: HTMLElement): HTMLElement {
-  return dialog.querySelector<HTMLElement>('[data-slot="image-viewport"]')!
+  return present(dialog.querySelector<HTMLElement>('[data-slot="image-viewport"]'))
 }
 
 function button(name: string): HTMLButtonElement {
-  return document.body.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+  return present(document.body.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`))
 }
 
 function downloadLink(): HTMLAnchorElement {
-  return document.body.querySelector<HTMLAnchorElement>('a[aria-label="Download image"]')!
+  return present(document.body.querySelector<HTMLAnchorElement>('a[aria-label="Download image"]'))
 }
 
 function percent(dialog: HTMLElement): string {
-  return dialog.querySelector('[aria-label="Zoom level"]')!.textContent.trim()
+  return present(dialog.querySelector('[aria-label="Zoom level"]')).textContent.trim()
 }
 
 function view(dialog: HTMLElement): { x: number; y: number; scale: number } {
-  const transform = dialog.querySelector('img')!.style.transform
-  const [x, y] = transform
-    .match(/translate3d\(([^)]+)\)/)![1]!
+  const transform = present(dialog.querySelector('img')).style.transform
+  const [x, y] = present(present(transform.match(/translate3d\(([^)]+)\)/))[1])
     .split(',')
     .map(parseFloat)
-  return { x: x!, y: y!, scale: Number(transform.match(/scale\(([^)]+)\)/)![1]) }
+  return {
+    x: present(x),
+    y: present(y),
+    scale: Number(present(transform.match(/scale\(([^)]+)\)/))[1]),
+  }
 }
 
 async function key(
@@ -94,7 +98,7 @@ async function pointer(
 }
 
 async function doubleClick(dialog: HTMLElement, x = 500, y = 350): Promise<void> {
-  dialog.querySelector('img')!.dispatchEvent(
+  present(dialog.querySelector('img')).dispatchEvent(
     new MouseEvent('dblclick', {
       clientX: x + stageRect.left,
       clientY: y + stageRect.top,
@@ -131,7 +135,7 @@ describe('ImageLightbox', () => {
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        observe = () => {}
+        observe = () => undefined
         disconnect = disconnect
       },
     )
@@ -234,7 +238,7 @@ describe('ImageLightbox', () => {
 
   it('handles load failures and recovers when the image source changes', async () => {
     const dialog = await mountLightbox()
-    dialog.querySelector('img')!.dispatchEvent(new Event('error'))
+    present(dialog.querySelector('img')).dispatchEvent(new Event('error'))
     await nextTick()
     expect(dialog.querySelector('[role="status"]')?.textContent).toContain(
       'Image could not be loaded.',

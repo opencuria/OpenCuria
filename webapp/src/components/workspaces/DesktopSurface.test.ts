@@ -16,10 +16,11 @@ import { activePointingWorkspace } from '@/services/voicePointing'
 import * as workspacesApi from '@/services/workspaces.api'
 import { buildDesktopStatus } from '@opencuria/chat-core/desktopViewer.fixtures'
 import { FakeResizeObserver } from '@/components/observers.fixtures'
+import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/stores/clipboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores/clipboard')>()),
-  copyToClipboard: vi.fn(async () => true),
+  copyToClipboard: vi.fn(() => Promise.resolve(true)),
 }))
 
 vi.mock('@/services/workspaces.api', () => ({
@@ -39,7 +40,7 @@ vi.mock('@/services/config', () => ({
 }))
 
 vi.mock('@/services/socket', () => ({
-  onEvent: vi.fn(() => () => {}),
+  onEvent: vi.fn(() => () => undefined),
 }))
 
 const getDesktopStatus = vi.mocked(workspacesApi.getDesktopStatus)
@@ -110,10 +111,12 @@ describe('DesktopSurface', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     let tickets = 0
-    issueDesktopTicket.mockImplementation(async () => ({
-      ticket: `ticket-${String(++tickets)}`,
-      expires_in: 60,
-    }))
+    issueDesktopTicket.mockImplementation(() =>
+      Promise.resolve({
+        ticket: `ticket-${String(++tickets)}`,
+        expires_in: 60,
+      }),
+    )
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)
 
     document.body.innerHTML = ''
@@ -157,7 +160,7 @@ describe('DesktopSurface', () => {
     store.setConnected('ws-1', '/ws/desktop/ws-1/')
     mountSurface()
     await nextTick()
-    const iframe = document.querySelector('iframe')!
+    const iframe = present(document.querySelector('iframe'))
     connectionMessage(iframe.contentWindow, 'connected')
     await nextTick()
     iframe.focus()
@@ -165,9 +168,9 @@ describe('DesktopSurface', () => {
 
     store.setComputerUseActive(true)
     await flushPromises()
-    const shield = document.querySelector<HTMLElement>(
-      '[data-testid="desktop-surface-input-shield"]',
-    )!
+    const shield = present(
+      document.querySelector<HTMLElement>('[data-testid="desktop-surface-input-shield"]'),
+    )
     // Nothing dims or covers the screen; the shield only takes its input,
     // including keys of a viewer that still had focus.
     expect(shield.className).not.toMatch(/\bbg-/)
@@ -189,7 +192,7 @@ describe('DesktopSurface', () => {
     mountSurface()
     await nextTick()
 
-    const iframe = document.querySelector('iframe')!
+    const iframe = present(document.querySelector('iframe'))
     expect(iframe.classList.contains('opacity-0')).toBe(true)
     iframe.dispatchEvent(new Event('load'))
     await nextTick()
@@ -207,7 +210,7 @@ describe('DesktopSurface', () => {
     mountSurface()
     await nextTick()
 
-    const iframe = document.querySelector('iframe')!
+    const iframe = present(document.querySelector('iframe'))
     connectionMessage(iframe.contentWindow, 'connected', 'https://attacker.example')
     connectionMessage(window, 'connected')
     await nextTick()
@@ -223,11 +226,11 @@ describe('DesktopSurface', () => {
     store.setConnected('ws-1', '/ws/desktop/ws-1/')
     mountSurface()
     await nextTick()
-    const oldFrame = document.querySelector('iframe')!
+    const oldFrame = present(document.querySelector('iframe'))
 
     store.bumpViewer()
     await nextTick()
-    const currentFrame = document.querySelector('iframe')!
+    const currentFrame = present(document.querySelector('iframe'))
     expect(currentFrame).not.toBe(oldFrame)
     connectionMessage(oldFrame.contentWindow, 'connected')
     await nextTick()
@@ -239,14 +242,16 @@ describe('DesktopSurface', () => {
     store.setConnected('ws-1', '/ws/desktop/ws-1/')
     mountSurface()
     await nextTick()
-    const iframe = document.querySelector('iframe')!
+    const iframe = present(document.querySelector('iframe'))
 
     connectionMessage(iframe.contentWindow, 'disconnected')
     await nextTick()
     expect(document.querySelector('[data-testid="desktop-surface-retry"]')).toBeTruthy()
     expect(document.body.textContent).toContain('Reconnecting')
 
-    document.querySelector<HTMLButtonElement>('[data-testid="desktop-surface-retry"]')!.click()
+    present(
+      document.querySelector<HTMLButtonElement>('[data-testid="desktop-surface-retry"]'),
+    ).click()
     await flushPromises()
     expect(getDesktopStatus).toHaveBeenCalledWith(
       'ws-1',
@@ -275,13 +280,13 @@ describe('DesktopSurface', () => {
     store.open()
     await flushPromises()
     expect(startDesktop).toHaveBeenCalledOnce()
-    connectionMessage(document.querySelector('iframe')!.contentWindow, 'connected')
+    connectionMessage(present(document.querySelector('iframe')).contentWindow, 'connected')
     await nextTick()
 
     // Stop is acknowledged before the runner tears down Xvnc, so the viewer
     // drops while the route is still published, then desktop:stopped lands.
     await closeDesktopViewer('ws-1')
-    connectionMessage(document.querySelector('iframe')!.contentWindow, 'disconnected')
+    connectionMessage(present(document.querySelector('iframe')).contentWindow, 'disconnected')
     await nextTick()
     getDesktopStatus.mockImplementation(() =>
       Promise.resolve(
@@ -321,7 +326,7 @@ describe('DesktopSurface', () => {
     await nextTick()
     store.setViewerIntent(1, 'held')
     await flushPromises()
-    const iframe = document.querySelector('iframe')!
+    const iframe = present(document.querySelector('iframe'))
     expect(issueDesktopTicket).toHaveBeenLastCalledWith('ws-1')
     const first = new URL(iframe.src).searchParams
     expect(first.get('intent_revision')).toBe('1')
@@ -331,7 +336,7 @@ describe('DesktopSurface', () => {
     store.bumpViewer()
     await flushPromises()
 
-    const replacement = document.querySelector('iframe')!
+    const replacement = present(document.querySelector('iframe'))
     expect(replacement).not.toBe(iframe)
     const params = new URL(replacement.src).searchParams
     expect(params.get('ticket')).toMatch(/^ticket-\d+$/)
@@ -343,7 +348,7 @@ describe('DesktopSurface', () => {
   })
 
   it('drops a ticket that arrives after the viewer moved on', async () => {
-    let release: (value: { ticket: string; expires_in: number }) => void = () => {}
+    let release: (value: { ticket: string; expires_in: number }) => void = () => undefined
     issueDesktopTicket.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)))
     const store = useDesktopStore()
     store.setConnected('ws-1', '/ws/desktop/ws-1/')
@@ -351,12 +356,12 @@ describe('DesktopSurface', () => {
     await nextTick()
     store.bumpViewer()
     await flushPromises()
-    const current = document.querySelector('iframe')!.src
+    const current = present(document.querySelector('iframe')).src
 
     release({ ticket: 'stale-ticket', expires_in: 60 })
     await flushPromises()
 
-    expect(document.querySelector('iframe')!.src).toBe(current)
+    expect(present(document.querySelector('iframe')).src).toBe(current)
     expect(current).not.toContain('stale-ticket')
   })
 
@@ -367,7 +372,7 @@ describe('DesktopSurface', () => {
     mountSurface()
     await flushPromises()
 
-    expect(document.querySelector('iframe')!.hasAttribute('src')).toBe(false)
+    expect(present(document.querySelector('iframe')).hasAttribute('src')).toBe(false)
     expect(
       document.querySelector('[data-testid="desktop-surface-loading"]')?.textContent,
     ).toContain('Desktop disconnected')
