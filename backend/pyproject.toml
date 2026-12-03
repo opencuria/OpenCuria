@@ -928,6 +928,7 @@ strict = [
   "apps/harness/engines/codex/errors.py",
   "apps/harness/engines/codex/media.py",
   "apps/harness/engines/codex/state_io.py",
+  "apps/harness/engines/codex/turn.py",
   "apps/harness/engines/schemas.py",
   "apps/harness/engines/service_runtime.py",
   "apps/harness/engines/shared",

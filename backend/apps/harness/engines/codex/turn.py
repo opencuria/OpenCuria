@@ -74,10 +74,9 @@ class TurnProcess:
     callback_error: Exception | None = None
 
 
-def validated_binary(binary: object, guest: GuestPlatform) -> str:
+def validated_binary(artifact: Mapping[str, object] | str, guest: GuestPlatform) -> str:
     """Return the provisioned Codex executable path or fail closed."""
-    if isinstance(binary, dict):
-        binary = binary.get("path")
+    binary = artifact.get("path") if isinstance(artifact, Mapping) else artifact
     if (
         not isinstance(binary, str)
         or not binary.startswith("/")
