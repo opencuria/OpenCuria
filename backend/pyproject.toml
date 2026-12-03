@@ -388,7 +388,7 @@ layers = [
   "message_projector | prompt_input | session_files | stream_projection | teardown | tool_projection",
   "engine_base",
   "mcp_bridge | permissionbridge | sdk_server | session_store",
-  "materializer | policy | ports | transcript_media",
+  "materializer | policy | ports | sdk_internals | transcript_media",
   "errors | events | message_projection | runtime_state | servers | transport",
 ]
 
