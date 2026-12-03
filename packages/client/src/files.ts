@@ -40,6 +40,20 @@ export function fileLinkError(code: string): FileTransferError {
   return new FileTransferError(LINK_ERRORS[code] ?? code, code);
 }
 
+const FILE_KINDS: readonly WorkspaceFileKind[] = [
+  "image",
+  "video",
+  "audio",
+  "pdf",
+  "text",
+  "binary",
+];
+
+/** The viewer kind of a link; kinds this client does not know open as binary. */
+function fileKind(kind: string | null | undefined): WorkspaceFileKind {
+  return FILE_KINDS.find((known) => known === kind) ?? "binary";
+}
+
 /** One server link with absolute URLs (`baseUrl` is the API base URL). */
 export function workspaceFileLink(
   entry: RawWorkspaceFileLinks["files"][number],
@@ -53,7 +67,7 @@ export function workspaceFileLink(
     type: entry.type === "directory" ? "directory" : "file",
     size: entry.size,
     modifiedAt: entry.modified_at,
-    kind: (entry.kind || "binary") as WorkspaceFileKind,
+    kind: fileKind(entry.kind),
     mimeType: entry.mime_type,
     contentUrl: absolute(entry.content_url),
     downloadUrl: absolute(entry.download_url),
