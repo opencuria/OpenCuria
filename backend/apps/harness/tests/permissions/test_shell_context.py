@@ -13,7 +13,7 @@ from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import ToolContext
-from apps.harness.tools.invocation import AuthorizedToolDispatcher, _PendingToolCall
+from apps.harness.tools.invocation import AuthorizedToolDispatcher, PendingToolCall
 
 RULES = {"bash": {"*": "ask", "git status*": "allow", "rm *": "deny"}}
 
@@ -41,7 +41,7 @@ async def _dispatch(arguments: dict[str, Any]) -> tuple[list[str], FakeAccessor]
         registry=registry,
     )
     await dispatcher._dispatch_tool_call(
-        call=_PendingToolCall("c1", "bash", arguments),
+        call=PendingToolCall("c1", "bash", arguments),
         ctx=ctx,
         agent=get_agent("build"),
         mode="build",
@@ -104,7 +104,7 @@ async def test_injection_through_workdir_or_env_names_never_runs():
             evaluator=PermissionEvaluator(global_rules=RULES),
         )
         outcome = await dispatcher._dispatch_tool_call(
-            call=_PendingToolCall("c1", "bash", arguments),
+            call=PendingToolCall("c1", "bash", arguments),
             ctx=ToolContext(
                 session_id="s",
                 workspace_id="w",

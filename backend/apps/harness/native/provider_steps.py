@@ -30,7 +30,7 @@ from apps.harness.providers.retry import (
     is_retryable_provider_error,
     retry_delay,
 )
-from apps.harness.tools.invocation import _PendingToolCall
+from apps.harness.tools.invocation import PendingToolCall
 
 log = structlog.get_logger(__name__)
 
@@ -100,7 +100,7 @@ class NativeProviderSteps:
         mode: str,
         opts: engine_contracts.RunOptions,
         is_last_step: bool = False,
-    ) -> tuple[str, list[_PendingToolCall], Usage, list[LLMMessage], str]:
+    ) -> tuple[str, list[PendingToolCall], Usage, list[LLMMessage], str]:
         """Run one provider step, compacting and retrying once on overflow errors."""
         request_messages, request_schemas, request_opts = self._last_step_request(
             messages, schemas, is_last_step
@@ -162,10 +162,10 @@ class NativeProviderSteps:
         mode: str,
         opts: engine_contracts.RunOptions,
         text: str,
-        calls: list[_PendingToolCall],
+        calls: list[PendingToolCall],
         usage: Usage,
         is_last_step: bool = False,
-    ) -> tuple[str, list[_PendingToolCall], Usage | None, list[LLMMessage], str]:
+    ) -> tuple[str, list[PendingToolCall], Usage | None, list[LLMMessage], str]:
         """Retry one length-stopped step after compaction (bounded to 1).
 
         Returns the retried ``(text, calls, usage, messages, finish)``;
@@ -206,7 +206,7 @@ class NativeProviderSteps:
         schemas: list[ToolSchema],
         step: int,
         chat_options: ChatOptions | None = None,
-    ) -> tuple[str, list[_PendingToolCall], Usage, str]:
+    ) -> tuple[str, list[PendingToolCall], Usage, str]:
         """Run one provider step, retrying timeouts, transport drops, and 5xx."""
         attempt = 0
         while True:
@@ -253,7 +253,7 @@ class NativeProviderSteps:
         schemas: list[ToolSchema],
         step: int,
         chat_options: ChatOptions | None = None,
-    ) -> tuple[str, list[_PendingToolCall], Usage, str]:
+    ) -> tuple[str, list[PendingToolCall], Usage, str]:
         """Stream one provider step and accumulate text/tool calls/usage.
 
         Tool fragments are grouped by stream key (OpenCode ``finishAll``
@@ -473,7 +473,7 @@ class NativeProviderSteps:
                 if slot.get("name") and not slot.get("queued_id"):
                     await _emit_queued(key)
                 current_key = key
-        calls: list[_PendingToolCall] = []
+        calls: list[PendingToolCall] = []
         # Preserve provider positions: numeric stream keys (explicit
         # ordered blocks) sort numerically; every other key keeps
         # first-seen observed order (never lexicographic string order,
@@ -505,7 +505,7 @@ class NativeProviderSteps:
                 if not call_id:
                     call_id = _provisional_call_id(key, "")
             calls.append(
-                _PendingToolCall(
+                PendingToolCall(
                     call_id=call_id,
                     name=name,
                     arguments=_parse_arguments(raw),

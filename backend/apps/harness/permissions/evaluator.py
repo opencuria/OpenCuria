@@ -156,6 +156,11 @@ class PermissionEvaluator:
             mode: compile_rules(rules) for mode, rules in (mode_rules or {}).items()
         }
 
+    @property
+    def has_rules(self) -> bool:
+        """Return whether any global, agent or mode rule layer is configured."""
+        return bool(self._global or self._agent or self._modes)
+
     def evaluate(
         self,
         tool: str,

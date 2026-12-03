@@ -16,7 +16,7 @@ from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.claude.support import bridge_case, pre_hook
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolResult
-from apps.harness.tools.invocation import AuthorizedToolDispatcher, _PendingToolCall
+from apps.harness.tools.invocation import AuthorizedToolDispatcher, PendingToolCall
 
 REASON = "attach credentials 'Org deploy key' to workspace 'api'"
 
@@ -60,7 +60,7 @@ async def _dispatch(
     dispatcher: AuthorizedToolDispatcher, arguments: dict[str, Any], opts: RunOptions
 ):
     return await dispatcher._dispatch_tool_call(
-        call=_PendingToolCall("c1", AttachTool.name, arguments),
+        call=PendingToolCall("c1", AttachTool.name, arguments),
         ctx=ToolContext(
             session_id="s",
             workspace_id="w",

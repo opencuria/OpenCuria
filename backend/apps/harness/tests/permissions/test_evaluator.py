@@ -155,3 +155,19 @@ def test_agent_policy_forwards_mode_and_reserved_keys() -> None:
     assert policy.evaluate("bash", "cat /etc/x", external_directory=True) == "deny"
     assert policy.evaluate("bash", "ls", doom_loop=True) == "ask"
     assert base.for_agent(None).evaluate("bash", "ls") == "allow"
+
+
+@pytest.mark.parametrize(
+    ("evaluator", "expected"),
+    [
+        (PermissionEvaluator(), False),
+        (PermissionEvaluator(global_rules={"bash": "ask"}), True),
+        (PermissionEvaluator(agent_rules={"edit": "deny"}), True),
+        (PermissionEvaluator(mode_rules={"plan": {"bash": "ask"}}), True),
+    ],
+)
+def test_has_rules_reports_any_configured_layer(
+    evaluator: PermissionEvaluator, expected: bool
+) -> None:
+    """Engines without per-call policy hooks ask whether any rule layer exists."""
+    assert evaluator.has_rules is expected

@@ -36,7 +36,7 @@ TOOL_ERROR_ARGS_SNIPPET = 500
 
 
 @dataclass
-class _PendingToolCall:
+class PendingToolCall:
     """One accumulated tool call for the current step."""
 
     call_id: str
@@ -47,7 +47,7 @@ class _PendingToolCall:
 
 
 @dataclass
-class _ToolCallOutcome:
+class ToolCallOutcome:
     """Result of dispatching one tool call in a step."""
 
     message: LLMMessage
@@ -128,7 +128,7 @@ def _detect_external_directory(
     return detect_external_directory(action, guest)
 
 
-def _with_args(message: str, call: _PendingToolCall) -> str:
+def _with_args(message: str, call: PendingToolCall) -> str:
     """Append the raw tool arguments (truncated) to an error message."""
     raw = (call.raw_arguments or "").strip()
     if not raw:
@@ -332,10 +332,10 @@ class AuthorizedToolDispatcher:
         return approved
 
     def _tool_error_outcome(
-        self, call: _PendingToolCall, content: str | list[dict[str, Any]]
-    ) -> _ToolCallOutcome:
+        self, call: PendingToolCall, content: str | list[dict[str, Any]]
+    ) -> ToolCallOutcome:
         """Build a tool-role message for a rejected or failed call."""
-        return _ToolCallOutcome(
+        return ToolCallOutcome(
             message=LLMMessage(
                 role="tool",
                 content=content,
@@ -346,7 +346,7 @@ class AuthorizedToolDispatcher:
     async def _dispatch_tool_call(
         self,
         *,
-        call: _PendingToolCall,
+        call: PendingToolCall,
         ctx: ToolContext,
         agent: AgentDefinition,
         mode: str,
@@ -355,7 +355,7 @@ class AuthorizedToolDispatcher:
         max_depth: int,
         doom_loop: bool,
         opts: RunOptions,
-    ) -> _ToolCallOutcome:
+    ) -> ToolCallOutcome:
         """Permission-gate and execute one tool call (safe to run concurrently)."""
         guest = guest_of(ctx.accessor)
         action = _action_for_tool(
@@ -533,7 +533,7 @@ class AuthorizedToolDispatcher:
                     "todos": await _todos_payload(call_ctx),
                 }
             )
-        return _ToolCallOutcome(
+        return ToolCallOutcome(
             # Images and PDFs become multimodal parts (see
             # build_tool_message_content): images as image_url, PDFs as
             # canonical file parts lowered per provider. The bytes also

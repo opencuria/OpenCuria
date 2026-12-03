@@ -404,12 +404,7 @@ class CodexEngine:
         # Native YOLO tools cannot consult arbitrary OpenCuria per-call rules.
         # With any explicit policy layer, disable native shell and keep native
         # edits read-only; managed tools retain the exact common evaluator.
-        restricted = bool(
-            self.evaluator
-            and (
-                self.evaluator._global or self.evaluator._agent or self.evaluator._modes
-            )
-        )
+        restricted = self.evaluator is not None and self.evaluator.has_rules
         readonly = (
             self.agent.name in {"plan", "explore"}
             or (self.agent.name == "build" and mode == "plan")

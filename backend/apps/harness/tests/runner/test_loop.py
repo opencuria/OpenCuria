@@ -63,7 +63,7 @@ async def test_tool_errors_include_raw_arguments() -> None:
     async def emit(event: dict[str, Any]) -> None:
         events.append(event)
 
-    from apps.harness.tools.invocation import _PendingToolCall
+    from apps.harness.tools.invocation import PendingToolCall
 
     runner = AuthorizedToolDispatcher(
         tools=default_tool_registry(),
@@ -76,7 +76,7 @@ async def test_tool_errors_include_raw_arguments() -> None:
         accessor=FakeAccessor(files={}),
     )
     raw = '{"path": "missing.txt", "marker": "SNIFF-ARGS-123"}'
-    call = _PendingToolCall(
+    call = PendingToolCall(
         call_id="c1",
         name="nope-tool",
         arguments={},
@@ -106,7 +106,7 @@ async def test_tool_image_attachment_reaches_tool_message() -> None:
     """Tool image attachments become multimodal tool message content."""
     from apps.harness.agents.definitions import get_agent
     from apps.harness.tools.base import Tool, ToolResult
-    from apps.harness.tools.invocation import _PendingToolCall
+    from apps.harness.tools.invocation import PendingToolCall
 
     class ImageArgs(BaseModel):
         """No arguments for the image probe tool."""
@@ -148,7 +148,7 @@ async def test_tool_image_attachment_reaches_tool_message() -> None:
         accessor=FakeAccessor(files={}),
     )
     outcome = await runner._dispatch_tool_call(
-        call=_PendingToolCall(
+        call=PendingToolCall(
             call_id="c-img", name="imageprobe", arguments={}, raw_arguments="{}"
         ),
         ctx=ctx,

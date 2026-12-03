@@ -58,8 +58,8 @@ from apps.harness.providers.base import (
 from apps.harness.tools.base import ToolContext, ToolRegistry
 from apps.harness.tools.invocation import (
     AuthorizedToolDispatcher,
-    _PendingToolCall,
-    _ToolCallOutcome,
+    PendingToolCall,
+    ToolCallOutcome,
 )
 
 log = structlog.get_logger(__name__)
@@ -138,7 +138,7 @@ class HarnessRunner(NativeProviderSteps, AuthorizedToolDispatcher):
     async def _run_step_tools(
         self,
         *,
-        calls: list[_PendingToolCall],
+        calls: list[PendingToolCall],
         recent_calls: list[str],
         ctx: ToolContext,
         agent: AgentDefinition,
@@ -147,7 +147,7 @@ class HarnessRunner(NativeProviderSteps, AuthorizedToolDispatcher):
         depth: int,
         max_depth: int,
         opts: engine_contracts.RunOptions,
-    ) -> list[_ToolCallOutcome]:
+    ) -> list[ToolCallOutcome]:
         """Execute *calls* concurrently; return outcomes in original order."""
         doom_flags: list[bool] = []
         for call in calls:
@@ -185,7 +185,7 @@ class HarnessRunner(NativeProviderSteps, AuthorizedToolDispatcher):
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
-        outcomes: list[_ToolCallOutcome] = []
+        outcomes: list[ToolCallOutcome] = []
         for call, item in zip(calls, raw):
             if isinstance(item, asyncio.CancelledError):
                 current = asyncio.current_task()
@@ -623,7 +623,7 @@ class HarnessRunner(NativeProviderSteps, AuthorizedToolDispatcher):
         return steered
 
     async def _reject_last_step_tools(
-        self, calls: list[_PendingToolCall], step: int
+        self, calls: list[PendingToolCall], step: int
     ) -> None:
         """Fail leaked last-step tool calls without executing them."""
         for call in calls:

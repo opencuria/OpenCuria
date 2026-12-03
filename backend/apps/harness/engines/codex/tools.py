@@ -18,7 +18,7 @@ from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import is_permission_scope, permission_scope
 from apps.harness.redaction import redact_action, redact_title
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry
-from apps.harness.tools.invocation import AuthorizedToolDispatcher, _PendingToolCall
+from apps.harness.tools.invocation import AuthorizedToolDispatcher, PendingToolCall
 
 log = structlog.get_logger(__name__)
 
@@ -241,7 +241,7 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
             agent_scope=str(params.get("agentScope") or ""),
         )
         outcome = await self._dispatch_tool_call(
-            call=_PendingToolCall(call_id, name, args, raw),
+            call=PendingToolCall(call_id, name, args, raw),
             ctx=ctx,
             agent=agent,
             mode=mode,
