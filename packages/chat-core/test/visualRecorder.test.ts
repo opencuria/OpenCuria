@@ -7,6 +7,7 @@ import {
   VisualRecorder,
   type CapturedFrame,
   type FrameCapture,
+  type VisualSurface,
 } from "../src/visualRecorder";
 
 const ID = "8d4d1b3e-5a59-4f39-9d9c-0c3c8a1b2f10";
@@ -26,7 +27,7 @@ function recorder() {
   const visual = new VisualRecorder({ recordingId: ID, now: () => time });
   return {
     visual,
-    at(ms: number) {
+    at: (ms: number) => {
       time = ms;
     },
   };
@@ -35,18 +36,19 @@ function recorder() {
 /** A frame port whose pixels change when `screen` changes. */
 function appScreen() {
   const state = { screen: "list", captures: 0, now: 0 };
-  const capture = vi.fn<FrameCapture>(async (index, previousId) => {
+  const capture = vi.fn<FrameCapture>((index, previousId) => {
     state.captures += 1;
-    if (previousId === state.screen) return { unchanged: true };
+    if (previousId === state.screen)
+      return Promise.resolve({ unchanged: true });
     const frame: CapturedFrame = {
       id: state.screen,
       width: 540,
       height: 1200,
       t_ms: state.now,
       texts: [state.screen === "list" ? "Todos" : "Details"],
-      source: `file:///cache/${index}.jpg`,
+      source: `file:///cache/${String(index)}.jpg`,
     };
-    return frame;
+    return Promise.resolve(frame);
   });
   return { state, capture };
 }
@@ -177,7 +179,7 @@ describe("VisualRecorder", () => {
     ]);
   });
 
-  it("ignores images larger than the server takes", async () => {
+  it("ignores images larger than the server takes", () => {
     const { visual } = recorder();
     visual.show({ kind: "image", path: IMAGE, width: 40_000, height: 10 });
     expect(visual.engaged).toBe(false);
@@ -197,114 +199,22 @@ describe("VisualRecorder", () => {
   });
 
   it("captures an app's screen on show, on presses and after their result, never while hidden", async () => {
-    const { visual, at } = recorder();
-    const { state, capture } = appScreen();
+    const clock = recorder();
+    const screen = appScreen();
+    const { visual } = clock;
     visual.setApp({ app_id: "app-1", name: "Todo", platform: "ios" });
     const app = visual.show({
       kind: "app",
       size: { width: 1080, height: 2400 },
-      capture,
+      capture: screen.capture,
     });
     await settle();
-    expect(capture).toHaveBeenCalledTimes(1);
-    at(300);
-    state.now = 300;
-    app.pointer({
-      event: "down",
-      point: { x: 540, y: 1200 },
-      mode: "use",
-      element: { role: "button", text: "Open", bounds: [0, 1100, 1080, 200] },
-    });
-    at(350);
-    app.pointer({ event: "up", point: { x: 540, y: 1200 }, mode: "use" });
-    await vi.waitFor(() => {
-      expect(capture).toHaveBeenCalledTimes(2);
-    });
-    await settle();
-    // The tap opened another screen; it shows after the press's result time.
-    state.screen = "details";
-    at(350 + VISUAL_PRESS_RESULT_MS - 1);
-    visual.tick();
-    expect(capture).toHaveBeenCalledTimes(2);
-    at(350 + VISUAL_PRESS_RESULT_MS);
-    state.now = 350 + VISUAL_PRESS_RESULT_MS;
-    visual.tick();
-    await vi.waitFor(() => {
-      expect(capture).toHaveBeenCalledTimes(3);
-    });
-    await settle();
-    // The chat covers the app: no frames meanwhile.
-    const image = visual.show({
-      kind: "image",
-      path: IMAGE,
-      width: 1600,
-      height: 800,
-    });
-    at(60_000);
-    visual.tick();
-    app.pointer({ event: "down", point: { x: 1, y: 1 }, mode: "point" });
-    expect(capture).toHaveBeenCalledTimes(3);
-    image.hide();
-    // Back on the app: captured at once; unchanged pixels add no frame.
-    await vi.waitFor(() => {
-      expect(capture).toHaveBeenCalledTimes(4);
-    });
-    visual.event({ t_ms: -2_500, kind: "log", level: "warn", message: "Slow" });
-    visual.event({
-      t_ms: 61_000,
-      kind: "network",
-      method: "get",
-      url: "https://api.test/todos?token=x",
-      status: 200,
-    });
-    const { result, sources } = await visual.finish();
-    expect(sources).toEqual(["file:///cache/0.jpg", "file:///cache/1.jpg"]);
-    expect(result?.frames).toEqual([
-      { t_ms: 0, path: recordingFramePath(ID, 0), texts: ["Todos"] },
-      {
-        t_ms: 350 + VISUAL_PRESS_RESULT_MS,
-        path: recordingFramePath(ID, 1),
-        texts: ["Details"],
-      },
-    ]);
-    const frame0 = {
-      kind: "app",
-      path: recordingFramePath(ID, 0),
-      width: 540,
-      height: 1200,
-    };
-    expect(result?.pointers).toEqual([
-      {
-        t_ms: 300,
-        event: "down",
-        x: 270,
-        y: 600,
-        target: frame0,
-        mode: "use",
-        element: { role: "button", text: "Open", bounds: [0, 550, 540, 100] },
-      },
-      { t_ms: 350, event: "up", x: 270, y: 600, target: frame0, mode: "use" },
-    ]);
-    expect(result?.events).toEqual([
-      {
-        t_ms: 0,
-        kind: "log",
-        level: "warn",
-        message: "(2.5 s before recording) Slow",
-      },
-      {
-        t_ms: 61_000,
-        kind: "network",
-        method: "GET",
-        url: "https://api.test/todos?token=…",
-        status: 200,
-      },
-    ]);
-    expect(result?.app).toEqual({
-      app_id: "app-1",
-      name: "Todo",
-      platform: "ios",
-    });
+    expect(screen.capture).toHaveBeenCalledTimes(1);
+    await pressOpen(app, clock, screen);
+    await openDetailsAfterPress(clock, screen);
+    await coverAndReturn(app, clock, screen);
+    recordAppLogs(visual);
+    expectAppRecording(await visual.finish());
   });
 
   it("leaves out the app and its logs when its screen was never shown", async () => {
@@ -317,3 +227,126 @@ describe("VisualRecorder", () => {
     expect(result?.events).toEqual([]);
   });
 });
+
+type Clock = ReturnType<typeof recorder>;
+type Screen = ReturnType<typeof appScreen>;
+
+/** A press on "Open" and its release, each with the frame it refers to. */
+async function pressOpen(app: VisualSurface, clock: Clock, screen: Screen) {
+  clock.at(300);
+  screen.state.now = 300;
+  app.pointer({
+    event: "down",
+    point: { x: 540, y: 1200 },
+    mode: "use",
+    element: { role: "button", text: "Open", bounds: [0, 1100, 1080, 200] },
+  });
+  clock.at(350);
+  app.pointer({ event: "up", point: { x: 540, y: 1200 }, mode: "use" });
+  await vi.waitFor(() => {
+    expect(screen.capture).toHaveBeenCalledTimes(2);
+  });
+  await settle();
+}
+
+/** The tap opened another screen; it shows after the press's result time. */
+async function openDetailsAfterPress(clock: Clock, screen: Screen) {
+  screen.state.screen = "details";
+  clock.at(350 + VISUAL_PRESS_RESULT_MS - 1);
+  clock.visual.tick();
+  expect(screen.capture).toHaveBeenCalledTimes(2);
+  clock.at(350 + VISUAL_PRESS_RESULT_MS);
+  screen.state.now = 350 + VISUAL_PRESS_RESULT_MS;
+  clock.visual.tick();
+  await vi.waitFor(() => {
+    expect(screen.capture).toHaveBeenCalledTimes(3);
+  });
+  await settle();
+}
+
+/** The chat covers the app (no frames meanwhile), then the app returns. */
+async function coverAndReturn(
+  app: VisualSurface,
+  clock: Clock,
+  screen: Screen,
+) {
+  const image = clock.visual.show({
+    kind: "image",
+    path: IMAGE,
+    width: 1600,
+    height: 800,
+  });
+  clock.at(60_000);
+  clock.visual.tick();
+  app.pointer({ event: "down", point: { x: 1, y: 1 }, mode: "point" });
+  expect(screen.capture).toHaveBeenCalledTimes(3);
+  image.hide();
+  // Back on the app: captured at once; unchanged pixels add no frame.
+  await vi.waitFor(() => {
+    expect(screen.capture).toHaveBeenCalledTimes(4);
+  });
+}
+
+function recordAppLogs(visual: VisualRecorder) {
+  visual.event({ t_ms: -2_500, kind: "log", level: "warn", message: "Slow" });
+  visual.event({
+    t_ms: 61_000,
+    kind: "network",
+    method: "get",
+    url: "https://api.test/todos?token=x",
+    status: 200,
+  });
+}
+
+function expectAppRecording({
+  result,
+  sources,
+}: Awaited<ReturnType<VisualRecorder["finish"]>>) {
+  expect(sources).toEqual(["file:///cache/0.jpg", "file:///cache/1.jpg"]);
+  expect(result?.frames).toEqual([
+    { t_ms: 0, path: recordingFramePath(ID, 0), texts: ["Todos"] },
+    {
+      t_ms: 350 + VISUAL_PRESS_RESULT_MS,
+      path: recordingFramePath(ID, 1),
+      texts: ["Details"],
+    },
+  ]);
+  const frame0 = {
+    kind: "app",
+    path: recordingFramePath(ID, 0),
+    width: 540,
+    height: 1200,
+  };
+  expect(result?.pointers).toEqual([
+    {
+      t_ms: 300,
+      event: "down",
+      x: 270,
+      y: 600,
+      target: frame0,
+      mode: "use",
+      element: { role: "button", text: "Open", bounds: [0, 550, 540, 100] },
+    },
+    { t_ms: 350, event: "up", x: 270, y: 600, target: frame0, mode: "use" },
+  ]);
+  expect(result?.events).toEqual([
+    {
+      t_ms: 0,
+      kind: "log",
+      level: "warn",
+      message: "(2.5 s before recording) Slow",
+    },
+    {
+      t_ms: 61_000,
+      kind: "network",
+      method: "GET",
+      url: "https://api.test/todos?token=…",
+      status: 200,
+    },
+  ]);
+  expect(result?.app).toEqual({
+    app_id: "app-1",
+    name: "Todo",
+    platform: "ios",
+  });
+}

@@ -25,18 +25,26 @@ function publishedAppReference(
   part: HarnessPart,
 ): PublishedAppReference | null {
   if (part.type !== "tool" || part.state !== "completed") return null;
-  const app = part.display?.app;
-  if (!app || typeof app !== "object") return null;
-  const row = app as Record<string, unknown>;
-  const appId = text(row.app_id);
-  const versionId = text(row.version_id);
+  const app = part.display?.["app"];
+  return app && typeof app === "object" && !Array.isArray(app)
+    ? appReference(app)
+    : null;
+}
+
+/** The reference a `display.app` object names; null without its ids. */
+function appReference(
+  app: Readonly<Record<string, unknown>>,
+): PublishedAppReference | null {
+  const appId = text(app["app_id"]);
+  const versionId = text(app["version_id"]);
   if (!appId || !versionId) return null;
+  const version = app["version"];
   return {
     appId,
     versionId,
-    name: text(row.name) || "App",
-    version: typeof row.version === "number" ? row.version : null,
-    versionName: text(row.version_name),
+    name: text(app["name"]) || "App",
+    version: typeof version === "number" ? version : null,
+    versionName: text(app["version_name"]),
   };
 }
 
