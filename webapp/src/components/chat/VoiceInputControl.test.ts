@@ -66,7 +66,7 @@ function create(
 }
 function namedButton(text: string) {
   const result = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.includes(text),
+    (button) => button.textContent.includes(text),
   )
   expect(result, `button ${text}`).toBeDefined()
   return present(result)

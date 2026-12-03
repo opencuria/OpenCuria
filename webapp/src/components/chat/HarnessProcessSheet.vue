@@ -3,6 +3,14 @@ import { computed, inject, ref } from 'vue'
 import { Play, RefreshCw, RotateCcw, Square, Trash2, X } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 import { useProcessesStore } from '@/stores/processes'
@@ -85,9 +93,21 @@ async function handleStart(process: WorkspaceProcess): Promise<void> {
   await processesStore.restartProcess(workspaceId.value, process.id)
 }
 
-async function handleDelete(process: WorkspaceProcess): Promise<void> {
-  if (!confirm(`Delete process '${process.name || process.id}' from the list?`)) return
-  await processesStore.deleteProcess(workspaceId.value, process.id)
+/** Process waiting for the delete confirmation. */
+const pendingDelete = ref<WorkspaceProcess | null>(null)
+
+function handleDelete(process: WorkspaceProcess): void {
+  pendingDelete.value = process
+}
+
+function closeDeleteDialog(open: boolean): void {
+  if (!open) pendingDelete.value = null
+}
+
+async function confirmDelete(): Promise<void> {
+  const process = pendingDelete.value
+  pendingDelete.value = null
+  if (process) await processesStore.deleteProcess(workspaceId.value, process.id)
 }
 </script>
 
@@ -251,5 +271,26 @@ async function handleDelete(process: WorkspaceProcess): Promise<void> {
         </div>
       </li>
     </ul>
+
+    <Dialog :open="pendingDelete !== null" @update:open="closeDeleteDialog">
+      <DialogContent data-testid="composer-process-delete-dialog">
+        <DialogHeader>
+          <DialogTitle>Delete process?</DialogTitle>
+          <DialogDescription>
+            Delete process '{{ pendingDelete?.name || pendingDelete?.id }}' from the list?
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" @click="pendingDelete = null">Cancel</Button>
+          <Button
+            variant="destructive"
+            data-testid="composer-process-delete-confirm"
+            @click="confirmDelete"
+          >
+            Delete
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>

@@ -15,7 +15,7 @@ withDefaults(
     metadata?: string | null
     streaming?: boolean
   }>(),
-  { align: 'start' },
+  { align: 'start', copyText: null, metadata: null },
 )
 
 const emit = defineEmits<{

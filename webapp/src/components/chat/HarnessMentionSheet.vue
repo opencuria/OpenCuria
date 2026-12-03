@@ -10,10 +10,8 @@ const props = withDefaults(
     listboxId?: string
     label?: string
   }>(),
-  { label: 'Mention suggestions' },
+  { label: 'Mention suggestions', listboxId: 'composer-mention-options' },
 )
-
-const listboxId = props.listboxId ?? 'composer-mention-options'
 
 const emit = defineEmits<{
   select: [candidate: MentionCandidate]

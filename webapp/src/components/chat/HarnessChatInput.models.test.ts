@@ -47,13 +47,37 @@ describe('HarnessChatInput model selection', () => {
   beforeEach(setupComposer)
 
   it.each([
-    ['native', 'plan', 'openrouter/model-big', 'low', 'OpenCuria Plan'],
-    ['claude', 'build', 'sonnet', 'high', 'Claude Agent Build'],
-    ['codex', 'build', 'chatgpt/gpt-6.1-sol', 'ultra', 'Codex Build'],
-    ['codex', 'plan', 'openrouter/vendor/codex', 'low', 'Codex Plan'],
+    {
+      harnessId: 'native',
+      mode: 'plan',
+      model: 'openrouter/model-big',
+      effort: 'low',
+      label: 'OpenCuria Plan',
+    },
+    {
+      harnessId: 'claude',
+      mode: 'build',
+      model: 'sonnet',
+      effort: 'high',
+      label: 'Claude Agent Build',
+    },
+    {
+      harnessId: 'codex',
+      mode: 'build',
+      model: 'chatgpt/gpt-6.1-sol',
+      effort: 'ultra',
+      label: 'Codex Build',
+    },
+    {
+      harnessId: 'codex',
+      mode: 'plan',
+      model: 'openrouter/vendor/codex',
+      effort: 'low',
+      label: 'Codex Plan',
+    },
   ] as const)(
-    'restores the last %s %s selection for a new chat',
-    async (harnessId, mode, model, effort, label) => {
+    'restores the last $harnessId $mode selection for a new chat',
+    async ({ harnessId, mode, model, effort, label }) => {
       enableCodex()
       vi.mocked(harnessApi.listRecentModels).mockResolvedValue([
         { model, effort, harness_id: harnessId, mode, last_used_at: '' },

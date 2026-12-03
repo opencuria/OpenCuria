@@ -124,23 +124,48 @@ function onImageLoad(event: Event): void {
 }
 
 function getStagePoint(clientX: number, clientY: number): Point {
-  const rect = stageEl.value!.getBoundingClientRect()
-  return { x: clientX - rect.left, y: clientY - rect.top }
+  const rect = stageEl.value?.getBoundingClientRect()
+  return rect ? { x: clientX - rect.left, y: clientY - rect.top } : { x: clientX, y: clientY }
 }
+
+/** Keyboard zoom and pan; arrows pan by `step` pixels. */
+const KEY_ACTIONS = new Map<string, (step: number) => void>([
+  ['+', zoomIn],
+  ['=', zoomIn],
+  ['-', zoomOut],
+  ['0', resetView],
+  [
+    'ArrowLeft',
+    (step) => {
+      clampPan(panX.value + step, panY.value)
+    },
+  ],
+  [
+    'ArrowRight',
+    (step) => {
+      clampPan(panX.value - step, panY.value)
+    },
+  ],
+  [
+    'ArrowUp',
+    (step) => {
+      clampPan(panX.value, panY.value + step)
+    },
+  ],
+  [
+    'ArrowDown',
+    (step) => {
+      clampPan(panX.value, panY.value - step)
+    },
+  ],
+])
 
 function onKeydown(event: KeyboardEvent): void {
   if (!imageReady.value || event.ctrlKey || event.metaKey || event.altKey) return
-  if (!['+', '=', '-', '0', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key))
-    return
+  const action = KEY_ACTIONS.get(event.key)
+  if (!action) return
   event.preventDefault()
-  if (event.key === '+' || event.key === '=') zoomIn()
-  if (event.key === '-') zoomOut()
-  if (event.key === '0') resetView()
-  const step = event.shiftKey ? 150 : 50
-  if (event.key === 'ArrowLeft') clampPan(panX.value + step, panY.value)
-  if (event.key === 'ArrowRight') clampPan(panX.value - step, panY.value)
-  if (event.key === 'ArrowUp') clampPan(panX.value, panY.value + step)
-  if (event.key === 'ArrowDown') clampPan(panX.value, panY.value - step)
+  action(event.shiftKey ? 150 : 50)
 }
 
 function onWheel(event: WheelEvent): void {
@@ -203,26 +228,36 @@ function onDoubleClick(event: MouseEvent): void {
   else setZoom(Math.max(1, minZoom.value * 2), getStagePoint(event.clientX, event.clientY))
 }
 
-const downloadHref = computed(() => props.downloadUrl || props.src)
-/** Signed links name the file themselves; other sources need a name. */
-const downloadName = computed(() => {
-  if (props.downloadUrl) return ''
-  const pathName = props.path?.split('/').pop()
-  if (pathName) return pathName
-  const dataMime = /^data:([^;,]+)/.exec(props.src)?.[1]
-  if (dataMime) {
-    const extension = dataMime === 'image/jpeg' ? 'jpg' : dataMime.split('/')[1]?.split('+')[0]
-    return `image.${extension || 'png'}`
-  }
+const signedDownloadUrl = computed(() => props.downloadUrl ?? '')
+const downloadHref = computed(() => signedDownloadUrl.value || props.src)
+
+/** `image.<ext>` for a data URL, from its MIME type. */
+function dataUrlName(src: string): string | null {
+  const dataMime = /^data:([^;,]+)/.exec(src)?.[1]
+  if (!dataMime) return null
+  const extension =
+    dataMime === 'image/jpeg' ? 'jpg' : (dataMime.split('/')[1]?.split('+')[0] ?? '')
+  return `image.${extension || 'png'}`
+}
+
+/** The last path segment of a URL when it looks like a file name. */
+function urlFileName(src: string): string | null {
   try {
     const name = decodeURIComponent(
-      new URL(props.src, window.location.href).pathname.split('/').pop() ?? '',
+      new URL(src, window.location.href).pathname.split('/').pop() ?? '',
     )
-    if (name.includes('.')) return name
+    return name.includes('.') ? name : null
   } catch {
-    // Fall back to a generic name below.
+    return null
   }
-  return 'image.png'
+}
+
+/** Signed links name the file themselves; other sources need a name. */
+const downloadName = computed(() => {
+  if (signedDownloadUrl.value) return ''
+  const pathName = props.path?.split('/').pop()
+  if (pathName) return pathName
+  return dataUrlName(props.src) ?? urlFileName(props.src) ?? 'image.png'
 })
 
 watch(

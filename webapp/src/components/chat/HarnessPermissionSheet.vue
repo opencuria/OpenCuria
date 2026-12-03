@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, ShieldAlert } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { gateSourceLabel } from '@opencuria/chat-core/harnessSubtaskActivity'
+import { useRequestPages } from '@/composables/useRequestPages'
 import type {
   HarnessPermissionRequest,
   HarnessPermissionResponse,
@@ -18,22 +17,7 @@ const emit = defineEmits<{
   resolve: [requestId: string, response: HarnessPermissionResponse]
 }>()
 
-const page = ref(0)
-const total = computed(() => props.requests.length)
-const request = computed<HarnessPermissionRequest | null>(
-  () => props.requests[Math.min(page.value, Math.max(total.value - 1, 0))] ?? null,
-)
-
-const sourceLabel = computed(() => gateSourceLabel(request.value?.agent_name))
-
-watch(
-  () => props.requests,
-  (requests) => {
-    if (page.value > requests.length - 1) {
-      page.value = Math.max(0, requests.length - 1)
-    }
-  },
-)
+const { page, total, request, sourceLabel } = useRequestPages(() => props.requests)
 
 function handleResolve(response: HarnessPermissionResponse): void {
   if (!request.value || props.resolving) return

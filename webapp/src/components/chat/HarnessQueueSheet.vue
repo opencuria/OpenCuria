@@ -9,7 +9,7 @@
  * sent now. Never takes focus; typing stays uninterrupted.
  */
 import { ArrowUp, CalendarClock, CircleAlert, Clock, Loader2, X } from '@lucide/vue'
-import { useNow } from '@vueuse/core'
+import { useIntervalFn, useNow } from '@vueuse/core'
 import { Button } from '@/components/ui/button'
 import SendLaterMenu from '@/components/chat/SendLaterMenu.vue'
 import { formatSendTime } from '@opencuria/chat-core/sendLater'
@@ -36,7 +36,7 @@ const emit = defineEmits<{
 }>()
 
 /** Keeps "Today" and "Tomorrow" right while the sheet stays open. */
-const now = useNow({ interval: 60_000 })
+const now = useNow({ scheduler: (update) => useIntervalFn(update, 60_000) })
 
 /** Single-line preview: line breaks and runs of whitespace collapse. */
 function preview(text: string): string {

@@ -87,7 +87,7 @@ function tone(cls: string): string {
 
 const reasoningPreview = computed(() => {
   if (props.part.type !== 'reasoning') return ''
-  if (props.part.display?.summary) return String(props.part.display.summary)
+  if (props.part.display?.summary) return props.part.display.summary
   const lines = (props.part.output || '')
     .split(/\r?\n/)
     .map((line) => line.trim())

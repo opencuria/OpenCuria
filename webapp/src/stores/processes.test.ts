@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useProcessesStore } from './processes'
 import type { WorkspaceProcess } from '@opencuria/client/types/workspaces'
+import { makeProcess } from './processes.fixtures'
 import * as workspacesApi from '@/services/workspaces.api'
 import { toast } from 'vue-sonner'
 
@@ -26,25 +27,6 @@ vi.mock('@/services/workspaces.api', async (importOriginal) => {
     deleteProcess: vi.fn(),
   }
 })
-
-function makeProcess(overrides: Partial<WorkspaceProcess> = {}): WorkspaceProcess {
-  return {
-    id: overrides.id ?? 'process-1',
-    workspace_id: overrides.workspace_id ?? 'workspace-1',
-    name: overrides.name ?? 'dev-server',
-    command: overrides.command ?? 'npm run dev',
-    workdir: overrides.workdir ?? '/workspace',
-    pid: overrides.pid ?? 4242,
-    log_path: overrides.log_path ?? '.opencuria/processes/process-1.log',
-    status: overrides.status ?? 'running',
-    exit_code: overrides.exit_code ?? null,
-    run_count: overrides.run_count ?? 1,
-    kind: overrides.kind ?? 'persistent',
-    started_at: overrides.started_at ?? '2026-09-06T10:00:00.000Z',
-    ended_at: overrides.ended_at ?? null,
-    updated_at: overrides.updated_at ?? '2026-09-06T10:00:00.000Z',
-  }
-}
 
 describe('processes store', () => {
   beforeEach(() => {

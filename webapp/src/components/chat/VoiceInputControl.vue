@@ -51,6 +51,27 @@ function finish(send: boolean): void {
 function openSettings(): void {
   window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'provider' } }))
 }
+/** Record with the workspace's voice settings unless a newer start or a lock superseded it. */
+async function startWithConfig(generation: number, signal: AbortSignal): Promise<void> {
+  const config = await getVoiceConfig(props.workspaceId, signal)
+  if (generation !== configGeneration || props.disabled) return
+  if (!config.available || !config.default_model) {
+    setupMissing.value = true
+    configError.value = 'Set up voice input in Settings.'
+    return
+  }
+  await voice.start({
+    workspaceId: props.workspaceId,
+    maxDurationMs: config.max_duration_ms,
+    maxAudioBytes: config.max_audio_bytes,
+  })
+}
+
+function startFailure(cause: unknown, settingsTimedOut: boolean): string {
+  if (settingsTimedOut) return 'Voice settings could not be loaded. Please try again.'
+  return cause instanceof Error ? cause.message : 'Voice input could not be started.'
+}
+
 async function start(): Promise<void> {
   if (props.disabled || busy.value) return
   if (!voiceSupported()) {
@@ -69,25 +90,11 @@ async function start(): Promise<void> {
   setupMissing.value = false
   sendOnResult = false
   try {
-    const config = await getVoiceConfig(props.workspaceId, request.signal)
-    if (generation !== configGeneration || props.disabled) return
-    if (!config.available || !config.default_model) {
-      setupMissing.value = true
-      configError.value = 'Set up voice input in Settings.'
-      return
-    }
-    await voice.start({
-      workspaceId: props.workspaceId,
-      maxDurationMs: config.max_duration_ms,
-      maxAudioBytes: config.max_audio_bytes,
-    })
+    await startWithConfig(generation, request.signal)
   } catch (cause) {
-    if (generation !== configGeneration) return
-    configError.value = request.signal.aborted
-      ? 'Voice settings could not be loaded. Please try again.'
-      : cause instanceof Error
-        ? cause.message
-        : 'Voice input could not be started.'
+    if (generation === configGeneration) {
+      configError.value = startFailure(cause, request.signal.aborted)
+    }
   } finally {
     clearTimeout(timeout)
     if (generation === configGeneration) {

@@ -142,8 +142,11 @@ describe('HarnessChatInput', () => {
     await vi.waitFor(() => {
       expect(wrapper.find('[data-testid="composer-provider-cta"]').exists()).toBe(true)
     })
-    const events: { tab?: string }[] = []
-    const listener = (e: Event) => events.push((e as CustomEvent<{ tab?: string }>).detail ?? {})
+    const events: unknown[] = []
+    const listener = (e: Event) => {
+      const detail: unknown = e instanceof CustomEvent ? e.detail : undefined
+      events.push(detail ?? {})
+    }
     window.addEventListener(OPEN_SETTINGS_EVENT, listener)
     try {
       await wrapper.get('[data-testid="composer-provider-cta"]').trigger('click')
