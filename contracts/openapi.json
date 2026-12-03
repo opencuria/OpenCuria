@@ -5323,6 +5323,7 @@
         "type": "object"
       },
       "OAuthErrorOut": {
+        "description": "Why an OAuth request was refused (``{detail, code}``).",
         "properties": {
           "code": {
             "title": "Code",

@@ -89,7 +89,11 @@ class UserManager(auth_models.UserManager["User"]):
     """Custom manager that uses email as the unique identifier.
 
     Keeps Django's ``create_user`` signature; ``username`` defaults to the email.
+    Like the original ``BaseUserManager`` subclass it stays out of migrations
+    (Django's ``UserManager`` opts in), so the migration state is unchanged.
     """
+
+    use_in_migrations = False
 
     def create_user(
         self,

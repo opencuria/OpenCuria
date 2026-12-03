@@ -5490,7 +5490,10 @@ export interface components {
              */
             status: "pending";
         };
-        /** OAuthErrorOut */
+        /**
+         * OAuthErrorOut
+         * @description Why an OAuth request was refused (``{detail, code}``).
+         */
         OAuthErrorOut: {
             /** Code */
             code: string;
