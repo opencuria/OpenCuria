@@ -28,6 +28,7 @@ import {
   isWorkspacePath,
   pointerElement,
   recordingFramePath,
+  sameTarget,
   type AppRecordingContext,
   type AppRecordingEvent,
   type PointerElement,
@@ -143,16 +144,6 @@ function acceptable(
 
 const sameRegion = (a?: TargetRegion, b?: TargetRegion): boolean =>
   a === b || (!!a && !!b && a.every((value, index) => value === b[index]));
-
-function sameTarget(a: PointerTarget | null, b: PointerTarget | null) {
-  if (!a || !b) return a === b;
-  return (
-    a.kind === b.kind &&
-    a.path === b.path &&
-    a.width === b.width &&
-    a.height === b.height
-  );
-}
 
 /** A frame on screen with the size it was captured at. */
 interface ShownFrame {

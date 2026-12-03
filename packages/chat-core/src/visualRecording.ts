@@ -259,20 +259,34 @@ export function frameAt<T extends { t_ms: number }>(
   t: number,
 ): T | undefined {
   // Usually the latest frame: walk backwards without copying the history.
-  for (let index = frames.length - 1; index >= 0; index--)
-    if (frames[index]!.t_ms <= t) return frames[index];
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const frame = frames[index];
+    if (frame && frame.t_ms <= t) return frame;
+  }
   return undefined;
 }
 
-function sameTarget(
+/** The same target (absent and null alike: no target). */
+export function sameTarget(
   a: PointerTarget | null | undefined,
   b: PointerTarget | null | undefined,
 ): boolean {
+  if (!a || !b) return (a ?? null) === (b ?? null);
   return (
-    a?.kind === b?.kind &&
-    a?.path === b?.path &&
-    a?.width === b?.width &&
-    a?.height === b?.height
+    a.kind === b.kind &&
+    a.path === b.path &&
+    a.width === b.width &&
+    a.height === b.height
+  );
+}
+
+/** Two samples at the same point of the same target, in the same mode. */
+function samePoint(a: PointerSample, b: PointerSample): boolean {
+  return (
+    a.x === b.x &&
+    a.y === b.y &&
+    a.mode === b.mode &&
+    sameTarget(a.target, b.target)
   );
 }
 
@@ -303,15 +317,9 @@ export class PointerTimeline {
     if (sample.t_ms < 0 || sample.t_ms > VOICE_MAX_DURATION_MS)
       return "skipped";
     const previous = this.samples[this.samples.length - 1];
-    const samePoint =
-      previous?.x === sample.x &&
-      previous?.y === sample.y &&
-      previous?.mode === sample.mode &&
-      sameTarget(previous?.target, sample.target);
-    if (
-      (!sample.target && !previous?.target) ||
-      (samePoint && sample.event === "move")
-    )
+    // Away from any target, or a move that does not move.
+    if (!sample.target && !previous?.target) return "skipped";
+    if (sample.event === "move" && previous && samePoint(previous, sample))
       return "skipped";
     if (this.samples.length >= this.limit) return "full";
     this.samples.push(sample);
@@ -333,15 +341,8 @@ export function framePoint(
   surface: { width: number; height: number },
   frame: { width: number; height: number },
 ): { x: number; y: number } | null {
-  if (
-    surface.width <= 0 ||
-    surface.height <= 0 ||
-    frame.width <= 0 ||
-    frame.height <= 0 ||
-    !Number.isFinite(point.x) ||
-    !Number.isFinite(point.y)
-  )
-    return null;
+  if (!hasArea(surface) || !hasArea(frame)) return null;
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
   const x = point.x / surface.width;
   const y = point.y / surface.height;
   if (x < 0 || x >= 1 || y < 0 || y >= 1) return null;
@@ -349,6 +350,10 @@ export function framePoint(
     x: Math.min(frame.width - 1, Math.floor(x * frame.width)),
     y: Math.min(frame.height - 1, Math.floor(y * frame.height)),
   };
+}
+
+function hasArea(size: { width: number; height: number }): boolean {
+  return size.width > 0 && size.height > 0;
 }
 
 /** `[x, y, width, height]` of a surface rectangle in frame pixels, clipped. */
@@ -502,11 +507,20 @@ export function isWorkspacePath(
   return (
     !!path &&
     path.startsWith("/workspace/") &&
-    !/[\\\u0000-\u001f]/.test(path) &&
+    !hasControlOrBackslash(path) &&
     !path
       .split("/")
       .some((part, index) => index > 0 && ["", ".", ".."].includes(part))
   );
+}
+
+/** Control characters (U+0000 to U+001F) or a backslash. */
+function hasControlOrBackslash(text: string): boolean {
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code < 0x20 || code === 0x5c) return true;
+  }
+  return false;
 }
 
 function clip(value: unknown, length: number): string | undefined {
@@ -515,31 +529,53 @@ function clip(value: unknown, length: number): string | undefined {
   return text ? text.slice(0, length) : undefined;
 }
 
+/** Text fields of an element description with their length limits. */
+const ELEMENT_TEXTS: readonly [
+  key: "role" | "label" | "text" | "test_id" | "type",
+  limit: number,
+][] = [
+  ["role", 40],
+  ["label", VISUAL_MAX_TEXT_LENGTH],
+  ["text", VISUAL_MAX_TEXT_LENGTH],
+  ["test_id", 120],
+  ["type", 80],
+];
+
+function isCoordinate(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/** `[x, y, width, height]` of four non-negative numbers, rounded. */
+function elementBounds(
+  bounds: unknown,
+): [number, number, number, number] | undefined {
+  if (!Array.isArray(bounds) || bounds.length !== 4) return undefined;
+  const values: readonly unknown[] = bounds;
+  const [x, y, width, height] = values;
+  if (
+    !isCoordinate(x) ||
+    !isCoordinate(y) ||
+    !isCoordinate(width) ||
+    !isCoordinate(height)
+  )
+    return undefined;
+  return [Math.round(x), Math.round(y), Math.round(width), Math.round(height)];
+}
+
 /** An element description within the server's limits; undefined when empty. */
 export function pointerElement(
   element: Partial<Record<keyof PointerElement, unknown>> | null | undefined,
 ): PointerElement | undefined {
   if (!element) return undefined;
   const result: PointerElement = {};
-  const role = clip(element.role, 40);
-  const label = clip(element.label, VISUAL_MAX_TEXT_LENGTH);
-  const text = clip(element.text, VISUAL_MAX_TEXT_LENGTH);
-  const testId = clip(element.test_id, 120);
-  const type = clip(element.type, 80);
-  if (role) result.role = role;
-  if (label) result.label = label;
-  if (text) result.text = text;
-  if (testId) result.test_id = testId;
-  if (type) result.type = type;
+  for (const [key, limit] of ELEMENT_TEXTS) {
+    const value = clip(element[key], limit);
+    if (value) result[key] = value;
+  }
   if (typeof element.interactive === "boolean")
     result.interactive = element.interactive;
-  const bounds = element.bounds;
-  if (
-    Array.isArray(bounds) &&
-    bounds.length === 4 &&
-    bounds.every((value) => Number.isFinite(value) && value >= 0)
-  )
-    result.bounds = bounds.map(Math.round) as [number, number, number, number];
+  const bounds = elementBounds(element.bounds);
+  if (bounds) result.bounds = bounds;
   return Object.keys(result).length ? result : undefined;
 }
 
@@ -564,15 +600,25 @@ export function frameTexts(
  * @internal Exported for its tests.
  */
 export function redactedUrl(url: string): string {
-  const [withoutFragment] = url.split("#", 1);
-  const [base, query] = (withoutFragment ?? "").split("?", 2);
-  if (query === undefined) return (base ?? "").slice(0, 500);
-  const keys = query
-    .split("&")
-    .map((pair) => pair.split("=", 1)[0])
-    .filter(Boolean)
-    .map((key) => `${key}=…`);
+  const [withoutFragment = ""] = url.split("#", 1);
+  const [base = "", query] = withoutFragment.split("?", 2);
+  if (query === undefined) return base.slice(0, 500);
+  const keys = query.split("&").flatMap((pair) => {
+    const [key] = pair.split("=", 1);
+    return key ? [`${key}=…`] : [];
+  });
   return `${base}?${keys.join("&")}`.slice(0, 500);
+}
+
+const APP_EVENT_KINDS = ["log", "error", "network"] as const;
+const APP_EVENT_LEVELS = ["debug", "info", "warn", "error"] as const;
+
+/** `value` when it is one of `options`. */
+function oneOf<T extends string>(
+  value: unknown,
+  options: readonly T[],
+): T | undefined {
+  return options.find((option) => option === value);
 }
 
 /** An app event within the server's limits; null when it carries nothing. */
@@ -581,36 +627,34 @@ export function appRecordingEvent(
 ): AppRecordingEvent | null {
   const t = Number(event.t_ms);
   if (!Number.isFinite(t) || t < 0 || t > VOICE_MAX_DURATION_MS) return null;
-  const kind =
-    event.kind === "log" || event.kind === "error" || event.kind === "network"
-      ? event.kind
-      : null;
+  const kind = oneOf(event.kind, APP_EVENT_KINDS);
   if (!kind) return null;
   const result: AppRecordingEvent = { t_ms: Math.round(t), kind };
-  const level = event.level;
-  if (
-    level === "debug" ||
-    level === "info" ||
-    level === "warn" ||
-    level === "error"
-  )
-    result.level = level;
+  const level = oneOf(event.level, APP_EVENT_LEVELS);
+  if (level) result.level = level;
   const message = clip(event.message, VISUAL_MAX_MESSAGE_LENGTH);
   if (message) result.message = message;
-  if (kind === "network") {
-    const method = clip(event.method, 12);
-    if (method) result.method = method.toUpperCase();
-    if (typeof event.url === "string" && event.url)
-      result.url = redactedUrl(event.url);
-    const status = Number(event.status);
-    if (Number.isInteger(status) && status >= 0 && status < 1000)
-      result.status = status;
-    const duration = Number(event.duration_ms);
-    if (Number.isFinite(duration) && duration >= 0)
-      result.duration_ms = Math.round(duration);
-    if (!result.url) return null;
-  } else if (!message) return null;
-  return result;
+  if (kind !== "network") return message ? result : null;
+  addRequestFields(result, event);
+  // A request is known by its URL.
+  return result.url ? result : null;
+}
+
+/** Method, redacted URL, status and duration of a network event. */
+function addRequestFields(
+  result: AppRecordingEvent,
+  event: Partial<Record<keyof AppRecordingEvent, unknown>>,
+): void {
+  const method = clip(event.method, 12);
+  if (method) result.method = method.toUpperCase();
+  if (typeof event.url === "string" && event.url)
+    result.url = redactedUrl(event.url);
+  const status = Number(event.status);
+  if (Number.isInteger(status) && status >= 0 && status < 1000)
+    result.status = status;
+  const duration = Number(event.duration_ms);
+  if (Number.isFinite(duration) && duration >= 0)
+    result.duration_ms = Math.round(duration);
 }
 
 /**

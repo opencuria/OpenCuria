@@ -99,7 +99,7 @@ describe("visual recordings", () => {
       "Add",
     ]);
     expect(
-      frameTexts(Array.from({ length: 99 }, (_, index) => `#${index}`)),
+      frameTexts(Array.from({ length: 99 }, (_, index) => `#${String(index)}`)),
     ).toHaveLength(VISUAL_MAX_FRAME_TEXTS);
     expect(
       redactedUrl("http://api.opencuria.local:8080/a?token=s3cret&x=1#f"),
