@@ -321,7 +321,9 @@ async def test_sweep_leaves_fresh_closing_owner_time_to_finish(harness_workspace
     accessor_factory = AsyncMock()
     assert await HarnessRunService().sweep_stale(accessor_factory) == 0
     accessor_factory.assert_not_called()
-    assert HarnessRunRepository.get_open_for_session(session.id).status == "closing"
+    open_run = HarnessRunRepository.get_open_for_session(session.id)
+    assert open_run is not None
+    assert open_run.status == "closing"
 
 
 def test_owner_fenced_part_persistence_is_not_accidentally_native(harness_workspace):
@@ -410,6 +412,7 @@ async def test_root_abort_recovers_detached_external_child(
     child.refresh_from_db()
     assistant.refresh_from_db()
     attempt = HarnessRunRepository.get_by_id(owner.run_id)
+    assert attempt is not None
     assert child.status == "idle"
     assert attempt.status == "interrupted"
     assert assistant.finish == "aborted"
@@ -440,6 +443,7 @@ async def test_root_abort_preserves_fresh_foreign_child_ownership(
     with pytest.raises(ConflictError):
         await service.abort_run(parent.id)
     attempt = HarnessRunRepository.get_by_id(owner.run_id)
+    assert attempt is not None
     assistant.refresh_from_db()
     assert attempt.status == status
     assert attempt.owner_token == owner.owner_token
@@ -469,7 +473,9 @@ async def test_root_abort_retries_pending_child_cleanup(
     assistant.refresh_from_db()
     assert child.status == "busy"
     assert assistant.completed_at is None
-    assert HarnessRunRepository.get_by_id(owner.run_id).status == "closing"
+    pending = HarnessRunRepository.get_by_id(owner.run_id)
+    assert pending is not None
+    assert pending.status == "closing"
     accessor.desktop_result = {"ok": True, "lease_state": "released"}
     await service.abort_run(parent.id)
     child.refresh_from_db()

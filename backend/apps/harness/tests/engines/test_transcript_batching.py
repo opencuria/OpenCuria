@@ -29,7 +29,7 @@ def transcript_session(harness_workspace: Any) -> HarnessSession:
 
 
 def _append(
-    session: HarnessSession, entries: list[dict], *, subpath: str = ""
+    session: HarnessSession, entries: list[dict[str, Any]], *, subpath: str = ""
 ) -> list[HarnessTranscriptBatch]:
     return HarnessEngineRepository.append_transcript_entries(
         session.id, external_session_id="sdk-session", subpath=subpath, entries=entries

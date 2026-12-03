@@ -28,6 +28,7 @@ class HarnessRun(models.Model):
     """
 
     session_id: uuid.UUID
+    assistant_message_id: uuid.UUID
     initiated_by_id: int | None
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey(
