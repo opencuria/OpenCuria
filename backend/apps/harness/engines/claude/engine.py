@@ -54,7 +54,7 @@ from .events import StepState
 from .message_projection import NativeFileChangeTracker
 from .message_projector import ClaudeMessageProjection
 from .permissionbridge import PermissionBridge, ToolPolicy
-from .policy import native_tools_for_claude
+from .policy import ToolScope, native_tools_for_claude
 from .prompt_input import ClaudePromptInput
 from .runtime_state import (
     CLI_TOTAL_COST_KEY,
@@ -462,14 +462,16 @@ class ClaudeEngine(
     def _native_tools(self, scope: _RunScope) -> list[str]:
         """Return the native CLI tools the run's agent may use."""
         return native_tools_for_claude(
-            tools=self.tools,
-            agent=scope.agent,
-            evaluator=self.evaluator,
-            mode=scope.mode,
-            depth=scope.depth,
-            max_depth=scope.max_depth,
-            selected_skills=list(self.managed_skill_names),
-            ultracode=self.ultracode,
+            ToolScope(
+                tools=self.tools,
+                agent=scope.agent,
+                evaluator=self.evaluator,
+                mode=scope.mode,
+                depth=scope.depth,
+                max_depth=scope.max_depth,
+                selected_skills=list(self.managed_skill_names),
+                ultracode=self.ultracode,
+            )
         )
 
     def _serve_tools(self, sdk_schemas: list[dict[str, Any]]) -> None:

@@ -15,7 +15,7 @@ from claude_agent_sdk import (
 
 from apps.harness.agents.definitions import get_agent
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
-from apps.harness.engines.claude.policy import native_tools_for_claude
+from apps.harness.engines.claude.policy import ToolScope, native_tools_for_claude
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import permission_scope_matches
 from apps.harness.tests.engines.claude.support import (
@@ -271,33 +271,39 @@ async def test_plan_and_child_native_tool_policy_is_applied_at_hook_boundary(
         schema["name"] for schema in schemas
     }
     root_native_names = native_tools_for_claude(
-        tools=engine.tools,
-        agent=get_agent("plan"),
-        evaluator=engine.evaluator,
-        mode="plan",
-        depth=0,
-        max_depth=options.max_depth,
-        selected_skills=["selected-skill"],
+        ToolScope(
+            tools=engine.tools,
+            agent=get_agent("plan"),
+            evaluator=engine.evaluator,
+            mode="plan",
+            depth=0,
+            max_depth=options.max_depth,
+            selected_skills=["selected-skill"],
+        )
     )
     assert "Task" in root_native_names
     max_depth_native_names = native_tools_for_claude(
-        tools=engine.tools,
-        agent=get_agent("build"),
-        evaluator=engine.evaluator,
-        mode="plan",
-        depth=options.max_depth,
-        max_depth=options.max_depth,
-        selected_skills=["selected-skill"],
+        ToolScope(
+            tools=engine.tools,
+            agent=get_agent("build"),
+            evaluator=engine.evaluator,
+            mode="plan",
+            depth=options.max_depth,
+            max_depth=options.max_depth,
+            selected_skills=["selected-skill"],
+        )
     )
     assert "Task" not in max_depth_native_names
     explore_native_names = native_tools_for_claude(
-        tools=engine.tools,
-        agent=get_agent("explore"),
-        evaluator=engine.evaluator,
-        mode="plan",
-        depth=1,
-        max_depth=options.max_depth,
-        selected_skills=["selected-skill"],
+        ToolScope(
+            tools=engine.tools,
+            agent=get_agent("explore"),
+            evaluator=engine.evaluator,
+            mode="plan",
+            depth=1,
+            max_depth=options.max_depth,
+            selected_skills=["selected-skill"],
+        )
     )
     assert "Task" not in explore_native_names
     assert {"WebFetch", "WebSearch"}.issubset(explore_native_names)

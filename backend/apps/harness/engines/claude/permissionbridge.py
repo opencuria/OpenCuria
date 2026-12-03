@@ -33,6 +33,7 @@ from apps.harness.tools.invocation import approval_action, approval_title
 
 from .policy import (
     NATIVE_TOOL_KEYS,
+    ToolScope,
     decide_tool,
     registry_tool_identity,
     tool_identity,
@@ -266,9 +267,7 @@ class PermissionBridge:
             arguments = engine.event_arguments(source_name, arguments)
         raw_arguments = dict(arguments)
         effective_agent = agent or self.agent
-        result = decide_tool(
-            source_name=source_name,
-            arguments=arguments,
+        scope = ToolScope(
             tools=self.tools,
             agent=effective_agent,
             evaluator=self.evaluator,
@@ -278,13 +277,14 @@ class PermissionBridge:
             selected_skills=(
                 sorted(engine.managed_skill_names) if engine is not None else []
             ),
-            cwd=engine.cwd if engine is not None else None,
-            guest=guest_of(engine.accessor if engine is not None else None),
             # Workflow is a root-only tool of ultracode runs.
             ultracode=engine is not None
             and engine.ultracode
             and depth == self.options.depth,
+            cwd=engine.cwd if engine is not None else None,
+            guest=guest_of(engine.accessor if engine is not None else None),
         )
+        result = decide_tool(source_name, arguments, scope)
         if effective_agent.name == "explore":
             result = self._explore_decision(
                 source_name, raw_arguments, effective_agent, result

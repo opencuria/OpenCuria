@@ -30,7 +30,6 @@ from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.providers.base import ToolSchema
 from apps.harness.redaction import redact_text
 from apps.harness.tools.base import (
-    Tool,
     ToolContext,
     ToolError,
     ToolRegistry,
@@ -42,7 +41,9 @@ from .engine_base import ClaudeEngineBase
 from .hooks import ClaudeToolHooks
 from .mcp_bridge import mcp_attachment_content
 from .policy import (
+    ToolScope,
     native_tools_for_claude,
+    original_name,
     tool_schemas_for_claude,
 )
 from .runtime_state import MAX_MANAGED_PROMPT_BYTES
@@ -61,11 +62,6 @@ log = structlog.get_logger(__name__)
 McpHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 #: How long a plugin server may take to connect after it was (re)added.
 PLUGIN_SERVER_CONNECT_SECONDS = 15.0
-
-
-def _original_name(tool: Tool) -> str:
-    """Return the source name of a renamed (e.g. MCP proxy) tool, else ""."""
-    return str(getattr(tool, "original_name", "") or "")
 
 
 class ClaudeToolSurface(ClaudeEngineBase):
@@ -88,12 +84,14 @@ class ClaudeToolSurface(ClaudeEngineBase):
             ):
                 eligible.register(tool)
         return tool_schemas_for_claude(
-            tools=eligible,
-            agent=agent,
-            evaluator=self.evaluator,
-            mode=mode,
-            depth=depth,
-            max_depth=max_depth,
+            ToolScope(
+                tools=eligible,
+                agent=agent,
+                evaluator=self.evaluator,
+                mode=mode,
+                depth=depth,
+                max_depth=max_depth,
+            )
         )
 
     def _bridge_schemas_for_sdk(
@@ -104,18 +102,18 @@ class ClaudeToolSurface(ClaudeEngineBase):
         raw_by_name = {
             tool.name.strip().lower(): tool
             for tool in self.tools.list()
-            if _original_name(tool)
+            if original_name(tool)
         }
         original_counts: dict[str, int] = {}
         for tool in raw_by_name.values():
-            original = _original_name(tool).strip().lower()
+            original = original_name(tool).strip().lower()
             original_counts[original] = original_counts.get(original, 0) + 1
 
         result: list[dict[str, Any]] = []
         for schema in schemas:
             name = str(schema.get("name") or "")
             registered = raw_by_name.get(name.lower())
-            original = _original_name(registered) if registered is not None else ""
+            original = original_name(registered) if registered is not None else ""
             if (
                 original
                 and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", original)
@@ -155,7 +153,7 @@ class ClaudeToolSurface(ClaudeEngineBase):
                 sources = [
                     item
                     for item in self.tools.list()
-                    if _original_name(item) == wire_name
+                    if original_name(item) == wire_name
                 ]
                 if len(sources) == 1:
                     registry_name = sources[0].name
@@ -532,13 +530,15 @@ class ClaudeToolSurface(ClaudeEngineBase):
                 continue
             depth = options.depth + 1
             native = native_tools_for_claude(
-                tools=self.tools,
-                agent=child,
-                evaluator=self.evaluator,
-                mode=self._mode,
-                depth=depth,
-                max_depth=options.max_depth,
-                selected_skills=sorted(self.managed_skill_names),
+                ToolScope(
+                    tools=self.tools,
+                    agent=child,
+                    evaluator=self.evaluator,
+                    mode=self._mode,
+                    depth=depth,
+                    max_depth=options.max_depth,
+                    selected_skills=sorted(self.managed_skill_names),
+                )
             )
             schemas = self._bridge_schemas_for_sdk(
                 self._schemas(child, self._mode, depth, options.max_depth)

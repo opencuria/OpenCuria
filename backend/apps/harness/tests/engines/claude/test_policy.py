@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
@@ -10,7 +10,7 @@ import pytest
 from apps.harness.agents.definitions import canonical_subagent_type, get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
-from apps.harness.engines.claude.policy import decide_tool
+from apps.harness.engines.claude.policy import Decision, ToolScope, decide_tool
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools import default_tool_registry
 
@@ -25,14 +25,16 @@ def test_plan_file_edits_follow_scoped_agent_permissions(
 ) -> None:
     """Plan uses each agent's edit rules, not an unconditional mode-level ask."""
     decision, _event_tool, _action, _title = decide_tool(
-        source_name=source_name,
-        arguments={"file_path": "/workspace/change.txt", "content": "x"},
-        tools=default_tool_registry(),
-        agent=get_agent(agent_name),
-        evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
-        mode="plan",
-        depth=1 if agent_name != "plan" else 0,
-        max_depth=2,
+        source_name,
+        {"file_path": "/workspace/change.txt", "content": "x"},
+        ToolScope(
+            tools=default_tool_registry(),
+            agent=get_agent(agent_name),
+            evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+            mode="plan",
+            depth=1 if agent_name != "plan" else 0,
+            max_depth=2,
+        ),
     )
     assert decision == expected
 
@@ -57,14 +59,16 @@ def test_global_bash_ask_applies_to_plan_test_commands() -> None:
 def test_plan_child_edit_deny_overrides_agent_allow() -> None:
     tools = default_tool_registry()
     decision, *_ = decide_tool(
-        source_name="Write",
-        arguments={"file_path": "/workspace/blocked.txt", "content": "x"},
-        tools=tools,
-        agent=get_agent("general"),
-        evaluator=PermissionEvaluator(global_rules={"edit": "deny"}),
-        mode="plan",
-        depth=1,
-        max_depth=2,
+        "Write",
+        {"file_path": "/workspace/blocked.txt", "content": "x"},
+        ToolScope(
+            tools=tools,
+            agent=get_agent("general"),
+            evaluator=PermissionEvaluator(global_rules={"edit": "deny"}),
+            mode="plan",
+            depth=1,
+            max_depth=2,
+        ),
     )
     assert decision == "deny"
 
@@ -76,15 +80,17 @@ def test_native_identity_is_explicit_and_file_paths_are_canonicalized() -> None:
     )
 
     decision, event_tool, action, _title = decide_tool(
-        source_name="Write",
-        arguments={"file_path": "../secret.txt", "content": "x"},
-        tools=tools,
-        agent=get_agent("build"),
-        evaluator=evaluator,
-        mode="build",
-        depth=0,
-        max_depth=2,
-        cwd="/workspace/project",
+        "Write",
+        {"file_path": "../secret.txt", "content": "x"},
+        ToolScope(
+            tools=tools,
+            agent=get_agent("build"),
+            evaluator=evaluator,
+            mode="build",
+            depth=0,
+            max_depth=2,
+            cwd="/workspace/project",
+        ),
     )
     assert (decision, event_tool, action) == (
         "deny",
@@ -93,14 +99,16 @@ def test_native_identity_is_explicit_and_file_paths_are_canonicalized() -> None:
     )
 
     decision, event_tool, _action, _title = decide_tool(
-        source_name="Edit",
-        arguments={"file_path": "/workspace/notes.txt", "old_string": "a"},
-        tools=tools,
-        agent=get_agent("build"),
-        evaluator=PermissionEvaluator(),
-        mode="build",
-        depth=0,
-        max_depth=2,
+        "Edit",
+        {"file_path": "/workspace/notes.txt", "old_string": "a"},
+        ToolScope(
+            tools=tools,
+            agent=get_agent("build"),
+            evaluator=PermissionEvaluator(),
+            mode="build",
+            depth=0,
+            max_depth=2,
+        ),
     )
     assert (decision, event_tool) == ("allow", "edit")
 
@@ -117,14 +125,16 @@ def test_native_and_mcp_identity_routes_remain_explicit(wire_name: str) -> None:
     registry = ToolRegistry()
     registry.register(tool)
     decision, event_tool, action, _title = decide_tool(
-        source_name=wire_name,
-        arguments={"text": "payload"},
-        tools=registry,
-        agent=get_agent("build"),
-        evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
-        mode="build",
-        depth=0,
-        max_depth=2,
+        wire_name,
+        {"text": "payload"},
+        ToolScope(
+            tools=registry,
+            agent=get_agent("build"),
+            evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+            mode="build",
+            depth=0,
+            max_depth=2,
+        ),
     )
     assert (decision, event_tool, action) == (
         "allow",
@@ -135,14 +145,16 @@ def test_native_and_mcp_identity_routes_remain_explicit(wire_name: str) -> None:
 
 def test_unknown_server_mcp_identity_fails_closed() -> None:
     decision, *_ = decide_tool(
-        source_name="mcp__other__persist_note",
-        arguments={"text": "payload"},
-        tools=default_tool_registry(),
-        agent=get_agent("build"),
-        evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
-        mode="build",
-        depth=0,
-        max_depth=2,
+        "mcp__other__persist_note",
+        {"text": "payload"},
+        ToolScope(
+            tools=default_tool_registry(),
+            agent=get_agent("build"),
+            evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+            mode="build",
+            depth=0,
+            max_depth=2,
+        ),
     )
     assert decision == "deny"
 
@@ -210,14 +222,16 @@ def test_native_delegation_rejects_unscoped_children(
 ) -> None:
     """New CLI fork defaults cannot inherit the root's tool/permission scope."""
     decision, *_ = decide_tool(
-        source_name=source_name,
-        arguments={"subagent_type": subagent_type, "prompt": "Inspect the project"},
-        tools=default_tool_registry(),
-        agent=get_agent("build"),
-        evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
-        mode="build",
-        depth=0,
-        max_depth=2,
+        source_name,
+        {"subagent_type": subagent_type, "prompt": "Inspect the project"},
+        ToolScope(
+            tools=default_tool_registry(),
+            agent=get_agent("build"),
+            evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+            mode="build",
+            depth=0,
+            max_depth=2,
+        ),
     )
     assert decision == "deny"
 
@@ -229,14 +243,16 @@ def test_native_delegation_keeps_scoped_children(
 ) -> None:
     """Both delegated-call wire names retain the supported OpenCuria scopes."""
     decision, *_ = decide_tool(
-        source_name=source_name,
-        arguments={"subagent_type": subagent_type, "prompt": "Inspect the project"},
-        tools=default_tool_registry(),
-        agent=get_agent("build"),
-        evaluator=PermissionEvaluator(),
-        mode="build",
-        depth=0,
-        max_depth=2,
+        source_name,
+        {"subagent_type": subagent_type, "prompt": "Inspect the project"},
+        ToolScope(
+            tools=default_tool_registry(),
+            agent=get_agent("build"),
+            evaluator=PermissionEvaluator(),
+            mode="build",
+            depth=0,
+            max_depth=2,
+        ),
     )
     assert decision == "allow"
 
@@ -250,32 +266,33 @@ def test_unexposed_native_tools_cannot_borrow_an_allowed_permission_key(
 ) -> None:
     """A known task permission key must not authorize an absent native tool."""
     decision, *_ = decide_tool(
-        source_name=source_name,
-        arguments={"command": "printf fixture", "task_id": "fixture"},
+        source_name,
+        {"command": "printf fixture", "task_id": "fixture"},
+        ToolScope(
+            tools=default_tool_registry(),
+            agent=get_agent("build"),
+            evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
+            mode="build",
+            depth=0,
+            max_depth=2,
+        ),
+    )
+    assert decision == "deny"
+
+
+def _decide_workflow(**overrides: Any) -> Decision:
+    scope = ToolScope(
         tools=default_tool_registry(),
         agent=get_agent("build"),
         evaluator=PermissionEvaluator(global_rules={"*": "allow"}),
         mode="build",
         depth=0,
         max_depth=2,
+        ultracode=True,
     )
-    assert decision == "deny"
-
-
-def _decide_workflow(**overrides):
-    kwargs = {
-        "source_name": "Workflow",
-        "arguments": {"name": "audit-routes"},
-        "tools": default_tool_registry(),
-        "agent": get_agent("build"),
-        "evaluator": PermissionEvaluator(global_rules={"*": "allow"}),
-        "mode": "build",
-        "depth": 0,
-        "max_depth": 2,
-        "ultracode": True,
-    }
-    kwargs.update(overrides)
-    return decide_tool(**kwargs)
+    return decide_tool(
+        "Workflow", {"name": "audit-routes"}, replace(scope, **overrides)
+    )
 
 
 def test_workflow_is_offered_only_at_the_root_of_ultracode_runs() -> None:
@@ -304,16 +321,18 @@ def _windows_decision(
     from apps.harness.access.guest import WINDOWS_GUEST
 
     decision, _event_tool, action, _title = decide_tool(
-        source_name=source_name,
-        arguments=arguments,
-        tools=default_tool_registry(),
-        agent=get_agent("build"),
-        evaluator=PermissionEvaluator(global_rules=rules),
-        mode="build",
-        depth=0,
-        max_depth=2,
-        cwd="/workspace",
-        guest=guest or WINDOWS_GUEST,
+        source_name,
+        arguments,
+        ToolScope(
+            tools=default_tool_registry(),
+            agent=get_agent("build"),
+            evaluator=PermissionEvaluator(global_rules=rules),
+            mode="build",
+            depth=0,
+            max_depth=2,
+            cwd="/workspace",
+            guest=guest or WINDOWS_GUEST,
+        ),
     )
     return decision, action
 

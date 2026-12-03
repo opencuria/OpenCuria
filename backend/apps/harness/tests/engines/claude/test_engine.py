@@ -17,7 +17,7 @@ from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
 )
 from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
-from apps.harness.engines.claude.policy import decide_tool
+from apps.harness.engines.claude.policy import ToolScope, decide_tool
 from apps.harness.engines.claude.runtime_state import CliLaunch
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.claude.support import (
@@ -171,14 +171,16 @@ def test_unknown_native_and_mcp_tools_fail_closed() -> None:
     evaluator = PermissionEvaluator(global_rules={"*": "allow"})
     for name in ("UnknownTool", "mcp__unknown__tool"):
         decision, *_ = decide_tool(
-            source_name=name,
-            arguments={},
-            tools=tools,
-            agent=get_agent("build"),
-            evaluator=evaluator,
-            mode="build",
-            depth=0,
-            max_depth=2,
+            name,
+            {},
+            ToolScope(
+                tools=tools,
+                agent=get_agent("build"),
+                evaluator=evaluator,
+                mode="build",
+                depth=0,
+                max_depth=2,
+            ),
         )
         assert decision == "deny"
 
