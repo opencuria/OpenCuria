@@ -8,16 +8,12 @@
 -->
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { AlertCircle, Key, KeyRound, Plug, Plus, Puzzle, Search } from '@lucide/vue'
+import { AlertCircle, Key, KeyRound, Plug, Plus, Search } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
+import WorkspacePluginRequirement from './WorkspacePluginRequirement.vue'
+import WorkspacePluginToggle from './WorkspacePluginToggle.vue'
+import type { RequirementView } from './workspacePluginRequirementView'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { useAuthStore } from '@/stores/auth'
 import { useCredentialStore } from '@/stores/credentials'
 import { usePluginStore } from '@/stores/plugins'
@@ -31,11 +27,7 @@ import {
   type WorkspaceSelectionSummary,
 } from '@opencuria/chat-core/workspaceConfiguration'
 import type { Credential } from '@opencuria/client/types/credentials'
-import {
-  credentialSourceLabel,
-  type Plugin,
-  type PluginCredentialRequirement,
-} from '@opencuria/chat-core/plugins'
+import { type Plugin, type PluginCredentialRequirement } from '@opencuria/chat-core/plugins'
 
 const props = withDefaults(
   defineProps<{
@@ -156,7 +148,7 @@ async function loadCatalog(): Promise<void> {
   catalogError.value = null
   await Promise.all([plugins.reload(), credentials.fetchCredentials()])
   if (authStore.activeOrganizationId !== organizationId) return
-  catalogError.value = plugins.error || credentials.error
+  catalogError.value = plugins.error ?? credentials.error
   catalogReady.value =
     plugins.loadedOrgId === organizationId && !plugins.loading && !catalogError.value
 }
@@ -277,6 +269,18 @@ function disconnectedFor(requirement: PluginCredentialRequirement): Credential[]
 function attachedFor(requirement: PluginCredentialRequirement): Credential | undefined {
   return choicesFor(requirement).find((credential) => props.credentialIds.includes(credential.id))
 }
+function requirementView(requirement: PluginCredentialRequirement): RequirementView {
+  return {
+    requirement,
+    missing: isMissing(requirement),
+    choices: choicesFor(requirement),
+    attachedId: attachedFor(requirement)?.id ?? null,
+    disconnected: disconnectedFor(requirement).map((credential) => ({
+      credential,
+      manageable: canManageOAuth(credential),
+    })),
+  }
+}
 function isMissing(requirement: PluginCredentialRequirement): boolean {
   return requirement.required && !requirement.credential_id && !attachedFor(requirement)
 }
@@ -286,9 +290,10 @@ function chooseFor(requirement: PluginCredentialRequirement, value: unknown): vo
       credentials.credentials.find((credential) => credential.id === id)?.service_id !==
       requirement.service_id,
   )
+  const credentialId = typeof value === 'string' ? value : ''
   emit(
     'update:credentialIds',
-    value && value !== NONE ? [...withoutService, String(value)] : withoutService,
+    credentialId && credentialId !== NONE ? [...withoutService, credentialId] : withoutService,
   )
 }
 </script>
@@ -350,58 +355,17 @@ function chooseFor(requirement: PluginCredentialRequirement, value: unknown): vo
           class="transition-colors"
           :class="pluginIds.includes(plugin.id) && isAvailable(plugin) ? 'bg-muted/30' : ''"
         >
-          <button
-            type="button"
-            class="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
+          <WorkspacePluginToggle
+            :plugin="plugin"
+            :enabled="pluginIds.includes(plugin.id)"
+            :available="isAvailable(plugin)"
+            :needs-credential="
+              plugin.credential_requirements.some((requirement) => isMissing(requirement))
+            "
+            :detail="pluginDetail(plugin)"
             :disabled="disabled"
-            :aria-pressed="pluginIds.includes(plugin.id)"
-            @click="togglePlugin(plugin)"
-          >
-            <span
-              class="flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors"
-              :class="
-                pluginIds.includes(plugin.id)
-                  ? 'bg-primary/10 text-primary'
-                  : 'bg-muted text-muted-foreground'
-              "
-              aria-hidden="true"
-              ><Puzzle :size="16"
-            /></span>
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-sm font-medium text-foreground">{{
-                plugin.name
-              }}</span>
-              <span v-if="!isAvailable(plugin)" class="block truncate text-xs text-destructive"
-                >Unavailable · remove to save</span
-              >
-              <span
-                v-else-if="
-                  pluginIds.includes(plugin.id) &&
-                  plugin.credential_requirements.some((requirement) => isMissing(requirement))
-                "
-                class="flex items-center gap-1 text-xs font-medium text-destructive"
-                ><AlertCircle :size="12" class="shrink-0" aria-hidden="true" />Needs a
-                credential</span
-              >
-              <span
-                v-else-if="pluginDetail(plugin)"
-                class="block truncate text-xs text-muted-foreground"
-                >{{ pluginDetail(plugin) }}</span
-              >
-            </span>
-            <span
-              class="relative inline-flex h-[18.4px] w-8 shrink-0 items-center rounded-full border border-transparent transition-colors"
-              :class="pluginIds.includes(plugin.id) ? 'bg-primary' : 'bg-input dark:bg-input/80'"
-              aria-hidden="true"
-              ><span
-                class="block size-4 rounded-full shadow-sm transition-transform"
-                :class="
-                  pluginIds.includes(plugin.id)
-                    ? 'translate-x-[calc(100%-2px)] bg-background dark:bg-primary-foreground'
-                    : 'translate-x-0 bg-background dark:bg-foreground'
-                "
-            /></span>
-          </button>
+            @toggle="togglePlugin(plugin)"
+          />
           <ul
             v-if="
               pluginIds.includes(plugin.id) &&
@@ -411,93 +375,28 @@ function chooseFor(requirement: PluginCredentialRequirement, value: unknown): vo
             class="space-y-2 px-3.5 pb-3 sm:pl-[3.6rem]"
             :aria-label="`Credentials for ${plugin.name}`"
           >
-            <li
+            <WorkspacePluginRequirement
               v-for="requirement in plugin.credential_requirements"
               :key="requirement.id"
-              class="flex min-h-7 flex-wrap items-center gap-2 text-xs"
-              :data-testid="`workspace-plugin-requirement-${requirement.key}`"
-            >
-              <KeyRound
-                :size="13"
-                class="shrink-0"
-                :class="isMissing(requirement) ? 'text-destructive' : 'text-muted-foreground'"
-                aria-hidden="true"
-              />
-              <span class="min-w-[8rem] flex-1 truncate text-foreground">
-                {{ requirement.service_name
-                }}<span v-if="!requirement.required" class="text-muted-foreground">
-                  · optional</span
-                >
-              </span>
-              <span v-if="requirement.credential_id" class="text-muted-foreground">{{
-                credentialSourceLabel(requirement)
-              }}</span>
-              <div v-else class="ml-auto flex items-center gap-1.5">
-                <Select
-                  v-if="choicesFor(requirement).length"
-                  :model-value="attachedFor(requirement)?.id ?? null"
-                  :disabled="disabled"
-                  @update:model-value="chooseFor(requirement, $event)"
-                >
-                  <SelectTrigger
-                    size="sm"
-                    class="h-7! w-44 bg-background text-xs"
-                    :aria-invalid="isMissing(requirement) || undefined"
-                    :aria-label="`Credential for ${requirement.service_name}`"
-                    ><SelectValue placeholder="Choose credential"
-                  /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem v-if="!requirement.required" :value="NONE">None</SelectItem>
-                    <SelectItem
-                      v-for="credential in choicesFor(requirement)"
-                      :key="credential.id"
-                      :value="credential.id"
-                      >{{ credential.name }}</SelectItem
-                    >
-                  </SelectContent>
-                </Select>
-                <template v-for="credential in disconnectedFor(requirement)" :key="credential.id">
-                  <Button
-                    v-if="canManageOAuth(credential)"
-                    size="xs"
-                    variant="outline"
-                    type="button"
-                    :disabled="disabled"
-                    @click="emit('reconnectCredential', credential.id)"
-                    >Reconnect {{ credential.name }}</Button
-                  >
-                  <span v-else class="text-muted-foreground"
-                    >{{ credential.name }} needs its owner to reconnect</span
-                  >
-                </template>
-                <Button
-                  :size="choicesFor(requirement).length ? 'icon-xs' : 'xs'"
-                  :variant="
-                    isMissing(requirement) && !choicesFor(requirement).length ? 'default' : 'ghost'
-                  "
-                  type="button"
-                  :disabled="disabled"
-                  :aria-label="`Add ${requirement.service_name} credential`"
-                  :title="`Add ${requirement.service_name} credential`"
-                  @click="emit('addCredential', requirement.service_id)"
-                  ><Plus />{{ choicesFor(requirement).length ? '' : 'Add credential' }}</Button
-                >
-              </div>
-            </li>
+              :view="requirementView(requirement)"
+              :disabled="disabled"
+              :none="NONE"
+              @choose="chooseFor(requirement, $event)"
+              @reconnect="emit('reconnectCredential', $event)"
+              @add="emit('addCredential', $event)"
+            />
           </ul>
         </div>
       </div>
       <p
-        v-else-if="catalogReady && selectablePlugins.length"
-        class="rounded-xl border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground"
-      >
-        No plugins match “{{ query.trim() }}”.
-      </p>
-      <p
         v-else-if="catalogReady"
         class="rounded-xl border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground"
       >
-        No plugins are available yet.
+        {{
+          selectablePlugins.length
+            ? `No plugins match “${query.trim()}”.`
+            : 'No plugins are available yet.'
+        }}
       </p>
       <p
         v-if="missingRequired.length"
