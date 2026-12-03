@@ -4,16 +4,7 @@
  * environment and init script under Advanced. Saves only on submit.
  */
 import { computed, ref, watch } from 'vue'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import FormDialog from '@/components/common/FormDialog.vue'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { ImageDefinition, ImageDefinitionInput } from '@opencuria/client/types/images'
@@ -77,76 +68,50 @@ watch(
 function handleSave(): void {
   if (isValid.value && !props.saving) emit('saved', imageDefinitionPayload(form.value))
 }
-
-function setOpen(value: boolean): void {
-  if (!props.saving) emit('update:open', value)
-}
 </script>
 
 <template>
-  <Dialog :open="open" @update:open="setOpen">
-    <DialogContent class="sm:max-w-lg">
-      <DialogHeader>
-        <DialogTitle>{{
-          imageDefinition ? 'Edit Image Definition' : 'New Image Definition'
-        }}</DialogTitle>
-        <DialogDescription class="sr-only">
-          Name, base image and packages of the image recipe.
-        </DialogDescription>
-      </DialogHeader>
+  <FormDialog
+    :open="open"
+    :title="imageDefinition ? 'Edit Image Definition' : 'New Image Definition'"
+    description="Name, base image and packages of the image recipe."
+    hide-description
+    form-id="image-definition-form"
+    :saving="saving"
+    :can-submit="isValid"
+    :submit-label="imageDefinition ? 'Save' : 'Create'"
+    :error="error"
+    content-class="sm:max-w-lg"
+    @update:open="emit('update:open', $event)"
+    @submit="handleSave"
+  >
+    <div class="space-y-1.5">
+      <Label for="image-definition-name">Name</Label>
+      <Input id="image-definition-name" v-model="form.name" placeholder="Python dev" />
+    </div>
 
-      <DialogBody>
-        <p v-if="error" class="mb-4 text-sm text-destructive" role="alert">{{ error }}</p>
-        <form id="image-definition-form" @submit.prevent="handleSave">
-          <fieldset :disabled="saving" class="min-w-0 space-y-4">
-            <div class="space-y-1.5">
-              <Label for="image-definition-name">Name</Label>
-              <Input id="image-definition-name" v-model="form.name" placeholder="Python dev" />
-            </div>
+    <div class="space-y-1.5">
+      <Label for="image-definition-description">Description</Label>
+      <Input id="image-definition-description" v-model="form.description" placeholder="Optional" />
+    </div>
 
-            <div class="space-y-1.5">
-              <Label for="image-definition-description">Description</Label>
-              <Input
-                id="image-definition-description"
-                v-model="form.description"
-                placeholder="Optional"
-              />
-            </div>
+    <ImageBaseDistroFields
+      v-model:preset="form.baseDistroPreset"
+      v-model:custom="form.customBaseDistro"
+      :custom-invalid="customDistroInvalid"
+    />
 
-            <ImageBaseDistroFields
-              v-model:preset="form.baseDistroPreset"
-              v-model:custom="form.customBaseDistro"
-              :custom-invalid="customDistroInvalid"
-            />
+    <div class="space-y-1.5">
+      <Label for="image-definition-packages">Packages</Label>
+      <Input id="image-definition-packages" v-model="form.packages" :placeholder="hints.packages" />
+    </div>
 
-            <div class="space-y-1.5">
-              <Label for="image-definition-packages">Packages</Label>
-              <Input
-                id="image-definition-packages"
-                v-model="form.packages"
-                :placeholder="hints.packages"
-              />
-            </div>
-
-            <ImageRecipeAdvanced
-              v-model:open="advancedOpen"
-              v-model:env-vars="form.envVars"
-              v-model:init-script="form.customInitScript"
-              :env-valid="envValid"
-              :init-script-hint="hints.initScript"
-            />
-          </fieldset>
-        </form>
-      </DialogBody>
-
-      <DialogFooter>
-        <Button variant="outline" type="button" :disabled="saving" @click="setOpen(false)">
-          Cancel
-        </Button>
-        <Button type="submit" form="image-definition-form" :disabled="saving || !isValid">
-          {{ saving ? 'Saving…' : imageDefinition ? 'Save' : 'Create' }}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+    <ImageRecipeAdvanced
+      v-model:open="advancedOpen"
+      v-model:env-vars="form.envVars"
+      v-model:init-script="form.customInitScript"
+      :env-valid="envValid"
+      :init-script-hint="hints.initScript"
+    />
+  </FormDialog>
 </template>

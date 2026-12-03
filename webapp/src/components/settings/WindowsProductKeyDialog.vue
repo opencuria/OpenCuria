@@ -4,16 +4,7 @@
  * The key is write-only: it is entered once and never shown again.
  */
 import { computed, ref, watch } from 'vue'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import FormDialog from '@/components/common/FormDialog.vue'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type {
@@ -88,88 +79,63 @@ function submit(): void {
   const input: WindowsProductKeyUpdateInput = {}
   if (label.value.trim() !== props.productKey.label) input.label = label.value.trim()
   if (Number(seats.value) !== props.productKey.seats) input.seats = Number(seats.value)
+  // Nothing changed: close as Cancel would (submit already returned while saving).
   if (Object.keys(input).length) emit('update', input)
-  else setOpen(false)
-}
-
-function setOpen(value: boolean): void {
-  if (!props.saving) emit('update:open', value)
+  else emit('update:open', false)
 }
 </script>
 
 <template>
-  <Dialog :open="open" @update:open="setOpen">
-    <DialogContent class="sm:max-w-md" data-testid="windows-key-dialog">
-      <DialogHeader>
-        <DialogTitle>{{ editing ? 'Edit product key' : 'Add product key' }}</DialogTitle>
-        <DialogDescription>
-          {{
-            editing
-              ? `Key ending in ${productKey?.key_suffix}.`
-              : 'Each seat licenses one Windows workspace for its lifetime.'
-          }}
-        </DialogDescription>
-      </DialogHeader>
-
-      <DialogBody>
-        <p v-if="error" class="mb-4 text-sm text-destructive" role="alert">{{ error }}</p>
-        <form id="windows-key-form" @submit.prevent="submit">
-          <fieldset :disabled="saving" class="min-w-0 space-y-4">
-            <div v-if="!editing" class="space-y-1.5">
-              <Label for="windows-key-value">Product key</Label>
-              <Input
-                id="windows-key-value"
-                v-model="key"
-                type="password"
-                class="font-mono"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
-                :aria-invalid="!!keyError || undefined"
-              />
-              <p v-if="keyError" class="text-xs text-destructive">{{ keyError }}</p>
-              <p v-else class="text-xs text-muted-foreground">Encrypted and never shown again.</p>
-            </div>
-            <div class="space-y-1.5">
-              <Label for="windows-key-label">Label</Label>
-              <Input
-                id="windows-key-label"
-                v-model="label"
-                maxlength="100"
-                placeholder="Optional"
-              />
-            </div>
-            <div class="space-y-1.5">
-              <Label for="windows-key-seats">Seats</Label>
-              <Input
-                id="windows-key-seats"
-                :model-value="String(seats)"
-                class="w-28"
-                type="number"
-                :min="minSeats"
-                step="1"
-                :aria-invalid="!!seatsError || undefined"
-                @update:model-value="seats = $event"
-              />
-              <p v-if="seatsError" class="text-xs text-destructive">{{ seatsError }}</p>
-            </div>
-          </fieldset>
-        </form>
-      </DialogBody>
-
-      <DialogFooter>
-        <Button variant="outline" type="button" :disabled="saving" @click="setOpen(false)">
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          form="windows-key-form"
-          :disabled="saving || !valid"
-          data-testid="windows-key-submit"
-        >
-          {{ saving ? 'Saving…' : editing ? 'Save' : 'Add key' }}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+  <FormDialog
+    :open="open"
+    :title="editing ? 'Edit product key' : 'Add product key'"
+    :description="
+      editing
+        ? `Key ending in ${productKey?.key_suffix}.`
+        : 'Each seat licenses one Windows workspace for its lifetime.'
+    "
+    form-id="windows-key-form"
+    :saving="saving"
+    :can-submit="valid"
+    :submit-label="editing ? 'Save' : 'Add key'"
+    :error="error"
+    content-class="sm:max-w-md"
+    test-id="windows-key"
+    @update:open="emit('update:open', $event)"
+    @submit="submit"
+  >
+    <div v-if="!editing" class="space-y-1.5">
+      <Label for="windows-key-value">Product key</Label>
+      <Input
+        id="windows-key-value"
+        v-model="key"
+        type="password"
+        class="font-mono"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
+        :aria-invalid="!!keyError || undefined"
+      />
+      <p v-if="keyError" class="text-xs text-destructive">{{ keyError }}</p>
+      <p v-else class="text-xs text-muted-foreground">Encrypted and never shown again.</p>
+    </div>
+    <div class="space-y-1.5">
+      <Label for="windows-key-label">Label</Label>
+      <Input id="windows-key-label" v-model="label" maxlength="100" placeholder="Optional" />
+    </div>
+    <div class="space-y-1.5">
+      <Label for="windows-key-seats">Seats</Label>
+      <Input
+        id="windows-key-seats"
+        :model-value="String(seats)"
+        class="w-28"
+        type="number"
+        :min="minSeats"
+        step="1"
+        :aria-invalid="!!seatsError || undefined"
+        @update:model-value="seats = $event"
+      />
+      <p v-if="seatsError" class="text-xs text-destructive">{{ seatsError }}</p>
+    </div>
+  </FormDialog>
 </template>
