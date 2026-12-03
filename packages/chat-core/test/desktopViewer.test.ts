@@ -33,22 +33,22 @@ function transport(status: (intent: number) => DesktopStatus) {
   return {
     calls,
     port: {
-      start: vi.fn(async (_id: string, intent: DesktopViewerIntent) => {
+      start: vi.fn((_id: string, intent: DesktopViewerIntent) => {
         revision = intent.intent_revision;
         calls.push({ action: "start", intent });
-        return { task_id: "start" };
+        return Promise.resolve({ task_id: "start" });
       }),
-      stop: vi.fn(async (_id: string, intent: DesktopViewerIntent) => {
+      stop: vi.fn((_id: string, intent: DesktopViewerIntent) => {
         calls.push({ action: "stop", intent });
-        return { task_id: "stop" };
+        return Promise.resolve({ task_id: "stop" });
       }),
-      renew: vi.fn(async (_id: string, intent: DesktopViewerIntent) => {
+      renew: vi.fn((_id: string, intent: DesktopViewerIntent) => {
         calls.push({ action: "renew", intent });
-        return status(revision);
+        return Promise.resolve(status(revision));
       }),
-      status: vi.fn(async () => {
+      status: vi.fn(() => {
         calls.push({ action: "status" });
-        return status(revision);
+        return Promise.resolve(status(revision));
       }),
     },
   };
@@ -194,7 +194,7 @@ describe("desktop viewer coordinator", () => {
     await expect(coordinator.reconnect("ws", true)).resolves.toBe(true);
     expect(port.renew).toHaveBeenCalledTimes(1);
 
-    const start = vi.fn(async () => undefined);
+    const start = vi.fn(() => Promise.resolve());
     await expect(coordinator.reconnect("ws", false, start)).resolves.toBe(
       false,
     );

@@ -12,6 +12,7 @@
  */
 
 import type { components } from "./generated/openapi";
+import { nonEmpty } from "./text";
 
 export type DesktopViewerIntent =
   components["schemas"]["DesktopViewerIntentIn"];
@@ -50,41 +51,62 @@ function uuidFromHex(hex: string): string {
   ].join("-");
 }
 
+/** The parts of Web Crypto the id needs; either may be missing. */
+interface ViewerCrypto {
+  randomUUID?: () => string;
+  getRandomValues?: (array: Uint8Array) => Uint8Array;
+}
+
 /** RFC 4122 UUID. Safari and non-secure pages omit crypto.randomUUID. */
 export function createViewerClientId(): string {
-  const cryptoApi = (
-    globalThis as {
-      crypto?: {
-        randomUUID?: () => string;
-        getRandomValues?: (array: Uint8Array) => Uint8Array;
-      };
-    }
-  ).crypto;
+  const cryptoApi = (globalThis as { crypto?: ViewerCrypto }).crypto;
+  return (
+    randomUuid(cryptoApi) ??
+    uuidFromRandomBytes(cryptoApi) ??
+    uuidFromMathRandom()
+  );
+}
+
+function randomUuid(cryptoApi: ViewerCrypto | undefined): string | undefined {
   try {
     const uuid = cryptoApi?.randomUUID?.();
-    if (typeof uuid === "string" && UUID_RE.test(uuid)) return uuid;
+    return typeof uuid === "string" && UUID_RE.test(uuid) ? uuid : undefined;
   } catch {
     // randomUUID throws in some non-secure contexts; use getRandomValues.
+    return undefined;
   }
+}
+
+function uuidFromRandomBytes(
+  cryptoApi: ViewerCrypto | undefined,
+): string | undefined {
   try {
     const bytes = cryptoApi?.getRandomValues?.(new Uint8Array(16));
-    if (bytes?.length === 16) {
-      bytes[6] = (bytes[6]! & 0x0f) | 0x40;
-      bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-      const hex = Array.from(bytes, (byte) =>
-        byte.toString(16).padStart(2, "0"),
-      ).join("");
-      return uuidFromHex(hex);
-    }
+    if (bytes?.length !== 16) return undefined;
+    const hex = Array.from(bytes, (byte, index) =>
+      versionedByte(byte, index).toString(16).padStart(2, "0"),
+    ).join("");
+    return uuidFromHex(hex);
   } catch {
     // Fall through so module init never throws.
+    return undefined;
   }
+}
+
+/** A random byte with the RFC 4122 version 4 and variant bits set. */
+function versionedByte(byte: number, index: number): number {
+  if (index === 6) return (byte & 0x0f) | 0x40;
+  if (index === 8) return (byte & 0x3f) | 0x80;
+  return byte;
+}
+
+function uuidFromMathRandom(): string {
   const nibbles = Array.from({ length: 32 }, () =>
-    Math.floor(Math.random() * 16).toString(16),
+    Math.floor(Math.random() * 16),
   );
-  nibbles[12] = "4";
-  nibbles[16] = ((Number.parseInt(nibbles[16]!, 16) & 0x3) | 0x8).toString(16);
-  return uuidFromHex(nibbles.join(""));
+  nibbles[12] = 4;
+  nibbles[16] = ((nibbles[16] ?? 0) & 0x3) | 0x8;
+  return uuidFromHex(nibbles.map((nibble) => nibble.toString(16)).join(""));
 }
 
 const DESKTOP_RENEW_MS = 45_000;
@@ -214,82 +236,173 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Create the per-client registry of desktop viewer sessions. */
-export function createDesktopViewerCoordinator(
-  options: DesktopViewerCoordinatorOptions,
-): DesktopViewerCoordinator {
-  const { transport } = options;
-  const viewerClientId = options.viewerClientId ?? createViewerClientId();
-  const track = options.track ?? ((session: ViewerSession) => session);
-  const sessions = new Map<string, ViewerSession>();
-  const snapshots = new Map<string, DesktopViewerSnapshot>();
-  const listeners = new Map<string, Set<() => void>>();
-  const pendingNotifications = new Set<string>();
+function newSession(): ViewerSession {
+  return {
+    revision: 0,
+    epoch: null,
+    leaseState: "unknown",
+    wanted: false,
+    connecting: false,
+    error: null,
+    status: null,
+    owners: new Set(),
+    pending: null,
+    timer: null,
+    startupTimer: null,
+    observation: 0,
+    startupDeadline: 0,
+    startAttempts: 0,
+    release: null,
+  };
+}
 
-  function notify(workspaceId: string): void {
-    snapshots.delete(workspaceId);
-    if (pendingNotifications.has(workspaceId)) return;
-    pendingNotifications.add(workspaceId);
+/** A failed startup with no request left that could confirm it. */
+function hasStartupFailed(current: ViewerSession): boolean {
+  return Boolean(
+    current.startupDeadline && !current.connecting && current.error,
+  );
+}
+
+/**
+ * The proxy route of this client's wanted desktop while one is reported for
+ * its revision (or for no revision).
+ */
+function routeOf(current: ViewerSession): string | null {
+  const { status } = current;
+  if (!current.wanted || hasStartupFailed(current) || !status?.active)
+    return null;
+  const revision = status.revision ?? null;
+  return revision === null || revision === current.revision
+    ? (nonEmpty(status.proxy_url) ?? null)
+    : null;
+}
+
+function cancelTimer(current: ViewerSession): void {
+  if (current.timer !== null) clearTimeout(current.timer);
+  current.timer = null;
+}
+
+function cancelStartupTimer(current: ViewerSession): void {
+  if (current.startupTimer !== null) clearTimeout(current.startupTimer);
+  current.startupTimer = null;
+}
+
+function isCurrent(current: ViewerSession, revision: number): boolean {
+  return (
+    current.wanted && current.owners.size > 0 && current.revision === revision
+  );
+}
+
+/** The intent of `revision` was given up and nothing newer is wanted. */
+function stillReleased(current: ViewerSession, revision: number): boolean {
+  return current.revision === revision && !current.wanted;
+}
+
+function startupExpired(current: ViewerSession): boolean {
+  return (
+    Boolean(current.startupDeadline) && Date.now() >= current.startupDeadline
+  );
+}
+
+function failStartup(current: ViewerSession): void {
+  cancelTimer(current);
+  cancelStartupTimer(current);
+  current.pending = null;
+  current.observation += 1;
+  current.connecting = false;
+  current.error =
+    "Desktop startup could not be confirmed. Close and try again.";
+}
+
+function scheduleStartupDeadline(
+  current: ViewerSession,
+  revision: number,
+): void {
+  cancelStartupTimer(current);
+  const delay = Math.max(0, current.startupDeadline - Date.now());
+  current.startupTimer = setTimeout(() => {
+    current.startupTimer = null;
+    if (!isCurrent(current, revision) || !current.startupDeadline) return;
+    failStartup(current);
+  }, delay);
+}
+
+/** Bound the readiness poll of a held intent by a fresh startup deadline. */
+function startReadinessDeadline(
+  current: ViewerSession,
+  revision: number,
+): void {
+  current.startupDeadline = Date.now() + DESKTOP_STARTUP_MS;
+  scheduleStartupDeadline(current, revision);
+}
+
+/** A status showed the intent ended or was replaced: start it again. */
+const RECOVER = Symbol("recover");
+
+/** One status observation of a session and the request it belongs to. */
+interface Observation {
+  workspaceId: string;
+  current: ViewerSession;
+  revision: number;
+  wanted: boolean;
+  id: number;
+}
+
+/** What a status report changed in the session. */
+interface StatusChange {
+  wasReady: boolean;
+  epochChanged: boolean;
+  state: DesktopStatus["viewer_lease_state"];
+  remoteRevision: number | null;
+}
+
+/** The per-client registry of desktop viewer sessions. */
+class DesktopViewerRegistry {
+  readonly viewerClientId: string;
+  private readonly transport: DesktopViewerTransport;
+  private readonly track: (session: ViewerSession) => ViewerSession;
+  private readonly sessions = new Map<string, ViewerSession>();
+  private readonly snapshots = new Map<string, DesktopViewerSnapshot>();
+  private readonly listeners = new Map<string, Set<() => void>>();
+  private readonly pendingNotifications = new Set<string>();
+
+  constructor(options: DesktopViewerCoordinatorOptions) {
+    this.transport = options.transport;
+    this.viewerClientId = options.viewerClientId ?? createViewerClientId();
+    this.track = options.track ?? ((session: ViewerSession) => session);
+  }
+
+  private notify(workspaceId: string): void {
+    this.snapshots.delete(workspaceId);
+    if (this.pendingNotifications.has(workspaceId)) return;
+    this.pendingNotifications.add(workspaceId);
     queueMicrotask(() => {
-      pendingNotifications.delete(workspaceId);
-      for (const listener of [...(listeners.get(workspaceId) ?? [])])
+      this.pendingNotifications.delete(workspaceId);
+      for (const listener of [...(this.listeners.get(workspaceId) ?? [])])
         listener();
     });
   }
 
-  function session(workspaceId: string): ViewerSession {
-    let existing = sessions.get(workspaceId);
-    if (!existing) {
-      const record: ViewerSession = {
-        revision: 0,
-        epoch: null,
-        leaseState: "unknown",
-        wanted: false,
-        connecting: false,
-        error: null,
-        status: null,
-        owners: new Set(),
-        pending: null,
-        timer: null,
-        startupTimer: null,
-        observation: 0,
-        startupDeadline: 0,
-        startAttempts: 0,
-        release: null,
-      };
-      const observed = new Proxy(record, {
-        set(target, key, value) {
-          const changed = !Object.is(
-            (target as unknown as Record<PropertyKey, unknown>)[key],
-            value,
-          );
-          (target as unknown as Record<PropertyKey, unknown>)[key] = value;
-          if (changed) notify(workspaceId);
-          return true;
-        },
-      });
-      existing = track(observed);
-      sessions.set(workspaceId, existing);
-    }
-    return existing;
+  session(workspaceId: string): ViewerSession {
+    const existing = this.sessions.get(workspaceId);
+    if (existing) return existing;
+    const observed = new Proxy(newSession(), {
+      set: (target, key, value) => {
+        const changed = !Object.is(Reflect.get(target, key), value);
+        Reflect.set(target, key, value);
+        if (changed) this.notify(workspaceId);
+        return true;
+      },
+    });
+    const tracked = this.track(observed);
+    this.sessions.set(workspaceId, tracked);
+    return tracked;
   }
 
-  function snapshot(workspaceId: string): DesktopViewerSnapshot {
-    const cached = snapshots.get(workspaceId);
+  snapshot(workspaceId: string): DesktopViewerSnapshot {
+    const cached = this.snapshots.get(workspaceId);
     if (cached) return cached;
-    const current = session(workspaceId);
-    const startupFailed = Boolean(
-      current.startupDeadline && !current.connecting && current.error,
-    );
-    const observedRevision = current.status?.revision ?? null;
-    const route =
-      current.wanted &&
-      !startupFailed &&
-      current.status?.active &&
-      current.status.proxy_url &&
-      (observedRevision === null || observedRevision === current.revision)
-        ? current.status.proxy_url
-        : null;
+    const current = this.session(workspaceId);
     const next: DesktopViewerSnapshot = Object.freeze({
       revision: current.revision,
       epoch: current.epoch,
@@ -299,52 +412,38 @@ export function createDesktopViewerCoordinator(
       error: current.error,
       status: current.status ? Object.freeze({ ...current.status }) : null,
       ready: current.wanted && isReady(current),
-      startupFailed,
-      route,
+      startupFailed: hasStartupFailed(current),
+      route: routeOf(current),
     });
-    snapshots.set(workspaceId, next);
+    this.snapshots.set(workspaceId, next);
     return next;
   }
 
-  function subscribe(workspaceId: string, listener: () => void): () => void {
-    let set = listeners.get(workspaceId);
-    if (!set) listeners.set(workspaceId, (set = new Set()));
+  subscribe(workspaceId: string, listener: () => void): () => void {
+    const set = this.listeners.get(workspaceId) ?? new Set();
+    this.listeners.set(workspaceId, set);
     set.add(listener);
     return () => {
       set.delete(listener);
-      if (set.size === 0) listeners.delete(workspaceId);
+      if (set.size === 0) this.listeners.delete(workspaceId);
     };
   }
 
-  function intentOf(current: ViewerSession): DesktopViewerIntent {
+  private intentOf(current: ViewerSession): DesktopViewerIntent {
     return {
-      viewer_client_id: viewerClientId,
+      viewer_client_id: this.viewerClientId,
       intent_revision: current.revision,
     };
   }
 
-  function intent(workspaceId: string): DesktopViewerIntent | null {
-    const current = session(workspaceId);
-    return current.wanted && current.revision > 0 ? intentOf(current) : null;
+  intent(workspaceId: string): DesktopViewerIntent | null {
+    const current = this.session(workspaceId);
+    return current.wanted && current.revision > 0
+      ? this.intentOf(current)
+      : null;
   }
 
-  function cancelTimer(current: ViewerSession): void {
-    if (current.timer !== null) clearTimeout(current.timer);
-    current.timer = null;
-  }
-
-  function cancelStartupTimer(current: ViewerSession): void {
-    if (current.startupTimer !== null) clearTimeout(current.startupTimer);
-    current.startupTimer = null;
-  }
-
-  function isCurrent(current: ViewerSession, revision: number): boolean {
-    return (
-      current.wanted && current.owners.size > 0 && current.revision === revision
-    );
-  }
-
-  function schedule(
+  private schedule(
     workspaceId: string,
     current: ViewerSession,
     delay: number,
@@ -354,59 +453,38 @@ export function createDesktopViewerCoordinator(
     if (!isCurrent(current, current.revision)) return;
     current.timer = setTimeout(() => {
       current.timer = null;
-      void refresh(workspaceId, renew);
+      void this.refresh(workspaceId, renew);
     }, delay);
   }
 
-  function scheduleStartupDeadline(
-    current: ViewerSession,
-    revision: number,
-  ): void {
-    cancelStartupTimer(current);
-    const delay = Math.max(0, current.startupDeadline - Date.now());
-    current.startupTimer = setTimeout(() => {
-      current.startupTimer = null;
-      if (!isCurrent(current, revision) || !current.startupDeadline) return;
-      failStartup(current);
-    }, delay);
-  }
-
-  function failStartup(current: ViewerSession): void {
-    cancelTimer(current);
-    cancelStartupTimer(current);
-    current.pending = null;
-    current.observation += 1;
-    current.connecting = false;
-    current.error =
-      "Desktop startup could not be confirmed. Close and try again.";
-  }
-
-  function refresh(
-    workspaceId: string,
-    renew = false,
-  ): Promise<DesktopStatus | null> {
-    const current = session(workspaceId);
-    return observe(
-      workspaceId,
-      current,
-      current.revision,
-      current.wanted,
+  refresh(workspaceId: string, renew = false): Promise<DesktopStatus | null> {
+    const current = this.session(workspaceId);
+    return this.observe(
+      {
+        workspaceId,
+        current,
+        revision: current.revision,
+        wanted: current.wanted,
+        id: ++current.observation,
+      },
       renew,
     );
   }
 
-  async function observe(
-    workspaceId: string,
-    current: ViewerSession,
-    revision: number,
-    wanted: boolean,
+  private isLatest(observation: Observation): boolean {
+    const { current } = observation;
+    return (
+      current.observation === observation.id &&
+      current.revision === observation.revision &&
+      current.wanted === observation.wanted
+    );
+  }
+
+  private async observe(
+    observation: Observation,
     renew: boolean,
   ): Promise<DesktopStatus | null> {
-    const observation = ++current.observation;
-    const isLatest = () =>
-      current.observation === observation &&
-      current.revision === revision &&
-      current.wanted === wanted;
+    const { workspaceId, current, revision } = observation;
     try {
       if (
         renew &&
@@ -416,124 +494,99 @@ export function createDesktopViewerCoordinator(
         // Renew is only allowed for a confirmed existing intent. Failed renewal
         // is followed by status, not by an implicit start.
         await withDesktopRequest((signal) =>
-          transport.renew(workspaceId, intentOf(current), signal),
+          this.transport.renew(workspaceId, this.intentOf(current), signal),
         ).catch(() => undefined);
-        if (!isLatest()) return null;
+        if (!this.isLatest(observation)) return null;
       }
       const status = await withDesktopRequest((signal) =>
-        transport.status(workspaceId, viewerClientId, signal),
+        this.transport.status(workspaceId, this.viewerClientId, signal),
       );
-      if (!isLatest()) return null;
-      if (current.startupDeadline && Date.now() >= current.startupDeadline) {
-        failStartup(current);
-        return null;
-      }
-      const wasReady = isReady(current);
-      current.status = status;
-      const remoteRevision = status.revision;
-      const state = status.viewer_lease_state;
-      const epochChanged = Boolean(
-        current.epoch && status.epoch && current.epoch !== status.epoch,
-      );
-      current.epoch = status.epoch ?? null;
-      if (remoteRevision !== null && remoteRevision > current.revision) {
-        current.revision = remoteRevision;
-      }
-      // A global active/viewer_held summary is explicitly not our membership.
-      current.leaseState = remoteRevision === revision ? state : "unknown";
-      if (!isCurrent(current, current.revision)) {
-        if (!current.wanted && current.revision === revision) {
-          current.status = null;
-          current.leaseState = "released";
-        }
-        return status;
-      }
-      const terminal = ["expired", "released"].includes(state);
-      const olderEnded =
-        remoteRevision !== null && remoteRevision < revision && terminal;
-      // A 202 start is only dispatch acknowledgement. It may have been rejected
-      // while the previous revision was closing. Retry only after its terminal
-      // tombstone is conclusively observed, with a newer revision and a bound.
-      if (
-        epochChanged ||
-        olderEnded ||
-        ["expired", "released"].includes(current.leaseState)
-      ) {
-        current.pending = null;
-        current.leaseState = "unknown";
-        await acquire(workspaceId, true);
-        // Recovery can replace an expired response with a fresh status snapshot.
-        return current.status;
-      }
-      if (!isReady(current) && state === "held" && wasReady) {
-        // A route can disappear after startup. Re-observe promptly without
-        // reacquiring the already-held viewer intent.
-        current.startupDeadline = Date.now() + DESKTOP_STARTUP_MS;
-        current.startAttempts = 0;
-        scheduleStartupDeadline(current, revision);
-      } else if (
-        !isReady(current) &&
-        state === "held" &&
-        !current.startupDeadline
-      ) {
-        // Preserve the bounded readiness poll even when this client begins
-        // observing an intent that is already held.
-        current.startupDeadline = Date.now() + DESKTOP_STARTUP_MS;
-        scheduleStartupDeadline(current, revision);
-      }
-      current.connecting = current.startupDeadline
-        ? !isReady(current)
-        : current.leaseState !== "held";
-      if (isReady(current)) {
-        current.startupDeadline = 0;
-        current.startAttempts = 0;
-        cancelStartupTimer(current);
-      }
-      if (isReady(current)) current.error = null;
-      if (current.connecting) {
-        // Routing can lag durable lease ownership. Poll status only until both
-        // are ready; do not renew the lease on each readiness observation.
-        schedule(workspaceId, current, POLL_MS);
-      } else {
-        current.error = null;
-        schedule(workspaceId, current, DESKTOP_RENEW_MS, true);
-      }
-      return status;
-    } catch (error) {
-      if (!isLatest() || !isCurrent(current, revision)) return null;
-      if (current.startupDeadline && Date.now() >= current.startupDeadline) {
-        failStartup(current);
-        return null;
-      }
-      current.error = messageOf(error);
-      // An outage is not confirmation of this client's lease. Observe promptly while starting.
+      if (!this.isLatest(observation)) return null;
+      const outcome = this.applyStatus(observation, status);
+      if (outcome !== RECOVER) return outcome;
+      current.pending = null;
       current.leaseState = "unknown";
-      schedule(
-        workspaceId,
-        current,
-        current.startupDeadline ? STARTUP_OBSERVE_MS : DESKTOP_RENEW_MS,
-        !current.startupDeadline,
-      );
+      await this.acquire(workspaceId, true);
+      // Recovery can replace an expired response with a fresh status snapshot.
+      return current.status;
+    } catch (error) {
+      this.observationFailed(observation, error);
       return null;
     }
   }
 
-  function cancelDeferredRelease(current: ViewerSession): void {
-    const release = current.release;
-    if (!release) return;
-    current.release = null;
-    clearTimeout(release.timer);
-    release.resolve(true);
+  /** Take a reported status and poll on; RECOVER asks to start again. */
+  private applyStatus(
+    observation: Observation,
+    status: DesktopStatus,
+  ): DesktopStatus | null | typeof RECOVER {
+    const { workspaceId, current, revision } = observation;
+    if (startupExpired(current)) {
+      failStartup(current);
+      return null;
+    }
+    const change = recordStatus(current, status, revision);
+    if (!isCurrent(current, current.revision)) {
+      if (stillReleased(current, revision)) {
+        current.status = null;
+        current.leaseState = "released";
+      }
+      return status;
+    }
+    if (needsRecovery(current, change, revision)) return RECOVER;
+    watchReadiness(current, change, revision);
+    this.settle(workspaceId, current);
+    return status;
   }
 
-  function retain(workspaceId: string, owner: object): void {
-    const current = session(workspaceId);
+  /** Connecting polls status until the route is ready; held renews later. */
+  private settle(workspaceId: string, current: ViewerSession): void {
+    current.connecting = current.startupDeadline
+      ? !isReady(current)
+      : current.leaseState !== "held";
+    if (isReady(current)) {
+      current.startupDeadline = 0;
+      current.startAttempts = 0;
+      cancelStartupTimer(current);
+      current.error = null;
+    }
+    if (current.connecting) {
+      // Routing can lag durable lease ownership. Poll status only until both
+      // are ready; do not renew the lease on each readiness observation.
+      this.schedule(workspaceId, current, POLL_MS);
+    } else {
+      current.error = null;
+      this.schedule(workspaceId, current, DESKTOP_RENEW_MS, true);
+    }
+  }
+
+  private observationFailed(observation: Observation, error: unknown): void {
+    const { workspaceId, current, revision } = observation;
+    if (!this.isLatest(observation) || !isCurrent(current, revision)) return;
+    if (startupExpired(current)) {
+      failStartup(current);
+      return;
+    }
+    current.error = messageOf(error);
+    // An outage is not confirmation of this client's lease. Observe promptly while starting.
+    current.leaseState = "unknown";
+    const starting = Boolean(current.startupDeadline);
+    this.schedule(
+      workspaceId,
+      current,
+      starting ? STARTUP_OBSERVE_MS : DESKTOP_RENEW_MS,
+      !starting,
+    );
+  }
+
+  retain(workspaceId: string, owner: object): void {
+    const current = this.session(workspaceId);
     cancelDeferredRelease(current);
     current.owners.add(owner);
   }
 
-  function acquire(workspaceId: string, recovery = false): Promise<void> {
-    const current = session(workspaceId);
+  acquire(workspaceId: string, recovery = false): Promise<void> {
+    const current = this.session(workspaceId);
     if (current.owners.size === 0) return Promise.resolve();
     if (current.pending) return current.pending;
     if (current.wanted && isReady(current)) return Promise.resolve();
@@ -544,83 +597,72 @@ export function createDesktopViewerCoordinator(
     }
     if (
       current.startAttempts >= MAX_START_ATTEMPTS ||
-      Date.now() >= current.startupDeadline
+      startupExpired(current)
     ) {
       failStartup(current);
       return Promise.resolve();
     }
-    current.startAttempts += 1;
-    current.observation += 1;
-    current.revision += 1;
-    const revision = current.revision;
-    current.wanted = true;
-    current.connecting = true;
-    current.leaseState = "unknown";
-    current.error = null;
-    scheduleStartupDeadline(current, revision);
-    const payload = intentOf(current);
-    const request = (async () => {
-      try {
-        await withDesktopRequest((signal) =>
-          transport.start(workspaceId, payload, signal),
-        );
-        if (!isCurrent(current, revision)) return;
-        await refresh(workspaceId);
-      } catch (error) {
-        if (!isCurrent(current, revision)) return;
-        if (current.startupDeadline && Date.now() >= current.startupDeadline) {
-          failStartup(current);
-        } else {
-          current.error = messageOf(error);
-          // The POST may have reached the runner. Preserve intent and observe only.
-          schedule(workspaceId, current, STARTUP_OBSERVE_MS);
-        }
-      } finally {
-        if (current.revision === revision) current.pending = null;
-      }
-    })();
+    const revision = beginIntent(current);
+    const request = this.start(workspaceId, current, revision);
     current.pending = request;
     return request;
   }
 
-  async function close(workspaceId: string): Promise<boolean> {
-    const current = session(workspaceId);
+  /** Send the start of `revision` and observe it. */
+  private async start(
+    workspaceId: string,
+    current: ViewerSession,
+    revision: number,
+  ): Promise<void> {
+    const payload = this.intentOf(current);
+    try {
+      await withDesktopRequest((signal) =>
+        this.transport.start(workspaceId, payload, signal),
+      );
+      if (!isCurrent(current, revision)) return;
+      await this.refresh(workspaceId);
+    } catch (error) {
+      if (!isCurrent(current, revision)) return;
+      if (startupExpired(current)) {
+        failStartup(current);
+      } else {
+        current.error = messageOf(error);
+        // The POST may have reached the runner. Preserve intent and observe only.
+        this.schedule(workspaceId, current, STARTUP_OBSERVE_MS);
+      }
+    } finally {
+      if (current.revision === revision) current.pending = null;
+    }
+  }
+
+  async close(workspaceId: string): Promise<boolean> {
+    const current = this.session(workspaceId);
     cancelDeferredRelease(current);
     if (!current.wanted) return true;
-    const payload = intentOf(current);
-    current.wanted = false;
-    current.status = null;
-    current.connecting = false;
-    current.leaseState = "released";
-    current.pending = null;
-    current.observation += 1;
-    current.startupDeadline = 0;
-    cancelTimer(current);
-    cancelStartupTimer(current);
+    const payload = this.intentOf(current);
+    endIntent(current);
     try {
-      await transport.stop(workspaceId, payload);
-      if (current.revision === payload.intent_revision && !current.wanted) {
-        await refresh(workspaceId);
+      await this.transport.stop(workspaceId, payload);
+      if (stillReleased(current, payload.intent_revision)) {
+        await this.refresh(workspaceId);
       }
       return true;
     } catch (error) {
-      if (current.revision !== payload.intent_revision || current.wanted)
-        return false;
+      if (!stillReleased(current, payload.intent_revision)) return false;
       current.error = messageOf(error);
       // Retry the same tombstone during outages, never a newer intent.
       current.timer = setTimeout(() => {
         current.timer = null;
-        if (current.revision !== payload.intent_revision || current.wanted)
-          return;
+        if (!stillReleased(current, payload.intent_revision)) return;
         current.wanted = true;
-        void close(workspaceId);
+        void this.close(workspaceId);
       }, DESKTOP_RENEW_MS);
       return false;
     }
   }
 
-  function release(workspaceId: string, owner: object): Promise<boolean> {
-    const current = session(workspaceId);
+  release(workspaceId: string, owner: object): Promise<boolean> {
+    const current = this.session(workspaceId);
     current.owners.delete(owner);
     if (current.owners.size > 0 || !current.wanted)
       return Promise.resolve(true);
@@ -632,38 +674,150 @@ export function createDesktopViewerCoordinator(
           resolve(true);
           return;
         }
-        void close(workspaceId).then(resolve);
+        void this.close(workspaceId).then(resolve);
       }, RELEASE_GRACE_MS);
       current.release = { timer, resolve };
     });
   }
 
-  async function reconnect(
+  async reconnect(
     workspaceId: string,
     viewerMounted: boolean,
-    start: () => Promise<void> = () => acquire(workspaceId),
+    start: () => Promise<void> = () => this.acquire(workspaceId),
   ): Promise<boolean> {
     if (!viewerMounted) {
       // Recovery restores only a still-wanted intent; never restart a
       // desktop this client stopped (or never asked for) once its route ends.
-      if (session(workspaceId).wanted) await start();
+      if (this.session(workspaceId).wanted) await start();
       return false;
     }
-    const status = await refresh(workspaceId, true);
+    const status = await this.refresh(workspaceId, true);
     return Boolean(status?.active && status.proxy_url);
   }
+}
 
+/**
+ * Record a status report. A global active/viewer_held summary is explicitly
+ * not this client's membership: the lease state counts only for `revision`.
+ */
+function recordStatus(
+  current: ViewerSession,
+  status: DesktopStatus,
+  revision: number,
+): StatusChange {
+  const wasReady = isReady(current);
+  current.status = status;
+  const remoteRevision = status.revision;
+  const state = status.viewer_lease_state;
+  const epochChanged = Boolean(
+    current.epoch && status.epoch && current.epoch !== status.epoch,
+  );
+  current.epoch = status.epoch ?? null;
+  if (remoteRevision !== null && remoteRevision > current.revision) {
+    current.revision = remoteRevision;
+  }
+  current.leaseState = remoteRevision === revision ? state : "unknown";
+  return { wasReady, epochChanged, state, remoteRevision };
+}
+
+const ENDED_STATES = ["expired", "released"];
+
+/**
+ * A 202 start is only dispatch acknowledgement. It may have been rejected
+ * while the previous revision was closing. Retry only after its terminal
+ * tombstone is conclusively observed, with a newer revision and a bound.
+ */
+function needsRecovery(
+  current: ViewerSession,
+  change: StatusChange,
+  revision: number,
+): boolean {
+  const { remoteRevision } = change;
+  const olderEnded =
+    remoteRevision !== null &&
+    remoteRevision < revision &&
+    ENDED_STATES.includes(change.state);
+  return (
+    change.epochChanged ||
+    olderEnded ||
+    ENDED_STATES.includes(current.leaseState)
+  );
+}
+
+/** A held intent without a ready route gets a bounded readiness poll. */
+function watchReadiness(
+  current: ViewerSession,
+  change: StatusChange,
+  revision: number,
+): void {
+  if (isReady(current) || change.state !== "held") return;
+  if (change.wasReady) {
+    // A route can disappear after startup. Re-observe promptly without
+    // reacquiring the already-held viewer intent.
+    current.startAttempts = 0;
+    startReadinessDeadline(current, revision);
+  } else if (!current.startupDeadline) {
+    // Preserve the bounded readiness poll even when this client begins
+    // observing an intent that is already held.
+    startReadinessDeadline(current, revision);
+  }
+}
+
+/** Ask for the next revision of the intent; returns it. */
+function beginIntent(current: ViewerSession): number {
+  current.startAttempts += 1;
+  current.observation += 1;
+  current.revision += 1;
+  current.wanted = true;
+  current.connecting = true;
+  current.leaseState = "unknown";
+  current.error = null;
+  scheduleStartupDeadline(current, current.revision);
+  return current.revision;
+}
+
+/** Give the intent up locally; the tombstone is sent afterwards. */
+function endIntent(current: ViewerSession): void {
+  current.wanted = false;
+  current.status = null;
+  current.connecting = false;
+  current.leaseState = "released";
+  current.pending = null;
+  current.observation += 1;
+  current.startupDeadline = 0;
+  cancelTimer(current);
+  cancelStartupTimer(current);
+}
+
+function cancelDeferredRelease(current: ViewerSession): void {
+  const release = current.release;
+  if (!release) return;
+  current.release = null;
+  clearTimeout(release.timer);
+  release.resolve(true);
+}
+
+/** Create the per-client registry of desktop viewer sessions. */
+export function createDesktopViewerCoordinator(
+  options: DesktopViewerCoordinatorOptions,
+): DesktopViewerCoordinator {
+  const registry = new DesktopViewerRegistry(options);
+  // Plain functions: adapters export them on their own.
   return {
-    viewerClientId,
-    session,
-    snapshot,
-    subscribe,
-    intent,
-    refresh,
-    retain,
-    acquire,
-    close,
-    release,
-    reconnect,
+    viewerClientId: registry.viewerClientId,
+    session: (workspaceId) => registry.session(workspaceId),
+    snapshot: (workspaceId) => registry.snapshot(workspaceId),
+    subscribe: (workspaceId, listener) =>
+      registry.subscribe(workspaceId, listener),
+    intent: (workspaceId) => registry.intent(workspaceId),
+    refresh: (workspaceId, renew) => registry.refresh(workspaceId, renew),
+    retain: (workspaceId, owner) => {
+      registry.retain(workspaceId, owner);
+    },
+    acquire: (workspaceId, recovery) => registry.acquire(workspaceId, recovery),
+    close: (workspaceId) => registry.close(workspaceId),
+    release: (workspaceId, owner) => registry.release(workspaceId, owner),
+    reconnect: (workspaceId, viewerMounted, start) =>
+      registry.reconnect(workspaceId, viewerMounted, start),
   };
 }
