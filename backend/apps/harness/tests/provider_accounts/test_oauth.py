@@ -6,8 +6,8 @@ import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.provider_accounts import ProviderOAuthFlow
 from apps.harness.provider_accounts.oauth import ProviderOAuthService
 from apps.harness.provider_accounts.service import ProviderAccountService
@@ -25,16 +25,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture
 def oauth_users(organization):
     """Create independent users with active org memberships."""
-    users = get_user_model()
-    admin = users.objects.create_user(
-        email=f"oa-{uuid.uuid4().hex[:8]}@example.com", password="x"
-    )
-    member = users.objects.create_user(
-        email=f"om-{uuid.uuid4().hex[:8]}@example.com", password="x"
-    )
-    other = users.objects.create_user(
-        email=f"oo-{uuid.uuid4().hex[:8]}@example.com", password="x"
-    )
+    admin = create_user(email=f"oa-{uuid.uuid4().hex[:8]}@example.com", password="x")
+    member = create_user(email=f"om-{uuid.uuid4().hex[:8]}@example.com", password="x")
+    other = create_user(email=f"oo-{uuid.uuid4().hex[:8]}@example.com", password="x")
     Membership.objects.create(
         user=admin, organization=organization, role=MembershipRole.ADMIN
     )
@@ -135,6 +128,9 @@ async def test_poll_claims_are_independent_and_cancellation_wins(oauth_users):
     assert state == "claimed"
     second, state = ProviderOAuthRepository.claim(b["flow_id"], org.id, member.id)
     assert state == "claimed"
+    assert first is not None
+    assert first.poll_token is not None
+    assert second is not None
     assert (
         ProviderOAuthRepository.claim(a["flow_id"], org.id, member.id)[1] == "polling"
     )
@@ -167,11 +163,14 @@ async def test_poll_recovery_fences_old_generation(oauth_users):
     ):
         result = await service.start(organization_id=org.id, user=member)
     old, _ = ProviderOAuthRepository.claim(result["flow_id"], org.id, member.id)
+    assert old is not None
+    assert old.poll_token is not None
     ProviderOAuthFlow.objects.filter(id=old.id).update(
         updated_at=timezone.now() - timedelta(seconds=121)
     )
     current, state = ProviderOAuthRepository.claim(old.id, org.id, member.id)
     assert state == "claimed"
+    assert current is not None
     assert current.poll_token != old.poll_token
     assert not service._complete(
         old.id, org.id, member, {"access": "late"}, old.poll_token

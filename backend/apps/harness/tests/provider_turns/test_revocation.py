@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage
 from apps.harness.provider_accounts.service import ProviderAccountService
@@ -23,10 +23,10 @@ def test_membership_delete_revokes_only_that_members_shared_account_turn(
 
     organization = harness_workspace.runner.organization
     member = harness_workspace.created_by
-    admin = get_user_model().objects.create_user(
+    admin = create_user(
         email=f"revocation-admin-{uuid.uuid4().hex[:8]}@example.test", password="secret"
     )
-    outsider = get_user_model().objects.create_user(
+    outsider = create_user(
         email=f"revocation-outsider-{uuid.uuid4().hex[:8]}@example.test",
         password="secret",
     )
@@ -152,7 +152,7 @@ def test_user_delete_uses_fence_and_revokes_before_account_cascade(
     from apps.harness.provider_turns import revocation
     from apps.harness.repositories.provider_turns import ProviderTurnRepository
 
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email=f"owner-revocation-{uuid.uuid4().hex[:8]}@example.test", password="secret"
     )
     Membership.objects.create(

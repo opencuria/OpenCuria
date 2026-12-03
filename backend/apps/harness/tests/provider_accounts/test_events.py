@@ -25,7 +25,9 @@ async def test_revocation_from_another_thread_wakes_only_matching_listeners() ->
         register_revocation_listener(
             [str(identifier)], loop=asyncio.get_running_loop(), event=event
         )
-        for identifier, event in zip((account_id, account_id, other_id), events)
+        for identifier, event in zip(
+            (account_id, account_id, other_id), events, strict=True
+        )
     ]
     try:
         await asyncio.to_thread(notify_account_revoked, account_id)
@@ -34,7 +36,7 @@ async def test_revocation_from_another_thread_wakes_only_matching_listeners() ->
         )
         assert not events[2].is_set()
     finally:
-        for identifiers, event in zip(watched, events):
+        for identifiers, event in zip(watched, events, strict=True):
             unregister_revocation_listener(identifiers, event=event)
 
 
@@ -95,24 +97,26 @@ def test_account_mutation_notifies_only_after_commit(
     event = asyncio.Event()
     watched = register_revocation_listener([str(account.id)], loop=loop, event=event)
     try:
-        with django_capture_on_commit_callbacks(execute=True) as callbacks:
-            with transaction.atomic():
-                if mutation == "delete":
-                    service.delete_account(
-                        organization.id, provider_account_user.id, account.id
-                    )
-                else:
-                    service.save_account(
-                        organization_id=organization.id,
-                        user=provider_account_user,
-                        provider="openrouter",
-                        account_id=account.id,
-                        payload={"shared": False},
-                    )
-                loop.run_until_complete(asyncio.sleep(0))
-                assert not event.is_set()
-                if rollback:
-                    transaction.set_rollback(True)
+        with (
+            django_capture_on_commit_callbacks(execute=True) as callbacks,
+            transaction.atomic(),
+        ):
+            if mutation == "delete":
+                service.delete_account(
+                    organization.id, provider_account_user.id, account.id
+                )
+            else:
+                service.save_account(
+                    organization_id=organization.id,
+                    user=provider_account_user,
+                    provider="openrouter",
+                    account_id=account.id,
+                    payload={"shared": False},
+                )
+            loop.run_until_complete(asyncio.sleep(0))
+            assert not event.is_set()
+            if rollback:
+                transaction.set_rollback(True)
         loop.run_until_complete(asyncio.sleep(0))
         assert len(callbacks) == (0 if rollback else 1)
         assert event.is_set() is (not rollback)

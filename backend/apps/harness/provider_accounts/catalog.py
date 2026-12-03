@@ -10,13 +10,13 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import replace
-from typing import Any
 
-import httpx
 import structlog
 
+from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.providers import models_catalog as provider_catalog
 from apps.harness.providers.bedrock_converse import DEFAULT_REGION
+from apps.harness.providers.egress import SyncHttpClient
 from apps.harness.providers.models_catalog import ProviderModel
 from apps.harness.providers.openrouter import DEFAULT_BASE_URL
 
@@ -78,9 +78,9 @@ def _namespace_openrouter_model(model: ProviderModel) -> ProviderModel:
 
 
 def _fetch_openrouter_catalog_for_connection(
-    connection: Any,
+    connection: ProviderConnection,
     *,
-    client: httpx.Client | None = None,
+    client: SyncHttpClient | None = None,
 ) -> list[ProviderModel]:
     credentials = ProviderAccountService().get_credentials(connection)
     api_key = str(credentials.get("api_key", "") or "")
@@ -100,12 +100,12 @@ def selected_catalog_connections(
     organization_id: uuid.UUID,
     user_id: int,
     account_ids: dict[str, str] | None,
-) -> list[Any]:
+) -> list[ProviderConnection]:
     """Resolve and authorize account identities before consulting a model cache."""
     service = ProviderAccountService()
     if account_ids is None:
         return list(service.selected_accounts(organization_id, user_id).values())
-    connections = []
+    connections: list[ProviderConnection] = []
     for provider, account_id in account_ids.items():
         account = service.get_account(organization_id, user_id, account_id)
         if account.provider != provider:
@@ -114,7 +114,9 @@ def selected_catalog_connections(
     return connections
 
 
-def catalog_cache_key(organization_id: uuid.UUID, connections: list[Any]) -> str:
+def catalog_cache_key(
+    organization_id: uuid.UUID, connections: list[ProviderConnection]
+) -> str:
     """Include account/config revision so other workers cannot serve stale data."""
     identities = sorted(
         f"{row.provider}={row.id}@{row.updated_at.isoformat()}" for row in connections
@@ -123,7 +125,7 @@ def catalog_cache_key(organization_id: uuid.UUID, connections: list[Any]) -> str
 
 
 def get_cached_account_catalog(
-    organization_id: uuid.UUID, connections: list[Any]
+    organization_id: uuid.UUID, connections: list[ProviderConnection]
 ) -> list[ProviderModel] | None:
     """Read model limits without doing provider network I/O during resolution."""
     return _catalog_cache.get(catalog_cache_key(organization_id, connections))
@@ -133,7 +135,7 @@ def list_merged_provider_models(
     *,
     organization_id: uuid.UUID,
     user_id: int,
-    client: httpx.Client | None = None,
+    client: SyncHttpClient | None = None,
     force_refresh: bool = False,
     account_ids: dict[str, str] | None = None,
 ) -> list[ProviderModel]:

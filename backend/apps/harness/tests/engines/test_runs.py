@@ -8,9 +8,9 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from apps.accounts.tests.factories import create_user
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.runs import HarnessRunService, RunOwnership
 from apps.harness.models.engine_runs import HarnessRunStatus
@@ -61,7 +61,7 @@ def _make_attempt(harness_workspace, *, user=None, harness_id="claude"):
 
 
 def test_attempt_persists_owner_association_and_deletion_cascades(harness_workspace):
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email=f"run-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
     session, assistant, owner = _make_attempt(harness_workspace, user=user)

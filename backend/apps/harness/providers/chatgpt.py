@@ -1,40 +1,39 @@
-"""
-ChatGPT Codex provider adapter (OAuth, Responses API SSE streaming).
-"""
+"""ChatGPT Codex provider adapter (OAuth, Responses API SSE streaming)."""
 
 from __future__ import annotations
 
-import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 from typing import Any
 
 import httpx
 import structlog
+from typing_extensions import override
 
 from . import _streaming, _transport
 from ._lowering import content_text, pdf_file_part, project_openai_tool_schema
+from ._streaming import StreamContext
 from .base import (
     ChatOptions,
     Delta,
     LLMMessage,
     ProviderAdapter,
     ProviderAuthError,
-    ProviderRateLimitError,
-    ProviderResponseError,
-    ProviderTimeoutError,
     ToolSchema,
 )
 from .chatgpt_events import ResponsesEventParser
 from .chatgpt_oauth import CODEX_API_ENDPOINT
+from .egress import AsyncHttpClient, public_client
 
 log = structlog.get_logger(__name__)
 
 USER_AGENT = "opencuria"
+LABEL = "ChatGPT"
 RECONNECT_MESSAGE = (
     "ChatGPT authorization expired. Reconnect ChatGPT in organization settings."
 )
+_TEXT_PART_TYPES = ("text", "input_text", "output_text")
 
 
 class ChatGPTAdapter(ProviderAdapter):
@@ -47,7 +46,7 @@ class ChatGPTAdapter(ProviderAdapter):
         credentials: dict[str, Any],
         *,
         fresh_credentials: Callable[..., Awaitable[dict[str, Any]]],
-        client: httpx.AsyncClient | None = None,
+        client: AsyncHttpClient | None = None,
     ) -> None:
         """Create an adapter backed by OAuth credentials.
 
@@ -61,6 +60,7 @@ class ChatGPTAdapter(ProviderAdapter):
         self._fresh_credentials = fresh_credentials
         self._client = client
 
+    @override
     async def chat_stream(
         self,
         model: str,
@@ -85,54 +85,20 @@ class ChatGPTAdapter(ProviderAdapter):
         options = opts or ChatOptions()
         self._credentials = dict(await self._fresh_credentials())
         payload = self._build_payload(model, messages, tools, options)
-        headers = self._build_headers()
-        timeout = _streaming.httpx_stream_timeout(options)
+        context = StreamContext.start(self.name, LABEL, options)
         logger = log.bind(provider=self.name, model=model)
-        deadline = _streaming.stream_deadline(options)
+        async for delta in _transport.guard_stream(
+            self._stream(payload, context), context, logger
+        ):
+            yield delta
 
-        try:
-            if self._client is not None:
-                async for delta in self._stream_request(
-                    self._client,
-                    payload,
-                    headers,
-                    timeout,
-                    options,
-                    deadline,
-                ):
-                    yield delta
-            else:
-                async with httpx.AsyncClient(timeout=timeout) as client:
-                    async for delta in self._stream_request(
-                        client,
-                        payload,
-                        headers,
-                        timeout,
-                        options,
-                        deadline,
-                    ):
-                        yield delta
-        except ProviderAuthError:
-            logger.warning("provider_auth_error")
-            raise
-        except ProviderRateLimitError:
-            logger.warning("provider_rate_limit_error")
-            raise
-        except ProviderTimeoutError:
-            logger.warning("provider_timeout")
-            raise
-        except ProviderResponseError:
-            logger.warning("provider_response_error")
-            raise
-        except httpx.HTTPError as exc:
-            mapped = _transport.map_httpx_error(
-                exc, provider=self.name, label="ChatGPT"
-            )
-            if isinstance(mapped, ProviderTimeoutError):
-                logger.warning("provider_timeout")
-            else:
-                logger.warning("provider_http_error")
-            raise mapped from exc
+    async def _stream(
+        self, payload: dict[str, Any], context: StreamContext
+    ) -> AsyncGenerator[Delta, None]:
+        timeout = _streaming.httpx_stream_timeout(context.options)
+        async with public_client(http_timeout=timeout, client=self._client) as client:
+            async for delta in self._stream_request(client, payload, context):
+                yield delta
 
     def _build_headers(self) -> dict[str, str]:
         """Build Codex request headers from stored credentials."""
@@ -206,8 +172,6 @@ class ChatGPTAdapter(ProviderAdapter):
             return [{"type": "input_text", "text": content}]
         blocks: list[dict[str, Any]] = []
         for part in content:
-            if not isinstance(part, dict):
-                continue
             file_data = pdf_file_part(part)
             if file_data is not None:
                 _, file_url, filename = file_data
@@ -219,8 +183,7 @@ class ChatGPTAdapter(ProviderAdapter):
                     }
                 )
                 continue
-            part_type = part.get("type")
-            if part_type in ("text", "input_text", "output_text"):
+            if part.get("type") in _TEXT_PART_TYPES:
                 text = part.get("text")
                 if isinstance(text, str):
                     blocks.append({"type": "input_text", "text": text})
@@ -228,7 +191,6 @@ class ChatGPTAdapter(ProviderAdapter):
             url = ChatGPTAdapter._image_part_url(part)
             if url:
                 blocks.append({"type": "input_image", "image_url": url})
-                continue
         if not blocks:
             blocks.append({"type": "input_text", "text": ""})
         return blocks
@@ -269,8 +231,6 @@ class ChatGPTAdapter(ProviderAdapter):
         images: list[dict[str, Any]] = []
         files: list[dict[str, Any]] = []
         for part in content:
-            if not isinstance(part, dict):
-                continue
             url = ChatGPTAdapter._image_part_url(part)
             if url:
                 images.append({"type": "input_image", "image_url": url})
@@ -295,7 +255,7 @@ class ChatGPTAdapter(ProviderAdapter):
         return items
 
     @staticmethod
-    def _tool_arguments(call: dict[str, Any]) -> str:
+    def tool_arguments(call: dict[str, Any]) -> str:
         """Return authoritative function-call arguments as a JSON string.
 
         Mirrors OpenCode ``ProviderShared.encodeJson``: dict input is
@@ -316,15 +276,12 @@ class ChatGPTAdapter(ProviderAdapter):
         """Split system prompts into instructions and convert input items."""
         system_parts: list[str] = []
         input_items: list[dict[str, Any]] = []
-
         for message in messages:
             if message.role == "system":
                 text = content_text(message.content)
                 if text:
                     system_parts.append(text)
-                continue
-
-            if message.role == "user":
+            elif message.role == "user":
                 input_items.append(
                     {
                         "type": "message",
@@ -332,120 +289,51 @@ class ChatGPTAdapter(ProviderAdapter):
                         "content": self._message_content_block(message.content),
                     }
                 )
-                continue
-
-            if message.role == "assistant":
-                if message.tool_calls:
-                    # Replay assistant text *before* the function_call
-                    # items (provider order: text precedes the tool call
-                    # in the streamed turn).
-                    text = content_text(message.content)
-                    if text:
-                        input_items.append(
-                            {
-                                "type": "message",
-                                "role": "assistant",
-                                "content": [{"type": "output_text", "text": text}],
-                            }
-                        )
-                    for call in message.tool_calls:
-                        function = call.get("function", call)
-                        if not isinstance(function, dict):
-                            function = {}
-                        call_id = str(call.get("id", call.get("call_id", "")) or "")
-                        if not call_id:
-                            # OpenCode requires call_id; without one the
-                            # replay would be rejected, so fall back to a
-                            # best-effort id derived from name/index.
-                            fallback = (
-                                function.get("name", call.get("name", "")) or "tool"
-                            )
-                            call_id = f"{fallback}-{len(input_items)}"
-                        input_items.append(
-                            {
-                                "type": "function_call",
-                                "call_id": call_id,
-                                "name": function.get("name", call.get("name", "")),
-                                "arguments": ChatGPTAdapter._tool_arguments(call),
-                            }
-                        )
-                    # NOTE: reasoning replay gap — LLMMessage carries no
-                    # providerMetadata/item ids, so reasoning parts cannot be
-                    # replayed as encrypted reasoning items under
-                    # store:false (openai-responses.ts filters reasoning
-                    # without encrypted_content). No fake replay is sent.
-                    continue
-                text = content_text(message.content)
-                if text:
-                    input_items.append(
-                        {
-                            "type": "message",
-                            "role": "assistant",
-                            "content": [{"type": "output_text", "text": text}],
-                        }
-                    )
-                continue
-
-            if message.role == "tool":
-                # Images ride inside function_call_output (Responses API
-                # accepts multimodal output parts); the text part keeps
-                # the tool output so non-image providers stay text-only.
-                output_items = self._tool_output_items(message.content)
-                call_id = str(message.tool_call_id or "")
-                if not call_id:
-                    # OpenCode requires call_id; keep a best-effort id so
-                    # an empty call_id is never sent on the wire.
-                    call_id = f"tool-{len(input_items)}"
-                input_items.append(
-                    {
-                        "type": "function_call_output",
-                        "call_id": call_id,
-                        "output": output_items,
-                    }
-                )
-
+            elif message.role == "assistant":
+                input_items.extend(_assistant_items(message, len(input_items)))
+            elif message.role == "tool":
+                input_items.append(self._tool_output_item(message, len(input_items)))
         return "\n".join(system_parts), input_items
+
+    def _tool_output_item(self, message: LLMMessage, position: int) -> dict[str, Any]:
+        """Return the ``function_call_output`` item of a tool result.
+
+        Images ride inside function_call_output (the Responses API accepts
+        multimodal output parts); the text part keeps the tool output so
+        non-image providers stay text-only. OpenCode requires a call_id, so
+        an empty one is replaced by a best-effort id, never sent empty.
+        """
+        return {
+            "type": "function_call_output",
+            "call_id": str(message.tool_call_id or "") or f"tool-{position}",
+            "output": self._tool_output_items(message.content),
+        }
 
     async def _stream_request(
         self,
-        client: httpx.AsyncClient,
+        client: AsyncHttpClient,
         payload: dict[str, Any],
-        headers: dict[str, str],
-        timeout: httpx.Timeout,
-        options: ChatOptions,
-        deadline: float | None,
+        context: StreamContext,
         *,
-        _auth_retry: bool = True,
-    ) -> AsyncIterator[Delta]:
-        """Open one SSE stream with header and chunk idle timeouts."""
+        auth_retry: bool = True,
+    ) -> AsyncGenerator[Delta, None]:
+        """Open one SSE stream with header and chunk idle timeouts.
+
+        A 401 refreshes the credentials once (rejecting the access token just
+        sent) and repeats the request.
+        """
+        headers = self._build_headers()
         stream_cm = client.stream(
             "POST",
             CODEX_API_ENDPOINT,
             json=payload,
             headers=headers,
-            timeout=timeout,
+            timeout=_streaming.httpx_stream_timeout(context.options),
         )
         closed = False
         try:
-            header_timeout = _streaming.effective_timeout(
-                options.header_timeout_seconds, deadline
-            )
-            try:
-                if header_timeout is None:
-                    response = await stream_cm.__aenter__()
-                else:
-                    response = await asyncio.wait_for(
-                        stream_cm.__aenter__(), timeout=header_timeout
-                    )
-            except TimeoutError as exc:
-                raise _streaming.header_or_total_timeout(
-                    provider=self.name,
-                    label="ChatGPT",
-                    deadline=deadline,
-                    total_timeout=options.timeout_seconds,
-                    waited=header_timeout,
-                ) from exc
-            if response.status_code == 401 and _auth_retry:
+            response = await _streaming.enter_stream(stream_cm, context)
+            if response.status_code == 401 and auth_retry:
                 # Close the rejected response before awaiting the coordinator.
                 await stream_cm.__aexit__(None, None, None)
                 closed = True
@@ -456,22 +344,11 @@ class ChatGPTAdapter(ProviderAdapter):
                     )
                 )
                 async for delta in self._stream_request(
-                    client,
-                    payload,
-                    self._build_headers(),
-                    timeout,
-                    options,
-                    deadline,
-                    _auth_retry=False,
+                    client, payload, context, auth_retry=False
                 ):
                     yield delta
                 return
-            async for delta in self._parse_stream(
-                response,
-                chunk_timeout=options.chunk_timeout_seconds,
-                deadline=deadline,
-                total_timeout=options.timeout_seconds,
-            ):
+            async for delta in self._parse_stream(response, context):
                 yield delta
         finally:
             if not closed:
@@ -479,43 +356,73 @@ class ChatGPTAdapter(ProviderAdapter):
                     await stream_cm.__aexit__(None, None, None)
 
     async def _parse_stream(
-        self,
-        response: httpx.Response,
-        *,
-        chunk_timeout: float | None = None,
-        deadline: float | None = None,
-        total_timeout: float | None = None,
-    ) -> AsyncIterator[Delta]:
+        self, response: httpx.Response, context: StreamContext
+    ) -> AsyncGenerator[Delta, None]:
         """Validate HTTP status and parse Responses SSE events."""
         if response.status_code >= 400:
-            headers, body = await _transport.read_error_body(response)
-            if response.status_code == 401:
+            error = await _transport.read_error_response(response)
+            if error.status == 401:
                 raise ProviderAuthError(
                     RECONNECT_MESSAGE,
                     provider=self.name,
-                    status_code=response.status_code,
-                    response_headers=headers,
-                    response_body=body,
+                    status_code=error.status,
+                    response_headers=error.headers,
+                    response_body=error.body,
                     is_retryable=False,
                 )
             raise _transport.status_error(
-                response.status_code,
-                headers,
-                body,
+                error,
                 provider=self.name,
-                label="ChatGPT",
-                is_retryable=True if response.status_code == 429 else None,
+                label=LABEL,
+                is_retryable=True if error.status == 429 else None,
             )
-
         parser = ResponsesEventParser(self.name)
-        async for data in _streaming.iter_sse_data(
-            response,
-            provider=self.name,
-            label="ChatGPT",
-            chunk_timeout=chunk_timeout,
-            deadline=deadline,
-            total_timeout=total_timeout,
-        ):
+        async for data in _streaming.iter_sse_data(response, context):
             delta = parser.parse(data)
             if delta is not None:
                 yield delta
+
+
+def _assistant_items(message: LLMMessage, position: int) -> list[dict[str, Any]]:
+    """Return the input items of an assistant turn.
+
+    Assistant text is replayed *before* its function_call items (provider
+    order: text precedes the tool call in the streamed turn).
+
+    Reasoning replay gap: LLMMessage carries no providerMetadata/item ids, so
+    reasoning parts cannot be replayed as encrypted reasoning items under
+    store:false (openai-responses.ts filters reasoning without
+    encrypted_content). No fake replay is sent.
+    """
+    items: list[dict[str, Any]] = []
+    text = content_text(message.content)
+    if text:
+        items.append(
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": text}],
+            }
+        )
+    for call in message.tool_calls:
+        items.append(_function_call_item(call, position + len(items)))
+    return items
+
+
+def _function_call_item(call: dict[str, Any], position: int) -> dict[str, Any]:
+    """Replay one harness tool call as a Responses ``function_call`` item.
+
+    OpenCode requires a call_id; without one the replay would be rejected, so
+    a best-effort id is derived from the name and position.
+    """
+    function = call.get("function", call)
+    if not isinstance(function, dict):
+        function = {}
+    name = function.get("name", call.get("name", ""))
+    call_id = str(call.get("id", call.get("call_id", "")) or "")
+    return {
+        "type": "function_call",
+        "call_id": call_id or f"{name or 'tool'}-{position}",
+        "name": name,
+        "arguments": ChatGPTAdapter.tool_arguments(call),
+    }

@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 
 import httpx
 
@@ -72,41 +74,56 @@ def stream_deadline(opts: ChatOptions) -> float | None:
     return time.monotonic() + total
 
 
-def _total_timeout_error(
-    *,
-    provider: str,
-    label: str,
-    deadline: float | None,
-    total_timeout: float | None,
-) -> ProviderTimeoutError | None:
-    """Return a provider-labelled timeout only when the total cap has expired."""
-    if deadline is not None and (deadline - time.monotonic()) <= 0:
-        total = positive_timeout(total_timeout) or 0.0
-        return ProviderTimeoutError(
-            f"{label} request timed out after {int(total * 1000)}ms",
-            provider=provider,
+@dataclass(frozen=True)
+class StreamContext:
+    """One provider request: who is asked, its options and its total deadline."""
+
+    #: Adapter name stored on raised errors (e.g. ``openrouter``).
+    provider: str
+    #: Human provider label used in messages (e.g. ``OpenRouter``).
+    label: str
+    options: ChatOptions
+    #: Monotonic deadline of the whole request (see :func:`stream_deadline`).
+    deadline: float | None
+
+    @classmethod
+    def start(cls, provider: str, label: str, options: ChatOptions) -> StreamContext:
+        """Start the request clock now."""
+        return cls(provider, label, options, stream_deadline(options))
+
+    def header_timeout(self) -> float | None:
+        """Return how long to wait for response headers from now."""
+        return effective_timeout(self.options.header_timeout_seconds, self.deadline)
+
+    def total_timeout_error(self) -> ProviderTimeoutError | None:
+        """Return a provider-labelled timeout only when the total cap expired."""
+        if self.deadline is not None and (self.deadline - time.monotonic()) <= 0:
+            total = positive_timeout(self.options.timeout_seconds) or 0.0
+            return ProviderTimeoutError(
+                f"{self.label} request timed out after {int(total * 1000)}ms",
+                provider=self.provider,
+            )
+        return None
+
+    def header_or_total_timeout(self, waited: float | None) -> ProviderTimeoutError:
+        """Choose a header or total timeout after a header wait expired."""
+        return self.total_timeout_error() or ProviderHeaderTimeoutError(
+            provider=self.provider,
+            timeout_seconds=waited if waited is not None else 0.0,
         )
-    return None
 
 
-def header_or_total_timeout(
-    *,
-    provider: str,
-    label: str,
-    deadline: float | None,
-    total_timeout: float | None,
-    waited: float | None,
-) -> ProviderTimeoutError:
-    """Choose a header or total timeout after a header wait expires."""
-    return _total_timeout_error(
-        provider=provider,
-        label=label,
-        deadline=deadline,
-        total_timeout=total_timeout,
-    ) or ProviderHeaderTimeoutError(
-        provider=provider,
-        timeout_seconds=waited if waited is not None else 0.0,
-    )
+async def enter_stream(
+    stream_cm: AbstractAsyncContextManager[httpx.Response], context: StreamContext
+) -> httpx.Response:
+    """Enter *stream_cm* waiting at most the header timeout for its headers."""
+    header_timeout = context.header_timeout()
+    try:
+        if header_timeout is None:
+            return await stream_cm.__aenter__()
+        return await asyncio.wait_for(stream_cm.__aenter__(), timeout=header_timeout)
+    except TimeoutError as exc:
+        raise context.header_or_total_timeout(header_timeout) from exc
 
 
 class _LineSplitter:
@@ -160,17 +177,79 @@ class _LineSplitter:
         return line.decode("utf-8", errors="replace")
 
 
+class _ChunkReader:
+    """Read response chunks under the idle and total deadlines, size-bounded."""
+
+    def __init__(
+        self, response: httpx.Response, context: StreamContext, max_bytes: int
+    ) -> None:
+        self.chunks = response.aiter_bytes()
+        self.context = context
+        self.max_bytes = max_bytes
+        self.received = 0
+
+    async def next(self, line_deadline: float | None) -> bytes | None:
+        """Return the next chunk, or None at the end of the stream."""
+        limits = [v for v in (line_deadline, self.context.deadline) if v is not None]
+        timeout = effective_timeout(None, min(limits)) if limits else None
+        try:
+            if timeout is None:
+                chunk = await anext(self.chunks)
+            else:
+                chunk = await asyncio.wait_for(anext(self.chunks), timeout=timeout)
+        except StopAsyncIteration:
+            return None
+        except TimeoutError as exc:
+            raise self.context.total_timeout_error() or ProviderStreamTimeoutError(
+                provider=self.context.provider
+            ) from exc
+        self.received += len(chunk)
+        if self.received > self.max_bytes:
+            raise ProviderResponseError(
+                f"{self.context.label} stream exceeds {self.max_bytes} bytes",
+                provider=self.context.provider,
+            )
+        return chunk
+
+
+async def _iter_lines(
+    reader: _ChunkReader, lines: _LineSplitter
+) -> AsyncGenerator[str, None]:
+    """Yield SSE lines; the idle timeout covers the whole next line."""
+    eof = False
+    idle = positive_timeout(reader.context.options.chunk_timeout_seconds)
+    while True:
+        line = lines.pop(eof=eof)
+        if line is None and not eof:
+            line_deadline = None if idle is None else time.monotonic() + idle
+            while line is None and not eof:
+                chunk = await reader.next(line_deadline)
+                if chunk is None:
+                    eof = True
+                else:
+                    lines.feed(chunk)
+                line = lines.pop(eof=eof)
+        if line is None:
+            return
+        yield line
+
+
+def _sse_data(line: str) -> str:
+    """Return the payload of a ``data:`` line ("" for anything else)."""
+    stripped = line.strip()
+    if not stripped.startswith("data:"):
+        return ""
+    data = stripped[len("data:") :].strip()
+    return "" if data == "[DONE]" else data
+
+
 async def iter_sse_data(
     response: httpx.Response,
+    context: StreamContext,
     *,
-    provider: str,
-    label: str,
-    chunk_timeout: float | None,
-    deadline: float | None,
-    total_timeout: float | None,
     max_line_bytes: int = MAX_SSE_LINE_BYTES,
     max_stream_bytes: int = MAX_SSE_STREAM_BYTES,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     """Yield data payloads with idle/deadline enforcement on each line read.
 
     Comments, empty data, other fields and ``[DONE]`` are skipped. The stream
@@ -179,51 +258,11 @@ async def iter_sse_data(
     line longer than *max_line_bytes* or a stream longer than
     *max_stream_bytes* raises :class:`ProviderResponseError`.
     """
-    chunks = response.aiter_bytes()
-    lines = _LineSplitter(provider=provider, label=label, max_line=max_line_bytes)
-    received = 0
-    eof = False
-    while True:
-        line = lines.pop(eof=eof)
-        if line is None:
-            if eof:
-                return
-            # The idle timeout covers the whole next line, as before.
-            idle = positive_timeout(chunk_timeout)
-            line_deadline = None if idle is None else time.monotonic() + idle
-            while line is None and not eof:
-                limits = [v for v in (line_deadline, deadline) if v is not None]
-                timeout = effective_timeout(None, min(limits)) if limits else None
-                try:
-                    if timeout is None:
-                        chunk = await anext(chunks)
-                    else:
-                        chunk = await asyncio.wait_for(anext(chunks), timeout=timeout)
-                except StopAsyncIteration:
-                    eof = True
-                except TimeoutError as exc:
-                    raise _total_timeout_error(
-                        provider=provider,
-                        label=label,
-                        deadline=deadline,
-                        total_timeout=total_timeout,
-                    ) or ProviderStreamTimeoutError(provider=provider) from exc
-                else:
-                    received += len(chunk)
-                    if received > max_stream_bytes:
-                        raise ProviderResponseError(
-                            f"{label} stream exceeds {max_stream_bytes} bytes",
-                            provider=provider,
-                        )
-                    lines.feed(chunk)
-                line = lines.pop(eof=eof)
-            if line is None:
-                return
-        stripped = line.strip()
-        if not stripped or stripped.startswith(":"):
-            continue
-        if not stripped.startswith("data:"):
-            continue
-        data = stripped[len("data:") :].strip()
-        if data and data != "[DONE]":
+    reader = _ChunkReader(response, context, max_stream_bytes)
+    lines = _LineSplitter(
+        provider=context.provider, label=context.label, max_line=max_line_bytes
+    )
+    async for line in _iter_lines(reader, lines):
+        data = _sse_data(line)
+        if data:
             yield data

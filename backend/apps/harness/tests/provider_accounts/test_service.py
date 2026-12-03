@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.credentials.services.credentials import CredentialSvc
 from apps.harness.models.provider_accounts import ProviderConnection, ProviderSelection
 from apps.harness.provider_accounts.service import ProviderAccountService
@@ -18,14 +18,13 @@ from common.exceptions import AuthenticationError, NotFoundError
 @pytest.fixture
 def account_members(organization):
     """Create an admin, two members, and provider-account service."""
-    users = get_user_model()
-    admin = users.objects.create_user(
+    admin = create_user(
         email=f"account-admin-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
-    owner = users.objects.create_user(
+    owner = create_user(
         email=f"account-owner-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
-    other = users.objects.create_user(
+    other = create_user(
         email=f"account-other-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
     Membership.objects.create(
@@ -514,7 +513,9 @@ def test_selection_distinguishes_unset_explicit_none_and_revocation(
     ("models", "expected"),
     [([], []), ([" alpha ", "beta", "alpha", 42], ["alpha", "beta", "42"])],
 )
-def test_account_normalizes_manual_models(models: list, expected: list[str]) -> None:
+def test_account_normalizes_manual_models(
+    models: list[object], expected: list[str]
+) -> None:
     """Model IDs are trimmed, deduplicated in order, and stringified."""
     config = {"base_url": "https://provider.example/v1/", "models": models}
     validate_credentials("openai-compatible", {"models": models}, None, config, {})
@@ -533,7 +534,9 @@ def test_account_normalizes_manual_models(models: list, expected: list[str]) -> 
         ({"models": [False]}, "models must not contain empty entries"),
     ],
 )
-def test_account_rejects_invalid_configuration(config: dict, error: str) -> None:
+def test_account_rejects_invalid_configuration(
+    config: dict[str, object], error: str
+) -> None:
     """Invalid new account inputs keep their existing validation messages."""
     values = {"base_url": "https://provider.example/v1", **config}
     if not config:

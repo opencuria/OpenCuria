@@ -11,8 +11,10 @@ import httpx
 import pytest
 
 from apps.harness.providers import _streaming as streaming
+from apps.harness.providers._streaming import StreamContext
 from apps.harness.providers.base import (
     ChatOptions,
+    Delta,
     LLMMessage,
     ProviderHeaderTimeoutError,
     ProviderStreamTimeoutError,
@@ -35,12 +37,33 @@ def _adapter(name: str, client: httpx.AsyncClient | None = None) -> Any:
     if name == "openai-compatible":
         return OpenAICompatibleAdapter("https://provider.test", client=client)
 
-    async def credentials(*_args: Any, **_kwargs: Any) -> dict:
+    async def credentials(*_args: Any, **_kwargs: Any) -> dict[str, str]:
         return {"access": "test-token"}
 
     return ChatGPTAdapter(
         {"access": "test-token"}, fresh_credentials=credentials, client=client
     )
+
+
+def _context(
+    adapter: Any,
+    *,
+    chunk_timeout: float | None = None,
+    deadline: float | None = None,
+    total_timeout: float | None = None,
+) -> StreamContext:
+    label = "OpenRouter" if adapter.name == "openrouter" else "ChatGPT"
+    options = ChatOptions(
+        chunk_timeout_seconds=chunk_timeout, timeout_seconds=total_timeout
+    )
+    return StreamContext(adapter.name, label, options, deadline)
+
+
+async def _drain(deltas: AsyncIterator[Delta], into: list[Delta] | None = None) -> None:
+    """Consume a stream, keeping its deltas in *into* when given."""
+    async for delta in deltas:
+        if into is not None:
+            into.append(delta)
 
 
 def _text_frame(adapter: Any, text: str) -> str:
@@ -104,7 +127,7 @@ async def test_sse_ignores_non_data_and_done_lines_until_eof(
     deltas = [
         delta
         async for delta in sse_adapter._parse_stream(
-            response, chunk_timeout=chunk_timeout
+            response, _context(sse_adapter, chunk_timeout=chunk_timeout)
         )
     ]
     assert [delta.text for delta in deltas] == ["first", "after-done"]
@@ -114,12 +137,11 @@ async def test_sse_idle_timeout_keeps_provider_error_type(sse_adapter: Any) -> N
     """An idle read remains a retryable stream timeout with provider identity."""
     stream = _BodyStream(_text_frame(sse_adapter, "first"))
     stream.stall = True
-    deltas = []
+    deltas: list[Delta] = []
+    response = httpx.Response(200, stream=stream)
+    context = _context(sse_adapter, chunk_timeout=0.01)
     with pytest.raises(ProviderStreamTimeoutError, match="SSE read timed out") as exc:
-        async for delta in sse_adapter._parse_stream(
-            httpx.Response(200, stream=stream), chunk_timeout=0.01
-        ):
-            deltas.append(delta)
+        await _drain(sse_adapter._parse_stream(response, context), deltas)
     assert [delta.text for delta in deltas] == ["first"]
     assert exc.value.provider == sse_adapter.name
     assert isinstance(exc.value.__cause__, TimeoutError)
@@ -131,11 +153,12 @@ async def test_sse_expired_total_deadline_takes_precedence(sse_adapter: Any) -> 
     label = "OpenRouter" if sse_adapter.name == "openrouter" else "ChatGPT"
     stream = _BodyStream()
     stream.stall = True
+    response = httpx.Response(200, stream=stream)
+    context = _context(sse_adapter, deadline=0, total_timeout=1.25)
+    deltas: list[Delta] = []
     with pytest.raises(ProviderTimeoutError) as exc:
-        async for _ in sse_adapter._parse_stream(
-            httpx.Response(200, stream=stream), deadline=0, total_timeout=1.25
-        ):
-            pytest.fail("Expired streams must not emit a delta")
+        await _drain(sse_adapter._parse_stream(response, context), deltas)
+    assert deltas == [], "Expired streams must not emit a delta"
     assert type(exc.value) is ProviderTimeoutError
     assert str(exc.value) == f"{label} request timed out after 1250ms"
     assert exc.value.provider == sse_adapter.name
@@ -148,7 +171,7 @@ async def test_sse_cancellation_reaches_the_pending_read(sse_adapter: Any) -> No
 
     async def consume() -> None:
         async for _ in sse_adapter._parse_stream(
-            httpx.Response(200, stream=stream), chunk_timeout=5
+            httpx.Response(200, stream=stream), _context(sse_adapter, chunk_timeout=5)
         ):
             pytest.fail("A stalled stream must not emit data")
 
@@ -181,11 +204,13 @@ async def test_request_header_wait_preserves_timeout_classification(
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         adapter = _adapter(provider, client)
+        stream = adapter.chat_stream(
+            "model", [LLMMessage(role="user", content="hello")], [], options
+        )
+        deltas: list[Delta] = []
         with pytest.raises(ProviderTimeoutError) as exc:
-            async for _ in adapter.chat_stream(
-                "model", [LLMMessage(role="user", content="hello")], [], options
-            ):
-                pytest.fail("No response headers arrived")
+            await _drain(stream, deltas)
+        assert deltas == [], "No response headers arrived"
     assert exc.value.provider == provider
     if phase == "header":
         assert type(exc.value) is ProviderHeaderTimeoutError

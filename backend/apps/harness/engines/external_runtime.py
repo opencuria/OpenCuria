@@ -74,7 +74,7 @@ async def prepare_external_runtime(
     if engine_id != "codex":
         raise ValueError(f"Unsupported external harness {engine_id!r}")
     from apps.harness.provider_accounts.chatgpt_credentials import (
-        get_fresh_chatgpt_credentials,
+        get_fresh_workspace_chatgpt_credentials,
     )
 
     from .codex.auth import resolve_codex_auth
@@ -87,8 +87,8 @@ async def prepare_external_runtime(
         organization_id, user_id, accounts, session.model
     )
     if provider_id == "chatgpt":
-        credentials = await get_fresh_chatgpt_credentials(
-            organization_id, user_id, auth.connection_id, for_workspace=True
+        credentials = await get_fresh_workspace_chatgpt_credentials(
+            organization_id, user_id, auth.connection_id
         )
         auth = replace(auth, credentials=credentials)
     await ensure_current()
@@ -110,12 +110,11 @@ async def prepare_external_runtime(
         nonlocal auth
         await ensure_current()
         await register_provider_use(turn_id, str(auth.connection_id))
-        credentials = await get_fresh_chatgpt_credentials(
+        credentials = await get_fresh_workspace_chatgpt_credentials(
             organization_id,
             user_id,
             auth.connection_id,
             rejected_access_token=str(auth.credentials.get("access") or ""),
-            for_workspace=True,
         )
         await ensure_current()
         auth = replace(auth, credentials=credentials)

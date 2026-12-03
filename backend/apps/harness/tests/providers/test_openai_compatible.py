@@ -25,8 +25,10 @@ from apps.harness.providers.models_catalog import openai_compatible_models
 from apps.harness.providers.openai_compatible import OpenAICompatibleAdapter
 
 
-def _completion_body(text: str = "hello", usage: dict | None = None) -> bytes:
-    body: dict = {
+def _completion_body(
+    text: str = "hello", usage: dict[str, object] | None = None
+) -> bytes:
+    body: dict[str, object] = {
         "id": "chatcmpl-1",
         "choices": [
             {

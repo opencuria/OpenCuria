@@ -330,14 +330,13 @@ async def test_claude_closing_callbacks_still_finalize_success_and_error(
     assert assistant.content == "Claude: done"
     assert session.status == "idle"
 
-    from django.contrib.auth import get_user_model
-
+    from apps.accounts.tests.factories import create_user
     from apps.runners.enums import RunnerStatus
     from apps.runners.models.runners import Runner
     from common.utils import hash_token
     from common.workspace_lifecycle import WorkspaceStatus
 
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email=f"closing-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
     runner = Runner.objects.create(

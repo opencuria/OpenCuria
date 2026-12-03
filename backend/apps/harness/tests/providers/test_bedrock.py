@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -51,10 +51,10 @@ class _AioEventStreamLike:
     def __init__(self, events: list[dict[str, Any]]) -> None:
         self._events = list(events)
 
-    def __aiter__(self) -> AsyncIterator[dict[str, Any]]:
+    def __aiter__(self) -> AsyncGenerator[dict[str, Any], None]:
         return self.__anext__()
 
-    async def __anext__(self) -> dict[str, Any]:
+    async def __anext__(self) -> AsyncGenerator[dict[str, Any], None]:
         for event in self._events:
             yield event
 
@@ -150,24 +150,24 @@ def _adapter(
 
 def _lower(adapter: BedrockAdapter, messages: list[LLMMessage]) -> Any:
     """Lower *messages* the way *adapter* does."""
-    return convert_messages(messages, provider=adapter.name)
+    return convert_messages(messages)
 
 
 def _body(adapter: BedrockAdapter, *args: Any) -> dict[str, Any]:
     """Build the Converse body the way *adapter* does."""
-    return build_converse_body(*args, region=adapter._region, provider=adapter.name)
+    return build_converse_body(*args, region=adapter._region)
 
 
 async def _collect(adapter: BedrockAdapter, **kwargs: Any) -> list[Any]:
-    deltas = []
-    async for delta in adapter.chat_stream(
-        kwargs.get("model", "anthropic.claude-3-5-sonnet-20241022-v2:0"),
-        kwargs.get("messages", [LLMMessage(role="user", content="Hi")]),
-        kwargs.get("tools", []),
-        kwargs.get("opts"),
-    ):
-        deltas.append(delta)
-    return deltas
+    return [
+        delta
+        async for delta in adapter.chat_stream(
+            kwargs.get("model", "anthropic.claude-3-5-sonnet-20241022-v2:0"),
+            kwargs.get("messages", [LLMMessage(role="user", content="Hi")]),
+            kwargs.get("tools", []),
+            kwargs.get("opts"),
+        )
+    ]
 
 
 def test_resolve_bedrock_model_id_passthrough() -> None:

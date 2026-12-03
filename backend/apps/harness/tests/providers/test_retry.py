@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import email.utils
 import time
+from typing import Unpack
 
 import pytest
 
 from apps.harness.providers.base import (
+    HttpErrorContext,
     ProviderAuthError,
     ProviderHeaderTimeoutError,
     ProviderRateLimitError,
@@ -16,7 +18,6 @@ from apps.harness.providers.base import (
     ProviderTimeoutError,
 )
 from apps.harness.providers.retry import (
-    NON_RETRYABLE_MESSAGE_PATTERNS,
     RETRY_MAX_DELAY,
     RETRY_MAX_DELAY_NO_HEADERS,
     RETRY_MAX_RETRIES,
@@ -57,7 +58,9 @@ def test_auth_and_overflow_are_not_retryable() -> None:
     )
 
 
-def _rate_limit(message: str, **kwargs: object) -> ProviderRateLimitError:
+def _rate_limit(
+    message: str, **kwargs: Unpack[HttpErrorContext]
+) -> ProviderRateLimitError:
     """Build a rate-limit error with optional response context."""
     return ProviderRateLimitError(message, **kwargs)
 
@@ -105,7 +108,6 @@ def test_retry_delay_caps_server_delay_at_max() -> None:
 )
 def test_quota_billing_errors_are_never_retried(message: str) -> None:
     """Quota/billing exhaustion fails fast, even on 429/5xx-like errors."""
-    assert NON_RETRYABLE_MESSAGE_PATTERNS
     assert not is_retryable_provider_error(ProviderRateLimitError(message))
     assert not is_retryable_provider_error(
         ProviderResponseError(message, status_code=503)

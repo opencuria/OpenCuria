@@ -1,161 +1,62 @@
-"""
-OpenRouter provider adapter (OpenAI-compatible, SSE streaming).
-"""
+"""OpenRouter provider adapter (OpenAI-compatible, SSE streaming)."""
 
 from __future__ import annotations
 
-import asyncio
 import json
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncGenerator, Collection
 from contextlib import suppress
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
-import structlog
+from typing_extensions import override
 
 from . import _streaming, _transport
-from ._lowering import (
-    content_text,
-    pdf_file_part,
-    project_openai_tool_schema,
-    wrap_system_update,
+from ._lowering import content_text, pdf_file_part, wrap_system_update
+from ._openai_chat import (
+    OpenAIChatHttpAdapter,
+    apply_generation_options,
+    lower_tool_calls,
+    map_finish_reason,
+    map_usage,
+    tools_payload,
 )
-from ._openai_chat import lower_tool_calls, map_finish_reason, map_usage
+from ._streaming import StreamContext
 from .base import (
     ChatOptions,
     Delta,
     LLMMessage,
-    ProviderAdapter,
-    ProviderAuthError,
-    ProviderRateLimitError,
     ProviderResponseError,
-    ProviderTimeoutError,
     ToolSchema,
-    Usage,
 )
-from .context_errors import is_context_overflow_error
-from .egress import provider_client, validate_provider_base_url
-
-log = structlog.get_logger(__name__)
+from .egress import AsyncHttpClient
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 CHAT_COMPLETIONS_PATH = "/chat/completions"
+LABEL = "OpenRouter"
+_TEXT_PART_TYPES = ("text", "input_text", "output_text")
+_REASONING_PART_TYPES = ("reasoning", "reasoning_content", "reasoning_text")
 
 
-class OpenRouterAdapter(ProviderAdapter):
+class OpenRouterAdapter(OpenAIChatHttpAdapter):
     """LLM provider adapter for OpenRouter's OpenAI-compatible API."""
 
     name = "openrouter"
+    label = LABEL
 
     def __init__(
         self,
         api_key: str,
         base_url: str = DEFAULT_BASE_URL,
-        client: httpx.AsyncClient | None = None,
+        client: AsyncHttpClient | None = None,
         private_hosts: Collection[str] = (),
     ) -> None:
-        """Create an adapter.
-
-        Args:
-            api_key: OpenRouter API key (never logged).
-            base_url: API base URL (defaults to OpenRouter).
-            client: Optional shared httpx client (mainly for tests); without
-                one, requests go through :func:`~.egress.provider_client`.
-            private_hosts: Operator-allowed private hosts (see :mod:`.egress`).
-        """
+        """Create an adapter for *api_key* (never logged) at *base_url*."""
         if not api_key:
             raise ValueError("api_key must not be empty")
+        super().__init__(base_url, private_hosts=private_hosts, client=client)
         self._api_key = api_key
-        self._private_hosts = frozenset(private_hosts)
-        self._base_url = validate_provider_base_url(
-            base_url, private_hosts=self._private_hosts
-        )
-        self._client = client
 
-    async def chat_stream(
-        self,
-        model: str,
-        messages: list[LLMMessage],
-        tools: list[ToolSchema],
-        opts: ChatOptions | None = None,
-    ) -> AsyncIterator[Delta]:
-        """Stream a chat completion via server-sent events.
-
-        Yields:
-            Incremental :class:`Delta` objects (text, reasoning,
-            tool-call fragments, usage, finish reason).
-
-        Raises:
-            ProviderAuthError: On HTTP 401/403.
-            ProviderRateLimitError: On HTTP 429.
-            ProviderHeaderTimeoutError: When headers do not arrive in time.
-            ProviderStreamTimeoutError: When the SSE stream goes idle.
-            ProviderTimeoutError: On network or total-request timeouts.
-            ProviderResponseError: On other HTTP errors or
-                malformed SSE payloads.
-        """
-        options = opts or ChatOptions()
-        payload = self._build_payload(model, messages, tools, options)
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-        }
-        url = f"{self._base_url}{CHAT_COMPLETIONS_PATH}"
-        timeout = _streaming.httpx_stream_timeout(options)
-        logger = log.bind(provider=self.name, model=model)
-        deadline = _streaming.stream_deadline(options)
-
-        try:
-            if self._client is not None:
-                async for delta in self._stream_request(
-                    self._client,
-                    url,
-                    payload,
-                    headers,
-                    timeout,
-                    options,
-                    deadline,
-                ):
-                    yield delta
-            else:
-                async with provider_client(
-                    self._base_url,
-                    provider=self.name,
-                    timeout=timeout,
-                    private_hosts=self._private_hosts,
-                ) as client:
-                    async for delta in self._stream_request(
-                        client,
-                        url,
-                        payload,
-                        headers,
-                        timeout,
-                        options,
-                        deadline,
-                    ):
-                        yield delta
-        except ProviderAuthError:
-            logger.warning("provider_auth_error")
-            raise
-        except ProviderRateLimitError:
-            logger.warning("provider_rate_limit_error")
-            raise
-        except ProviderTimeoutError:
-            logger.warning("provider_timeout")
-            raise
-        except ProviderResponseError:
-            logger.warning("provider_response_error")
-            raise
-        except httpx.HTTPError as exc:
-            mapped = _transport.map_httpx_error(
-                exc, provider=self.name, label="OpenRouter"
-            )
-            if isinstance(mapped, ProviderTimeoutError):
-                logger.warning("provider_timeout")
-            else:
-                logger.warning("provider_http_error")
-            raise mapped from exc
-
+    @override
     def _build_payload(
         self,
         model: str,
@@ -188,81 +89,52 @@ class OpenRouterAdapter(ProviderAdapter):
             "stream_options": {"include_usage": True},
         }
         if tools:
-            payload["tools"] = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": project_openai_tool_schema(t.parameters),
-                    },
-                }
-                for t in tools
-            ]
-        if opts.tool_choice:
-            if opts.tool_choice in ("auto", "none", "required"):
-                payload["tool_choice"] = opts.tool_choice
-            else:
-                payload["tool_choice"] = {
-                    "type": "function",
-                    "function": {"name": opts.tool_choice},
-                }
-        if opts.temperature is not None:
-            payload["temperature"] = opts.temperature
-        if opts.max_tokens is not None:
-            payload["max_tokens"] = opts.max_tokens
+            payload["tools"] = tools_payload(tools)
+        apply_generation_options(payload, opts)
         effort = (opts.reasoning_effort or "").strip()
         if effort:
             payload["reasoning"] = {"effort": effort}
         return payload
 
-    async def _stream_request(
-        self,
-        client: httpx.AsyncClient,
-        url: str,
-        payload: dict[str, Any],
-        headers: dict[str, str],
-        timeout: httpx.Timeout,
-        options: ChatOptions,
-        deadline: float | None,
-    ) -> AsyncIterator[Delta]:
-        """Open one SSE stream with header and chunk idle timeouts."""
-        stream_cm = client.stream(
-            "POST",
-            url,
-            json=payload,
-            headers=headers,
-            timeout=timeout,
-        )
-        try:
-            header_timeout = _streaming.effective_timeout(
-                options.header_timeout_seconds, deadline
+    @override
+    async def _send(
+        self, payload: dict[str, Any], context: StreamContext
+    ) -> AsyncGenerator[Delta, None]:
+        """Stream a chat completion via server-sent events.
+
+        Yields:
+            Incremental :class:`Delta` objects (text, reasoning,
+            tool-call fragments, usage, finish reason).
+
+        Raises:
+            ProviderAuthError: On HTTP 401/403.
+            ProviderRateLimitError: On HTTP 429.
+            ProviderHeaderTimeoutError: When headers do not arrive in time.
+            ProviderStreamTimeoutError: When the SSE stream goes idle.
+            ProviderTimeoutError: On network or total-request timeouts.
+            ProviderResponseError: On other HTTP errors or
+                malformed SSE payloads.
+        """
+        timeout = _streaming.httpx_stream_timeout(context.options)
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        async with self._connect(timeout) as client:
+            stream_cm = client.stream(
+                "POST",
+                f"{self._base_url}{CHAT_COMPLETIONS_PATH}",
+                json=payload,
+                headers=headers,
+                timeout=timeout,
             )
             try:
-                if header_timeout is None:
-                    response = await stream_cm.__aenter__()
-                else:
-                    response = await asyncio.wait_for(
-                        stream_cm.__aenter__(), timeout=header_timeout
-                    )
-            except TimeoutError as exc:
-                raise _streaming.header_or_total_timeout(
-                    provider=self.name,
-                    label="OpenRouter",
-                    deadline=deadline,
-                    total_timeout=options.timeout_seconds,
-                    waited=header_timeout,
-                ) from exc
-            async for delta in self._parse_stream(
-                response,
-                chunk_timeout=options.chunk_timeout_seconds,
-                deadline=deadline,
-                total_timeout=options.timeout_seconds,
-            ):
-                yield delta
-        finally:
-            with suppress(Exception):
-                await stream_cm.__aexit__(None, None, None)
+                response = await _streaming.enter_stream(stream_cm, context)
+                async for delta in self._parse_stream(response, context):
+                    yield delta
+            finally:
+                with suppress(Exception):
+                    await stream_cm.__aexit__(None, None, None)
 
     @staticmethod
     def _messages_to_dicts(messages: list[LLMMessage]) -> list[dict[str, Any]]:
@@ -303,31 +175,9 @@ class OpenRouterAdapter(ProviderAdapter):
             return ""
         if isinstance(content, str):
             return content
-        lowered: list[dict[str, Any]] = []
-        for part in content:
-            if not isinstance(part, dict):
-                continue
-            part_type = part.get("type")
-            if part_type in ("text", "input_text", "output_text"):
-                text = part.get("text")
-                if isinstance(text, str):
-                    lowered.append({"type": "text", "text": text})
-                continue
-            if part_type == "image_url":
-                ref = part.get("image_url")
-                url = ref.get("url") if isinstance(ref, dict) else ref
-                if isinstance(url, str) and url:
-                    lowered.append({"type": "image_url", "image_url": {"url": url}})
-                continue
-            file_data = pdf_file_part(part)
-            if file_data is not None:
-                _, url, filename = file_data
-                lowered.append(
-                    {
-                        "type": "file",
-                        "file": {"filename": filename, "file_data": url},
-                    }
-                )
+        lowered = [
+            item for part in content if (item := _lower_tool_part(part)) is not None
+        ]
         if not lowered:
             return content_text(content)
         if len(lowered) == 1 and lowered[0].get("type") == "text":
@@ -355,33 +205,14 @@ class OpenRouterAdapter(ProviderAdapter):
                 data["tool_call_id"] = message.tool_call_id
             return data
         data = {"role": message.role}
-        if message.content is not None:
-            if isinstance(message.content, list):
-                # User/assistant lists may carry canonical PDF file parts
-                # from tool-message rehydration; lower them like tool
-                # content so PDFs survive history replay (unknown MIMEs
-                # are still dropped without crashing).
-                lowered: list[dict[str, Any]] = []
-                for part in message.content:
-                    if not isinstance(part, dict):
-                        continue
-                    file_data = pdf_file_part(part)
-                    if file_data is not None:
-                        _, url, filename = file_data
-                        lowered.append(
-                            {
-                                "type": "file",
-                                "file": {
-                                    "filename": filename,
-                                    "file_data": url,
-                                },
-                            }
-                        )
-                        continue
-                    lowered.append(part)
-                data["content"] = lowered
-            else:
-                data["content"] = message.content
+        if isinstance(message.content, list):
+            # User/assistant lists may carry canonical PDF file parts from
+            # tool-message rehydration; lower them like tool content so PDFs
+            # survive history replay (unknown MIMEs are still dropped without
+            # crashing).
+            data["content"] = [_file_part(part) or part for part in message.content]
+        elif message.content is not None:
+            data["content"] = message.content
         if message.tool_calls:
             data["tool_calls"] = lower_tool_calls(message.tool_calls)
         if message.tool_call_id is not None:
@@ -391,27 +222,18 @@ class OpenRouterAdapter(ProviderAdapter):
     @staticmethod
     def _assistant_to_dict(message: LLMMessage) -> dict[str, Any]:
         """Convert an assistant message with reasoning/tool-call replay."""
-        data: dict[str, Any] = {"role": "assistant"}
+        data: dict[str, Any] = {"role": "assistant", "content": None}
         reasoning_parts: list[str] = []
         if isinstance(message.content, str):
             data["content"] = message.content
         elif isinstance(message.content, list):
-            texts: list[str] = []
-            for part in message.content:
-                if not isinstance(part, dict):
-                    continue
-                part_type = part.get("type")
-                if part_type in ("text", "input_text", "output_text"):
-                    text = part.get("text")
-                    if isinstance(text, str):
-                        texts.append(text)
-                elif part_type in ("reasoning", "reasoning_content", "reasoning_text"):
-                    text = part.get("text")
-                    if isinstance(text, str) and text:
-                        reasoning_parts.append(text)
+            texts = _part_texts(message.content, _TEXT_PART_TYPES)
+            reasoning_parts = [
+                text
+                for text in _part_texts(message.content, _REASONING_PART_TYPES)
+                if text
+            ]
             data["content"] = "\n".join(texts) if texts else None
-        else:
-            data["content"] = None
         if message.tool_calls:
             data["tool_calls"] = lower_tool_calls(message.tool_calls)
         if reasoning_parts:
@@ -421,33 +243,18 @@ class OpenRouterAdapter(ProviderAdapter):
         return data
 
     async def _parse_stream(
-        self,
-        response: httpx.Response,
-        *,
-        chunk_timeout: float | None = None,
-        deadline: float | None = None,
-        total_timeout: float | None = None,
-    ) -> AsyncIterator[Delta]:
+        self, response: httpx.Response, context: StreamContext
+    ) -> AsyncGenerator[Delta, None]:
         """Validate the HTTP status and parse SSE lines into deltas."""
         if response.status_code >= 400:
-            headers, body = await _transport.read_error_body(response)
+            error = await _transport.read_error_response(response)
             raise _transport.status_error(
-                response.status_code,
-                headers,
-                body,
+                error,
                 provider=self.name,
-                label="OpenRouter",
-                is_retryable=self._should_retry_hint(headers),
+                label=LABEL,
+                is_retryable=self._should_retry_hint(error.headers),
             )
-
-        async for data in _streaming.iter_sse_data(
-            response,
-            provider=self.name,
-            label="OpenRouter",
-            chunk_timeout=chunk_timeout,
-            deadline=deadline,
-            total_timeout=total_timeout,
-        ):
+        async for data in _streaming.iter_sse_data(response, context):
             delta = self._parse_chunk(data)
             if delta is not None:
                 yield delta
@@ -462,34 +269,17 @@ class OpenRouterAdapter(ProviderAdapter):
             return False
         return None
 
-    def _raise_stream_error(self, error: dict[str, Any]) -> None:
+    def _raise_stream_error(self, error: dict[str, Any]) -> NoReturn:
         """Raise a provider error for an SSE ``error`` chunk payload.
 
-        Mirrors the ChatGPT ``"code: message"`` format: when both code and
-        message are present the message is prefixed. ``context_length_exceeded``
-        (or any overflow text per the shared provider error patterns) raises a
-        non-retryable :class:`ProviderResponseError` whose message and
-        ``response_body`` both carry the overflow text.
+        Mirrors the ChatGPT ``"code: message"`` format (see
+        :func:`~._transport.stream_failure`).
         """
-        code = str(error.get("code", "") or "")
-        message = str(error.get("message", "") or "")
-        if code and message:
-            text = f"{code}: {message}"
-        else:
-            text = message or code or "OpenRouter stream failed"
-        if code == "context_length_exceeded" or is_context_overflow_error(
-            RuntimeError(text)
-        ):
-            raise ProviderResponseError(
-                text,
-                provider=self.name,
-                response_body=text[: _transport.RESPONSE_BODY_MAX_CHARS],
-                is_retryable=False,
-            )
-        raise ProviderResponseError(
-            text,
+        raise _transport.stream_failure(
+            str(error.get("code", "") or ""),
+            str(error.get("message", "") or ""),
             provider=self.name,
-            response_body=text[: _transport.RESPONSE_BODY_MAX_CHARS],
+            fallback="OpenRouter stream failed",
         )
 
     def _parse_chunk(self, data: str) -> Delta | None:
@@ -531,9 +321,7 @@ class OpenRouterAdapter(ProviderAdapter):
         if isinstance(error_payload, dict):
             self._raise_stream_error(error_payload)
 
-        usage: Usage | None = None
-        raw_usage = chunk.get("usage")
-        usage = map_usage(raw_usage, include_cost=True)
+        usage = map_usage(chunk.get("usage"), include_cost=True)
 
         choices = chunk.get("choices", [])
         if not choices:
@@ -582,7 +370,7 @@ class OpenRouterAdapter(ProviderAdapter):
 
     @staticmethod
     def _normalize_tool_calls(
-        raw_calls: list[dict[str, Any]],
+        raw_calls: list[object],
     ) -> tuple[dict[str, Any], ...]:
         """Flatten OpenAI tool-call fragments into plain dicts."""
         normalized: list[dict[str, Any]] = []
@@ -601,3 +389,36 @@ class OpenRouterAdapter(ProviderAdapter):
                 }
             )
         return tuple(normalized)
+
+
+def _file_part(part: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the OpenAI-Chat file part of a canonical PDF part, else None."""
+    file_data = pdf_file_part(part)
+    if file_data is None:
+        return None
+    _, url, filename = file_data
+    return {"type": "file", "file": {"filename": filename, "file_data": url}}
+
+
+def _lower_tool_part(part: dict[str, Any]) -> dict[str, Any] | None:
+    """Lower one tool-output part; None drops it."""
+    part_type = part.get("type")
+    if part_type in _TEXT_PART_TYPES:
+        text = part.get("text")
+        return {"type": "text", "text": text} if isinstance(text, str) else None
+    if part_type == "image_url":
+        ref = part.get("image_url")
+        url = ref.get("url") if isinstance(ref, dict) else ref
+        if isinstance(url, str) and url:
+            return {"type": "image_url", "image_url": {"url": url}}
+        return None
+    return _file_part(part)
+
+
+def _part_texts(parts: list[dict[str, Any]], types: tuple[str, ...]) -> list[str]:
+    """Return the string ``text`` of the parts whose type is in *types*."""
+    return [
+        text
+        for part in parts
+        if part.get("type") in types and isinstance(text := part.get("text"), str)
+    ]

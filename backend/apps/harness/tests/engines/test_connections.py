@@ -5,13 +5,14 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.harness.engines.codex.auth import resolve_codex_auth
 from apps.harness.engines.connections import EngineConnectionService
 from apps.harness.engines.service import EngineCatalogService
 from apps.harness.provider_accounts.chatgpt_credentials import (
     get_fresh_chatgpt_credentials,
+    get_fresh_workspace_chatgpt_credentials,
 )
 from apps.harness.provider_accounts.service import (
     ProviderAccountService,
@@ -24,7 +25,7 @@ from common.exceptions import NotFoundError
 @pytest.fixture
 def connection_owner(organization):
     """Create an active organization member for authentication tests."""
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email=f"claude-{uuid.uuid4().hex[:10]}@example.com", password="secret"
     )
     MembershipRepository.create(user=user, organization=organization)
@@ -85,7 +86,7 @@ def test_resolution_rejects_foreign_deleted_and_non_claude_accounts(
         provider="claude-agent",
         payload={"token": "owner-token"},
     )
-    other = get_user_model().objects.create_user(
+    other = create_user(
         email=f"other-{uuid.uuid4().hex[:10]}@example.com", password="secret"
     )
     MembershipRepository.create(user=other, organization=organization)
@@ -183,6 +184,6 @@ async def test_chatgpt_tokens_for_a_workspace_require_a_personal_account(
     )
     assert native["access"] == "shared-access"
     with pytest.raises(WorkspaceAccountRequiredError):
-        await get_fresh_chatgpt_credentials(
-            organization.id, connection_owner.id, shared.id, for_workspace=True
+        await get_fresh_workspace_chatgpt_credentials(
+            organization.id, connection_owner.id, shared.id
         )

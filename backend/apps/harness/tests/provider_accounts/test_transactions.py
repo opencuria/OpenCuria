@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import pytest
@@ -237,19 +238,26 @@ def test_failed_revocation_rolls_back_entire_account_graph(
         raise RuntimeError("account mutation failed")
 
     monkeypatch.setattr(service.repository, last_write, fail_after_write)
-    with django_capture_on_commit_callbacks(execute=True) as callbacks:
-        with pytest.raises(RuntimeError, match="account mutation failed"):
-            if mutation == "delete":
-                service.delete_account(
-                    organization.id, provider_account_user.id, account.id
-                )
-            else:
-                service.save_account(
-                    organization_id=organization.id,
-                    user=provider_account_user,
-                    provider="openrouter",
-                    account_id=account.id,
-                    payload={"shared": False},
-                )
+    if mutation == "delete":
+        mutate = partial(
+            service.delete_account,
+            organization.id,
+            provider_account_user.id,
+            account.id,
+        )
+    else:
+        mutate = partial(
+            service.save_account,
+            organization_id=organization.id,
+            user=provider_account_user,
+            provider="openrouter",
+            account_id=account.id,
+            payload={"shared": False},
+        )
+    with (
+        django_capture_on_commit_callbacks(execute=True) as callbacks,
+        pytest.raises(RuntimeError, match="account mutation failed"),
+    ):
+        mutate()
     assert callbacks == []
     assert snapshot() == before

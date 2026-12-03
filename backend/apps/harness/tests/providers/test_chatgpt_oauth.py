@@ -25,7 +25,7 @@ from apps.harness.providers.chatgpt_oauth import (
 )
 
 
-def _jwt(payload: dict) -> str:
+def _jwt(payload: dict[str, object]) -> str:
     header = (
         base64.urlsafe_b64encode(json.dumps({"alg": "none"}).encode())
         .decode()
@@ -37,9 +37,9 @@ def _jwt(payload: dict) -> str:
 
 def _token_response(
     *,
-    access_payload: dict | None = None,
+    access_payload: dict[str, object] | None = None,
     refresh: str = "refresh-token",
-) -> dict:
+) -> dict[str, object]:
     access = _jwt(access_payload or {"chatgpt_account_id": "acc-123"})
     return {
         "access_token": access,

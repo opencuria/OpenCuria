@@ -6,9 +6,9 @@ import uuid
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.contrib.auth import get_user_model
 from django.test import Client
 
+from apps.accounts.tests.factories import create_user
 from apps.harness.engines.codex.auth import resolve_codex_auth
 from apps.harness.engines.codex.catalog import (
     DEFAULT_CODEX_MODEL,
@@ -153,7 +153,7 @@ def test_auth_snapshot_acl_explicit_empty_and_secrets(codex_setup):
         resolve_codex_auth(data.org, data.owner.id, {}, DEFAULT_CODEX_MODEL)
     with pytest.raises(NotFoundError):
         resolve_codex_auth(data.org, data.owner.id, None, DEFAULT_CODEX_MODEL)
-    stranger = get_user_model().objects.create_user(email=f"{uuid.uuid4()}@test.com")
+    stranger = create_user(email=f"{uuid.uuid4()}@test.com")
     Membership.objects.create(user=stranger, organization_id=data.org)
     with pytest.raises(NotFoundError):
         resolve_codex_auth(data.org, stranger.id, snapshot, DEFAULT_CODEX_MODEL)

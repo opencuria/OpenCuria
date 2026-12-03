@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from apps.harness.providers._transport import (
+    ErrorResponse,
     map_httpx_error,
     map_os_transport_error,
     status_error,
@@ -96,7 +97,9 @@ def test_http_status_error_does_not_force_retry() -> None:
 )
 def test_status_error_shows_the_providers_message_not_raw_json(body, shown) -> None:
     """Users read the provider's own reason; classifiers keep the raw body."""
-    error = status_error(401, {}, body, provider="openai", label="OpenAI-compatible")
+    error = status_error(
+        ErrorResponse(401, {}, body), provider="openai", label="OpenAI-compatible"
+    )
 
     assert isinstance(error, ProviderAuthError)
     assert str(error).startswith(f"OpenAI-compatible auth failed (401): {shown}")

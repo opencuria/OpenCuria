@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import httpx
 import pytest
 
@@ -43,28 +45,23 @@ def test_catalog_tracks_selection_frozen_accounts_and_config_revisions(
         models=["second"],
     )
     accounts = ProviderAccountService()
-    kwargs = {
-        "organization_id": organization.id,
-        "user_id": provider_account_user.id,
-    }
+    merged = partial(
+        list_merged_provider_models,
+        organization_id=organization.id,
+        user_id=provider_account_user.id,
+    )
     accounts.select_account(
         organization.id, provider_account_user.id, "openai-compatible", first.id
     )
-    assert [m.id for m in list_merged_provider_models(**kwargs)] == [
-        "openai-compatible/first"
-    ]
+    assert [m.id for m in merged()] == ["openai-compatible/first"]
 
     accounts.select_account(
         organization.id, provider_account_user.id, "openai-compatible", second.id
     )
-    assert [m.id for m in list_merged_provider_models(**kwargs)] == [
-        "openai-compatible/second"
-    ]
+    assert [m.id for m in merged()] == ["openai-compatible/second"]
     frozen = {"openai-compatible": str(first.id)}
-    assert [
-        m.id for m in list_merged_provider_models(**kwargs, account_ids=frozen)
-    ] == ["openai-compatible/first"]
-    assert list_merged_provider_models(**kwargs, account_ids={}) == []
+    assert [m.id for m in merged(account_ids=frozen)] == ["openai-compatible/first"]
+    assert merged(account_ids={}) == []
 
     accounts.save_account(
         organization_id=organization.id,
@@ -73,9 +70,7 @@ def test_catalog_tracks_selection_frozen_accounts_and_config_revisions(
         account_id=first.id,
         payload={"models": ["revised"]},
     )
-    assert [
-        m.id for m in list_merged_provider_models(**kwargs, account_ids=frozen)
-    ] == ["openai-compatible/revised"]
+    assert [m.id for m in merged(account_ids=frozen)] == ["openai-compatible/revised"]
 
 
 @pytest.mark.django_db
@@ -85,18 +80,19 @@ def test_cached_catalog_reauthorizes_membership(
 ) -> None:
     """A populated cache never bypasses current organization authorization."""
     account = provider_account_factory("chatgpt", access="a", refresh="r", expires=1)
-    kwargs = {
-        "organization_id": organization.id,
-        "user_id": provider_account_user.id,
-        "account_ids": {"chatgpt": str(account.id)} if frozen else None,
-    }
-    assert list_merged_provider_models(**kwargs)
+    merged = partial(
+        list_merged_provider_models,
+        organization_id=organization.id,
+        user_id=provider_account_user.id,
+        account_ids={"chatgpt": str(account.id)} if frozen else None,
+    )
+    assert merged()
     Membership.objects.filter(
         organization=organization, user=provider_account_user
     ).delete()
 
     with pytest.raises(AuthenticationError, match="Active organization membership"):
-        list_merged_provider_models(**kwargs)
+        merged()
 
 
 @pytest.mark.django_db
@@ -132,18 +128,19 @@ def test_catalog_failure_retry_cache_hit_and_forced_refresh(
         return httpx.Response(200, json={"data": [{"id": "vendor/model"}]})
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        kwargs = {
-            "organization_id": organization.id,
-            "user_id": provider_account_user.id,
-            "client": client,
-        }
+        merged = partial(
+            list_merged_provider_models,
+            organization_id=organization.id,
+            user_id=provider_account_user.id,
+            client=client,
+        )
         with pytest.raises(ProviderAuthError):
-            list_merged_provider_models(**kwargs)
-        models = list_merged_provider_models(**kwargs)
+            merged()
+        models = merged()
         assert [m.id for m in models] == ["openrouter/vendor/model"]
-        assert list_merged_provider_models(**kwargs) == models
+        assert merged() == models
         assert len(calls) == 2
-        assert list_merged_provider_models(**kwargs, force_refresh=True) == models
+        assert merged(force_refresh=True) == models
         assert len(calls) == 3
 
 

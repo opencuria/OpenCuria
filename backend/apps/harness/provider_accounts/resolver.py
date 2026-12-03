@@ -1,18 +1,18 @@
-"""
-Per-model provider resolution for harness runs.
-"""
+"""Per-model provider resolution for harness runs."""
 
 from __future__ import annotations
 
 import inspect
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
+from typing_extensions import override
 
+from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.provider_accounts.catalog import (
     get_cached_account_catalog,
     selected_catalog_connections,
@@ -41,6 +41,17 @@ from apps.harness.providers.openai_compatible import OpenAICompatibleAdapter
 from apps.harness.providers.openrouter import DEFAULT_BASE_URL, OpenRouterAdapter
 
 log = structlog.get_logger(__name__)
+#: Authorizes one provider account before a request (sync or async).
+AccountUseCallback = Callable[[str], Awaitable[None] | None]
+#: Fresh ChatGPT tokens for one frozen account (see get_fresh_chatgpt_credentials).
+FreshCredentials = Callable[..., Awaitable[dict[str, Any]]]
+
+
+class RefreshOptions(TypedDict, total=False):
+    """How a ChatGPT adapter asks for fresh tokens after a rejection."""
+
+    rejected_access_token: str | None
+    force: bool
 
 
 @dataclass(frozen=True)
@@ -67,7 +78,7 @@ class StaticModelResolver:
         self._provider_name = provider_name or getattr(provider, "name", "unknown")
 
     def resolve(self, model_ref: str) -> ResolvedModel:
-        """Always return *provider* with the bare model id from *model_ref*."""
+        """Return *provider* with the bare model id from *model_ref*."""
         provider_id, bare_id = parse_model_ref(model_ref)
         model_id = bare_id or model_ref.strip()
         if provider_id == "amazon-bedrock":
@@ -85,13 +96,14 @@ class AccountBoundAdapter(ProviderAdapter):
     """Authorize answer dependencies asynchronously before every provider call."""
 
     def __init__(
-        self, adapter: ProviderAdapter, account_id: str, callback: Callable
+        self, adapter: ProviderAdapter, account_id: str, callback: AccountUseCallback
     ) -> None:
         self.adapter = adapter
         self.name = adapter.name
         self.account_id = account_id
         self.callback = callback
 
+    @override
     async def chat_stream(
         self,
         model: str,
@@ -99,18 +111,20 @@ class AccountBoundAdapter(ProviderAdapter):
         tools: list[ToolSchema],
         opts: ChatOptions | None = None,
     ) -> AsyncIterator[Delta]:
+        """Authorize the account, then stream from the wrapped adapter."""
         if inspect.iscoroutinefunction(self.callback):
-            await self.callback(self.account_id)
+            result = self.callback(self.account_id)
         else:
             result = await sync_to_async(self.callback)(self.account_id)
-            if inspect.isawaitable(result):
-                await result
+        if inspect.isawaitable(result):
+            await result
         stream = self.adapter.chat_stream(model, messages, tools, opts)
         try:
             async for delta in stream:
                 yield delta
         finally:
-            await stream.aclose()
+            if isinstance(stream, AsyncGenerator):
+                await stream.aclose()
 
 
 class ProviderResolver:
@@ -122,7 +136,7 @@ class ProviderResolver:
         *,
         user_id: int,
         account_ids: dict[str, str] | None = None,
-        on_account_used: Callable | None = None,
+        on_account_used: AccountUseCallback | None = None,
     ) -> None:
         self._organization_id = organization_id
         self._user_id = user_id
@@ -173,7 +187,9 @@ class ProviderResolver:
     def _catalog_entry(self, model_ref: str) -> ProviderModel | None:
         return self._catalog_by_id.get(namespaced_model_id(model_ref))
 
-    def _get_adapter(self, provider_id: str, connection: Any) -> ProviderAdapter:
+    def _get_adapter(
+        self, provider_id: str, connection: ProviderConnection
+    ) -> ProviderAdapter:
         cached = self._adapters.get(provider_id)
         if cached is not None:
             return cached
@@ -185,7 +201,9 @@ class ProviderResolver:
         self._adapters[provider_id] = adapter
         return adapter
 
-    def _build_adapter(self, provider_id: str, connection: Any) -> ProviderAdapter:
+    def _build_adapter(
+        self, provider_id: str, connection: ProviderConnection
+    ) -> ProviderAdapter:
         credentials = ProviderAccountService().get_credentials(connection)
         config = dict(connection.config or {})
         if provider_id == "openrouter":
@@ -222,15 +240,19 @@ class ProviderResolver:
             )
         raise ValueError(f"Unknown provider: {provider_id!r}")
 
-    def _chatgpt_credentials_callback(self, connection: Any) -> Callable:
+    def _chatgpt_credentials_callback(
+        self, connection: ProviderConnection
+    ) -> FreshCredentials:
         """Freeze exact account identity and initiating authority, not selection."""
         organization_id = self._organization_id
         user_id = self._user_id
         account_id = connection.id
 
-        async def fresh_credentials(**kwargs: Any) -> dict[str, Any]:
+        async def fresh_credentials(
+            **options: Unpack[RefreshOptions],
+        ) -> dict[str, Any]:
             return await get_fresh_chatgpt_credentials(
-                organization_id, user_id, account_id, **kwargs
+                organization_id, user_id, account_id, **options
             )
 
         return fresh_credentials

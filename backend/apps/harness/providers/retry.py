@@ -26,6 +26,9 @@ RETRY_BACKOFF_FACTOR = 2
 RETRY_JITTER_FACTOR = 0.25
 RETRY_MAX_DELAY_NO_HEADERS = 30.0
 RETRY_MAX_RETRIES = 5
+#: Backoff jitter source (not security relevant; the OS source avoids a
+#: shared seeded generator).
+_JITTER = random.SystemRandom()
 
 #: Retry-After cap in ms, matching OpenCode ``MAX_DELAY_MS`` in executor.ts.
 RETRY_MAX_DELAY = 2_147_483_647
@@ -87,35 +90,46 @@ NON_RETRYABLE_MESSAGE_PATTERNS = (
 def _retry_after_delay_ms(headers: dict[str, str]) -> float | None:
     """Parse Retry-After headers to a delay in ms, capped at RETRY_MAX_DELAY."""
     lowered = {str(name).lower(): value for name, value in headers.items()}
-    raw_ms = lowered.get("retry-after-ms")
-    if raw_ms not in (None, ""):
-        try:
-            value = float(str(raw_ms))
-        except (TypeError, ValueError):
-            value = float("nan")
-        if math.isfinite(value):
-            return min(max(0.0, value), float(RETRY_MAX_DELAY))
+    from_ms = _parse_retry_after_ms(lowered.get("retry-after-ms"))
+    if from_ms is not None:
+        return from_ms
     raw = lowered.get("retry-after")
     if raw in (None, ""):
         return None
-    text = str(raw).strip()
+    return _parse_retry_after(str(raw).strip())
+
+
+def _capped_delay_ms(delay_ms: float) -> float:
+    return min(max(0.0, delay_ms), float(RETRY_MAX_DELAY))
+
+
+def _parse_retry_after_ms(raw: str | None) -> float | None:
+    """Parse ``retry-after-ms``; None when absent or not a finite number."""
+    if raw in (None, ""):
+        return None
+    try:
+        value = float(str(raw))
+    except (TypeError, ValueError):
+        return None
+    return _capped_delay_ms(value) if math.isfinite(value) else None
+
+
+def _parse_retry_after(text: str) -> float | None:
+    """Parse ``retry-after`` seconds or an HTTP-date into a delay in ms."""
     try:
         seconds = float(text)
     except ValueError:
         seconds = float("nan")
     if math.isfinite(seconds):
-        return min(max(0.0, seconds * 1000.0), float(RETRY_MAX_DELAY))
+        return _capped_delay_ms(seconds * 1000.0)
     try:
         parsed = email.utils.parsedate_to_datetime(text)
     except (TypeError, ValueError, IndexError):
         return None
-    if parsed is None:
-        return None
     timestamp = parsed.timestamp()
-    now = time.time()
     if math.isnan(timestamp):
         return None
-    return min(max(0.0, (timestamp - now) * 1000.0), float(RETRY_MAX_DELAY))
+    return _capped_delay_ms((timestamp - time.time()) * 1000.0)
 
 
 def retry_delay(
@@ -135,7 +149,7 @@ def retry_delay(
         parsed_ms = _retry_after_delay_ms(headers)
         if parsed_ms is not None:
             return parsed_ms / 1000.0
-    jitter = random.random() if random_value is None else random_value
+    jitter = _JITTER.random() if random_value is None else random_value
     base_ms = RETRY_INITIAL_DELAY * 1000 * (RETRY_BACKOFF_FACTOR ** (attempt - 1))
     delay_ms = math.ceil(base_ms + base_ms * RETRY_JITTER_FACTOR * jitter)
     return min(delay_ms, RETRY_MAX_DELAY_NO_HEADERS * 1000) / 1000.0
@@ -179,45 +193,50 @@ def is_retryable_provider_error(exc: BaseException) -> bool:
     if isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
         return False
     text = _error_text(exc)
-    if matches_non_retryable_message(text):
-        return False
-    if isinstance(exc, ProviderAuthError):
+    decided = _decided_by_kind(exc, text)
+    if decided is not None:
+        return decided
+    return _decided_by_hints(exc, text)
+
+
+def _decided_by_kind(exc: BaseException, text: str) -> bool | None:
+    """Decide by quota wording and error type; None leaves it to the hints."""
+    if matches_non_retryable_message(text) or isinstance(exc, ProviderAuthError):
         return False
     if isinstance(exc, ProviderTimeoutError):
         return True
     if isinstance(exc, ProviderRateLimitError):
-        # Rate-limit types are never overflow. Daily token caps are
-        # already excluded by ``matches_non_retryable_message`` above;
-        # honor an explicit ``is_retryable=False`` from the adapter.
-        if exc.is_retryable is False:
-            return False
-        hint = _should_retry_hint(exc)
-        if hint is not None:
-            return hint
-        return True
-    # Overflow wins over the ``x-should-retry`` header hint below: a
-    # provider error that classifies as context overflow is never retried.
-    overflow = is_context_overflow_error(exc)
-    if overflow:
+        return _rate_limit_retryable(exc)
+    # Overflow wins over the ``x-should-retry`` header hint: a provider error
+    # that classifies as context overflow is never retried.
+    if is_context_overflow_error(exc):
         return False
-    if isinstance(exc, ProviderResponseError):
-        hint = _should_retry_hint(exc)
-        if hint is not None:
-            # Context overflow is never retried, even when a provider
-            # sends ``x-should-retry: true`` alongside an overflow body.
-            if is_context_overflow_error(exc):
-                return False
-            return hint
-        if exc.is_retryable is True:
-            return True
-        if exc.status_code is not None and exc.status_code >= 500:
-            return True
-        return matches_retryable_message(text)
+    return None
+
+
+def _rate_limit_retryable(exc: ProviderRateLimitError) -> bool:
+    """Retry rate limits unless the adapter or the provider's hint says no.
+
+    Rate-limit types are never overflow; daily token caps are already
+    excluded by :func:`matches_non_retryable_message`.
+    """
+    if exc.is_retryable is False:
+        return False
+    hint = _should_retry_hint(exc)
+    return hint if hint is not None else True
+
+
+def _decided_by_hints(exc: BaseException, text: str) -> bool:
+    """Decide by the provider hint, the adapter flag, 5xx and the wording."""
     hint = _should_retry_hint(exc)
     if hint is not None:
-        if overflow:
-            return False
         return hint
     if getattr(exc, "is_retryable", None) is True:
+        return True
+    if (
+        isinstance(exc, ProviderResponseError)
+        and exc.status_code is not None
+        and exc.status_code >= 500
+    ):
         return True
     return matches_retryable_message(text)

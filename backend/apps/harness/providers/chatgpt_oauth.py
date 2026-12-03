@@ -1,5 +1,4 @@
-"""
-OAuth device-code flow and token management for ChatGPT Codex.
+"""OAuth device-code flow and token management for ChatGPT Codex.
 
 Replicates OpenCode's headless Codex authorization: device code polling,
 authorization-code exchange, refresh, and JWT claim extraction.
@@ -17,6 +16,7 @@ import httpx
 import structlog
 
 from .base import ProviderError
+from .egress import AsyncHttpClient, public_client
 
 log = structlog.get_logger(__name__)
 
@@ -53,22 +53,14 @@ class OAuthTokens:
     residency: str | None
 
 
-def _http_error(
-    message: str,
-    response: httpx.Response,
-    *,
-    exc: Exception | None = None,
-) -> None:
-    """Raise :class:`ProviderError` from a non-success HTTP response."""
+def _http_error(message: str, response: httpx.Response) -> ProviderError:
+    """Return the :class:`ProviderError` of a non-success HTTP response."""
     detail = response.text[:500] if response.text else ""
-    body = f"{message} ({response.status_code}): {detail}".strip()
-    if exc is not None:
-        raise ProviderError(body) from exc
-    raise ProviderError(body)
+    return ProviderError(f"{message} ({response.status_code}): {detail}".strip())
 
 
 async def _request_json(
-    client: httpx.AsyncClient,
+    client: AsyncHttpClient,
     method: str,
     url: str,
     *,
@@ -185,7 +177,7 @@ def _tokens_from_response(data: dict[str, Any]) -> OAuthTokens:
 
 
 async def start_device_flow(
-    client: httpx.AsyncClient | None = None,
+    client: AsyncHttpClient | None = None,
 ) -> DeviceFlowStart:
     """Start the headless device authorization flow.
 
@@ -195,18 +187,13 @@ async def start_device_flow(
         Device flow metadata including the user-facing verification code.
     """
     url = f"{ISSUER}/api/accounts/deviceauth/usercode"
-    owns_client = client is None
-    http = client or httpx.AsyncClient()
-    try:
+    async with public_client(client=client) as http:
         data = await _request_json(
             http,
             "POST",
             url,
             json_body={"client_id": CLIENT_ID},
         )
-    finally:
-        if owns_client:
-            await http.aclose()
     device_auth_id = str(data.get("device_auth_id", "") or "")
     user_code = str(data.get("user_code", "") or "")
     if not device_auth_id or not user_code:
@@ -227,13 +214,11 @@ async def start_device_flow(
 async def exchange_code(
     code: str,
     code_verifier: str,
-    client: httpx.AsyncClient | None = None,
+    client: AsyncHttpClient | None = None,
 ) -> OAuthTokens:
     """Exchange an authorization code for OAuth tokens."""
     url = f"{ISSUER}/oauth/token"
-    owns_client = client is None
-    http = client or httpx.AsyncClient()
-    try:
+    async with public_client(client=client) as http:
         data = await _request_json(
             http,
             "POST",
@@ -246,21 +231,16 @@ async def exchange_code(
                 "code_verifier": code_verifier,
             },
         )
-    finally:
-        if owns_client:
-            await http.aclose()
     return _tokens_from_response(data)
 
 
 async def refresh_tokens(
     refresh_token: str,
-    client: httpx.AsyncClient | None = None,
+    client: AsyncHttpClient | None = None,
 ) -> OAuthTokens:
     """Refresh OAuth tokens using a refresh token."""
     url = f"{ISSUER}/oauth/token"
-    owns_client = client is None
-    http = client or httpx.AsyncClient()
-    try:
+    async with public_client(client=client) as http:
         data = await _request_json(
             http,
             "POST",
@@ -271,9 +251,6 @@ async def refresh_tokens(
                 "client_id": CLIENT_ID,
             },
         )
-    finally:
-        if owns_client:
-            await http.aclose()
     return _tokens_from_response(data)
 
 
@@ -288,7 +265,7 @@ class DeviceFlowPollResult:
 async def poll_device_flow_once(
     device_auth_id: str,
     user_code: str,
-    client: httpx.AsyncClient | None = None,
+    client: AsyncHttpClient | None = None,
 ) -> DeviceFlowPollResult:
     """Perform one device-authorization poll (no sleep/retry loop).
 
@@ -297,9 +274,7 @@ async def poll_device_flow_once(
     terminal failure responses.
     """
     url = f"{ISSUER}/api/accounts/deviceauth/token"
-    owns_client = client is None
-    http = client or httpx.AsyncClient()
-    try:
+    async with public_client(client=client) as http:
         response = await http.post(
             url,
             headers={
@@ -331,6 +306,3 @@ async def poll_device_flow_once(
         raise OAuthError(
             f"Device authorization failed ({response.status_code}): {detail}"
         )
-    finally:
-        if owns_client:
-            await http.aclose()

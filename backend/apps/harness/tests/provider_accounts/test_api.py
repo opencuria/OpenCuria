@@ -6,9 +6,9 @@ import json
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 
 from apps.accounts.models import APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.harness.provider_accounts import catalog as model_catalog_service
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.tests.helpers import api_client
@@ -21,16 +21,9 @@ PROVIDERS = [APIKeyPermission.HARNESS_PROVIDERS.value]
 
 @pytest.fixture
 def accounts_setup(organization):
-    users = get_user_model()
-    admin = users.objects.create_user(
-        email=f"pa-{uuid.uuid4().hex[:8]}@example.com", password="x"
-    )
-    member = users.objects.create_user(
-        email=f"pm-{uuid.uuid4().hex[:8]}@example.com", password="x"
-    )
-    outsider = users.objects.create_user(
-        email=f"po-{uuid.uuid4().hex[:8]}@example.com", password="x"
-    )
+    admin = create_user(email=f"pa-{uuid.uuid4().hex[:8]}@example.com", password="x")
+    member = create_user(email=f"pm-{uuid.uuid4().hex[:8]}@example.com", password="x")
+    outsider = create_user(email=f"po-{uuid.uuid4().hex[:8]}@example.com", password="x")
     Membership.objects.create(
         user=admin, organization=organization, role=MembershipRole.ADMIN
     )

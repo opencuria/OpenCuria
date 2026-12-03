@@ -22,11 +22,9 @@ from apps.harness.providers.base import (
 from apps.harness.providers.openrouter import OpenRouterAdapter
 
 
-def _sse_payload(chunks: list[dict]) -> bytes:
+def _sse_payload(chunks: list[dict[str, object]]) -> bytes:
     """Encode chunks as an SSE byte stream."""
-    lines: list[str] = []
-    for chunk in chunks:
-        lines.append(f"data: {json.dumps(chunk)}")
+    lines = [f"data: {json.dumps(chunk)}" for chunk in chunks]
     lines.append("data: [DONE]")
     return ("\n".join(lines) + "\n").encode()
 
@@ -52,7 +50,7 @@ class _DelayedByteStream(httpx.AsyncByteStream):
         self._delays = delays
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
-        for delay, chunk in zip(self._delays, self._chunks):
+        for delay, chunk in zip(self._delays, self._chunks, strict=True):
             if delay > 0:
                 await asyncio.sleep(delay)
             yield chunk
@@ -274,7 +272,7 @@ async def test_chat_stream_malformed_sse() -> None:
 
 def test_adapter_requires_api_key() -> None:
     """Empty API key is rejected eagerly."""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="api_key must not be empty"):
         OpenRouterAdapter(api_key="")
 
 

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Any
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.db import connection
 from django.utils import timezone
 
+from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage
@@ -99,7 +101,7 @@ def test_admission_rejects_stale_or_invalid_snapshots_without_writes(
     if invalid == "membership":
         Membership.objects.filter(user_id=admission["user_id"]).delete()
     elif invalid == "inactive":
-        get_user_model().objects.filter(pk=admission["user_id"]).update(is_active=False)
+        User.objects.filter(pk=admission["user_id"]).update(is_active=False)
     elif invalid == "duplicate":
         admission["account_ids"]["chatgpt"] = account_id.upper()
     elif invalid == "missing":
@@ -112,13 +114,12 @@ def test_admission_rejects_stale_or_invalid_snapshots_without_writes(
     elif invalid == "provider":
         ProviderConnection.objects.update(provider="chatgpt")
     elif invalid == "owner":
-        other = get_user_model().objects.create_user(email="other-turn@example.test")
+        other = create_user(email="other-turn@example.test")
         ProviderConnection.objects.update(user=other)
     elif invalid == "malformed":
         admission["account_ids"]["openrouter"] = "invalid"
-    with pytest.raises(ValueError) as error:
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         ProviderTurnService().admit(**admission)
-    assert str(error.value) == message
     assert not ProviderTurn.objects.exists()
 
 

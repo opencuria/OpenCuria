@@ -1,5 +1,4 @@
-"""
-Provider catalog protocol parsing, fetches and static capabilities.
+"""Provider catalog protocol parsing, fetches and static capabilities.
 
 These functions consume explicit protocol inputs and never authorize accounts
 or resolve stored secrets. Account-aware discovery and caching belong to
@@ -10,7 +9,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection
-from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,6 +18,7 @@ from .base import ProviderAuthError, ProviderResponseError, ProviderTimeoutError
 from .bedrock_converse import DEFAULT_REGION, resolve_bedrock_model_id
 from .egress import (
     MAX_CATALOG_BYTES,
+    SyncHttpClient,
     provider_sync_client,
     read_error_text_sync,
     read_limited_sync,
@@ -35,23 +34,20 @@ ALLOWED_REASONING_EFFORTS = frozenset(
 )
 
 
-def _coerce_nonneg_int(value: Any) -> int:
+def _coerce_nonneg_int(value: object) -> int:
     """Coerce *value* to a non-negative int; return 0 when invalid."""
     if isinstance(value, bool):
         return 0
-    if isinstance(value, int):
-        return max(0, value)
     if isinstance(value, float) and value.is_integer():
-        return max(0, int(value))
+        value = int(value)
     if isinstance(value, str):
-        stripped = value.strip()
-        if not stripped:
-            return 0
-        try:
-            return max(0, int(stripped))
-        except ValueError:
-            return 0
-    return 0
+        value = value.strip()
+    if not isinstance(value, (int, str)):
+        return 0
+    try:
+        return max(0, int(value))
+    except ValueError:
+        return 0
 
 
 @dataclass(frozen=True)
@@ -82,7 +78,7 @@ def normalize_reasoning_effort(value: str | None) -> str:
     return stripped
 
 
-def normalize_openrouter_model(raw: Any) -> ProviderModel | None:
+def normalize_openrouter_model(raw: object) -> ProviderModel | None:
     """Map one OpenRouter ``/models`` object to :class:`ProviderModel`."""
     if not isinstance(raw, dict):
         return None
@@ -90,72 +86,68 @@ def normalize_openrouter_model(raw: Any) -> ProviderModel | None:
     if not isinstance(model_id, str) or not model_id.strip():
         return None
     name_raw = raw.get("name")
-    if isinstance(name_raw, str) and name_raw.strip():
-        name = name_raw.strip()
-    else:
-        name = model_id
-
+    name = name_raw.strip() if isinstance(name_raw, str) and name_raw.strip() else ""
     supported = raw.get("supported_parameters")
-    if not isinstance(supported, list):
-        supported = []
-    supported_names = {str(item) for item in supported}
-    supports_tools = "tools" in supported_names
-
-    efforts: list[str] = []
-    default_effort = ""
-    reasoning = raw.get("reasoning")
-    if isinstance(reasoning, dict):
-        raw_efforts = reasoning.get("supported_efforts") or []
-        if isinstance(raw_efforts, list):
-            for item in raw_efforts:
-                token = str(item).strip().lower()
-                if token in ALLOWED_REASONING_EFFORTS:
-                    efforts.append(token)
-        raw_default = reasoning.get("default_effort")
-        if isinstance(raw_default, str):
-            candidate = raw_default.strip().lower()
-            if candidate in ALLOWED_REASONING_EFFORTS:
-                default_effort = candidate
-    elif "reasoning" in supported_names or "reasoning_effort" in supported_names:
-        efforts = ["low", "medium", "high"]
-
-    if default_effort and default_effort not in efforts and efforts:
-        default_effort = efforts[0]
-    elif not default_effort and efforts:
-        default_effort = efforts[0] if "medium" not in efforts else "medium"
-
-    top_provider = raw.get("top_provider")
-    top_provider_dict = top_provider if isinstance(top_provider, dict) else None
-
-    if "context_length" in raw:
-        context_length = _coerce_nonneg_int(raw.get("context_length"))
-    elif top_provider_dict is not None:
-        context_length = _coerce_nonneg_int(top_provider_dict.get("context_length"))
-    else:
-        context_length = 0
-
-    if top_provider_dict is not None:
-        max_output_tokens = _coerce_nonneg_int(
-            top_provider_dict.get("max_completion_tokens")
-        )
-    else:
-        max_output_tokens = 0
-
+    supported_names = (
+        {str(item) for item in supported} if isinstance(supported, list) else set()
+    )
+    efforts, default_effort = _reasoning_efforts(raw.get("reasoning"), supported_names)
+    context_length, max_output_tokens = _token_limits(raw)
     return ProviderModel(
         id=model_id.strip(),
-        name=name,
+        name=name or model_id,
         reasoning_efforts=tuple(efforts),
         default_effort=default_effort,
-        supports_tools=supports_tools,
+        supports_tools="tools" in supported_names,
         context_length=context_length,
         max_output_tokens=max_output_tokens,
         provider="openrouter",
     )
 
 
-def normalize_openrouter_catalog(payload: Any) -> list[ProviderModel]:
+def _reasoning_efforts(
+    reasoning: object, supported_names: set[str]
+) -> tuple[list[str], str]:
+    """Return a model's effort tokens and its default effort ("" when none)."""
+    efforts: list[str] = []
+    default_effort = ""
+    if isinstance(reasoning, dict):
+        raw_efforts = reasoning.get("supported_efforts") or []
+        if isinstance(raw_efforts, list):
+            efforts = [
+                token
+                for item in raw_efforts
+                if (token := str(item).strip().lower()) in ALLOWED_REASONING_EFFORTS
+            ]
+        raw_default = reasoning.get("default_effort")
+        if isinstance(raw_default, str):
+            candidate = raw_default.strip().lower()
+            if candidate in ALLOWED_REASONING_EFFORTS:
+                default_effort = candidate
+    elif supported_names & {"reasoning", "reasoning_effort"}:
+        efforts = ["low", "medium", "high"]
+    if efforts and default_effort not in efforts:
+        # An unknown or missing default falls back to medium, else the first.
+        default_effort = (
+            "medium" if not default_effort and "medium" in efforts else efforts[0]
+        )
+    return efforts, default_effort
+
+
+def _token_limits(raw: dict[str, Any]) -> tuple[int, int]:
+    """Return the context length and output token limit of a model object."""
+    top_provider = raw.get("top_provider")
+    top = top_provider if isinstance(top_provider, dict) else {}
+    if "context_length" in raw:
+        context_length = _coerce_nonneg_int(raw.get("context_length"))
+    else:
+        context_length = _coerce_nonneg_int(top.get("context_length"))
+    return context_length, _coerce_nonneg_int(top.get("max_completion_tokens"))
+
+
+def normalize_openrouter_catalog(payload: object) -> list[ProviderModel]:
     """Extract and normalize the ``data`` array from an OpenRouter catalog."""
-    items: Any
+    items: object
     if isinstance(payload, dict):
         items = payload.get("data", [])
     elif isinstance(payload, list):
@@ -179,7 +171,7 @@ def fetch_openrouter_models(
     *,
     api_key: str,
     base_url: str = DEFAULT_BASE_URL,
-    client: httpx.Client | None = None,
+    client: SyncHttpClient | None = None,
     private_hosts: Collection[str] = (),
 ) -> list[ProviderModel]:
     """GET ``{base_url}/models`` and return normalized catalog entries.
@@ -199,35 +191,35 @@ def fetch_openrouter_models(
     url = f"{base_url.rstrip('/')}{MODELS_PATH}"
     headers = {"Authorization": f"Bearer {api_key}"}
     try:
-        with ExitStack() as stack:
-            http = client or stack.enter_context(
-                provider_sync_client(
-                    base_url,
+        with (
+            provider_sync_client(
+                base_url,
+                provider="openrouter",
+                http_timeout=FETCH_TIMEOUT_SECONDS,
+                private_hosts=private_hosts,
+                client=client,
+            ) as http,
+            http.stream("GET", url, headers=headers) as response,
+        ):
+            status = response.status_code
+            if status in (401, 403):
+                raise ProviderAuthError(
+                    f"OpenRouter auth failed ({status})",
                     provider="openrouter",
-                    timeout=FETCH_TIMEOUT_SECONDS,
-                    private_hosts=private_hosts,
                 )
+            if status >= 400:
+                snippet = read_error_text_sync(response, 500)
+                raise ProviderResponseError(
+                    f"OpenRouter models error ({status}): {snippet}",
+                    provider="openrouter",
+                    status_code=status,
+                )
+            raw = read_limited_sync(
+                response,
+                MAX_CATALOG_BYTES,
+                provider="openrouter",
+                label="OpenRouter models",
             )
-            with http.stream("GET", url, headers=headers) as response:
-                status = response.status_code
-                if status in (401, 403):
-                    raise ProviderAuthError(
-                        f"OpenRouter auth failed ({status})",
-                        provider="openrouter",
-                    )
-                if status >= 400:
-                    snippet = read_error_text_sync(response, 500)
-                    raise ProviderResponseError(
-                        f"OpenRouter models error ({status}): {snippet}",
-                        provider="openrouter",
-                        status_code=status,
-                    )
-                raw = read_limited_sync(
-                    response,
-                    MAX_CATALOG_BYTES,
-                    provider="openrouter",
-                    label="OpenRouter models",
-                )
     except httpx.TimeoutException as exc:
         raise ProviderTimeoutError(
             f"OpenRouter models request timed out: {exc}",

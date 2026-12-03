@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.contrib.auth import get_user_model
 
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.repositories.messages import HarnessMessageRepository
@@ -23,6 +23,10 @@ from apps.harness.services import HarnessService
 from apps.organizations.models import Membership, MembershipRole
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _discard_log(*_args: object, **_kwargs: object) -> None:
+    """Keep the stub server's request log out of the test output."""
 
 
 class LocalOpenRouter:
@@ -38,8 +42,7 @@ class LocalOpenRouter:
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
-            def log_message(self, _format: str, *_args: object) -> None:
-                return
+            log_message = _discard_log
 
             def _respond(self, status: int, content_type: str, body: bytes) -> None:
                 self.send_response(status)
@@ -158,7 +161,7 @@ def local_openrouter(settings):
 @pytest.fixture
 def provider_member(organization):
     """Create an authorized organization member."""
-    user = get_user_model().objects.create_user(
+    user = create_user(
         email=f"runtime-{uuid.uuid4().hex[:10]}@example.com", password="secret"
     )
     Membership.objects.create(
@@ -233,8 +236,12 @@ async def test_http_sse_selection_is_frozen_then_next_turn_uses_new_account(
         await sync_to_async(HarnessMessageRepository.get_by_id)(answer1.id),
         await sync_to_async(HarnessMessageRepository.get_by_id)(answer2.id),
     ]
-    assert [message.finish for message in messages] == ["stop", "stop"]
-    assert [message.content for message in messages] == ["local answer", "local answer"]
+    assert None not in messages
+    assert [message.finish for message in messages if message] == ["stop", "stop"]
+    assert [message.content for message in messages if message] == [
+        "local answer",
+        "local answer",
+    ]
     assert [request["authorization"] for request in local_openrouter.requests] == [
         "Bearer first-key",
         "Bearer second-key",
@@ -328,6 +335,7 @@ async def test_membership_removal_aborts_personal_account_response(
     local_openrouter.release(0)
 
     fresh = await sync_to_async(HarnessMessageRepository.get_by_id)(assistant.id)
+    assert fresh is not None
     assert fresh.finish == "aborted"
     assert "removed or is no longer shared" in fresh.error
     assert len(local_openrouter.requests) == 1
@@ -344,9 +352,7 @@ async def test_unshare_aborts_members_live_response_and_keeps_admin_account(
 ):
     """Unsharing cancels the member's network stream and clears only their access."""
     org = harness_workspace.runner.organization
-    admin = get_user_model().objects.create_user(
-        email=f"share-{uuid.uuid4()}@example.test"
-    )
+    admin = create_user(email=f"share-{uuid.uuid4()}@example.test")
     Membership.objects.create(user=admin, organization=org, role=MembershipRole.ADMIN)
     accounts = ProviderAccountService()
     shared = accounts.save_account(
@@ -385,6 +391,7 @@ async def test_unshare_aborts_members_live_response_and_keeps_admin_account(
     await asyncio.wait_for(_wait_run(service, session.id), timeout=8)
     local_openrouter.release(0)
     fresh = await sync_to_async(HarnessMessageRepository.get_by_id)(assistant.id)
+    assert fresh is not None
     assert fresh.finish == "aborted"
     assert "no longer shared" in fresh.error
     assert accounts.selected_accounts(org.id, provider_member.id) == {}

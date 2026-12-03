@@ -543,7 +543,7 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
         return None
 
     monkeypatch.setattr(
-        "apps.harness.provider_accounts.chatgpt_credentials.get_fresh_chatgpt_credentials",
+        "apps.harness.provider_accounts.chatgpt_credentials.get_fresh_workspace_chatgpt_credentials",
         fresh,
     )
     data.service._register_provider_use = use
@@ -599,13 +599,13 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
                 session.organization_id,
                 session.created_by_id,
                 account.id,
-                {"for_workspace": True},
+                {},
             ),
             (
                 session.organization_id,
                 session.created_by_id,
                 account.id,
-                {"rejected_access_token": "preflight-secret", "for_workspace": True},
+                {"rejected_access_token": "preflight-secret"},
             ),
         ]
         assert uses == [("captured-turn", str(account.id))] * 2

@@ -24,9 +24,7 @@ from apps.harness.providers.chatgpt_oauth import CODEX_API_ENDPOINT
 
 
 def _responses_sse(events: list[dict[str, Any]]) -> bytes:
-    lines: list[str] = []
-    for event in events:
-        lines.append(f"data: {json.dumps(event)}")
+    lines = [f"data: {json.dumps(event)}" for event in events]
     lines.append("data: [DONE]")
     return ("\n".join(lines) + "\n").encode()
 

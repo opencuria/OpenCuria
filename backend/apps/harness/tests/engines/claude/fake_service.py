@@ -320,12 +320,11 @@ async def new_claude_session(
     harness_id="claude",
     prompt="Summarize the repository",
 ):
-    from django.contrib.auth import get_user_model
-
+    from apps.accounts.models import User
     from apps.harness.provider_accounts.service import ProviderAccountService
     from apps.organizations.models import Membership, MembershipRole
 
-    user = get_user_model().objects.get(id=harness_workspace.created_by_id)
+    user = User.objects.get(id=harness_workspace.created_by_id)
     Membership.objects.get_or_create(
         organization_id=harness_workspace.runner.organization_id,
         user=user,

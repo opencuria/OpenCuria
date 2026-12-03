@@ -17,8 +17,13 @@ import httpx
 from asgiref.sync import sync_to_async
 
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.harness.providers.base import ProviderAuthError, ProviderTimeoutError
+from apps.harness.providers.base import (
+    ProviderAuthError,
+    ProviderError,
+    ProviderTimeoutError,
+)
 from apps.harness.providers.chatgpt_oauth import OAuthTokens, refresh_tokens
+from apps.harness.providers.egress import public_client
 from apps.harness.repositories.provider_refresh import ProviderRefreshRepository
 
 # Preflight leaves ample room for an engine's nine-second refresh RPC deadline.
@@ -29,6 +34,20 @@ WAIT_TIMEOUT_SECONDS = 8.0
 POLL_SECONDS = 0.05
 RECONNECT_MESSAGE = (
     "ChatGPT authorization expired. Reconnect ChatGPT in organization settings."
+)
+#: Failures of one refresh exchange: transport errors and timeouts (httpx,
+#: ``OSError`` incl. ``TimeoutError``), rejected or malformed OAuth responses
+#: (``ProviderError``, ``ValueError``, ``TypeError``), a stored account without
+#: a refresh token (``KeyError``) and errors of the HTTP stack itself
+#: (``RuntimeError``, e.g. ``httpx.StreamError`` and ``OAuthError``).
+_EXCHANGE_ERRORS = (
+    httpx.HTTPError,
+    ProviderError,
+    OSError,
+    RuntimeError,
+    ValueError,
+    TypeError,
+    KeyError,
 )
 
 
@@ -55,7 +74,7 @@ class ChatGPTCredentialService:
     ) -> None:
         self.organization_id = organization_id
         self.user_id = user_id
-        self.account_id = ProviderAccountService._parse_account_id(account_id)
+        self.account_id = ProviderAccountService.parse_account_id(account_id)
         self.for_workspace = for_workspace
         self.accounts = ProviderAccountService()
         self.repository = ProviderRefreshRepository()
@@ -96,7 +115,7 @@ class ChatGPTCredentialService:
         )
 
     def _prepare(
-        self, rejected_access_token: str | None, force: bool
+        self, rejected_access_token: str | None, *, force: bool
     ) -> dict[str, Any] | _Claim | None:
         """Reread and double-check tokens atomically before claiming a lease."""
         with self.repository.locked():
@@ -157,44 +176,53 @@ class ChatGPTCredentialService:
                     "ChatGPT credential refresh is busy; retry the request.",
                     provider="chatgpt",
                 )
-            result = await sync_to_async(self._prepare)(rejected_access_token, force)
+            result = await sync_to_async(self._prepare)(
+                rejected_access_token, force=force
+            )
             if isinstance(result, dict):
                 return result
             if result is None:
                 await asyncio.sleep(min(POLL_SECONDS, remaining))
                 continue
             try:
-                # Both HTTP timeout and total coroutine timeout are bounded.
-                # Never propagate an OAuth response body or request exception:
-                # the upstream helper may include access/refresh tokens in it.
-                try:
-                    remaining = deadline - time.monotonic()
-                    async with httpx.AsyncClient(
-                        timeout=min(REFRESH_TIMEOUT_SECONDS, max(0.01, remaining))
-                    ) as client:
-                        tokens = await asyncio.wait_for(
-                            refresh_tokens(
-                                result.credentials["refresh"], client=client
-                            ),
-                            timeout=min(REFRESH_TIMEOUT_SECONDS, max(0.01, remaining)),
-                        )
-                    if not tokens.access or not tokens.refresh:
-                        raise ValueError("Missing OAuth tokens")
-                except Exception:
-                    raise ProviderAuthError(
-                        RECONNECT_MESSAGE, provider="chatgpt"
-                    ) from None
+                tokens = await self._refresh(result, deadline)
                 return await sync_to_async(self._save)(result, tokens)
             finally:
                 await sync_to_async(self.repository.release)(
                     self.account_id, result.owner, result.generation
                 )
 
+    @staticmethod
+    async def _refresh(claim: _Claim, deadline: float) -> OAuthTokens:
+        """Exchange the claimed refresh token within the remaining wait budget.
+
+        Both the HTTP timeout and the total coroutine timeout are bounded.
+        Every failure becomes the reconnect error without a cause, because the
+        upstream helper may include access/refresh tokens in its exception or
+        in the response body, which must never reach callers or logs.
+        """
+        budget = min(REFRESH_TIMEOUT_SECONDS, max(0.01, deadline - time.monotonic()))
+        try:
+            tokens = await _exchange(claim.credentials, budget)
+        except _EXCHANGE_ERRORS:
+            raise ProviderAuthError(RECONNECT_MESSAGE, provider="chatgpt") from None
+        if not (tokens.access and tokens.refresh):
+            raise ProviderAuthError(RECONNECT_MESSAGE, provider="chatgpt")
+        return tokens
+
     def _baseline(self) -> dict[str, Any]:
         """Read the rejected-token baseline under the same mutation fence."""
         with self.repository.locked():
             credentials, _ = self._read()
             return credentials
+
+
+async def _exchange(credentials: dict[str, Any], budget: float) -> OAuthTokens:
+    """Refresh *credentials* within *budget* seconds (HTTP and total)."""
+    async with public_client(http_timeout=budget) as client:
+        return await asyncio.wait_for(
+            refresh_tokens(credentials["refresh"], client=client), timeout=budget
+        )
 
 
 async def get_fresh_chatgpt_credentials(
@@ -204,13 +232,25 @@ async def get_fresh_chatgpt_credentials(
     *,
     rejected_access_token: str | None = None,
     force: bool = False,
-    for_workspace: bool = False,
 ) -> dict[str, Any]:
-    """Get/refresh one exact account; never consult active account selection.
+    """Get/refresh one exact account; never consult active account selection."""
+    return await ChatGPTCredentialService(
+        organization_id, user_id, account_id
+    ).get_fresh_credentials(rejected_access_token=rejected_access_token, force=force)
 
-    ``for_workspace`` marks tokens that leave the server for the caller's
-    workspace; only the caller's own personal account qualifies then.
+
+async def get_fresh_workspace_chatgpt_credentials(
+    organization_id: uuid.UUID,
+    user_id: int,
+    account_id: uuid.UUID | str,
+    *,
+    rejected_access_token: str | None = None,
+) -> dict[str, Any]:
+    """Get/refresh tokens that leave the server for the caller's workspace.
+
+    Like :func:`get_fresh_chatgpt_credentials`, but only the caller's own
+    personal account qualifies.
     """
     return await ChatGPTCredentialService(
-        organization_id, user_id, account_id, for_workspace=for_workspace
-    ).get_fresh_credentials(rejected_access_token=rejected_access_token, force=force)
+        organization_id, user_id, account_id, for_workspace=True
+    ).get_fresh_credentials(rejected_access_token=rejected_access_token)

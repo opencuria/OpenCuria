@@ -7,10 +7,10 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.harness.agent_settings.service import ProviderConfigService
 from apps.harness.models.provider_accounts import ProviderConfig
 from apps.harness.provider_accounts.service import ProviderAccountService
@@ -27,18 +27,17 @@ from common.exceptions import NotFoundError
 @pytest.fixture
 def provider_setup(db):
     """Create an org member, an org admin and an outsider; no workspace needed."""
-    users = get_user_model()
     org = Organization.objects.create(
         name=f"Provider API {uuid.uuid4().hex[:6]}",
         slug=f"provider-api-{uuid.uuid4().hex[:10]}",
     )
-    owner = users.objects.create_user(
+    owner = create_user(
         email=f"provider-owner-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
-    admin = users.objects.create_user(
+    admin = create_user(
         email=f"provider-admin-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
-    outsider = users.objects.create_user(
+    outsider = create_user(
         email=f"provider-outsider-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
     Membership.objects.create(user=owner, organization=org, role=MembershipRole.MEMBER)

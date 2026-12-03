@@ -12,8 +12,11 @@ server and serve the OpenCuria engine only.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
+from apps.accounts.models import User
+from apps.credentials.models import Credential
 from apps.credentials.services.provider_secrets import ProviderSecretService
 from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.repositories.provider_accounts import ProviderAccountRepository
@@ -45,6 +48,29 @@ class WorkspaceAccountRequiredError(AuthenticationError):
         super().__init__(WORKSPACE_ACCOUNT_REQUIRED)
 
 
+@dataclass(frozen=True)
+class _LabelScope:
+    """Where an account label must be unique: per owner and provider."""
+
+    organization_id: uuid.UUID
+    user_id: int
+    provider: str
+    owner_id: int | None
+
+
+@dataclass(frozen=True)
+class _AccountWrite:
+    """One validated account write; ``owner_id`` None means organization-shared."""
+
+    organization_id: uuid.UUID
+    user: User
+    provider: str
+    label: str
+    owner_id: int | None
+    config: dict[str, Any]
+    secrets: dict[str, Any]
+
+
 class ProviderAccountService:
     """Manage provider account lifecycle, visibility, secrets, and selection."""
 
@@ -56,12 +82,6 @@ class ProviderAccountService:
         self.organizations = OrganizationService()
 
     @staticmethod
-    def _ids(organization_id: Any, user: Any) -> tuple[uuid.UUID, int]:
-        return getattr(organization_id, "id", organization_id), getattr(
-            user, "id", user
-        )
-
-    @staticmethod
     def _provider(provider: str) -> str:
         cleaned = (provider or "").strip().lower()
         if cleaned not in SUPPORTED_PROVIDERS:
@@ -69,7 +89,8 @@ class ProviderAccountService:
         return cleaned
 
     @staticmethod
-    def _parse_account_id(account_id: uuid.UUID | str) -> uuid.UUID:
+    def parse_account_id(account_id: uuid.UUID | str) -> uuid.UUID:
+        """Parse an account ID; malformed IDs are reported as a missing account."""
         try:
             return uuid.UUID(str(account_id))
         except (TypeError, ValueError, AttributeError):
@@ -81,15 +102,20 @@ class ProviderAccountService:
         if account.credential_id is None:
             return
         credential = account.credential
-        if (
-            credential is None
-            or credential.service.credential_type != "provider_secret"
-            or credential.service.organization_id != account.organization_id
-            or credential.service.slug != f"provider-account-{account.provider}"
-            or credential.organization_id
-            != (account.organization_id if account.user_id is None else None)
-            or credential.user_id != account.user_id
-        ):
+        if credential is None:
+            raise NotFoundError("ProviderAccount", str(account.id))
+        service = credential.service
+        service_matches = (
+            service.credential_type == "provider_secret"
+            and service.organization_id == account.organization_id
+            and service.slug == f"provider-account-{account.provider}"
+        )
+        owner_org_id = account.organization_id if account.user_id is None else None
+        owner_matches = (
+            credential.organization_id == owner_org_id
+            and credential.user_id == account.user_id
+        )
+        if not (service_matches and owner_matches):
             raise NotFoundError("ProviderAccount", str(account.id))
 
     def _visible_account(
@@ -100,7 +126,7 @@ class ProviderAccountService:
         *,
         manage: bool = False,
     ) -> ProviderConnection:
-        parsed_id = self._parse_account_id(account_id)
+        parsed_id = self.parse_account_id(account_id)
         account = self.repository.get_visible(
             organization_id, user_id, parsed_id, lock=False
         )
@@ -185,7 +211,7 @@ class ProviderAccountService:
                         "can_manage": account.user_id == user_id
                         or membership.role == "admin",
                         "base_url": config.get("base_url", ""),
-                        "api_key_hint": self._hint_secret(account.provider, secret),
+                        "api_key_hint": self._hint_secret(secret),
                         "account_id": secret.get("account_id", ""),
                         "region": config.get("region", ""),
                         "auth_method": config.get("auth_method", "")
@@ -209,16 +235,16 @@ class ProviderAccountService:
         self,
         *,
         organization_id: uuid.UUID,
-        user,
+        user: User,
         provider: str,
         payload: dict[str, Any],
         account_id: uuid.UUID | str | None = None,
     ) -> ProviderConnection:
         """Create/update an account under the admission fence and current ACL."""
-        organization_id, user_id = self._ids(organization_id, user)
+        user_id = user.id
         provider = self._provider(provider)
         parsed_id = (
-            self._parse_account_id(account_id) if account_id is not None else None
+            self.parse_account_id(account_id) if account_id is not None else None
         )
         if "shared" in payload and not isinstance(payload["shared"], bool):
             raise ValueError("shared must be a boolean")
@@ -227,160 +253,230 @@ class ProviderAccountService:
             membership = self.organizations.require_active_membership(
                 user_id, organization_id, lock=True
             )
-            existing = (
-                self.repository.get_visible(
-                    organization_id, user_id, parsed_id, lock=True
-                )
-                if parsed_id is not None
-                else None
+            existing = self._existing_for_save(
+                organization_id, user_id, provider, parsed_id
             )
-            if parsed_id is not None and existing is None:
-                raise NotFoundError("ProviderAccount", str(account_id))
-            if existing is not None and existing.provider != provider:
-                raise NotFoundError("ProviderAccount", str(account_id))
-
-            is_admin = membership.role == "admin"
-            requested_shared = (
-                payload["shared"]
-                if "shared" in payload
-                else (existing.user_id is None if existing is not None else False)
-            )
-            if existing is not None and existing.user_id is None and not is_admin:
-                raise AuthenticationError(
-                    "Only org admins can manage shared provider accounts"
-                )
-            if existing is not None and existing.user_id not in (None, user_id):
-                raise NotFoundError("ProviderAccount", str(account_id))
-            if requested_shared and not is_admin:
-                raise AuthenticationError("Only org admins can share provider accounts")
-            if requested_shared and provider in WORKSPACE_ONLY_PROVIDERS:
-                raise ValueError(
-                    "Claude Agent accounts are personal: the token runs inside "
-                    "the member's workspace"
-                )
-            user_owner_id = None if requested_shared else user_id
-            old_user_id = existing.user_id if existing is not None else None
-            old_config = dict(existing.config or {}) if existing else {}
-            old_secret = self.get_credentials(existing) if existing else {}
-
-            label = str(
-                payload.get("label") or (existing.label if existing else "") or ""
-            ).strip()
-            if not label:
-                label = provider.replace("-", " ").title()
-            if len(label) > 255:
-                raise ValueError("label must be at most 255 characters")
-            existing_labels = self.repository.list_visible(
-                organization_id, user_id, provider
-            )
-            if any(
-                row.id != (existing.id if existing else None)
-                and row.user_id == user_owner_id
-                and row.label.casefold() == label.casefold()
-                for row in existing_labels
-            ):
-                raise ValueError("An account with this label already exists")
-
-            config = dict(old_config)
-            for key in CONFIG_FIELDS[provider]:
-                if key not in payload or payload[key] is None:
-                    continue
-                value = payload[key]
-                if isinstance(value, str):
-                    value = value.strip()
-                    if not value and existing is not None:
-                        continue
-                config[key] = value
-            secrets = dict(old_secret)
-            for key in SECRET_FIELDS[provider]:
-                value = payload.get(key)
-                if value is not None:
-                    value = value.strip() if isinstance(value, str) else value
-                    if value != "":
-                        secrets[key] = value
-            validate_credentials(provider, payload, existing, config, secrets)
-
-            if existing is None:
-                credential = self.secret_service.create_provider_secret(
-                    organization_id=organization_id,
-                    user_id=user_owner_id,
-                    provider=provider,
-                    name=label,
-                    value=secrets,
-                    created_by=user,
-                )
-                account = self.repository.create(
-                    organization_id=organization_id,
-                    user_id=user_owner_id,
-                    provider=provider,
-                    label=label,
-                    credential_id=credential.id,
-                    config=config,
-                )
-                self._selected_accounts_locked(
-                    organization_id,
-                    user_id,
-                    self.repository.list_visible(organization_id, user_id),
-                )
-                return account
-
-            scope_changed = old_user_id != user_owner_id
-            if scope_changed and old_user_id is None:
-                self._revoke_account(existing.id, allowed_user_id=user_id)
-
-            credential_id = existing.credential_id
-            created_credential = None
-            if credential_id is None:
-                created_credential = self.secret_service.create_provider_secret(
-                    organization_id=organization_id,
-                    user_id=user_owner_id,
-                    provider=provider,
-                    name=label,
-                    value=secrets,
-                    created_by=user,
-                )
-                credential_id = created_credential.id
-            if created_credential is None and scope_changed:
-                # Reassign while the account still has its old scope: the
-                # repository validates the secret against that live binding.
-                # The account and secret changes commit together under the
-                # admission fence, so no reader observes the intermediate state.
-                if not self.secret_service.reassign_provider_secret(
-                    credential_id,
-                    organization_id=organization_id,
-                    previous_user_id=old_user_id,
-                    user_id=user_owner_id,
-                    provider=provider,
-                    account_id=existing.id,
-                ):
-                    raise NotFoundError("ProviderAccount", str(existing.id))
-            account = self.repository.update(
+            owner_id = self._owner_for_save(
+                provider,
+                payload,
                 existing,
-                label=label,
-                credential_id=credential_id,
-                config=config,
-                user_id=user_owner_id,
+                user_id,
+                is_admin=membership.role == "admin",
             )
-            if created_credential is None and secrets != old_secret:
-                if not self.secret_service.update_provider_secret(
-                    credential_id,
-                    secrets,
-                    organization_id=organization_id,
-                    user_id=user_owner_id,
-                    provider=provider,
-                    account_id=account.id,
-                ):
-                    raise NotFoundError("ProviderAccount", str(account.id))
-            if scope_changed and old_user_id is None:
-                self.repository.clear_selections_for_others(account.id, user_id)
-                self.repository.after_commit(lambda: notify_account_revoked(account.id))
-            return account
+            old_secret = self.get_credentials(existing) if existing else {}
+            label = self._unique_label(
+                _LabelScope(organization_id, user_id, provider, owner_id),
+                payload,
+                existing,
+            )
+            config = self._merged_config(provider, payload, existing)
+            secrets = self._merged_secrets(provider, payload, old_secret)
+            validate_credentials(provider, payload, existing, config, secrets)
+            write = _AccountWrite(
+                organization_id=organization_id,
+                user=user,
+                provider=provider,
+                label=label,
+                owner_id=owner_id,
+                config=config,
+                secrets=secrets,
+            )
+            if existing is None:
+                return self._create_account(write)
+            return self._update_account(existing, write, old_secret)
+
+    def _existing_for_save(
+        self,
+        organization_id: uuid.UUID,
+        user_id: int,
+        provider: str,
+        account_id: uuid.UUID | None,
+    ) -> ProviderConnection | None:
+        """Lock the visible account an update targets (None for a create)."""
+        if account_id is None:
+            return None
+        existing = self.repository.get_visible(
+            organization_id, user_id, account_id, lock=True
+        )
+        if existing is None or existing.provider != provider:
+            raise NotFoundError("ProviderAccount", str(account_id))
+        return existing
+
+    @staticmethod
+    def _owner_for_save(
+        provider: str,
+        payload: dict[str, Any],
+        existing: ProviderConnection | None,
+        user_id: int,
+        *,
+        is_admin: bool,
+    ) -> int | None:
+        """Return the owning user ID after the write, None for a shared account."""
+        if "shared" in payload:
+            requested_shared = bool(payload["shared"])
+        else:
+            requested_shared = existing is not None and existing.user_id is None
+        if existing is not None and existing.user_id is None and not is_admin:
+            raise AuthenticationError(
+                "Only org admins can manage shared provider accounts"
+            )
+        if existing is not None and existing.user_id not in (None, user_id):
+            raise NotFoundError("ProviderAccount", str(existing.id))
+        if requested_shared and not is_admin:
+            raise AuthenticationError("Only org admins can share provider accounts")
+        if requested_shared and provider in WORKSPACE_ONLY_PROVIDERS:
+            raise ValueError(
+                "Claude Agent accounts are personal: the token runs inside "
+                "the member's workspace"
+            )
+        return None if requested_shared else user_id
+
+    def _unique_label(
+        self,
+        scope: _LabelScope,
+        payload: dict[str, Any],
+        existing: ProviderConnection | None,
+    ) -> str:
+        """Return the account label, unique per owner and provider."""
+        label = str(
+            payload.get("label") or (existing.label if existing else "") or ""
+        ).strip()
+        if not label:
+            label = scope.provider.replace("-", " ").title()
+        if len(label) > 255:
+            raise ValueError("label must be at most 255 characters")
+        existing_id = existing.id if existing else None
+        if any(
+            row.id != existing_id
+            and row.user_id == scope.owner_id
+            and row.label.casefold() == label.casefold()
+            for row in self.repository.list_visible(
+                scope.organization_id, scope.user_id, scope.provider
+            )
+        ):
+            raise ValueError("An account with this label already exists")
+        return label
+
+    @staticmethod
+    def _merged_config(
+        provider: str, payload: dict[str, Any], existing: ProviderConnection | None
+    ) -> dict[str, Any]:
+        """Apply the payload's non-secret settings over the stored ones.
+
+        On an update a blank string keeps the stored value.
+        """
+        config = dict(existing.config or {}) if existing else {}
+        for key in CONFIG_FIELDS[provider]:
+            value = payload.get(key)
+            if value is None:
+                continue
+            if isinstance(value, str):
+                value = value.strip()
+                if not value and existing is not None:
+                    continue
+            config[key] = value
+        return config
+
+    @staticmethod
+    def _merged_secrets(
+        provider: str, payload: dict[str, Any], old_secret: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Apply the payload's non-blank secret fields over the stored secret."""
+        secrets = dict(old_secret)
+        for key in SECRET_FIELDS[provider]:
+            value = payload.get(key)
+            if value is None:
+                continue
+            value = value.strip() if isinstance(value, str) else value
+            if value != "":
+                secrets[key] = value
+        return secrets
+
+    def _create_secret(self, write: _AccountWrite) -> Credential:
+        return self.secret_service.create_provider_secret(
+            organization_id=write.organization_id,
+            user_id=write.owner_id,
+            provider=write.provider,
+            name=write.label,
+            value=write.secrets,
+            created_by=write.user,
+        )
+
+    def _create_account(self, write: _AccountWrite) -> ProviderConnection:
+        credential = self._create_secret(write)
+        account = self.repository.create(
+            organization_id=write.organization_id,
+            user_id=write.owner_id,
+            provider=write.provider,
+            label=write.label,
+            credential_id=credential.id,
+            config=write.config,
+        )
+        self._selected_accounts_locked(
+            write.organization_id,
+            write.user.id,
+            self.repository.list_visible(write.organization_id, write.user.id),
+        )
+        return account
+
+    def _update_account(
+        self,
+        existing: ProviderConnection,
+        write: _AccountWrite,
+        old_secret: dict[str, Any],
+    ) -> ProviderConnection:
+        old_user_id = existing.user_id
+        scope_changed = old_user_id != write.owner_id
+        unshared = scope_changed and old_user_id is None
+        if unshared:
+            self._revoke_account(existing.id, allowed_user_id=write.user.id)
+        credential_id = existing.credential_id
+        had_credential = credential_id is not None
+        if credential_id is None:
+            credential_id = self._create_secret(write).id
+        elif scope_changed and not self.secret_service.reassign_provider_secret(
+            # Reassign while the account still has its old scope: the
+            # repository validates the secret against that live binding.
+            # The account and secret changes commit together under the
+            # admission fence, so no reader observes the intermediate state.
+            credential_id,
+            organization_id=write.organization_id,
+            previous_user_id=old_user_id,
+            user_id=write.owner_id,
+            provider=write.provider,
+            account_id=existing.id,
+        ):
+            raise NotFoundError("ProviderAccount", str(existing.id))
+        account = self.repository.update(
+            existing,
+            label=write.label,
+            credential_id=credential_id,
+            config=write.config,
+            user_id=write.owner_id,
+        )
+        if (
+            had_credential
+            and write.secrets != old_secret
+            and not self.secret_service.update_provider_secret(
+                credential_id,
+                write.secrets,
+                organization_id=write.organization_id,
+                user_id=write.owner_id,
+                provider=write.provider,
+                account_id=account.id,
+            )
+        ):
+            raise NotFoundError("ProviderAccount", str(account.id))
+        if unshared:
+            self.repository.clear_selections_for_others(account.id, write.user.id)
+            self.repository.after_commit(lambda: notify_account_revoked(account.id))
+        return account
 
     def delete_account(
         self, organization_id: uuid.UUID, user_id: int, account_id: uuid.UUID | str
     ) -> None:
         """Soft-delete after canceling dependents within the shared fence."""
-        parsed_id = self._parse_account_id(account_id)
+        parsed_id = self.parse_account_id(account_id)
         with self.repository.account_transaction():
             membership = self.organizations.require_active_membership(
                 user_id, organization_id, lock=True
@@ -417,7 +513,7 @@ class ProviderAccountService:
         """Select a visible account or persist explicit no-account."""
         provider = self._provider(provider)
         selected_id = (
-            self._parse_account_id(account_id) if account_id is not None else None
+            self.parse_account_id(account_id) if account_id is not None else None
         )
         with self.repository.account_transaction():
             self.organizations.require_active_membership(
@@ -534,7 +630,7 @@ class ProviderAccountService:
         self, account_id: uuid.UUID | str, credentials: dict[str, Any]
     ) -> None:
         """Persist refresh by exact ID, serializing merge with metadata writes."""
-        parsed_id = self._parse_account_id(account_id)
+        parsed_id = self.parse_account_id(account_id)
         with self.repository.account_transaction():
             account = self.repository.get_by_id(parsed_id, lock=True)
             if account is None or account.credential_id is None:
@@ -556,7 +652,7 @@ class ProviderAccountService:
                 raise NotFoundError("ProviderAccount", str(account_id))
 
     @staticmethod
-    def _hint_secret(provider: str, credentials: dict[str, Any]) -> str:
+    def _hint_secret(credentials: dict[str, Any]) -> str:
         candidates = ("api_key", "bearer_token", "access", "token", "secret_access_key")
         secret = next(
             (str(credentials[key]) for key in candidates if credentials.get(key)), ""

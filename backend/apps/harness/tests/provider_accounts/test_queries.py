@@ -5,14 +5,15 @@ from __future__ import annotations
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from typing import Any
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.accounts.models import User
+from apps.accounts.tests.factories import create_user
 from apps.credentials.models import CredentialService
 from apps.credentials.services.provider_secrets import ProviderSecretService
 from apps.harness.models.provider_accounts import ProviderConnection, ProviderSelection
@@ -26,7 +27,7 @@ Reader = tuple[Organization, User, ProviderAccountService]
 @pytest.fixture
 def reader(organization: Organization) -> Reader:
     """A member reading a mix of shared and private accounts."""
-    user = get_user_model().objects.create_user(email="reader@example.invalid")
+    user = create_user(email="reader@example.invalid")
     Membership.objects.create(user=user, organization=organization)
     return organization, user, ProviderAccountService()
 
@@ -110,7 +111,7 @@ def test_batch_secrets_exclude_foreign_private_and_deleted_accounts(
 ) -> None:
     """Untrusted IDs cannot expand the batch's user or organization scope."""
     org, user, service = reader
-    other = get_user_model().objects.create_user(email="other@example.invalid")
+    other = create_user(email="other@example.invalid")
     foreign_org = Organization.objects.create(name="Other", slug="other")
     shared = _account(org, user, shared=True)
     personal = _account(org, user)
@@ -159,6 +160,7 @@ def test_single_and_batch_secrets_reject_malformed_bindings(
         CredentialService.objects.filter(pk=account.credential.service_id).update(
             **{field: "invalid"}
         )
+    assert account.credential_id is not None
     with pytest.raises(NotFoundError):
         ProviderSecretService().get_provider_secret(
             account.credential_id,
@@ -203,7 +205,7 @@ def test_concurrent_first_reads_share_one_selection(reader: Reader) -> None:
     _account(org, user)
     ready = Barrier(2)
 
-    def read() -> list[dict]:
+    def read() -> list[dict[str, Any]]:
         close_old_connections()
         try:
             ready.wait(timeout=10)

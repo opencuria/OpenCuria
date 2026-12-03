@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from functools import partial
 
 import pytest
 
@@ -21,13 +22,10 @@ def test_account_management_returns_safe_metadata_through_the_lifecycle(
 ) -> None:
     """Non-HTTP callers get normalized metadata, partial updates and exact deletion."""
     service = ProviderAccountManagementService()
-    values = {
-        "organization_id": organization.id,
-        "user": provider_account_user,
-        "provider": "openai-compatible",
-    }
     row = service.create_account(
-        **values,
+        organization_id=organization.id,
+        user=provider_account_user,
+        provider="openai-compatible",
         payload={
             "label": "Endpoint",
             "base_url": "https://example.test/v1/",
@@ -43,7 +41,11 @@ def test_account_management_returns_safe_metadata_through_the_lifecycle(
     account_id = uuid.UUID(row["id"])
 
     updated = service.update_account(
-        **values, account_id=account_id, payload={"label": "Renamed"}
+        organization_id=organization.id,
+        user=provider_account_user,
+        provider="openai-compatible",
+        account_id=account_id,
+        payload={"label": "Renamed"},
     )
     assert updated["id"] == row["id"]
     assert updated["label"] == "Renamed"
@@ -54,7 +56,7 @@ def test_account_management_returns_safe_metadata_through_the_lifecycle(
     ) == [updated]
 
     service.delete_account(
-        organization.id, provider_account_user.id, values["provider"], account_id
+        organization.id, provider_account_user.id, "openai-compatible", account_id
     )
     assert (
         service.list_connected_accounts(organization.id, provider_account_user.id) == []
@@ -68,19 +70,25 @@ def test_provider_mismatch_rejects_mutation_outside_http(
     """Using another provider's identity never changes an otherwise visible account."""
     account = provider_account_factory()
     service = ProviderAccountManagementService()
+    if operation == "update":
+        mutate = partial(
+            service.update_account,
+            organization_id=organization.id,
+            user=provider_account_user,
+            provider="chatgpt",
+            account_id=account.id,
+            payload={"label": "Rejected"},
+        )
+    else:
+        mutate = partial(
+            service.delete_account,
+            organization.id,
+            provider_account_user.id,
+            "chatgpt",
+            account.id,
+        )
     with pytest.raises(NotFoundError):
-        if operation == "update":
-            service.update_account(
-                organization_id=organization.id,
-                user=provider_account_user,
-                provider="chatgpt",
-                account_id=account.id,
-                payload={"label": "Rejected"},
-            )
-        else:
-            service.delete_account(
-                organization.id, provider_account_user.id, "chatgpt", account.id
-            )
+        mutate()
     unchanged = ProviderAccountService().get_account(
         organization.id, provider_account_user.id, account.id
     )

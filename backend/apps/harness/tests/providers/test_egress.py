@@ -13,7 +13,13 @@ import pytest
 from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.provider_accounts.validation import validate_credentials
 from apps.harness.providers import egress
-from apps.harness.providers.base import LLMMessage, ProviderResponseError
+from apps.harness.providers._streaming import StreamContext
+from apps.harness.providers.base import (
+    ChatOptions,
+    Delta,
+    LLMMessage,
+    ProviderResponseError,
+)
 from apps.harness.providers.models_catalog import fetch_openrouter_models
 from apps.harness.providers.openai_compatible import OpenAICompatibleAdapter
 from apps.harness.providers.openrouter import OpenRouterAdapter
@@ -28,6 +34,10 @@ COMPLETION = {
     "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}],
     "usage": {"prompt_tokens": 1, "completion_tokens": 1},
 }
+
+
+def _discard_log(*_args: object, **_kwargs: object) -> None:
+    """Keep the stub server's request log out of the test output."""
 
 
 @pytest.fixture
@@ -59,8 +69,7 @@ def model_server() -> Iterator[int]:
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *_args: object) -> None:
-            return
+        log_message = _discard_log
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -75,7 +84,7 @@ def _messages() -> list[LLMMessage]:
     return [LLMMessage(role="user", content="hello")]
 
 
-async def _complete(adapter: OpenAICompatibleAdapter) -> list:
+async def _complete(adapter: OpenAICompatibleAdapter) -> list[Delta]:
     return [delta async for delta in adapter.chat_stream("m", _messages(), [], None)]
 
 
@@ -142,9 +151,9 @@ async def test_openrouter_requests_use_the_egress_policy(dns) -> None:
     dns["router.example"] = "127.0.0.1"
     adapter = OpenRouterAdapter("key", base_url="https://router.example/api/v1")
 
+    stream = adapter.chat_stream("m", _messages(), [], None)
     with pytest.raises(egress.ProviderEndpointError):
-        async for _ in adapter.chat_stream("m", _messages(), [], None):
-            pytest.fail("no delta expected")
+        await anext(stream)
 
 
 class _Chunks(httpx.AsyncByteStream, httpx.SyncByteStream):
@@ -205,7 +214,13 @@ async def test_sse_line_without_newline_is_bounded() -> None:
 
     with pytest.raises(ProviderResponseError, match="SSE line exceeds"):
         async for _ in adapter._parse_stream(
-            httpx.Response(200, stream=httpx.ByteStream(body))
+            httpx.Response(200, stream=httpx.ByteStream(body)),
+            StreamContext(
+                adapter.name,
+                "OpenRouter",
+                ChatOptions(chunk_timeout_seconds=None),
+                None,
+            ),
         ):
             pass
 

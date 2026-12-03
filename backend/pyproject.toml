@@ -413,7 +413,9 @@ layers = [
   "models_catalog",
   "bedrock | chatgpt | openai_compatible | openrouter",
   "bedrock_converse | chatgpt_events | chatgpt_oauth | retry",
-  "_lowering | _openai_chat | _streaming | _transport | context_errors",
+  "_openai_chat",
+  "_transport",
+  "_lowering | _streaming | context_errors",
   "egress",
   "base | model_ref",
 ]

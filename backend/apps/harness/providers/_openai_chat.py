@@ -7,10 +7,142 @@ reported total.
 
 from __future__ import annotations
 
+import abc
 import json
+from collections.abc import AsyncIterator, Collection
+from contextlib import AbstractAsyncContextManager
 from typing import Any
 
-from .base import LLMMessage, Usage
+import httpx
+import structlog
+from typing_extensions import override
+
+from ._lowering import project_openai_tool_schema
+from ._streaming import StreamContext
+from ._transport import guard_stream
+from .base import (
+    ChatOptions,
+    Delta,
+    LLMMessage,
+    ProviderAdapter,
+    ToolSchema,
+    Usage,
+)
+from .egress import AsyncHttpClient, provider_client, validate_provider_base_url
+
+log = structlog.get_logger(__name__)
+
+
+class OpenAIChatHttpAdapter(ProviderAdapter):
+    """Base of the adapters for member-configured OpenAI chat endpoints.
+
+    Subclasses build the request body and send it; the base validates the
+    endpoint, scopes the pinned client and guards the reply (provider
+    failures are logged, httpx errors mapped, see
+    :func:`~._transport.guard_stream`).
+    """
+
+    #: Human provider label used in messages (e.g. ``OpenRouter``).
+    label: str = ""
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        private_hosts: Collection[str],
+        client: AsyncHttpClient | None,
+    ) -> None:
+        """Validate *base_url* against the egress policy.
+
+        Args:
+            base_url: Endpoint base URL (http/https with host).
+            private_hosts: Operator-allowed private hosts (see :mod:`.egress`).
+            client: Injected client (tests); requests otherwise go through
+                :func:`~.egress.provider_client`.
+        """
+        self._private_hosts = frozenset(private_hosts)
+        self._base_url = validate_provider_base_url(
+            base_url, private_hosts=self._private_hosts
+        )
+        self._client = client
+
+    def _connect(
+        self, http_timeout: httpx.Timeout
+    ) -> AbstractAsyncContextManager[AsyncHttpClient]:
+        """Return the client scope for one request."""
+        return provider_client(
+            self._base_url,
+            provider=self.name,
+            http_timeout=http_timeout,
+            private_hosts=self._private_hosts,
+            client=self._client,
+        )
+
+    @override
+    async def chat_stream(
+        self,
+        model: str,
+        messages: list[LLMMessage],
+        tools: list[ToolSchema],
+        opts: ChatOptions | None = None,
+    ) -> AsyncIterator[Delta]:
+        """Send one chat request and yield its deltas (see :meth:`_send`)."""
+        context = StreamContext.start(self.name, self.label, opts or ChatOptions())
+        payload = self._build_payload(model, messages, tools, context.options)
+        logger = log.bind(provider=self.name, model=model)
+        async for delta in guard_stream(self._send(payload, context), context, logger):
+            yield delta
+
+    @abc.abstractmethod
+    def _build_payload(
+        self,
+        model: str,
+        messages: list[LLMMessage],
+        tools: list[ToolSchema],
+        opts: ChatOptions,
+    ) -> dict[str, Any]:
+        """Return the request body of one chat request."""
+
+    @abc.abstractmethod
+    def _send(
+        self, payload: dict[str, Any], context: StreamContext
+    ) -> AsyncIterator[Delta]:
+        """Send *payload* and yield the deltas of the reply."""
+
+
+def tools_payload(tools: list[ToolSchema]) -> list[dict[str, Any]]:
+    """Return OpenAI ``function`` tool definitions."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": project_openai_tool_schema(tool.parameters),
+            },
+        }
+        for tool in tools
+    ]
+
+
+def apply_generation_options(payload: dict[str, Any], opts: ChatOptions) -> None:
+    """Set ``tool_choice``, ``temperature`` and ``max_tokens`` of a request.
+
+    ``auto``/``none``/``required`` pass verbatim, a tool name becomes
+    ``{"type": "function", "function": {"name": ...}}``.
+    """
+    if opts.tool_choice:
+        if opts.tool_choice in ("auto", "none", "required"):
+            payload["tool_choice"] = opts.tool_choice
+        else:
+            payload["tool_choice"] = {
+                "type": "function",
+                "function": {"name": opts.tool_choice},
+            }
+    if opts.temperature is not None:
+        payload["temperature"] = opts.temperature
+    if opts.max_tokens is not None:
+        payload["max_tokens"] = opts.max_tokens
 
 
 def lower_tool_calls(tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -60,7 +192,7 @@ def lower_message(message: LLMMessage) -> dict[str, Any]:
     return data
 
 
-def map_finish_reason(finish_reason: Any) -> str | None:
+def map_finish_reason(finish_reason: object) -> str | None:
     """Normalize an OpenAI-Chat finish reason.
 
     Returns ``None`` only when no finish reason was provided; any other raw
@@ -79,7 +211,7 @@ def map_finish_reason(finish_reason: Any) -> str | None:
     return "unknown"
 
 
-def map_usage(raw_usage: Any, *, include_cost: bool = False) -> Usage | None:
+def map_usage(raw_usage: object, *, include_cost: bool = False) -> Usage | None:
     """Map an OpenAI-Chat usage block (honor the reported total).
 
     *include_cost* reads the provider-reported ``cost`` (OpenRouter).

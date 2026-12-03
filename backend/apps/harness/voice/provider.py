@@ -73,7 +73,7 @@ class VoiceProvider:
         async with provider_client(
             account.base_url,
             provider=account.provider,
-            timeout=timeout,
+            http_timeout=timeout,
             private_hosts=account.private_hosts,
         ) as client:
             yield client

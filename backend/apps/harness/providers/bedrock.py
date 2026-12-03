@@ -1,23 +1,29 @@
-"""
-Amazon Bedrock provider adapter (Converse Stream API).
-"""
+"""Amazon Bedrock provider adapter (Converse Stream API)."""
 
 from __future__ import annotations
 
 import asyncio
 import re
-import time
-from collections.abc import AsyncIterator
-from typing import Any
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    AsyncIterator,
+    Callable,
+    MutableMapping,
+)
+from contextlib import AbstractAsyncContextManager
+from typing import Any, Protocol
 
 import aioboto3
 import structlog
 from botocore import UNSIGNED
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from structlog.typing import FilteringBoundLogger
+from typing_extensions import override
 
-from . import _streaming
-from ._transport import map_os_transport_error
+from . import _streaming, _transport
+from ._streaming import StreamContext
 from .base import (
     ChatOptions,
     Delta,
@@ -31,12 +37,53 @@ from .base import (
     ToolSchema,
     Usage,
 )
-from .bedrock_converse import DEFAULT_REGION, build_converse_body
+from .bedrock_converse import BEDROCK_PROVIDER, DEFAULT_REGION, build_converse_body
 from .context_errors import is_context_overflow_error
 
 log = structlog.get_logger(__name__)
 
+LABEL = "Bedrock"
 AUTH_SETTINGS_MESSAGE = "Check Bedrock credentials in organization settings."
+#: botocore requires key values even when bearer auth skips SigV4 signing.
+_UNSIGNED_KEY_PLACEHOLDER = "unused"
+
+ConverseEvents = AsyncIterable[dict[str, Any]]
+
+
+class _SignableRequest(Protocol):
+    headers: MutableMapping[str, str]
+
+
+class _EventHooks(Protocol):
+    def register_first(
+        self, event_name: str, handler: Callable[..., None]
+    ) -> object: ...
+
+
+class _ClientMeta(Protocol):
+    @property
+    def events(self) -> _EventHooks: ...
+
+
+class ConverseClient(Protocol):
+    """The ``bedrock-runtime`` client surface the adapter uses."""
+
+    @property
+    def meta(self) -> _ClientMeta:
+        """Return the client metadata holding the event hooks."""
+        ...
+
+    async def converse_stream(self, **kwargs: object) -> dict[str, Any]:
+        """Start a Converse stream; the response carries it under ``stream``."""
+        ...
+
+
+class BedrockSession(Protocol):
+    """An ``aioboto3.Session`` (tests inject fakes)."""
+
+    def client(self, **kwargs: object) -> AbstractAsyncContextManager[ConverseClient]:
+        """Open a service client."""
+        ...
 
 
 def _is_daily_token_quota(message: str) -> bool:
@@ -59,17 +106,41 @@ class _ToolCallState:
             self.input_parts.append(fragment)
 
 
+class _ConverseStream:
+    """Scratch state of one Converse stream."""
+
+    def __init__(self) -> None:
+        self.active_tools: dict[int, _ToolCallState] = {}
+        self.pending_finish: str | None = None
+        self.pending_usage: Usage | None = None
+        self.has_tool_calls = False
+
+    def final_delta(self) -> Delta | None:
+        """Return the closing delta once the stream ended, if anything is due.
+
+        OpenCode onHalt parity (bedrock-converse.ts:622-623): a pending
+        "stop" with tool calls observed becomes "tool_calls" so the runner
+        dispatches tools.
+        """
+        if self.pending_finish is None and self.pending_usage is None:
+            return None
+        reason = self.pending_finish or "stop"
+        if reason == "stop" and self.has_tool_calls:
+            reason = "tool_calls"
+        return Delta(usage=self.pending_usage, finish_reason=reason)
+
+
 class BedrockAdapter(ProviderAdapter):
     """LLM provider adapter for Amazon Bedrock Converse Stream."""
 
-    name = "amazon-bedrock"
+    name = BEDROCK_PROVIDER
 
     def __init__(
         self,
         credentials: dict[str, Any],
         region: str = DEFAULT_REGION,
         endpoint_url: str | None = None,
-        session: Any | None = None,
+        session: BedrockSession | None = None,
     ) -> None:
         """Create an adapter.
 
@@ -87,6 +158,7 @@ class BedrockAdapter(ProviderAdapter):
         self._session = session
         self._bearer_token = str(self._credentials.get("bearer_token", "") or "")
 
+    @override
     async def chat_stream(
         self,
         model: str,
@@ -106,71 +178,66 @@ class BedrockAdapter(ProviderAdapter):
             ProviderTimeoutError: On request or stream idle timeouts.
             ProviderResponseError: On validation or server errors.
         """
-        options = opts or ChatOptions()
+        context = StreamContext.start(self.name, LABEL, opts or ChatOptions())
         body = build_converse_body(
-            model, messages, tools, options, region=self._region, provider=self.name
+            model, messages, tools, context.options, region=self._region
         )
         logger = log.bind(provider=self.name, model=body["modelId"])
-        deadline = _streaming.stream_deadline(options)
-        session = self._session or aioboto3.Session()
-
         try:
-            async with session.client(**self._client_kwargs()) as client:
-                if self._bearer_token:
-                    self._register_bearer_auth(client, self._bearer_token)
-                header_timeout = _streaming.effective_timeout(
-                    options.header_timeout_seconds, deadline
-                )
-                try:
-                    if header_timeout is None:
-                        response = await client.converse_stream(**body)
-                    else:
-                        response = await asyncio.wait_for(
-                            client.converse_stream(**body),
-                            timeout=header_timeout,
-                        )
-                except TimeoutError as exc:
-                    raise ProviderTimeoutError(
-                        "Bedrock request timed out waiting for stream",
-                        provider=self.name,
-                    ) from exc
-
-                stream = response.get("stream")
-                if stream is None:
-                    raise ProviderResponseError(
-                        "Bedrock converse_stream returned no stream",
-                        provider=self.name,
-                    )
-
-                async for delta in self._parse_stream(
-                    stream,
-                    chunk_timeout=options.chunk_timeout_seconds,
-                    deadline=deadline,
-                    total_timeout=options.timeout_seconds,
-                ):
-                    yield delta
-        except ProviderAuthError:
-            logger.warning("provider_auth_error")
-            raise
-        except ProviderRateLimitError:
-            logger.warning("provider_rate_limit_error")
-            raise
-        except ProviderTimeoutError:
-            logger.warning("provider_timeout")
-            raise
-        except ProviderResponseError:
-            logger.warning("provider_response_error")
+            async for delta in self._stream(body, context):
+                yield delta
+        except ProviderError as exc:
+            _transport.log_failure(exc, logger)
             raise
         except ClientError as exc:
             logger.warning("provider_client_error")
             raise self._map_client_error(exc) from exc
         except Exception as exc:
-            logger.warning("provider_unexpected_error")
-            mapped = map_os_transport_error(exc, provider=self.name, label="Bedrock")
-            if mapped is not None:
-                raise mapped from exc
-            raise ProviderResponseError(
-                f"Bedrock request failed: {exc}",
+            raise self._unexpected_error(exc, logger) from exc
+
+    def _unexpected_error(
+        self, exc: Exception, logger: FilteringBoundLogger
+    ) -> ProviderError:
+        """Map an unexpected SDK failure; connection drops stay retryable."""
+        logger.warning("provider_unexpected_error")
+        mapped = _transport.map_os_transport_error(exc, provider=self.name, label=LABEL)
+        if mapped is not None:
+            return mapped
+        return ProviderResponseError(
+            f"Bedrock request failed: {exc}", provider=self.name
+        )
+
+    async def _stream(
+        self, body: dict[str, Any], context: StreamContext
+    ) -> AsyncGenerator[Delta, None]:
+        session: BedrockSession = self._session or aioboto3.Session()
+        async with session.client(**self._client_kwargs()) as client:
+            if self._bearer_token:
+                self._register_bearer_auth(client, self._bearer_token)
+            response = await self._open_stream(client, body, context)
+            stream = response.get("stream")
+            if stream is None:
+                raise ProviderResponseError(
+                    "Bedrock converse_stream returned no stream",
+                    provider=self.name,
+                )
+            async for delta in self._parse_stream(stream, context):
+                yield delta
+
+    async def _open_stream(
+        self, client: ConverseClient, body: dict[str, Any], context: StreamContext
+    ) -> dict[str, Any]:
+        """Start the Converse stream within the header timeout."""
+        header_timeout = context.header_timeout()
+        try:
+            if header_timeout is None:
+                return await client.converse_stream(**body)
+            return await asyncio.wait_for(
+                client.converse_stream(**body), timeout=header_timeout
+            )
+        except TimeoutError as exc:
+            raise ProviderTimeoutError(
+                "Bedrock request timed out waiting for stream",
                 provider=self.name,
             ) from exc
 
@@ -186,8 +253,8 @@ class BedrockAdapter(ProviderAdapter):
         if self._bearer_token:
             # Bearer auth: use UNSIGNED so botocore skips SigV4; a before-sign
             # handler injects ``Authorization: Bearer <token>`` instead.
-            kwargs["aws_access_key_id"] = "unused"
-            kwargs["aws_secret_access_key"] = "unused"
+            kwargs["aws_access_key_id"] = _UNSIGNED_KEY_PLACEHOLDER
+            kwargs["aws_secret_access_key"] = _UNSIGNED_KEY_PLACEHOLDER
             kwargs["config"] = Config(signature_version=UNSIGNED)
             return kwargs
 
@@ -207,7 +274,7 @@ class BedrockAdapter(ProviderAdapter):
         return kwargs
 
     @staticmethod
-    def _register_bearer_auth(client: Any, bearer_token: str) -> None:
+    def _register_bearer_auth(client: ConverseClient, bearer_token: str) -> None:
         """Register a before-sign hook that injects Bedrock bearer auth.
 
         Bedrock API keys use ``Authorization: Bearer …`` instead of SigV4.
@@ -215,7 +282,7 @@ class BedrockAdapter(ProviderAdapter):
         running; this handler sets the bearer header on the unsigned request.
         """
 
-        def _inject_bearer(request: Any, **kwargs: Any) -> None:
+        def _inject_bearer(request: _SignableRequest, **_event: object) -> None:
             request.headers["Authorization"] = f"Bearer {bearer_token}"
 
         client.meta.events.register_first(
@@ -224,154 +291,75 @@ class BedrockAdapter(ProviderAdapter):
         )
 
     async def _parse_stream(
-        self,
-        stream: Any,
-        *,
-        chunk_timeout: float | None,
-        deadline: float | None,
-        total_timeout: float | None,
-    ) -> AsyncIterator[Delta]:
+        self, stream: ConverseEvents, context: StreamContext
+    ) -> AsyncGenerator[Delta, None]:
         """Parse Converse Stream events into harness deltas."""
-        active_tools: dict[int, _ToolCallState] = {}
-        pending_finish: str | None = None
-        pending_usage: Usage | None = None
-        has_tool_calls = False
+        state = _ConverseStream()
         # aiobotocore AioEventStream is an async iterable whose __anext__
         # is an async generator (yield). anext(stream) therefore returns
         # that generator, which cannot be awaited. aiter() is what
         # ``async for`` uses and yields a real async iterator.
         iterator = aiter(stream)
-
         while True:
-            timeout = _streaming.effective_timeout(chunk_timeout, deadline)
-            try:
-                if timeout is None:
-                    event = await anext(iterator)
-                else:
-                    event = await asyncio.wait_for(anext(iterator), timeout=timeout)
-            except StopAsyncIteration:
-                if pending_finish is not None or pending_usage is not None:
-                    # OpenCode onHalt parity (bedrock-converse.ts:622-623):
-                    # pending "stop" with tool calls observed becomes
-                    # "tool_calls" so the runner dispatches tools.
-                    reason = pending_finish or "stop"
-                    if reason == "stop" and has_tool_calls:
-                        reason = "tool_calls"
-                    yield Delta(
-                        usage=pending_usage,
-                        finish_reason=reason,
-                    )
+            event = await self._next_event(iterator, context)
+            if event is None:
+                final = state.final_delta()
+                if final is not None:
+                    yield final
                 return
-            except TimeoutError as exc:
-                if deadline is not None and (deadline - time.monotonic()) <= 0:
-                    total = _streaming.positive_timeout(total_timeout) or 0.0
-                    raise ProviderTimeoutError(
-                        f"Bedrock request timed out after {int(total * 1000)}ms",
-                        provider=self.name,
-                    ) from exc
-                raise ProviderTimeoutError(
-                    "Bedrock stream idle timeout",
-                    provider=self.name,
-                ) from exc
-
-            for delta in self._event_to_deltas(event, active_tools):
+            for delta in self._event_to_deltas(event, state.active_tools):
                 if delta.tool_calls:
-                    has_tool_calls = True
+                    state.has_tool_calls = True
                 yield delta
-
             stream_error = self._stream_error_from_event(event)
             if stream_error is not None:
                 raise stream_error
+            self._note_stop_and_usage(event, state)
 
-            stop = event.get("messageStop")
-            if isinstance(stop, dict):
-                pending_finish = self._map_finish_reason(
-                    str(stop.get("stopReason", "") or "")
-                )
+    async def _next_event(
+        self, iterator: AsyncIterator[dict[str, Any]], context: StreamContext
+    ) -> dict[str, Any] | None:
+        """Return the next event within the idle timeout; None at the end."""
+        timeout = _streaming.effective_timeout(
+            context.options.chunk_timeout_seconds, context.deadline
+        )
+        try:
+            if timeout is None:
+                return await anext(iterator)
+            return await asyncio.wait_for(anext(iterator), timeout=timeout)
+        except StopAsyncIteration:
+            return None
+        except TimeoutError as exc:
+            raise context.total_timeout_error() or ProviderTimeoutError(
+                "Bedrock stream idle timeout", provider=self.name
+            ) from exc
 
-            metadata = event.get("metadata")
-            if isinstance(metadata, dict):
-                pending_usage = self._map_usage(metadata.get("usage"))
+    def _note_stop_and_usage(
+        self, event: dict[str, Any], state: _ConverseStream
+    ) -> None:
+        stop = event.get("messageStop")
+        if isinstance(stop, dict):
+            state.pending_finish = self._map_finish_reason(
+                str(stop.get("stopReason", "") or "")
+            )
+        metadata = event.get("metadata")
+        if isinstance(metadata, dict):
+            state.pending_usage = self._map_usage(metadata.get("usage"))
 
-        # pragma: no cover -- loop exits via StopAsyncIteration
-
+    @staticmethod
     def _event_to_deltas(
-        self,
         event: dict[str, Any],
         active_tools: dict[int, _ToolCallState],
     ) -> list[Delta]:
         """Map one Converse stream event to zero or more deltas."""
         deltas: list[Delta] = []
-
-        block_start = event.get("contentBlockStart")
-        if isinstance(block_start, dict):
-            start = block_start.get("start")
-            if isinstance(start, dict):
-                tool_use = start.get("toolUse")
-                if isinstance(tool_use, dict):
-                    index = int(block_start.get("contentBlockIndex", 0))
-                    active_tools[index] = _ToolCallState(
-                        str(tool_use.get("toolUseId", "") or ""),
-                        str(tool_use.get("name", "") or ""),
-                        index,
-                    )
-                    # Tool placement is the block START, not the stop.
-                    # Text blocks may stream before the input JSON is
-                    # complete; emitting only on stop moves the tool past
-                    # that text in the persisted timeline.
-                    deltas.append(
-                        Delta(
-                            tool_calls=(
-                                {
-                                    "index": index,
-                                    "id": active_tools[index].tool_use_id,
-                                    "name": active_tools[index].name,
-                                    "arguments": "",
-                                },
-                            )
-                        )
-                    )
-
-        block_delta = event.get("contentBlockDelta")
-        if isinstance(block_delta, dict):
-            delta_payload = block_delta.get("delta")
-            if isinstance(delta_payload, dict):
-                text = delta_payload.get("text")
-                if isinstance(text, str) and text:
-                    deltas.append(Delta(text=text))
-
-                reasoning = delta_payload.get("reasoningContent")
-                if isinstance(reasoning, dict):
-                    reasoning_text = reasoning.get("text")
-                    if isinstance(reasoning_text, str) and reasoning_text:
-                        deltas.append(Delta(reasoning=reasoning_text))
-
-                tool_delta = delta_payload.get("toolUse")
-                if isinstance(tool_delta, dict):
-                    index = int(block_delta.get("contentBlockIndex", 0))
-                    state = active_tools.get(index)
-                    fragment = tool_delta.get("input")
-                    if state is not None and isinstance(fragment, str):
-                        state.append_input(fragment)
-
-        block_stop = event.get("contentBlockStop")
-        if isinstance(block_stop, dict):
-            index = int(block_stop.get("contentBlockIndex", 0))
-            state = active_tools.pop(index, None)
-            if state is not None:
-                # Only the input suffix remains: id/name were already
-                # emitted at contentBlockStart to anchor the tool card.
-                deltas.append(
-                    Delta(
-                        tool_calls=(
-                            {
-                                "index": state.index,
-                                "arguments": "".join(state.input_parts),
-                            },
-                        )
-                    )
-                )
-
+        started = _tool_started(event.get("contentBlockStart"), active_tools)
+        if started is not None:
+            deltas.append(started)
+        deltas.extend(_block_deltas(event.get("contentBlockDelta"), active_tools))
+        finished = _tool_finished(event.get("contentBlockStop"), active_tools)
+        if finished is not None:
+            deltas.append(finished)
         return deltas
 
     def _stream_error_from_event(
@@ -439,7 +427,7 @@ class BedrockAdapter(ProviderAdapter):
         return "unknown"
 
     @staticmethod
-    def _map_usage(raw_usage: Any) -> Usage | None:
+    def _map_usage(raw_usage: object) -> Usage | None:
         """Map Bedrock usage metadata to harness :class:`Usage`.
 
         ``inputTokens`` is the inclusive total (cache subsets included),
@@ -522,3 +510,77 @@ class BedrockAdapter(ProviderAdapter):
             status_code=status,
             response_body=message[:2000],
         )
+
+
+def _tool_started(
+    block_start: object, active_tools: dict[int, _ToolCallState]
+) -> Delta | None:
+    """Open a tool call at its block start.
+
+    Tool placement is the block START, not the stop. Text blocks may stream
+    before the input JSON is complete; emitting only on stop moves the tool
+    past that text in the persisted timeline.
+    """
+    if not isinstance(block_start, dict):
+        return None
+    start = block_start.get("start")
+    tool_use = start.get("toolUse") if isinstance(start, dict) else None
+    if not isinstance(tool_use, dict):
+        return None
+    index = int(block_start.get("contentBlockIndex", 0))
+    state = _ToolCallState(
+        str(tool_use.get("toolUseId", "") or ""),
+        str(tool_use.get("name", "") or ""),
+        index,
+    )
+    active_tools[index] = state
+    return Delta(
+        tool_calls=(
+            {
+                "index": index,
+                "id": state.tool_use_id,
+                "name": state.name,
+                "arguments": "",
+            },
+        )
+    )
+
+
+def _block_deltas(
+    block_delta: object, active_tools: dict[int, _ToolCallState]
+) -> list[Delta]:
+    """Return text/reasoning deltas; tool input fragments accumulate."""
+    if not isinstance(block_delta, dict):
+        return []
+    payload = block_delta.get("delta")
+    if not isinstance(payload, dict):
+        return []
+    deltas: list[Delta] = []
+    text = payload.get("text")
+    if isinstance(text, str) and text:
+        deltas.append(Delta(text=text))
+    reasoning = payload.get("reasoningContent")
+    reasoning_text = reasoning.get("text") if isinstance(reasoning, dict) else None
+    if isinstance(reasoning_text, str) and reasoning_text:
+        deltas.append(Delta(reasoning=reasoning_text))
+    tool_delta = payload.get("toolUse")
+    if isinstance(tool_delta, dict):
+        state = active_tools.get(int(block_delta.get("contentBlockIndex", 0)))
+        fragment = tool_delta.get("input")
+        if state is not None and isinstance(fragment, str):
+            state.append_input(fragment)
+    return deltas
+
+
+def _tool_finished(
+    block_stop: object, active_tools: dict[int, _ToolCallState]
+) -> Delta | None:
+    """Close a tool call; only the input remains (id/name went at its start)."""
+    if not isinstance(block_stop, dict):
+        return None
+    state = active_tools.pop(int(block_stop.get("contentBlockIndex", 0)), None)
+    if state is None:
+        return None
+    return Delta(
+        tool_calls=({"index": state.index, "arguments": "".join(state.input_parts)},)
+    )

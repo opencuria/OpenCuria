@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 import httpx
 import pytest
 
@@ -235,16 +237,17 @@ def test_selected_account_catalog_merges_and_caches_models(
         )
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        kwargs = {
-            "organization_id": organization.id,
-            "user_id": provider_account_user.id,
-            "client": client,
-        }
-        models = list_merged_provider_models(**kwargs)
-        assert list_merged_provider_models(**kwargs) == models
+        merged = partial(
+            list_merged_provider_models,
+            organization_id=organization.id,
+            user_id=provider_account_user.id,
+            client=client,
+        )
+        models = merged()
+        assert merged() == models
         assert len(calls) == 1
         clear_models_cache(str(organization.id))
-        assert list_merged_provider_models(**kwargs) == models
+        assert merged() == models
         assert len(calls) == 2
     ids = {model.id for model in models}
     assert "openrouter/acme/fast" in ids

@@ -1,4 +1,4 @@
-"""Outbound HTTP to member-configured provider endpoints.
+"""Outbound HTTP of the provider adapters; the only module that creates clients.
 
 OpenRouter and OpenAI-compatible accounts carry a ``base_url`` that members
 choose, so the backend reaches it like any untrusted URL: http(s) only,
@@ -7,6 +7,12 @@ redirects, no proxies from the environment and bounded response bodies and
 SSE lines. Operators allow self-hosted model servers on private networks by
 host name (``settings.PROVIDER_PRIVATE_HOSTS``); callers pass that allowlist
 in, so wire adapters stay free of Django.
+
+ChatGPT and its OAuth issuer are fixed vendor hosts, not member input; they
+are reached through :func:`public_client`.
+
+Every factory yields an injected client unchanged instead (tests pass clients
+with mock transports).
 """
 
 from __future__ import annotations
@@ -14,9 +20,10 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
-from collections.abc import AsyncIterator, Collection, Iterator
+from collections.abc import AsyncGenerator, Collection, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from typing import TypeAlias
 from urllib.parse import urlsplit
 
 import httpx
@@ -41,6 +48,13 @@ MAX_ERROR_BYTES = 64 * 1024
 MAX_SSE_LINE_BYTES = 1024 * 1024
 #: Largest whole SSE stream of one request.
 MAX_SSE_STREAM_BYTES = 128 * 1024 * 1024
+#: httpx's own default timeout, kept for the fixed vendor hosts.
+PUBLIC_CLIENT_TIMEOUT_SECONDS = 5.0
+
+#: Annotation-only names of the clients this module creates. Adapters accept
+#: an injected client of these types and never construct one.
+AsyncHttpClient: TypeAlias = httpx.AsyncClient
+SyncHttpClient: TypeAlias = httpx.Client
 
 
 class ProviderEndpointError(ProviderResponseError):
@@ -167,20 +181,24 @@ async def provider_client(
     base_url: str,
     *,
     provider: str,
-    timeout: httpx.Timeout | float,
+    http_timeout: httpx.Timeout | float,
     private_hosts: Collection[str] = (),
-) -> AsyncIterator[httpx.AsyncClient]:
+    client: httpx.AsyncClient | None = None,
+) -> AsyncGenerator[httpx.AsyncClient, None]:
     """Yield an async client pinned to *base_url*'s checked addresses."""
+    if client is not None:
+        yield client
+        return
     endpoint = await aresolve_endpoint(
         base_url, provider=provider, private_hosts=private_hosts
     )
     async with httpx.AsyncClient(
         transport=async_pinned_transport(endpoint.host, endpoint.addresses),
-        timeout=timeout,
+        timeout=http_timeout,
         follow_redirects=False,
         trust_env=False,
-    ) as client:
-        yield client
+    ) as pinned:
+        yield pinned
 
 
 @contextmanager
@@ -188,20 +206,38 @@ def provider_sync_client(
     base_url: str,
     *,
     provider: str,
-    timeout: httpx.Timeout | float,
+    http_timeout: httpx.Timeout | float,
     private_hosts: Collection[str] = (),
-) -> Iterator[httpx.Client]:
+    client: httpx.Client | None = None,
+) -> Generator[httpx.Client, None, None]:
     """Yield a sync client pinned to *base_url*'s checked addresses."""
+    if client is not None:
+        yield client
+        return
     endpoint = resolve_endpoint(
         base_url, provider=provider, private_hosts=private_hosts
     )
     with httpx.Client(
         transport=pinned_transport(endpoint.host, endpoint.addresses),
-        timeout=timeout,
+        timeout=http_timeout,
         follow_redirects=False,
         trust_env=False,
-    ) as client:
+    ) as pinned:
+        yield pinned
+
+
+@asynccontextmanager
+async def public_client(
+    *,
+    http_timeout: httpx.Timeout | float = PUBLIC_CLIENT_TIMEOUT_SECONDS,
+    client: httpx.AsyncClient | None = None,
+) -> AsyncGenerator[httpx.AsyncClient, None]:
+    """Yield an async client for a fixed vendor host such as ChatGPT."""
+    if client is not None:
         yield client
+        return
+    async with httpx.AsyncClient(timeout=http_timeout) as owned:
+        yield owned
 
 
 def _too_large(limit: int, provider: str, label: str) -> ProviderResponseError:
@@ -245,32 +281,51 @@ def read_limited_sync(
     return bytes(body)
 
 
+#: Failures while reading an error body; what arrived before is kept.
+_ERROR_READ_FAILURES = (httpx.HTTPError, httpx.StreamError)
+
+
+class _ErrorBody:
+    """The bounded prefix of an HTTP error body."""
+
+    def __init__(self) -> None:
+        self._body = bytearray()
+
+    def add(self, chunk: bytes) -> bool:
+        """Append *chunk*; return True once the prefix is full."""
+        self._body.extend(chunk)
+        return len(self._body) >= MAX_ERROR_BYTES
+
+    def text(self, limit: int, *, failed: bool) -> str:
+        """Return at most *limit* characters; a failed empty read is marked."""
+        if failed and not self._body:
+            return "<unreadable body>"
+        prefix = bytes(self._body[:MAX_ERROR_BYTES])
+        return prefix.decode("utf-8", errors="replace")[:limit]
+
+
 async def read_error_text(response: httpx.Response, limit: int) -> str:
     """Return at most *limit* characters of an error body; never raises."""
-    body = bytearray()
+    body = _ErrorBody()
     try:
         async for chunk in response.aiter_bytes():
-            body.extend(chunk)
-            if len(body) >= MAX_ERROR_BYTES:
+            if body.add(chunk):
                 break
-    except Exception:
-        if not body:
-            return "<unreadable body>"
-    return body[:MAX_ERROR_BYTES].decode("utf-8", errors="replace")[:limit]
+    except _ERROR_READ_FAILURES:
+        return body.text(limit, failed=True)
+    return body.text(limit, failed=False)
 
 
 def read_error_text_sync(response: httpx.Response, limit: int) -> str:
     """Sync :func:`read_error_text`."""
-    body = bytearray()
+    body = _ErrorBody()
     try:
         for chunk in response.iter_bytes():
-            body.extend(chunk)
-            if len(body) >= MAX_ERROR_BYTES:
+            if body.add(chunk):
                 break
-    except Exception:
-        if not body:
-            return "<unreadable body>"
-    return body[:MAX_ERROR_BYTES].decode("utf-8", errors="replace")[:limit]
+    except _ERROR_READ_FAILURES:
+        return body.text(limit, failed=True)
+    return body.text(limit, failed=False)
 
 
 __all__ = [
@@ -279,12 +334,16 @@ __all__ = [
     "MAX_RESPONSE_BYTES",
     "MAX_SSE_LINE_BYTES",
     "MAX_SSE_STREAM_BYTES",
+    "PUBLIC_CLIENT_TIMEOUT_SECONDS",
+    "AsyncHttpClient",
     "ProviderEndpoint",
     "ProviderEndpointError",
+    "SyncHttpClient",
     "aresolve_endpoint",
     "normalize_hosts",
     "provider_client",
     "provider_sync_client",
+    "public_client",
     "read_error_text",
     "read_error_text_sync",
     "read_limited",

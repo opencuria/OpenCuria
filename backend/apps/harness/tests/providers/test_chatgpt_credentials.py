@@ -11,14 +11,15 @@ from datetime import timedelta
 import httpx
 import pytest
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
-from django.contrib.auth import get_user_model
 from django.db import close_old_connections
 from django.utils import timezone
 
+from apps.accounts.tests.factories import create_user
 from apps.harness.models.provider_accounts import ProviderRefreshLease
 from apps.harness.provider_accounts import chatgpt_credentials as module
 from apps.harness.provider_accounts.chatgpt_credentials import (
     ChatGPTCredentialService,
+    _Claim,
     get_fresh_chatgpt_credentials,
 )
 from apps.harness.provider_accounts.resolver import ProviderResolver
@@ -35,7 +36,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture
 def refresh_account(organization):
     """Create an exact personal account and its initiating member."""
-    user = get_user_model().objects.create_user(email="refresh@example.com")
+    user = create_user(email="refresh@example.com")
     Membership.objects.create(
         organization=organization, user=user, role=MembershipRole.ADMIN
     )
@@ -155,11 +156,13 @@ async def test_fresh_margin_and_rejected_token(refresh_account, monkeypatch):
 def test_stale_owner_cannot_save_or_release_successor(refresh_account):
     """Expired ownership is fenced from persistence and release."""
     service = _service(refresh_account)
-    first = service._prepare(None, False)
+    first = service._prepare(None, force=False)
     ProviderRefreshLease.objects.filter(account_id=service.account_id).update(
         expires_at=timezone.now() - timedelta(seconds=1)
     )
-    second = service._prepare(None, False)
+    second = service._prepare(None, force=False)
+    assert isinstance(first, _Claim)
+    assert isinstance(second, _Claim)
     assert second.generation == first.generation + 1
     with pytest.raises(ProviderAuthError):
         service._save(first, _tokens())
@@ -246,7 +249,7 @@ async def test_oauth_error_sanitized_and_lease_released(refresh_account, monkeyp
 
 async def test_busy_lease_has_bounded_wait(refresh_account, monkeypatch):
     """A crashed worker cannot hold an engine refresh RPC indefinitely."""
-    await sync_to_async(_service(refresh_account)._prepare)(None, False)
+    await sync_to_async(_service(refresh_account)._prepare)(None, force=False)
     monkeypatch.setattr(module, "WAIT_TIMEOUT_SECONDS", 0.1)
     with pytest.raises(ProviderTimeoutError):
         await asyncio.wait_for(_service(refresh_account).get_fresh_credentials(), 1)
@@ -308,6 +311,7 @@ async def test_resolver_captures_exact_authority(refresh_account, monkeypatch):
             lambda request: httpx.Response(200, text="data: [DONE]\n\n")
         )
     ) as client:
+        assert isinstance(resolved.adapter, ChatGPTAdapter)
         resolved.adapter._client = client
         _ = [delta async for delta in resolved.adapter.chat_stream("gpt", [], [])]
     assert calls == [((org.id, user.id, account.id), {})]
@@ -349,7 +353,8 @@ def test_same_plaintext_reconnect_still_fences_save(refresh_account):
     """A reconnect must invalidate ownership even when tokens happen to match."""
     org, user, account, accounts = refresh_account
     service = _service(refresh_account)
-    claim = service._prepare(None, False)
+    claim = service._prepare(None, force=False)
+    assert isinstance(claim, _Claim)
     accounts.save_account(
         organization_id=org.id,
         user=user,

@@ -6,10 +6,10 @@ import json
 import uuid
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.tests.factories import create_user
 from apps.organizations.models import Membership, Organization
 from common.utils import generate_api_token, hash_token
 
@@ -20,7 +20,7 @@ def engine_api_setup(db):
     organization = Organization.objects.create(
         name="Engine API", slug=f"engine-api-{uuid.uuid4().hex[:10]}"
     )
-    owner = get_user_model().objects.create_user(
+    owner = create_user(
         email=f"engine-api-{uuid.uuid4().hex[:8]}@example.com", password="secret"
     )
     Membership.objects.create(user=owner, organization=organization)

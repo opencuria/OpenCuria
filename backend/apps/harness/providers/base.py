@@ -1,5 +1,4 @@
-"""
-Provider adapter ABC and shared types for the agent harness.
+"""Provider adapter ABC and shared types for the agent harness.
 
 Defines the contract every LLM provider adapter must implement:
 ``chat_stream`` yields incremental :class:`Delta` objects for a chat
@@ -11,7 +10,7 @@ from __future__ import annotations
 import abc
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 
 @dataclass(frozen=True)
@@ -79,64 +78,51 @@ class ProviderError(Exception):
         super().__init__(message)
 
 
-class ProviderAuthError(ProviderError):
+class HttpErrorContext(TypedDict, total=False):
+    """HTTP response context a provider error may carry."""
+
+    #: HTTP status code, if known.
+    status_code: int | None
+    #: Response headers (lowercased names).
+    response_headers: dict[str, str] | None
+    #: Truncated raw response body for classification.
+    response_body: str
+    #: Provider retry hint (``None`` when unknown).
+    is_retryable: bool | None
+
+
+class ProviderHttpError(ProviderError):
+    """A provider failure with optional HTTP response context."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        provider: str = "",
+        **context: Unpack[HttpErrorContext],
+    ) -> None:
+        """Create an error with optional HTTP response context.
+
+        Args:
+            message: Human-readable error description.
+            provider: Provider name (e.g. ``"openrouter"``).
+            **context: The response context (see :class:`HttpErrorContext`).
+        """
+        self.status_code: int | None = context.get("status_code")
+        self.response_headers: dict[str, str] = dict(
+            context.get("response_headers") or {}
+        )
+        self.response_body: str = context.get("response_body", "")
+        self.is_retryable: bool | None = context.get("is_retryable")
+        super().__init__(message, provider=provider)
+
+
+class ProviderAuthError(ProviderHttpError):
     """Raised when the provider rejects credentials (401/403)."""
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        provider: str = "",
-        status_code: int | None = None,
-        response_headers: dict[str, str] | None = None,
-        response_body: str = "",
-        is_retryable: bool | None = None,
-    ) -> None:
-        """Create an auth error with optional HTTP response context.
 
-        Args:
-            message: Human-readable error description.
-            provider: Provider name (e.g. ``"openrouter"``).
-            status_code: HTTP status code, if known.
-            response_headers: Response headers (lowercased names).
-            response_body: Truncated raw response body for classification.
-            is_retryable: Provider retry hint (``None`` when unknown).
-        """
-        self.status_code = status_code
-        self.response_headers: dict[str, str] = dict(response_headers or {})
-        self.response_body = response_body
-        self.is_retryable = is_retryable
-        super().__init__(message, provider=provider)
-
-
-class ProviderRateLimitError(ProviderError):
+class ProviderRateLimitError(ProviderHttpError):
     """Raised when the provider rate-limits the request (429)."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        provider: str = "",
-        status_code: int | None = None,
-        response_headers: dict[str, str] | None = None,
-        response_body: str = "",
-        is_retryable: bool | None = None,
-    ) -> None:
-        """Create a rate-limit error with optional HTTP response context.
-
-        Args:
-            message: Human-readable error description.
-            provider: Provider name (e.g. ``"openrouter"``).
-            status_code: HTTP status code, if known.
-            response_headers: Response headers (lowercased names).
-            response_body: Truncated raw response body for classification.
-            is_retryable: Provider retry hint (``None`` when unknown).
-        """
-        self.status_code = status_code
-        self.response_headers: dict[str, str] = dict(response_headers or {})
-        self.response_body = response_body
-        self.is_retryable = is_retryable
-        super().__init__(message, provider=provider)
 
 
 class ProviderTimeoutError(ProviderError):
@@ -168,34 +154,8 @@ class ProviderStreamTimeoutError(ProviderTimeoutError):
         super().__init__(message or "SSE read timed out", provider=provider)
 
 
-class ProviderResponseError(ProviderError):
+class ProviderResponseError(ProviderHttpError):
     """Raised for malformed or unexpected provider responses."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        provider: str = "",
-        status_code: int | None = None,
-        response_headers: dict[str, str] | None = None,
-        response_body: str = "",
-        is_retryable: bool | None = None,
-    ) -> None:
-        """Create a response error with optional HTTP response context.
-
-        Args:
-            message: Human-readable error description.
-            provider: Provider name (e.g. ``"openrouter"``).
-            status_code: HTTP status code, if known.
-            response_headers: Response headers (lowercased names).
-            response_body: Truncated raw response body for classification.
-            is_retryable: Provider retry hint (``None`` when unknown).
-        """
-        self.status_code = status_code
-        self.response_headers: dict[str, str] = dict(response_headers or {})
-        self.response_body = response_body
-        self.is_retryable = is_retryable
-        super().__init__(message, provider=provider)
 
 
 #: OpenCode ``headerTimeout`` default (ms → seconds).
