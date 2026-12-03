@@ -32,53 +32,56 @@ export function parseComposerSegments(text: string): ComposerSegment[] {
   const pattern = /@(?:file:(\/workspace\/[^\s<>"`\\]+)|agent:([\w-]+))/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
-    const start = match.index;
-    if (start > 0 && !/\s/.test(text[start - 1]!)) continue;
-    let raw = match[0];
-    // Sentence punctuation is not part of a mention, but a dot in a filename is.
-    if (match[1]) raw = raw.replace(/[),;!?\]]+$/, "");
-    const end = start + raw.length;
-    if (end < text.length && !/[\s),;!?\]]/.test(text[end]!)) continue;
-    let token: ComposerToken;
-    if (match[1]) {
-      const path = raw.slice("@file:".length);
-      const parts = path.split("/");
-      if (
-        parts.some((part) => part === ".." || part === ".") ||
-        !parts[parts.length - 1]
-      )
-        continue;
-      token = {
-        kind: "file",
-        path,
-        name: parts[parts.length - 1]!,
-        raw,
-        start,
-        end,
-      };
-    } else {
-      const name = match[2]!;
-      if (!HARNESS_AGENT_NAMES.some((agent) => agent === name)) continue;
-      token = { kind: "agent", name, raw, start, end };
-    }
-    if (start > last)
-      result.push({
-        kind: "text",
-        text: text.slice(last, start),
-        start: last,
-        end: start,
-      });
+    const token = mentionToken(text, match);
+    if (!token) continue;
+    if (token.start > last) result.push(textSegment(text, last, token.start));
     result.push(token);
-    last = end;
+    last = token.end;
   }
-  if (last < text.length)
-    result.push({
-      kind: "text",
-      text: text.slice(last),
-      start: last,
-      end: text.length,
-    });
+  if (last < text.length) result.push(textSegment(text, last, text.length));
   return result;
+}
+
+function textSegment(
+  text: string,
+  start: number,
+  end: number,
+): ComposerTextSegment {
+  return { kind: "text", text: text.slice(start, end), start, end };
+}
+
+/**
+ * The chip of a mention that stands on its own (whitespace before it,
+ * whitespace or sentence punctuation after it), or null.
+ */
+function mentionToken(
+  text: string,
+  match: RegExpExecArray,
+): ComposerToken | null {
+  const start = match.index;
+  if (start > 0 && !/\s/.test(text.charAt(start - 1))) return null;
+  const [whole, filePath, agentName] = match;
+  // Sentence punctuation is not part of a mention, but a dot in a filename is.
+  const raw = filePath ? whole.replace(/[),;!?\]]+$/, "") : whole;
+  const end = start + raw.length;
+  if (end < text.length && !/[\s),;!?\]]/.test(text.charAt(end))) return null;
+  if (filePath) return fileToken(raw, start, end);
+  if (!agentName || !HARNESS_AGENT_NAMES.some((agent) => agent === agentName))
+    return null;
+  return { kind: "agent", name: agentName, raw, start, end };
+}
+
+/** A file chip; paths with `.`/`..` parts or without a file name are none. */
+function fileToken(
+  raw: string,
+  start: number,
+  end: number,
+): ComposerFileToken | null {
+  const path = raw.slice("@file:".length);
+  const parts = path.split("/");
+  const name = parts[parts.length - 1];
+  if (!name || parts.some((part) => part === ".." || part === ".")) return null;
+  return { kind: "file", path, name, raw, start, end };
 }
 
 export function imageMentionTokens(text: string): ComposerFileToken[] {

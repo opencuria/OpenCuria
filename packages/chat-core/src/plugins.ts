@@ -59,7 +59,7 @@ export function serverVariableList(
   server: Pick<PluginMcpServer, "transport" | "env" | "headers">,
 ): { name: string; secret: boolean }[] {
   const mapping = server.transport === "stdio" ? server.env : server.headers;
-  return Object.entries(mapping ?? {}).map(([name, value]) => ({
+  return Object.entries(mapping).map(([name, value]) => ({
     name,
     secret: boundCredentialKey(value) !== null,
   }));
@@ -104,11 +104,13 @@ export function pluginsOfScope<P extends Pick<Plugin, "scope" | "name">>(
 export function pluginContents(
   plugin: Pick<Plugin, "skills" | "mcp_servers">,
 ): string {
-  const skills = plugin.skills?.length ?? 0;
-  const servers = plugin.mcp_servers?.length ?? 0;
+  const skills = plugin.skills.length;
+  const servers = plugin.mcp_servers.length;
   return [
-    skills ? `${skills} ${skills === 1 ? "skill" : "skills"}` : "",
-    servers ? `${servers} ${servers === 1 ? "MCP server" : "MCP servers"}` : "",
+    skills ? `${String(skills)} ${skills === 1 ? "skill" : "skills"}` : "",
+    servers
+      ? `${String(servers)} ${servers === 1 ? "MCP server" : "MCP servers"}`
+      : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -151,7 +153,7 @@ export function mcpEndpoint(
   server: Pick<PluginMcpServer, "transport" | "command" | "args" | "url">,
 ): string {
   return server.transport === "stdio"
-    ? [server.command, ...(server.args ?? []).map(quoteArgument)]
+    ? [server.command, ...server.args.map(quoteArgument)]
         .filter(Boolean)
         .join(" ")
     : server.url;
