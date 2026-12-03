@@ -14,7 +14,7 @@ const workspaceStore = {
   },
   canUseWorkspace(id: string): boolean {
     const w = this.workspaces.find((w) => w.id === id)
-    return Boolean(w?.status === 'running' && w.runner_online && !this.isWorkspaceTransitioning(id))
+    return w?.status === 'running' && w.runner_online && !this.isWorkspaceTransitioning(id)
   },
   workspaces: [] as Workspace[],
   fetchWorkspaces: vi.fn(),

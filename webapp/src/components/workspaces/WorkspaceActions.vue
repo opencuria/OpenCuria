@@ -24,6 +24,7 @@ import {
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useAuthStore } from '@/stores/auth'
 import { getWorkspaceActionAvailability } from '@opencuria/chat-core/workspaceLifecycle'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EditWorkspaceDialog from './EditWorkspaceDialog.vue'
 
 const props = defineProps<{
@@ -37,7 +38,7 @@ const emit = defineEmits<{
   recreate: []
 }>()
 
-const editDialog = ref<InstanceType<typeof EditWorkspaceDialog>>()
+const editDialog = ref<{ show: () => Promise<void> } | null>(null)
 
 function inspectRunner() {
   window.dispatchEvent(
@@ -73,7 +74,7 @@ const canCaptureImage = computed(
 const canRecreate = computed(
   () =>
     !isRunnerOfflineState.value &&
-    !!(props.workspace.base_image || props.workspace.pending_base_image) &&
+    Boolean(props.workspace.base_image ?? props.workspace.pending_base_image) &&
     ['running', 'stopped', 'failed'].includes(props.workspace.status),
 )
 const captureBlockedByCredentials = computed(
@@ -90,24 +91,29 @@ const captureTitle = computed(() =>
 
 function handleEdit(e: Event): void {
   e.stopPropagation()
-  editDialog.value?.show()
+  void editDialog.value?.show()
 }
 
 function handleStop(e: Event): void {
   e.stopPropagation()
-  workspaceStore.stopWorkspace(props.workspace.id)
+  void workspaceStore.stopWorkspace(props.workspace.id)
 }
 
 function handleResume(e: Event): void {
   e.stopPropagation()
-  workspaceStore.resumeWorkspace(props.workspace.id)
+  void workspaceStore.resumeWorkspace(props.workspace.id)
 }
+
+/** The remove confirmation is open. */
+const confirmingRemove = ref(false)
 
 function handleRemove(e: Event): void {
   e.stopPropagation()
-  if (confirm('Are you sure you want to remove this workspace? This action cannot be undone.')) {
-    workspaceStore.removeWorkspace(props.workspace.id)
-  }
+  confirmingRemove.value = true
+}
+
+function confirmRemove(): void {
+  void workspaceStore.removeWorkspace(props.workspace.id)
 }
 
 function handleCaptureImage(e: Event): void {
@@ -225,6 +231,14 @@ function handleRecreate(e: Event): void {
       :workspace="workspace"
       :disabled="!actions.edit"
       hide-trigger
+    />
+    <ConfirmDialog
+      v-model:open="confirmingRemove"
+      title="Remove workspace?"
+      description="Are you sure you want to remove this workspace? This action cannot be undone."
+      confirm-label="Remove"
+      test-id="remove-workspace"
+      @confirm="confirmRemove"
     />
   </div>
 </template>

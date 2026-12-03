@@ -63,9 +63,7 @@ const filteredWorkspaces = computed<Workspace[]>(() => {
 })
 
 function isWorkspaceBusy(workspace: Workspace): boolean {
-  return Boolean(
-    workspaceStore.isWorkspaceTransitioning(workspace.id) || workspace.has_active_session,
-  )
+  return workspaceStore.isWorkspaceTransitioning(workspace.id) || workspace.has_active_session
 }
 
 function statusDotClass(workspace: Workspace): string {
