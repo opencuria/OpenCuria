@@ -4,16 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable
+from collections.abc import Coroutine
 from typing import Any
 
+import anyio
 import structlog
+from claude_agent_sdk import ClaudeSDKClient
+
+from apps.harness.computer_use.desktop_leases import DesktopLease
 
 from .engine_base import ClaudeEngineBase
+from .transport import ClaudeWorkspaceTransport
 
 log = structlog.get_logger(__name__)
 
 CANCEL_CLEANUP_TIMEOUT_S = 3.0
+
+
+def _retrieve_result(task: asyncio.Task[Any]) -> None:
+    """Mark an abandoned task's outcome as retrieved (no unretrieved warning)."""
+    if not task.cancelled():
+        task.exception()
 
 
 class ClaudeRunTeardown(ClaudeEngineBase):
@@ -21,9 +32,9 @@ class ClaudeRunTeardown(ClaudeEngineBase):
 
     async def _close_run_process(
         self,
-        client: Any,
-        transport: Any,
-        lease: Any,
+        client: ClaudeSDKClient | None,
+        transport: ClaudeWorkspaceTransport | None,
+        lease: DesktopLease | None,
         run_error: BaseException | None,
     ) -> BaseException | None:
         """Disconnect the CLI and release the desktop lease.
@@ -34,108 +45,86 @@ class ClaudeRunTeardown(ClaudeEngineBase):
         close_error: BaseException | None = None
         try:
             if client is not None:
-                try:
-                    await self._disconnect_client(client)
-                except TimeoutError as exc:
-                    log.warning("claude_client_disconnect_timeout")
-                    close_error = exc
-                    if transport is not None:
-                        try:
-                            await transport.close()
-                        except Exception as transport_exc:
-                            close_error = transport_exc
-                except asyncio.CancelledError:
-                    if transport is not None:
-                        try:
-                            await asyncio.shield(transport.close())
-                        except BaseException:
-                            pass
-                    raise
-                except Exception as exc:
-                    log.warning(
-                        "claude_client_disconnect_failed", error=type(exc).__name__
-                    )
-                    close_error = exc
-                    if transport is not None:
-                        try:
-                            await transport.close()
-                        except Exception as transport_exc:
-                            close_error = transport_exc
+                close_error = await self._disconnect_or_close(client, transport)
         finally:
             if lease is not None:
-                try:
-                    await asyncio.shield(lease.aclose())
-                    await asyncio.shield(self._notify_owner(lease, "released"))
-                except asyncio.CancelledError:
-                    try:
-                        await asyncio.shield(lease.aclose())
-                        await asyncio.shield(self._notify_owner(lease, "released"))
-                    except BaseException as close_exc:
-                        close_error = close_error or close_exc
-                    if run_error is None:
-                        raise
-                except Exception as exc:
-                    log.warning(
-                        "claude_agent_lease_close_failed", error=type(exc).__name__
-                    )
-                    close_error = exc
-                    try:
-                        await asyncio.shield(self._notify_owner(lease, "closing"))
-                    except Exception:
-                        pass
+                close_error = await self._release_lease(lease, run_error, close_error)
         return close_error
 
-    async def _shield_cancelled_cleanup(self, client: Any) -> None:
+    async def _disconnect_or_close(
+        self, client: ClaudeSDKClient, transport: ClaudeWorkspaceTransport | None
+    ) -> BaseException | None:
+        """Disconnect the client; close the transport directly if that fails."""
+        try:
+            await self._disconnect_client(client)
+        except TimeoutError as exc:
+            log.warning("claude_client_disconnect_timeout")
+            return await self._close_transport(transport) or exc
+        except asyncio.CancelledError:
+            if transport is not None:
+                try:
+                    await asyncio.shield(transport.close())
+                except BaseException:
+                    log.warning("claude_transport_close_failed", exc_info=True)
+            raise
+        except Exception as exc:
+            log.warning("claude_client_disconnect_failed", exc_info=True)
+            return await self._close_transport(transport) or exc
+        return None
+
+    @staticmethod
+    async def _close_transport(
+        transport: ClaudeWorkspaceTransport | None,
+    ) -> Exception | None:
+        """Close the transport; return its failure, if any."""
+        if transport is None:
+            return None
+        try:
+            await transport.close()
+        except Exception as exc:
+            log.warning("claude_transport_close_failed", exc_info=True)
+            return exc
+        return None
+
+    async def _release_lease(
+        self,
+        lease: DesktopLease,
+        run_error: BaseException | None,
+        close_error: BaseException | None,
+    ) -> BaseException | None:
+        """Release the agent lease and announce it; return the cleanup error."""
+        try:
+            await asyncio.shield(lease.aclose())
+            await asyncio.shield(self._notify_owner(lease, "released"))
+        except asyncio.CancelledError:
+            retry_error = await self._retry_lease_release(lease)
+            close_error = close_error or retry_error
+            if run_error is None:
+                raise
+        except Exception as exc:
+            log.warning("claude_agent_lease_close_failed", exc_info=True)
+            try:
+                await asyncio.shield(self._notify_owner(lease, "closing"))
+            except Exception:
+                log.warning("claude_agent_lease_notify_failed", exc_info=True)
+            return exc
+        return close_error
+
+    async def _retry_lease_release(self, lease: DesktopLease) -> BaseException | None:
+        """Release the lease once more after a cancellation interrupted it."""
+        try:
+            await asyncio.shield(lease.aclose())
+            await asyncio.shield(self._notify_owner(lease, "released"))
+        except BaseException as exc:
+            log.warning("claude_agent_lease_close_failed", exc_info=True)
+            return exc
+        return None
+
+    async def _shield_cancelled_cleanup(self, client: ClaudeSDKClient | None) -> None:
         """Bound cleanup, tolerating repeated cancellation without blocking teardown."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + CANCEL_CLEANUP_TIMEOUT_S
-        cleanup_task: asyncio.Task[None] | None = None
-
-        async def cleanup() -> None:
-            async def bounded(
-                awaitable: Awaitable[Any], *, reserve: float = 0.0
-            ) -> None:
-                remaining = deadline - loop.time() - reserve
-                if remaining <= 0:
-                    if asyncio.iscoroutine(awaitable):
-                        awaitable.close()
-                    return
-                operation = asyncio.create_task(awaitable)
-                try:
-                    done, _pending = await asyncio.wait({operation}, timeout=remaining)
-                    if operation in done:
-                        operation.result()
-                        return
-                except (asyncio.CancelledError, Exception):
-                    pass
-                if not operation.done():
-                    operation.cancel()
-                    operation.add_done_callback(
-                        lambda task: task.exception() if not task.cancelled() else None
-                    )
-                    reap_time = min(0.02, max(0.0, deadline - loop.time()))
-                    if reap_time:
-                        await asyncio.wait({operation}, timeout=reap_time)
-
-            budget = CANCEL_CLEANUP_TIMEOUT_S
-            if client is not None:
-                await bounded(client.interrupt(), reserve=budget * 0.85)
-            await bounded(self.flush_stream_redactors(), reserve=budget * 0.6)
-            await bounded(
-                self._finalize_abandoned_tools("Claude run was cancelled"),
-                reserve=budget * 0.4,
-            )
-            # Preserve the cancellation signal even if a step-finish observer
-            # stalls; step closure remains a bounded best-effort terminal event.
-            await bounded(
-                self._send({"type": "aborted", "reason": "cancelled"}),
-                reserve=budget * 0.2,
-            )
-            for scope, state in list(self.step_states.items()):
-                if state.started:
-                    await bounded(self._finish_step(scope, flush_redactors=False))
-
-        cleanup_task = asyncio.create_task(cleanup())
+        cleanup_task = asyncio.create_task(self._cancel_cleanup(client, deadline))
         while not cleanup_task.done() and loop.time() < deadline:
             try:
                 await asyncio.wait_for(
@@ -150,13 +139,67 @@ class ClaudeRunTeardown(ClaudeEngineBase):
                 await asyncio.wait_for(asyncio.shield(cleanup_task), timeout=0.01)
             # Don't await cleanup indefinitely: the run's finally block must
             # retain control so transport and lease release can proceed.
-            cleanup_task.add_done_callback(
-                lambda task: task.exception() if not task.cancelled() else None
-            )
+            cleanup_task.add_done_callback(_retrieve_result)
 
-    async def _disconnect_client(self, client: Any) -> None:
+    async def _cancel_cleanup(
+        self, client: ClaudeSDKClient | None, deadline: float
+    ) -> None:
+        """Interrupt the CLI and close events, each step within its budget share."""
+        budget = CANCEL_CLEANUP_TIMEOUT_S
+        if client is not None:
+            await self._bounded(client.interrupt(), deadline, reserve=budget * 0.85)
+        await self._bounded(
+            self.flush_stream_redactors(), deadline, reserve=budget * 0.6
+        )
+        await self._bounded(
+            self._finalize_abandoned_tools("Claude run was cancelled"),
+            deadline,
+            reserve=budget * 0.4,
+        )
+        # Preserve the cancellation signal even if a step-finish observer
+        # stalls; step closure remains a bounded best-effort terminal event.
+        await self._bounded(
+            self._send({"type": "aborted", "reason": "cancelled"}),
+            deadline,
+            reserve=budget * 0.2,
+        )
+        for scope, state in list(self.step_states.items()):
+            if state.started:
+                await self._bounded(
+                    self._finish_step(scope, flush_redactors=False), deadline
+                )
+
+    @staticmethod
+    async def _bounded(
+        operation: Coroutine[Any, Any, object],
+        deadline: float,
+        *,
+        reserve: float = 0.0,
+    ) -> None:
+        """Run *operation* until *deadline* minus *reserve*; abandon it after."""
+        loop = asyncio.get_running_loop()
+        remaining = deadline - loop.time() - reserve
+        if remaining <= 0:
+            operation.close()
+            return
+        task = asyncio.create_task(operation)
+        try:
+            done, _pending = await asyncio.wait({task}, timeout=remaining)
+            if task in done:
+                task.result()
+                return
+        except (asyncio.CancelledError, Exception):
+            # Best effort: a failing or cancelled step must not stop the rest.
+            log.debug("claude_cancel_cleanup_step_failed", exc_info=True)
+        if not task.done():
+            task.cancel()
+            task.add_done_callback(_retrieve_result)
+            reap_time = min(0.02, max(0.0, deadline - loop.time()))
+            if reap_time:
+                await asyncio.wait({task}, timeout=reap_time)
+
+    @staticmethod
+    async def _disconnect_client(client: ClaudeSDKClient) -> None:
         """Disconnect in the same asyncio task that connected the SDK client."""
-        import anyio
-
         with anyio.CancelScope(shield=True):
             await client.disconnect()

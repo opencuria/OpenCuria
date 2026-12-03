@@ -95,7 +95,7 @@ async def test_transport_ignores_diagnostics_and_fails_nonzero_exit() -> None:
 
 
 def test_transport_rejects_non_object_json() -> None:
-    with pytest.raises(ValueError, match="JSON object"):
+    with pytest.raises(TypeError, match="JSON object"):
         ClaudeWorkspaceTransport._parse_line("[]")
 
 

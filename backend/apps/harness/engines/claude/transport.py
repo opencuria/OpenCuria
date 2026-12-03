@@ -11,14 +11,12 @@ import asyncio
 import codecs
 import json
 import posixpath
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
 from typing import Any
 
-try:  # The SDK is installed by the engine deployment, not the base harness.
-    from claude_agent_sdk import Transport as _SdkTransport
-except ImportError:  # Keep native-engine imports usable before SDK installation.
-    _SdkTransport = object
-
+import structlog
+from claude_agent_sdk import ProcessError, Transport
+from typing_extensions import override
 
 from apps.harness.access.base import (
     StreamClosedError,
@@ -27,11 +25,24 @@ from apps.harness.access.base import (
 )
 from apps.harness.access.guest import guest_of
 
+log = structlog.get_logger(__name__)
+
 MAX_JSON_LINE_BYTES = 8 * 1024 * 1024
 
 
-class ClaudeWorkspaceTransport(_SdkTransport):
+def _check_line_size(text: str) -> None:
+    """Refuse an NDJSON line (or unterminated rest) above the size limit."""
+    if len(text.encode("utf-8")) > MAX_JSON_LINE_BYTES:
+        raise ValueError("Claude SDK JSON message exceeds size limit")
+
+
+class ClaudeWorkspaceTransport(Transport):
     """Adapt ``WorkspaceByteStream`` to Claude Agent SDK's raw NDJSON API."""
+
+    #: Bound for starting the remote process.
+    OPEN_TIMEOUT_S = 45.0
+    #: Bound for the process exit and the final stream close.
+    CLOSE_TIMEOUT_S = 12.0
 
     def __init__(
         self,
@@ -41,22 +52,19 @@ class ClaudeWorkspaceTransport(_SdkTransport):
         cwd: str,
         env: dict[str, str],
         owner: dict[str, str] | None = None,
-        open_timeout: float = 45.0,
-        close_timeout: float = 12.0,
     ) -> None:
         self._accessor = accessor
         self._command = list(command)
         self._cwd = cwd
         self._env = dict(env)
         self._owner = dict(owner) if owner else None
-        self._open_timeout = open_timeout
-        self._close_timeout = close_timeout
-        self._stream: Any | None = None
+        self._stream: WorkspaceByteStream | None = None
         self._ready = False
         self._closed = False
         self._input_ended = False
         self._write_lock = asyncio.Lock()
 
+    @override
     async def connect(self) -> None:
         """Open the remote Claude Code process once."""
         if self._stream is not None:
@@ -70,69 +78,46 @@ class ClaudeWorkspaceTransport(_SdkTransport):
                     self._command,
                     self._cwd,
                     self._env,
-                    timeout=self._open_timeout,
+                    timeout=self.OPEN_TIMEOUT_S,
                     **kwargs,
                 ),
-                timeout=self._open_timeout,
+                timeout=self.OPEN_TIMEOUT_S,
             )
-        except asyncio.CancelledError:
-            raise
         except TimeoutError as exc:
             raise TimeoutError("Claude process startup timed out") from exc
         self._ready = True
 
+    @override
     async def write(self, data: str) -> None:
         """Write SDK control JSON as bounded UTF-8 chunks."""
-        if not isinstance(data, str):
-            raise TypeError("Claude transport writes must be strings")
         encoded = data.encode("utf-8")
         async with self._write_lock:
-            if not self.is_ready() or self._input_ended:
+            stream = self._stream
+            if stream is None or not self.is_ready() or self._input_ended:
                 raise StreamClosedError("Claude workspace transport is not writable")
             for offset in range(0, len(encoded), WorkspaceByteStream.MAX_CHUNK_SIZE):
-                await self._stream.send(
+                await stream.send(
                     encoded[offset : offset + WorkspaceByteStream.MAX_CHUNK_SIZE]
                 )
 
+    @override
     def read_messages(self) -> AsyncIterator[dict[str, Any]]:
         """Read complete JSON objects from the remote NDJSON stream."""
         return self._read_messages()
 
-    async def _read_messages(self) -> AsyncIterator[dict[str, Any]]:
-        if self._stream is None:
+    async def _read_messages(self) -> AsyncGenerator[dict[str, Any], None]:
+        stream = self._stream
+        if stream is None:
             raise StreamClosedError("Claude workspace transport is not connected")
-        decoder = codecs.getincrementaldecoder("utf-8")("strict")
-        pending = ""
         try:
-            while True:
-                chunk = await self._stream.receive()
-                if chunk == b"":
-                    break
-                if not isinstance(chunk, (bytes, bytearray)):
-                    raise StreamClosedError("Claude workspace returned invalid bytes")
-                pending += decoder.decode(bytes(chunk), final=False)
-                while "\n" in pending:
-                    line, pending = pending.split("\n", 1)
-                    if len(line.encode("utf-8")) > MAX_JSON_LINE_BYTES:
-                        raise ValueError("Claude SDK JSON message exceeds size limit")
-                    value = self._parse_line(line)
-                    if value is not None:
-                        yield self._workspace_paths(value)
-                if len(pending.encode("utf-8")) > MAX_JSON_LINE_BYTES:
-                    raise ValueError("Claude SDK JSON message exceeds size limit")
-            pending += decoder.decode(b"", final=True)
-            if pending.strip():
-                value = self._parse_line(pending)
+            async for line in self._lines(stream):
+                value = self._parse_line(line)
                 if value is not None:
                     yield self._workspace_paths(value)
             exit_code = await asyncio.wait_for(
-                self._stream.wait_closed(), timeout=self._close_timeout
+                stream.wait_closed(), timeout=self.CLOSE_TIMEOUT_S
             )
             if exit_code not in (None, 0):
-                try:
-                    from claude_agent_sdk import ProcessError
-                except ImportError:  # pragma: no cover -- SDK required at runtime
-                    raise RuntimeError("Claude Code process exited unsuccessfully")
                 raise ProcessError(
                     "Claude Code process exited unsuccessfully", exit_code
                 )
@@ -145,8 +130,24 @@ class ClaudeWorkspaceTransport(_SdkTransport):
             await self.close()
             raise
 
+    @staticmethod
+    async def _lines(stream: WorkspaceByteStream) -> AsyncGenerator[str, None]:
+        """Yield the size-bounded lines of the stream, then its unterminated rest."""
+        decoder = codecs.getincrementaldecoder("utf-8")("strict")
+        pending = ""
+        while chunk := await stream.receive():
+            pending += decoder.decode(bytes(chunk), final=False)
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                _check_line_size(line)
+                yield line
+            _check_line_size(pending)
+        pending += decoder.decode(b"", final=True)
+        if pending.strip():
+            yield pending
+
     def _workspace_paths(self, message: dict[str, Any]) -> dict[str, Any]:
-        """Give the SDK workspace paths where native guests report their own.
+        r"""Give the SDK workspace paths where native guests report their own.
 
         The SDK keys mirrored transcripts by ``filePath`` relative to the POSIX
         ``CLAUDE_CONFIG_DIR/projects``; a native Windows CLI reports
@@ -174,18 +175,18 @@ class ClaudeWorkspaceTransport(_SdkTransport):
                 # The SDK CLI occasionally writes [SandboxDebug] diagnostics
                 # to stdout. They are not NDJSON protocol messages.
                 return None
-            if not isinstance(value, dict):
-                raise ValueError("Claude SDK stream record must be a JSON object")
-            return value
-        value = json.loads(stripped)
+        else:
+            value = json.loads(stripped)
         if not isinstance(value, dict):
-            raise ValueError("Claude SDK stream record must be a JSON object")
+            raise TypeError("Claude SDK stream record must be a JSON object")
         return value
 
+    @override
     def is_ready(self) -> bool:
         """Return whether the underlying workspace stream is open."""
         return self._ready and not self._closed
 
+    @override
     async def end_input(self) -> None:
         """Half-close stdin once, allowing the CLI to flush its transcript."""
         async with self._write_lock:
@@ -194,6 +195,7 @@ class ClaudeWorkspaceTransport(_SdkTransport):
             self._input_ended = True
             await self._stream.send_eof()
 
+    @override
     async def close(self) -> None:
         """Close the remote stream, bounding waits and remaining idempotent."""
         if self._closed:
@@ -203,24 +205,25 @@ class ClaudeWorkspaceTransport(_SdkTransport):
         stream, self._stream = self._stream, None
         if stream is None:
             return
+        # The runner owns last-resort process cleanup for a broken workspace
+        # stream; never let remote teardown fail or hang the harness.
         try:
             if not self._input_ended:
                 self._input_ended = True
-                try:
-                    await asyncio.wait_for(stream.send_eof(), timeout=2.0)
-                except Exception:
-                    pass
-            try:
-                await asyncio.wait_for(stream.wait_closed(), timeout=5.0)
-            except Exception:
-                pass
+                await self._attempt(asyncio.wait_for(stream.send_eof(), timeout=2.0))
+            await self._attempt(asyncio.wait_for(stream.wait_closed(), timeout=5.0))
         finally:
-            try:
-                await asyncio.wait_for(stream.aclose(), timeout=self._close_timeout)
-            except Exception:
-                # The runner owns last-resort process cleanup for a broken
-                # workspace stream; never let remote teardown hang the harness.
-                pass
+            await self._attempt(
+                asyncio.wait_for(stream.aclose(), timeout=self.CLOSE_TIMEOUT_S)
+            )
+
+    @staticmethod
+    async def _attempt(operation: Awaitable[object]) -> None:
+        """Await one bounded teardown step; a failure is only logged."""
+        try:
+            await operation
+        except Exception:
+            log.debug("claude_transport_teardown_step_failed", exc_info=True)
 
 
 __all__ = ["MAX_JSON_LINE_BYTES", "ClaudeWorkspaceTransport"]
