@@ -6,7 +6,7 @@
  * commit leave the stash list). The dialog only closes after success;
  * a local `submitting` flag prevents double submits.
  */
-import { computed, ref, watch } from 'vue'
+import { useGitConfirm } from '@/composables/useGitConfirm'
 import { useGitStore } from '@/stores/git'
 import { Button } from '@/components/ui/button'
 import {
@@ -29,35 +29,19 @@ const emit = defineEmits<{
 }>()
 
 const store = useGitStore()
-const submitting = ref(false)
-
-watch(
-  () => props.open,
-  (open) => {
-    if (open) submitting.value = false
+const {
+  submitting,
+  canConfirm,
+  requestClose,
+  confirm: handleConfirm,
+} = useGitConfirm({
+  open: () => props.open,
+  ready: () => props.selector.trim().length > 0,
+  run: () => store.dropStash(props.selector),
+  close: () => {
+    emit('update:open', false)
   },
-)
-
-const isBusy = computed(() => store.busyOperation !== null)
-const canConfirm = computed(
-  () => props.selector.trim().length > 0 && !isBusy.value && !submitting.value,
-)
-
-function requestClose(): void {
-  if (submitting.value) return
-  emit('update:open', false)
-}
-
-async function handleConfirm(): Promise<void> {
-  if (!canConfirm.value) return
-  submitting.value = true
-  try {
-    const ok = await store.dropStash(props.selector)
-    if (ok) emit('update:open', false)
-  } finally {
-    submitting.value = false
-  }
-}
+})
 </script>
 
 <template>

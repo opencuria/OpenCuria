@@ -8,6 +8,7 @@ import { voiceSupported, voiceUnavailableReason } from '@/composables/useVoiceIn
 import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
 import { pointingEngaged, pointingError } from '@/services/voicePointing'
 import { buildVoiceSettings } from '@opencuria/client/types/voice.fixtures'
+import { FakeResizeObserver } from '@/components/observers.fixtures'
 
 let deliverResult: (text: string, path?: string) => void
 let voice: ReturnType<typeof makeVoice>
@@ -180,26 +181,7 @@ describe('VoiceInputControl', () => {
 })
 
 describe('VoiceCaptureBar', () => {
-  const resizeCallbacks = new Map<Element, (width: number) => void>()
   beforeEach(() => {
-    resizeCallbacks.clear()
-    class FakeResizeObserver {
-      private targets = new Set<Element>()
-      constructor(private callback: ResizeObserverCallback) {}
-      observe(target: Element): void {
-        this.targets.add(target)
-        resizeCallbacks.set(target, (width) =>
-          this.callback(
-            [{ target, contentRect: { width } } as ResizeObserverEntry],
-            this as unknown as ResizeObserver,
-          ),
-        )
-      }
-      disconnect(): void {
-        this.targets.forEach((target) => resizeCallbacks.delete(target))
-        this.targets.clear()
-      }
-    }
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   })
   function controls(overrides: Partial<NonNullable<typeof voiceCaptureControls.value>> = {}) {

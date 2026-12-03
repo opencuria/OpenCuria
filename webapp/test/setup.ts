@@ -2,12 +2,19 @@
 import { beforeEach } from 'vitest'
 import { STORED, STORED_FAMILIES, removeStored, removeStoredFamily } from '@/lib/browserStorage'
 
-// jsdom does no layout and has no Element.scrollIntoView, which every browser offers.
-if (typeof Element !== 'undefined' && !('scrollIntoView' in Element.prototype)) {
-  Object.defineProperty(Element.prototype, 'scrollIntoView', {
-    configurable: true,
-    value: () => undefined,
-  })
+// jsdom does no layout and lacks element APIs every browser offers.
+const ELEMENT_GAPS: Record<string, (...args: never[]) => unknown> = {
+  scrollIntoView: () => undefined,
+  setPointerCapture: () => undefined,
+  releasePointerCapture: () => undefined,
+  hasPointerCapture: () => false,
+}
+if (typeof Element !== 'undefined') {
+  for (const [name, value] of Object.entries(ELEMENT_GAPS)) {
+    if (!(name in Element.prototype)) {
+      Object.defineProperty(Element.prototype, name, { configurable: true, writable: true, value })
+    }
+  }
 }
 
 beforeEach(() => {

@@ -1,17 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
 import GitCommitDetailsView from './GitCommitDetailsView.vue'
-import * as gitApi from '@/services/git.api'
-import { useGitStore } from '@/stores/git'
-import {
-  makeCommitDetails,
-  makeCommitFile,
-  makeRepoSnapshot,
-  setupGitRepos,
-} from '@/stores/git.fixtures'
+import { getGitCommitDetails as getDetails, serveGitRepos } from './gitApi.fixtures'
+import { boundGitStore as initStore, expandedDetails, headCommit } from './gitStore.fixtures'
+import { makeCommitDetails, makeCommitFile } from '@/stores/git.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -22,18 +17,7 @@ vi.mock('vue-sonner', () => ({
   },
 }))
 
-vi.mock('@/services/git.api', () => ({
-  getGitCommitDetails: vi.fn(),
-  getGitHistory: vi.fn(),
-  getGitRepo: vi.fn(),
-  getGitRepos: vi.fn(),
-  runGitOperation: vi.fn(),
-}))
-
-const getRepos = vi.mocked(gitApi.getGitRepos)
-const getRepo = vi.mocked(gitApi.getGitRepo)
-const getHistory = vi.mocked(gitApi.getGitHistory)
-const getDetails = vi.mocked(gitApi.getGitCommitDetails)
+vi.mock('@/services/git.api', () => import('./gitApi.fixtures'))
 
 const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
 let writeText: ReturnType<typeof vi.fn>
@@ -56,13 +40,6 @@ function mountDetails(hash: string) {
   return mount(GitCommitDetailsView, { props: { hash } })
 }
 
-async function initStore() {
-  const store = useGitStore()
-  store.bind('workspace-1', false)
-  await store.refresh()
-  return store
-}
-
 describe('GitCommitDetailsView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -73,17 +50,12 @@ describe('GitCommitDetailsView', () => {
       value: { writeText },
     })
     stubPointerCapture()
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
-    getDetails.mockImplementation(async (_ws, repo, hash) => ({
-      ok: true,
-      repo_path: repo,
-      details: makeCommitDetails(hash),
-    }))
+    serveGitRepos()
   })
 
   it('renders summary and files for the expanded commit (lazy getDetails)', async () => {
     const store = await initStore()
-    const hash = store.currentRepo!.commits[0]!.hash
+    const hash = headCommit(store).hash
     await store.toggleCommitDetails(hash)
     await flushPromises()
     const wrapper = mountDetails(hash)
@@ -91,16 +63,14 @@ describe('GitCommitDetailsView', () => {
 
     expect(getDetails).toHaveBeenCalledWith('workspace-1', '/workspace/repo-app', hash)
     expect(wrapper.find('[data-testid="git-commit-details"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="git-cdv-subject"]').text()).toBe(
-      store.currentRepo!.commits[0]!.message,
-    )
+    expect(wrapper.find('[data-testid="git-cdv-subject"]').text()).toBe(headCommit(store).message)
     expect(wrapper.find('[data-testid="git-cdv-hash"]').text()).toContain(hash)
     expect(wrapper.find('[data-testid="git-cdv-copy-hash"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="git-cdv-parents"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('Files (')
-    const fileCount = store.expandedCommitDetails!.fileChanges.length
+    const fileCount = expandedDetails(store).fileChanges.length
     expect(fileCount).toBeGreaterThan(0)
-    for (const file of store.expandedCommitDetails!.fileChanges) {
+    for (const file of expandedDetails(store).fileChanges) {
       expect(wrapper.find(`[data-testid="git-cdv-file-${file.newPath}"]`).exists()).toBe(true)
     }
   })
@@ -120,7 +90,7 @@ describe('GitCommitDetailsView', () => {
     await flushPromises()
     const wrapper = mountDetails('9c2f1e7')
     await nextTick()
-    const details = store.expandedCommitDetails!
+    const details = expandedDetails(store)
 
     for (const parent of details.parents) {
       expect(wrapper.find(`[data-testid="git-cdv-parent-${parent}"]`).exists()).toBe(true)
@@ -128,14 +98,14 @@ describe('GitCommitDetailsView', () => {
     expect(wrapper.find('[data-testid="git-cdv-body"]').text()).toContain('Extended description')
     const additions = details.fileChanges.reduce((s, f) => s + f.additions, 0)
     const deletions = details.fileChanges.reduce((s, f) => s + f.deletions, 0)
-    expect(wrapper.text()).toContain(`+${additions}`)
-    expect(wrapper.text()).toContain(`−${deletions}`)
+    expect(wrapper.text()).toContain(`+${String(additions)}`)
+    expect(wrapper.text()).toContain(`−${String(deletions)}`)
   })
 
   it('shows a root error state with retry', async () => {
     const { ApiRequestError } = await import('@opencuria/client/api')
     const store = await initStore()
-    const hash = store.currentRepo!.commits[0]!.hash
+    const hash = headCommit(store).hash
     getDetails.mockRejectedValueOnce(new ApiRequestError(404, 'unknown commit', 'unknown_commit'))
     await store.toggleCommitDetails(hash)
     await flushPromises()
@@ -160,12 +130,13 @@ describe('GitCommitDetailsView', () => {
 
   it('selects a file for diff in the main area and toggles selection', async () => {
     const store = await initStore()
-    const hash = store.currentRepo!.commits[0]!.hash
+    const hash = headCommit(store).hash
     await store.toggleCommitDetails(hash)
     await flushPromises()
     const wrapper = mountDetails(hash)
     await nextTick()
-    const file = store.expandedCommitDetails!.fileChanges[0]!
+    const [file] = expandedDetails(store).fileChanges
+    assert.exists(file)
 
     await wrapper.find(`[data-testid="git-cdv-file-${file.newPath}"]`).trigger('click')
     expect(store.expandedFilePath).toBe(file.newPath)

@@ -12,6 +12,7 @@ import {
   resetWorkspaceFiles,
   workspaceFiles,
 } from '@/services/workspaceFiles.fixtures'
+import { FakeResizeObserver } from '@/components/observers.fixtures'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -58,12 +59,7 @@ describe('HarnessMessageView mentions', () => {
     setActivePinia(createPinia())
     resetProviderCatalogCache()
     resetWorkspaceFiles()
-    class ResizeObserverStub {
-      observe(): void {}
-      disconnect(): void {}
-      unobserve(): void {}
-    }
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   })
 
   afterEach(() => {

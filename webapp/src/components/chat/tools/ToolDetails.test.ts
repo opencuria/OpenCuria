@@ -12,6 +12,7 @@ import ToolDetailWebfetch from './ToolDetailWebfetch.vue'
 import ToolDetailImageGeneration from './ToolDetailImageGeneration.vue'
 import ToolDetailMemory from './ToolDetailMemory.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
+import { FakeResizeObserver } from '@/components/observers.fixtures'
 
 const MEDIA = '/workspace/.opencuria/tool-media'
 
@@ -29,12 +30,7 @@ function makePart(overrides: Partial<HarnessPart> = {}): HarnessPart {
 
 describe('tool detail components', () => {
   beforeEach(() => {
-    class ResizeObserverStub {
-      observe(): void {}
-      disconnect(): void {}
-      unobserve(): void {}
-    }
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   })
   it('renders bash command, output, and a failed exit code', () => {
     const wrapper = mount(ToolDetailBash, {

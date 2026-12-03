@@ -17,11 +17,8 @@
  * fallback for environments without IntersectionObserver).
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { CSSProperties } from 'vue'
-import type { GitRefGroup } from '@opencuria/chat-core/gitRefGroups'
 import { gitBranchColor } from '@/lib/gitGraph'
 import {
-  GIT_GRAPH_GRID_Y,
   GIT_GRAPH_NODE_R,
   branchPath,
   computeGitGraphLayout,
@@ -30,7 +27,6 @@ import {
 } from '@opencuria/chat-core/gitGraph'
 import { insertStashCommits } from '@opencuria/chat-core/gitStash'
 import { useGitStore } from '@/stores/git'
-import { formatRelativeTime } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -39,18 +35,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Archive, Check, ChevronDown, GitBranch, GitBranchPlus, Loader2 } from '@lucide/vue'
+import { Check, ChevronDown, GitBranch, GitBranchPlus, Loader2 } from '@lucide/vue'
 import { findScrollViewport, useGitGraphWindow } from '@/composables/useGitGraphWindow'
 import GitBranchDialog from './GitBranchDialog.vue'
-import GitCommitDetailsView from './GitCommitDetailsView.vue'
-import GitCommitMenu from './GitCommitMenu.vue'
 import GitDeleteBranchDialog from './GitDeleteBranchDialog.vue'
 import GitDropStashDialog from './GitDropStashDialog.vue'
+import GitGraphRow from './GitGraphRow.vue'
 import GitMergeDialog from './GitMergeDialog.vue'
-import GitRefGroupBadge from './GitRefGroupBadge.vue'
 
 const store = useGitStore()
 
@@ -82,7 +75,7 @@ const commits = computed(() => {
   }
   // One synthetic row per stash directly above its base commit (stashes
   // whose base is filtered out or not yet loaded are skipped).
-  return insertStashCommits(base, current.stashes ?? [])
+  return insertStashCommits(base, current.stashes)
 })
 
 const headHash = computed(() => repo.value?.headHash ?? null)
@@ -120,17 +113,12 @@ const graphColWidth = computed(() => layout.value.contentWidth)
 const graphSvgWidth = computed(() => layout.value.contentWidth)
 const graphSvgHeight = computed(() => layout.value.height)
 
-const isDetached = computed(() => repo.value?.currentBranch === null)
 /** No commits yet (unborn repo): there is no base commit to branch from. */
 const isUnborn = computed(
   () => (repo.value?.commits.length ?? 0) === 0 || repo.value?.headHash === null,
 )
 const isBusy = computed(() => store.busyOperation !== null)
 const hoveredHash = ref<string | null>(null)
-
-function isHead(hash: string): boolean {
-  return repo.value?.headHash === hash
-}
 
 /** True when the row at `hash` is a synthetic stash node. */
 function nodeIsStash(hash: string): boolean {
@@ -142,49 +130,15 @@ function stashSelectorForHash(hash: string): string | null {
   return commits.value.find((c) => c.hash === hash)?.stash?.selector ?? null
 }
 
-/** Short label for a stash badge (drops the `stash` prefix: `@{0}`). */
-function stashBadgeLabel(selector: string): string {
-  return selector.startsWith('stash') ? selector.slice('stash'.length) : selector
-}
-
-function isExpanded(hash: string): boolean {
-  return store.expandedCommitHash === hash
-}
-
-function rowStyle(index: number): CSSProperties {
-  return {
-    '--git-graph-color': gitBranchColor(vertexColours.value[index] ?? 0),
-  }
-}
-
-function onRowClick(hash: string, event: MouseEvent): void {
-  const target = event.target as HTMLElement | null
-  if (target?.closest('button, a, input')) return
-  void store.toggleCommitDetails(hash)
-}
-
-function onRowKeydown(hash: string, event: KeyboardEvent): void {
-  if (event.key !== 'Enter' && event.key !== ' ') return
-  event.preventDefault()
-  void store.toggleCommitDetails(hash)
+/** Graph nodes of stash rows and of the current commit are drawn hollow. */
+function isHollow(node: { hash: string; isCurrent: boolean }): boolean {
+  return node.isCurrent || nodeIsStash(node.hash)
 }
 
 function onEscape(event: KeyboardEvent): void {
   if (event.key === 'Escape' && store.expandedCommitHash) {
     store.closeCommitDetails()
   }
-}
-
-/** Ref groups (one badge per local branch + its same-name remotes) for a commit. */
-function groupsFor(hash: string): GitRefGroup[] {
-  const groups = store.refGroupsFor(hash)
-  if (isDetached.value && isHead(hash)) {
-    return [
-      { key: 'head:HEAD', local: { name: 'HEAD', current: true }, remotes: [], isHead: true },
-      ...groups,
-    ]
-  }
-  return groups
 }
 
 // --- Actions & dialogs ---
@@ -347,7 +301,9 @@ watch(
 // Window size changes don't fire viewport scroll events — poll metrics.
 watch(
   () => commits.value.length,
-  () => readScrollMetrics(),
+  () => {
+    readScrollMetrics()
+  },
 )
 </script>
 
@@ -435,16 +391,10 @@ watch(
             :cx="node.cx"
             :cy="node.cy"
             :r="hoveredHash === node.hash ? GIT_GRAPH_NODE_R + 1 : GIT_GRAPH_NODE_R"
-            :fill="
-              nodeIsStash(node.hash)
-                ? 'var(--card)'
-                : node.isCurrent
-                  ? 'var(--card)'
-                  : gitBranchColor(node.colour)
-            "
+            :fill="isHollow(node) ? 'var(--card)' : gitBranchColor(node.colour)"
             :stroke="gitBranchColor(node.colour)"
-            :stroke-opacity="node.isCurrent || nodeIsStash(node.hash) ? undefined : 0.75"
-            :stroke-width="node.isCurrent || nodeIsStash(node.hash) ? 2 : 1"
+            :stroke-opacity="isHollow(node) ? undefined : 0.75"
+            :stroke-width="isHollow(node) ? 2 : 1"
             class="pointer-events-auto cursor-pointer"
             :data-testid="`git-graph-node-${node.hash}`"
             :data-stash="nodeIsStash(node.hash) ? stashSelectorForHash(node.hash) : undefined"
@@ -486,84 +436,22 @@ watch(
             <tr v-if="topSpacerHeight > 0" data-testid="git-graph-spacer-top" aria-hidden="true">
               <td :colspan="NUM_COLUMNS" :style="{ height: `${topSpacerHeight}px`, padding: 0 }" />
             </tr>
-            <template v-for="{ commit, index, colour } in visibleRows" :key="commit.hash">
-              <ContextMenu>
-                <ContextMenuTrigger as-child>
-                  <tr
-                    class="cursor-pointer hover:bg-muted"
-                    :class="{ 'bg-muted': isExpanded(commit.hash) }"
-                    :style="[{ height: `${GIT_GRAPH_GRID_Y}px` }, rowStyle(index)]"
-                    :data-color="vertexColours[index]"
-                    :data-testid="'git-graph-row'"
-                    :data-hash="commit.hash"
-                    tabindex="0"
-                    @click="onRowClick(commit.hash, $event)"
-                    @keydown="onRowKeydown(commit.hash, $event)"
-                  >
-                    <td />
-                    <td class="max-w-0 px-1">
-                      <span class="flex min-w-0 items-center gap-1 leading-6">
-                        <span
-                          v-if="commit.stash"
-                          class="inline-flex h-[18px] shrink-0 items-center gap-0.5 overflow-hidden rounded-[5px] border border-dashed px-1 text-[11px] leading-[16px] text-muted-foreground"
-                          :title="commit.stash.selector"
-                          :data-testid="`git-stash-tag-${commit.stash.selector}`"
-                        >
-                          <Archive :size="10" class="shrink-0" />
-                          <span class="truncate">{{ stashBadgeLabel(commit.stash.selector) }}</span>
-                        </span>
-                        <GitRefGroupBadge
-                          v-for="group in groupsFor(commit.hash)"
-                          :key="group.key"
-                          :group="group"
-                          :colour="colour"
-                          :busy="isBusy"
-                          :detached="isDetached"
-                          @rename="openRenameBranch"
-                          @delete="openDeleteBranch"
-                          @merge="openMerge"
-                        />
-                        <span
-                          class="block min-w-0 flex-1 truncate text-xs text-foreground"
-                          :class="{ 'font-medium': isHead(commit.hash) }"
-                          :title="commit.message"
-                        >
-                          {{ commit.message }}
-                        </span>
-                      </span>
-                    </td>
-                    <td
-                      class="max-w-0 whitespace-nowrap px-1 text-xs text-muted-foreground"
-                      :title="commit.timestamp"
-                    >
-                      <span class="block truncate leading-6">
-                        {{ formatRelativeTime(commit.timestamp) }}
-                      </span>
-                    </td>
-                  </tr>
-                </ContextMenuTrigger>
-                <GitCommitMenu
-                  :commit="commit"
-                  :unborn="isUnborn"
-                  @create-branch="openCreateBranch"
-                  @create-branch-from-stash="openCreateBranchFromStash"
-                  @drop-stash="openDropStash"
-                />
-              </ContextMenu>
-              <tr
-                v-if="isExpanded(commit.hash)"
-                :key="`${commit.hash}-details`"
-                data-testid="git-commit-details-row"
-              >
-                <td
-                  :colspan="NUM_COLUMNS"
-                  class="border-y border-border bg-muted/30 p-0"
-                  :style="{ paddingLeft: `${graphColWidth}px` }"
-                >
-                  <GitCommitDetailsView :hash="commit.hash" />
-                </td>
-              </tr>
-            </template>
+            <GitGraphRow
+              v-for="{ commit, index, colour } in visibleRows"
+              :key="commit.hash"
+              :commit="commit"
+              :colour="colour"
+              :vertex-colour="vertexColours[index]"
+              :unborn="isUnborn"
+              :graph-width="graphColWidth"
+              :columns="NUM_COLUMNS"
+              @rename="openRenameBranch"
+              @delete="openDeleteBranch"
+              @merge="openMerge"
+              @create-branch="openCreateBranch"
+              @create-branch-from-stash="openCreateBranchFromStash"
+              @drop-stash="openDropStash"
+            />
             <tr
               v-if="bottomSpacerHeight > 0"
               data-testid="git-graph-spacer-bottom"

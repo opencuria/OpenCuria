@@ -6,7 +6,8 @@
  * branches can be removed). The dialog only closes after success; a local
  * `submitting` flag prevents double submits.
  */
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
+import { useGitConfirm } from '@/composables/useGitConfirm'
 import { useGitStore } from '@/stores/git'
 import { Button } from '@/components/ui/button'
 import {
@@ -29,36 +30,20 @@ const emit = defineEmits<{
 }>()
 
 const store = useGitStore()
-const submitting = ref(false)
-
-watch(
-  () => props.open,
-  (open) => {
-    if (open) submitting.value = false
-  },
-)
-
 const isCurrent = computed(() => store.currentRepo?.currentBranch === props.branch)
-const isBusy = computed(() => store.busyOperation !== null)
-const canConfirm = computed(
-  () => props.branch.trim().length > 0 && !isCurrent.value && !isBusy.value && !submitting.value,
-)
-
-function requestClose(): void {
-  if (submitting.value) return
-  emit('update:open', false)
-}
-
-async function handleConfirm(): Promise<void> {
-  if (!canConfirm.value) return
-  submitting.value = true
-  try {
-    const ok = await store.deleteBranch(props.branch)
-    if (ok) emit('update:open', false)
-  } finally {
-    submitting.value = false
-  }
-}
+const {
+  submitting,
+  canConfirm,
+  requestClose,
+  confirm: handleConfirm,
+} = useGitConfirm({
+  open: () => props.open,
+  ready: () => props.branch.trim().length > 0 && !isCurrent.value,
+  run: () => store.deleteBranch(props.branch),
+  close: () => {
+    emit('update:open', false)
+  },
+})
 </script>
 
 <template>

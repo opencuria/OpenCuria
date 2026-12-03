@@ -4,10 +4,16 @@ import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
 import GitPanel from './GitPanel.vue'
-import * as gitApi from '@/services/git.api'
+import {
+  getGitCommitDetails as getDetails,
+  getGitRepo as getRepo,
+  getGitRepos as getRepos,
+  runGitOperation as runOp,
+  serveGitRepos,
+} from './gitApi.fixtures'
 import { useGitStore } from '@/stores/git'
 import { useSidePanelStore } from '@/stores/sidePanel'
-import { makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
+import { makeCommitDetails } from '@/stores/git.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -18,19 +24,24 @@ vi.mock('vue-sonner', () => ({
   },
 }))
 
-vi.mock('@/services/git.api', () => ({
-  getGitCommitDetails: vi.fn(),
-  getGitHistory: vi.fn(),
-  getGitRepo: vi.fn(),
-  getGitRepos: vi.fn(),
-  runGitOperation: vi.fn(),
-}))
+vi.mock('@/services/git.api', () => import('./gitApi.fixtures'))
 
-const getRepos = vi.mocked(gitApi.getGitRepos)
-const getRepo = vi.mocked(gitApi.getGitRepo)
-const getHistory = vi.mocked(gitApi.getGitHistory)
-const getDetails = vi.mocked(gitApi.getGitCommitDetails)
-const runOp = vi.mocked(gitApi.runGitOperation)
+function fetchCalls(): number {
+  return runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch').length
+}
+
+function expectNoGitRequests(): void {
+  expect(getRepos).not.toHaveBeenCalled()
+  expect(getRepo).not.toHaveBeenCalled()
+  expect(runOp).not.toHaveBeenCalled()
+}
+
+/** One silent refresh of the repository list and the repository, with one fetch. */
+function expectOneRefresh(): void {
+  expect(getRepos).toHaveBeenCalledTimes(1)
+  expect(getRepo).toHaveBeenCalledTimes(1)
+  expect(fetchCalls()).toBe(1)
+}
 
 const sectionStubs = {
   GitChangesSection: { template: '<div data-testid="stub-changes" />' },
@@ -73,30 +84,12 @@ describe('GitPanel', () => {
     sidePanel.activeTab = 'git'
     stubPointerCapture()
     stubContainerRect()
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
+    serveGitRepos()
     getDetails.mockResolvedValue({
       ok: true,
       repo_path: '/workspace/repo-app',
-      details: {
-        hash: 'f4a9c21',
-        message: 'commit f4a9c21',
-        body: '',
-        parents: [],
-        author: 'Timo Kamphaus',
-        author_email: 'timo@opencuria.local',
-        author_date: '2026-09-05T10:00:00Z',
-        committer: 'Timo Kamphaus',
-        committer_email: 'timo@opencuria.local',
-        committer_date: '2026-09-05T10:00:00Z',
-        file_changes: [],
-      },
+      details: makeCommitDetails('f4a9c21', { parents: [], file_changes: [] }),
     })
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }))
   })
 
   it('shows an error state with retry', async () => {
@@ -110,7 +103,7 @@ describe('GitPanel', () => {
     expect(wrapper.find('[data-testid="git-error"]').text()).toContain('boom')
 
     // Retry re-requests the snapshot.
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
+    serveGitRepos()
     await wrapper.find('[data-testid="git-retry"]').trigger('click')
     await flushPromises()
     await nextTick()
@@ -130,7 +123,7 @@ describe('GitPanel', () => {
     await nextTick()
     // Combined handler: fetch (runGitOperation) first, then refresh (getGitRepos).
     expect(runOp.mock.calls.length).toBeGreaterThan(fetchBefore)
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'fetch',
     })
     expect(getRepos.mock.calls.length).toBeGreaterThan(callsBefore)
@@ -146,7 +139,7 @@ describe('GitPanel', () => {
     await flushPromises()
     await nextTick()
     await vi.waitFor(() => {
-      expect(runOp.mock.calls.some(([, p]) => p.operation === 'fetch')).toBe(true)
+      expect(fetchCalls()).toBeGreaterThan(0)
     })
     await flushPromises()
     expect(toast.error).not.toHaveBeenCalled()
@@ -162,17 +155,12 @@ describe('GitPanel', () => {
       await flushPromises()
       await nextTick()
 
-      expect(getRepos).not.toHaveBeenCalled()
-      expect(runOp).not.toHaveBeenCalled()
+      expectNoGitRequests()
 
       sidePanel.activeTab = 'git'
       await nextTick()
       await flushPromises()
-      expect(getRepos).toHaveBeenCalledTimes(1)
-      expect(getRepo).toHaveBeenCalledTimes(1)
-      expect(runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')).toHaveLength(
-        1,
-      )
+      expectOneRefresh()
       wrapper.unmount()
     } finally {
       vi.useRealTimers()
@@ -195,9 +183,7 @@ describe('GitPanel', () => {
       await nextTick()
       vi.clearAllMocks()
       await vi.advanceTimersByTimeAsync(20_000)
-      expect(getRepos).not.toHaveBeenCalled()
-      expect(getRepo).not.toHaveBeenCalled()
-      expect(runOp).not.toHaveBeenCalled()
+      expectNoGitRequests()
 
       // Returning refreshes once silently (details stay shown meanwhile) and
       // auto-fetches at most once; no timer-triggered duplicate.
@@ -205,19 +191,13 @@ describe('GitPanel', () => {
       await nextTick()
       expect(store.repoDetails['/workspace/repo-app']).toStrictEqual(repoDetails)
       await flushPromises()
-      expect(getRepos).toHaveBeenCalledTimes(1)
-      expect(getRepo).toHaveBeenCalledTimes(1)
-      expect(runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')).toHaveLength(
-        1,
-      )
+      expectOneRefresh()
 
       sidePanel.close()
       await nextTick()
       vi.clearAllMocks()
       await vi.advanceTimersByTimeAsync(60_000)
-      expect(getRepos).not.toHaveBeenCalled()
-      expect(getRepo).not.toHaveBeenCalled()
-      expect(runOp).not.toHaveBeenCalled()
+      expectNoGitRequests()
       wrapper.unmount()
     } finally {
       vi.useRealTimers()
@@ -239,12 +219,9 @@ describe('GitPanel', () => {
       expect(store.workspaceId).toBe('workspace-2')
       expect(getRepos).toHaveBeenCalledTimes(1)
       expect(getRepos).toHaveBeenCalledWith('workspace-2')
-      expect(getRepo).toHaveBeenCalledTimes(1)
       // The new workspace/repository receives one initial fetch, not duplicate
       // mount + workspace-watcher fetches.
-      expect(runOp.mock.calls.filter(([, payload]) => payload.operation === 'fetch')).toHaveLength(
-        1,
-      )
+      expectOneRefresh()
       wrapper.unmount()
     } finally {
       vi.useRealTimers()

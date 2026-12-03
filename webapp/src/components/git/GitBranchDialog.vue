@@ -11,6 +11,7 @@
  * double submits.
  */
 import { computed, ref, watch } from 'vue'
+import { useGitConfirm } from '@/composables/useGitConfirm'
 import { useGitStore } from '@/stores/git'
 import { Button } from '@/components/ui/button'
 import {
@@ -45,7 +46,6 @@ const store = useGitStore()
 
 const name = ref('')
 const checkout = ref(true)
-const submitting = ref(false)
 
 watch(
   () => props.open,
@@ -53,7 +53,6 @@ watch(
     if (!open) return
     name.value = props.mode === 'rename' ? (props.branchName ?? '') : ''
     checkout.value = true
-    submitting.value = false
   },
 )
 
@@ -61,9 +60,6 @@ const title = computed(() => {
   if (props.mode === 'rename') return 'Rename branch'
   return props.stashSelector ? 'Create branch from stash' : 'Create branch'
 })
-const isBusy = computed(() => store.busyOperation !== null)
-const isValid = computed(() => name.value.trim().length > 0)
-const canSubmit = computed(() => isValid.value && !isBusy.value && !submitting.value)
 
 const baseLabel = computed(() => {
   if (props.stashSelector) return props.stashSelector
@@ -73,30 +69,31 @@ const baseLabel = computed(() => {
   return branch ? branch.name : props.fromHash.slice(0, 7)
 })
 
-function requestClose(): void {
-  if (submitting.value) return
-  emit('update:open', false)
+const isBusy = computed(() => store.busyOperation !== null)
+
+function saveBranch(): Promise<boolean> {
+  if (props.mode === 'rename') return store.renameBranch(props.branchName ?? '', name.value)
+  if (props.stashSelector) return store.createBranchFromStash(props.stashSelector, name.value)
+  return store.createBranch(
+    name.value,
+    props.fromHash ?? store.currentRepo?.headHash ?? '',
+    checkout.value,
+  )
 }
 
-async function handleSubmit(): Promise<void> {
-  if (!canSubmit.value) return
-  submitting.value = true
-  try {
-    const ok =
-      props.mode === 'create'
-        ? props.stashSelector
-          ? await store.createBranchFromStash(props.stashSelector, name.value)
-          : await store.createBranch(
-              name.value,
-              props.fromHash ?? store.currentRepo?.headHash ?? '',
-              checkout.value,
-            )
-        : await store.renameBranch(props.branchName ?? '', name.value)
-    if (ok) emit('update:open', false)
-  } finally {
-    submitting.value = false
-  }
-}
+const {
+  submitting,
+  canConfirm: canSubmit,
+  requestClose,
+  confirm: handleSubmit,
+} = useGitConfirm({
+  open: () => props.open,
+  ready: () => name.value.trim().length > 0,
+  run: saveBranch,
+  close: () => {
+    emit('update:open', false)
+  },
+})
 </script>
 
 <template>

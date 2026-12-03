@@ -1,17 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
 import GitGraphSection from './GitGraphSection.vue'
-import * as gitApi from '@/services/git.api'
-import { useGitStore } from '@/stores/git'
 import {
-  makeCommitDetails,
-  makeRawCommit,
-  makeRepoSnapshot,
-  setupGitRepos,
-} from '@/stores/git.fixtures'
+  getGitCommitDetails as getDetails,
+  getGitHistory as getHistory,
+  getGitRepo as getRepo,
+  getGitRepos as getRepos,
+  runGitOperation as runOp,
+  serveGitRepos,
+} from './gitApi.fixtures'
+import { boundGitStore as initStore, headCommit } from './gitStore.fixtures'
+import { FakeIntersectionObserver } from '@/components/observers.fixtures'
+import { makeRawCommit, makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
 
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -22,13 +25,7 @@ vi.mock('vue-sonner', () => ({
   },
 }))
 
-vi.mock('@/services/git.api', () => ({
-  getGitCommitDetails: vi.fn(),
-  getGitHistory: vi.fn(),
-  getGitRepo: vi.fn(),
-  getGitRepos: vi.fn(),
-  runGitOperation: vi.fn(),
-}))
+vi.mock('@/services/git.api', () => import('./gitApi.fixtures'))
 
 // Render menu contents inline (normally teleported and shown on demand) so
 // menu items can be clicked directly in tests. Defined via vi.hoisted so
@@ -67,12 +64,6 @@ vi.mock('@/components/ui/tooltip', () => ({
   TooltipContent: passthrough,
 }))
 
-const getRepos = vi.mocked(gitApi.getGitRepos)
-const getRepo = vi.mocked(gitApi.getGitRepo)
-const getHistory = vi.mocked(gitApi.getGitHistory)
-const getDetails = vi.mocked(gitApi.getGitCommitDetails)
-const runOp = vi.mocked(gitApi.runGitOperation)
-
 const dialogStubs = {
   GitBranchDialog: {
     props: ['open', 'mode', 'branchName', 'fromHash', 'stashSelector'],
@@ -100,29 +91,11 @@ function mountSection() {
   return mount(GitGraphSection, { global: { stubs: dialogStubs } })
 }
 
-async function initStore() {
-  const store = useGitStore()
-  store.bind('workspace-1', false)
-  await store.refresh()
-  return store
-}
-
 describe('GitGraphSection', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
-    getDetails.mockImplementation(async (_ws, repo, hash) => ({
-      ok: true,
-      repo_path: repo,
-      details: makeCommitDetails(hash),
-    }))
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }))
+    serveGitRepos()
   })
 
   it('checks out a commit via its context menu with a typed payload', async () => {
@@ -140,7 +113,7 @@ describe('GitGraphSection', () => {
     await wrapper.find('[data-testid="git-commit-checkout-9c2f1e7"]').trigger('click')
     await flushPromises()
 
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'checkout_commit',
       commit: '9c2f1e7',
     })
@@ -165,7 +138,7 @@ describe('GitGraphSection', () => {
     const store = await initStore()
     const wrapper = mountSection()
     await nextTick()
-    const total = store.currentRepo!.commits.length
+    const total = store.currentRepo?.commits.length ?? 0
     expect(total).toBe(4)
 
     await wrapper.find('[data-testid="git-graph-filter-branch-feature/git-panel"]').trigger('click')
@@ -202,17 +175,17 @@ describe('GitGraphSection', () => {
     const store = await initStore()
     const wrapper = mountSection()
     await nextTick()
-    const hash = store.currentRepo!.commits[0]!.hash
-    const rows = wrapper.findAll('[data-testid="git-graph-row"]')
+    const hash = headCommit(store).hash
+    const row = wrapper.get('[data-testid="git-graph-row"]')
 
-    await rows[0]!.trigger('click')
+    await row.trigger('click')
     await flushPromises()
     await nextTick()
     expect(store.expandedCommitHash).toBe(hash)
     expect(getDetails).toHaveBeenCalledWith('workspace-1', '/workspace/repo-app', hash)
     expect(wrapper.find('[data-testid="git-commit-details-row"]').exists()).toBe(true)
 
-    await rows[0]!.trigger('click')
+    await row.trigger('click')
     await flushPromises()
     await nextTick()
     expect(store.expandedCommitHash).toBeNull()
@@ -222,7 +195,7 @@ describe('GitGraphSection', () => {
   it('virtualizes long histories to a window with a bottom spacer', async () => {
     const commits = Array.from({ length: 120 }, (_, i) =>
       makeRawCommit(`c${String(i).padStart(4, '0')}`, {
-        message: `commit ${i}`,
+        message: `commit ${String(i)}`,
         parents: i + 1 < 120 ? [`c${String(i + 1).padStart(4, '0')}`] : [],
       }),
     )
@@ -245,21 +218,13 @@ describe('GitGraphSection', () => {
 
   it('loads more history when the sentinel intersects, without double requests', async () => {
     const store = await initStore()
-    store.currentRepo!.hasMore = true
+    const repo = store.currentRepo
+    assert.exists(repo)
+    repo.hasMore = true
     await nextTick()
 
-    let observe: IntersectionObserverCallback | null = null
-    const observed: Element[] = []
-    const disconnect = vi.fn()
-    const IntersectionObserverMock = vi.fn((cb: IntersectionObserverCallback) => {
-      observe = cb
-      return {
-        observe: (el: Element) => void observed.push(el),
-        unobserve: vi.fn(),
-        disconnect,
-      }
-    })
-    vi.stubGlobal('IntersectionObserver', IntersectionObserverMock)
+    FakeIntersectionObserver.instances = []
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver)
     try {
       const wrapper = mountSection()
       await nextTick()
@@ -267,8 +232,11 @@ describe('GitGraphSection', () => {
 
       const sentinel = wrapper.find('[data-testid="git-history-sentinel"]')
       expect(sentinel.exists()).toBe(true)
-      expect(observed).toContain(sentinel.element)
-      expect(observe).not.toBeNull()
+      // The section re-observes after each render; the newest observer is live.
+      const { instances } = FakeIntersectionObserver
+      const observer = instances[instances.length - 1]
+      assert.exists(observer)
+      expect([...observer.observed]).toContain(sentinel.element)
 
       getHistory.mockResolvedValue({
         ok: true,
@@ -280,8 +248,8 @@ describe('GitGraphSection', () => {
       })
       const loadSpy = vi.spyOn(store, 'loadMoreHistory')
       // Fire twice while the first request is in flight — only one call.
-      observe!([{ isIntersecting: true } as IntersectionObserverEntry], null as never)
-      observe!([{ isIntersecting: true } as IntersectionObserverEntry], null as never)
+      observer.fire(true)
+      observer.fire(true)
       await flushPromises()
       await nextTick()
 

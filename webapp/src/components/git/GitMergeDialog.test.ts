@@ -4,10 +4,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
 import GitMergeDialog from './GitMergeDialog.vue'
-import * as gitApi from '@/services/git.api'
+import { holdNextOperation, runGitOperation as runOp, serveGitRepos } from './gitApi.fixtures'
+import { boundGitStore as initStore } from './gitStore.fixtures'
 import { ApiRequestError } from '@opencuria/client/api'
-import { useGitStore } from '@/stores/git'
-import { makeRawChange, makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
+import { makeRawChange, makeRepoSnapshot } from '@/stores/git.fixtures'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
@@ -19,52 +19,20 @@ vi.mock('vue-sonner', () => ({
   },
 }))
 
-vi.mock('@/services/git.api', () => ({
-  getGitCommitDetails: vi.fn(),
-  getGitHistory: vi.fn(),
-  getGitRepo: vi.fn(),
-  getGitRepos: vi.fn(),
-  runGitOperation: vi.fn(),
-}))
-
-const getRepos = vi.mocked(gitApi.getGitRepos)
-const getRepo = vi.mocked(gitApi.getGitRepo)
-const getHistory = vi.mocked(gitApi.getGitHistory)
-const runOp = vi.mocked(gitApi.runGitOperation)
+vi.mock('@/services/git.api', () => import('./gitApi.fixtures'))
 
 function mountDialog(props: Record<string, unknown> = {}) {
   return mount(GitMergeDialog, {
     props: { open: true, direction: 'into-current', branch: 'feature/git-panel', ...props },
-    global: {
-      stubs: {
-        ...dialogStubs,
-        DialogContent: {
-          inheritAttrs: false,
-          template: '<div v-bind="$attrs"><slot /></div>',
-        },
-      },
-    },
+    global: { stubs: dialogStubs },
   })
-}
-
-async function initStore() {
-  const store = useGitStore()
-  store.bind('workspace-1', false)
-  await store.refresh()
-  return store
 }
 
 describe('GitMergeDialog', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }))
+    serveGitRepos()
   })
 
   it('merges into the current branch and closes on success', async () => {
@@ -83,7 +51,7 @@ describe('GitMergeDialog', () => {
     await wrapper.find('[data-testid="git-merge-confirm"]').trigger('click')
     await flushPromises()
 
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'merge_into_current',
       branch: 'feature/git-panel',
     })
@@ -136,21 +104,14 @@ describe('GitMergeDialog', () => {
 
     // Double submit guard.
     vi.clearAllMocks()
-    let release!: (value: unknown) => void
-    runOp.mockReturnValueOnce(
-      new Promise((resolve) => {
-        release = resolve as (value: unknown) => void
-      }),
-    )
+    const release = holdNextOperation()
     await wrapper.find('[data-testid="git-merge-confirm"]').trigger('click')
     await nextTick()
     await wrapper.find('[data-testid="git-merge-confirm"]').trigger('click')
     await nextTick()
-    release({ ok: true, snapshot: makeRepoSnapshot(), repo_path: '/workspace/repo-app' })
+    release()
     await flushPromises()
 
-    expect(
-      runOp.mock.calls.filter((c) => String(c[1]?.operation).startsWith('merge')),
-    ).toHaveLength(1)
+    expect(runOp.mock.calls.filter((c) => c[1].operation.startsWith('merge'))).toHaveLength(1)
   })
 })

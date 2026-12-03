@@ -15,6 +15,7 @@ import { sidebarDesktopHost, modalDesktopHost } from '@/lib/desktopSurfaceHost'
 import { activePointingWorkspace } from '@/services/voicePointing'
 import * as workspacesApi from '@/services/workspaces.api'
 import { buildDesktopStatus } from '@opencuria/chat-core/desktopViewer.fixtures'
+import { FakeResizeObserver } from '@/components/observers.fixtures'
 
 vi.mock('@/stores/clipboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores/clipboard')>()),
@@ -113,12 +114,7 @@ describe('DesktopSurface', () => {
       ticket: `ticket-${++tickets}`,
       expires_in: 60,
     }))
-    class ResizeObserverStub {
-      observe(): void {}
-      disconnect(): void {}
-      unobserve(): void {}
-    }
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
 
     document.body.innerHTML = ''
     sidebarHost = document.createElement('div')

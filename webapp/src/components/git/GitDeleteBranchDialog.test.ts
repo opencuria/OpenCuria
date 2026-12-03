@@ -4,10 +4,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
 import GitDeleteBranchDialog from './GitDeleteBranchDialog.vue'
-import * as gitApi from '@/services/git.api'
+import { holdNextOperation, runGitOperation as runOp, serveGitRepos } from './gitApi.fixtures'
+import { boundGitStore as initStore } from './gitStore.fixtures'
 import { ApiRequestError } from '@opencuria/client/api'
-import { useGitStore } from '@/stores/git'
-import { makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
+import { makeRepoSnapshot } from '@/stores/git.fixtures'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
@@ -19,52 +19,20 @@ vi.mock('vue-sonner', () => ({
   },
 }))
 
-vi.mock('@/services/git.api', () => ({
-  getGitCommitDetails: vi.fn(),
-  getGitHistory: vi.fn(),
-  getGitRepo: vi.fn(),
-  getGitRepos: vi.fn(),
-  runGitOperation: vi.fn(),
-}))
-
-const getRepos = vi.mocked(gitApi.getGitRepos)
-const getRepo = vi.mocked(gitApi.getGitRepo)
-const getHistory = vi.mocked(gitApi.getGitHistory)
-const runOp = vi.mocked(gitApi.runGitOperation)
+vi.mock('@/services/git.api', () => import('./gitApi.fixtures'))
 
 function mountDialog(branch = 'feature/git-panel') {
   return mount(GitDeleteBranchDialog, {
     props: { open: true, branch },
-    global: {
-      stubs: {
-        ...dialogStubs,
-        DialogContent: {
-          inheritAttrs: false,
-          template: '<div v-bind="$attrs"><slot /></div>',
-        },
-      },
-    },
+    global: { stubs: dialogStubs },
   })
-}
-
-async function initStore() {
-  const store = useGitStore()
-  store.bind('workspace-1', false)
-  await store.refresh()
-  return store
 }
 
 describe('GitDeleteBranchDialog', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }))
+    serveGitRepos()
   })
 
   it('deletes the branch with a typed payload and closes on success', async () => {
@@ -80,7 +48,7 @@ describe('GitDeleteBranchDialog', () => {
     await wrapper.find('[data-testid="git-delete-branch-confirm"]').trigger('click')
     await flushPromises()
 
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'delete_branch',
       branch: 'feature/git-panel',
     })
@@ -98,17 +66,12 @@ describe('GitDeleteBranchDialog', () => {
     expect(wrapper.emitted('update:open')).toBeUndefined()
 
     vi.clearAllMocks()
-    let release!: (value: unknown) => void
-    runOp.mockReturnValueOnce(
-      new Promise((resolve) => {
-        release = resolve as (value: unknown) => void
-      }),
-    )
+    const release = holdNextOperation()
     await wrapper.find('[data-testid="git-delete-branch-confirm"]').trigger('click')
     await nextTick()
     await wrapper.find('[data-testid="git-delete-branch-confirm"]').trigger('click')
     await nextTick()
-    release({ ok: true, snapshot: makeRepoSnapshot(), repo_path: '/workspace/repo-app' })
+    release()
     await flushPromises()
 
     expect(runOp).toHaveBeenCalledTimes(1)

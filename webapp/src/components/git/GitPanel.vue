@@ -10,6 +10,7 @@
  */
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useDocumentVisibility } from '@vueuse/core'
+import { usePointerDrag } from '@/composables/usePointerDrag'
 import { useGitStore } from '@/stores/git'
 import { useSidePanelStore } from '@/stores/sidePanel'
 import {
@@ -39,7 +40,9 @@ const gitVisible = computed(
 // Load and poll only while the tab is shown; a store reset re-binds.
 watch(
   () => [props.workspaceId, gitVisible.value, store.workspaceId] as const,
-  ([workspaceId, visible]) => store.bind(workspaceId, visible),
+  ([workspaceId, visible]) => {
+    store.bind(workspaceId, visible)
+  },
   { immediate: true },
 )
 
@@ -82,41 +85,25 @@ const MAX_SECTION_PERCENT = 80
 
 const containerRef = ref<HTMLElement | null>(null)
 const splitPercent = ref(50)
-const isResizing = ref(false)
 
 function clampSplit(percent: number): number {
   return Math.min(MAX_SECTION_PERCENT, Math.max(MIN_SECTION_PERCENT, percent))
 }
 
-function updateSplit(clientY: number): void {
+function updateSplit(event: PointerEvent): void {
   const container = containerRef.value
   if (!container) return
   const rect = container.getBoundingClientRect()
   if (rect.height <= 0) return
-  splitPercent.value = clampSplit(((clientY - rect.top) / rect.height) * 100)
+  splitPercent.value = clampSplit(((event.clientY - rect.top) / rect.height) * 100)
 }
 
-function onSplitPointerDown(event: PointerEvent): void {
-  event.preventDefault()
-  isResizing.value = true
-  const handle = event.currentTarget as HTMLElement
-  handle.setPointerCapture?.(event.pointerId)
-  updateSplit(event.clientY)
-}
-
-function onSplitPointerMove(event: PointerEvent): void {
-  if (!isResizing.value) return
-  updateSplit(event.clientY)
-}
-
-function onSplitPointerUp(event: PointerEvent): void {
-  if (!isResizing.value) return
-  isResizing.value = false
-  const handle = event.currentTarget as HTMLElement
-  if (handle.hasPointerCapture?.(event.pointerId)) {
-    handle.releasePointerCapture(event.pointerId)
-  }
-}
+const {
+  dragging: isResizing,
+  onPointerDown: onSplitPointerDown,
+  onPointerMove: onSplitPointerMove,
+  onPointerUp: onSplitPointerUp,
+} = usePointerDrag({ start: updateSplit, move: updateSplit })
 </script>
 
 <template>

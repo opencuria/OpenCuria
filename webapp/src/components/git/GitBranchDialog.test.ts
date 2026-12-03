@@ -4,9 +4,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
 import GitBranchDialog from './GitBranchDialog.vue'
-import * as gitApi from '@/services/git.api'
-import { useGitStore } from '@/stores/git'
-import { makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
+import { holdNextOperation, runGitOperation as runOp, serveGitRepos } from './gitApi.fixtures'
+import { boundGitStore as initStore } from './gitStore.fixtures'
+import { makeRepoSnapshot } from '@/stores/git.fixtures'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
@@ -18,53 +18,21 @@ vi.mock('vue-sonner', () => ({
   },
 }))
 
-vi.mock('@/services/git.api', () => ({
-  getGitCommitDetails: vi.fn(),
-  getGitHistory: vi.fn(),
-  getGitRepo: vi.fn(),
-  getGitRepos: vi.fn(),
-  runGitOperation: vi.fn(),
-}))
-
-const getRepos = vi.mocked(gitApi.getGitRepos)
-const getRepo = vi.mocked(gitApi.getGitRepo)
-const getHistory = vi.mocked(gitApi.getGitHistory)
-const runOp = vi.mocked(gitApi.runGitOperation)
+vi.mock('@/services/git.api', () => import('./gitApi.fixtures'))
 
 function mountDialog(props: Record<string, unknown> = {}) {
   return mount(GitBranchDialog, {
     props: { open: true, mode: 'create', fromHash: 'f4a9c21', ...props },
-    global: {
-      stubs: {
-        // Teleport-heavy reka Dialog → inline stub; props drive visibility.
-        ...dialogStubs,
-        DialogContent: {
-          inheritAttrs: false,
-          template: '<div v-bind="$attrs"><slot /></div>',
-        },
-      },
-    },
+    // Teleport-heavy reka Dialog → inline stub; props drive visibility.
+    global: { stubs: dialogStubs },
   })
-}
-
-async function initStore() {
-  const store = useGitStore()
-  store.bind('workspace-1', false)
-  await store.refresh()
-  return store
 }
 
 describe('GitBranchDialog', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }))
+    serveGitRepos()
   })
 
   it('creates a branch and closes on success', async () => {
@@ -81,7 +49,7 @@ describe('GitBranchDialog', () => {
     await wrapper.find('#git-branch-form').trigger('submit')
     await flushPromises()
 
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'create_branch',
       branch: 'feature/new-ui',
       start_point: 'f4a9c21',
@@ -105,7 +73,7 @@ describe('GitBranchDialog', () => {
     await wrapper.find('#git-branch-form').trigger('submit')
     await flushPromises()
 
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'rename_branch',
       new_branch: 'new-name',
       old_branch: 'old-name',
@@ -119,21 +87,16 @@ describe('GitBranchDialog', () => {
     await wrapper.find('[data-testid="git-branch-name"]').setValue('feature/retry')
     await nextTick()
 
-    let release!: (value: unknown) => void
-    runOp.mockReturnValueOnce(
-      new Promise((resolve) => {
-        release = resolve as (value: unknown) => void
-      }),
-    )
+    const release = holdNextOperation()
     await wrapper.find('#git-branch-form').trigger('submit')
     await nextTick()
     // Second click while submitting must not issue a second operation.
     await wrapper.find('#git-branch-form').trigger('submit')
     await nextTick()
-    release({ ok: true, snapshot: makeRepoSnapshot(), repo_path: '/workspace/repo-app' })
+    release()
     await flushPromises()
 
-    const createCalls = runOp.mock.calls.filter((c) => c[1]?.operation === 'create_branch')
+    const createCalls = runOp.mock.calls.filter((c) => c[1].operation === 'create_branch')
     expect(createCalls).toHaveLength(1)
     expect(wrapper.emitted('update:open')).toMatchObject([[false]])
   })

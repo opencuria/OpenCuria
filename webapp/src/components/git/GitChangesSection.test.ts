@@ -1,12 +1,27 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 
 import GitChangesSection from './GitChangesSection.vue'
-import * as gitApi from '@/services/git.api'
+import {
+  generateGitCommitMessage as generateMessage,
+  getGitCommitDetails as getDetails,
+  getGitHistory as getHistory,
+  getGitRepo as getRepo,
+  getGitRepos as getRepos,
+  holdNextOperation,
+  runGitOperation as runOp,
+  serveGitRepos,
+} from './gitApi.fixtures'
+import { boundGitStore as initStore } from './gitStore.fixtures'
 import { useGitStore } from '@/stores/git'
-import { makeRawChange, makeRepoSnapshot, setupGitRepos } from '@/stores/git.fixtures'
+import {
+  makeCommitDetails,
+  makeRawChange,
+  makeRepoSnapshot,
+  setupGitRepos,
+} from '@/stores/git.fixtures'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 
 vi.mock('vue-sonner', () => ({
@@ -18,21 +33,7 @@ vi.mock('vue-sonner', () => ({
   },
 }))
 
-vi.mock('@/services/git.api', () => ({
-  generateGitCommitMessage: vi.fn(),
-  getGitCommitDetails: vi.fn(),
-  getGitHistory: vi.fn(),
-  getGitRepo: vi.fn(),
-  getGitRepos: vi.fn(),
-  runGitOperation: vi.fn(),
-}))
-
-const getRepos = vi.mocked(gitApi.getGitRepos)
-const getRepo = vi.mocked(gitApi.getGitRepo)
-const getHistory = vi.mocked(gitApi.getGitHistory)
-const getDetails = vi.mocked(gitApi.getGitCommitDetails)
-const runOp = vi.mocked(gitApi.runGitOperation)
-const generateMessage = vi.mocked(gitApi.generateGitCommitMessage)
+vi.mock('@/services/git.api', () => import('./gitApi.fixtures'))
 
 function mountSection() {
   return mount(GitChangesSection, {
@@ -58,42 +59,16 @@ function mountSection() {
   })
 }
 
-/** Bind the store to a workspace snapshot before mounting the section. */
-async function initStore() {
-  const store = useGitStore()
-  store.bind('workspace-1', false)
-  await store.refresh()
-  return store
-}
-
 describe('GitChangesSection', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    setupGitRepos(getRepos, getRepo, getHistory, [makeRepoSnapshot()])
+    serveGitRepos()
     getDetails.mockResolvedValue({
       ok: true,
       repo_path: '/workspace/repo-app',
-      details: {
-        hash: 'f4a9c21',
-        message: 'commit f4a9c21',
-        body: '',
-        parents: [],
-        author: 'Timo Kamphaus',
-        author_email: 'timo@opencuria.local',
-        author_date: '2026-09-05T10:00:00Z',
-        committer: 'Timo Kamphaus',
-        committer_email: 'timo@opencuria.local',
-        committer_date: '2026-09-05T10:00:00Z',
-        file_changes: [],
-      },
+      details: makeCommitDetails('f4a9c21', { parents: [], file_changes: [] }),
     })
-    runOp.mockImplementation(async (_ws, payload) => ({
-      ok: true,
-      snapshot: makeRepoSnapshot(),
-      repo_path: '/workspace/repo-app',
-      operation: payload.operation,
-    }))
   })
 
   afterEach(() => {
@@ -105,14 +80,16 @@ describe('GitChangesSection', () => {
     const wrapper = mountSection()
     await nextTick()
 
-    const unstagedPath = store.unstagedChanges[0]!.path
+    const [unstaged] = store.unstagedChanges
+    assert.exists(unstaged)
+    const unstagedPath = unstaged.path
     // After staging, the mutation snapshot (default fixture: same snapshot)
     // is applied — assert the API payload instead of local list mutation.
     await wrapper.find('[data-testid="git-stage-file"]').trigger('click')
     await flushPromises()
 
     expect(runOp).toHaveBeenCalled()
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'stage',
       repo_path: '/workspace/repo-app',
       paths: [unstagedPath],
@@ -141,7 +118,7 @@ describe('GitChangesSection', () => {
     await commitButton.trigger('click')
     await flushPromises()
 
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'commit',
       message: 'Add git panel',
     })
@@ -170,7 +147,7 @@ describe('GitChangesSection', () => {
     expect(primary.text()).toContain('↑2')
     await primary.trigger('click')
     await flushPromises()
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'sync',
     })
 
@@ -188,7 +165,7 @@ describe('GitChangesSection', () => {
     expect(pullPrimary.text()).toContain('Pull')
     await pullPrimary.trigger('click')
     await flushPromises()
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'pull',
     })
   })
@@ -224,7 +201,7 @@ describe('GitChangesSection', () => {
 
     await primary.trigger('click')
     await flushPromises()
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'push',
       set_upstream: true,
     })
@@ -252,12 +229,7 @@ describe('GitChangesSection', () => {
     const wrapper = mountSection()
     await nextTick()
 
-    let release!: (value: unknown) => void
-    runOp.mockReturnValueOnce(
-      new Promise((resolve) => {
-        release = resolve as (value: unknown) => void
-      }),
-    )
+    const release = holdNextOperation()
     const first = wrapper.find('[data-testid="git-sync"]').trigger('click')
     // The store serializes mutations: while the first op is queued/running,
     // `busyOperation` is set — a second click must not fire another op.
@@ -267,11 +239,11 @@ describe('GitChangesSection', () => {
     expect(store.busyOperation).toBe('sync')
     await wrapper.find('[data-testid="git-sync"]').trigger('click')
     await flushPromises()
-    release({ ok: true, snapshot: makeRepoSnapshot(), repo_path: '/workspace/repo-app' })
+    release()
     await first
     await flushPromises()
 
-    expect(runOp.mock.calls.filter((c) => c[1]?.operation === 'sync')).toHaveLength(1)
+    expect(runOp.mock.calls.filter((c) => c[1].operation === 'sync')).toHaveLength(1)
   })
 
   it('shows a merge banner with conflict count and aborts via confirmation', async () => {
@@ -320,7 +292,7 @@ describe('GitChangesSection', () => {
     await flushPromises()
     await nextTick()
 
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'merge_abort',
     })
     expect(store.currentRepo?.mergeState.merging).toBe(false)
@@ -365,7 +337,9 @@ describe('GitChangesSection', () => {
     const store = await initStore()
     const wrapper = mountSection()
     await nextTick()
-    const target = store.unstagedChanges[0]!.path
+    const [unstaged] = store.unstagedChanges
+    assert.exists(unstaged)
+    const target = unstaged.path
 
     await wrapper.find('[data-testid="git-discard-file"]').trigger('click')
     await nextTick()
@@ -384,7 +358,7 @@ describe('GitChangesSection', () => {
     await flushPromises()
     await nextTick()
 
-    expect(runOp.mock.calls[runOp.mock.calls.length - 1]?.[1]).toMatchObject({
+    expect(runOp.mock.lastCall?.[1]).toMatchObject({
       operation: 'discard',
       paths: [target],
     })

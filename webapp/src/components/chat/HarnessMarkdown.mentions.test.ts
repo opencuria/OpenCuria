@@ -8,6 +8,7 @@ import HarnessMentionImages, { type MentionFileToken } from './HarnessMentionIma
 import ImageLightbox from './ImageLightbox.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
 import { resetWorkspaceFiles, workspaceFiles } from '@/services/workspaceFiles.fixtures'
+import { FakeResizeObserver } from '@/components/observers.fixtures'
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -53,12 +54,7 @@ describe('HarnessMarkdown mentions', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     resetWorkspaceFiles()
-    class ResizeObserverStub {
-      observe(): void {}
-      disconnect(): void {}
-      unobserve(): void {}
-    }
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   })
 
   afterEach(() => {
@@ -142,12 +138,7 @@ describe('HarnessMentionImages', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     resetWorkspaceFiles()
-    class ResizeObserverStub {
-      observe(): void {}
-      disconnect(): void {}
-      unobserve(): void {}
-    }
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   })
 
   afterEach(() => {
