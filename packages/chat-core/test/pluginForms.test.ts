@@ -29,6 +29,7 @@ import {
   skillLabel,
   validatePluginForm,
 } from "../src/pluginFormValidation";
+import { itemAt } from "../src/lists";
 
 function service(overrides: Partial<CredentialService>): CredentialService {
   return {
@@ -146,7 +147,7 @@ describe("plugin <-> form", () => {
     const model = pluginToForm(plugin());
     expect(model.scope).toBe("personal");
     expect(model.skills.map((skill) => skill.id)).toEqual(["s1", "s2"]);
-    const server = model.mcps[0]!;
+    const server = itemAt(model.mcps, 0);
     expect(server.kind).toBe("command");
     expect(server.commandLine).toBe(
       "npx -y @modelcontextprotocol/server-github 'a b'",
@@ -162,7 +163,7 @@ describe("plugin <-> form", () => {
       ["LOG_LEVEL", false, "value", ""],
       ["GITHUB_TOKEN", true, "value", "GitHub tools: GITHUB_TOKEN"],
     ]);
-    expect(isSavedSecret(server.variables[1]!)).toBe(true);
+    expect(isSavedSecret(itemAt(server.variables, 1))).toBe(true);
     // The secret's requirement belongs to its variable, not the advanced list.
     expect(model.requirements).toEqual([]);
     const payload = formToUpdateIn(model);
@@ -304,14 +305,14 @@ describe("imports", () => {
       commandLine: "npx -y @modelcontextprotocol/server-github",
     });
     expect(
-      github!.variables.map((row) => [row.key, row.value, row.secret]),
+      github?.variables.map((row) => [row.key, row.value, row.secret]),
     ).toEqual([
       ["GITHUB_PERSONAL_ACCESS_TOKEN", "", true],
       ["MODE", "full", false],
     ]);
     expect(docs).toMatchObject({ kind: "url", transport: "sse" });
     expect(remote).toMatchObject({ transport: "streamable_http" });
-    expect(remote!.variables[0]).toMatchObject({
+    expect(remote?.variables[0]).toMatchObject({
       key: "Authorization",
       value: "",
       secret: true,
@@ -394,28 +395,40 @@ describe("validation", () => {
       requirements: [emptyRequirementForm()],
       mcps: [{ ...emptyMcpForm("url"), name: "Notion" }],
     });
-    model = setRequirementService(model, model.requirements[0]!.uid, oauth);
+    model = setRequirementService(
+      model,
+      itemAt(model.requirements, 0).uid,
+      oauth,
+    );
     expect(model.requirements[0]).toMatchObject({
       reqKey: "notion_oauth",
       credentialType: "mcp_oauth",
     });
-    model = setMcpAuthentication(model, model.mcps[0]!.uid, "oauth");
-    model = setMcpOAuthRequirement(model, model.mcps[0]!.uid, "notion_oauth", [
-      oauth,
-    ]);
-    expect(model.mcps[0]!.url).toBe("https://mcp.notion.com/mcp");
+    model = setMcpAuthentication(model, itemAt(model.mcps, 0).uid, "oauth");
+    model = setMcpOAuthRequirement(
+      model,
+      itemAt(model.mcps, 0).uid,
+      "notion_oauth",
+      [oauth],
+    );
+    expect(itemAt(model.mcps, 0).url).toBe("https://mcp.notion.com/mcp");
     expect(
       validatePluginForm({ ...model, availableServices: [oauth] }),
     ).toEqual([]);
-    const drifted = updateEntry(model, "mcps", model.mcps[0]!.uid, (mcp) => ({
-      ...mcp,
-      url: "https://elsewhere.example/mcp",
-    }));
+    const drifted = updateEntry(
+      model,
+      "mcps",
+      itemAt(model.mcps, 0).uid,
+      (mcp) => ({
+        ...mcp,
+        url: "https://elsewhere.example/mcp",
+      }),
+    );
     expect(
       validatePluginForm({ ...drifted, availableServices: [oauth] }).join(" "),
     ).toMatch(/must be https:\/\/mcp.notion.com\/mcp/);
-    const off = setMcpAuthentication(model, model.mcps[0]!.uid, "none");
-    expect(off.mcps[0]!.oauthRequirementKey).toBe("");
+    const off = setMcpAuthentication(model, itemAt(model.mcps, 0).uid, "none");
+    expect(itemAt(off.mcps, 0).oauthRequirementKey).toBe("");
   });
 });
 
@@ -450,7 +463,7 @@ describe("plugin credentials", () => {
     });
     const next = keepUsableCredentials(start, (id) => id === "team");
     expect(
-      next.mcps[0]!.variables.map((row) => [
+      itemAt(next.mcps, 0).variables.map((row) => [
         row.source,
         row.credentialId,
         row.serviceId,
@@ -459,6 +472,6 @@ describe("plugin credentials", () => {
       ["value", "", ""],
       ["credential", "team", "svc-team"],
     ]);
-    expect(next.requirements[0]!.credentialId).toBe("");
+    expect(itemAt(next.requirements, 0).credentialId).toBe("");
   });
 });

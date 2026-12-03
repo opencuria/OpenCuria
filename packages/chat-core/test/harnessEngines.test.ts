@@ -10,6 +10,7 @@ import {
   type HarnessEngine,
   type ProviderModel,
 } from "../src/harnessModels";
+import { itemAt } from "../src/lists";
 
 const models: ProviderModel[] = [
   {
@@ -77,9 +78,9 @@ describe("shared engine policy", () => {
       harnessSessionModels(models, "codex", "openrouter/vendor/old"),
     ).toEqual([models[1]]);
     expect(harnessSessionModels(models, "codex", "")).toEqual([]);
-    expect(harnessSessionModels(models, "native", models[0]!.id)).toEqual(
-      models,
-    );
+    expect(
+      harnessSessionModels(models, "native", itemAt(models, 0).id),
+    ).toEqual(models);
   });
 
   it("uses runtime effort metadata, including ultra only on a supporting model", () => {

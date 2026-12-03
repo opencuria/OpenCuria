@@ -6,6 +6,7 @@ import {
   steerPartId,
 } from "../src/harnessReducer";
 import { mergeBusyFetchedMessages } from "../src/harnessSnapshots";
+import { itemAt } from "../src/lists";
 
 function makePart(
   type: HarnessPart["type"],
@@ -90,7 +91,7 @@ describe("shared harness steering", () => {
       ["steer-part-1", "steer", "completed"],
       ["text-2", "text", "running"],
     ]);
-    const steer = assistant.parts[2]!;
+    const steer = itemAt(assistant.parts, 2);
     expect(steer).toMatchObject({
       output: "Use pnpm",
       meta: { steer_id: "steer-1" },

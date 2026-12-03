@@ -16,6 +16,7 @@ import {
   workspaceSettingsForm,
   workspaceUpdatePayload,
 } from "../src/workspaceCreation";
+import { itemAt } from "../src/lists";
 
 const workspace = {
   status: "running",
@@ -151,7 +152,7 @@ describe("workspace plugin and credential selection", () => {
     const own = {
       credential_requirements: [
         {
-          ...plugin.credential_requirements[0]!,
+          ...itemAt(plugin.credential_requirements, 0),
           credential_id: "plugin-token",
         },
       ],
@@ -189,7 +190,7 @@ describe("workspace images and resources", () => {
   });
 
   it("places workspaces only on compatible online runners", () => {
-    const definition = options.definitions[0]!;
+    const definition = itemAt(options.definitions, 0);
     expect(
       compatibleRunners(definition, [runner("r1"), runner("r2")]).map(
         (entry) => entry.id,
@@ -205,7 +206,7 @@ describe("workspace images and resources", () => {
   });
 
   it("raises defaults and minimums to the image minimums within runner maximums", () => {
-    const windows = workspaceImageOptions({
+    const windowsOptions = workspaceImageOptions({
       definitions: [
         {
           id: "win",
@@ -221,9 +222,10 @@ describe("workspace images and resources", () => {
       },
       capturedImages: [],
       runners: [runner("r1")],
-    }).definitions[0]!;
+    });
+    const windows = itemAt(windowsOptions.definitions, 0);
     expect(windows.guestOs).toBe("windows");
-    expect(options.definitions[0]!).toMatchObject({
+    expect(itemAt(options.definitions, 0)).toMatchObject({
       guestOs: "linux",
       minimums: null,
     });

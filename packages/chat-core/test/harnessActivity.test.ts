@@ -23,6 +23,15 @@ const part = (
   ...extra,
 });
 
+/** The ids an activity block shows, or `kind:id` of a single-part block. */
+function blockIds(
+  block: ReturnType<typeof buildActivityBlocks>[number],
+): string | string[] {
+  return block.kind === "activity"
+    ? block.parts.map((item) => item.id)
+    : `${block.kind}:${block.part.id}`;
+}
+
 describe("buildActivityMessageBlocks", () => {
   it("leaves streaming work flat and folds only through the last finished work", () => {
     const parts = [
@@ -125,13 +134,7 @@ describe("buildActivityBlocks", () => {
       tool("glob", "glob"),
     ]);
 
-    expect(
-      blocks.map((block) =>
-        block.kind === "activity"
-          ? block.parts.map((item) => item.id)
-          : `${block.kind}:${block.part.id}`,
-      ),
-    ).toEqual([
+    expect(blocks.map(blockIds)).toEqual([
       // The edit call is represented by its patch and the step is hidden.
       ["think", "read", "bash", "patch", "sub"],
       "text:between",

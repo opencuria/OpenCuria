@@ -66,6 +66,6 @@ describe("explicit child chat links", () => {
       status: "completed",
       summary: "Found renderer",
     });
-    expect(resolveChildSessionId(finished!)).toBe("child");
+    expect(finished && resolveChildSessionId(finished)).toBe("child");
   });
 });

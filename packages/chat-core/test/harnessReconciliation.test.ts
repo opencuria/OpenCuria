@@ -241,10 +241,10 @@ describe("timeline ordering and settlement", () => {
     ];
 
     const settled = settleOpenStreamParts(messages);
-    expect(settled[0]!.parts[0]!.state).toBe("completed");
-    expect(settled[0]!.parts[0]!.output).toBe("planning");
-    expect(settled[0]!.parts[1]!.state).toBe("completed");
-    expect(settled[0]!.parts[2]!.state).toBe("running");
+    expect(settled[0]?.parts[0]?.state).toBe("completed");
+    expect(settled[0]?.parts[0]?.output).toBe("planning");
+    expect(settled[0]?.parts[1]?.state).toBe("completed");
+    expect(settled[0]?.parts[2]?.state).toBe("running");
   });
 
   it("sorts parts by position while preserving live observed order", () => {

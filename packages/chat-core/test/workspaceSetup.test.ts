@@ -33,7 +33,9 @@ function input(
 }
 
 function byId(steps: ReturnType<typeof workspaceSetupSteps>, id: string) {
-  return steps.find((step) => step.id === id)!;
+  const step = steps.find((candidate) => candidate.id === id);
+  if (!step) throw new Error(`No setup step ${id}`);
+  return step;
 }
 
 describe("workspaceSetupSteps", () => {

@@ -6,6 +6,7 @@ import {
   type MessageRenderBlock,
   type RenderBlock,
 } from "../src/harnessBlocks";
+import { itemAt } from "../src/lists";
 
 function makePart(
   id: string,
@@ -48,7 +49,7 @@ describe("buildMessageBlocks previous reuse", () => {
     const parts = turn();
     const previous = buildMessageBlocks(parts);
 
-    parts[4]!.output += " continues";
+    itemAt(parts, 4).output += " continues";
 
     expect(buildMessageBlocks(parts, { previous })).toBe(previous);
   });

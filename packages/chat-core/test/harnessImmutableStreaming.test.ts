@@ -6,6 +6,7 @@ import {
   applyPartDeltaImmutable,
   type HarnessPartDeltaOptions,
 } from "../src/harnessReducer";
+import { itemAt } from "../src/lists";
 
 function freezeTree<T>(value: T): T {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -146,7 +147,7 @@ describe("immutable streaming", () => {
 
   it("leaves completed turns frozen when late deltas arrive", () => {
     const input = fixture();
-    input[0]!.completed_at = "2026-01-01T00:00:00Z";
+    itemAt(input, 0).completed_at = "2026-01-01T00:00:00Z";
     freezeTree(input);
     const output = applyPartDeltaImmutable(
       input,
