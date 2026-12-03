@@ -43,7 +43,10 @@ function review(id: string, name: string) {
   <div id="runner-operations" class="min-w-0 space-y-4">
     <p v-if="!hasActivity" class="text-sm text-muted-foreground">No recorded activity</p>
     <template v-for="group in groups" :key="group.key">
-      <Collapsible v-if="group.entries.length" :open="group.key === 'history' ? undefined : true">
+      <Collapsible
+        v-if="group.entries.length"
+        v-bind="group.key === 'history' ? {} : { open: true }"
+      >
         <CollapsibleTrigger v-if="group.key === 'history'" as-child>
           <Button size="sm" variant="ghost"
             ><ChevronDown :size="14" /> History ({{ group.entries.length }})</Button

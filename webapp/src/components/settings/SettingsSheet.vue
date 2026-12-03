@@ -60,13 +60,22 @@ const flushChanges = provideAutosaveBoundary()
 
 const open = defineModel<boolean>('open', { default: false })
 const activeTab = defineModel<SettingsTabId>('tab', { default: 'general' })
-const settingsContext = ref<{
-  pluginId?: string
-  serviceId?: string
-  credentialId?: string
-  workspaceDraftId?: string
-  version: number
-}>({ version: 0 })
+/** What an open-settings event asks for; malformed fields are ignored. */
+interface SettingsRequest {
+  tab?: unknown
+  pluginId?: string | undefined
+  serviceId?: string | undefined
+  credentialId?: string | undefined
+  runnerId?: string | undefined
+  runnerActivity?: boolean
+  workspaceDraftId?: string | undefined
+}
+
+const settingsContext = ref<
+  Pick<SettingsRequest, 'pluginId' | 'serviceId' | 'credentialId' | 'workspaceDraftId'> & {
+    version: number
+  }
+>({ version: 0 })
 
 const isAdmin = computed(() => authStore.isAdmin)
 
@@ -117,14 +126,9 @@ async function selectTab(id: SettingsTabId): Promise<void> {
 }
 
 function clearCredentialsContext(kind: 'service' | 'credential' | 'finished'): void {
-  const version = settingsContext.value.version
-  if (kind === 'service') {
-    settingsContext.value = { version, workspaceDraftId: settingsContext.value.workspaceDraftId }
-  } else if (kind === 'credential') {
-    settingsContext.value = { version, workspaceDraftId: settingsContext.value.workspaceDraftId }
-  } else {
-    settingsContext.value = { version }
-  }
+  // The opened service or credential is consumed; a finished flow also ends the draft link.
+  const { version, workspaceDraftId } = settingsContext.value
+  settingsContext.value = kind === 'finished' ? { version } : { version, workspaceDraftId }
 }
 
 const selectedRunnerId = ref<string | undefined>()
@@ -155,29 +159,41 @@ watch(open, (isOpen) => {
   }
 })
 
+function settingsRequest(event: Event): SettingsRequest {
+  const detail: unknown = event instanceof CustomEvent ? event.detail : null
+  if (typeof detail !== 'object' || detail === null) return {}
+  const text = (key: string): string | undefined => {
+    const value: unknown = Reflect.get(detail, key)
+    return typeof value === 'string' ? value : undefined
+  }
+  return {
+    tab: Reflect.get(detail, 'tab'),
+    pluginId: text('pluginId'),
+    serviceId: text('serviceId'),
+    credentialId: text('credentialId'),
+    runnerId: text('runnerId'),
+    runnerActivity: Reflect.get(detail, 'runnerActivity') === true,
+    workspaceDraftId: text('workspaceDraftId'),
+  }
+}
+
 async function handleSettingsEvent(event: Event): Promise<void> {
   if (open.value && !(await flushChanges())) return
-  const detail = (
-    event as CustomEvent<{
-      tab?: unknown
-      pluginId?: string
-      serviceId?: string
-      credentialId?: string
-      runnerId?: string
-      runnerActivity?: boolean
-      workspaceDraftId?: string
-    }>
-  ).detail
+  const request = settingsRequest(event)
   settingsContext.value = {
-    pluginId: detail?.pluginId,
-    serviceId: detail?.serviceId,
-    credentialId: detail?.credentialId,
-    workspaceDraftId: detail?.workspaceDraftId,
+    pluginId: request.pluginId,
+    serviceId: request.serviceId,
+    credentialId: request.credentialId,
+    workspaceDraftId: request.workspaceDraftId,
     version: settingsContext.value.version + 1,
   }
-  selectedRunnerId.value = detail?.runnerId
-  selectedRunnerActivity.value = detail?.runnerActivity === true
-  openSheet(detail?.tab)
+  selectedRunnerId.value = request.runnerId
+  selectedRunnerActivity.value = request.runnerActivity === true
+  openSheet(request.tab)
+}
+
+function onSettingsEvent(event: Event): void {
+  void handleSettingsEvent(event)
 }
 
 async function setOpen(value: boolean): Promise<void> {
@@ -188,12 +204,12 @@ function closeSheet(): void {
   void setOpen(false)
 }
 onMounted(() => {
-  window.addEventListener(OPEN_SETTINGS_EVENT, handleSettingsEvent)
+  window.addEventListener(OPEN_SETTINGS_EVENT, onSettingsEvent)
   window.addEventListener(CLOSE_SETTINGS_EVENT, closeSheet)
 })
 
 onUnmounted(() => {
-  window.removeEventListener(OPEN_SETTINGS_EVENT, handleSettingsEvent)
+  window.removeEventListener(OPEN_SETTINGS_EVENT, onSettingsEvent)
   window.removeEventListener(CLOSE_SETTINGS_EVENT, closeSheet)
 })
 

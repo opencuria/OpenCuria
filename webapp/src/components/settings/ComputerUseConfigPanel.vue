@@ -83,8 +83,8 @@ onMounted(async () => {
               min="1"
               max="1000"
             />
-            <p v-if="validation.errors.max_steps" class="text-sm text-destructive">
-              {{ validation.errors.max_steps }}
+            <p v-if="validation.errors['max_steps']" class="text-sm text-destructive">
+              {{ validation.errors['max_steps'] }}
             </p>
           </div>
         </div>
@@ -98,8 +98,11 @@ onMounted(async () => {
               min="320"
               max="7680"
             />
-            <p v-if="validation.errors.screenshot_max_dimension" class="text-sm text-destructive">
-              {{ validation.errors.screenshot_max_dimension }}
+            <p
+              v-if="validation.errors['screenshot_max_dimension']"
+              class="text-sm text-destructive"
+            >
+              {{ validation.errors['screenshot_max_dimension'] }}
             </p>
           </div>
         </div>

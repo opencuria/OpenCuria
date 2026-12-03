@@ -89,7 +89,7 @@ const editorStub = defineComponent({
 })
 const passthrough = defineComponent({
   setup(_, { slots }) {
-    return () => h('div', slots.default?.())
+    return () => h('div', slots['default']?.())
   },
 })
 const selectUpdateKey = Symbol('select-update')
@@ -187,7 +187,7 @@ async function mountDialog(
                     emit('select', event)
                   },
                 },
-                slots.default?.(),
+                slots['default']?.(),
               )
           },
         }),
@@ -205,7 +205,7 @@ async function mountDialog(
                         emit('update:open', false)
                       },
                     }),
-                    slots.default?.(),
+                    slots['default']?.(),
                   ])
                 : null
           },
@@ -220,7 +220,7 @@ async function mountDialog(
           emits: ['update:modelValue'],
           setup(props, { slots, emit }) {
             provide(tabsModelKey, { props, emit })
-            return () => h('div', slots.default?.())
+            return () => h('div', slots['default']?.())
           },
         }),
         TabsContent: defineComponent({
@@ -232,7 +232,7 @@ async function mountDialog(
             }>(tabsModelKey)
             return () =>
               props.value === tabs?.props.modelValue
-                ? h('div', { ...attrs, 'data-tab-content': props.value }, slots.default?.())
+                ? h('div', { ...attrs, 'data-tab-content': props.value }, slots['default']?.())
                 : null
           },
         }),
@@ -254,7 +254,7 @@ async function mountDialog(
                     if (props.value) tabs?.emit('update:modelValue', props.value)
                   },
                 },
-                slots.default?.(),
+                slots['default']?.(),
               )
           },
         }),
@@ -266,12 +266,16 @@ async function mountDialog(
               emit('update:modelValue', value)
             })
             return () =>
-              h('div', { 'aria-disabled': props.disabled ? 'true' : undefined }, slots.default?.())
+              h(
+                'div',
+                { 'aria-disabled': props.disabled ? 'true' : undefined },
+                slots['default']?.(),
+              )
           },
         }),
         SelectTrigger: defineComponent({
           setup(_, { slots, attrs }) {
-            return () => h('button', { type: 'button', ...attrs }, slots.default?.())
+            return () => h('button', { type: 'button', ...attrs }, slots['default']?.())
           },
         }),
         SelectValue: defineComponent({ setup: () => () => h('span', 'Select a workspace…') }),
@@ -284,7 +288,7 @@ async function mountDialog(
               h(
                 'button',
                 { type: 'button', ...attrs, onClick: () => props.value && update?.(props.value) },
-                slots.default?.(),
+                slots['default']?.(),
               )
           },
         }),

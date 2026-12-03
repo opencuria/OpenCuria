@@ -20,17 +20,17 @@ function asEntries(value: unknown): MemoryEntry[] {
   return value.flatMap((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return []
     const record = item as Record<string, unknown>
-    if (typeof record.path !== 'string' || !record.path.trim()) return []
+    if (typeof record['path'] !== 'string' || !record['path'].trim()) return []
     return [
       {
-        path: record.path,
-        ...(typeof record.lineStart === 'string' || typeof record.lineStart === 'number'
-          ? { lineStart: record.lineStart }
+        path: record['path'],
+        ...(typeof record['lineStart'] === 'string' || typeof record['lineStart'] === 'number'
+          ? { lineStart: record['lineStart'] }
           : {}),
-        ...(typeof record.lineEnd === 'string' || typeof record.lineEnd === 'number'
-          ? { lineEnd: record.lineEnd }
+        ...(typeof record['lineEnd'] === 'string' || typeof record['lineEnd'] === 'number'
+          ? { lineEnd: record['lineEnd'] }
           : {}),
-        ...(typeof record.note === 'string' ? { note: record.note } : {}),
+        ...(typeof record['note'] === 'string' ? { note: record['note'] } : {}),
       },
     ]
   })
@@ -38,10 +38,10 @@ function asEntries(value: unknown): MemoryEntry[] {
 
 const args = computed(() => parseToolArguments(props.part))
 const operation = computed(() => stringArg(args.value, 'operation'))
-const requestedEntries = computed(() => asEntries(args.value.entries))
+const requestedEntries = computed(() => asEntries(args.value['entries']))
 const threadIds = computed(() =>
-  Array.isArray(args.value.thread_ids)
-    ? args.value.thread_ids.filter((item): item is string => typeof item === 'string')
+  Array.isArray(args.value['thread_ids'])
+    ? args.value['thread_ids'].filter((item): item is string => typeof item === 'string')
     : [],
 )
 const outputData = computed<Record<string, unknown> | null>(() => {
@@ -57,7 +57,7 @@ const outputData = computed<Record<string, unknown> | null>(() => {
 const citations = computed(() => {
   const data = outputData.value
   if (!data) return []
-  return asEntries(data.citations ?? data.entries ?? data.sources)
+  return asEntries(data['citations'] ?? data['entries'] ?? data['sources'])
 })
 const preview = computed(() => {
   if (outputData.value) {

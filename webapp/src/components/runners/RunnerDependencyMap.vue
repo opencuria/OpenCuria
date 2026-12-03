@@ -120,7 +120,7 @@ async function measure() {
   const root = canvas.value.getBoundingClientRect()
   const elements = new Map<string, DOMRect>()
   canvas.value.querySelectorAll<HTMLElement>('[data-node-key]').forEach((element) => {
-    elements.set(element.dataset.nodeKey!, element.getBoundingClientRect())
+    elements.set(element.dataset['nodeKey']!, element.getBoundingClientRect())
     observer?.observe(element)
   })
   lines.value = visibleEdges.value.flatMap((edge) => {

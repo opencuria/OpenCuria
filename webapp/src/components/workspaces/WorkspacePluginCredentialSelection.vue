@@ -435,7 +435,7 @@ function chooseFor(requirement: PluginCredentialRequirement, value: unknown): vo
               <div v-else class="ml-auto flex items-center gap-1.5">
                 <Select
                   v-if="choicesFor(requirement).length"
-                  :model-value="attachedFor(requirement)?.id"
+                  :model-value="attachedFor(requirement)?.id ?? null"
                   :disabled="disabled"
                   @update:model-value="chooseFor(requirement, $event)"
                 >

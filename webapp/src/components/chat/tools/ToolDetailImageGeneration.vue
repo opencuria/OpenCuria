@@ -15,7 +15,7 @@ const workspaceId = inject(harnessWorkspaceIdKey, ref(''))
 
 const args = computed(() => parseToolArguments(props.part))
 const prompt = computed(() => stringArg(args.value, 'prompt'))
-const transparentBackground = computed(() => args.value.transparent_background === true)
+const transparentBackground = computed(() => args.value['transparent_background'] === true)
 const result = computed<Record<string, unknown> | null>(() => {
   try {
     const parsed: unknown = JSON.parse(props.part.output || '')
@@ -27,17 +27,17 @@ const result = computed<Record<string, unknown> | null>(() => {
   }
 })
 const savedPath = computed(() => {
-  const value = result.value?.savedPath ?? result.value?.saved_path
+  const value = result.value?.['savedPath'] ?? result.value?.['saved_path']
   return typeof value === 'string' ? value : ''
 })
 const status = computed(() => {
-  const value = result.value?.status
+  const value = result.value?.['status']
   return typeof value === 'string' ? value : ''
 })
 const preview = computed(() => {
   if (
     result.value &&
-    !result.value.failure &&
+    !result.value['failure'] &&
     Object.keys(result.value).every((key) =>
       ['savedPath', 'saved_path', 'status', 'failure'].includes(key),
     )

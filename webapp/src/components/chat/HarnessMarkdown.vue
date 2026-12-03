@@ -239,8 +239,8 @@ function renderMarkdownNode(node: Node, isStreaming: boolean): VNodeChild {
 
 function buildSegments(text: string): MarkdownSegment[] {
   const parsed = parseMarkdownRoot(text)
-  const nodes = parsed.root ? Array.from(parsed.root.childNodes) : undefined
-  return [{ kind: 'html', html: parsed.html, nodes }]
+  if (!parsed.root) return [{ kind: 'html', html: parsed.html }]
+  return [{ kind: 'html', html: parsed.html, nodes: Array.from(parsed.root.childNodes) }]
 }
 
 const streaming = computed(() => props.streaming === true)

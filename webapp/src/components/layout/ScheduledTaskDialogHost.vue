@@ -40,7 +40,7 @@ const cleanupConversations = onEvent('harness.conversations_changed', scheduleRe
 const open = computed(() => taskStore.dialogOpen)
 
 async function openFromQuery(): Promise<void> {
-  const raw = route.query.scheduledTask
+  const raw = route.query['scheduledTask']
   if (typeof raw !== 'string' || !raw || stripping || raw === lastHandledQuery) return
   lastHandledQuery = raw
   const organizationId = authStore.activeOrganizationId
@@ -56,7 +56,7 @@ async function openFromQuery(): Promise<void> {
     }
     if (
       disposed ||
-      route.query.scheduledTask !== raw ||
+      route.query['scheduledTask'] !== raw ||
       organizationId !== authStore.activeOrganizationId
     )
       return
@@ -68,11 +68,11 @@ async function openFromQuery(): Promise<void> {
       taskStore.openTask('latest')
     }
   }
-  if (disposed || route.query.scheduledTask !== raw) return
+  if (disposed || route.query['scheduledTask'] !== raw) return
   await nextTick()
-  if (disposed || route.query.scheduledTask !== raw) return
+  if (disposed || route.query['scheduledTask'] !== raw) return
   const query = { ...route.query }
-  delete query.scheduledTask
+  delete query['scheduledTask']
   stripping = true
   void router
     .replace({ path: route.path, query })
@@ -83,7 +83,7 @@ async function openFromQuery(): Promise<void> {
 }
 
 watch(
-  () => route.query.scheduledTask,
+  () => route.query['scheduledTask'],
   (value) => {
     if (typeof value === 'string' && value) openFromQuery()
     else lastHandledQuery = null

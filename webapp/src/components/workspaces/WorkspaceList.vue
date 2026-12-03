@@ -20,7 +20,7 @@ const emit = defineEmits<{
         :show-resource-warning="warningWorkspaceIds?.[workspace.id] ?? false"
         @click="emit('select', workspace)"
       />
-      <div v-if="$slots.actions" class="flex justify-end">
+      <div v-if="$slots['actions']" class="flex justify-end">
         <slot name="actions" :workspace="workspace" />
       </div>
     </div>

@@ -110,7 +110,7 @@ describe('RunnerStorageDonut', () => {
       'Two-ring storage chart',
     )
     expect(wrapper.findAll('path[data-segment-key]')).toHaveLength(7)
-    const inner = segment(wrapper, `inner-${imageNode.key}`)
+    const inner = segment(wrapper, `inner-${present(imageNode).key}`)
     expect(inner.attributes()).toMatchObject({
       role: 'img',
       tabindex: '0',
@@ -118,10 +118,10 @@ describe('RunnerStorageDonut', () => {
       d: storageRingPath(70, 107, 0, 126),
     })
     expect(inner.attributes('aria-pressed')).toBeUndefined()
-    expect(segment(wrapper, `outer-${imageNode.key}`).attributes('d')).toBe(
+    expect(segment(wrapper, `outer-${present(imageNode).key}`).attributes('d')).toBe(
       storageRingPath(111, 148, 0, 36),
     )
-    expect(segment(wrapper, `outer-${workspaceNode.key}`).attributes()).toMatchObject({
+    expect(segment(wrapper, `outer-${present(workspaceNode).key}`).attributes()).toMatchObject({
       role: 'button',
       'aria-label': 'My workspace: 250 B · 25.0%',
       d: storageRingPath(111, 148, 36, 90),
@@ -151,7 +151,7 @@ describe('RunnerStorageDonut', () => {
           })
       }
       for (const key of [
-        `inner-${imageNode.key}`,
+        `inner-${present(imageNode).key}`,
         'inner-other',
         'outer-other',
         'inner-free',
@@ -159,13 +159,17 @@ describe('RunnerStorageDonut', () => {
       ])
         await activate(key)
       expect(wrapper.emitted('select')).toBeUndefined()
-      await activate(`outer-${workspaceNode.key}`)
-      await activate(`outer-${imageNode.key}`)
+      await activate(`outer-${present(workspaceNode).key}`)
+      await activate(`outer-${present(imageNode).key}`)
       expect(wrapper.emitted('select')).toEqual([[workspaceNode], [imageNode]])
       expect(toRaw(nth(present(wrapper.emitted('select')), 0)[0])).toBe(workspaceNode)
-      await wrapper.setProps({ selectedKey: workspaceNode.key })
-      expect(segment(wrapper, `outer-${workspaceNode.key}`).attributes('aria-pressed')).toBe('true')
-      expect(segment(wrapper, `outer-${imageNode.key}`).attributes('aria-pressed')).toBe('false')
+      await wrapper.setProps({ selectedKey: present(workspaceNode).key })
+      expect(
+        segment(wrapper, `outer-${present(workspaceNode).key}`).attributes('aria-pressed'),
+      ).toBe('true')
+      expect(segment(wrapper, `outer-${present(imageNode).key}`).attributes('aria-pressed')).toBe(
+        'false',
+      )
     },
   )
   it('retains a physically missing image as an Unknown selectable legend entry, never a guessed ring', async () => {
@@ -199,7 +203,7 @@ describe('RunnerStorageDonut', () => {
     expect(wrapper.text()).toContain('unmeasured · group totals are partial.')
     await child.trigger('click')
     expect(toRaw(nth(present(wrapper.emitted('select')), 0)[0])).toBe(imageNode)
-    await wrapper.setProps({ selectedKey: imageNode.key })
+    await wrapper.setProps({ selectedKey: present(imageNode).key })
     expect(child.attributes('aria-pressed')).toBe('true')
   })
   it('honestly labels stale and partial inventories', () => {

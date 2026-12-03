@@ -95,14 +95,14 @@ const inboxConversations = computed(() =>
 const workspaceTotal = computed(() => countableWorkspaces(workspaceStore.workspaces).length)
 
 const activeSessionId = computed(() => {
-  const query = route.query.session
+  const query = route.query['session']
   const value = Array.isArray(query) ? query[0] : query
   return typeof value === 'string' ? value : null
 })
 
 const activeWorkspaceId = computed(() => {
   if (route.name !== 'workspace-detail') return null
-  const id = route.params.id
+  const id = route.params['id']
   return typeof id === 'string' ? id : null
 })
 
@@ -469,7 +469,7 @@ watch(
       <SidebarUserFooter @settings="handleOpenSettings" @logout="handleLogout" />
     </SidebarFooter>
 
-    <slot v-if="$slots.rail" name="rail" />
+    <slot v-if="$slots['rail']" name="rail" />
     <SidebarRail v-else />
   </Sidebar>
 

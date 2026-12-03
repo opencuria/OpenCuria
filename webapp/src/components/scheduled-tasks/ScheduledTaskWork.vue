@@ -61,12 +61,14 @@ const workspaceCanManageFiles = computed(
         class="rounded-lg"
         data-testid="task-name"
         @update:model-value="emit('update', 'name', String($event))"
-      /><span v-if="errors.name" class="text-xs text-destructive">{{ errors.name }}</span></label
+      /><span v-if="errors['name']" class="text-xs text-destructive">{{
+        errors['name']
+      }}</span></label
     >
     <label class="block space-y-1.5"
       ><span class="block text-xs font-medium">Workspace</span>
       <Select
-        :model-value="form.workspace_id || undefined"
+        :model-value="form.workspace_id || null"
         :disabled="busy"
         @update:model-value="emit('update', 'workspace_id', String($event))"
       >
@@ -88,8 +90,8 @@ const workspaceCanManageFiles = computed(
           ></SelectContent
         >
       </Select>
-      <span v-if="errors.workspace_id" class="text-xs text-destructive">{{
-        errors.workspace_id
+      <span v-if="errors['workspace_id']" class="text-xs text-destructive">{{
+        errors['workspace_id']
       }}</span>
       <span v-else-if="chosenWorkspace?.status === 'stopped'" class="text-xs text-muted-foreground"
         >Stopped workspace resumes automatically at run time.</span
@@ -112,7 +114,7 @@ const workspaceCanManageFiles = computed(
       :skill-options="skills"
       :files-available="workspaceCanManageFiles"
       :disabled="busy"
-      :prompt-error="errors.prompt"
+      :prompt-error="errors['prompt']"
       @update:prompt="emit('update', 'prompt', $event)"
       @update:mode="emit('update', 'mode', $event)"
       @update:harness-id="emit('update', 'harness_id', $event)"

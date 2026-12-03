@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { ComponentPublicInstance, Ref } from 'vue'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import VoiceInputControl from '@/components/chat/VoiceInputControl.vue'
@@ -500,6 +501,18 @@ function observeTextareaResize(): void {
   textareaResizeObserver.observe(el)
 }
 
+/** Function ref that keeps `target` on the rendered element of type `kind`. */
+function elementRef<T extends Element>(
+  target: Ref<T | null>,
+  kind: abstract new () => T,
+): (element: Element | ComponentPublicInstance | null) => void {
+  return (element) => {
+    target.value = element instanceof kind ? element : null
+  }
+}
+const setSuggestionAnchor = elementRef(suggestionAnchor, HTMLElement)
+const setFileInput = elementRef(fileInputRef, HTMLInputElement)
+
 defineExpose({ clearInput, chooseMention, setPrompt, uploadChatFiles })
 
 function onComposerKeydown(e: KeyboardEvent): void {
@@ -522,7 +535,7 @@ function onComposerKeydown(e: KeyboardEvent): void {
     <Popover :open="suggestionOpen" @update:open="onSuggestionOpenChange">
       <PopoverAnchor as-child>
         <div
-          ref="suggestionAnchor"
+          :ref="setSuggestionAnchor"
           class="flex flex-col rounded-3xl border bg-card shadow-sm transition-all duration-200 focus-within:border-primary focus-within:shadow-md"
           :class="
             props.uploadDrag?.active ? 'border-primary ring-2 ring-primary/40' : 'border-border'
@@ -585,7 +598,7 @@ function onComposerKeydown(e: KeyboardEvent): void {
               :aria-controls="suggestionOpen ? activeListboxId : undefined"
               :aria-activedescendant="suggestionOpen ? activeOptionId : undefined"
               :test-id="isScheduledTask ? 'task-prompt' : 'composer-textarea'"
-              :editor-class="isScheduledTask ? 'min-h-24 md:min-h-24' : undefined"
+              :editor-class="isScheduledTask ? 'min-h-24 md:min-h-24' : ''"
               @keydown="onPromptKeydown"
               @input="mentions.refreshComposerQuery"
             />
@@ -675,7 +688,7 @@ function onComposerKeydown(e: KeyboardEvent): void {
                   <Paperclip v-else :size="16" />
                 </Button>
                 <input
-                  ref="fileInputRef"
+                  :ref="setFileInput"
                   type="file"
                   multiple
                   class="hidden"

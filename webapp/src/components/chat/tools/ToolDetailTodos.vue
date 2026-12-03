@@ -25,7 +25,7 @@ function asTodoRows(value: unknown): TodoRow[] {
 }
 
 const rows = computed<TodoRow[]>(() => {
-  const fromArgs = asTodoRows(parseToolArguments(props.part).todos)
+  const fromArgs = asTodoRows(parseToolArguments(props.part)['todos'])
   if (fromArgs.length) return fromArgs
   return (props.part.output || '').split('\n').flatMap((line) => {
     const match = line.match(/^\[([^\]]+)\]\s*(.+)$/)

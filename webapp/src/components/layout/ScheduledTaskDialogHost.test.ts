@@ -120,10 +120,10 @@ describe('ScheduledTaskDialogHost', () => {
       expect(store.selectedTaskId).toBe('task-1')
     })
     await vi.waitFor(() => {
-      expect(router.currentRoute.value.query.scheduledTask).toBeUndefined()
+      expect(router.currentRoute.value.query['scheduledTask']).toBeUndefined()
     })
     expect(store.dialogOpen).toBe(true)
-    expect(router.currentRoute.value.query.session).toBe('chat-1')
+    expect(router.currentRoute.value.query['session']).toBe('chat-1')
     expect(api.list).toHaveBeenCalledTimes(1)
   })
 

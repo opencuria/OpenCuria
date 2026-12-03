@@ -567,7 +567,7 @@ defineExpose({ show: handleOpen })
             :active="open"
             @validity-change="pluginSelectionValid = $event"
             @summary-change="selectionSummary = $event"
-            @add-credential="(serviceId) => navigateToCredentials({ serviceId })"
+            @add-credential="(serviceId) => navigateToCredentials(serviceId ? { serviceId } : {})"
             @reconnect-credential="(reconnectId) => navigateToCredentials({ reconnectId })"
           />
           <p v-if="draftError" class="mt-4 text-xs text-destructive" role="alert">

@@ -283,7 +283,7 @@ watch(
 )
 
 function applySessionQuery(): void {
-  const sessionId = route.query.session
+  const sessionId = route.query['session']
   if (typeof sessionId !== 'string' || !sessionId) return
   if (harness.sessions.some((session) => session.id === sessionId)) {
     harness.setActiveSession(sessionId)
@@ -291,7 +291,7 @@ function applySessionQuery(): void {
 }
 
 function syncSessionQuery(sessionId: string | null): void {
-  const current = typeof route.query.session === 'string' ? route.query.session : undefined
+  const current = typeof route.query['session'] === 'string' ? route.query['session'] : undefined
   if (sessionId) {
     if (current !== sessionId) {
       void router.replace({ query: { ...route.query, session: sessionId } })
@@ -301,12 +301,12 @@ function syncSessionQuery(sessionId: string | null): void {
   if (!current) return
   if (harness.sessions.length === 0) return
   const nextQuery = { ...route.query }
-  delete nextQuery.session
+  delete nextQuery['session']
   void router.replace({ query: nextQuery })
 }
 
 watch(
-  () => route.query.session,
+  () => route.query['session'],
   async (sessionId, _previous, onCleanup) => {
     if (typeof sessionId !== 'string' || !sessionId) return
     let cancelled = false

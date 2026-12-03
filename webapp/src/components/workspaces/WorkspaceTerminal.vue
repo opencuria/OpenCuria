@@ -118,7 +118,7 @@ function requestTerminal(workspaceId: string, cols: number, rows: number): Termi
       if (result) settle(result)
     })
     .catch((err: unknown) => {
-      settle({ error: err instanceof Error ? err.message : undefined })
+      settle(err instanceof Error ? { error: err.message } : {})
     })
 
   return {

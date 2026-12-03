@@ -205,7 +205,7 @@ describe('HarnessChatPanel route navigation', () => {
     await flushPromises()
 
     expect(useHarnessStore().activeSessionId).toBe('session-root')
-    expect(router.currentRoute.value.query.session).toBe('session-root')
+    expect(router.currentRoute.value.query['session']).toBe('session-root')
   })
 })
 
@@ -472,16 +472,16 @@ describe('HarnessChatPanel', () => {
     ]
     store.setActiveSession('session-root')
     await flushPromises()
-    expect(router.currentRoute.value.query.session).toBe('session-root')
+    expect(router.currentRoute.value.query['session']).toBe('session-root')
 
     store.setActiveSession('session-child')
     await flushPromises()
-    expect(router.currentRoute.value.query.session).toBe('session-child')
+    expect(router.currentRoute.value.query['session']).toBe('session-child')
 
     store.sessions = [...store.sessions]
     await wrapper.vm.$nextTick()
     expect(store.activeSessionId).toBe('session-child')
-    expect(router.currentRoute.value.query.session).toBe('session-child')
+    expect(router.currentRoute.value.query['session']).toBe('session-child')
   })
 
   it('opens a subtask immediately even if that session is not listed yet', async () => {

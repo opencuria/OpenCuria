@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 const props = defineProps<{
   icon?: Component
   title: string
-  description?: string
+  description?: string | undefined
   class?: HTMLAttributes['class']
 }>()
 const slots = defineSlots<{ action?(): unknown }>()

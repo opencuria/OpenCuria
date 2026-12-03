@@ -21,11 +21,11 @@ provide(sidebarChatTargetKey, ref<HTMLElement | null>(null))
 const { attentionCount } = storeToRefs(conversationStore)
 useAttentionTabTitle(attentionCount)
 
-const showMobileTopBar = computed(() => !route.meta.hideTopBar)
+const showMobileTopBar = computed(() => !route.meta['hideTopBar'])
 // Chat-Home ("/", meta.fullBleed) und Thread (workspace-detail) sind FullBleed;
 // weitere Routen können sich zusätzlich über meta.fullBleed einklinken.
 const isFullBleed = computed(
-  () => Boolean(route.meta.fullBleed) || route.name === 'workspace-detail',
+  () => Boolean(route.meta['fullBleed']) || route.name === 'workspace-detail',
 )
 
 function protectUnsavedFiles(event: BeforeUnloadEvent): void {

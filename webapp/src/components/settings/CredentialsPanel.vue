@@ -29,9 +29,9 @@ import { readWorkspaceDraft, removeWorkspaceDraft } from '@/lib/workspaceDraft'
 import { CLOSE_SETTINGS_EVENT } from '../../lib/settingsTabs'
 
 const props = defineProps<{
-  initialServiceId?: string
-  initialCredentialId?: string
-  workspaceDraftId?: string
+  initialServiceId?: string | undefined
+  initialCredentialId?: string | undefined
+  workspaceDraftId?: string | undefined
   contextVersion?: number
 }>()
 const emit = defineEmits<{ contextConsumed: [kind: 'service' | 'credential' | 'finished'] }>()
@@ -146,7 +146,7 @@ watch(
 )
 
 watch(
-  () => route.query.oauth_result,
+  () => route.query['oauth_result'],
   async (result) => {
     if (result !== 'connected' && result !== 'error') return
     if (result === 'connected') {
@@ -159,8 +159,8 @@ watch(
     }
     await Promise.all([credentialStore.fetchCredentials(), credentialStore.fetchServices()])
     const query = { ...route.query }
-    delete query.oauth_result
-    delete query.credential_id
+    delete query['oauth_result']
+    delete query['credential_id']
     void router.replace({ path: route.path, query }).catch(() => undefined)
   },
   { immediate: true },

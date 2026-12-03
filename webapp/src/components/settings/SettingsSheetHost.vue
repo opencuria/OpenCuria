@@ -22,7 +22,7 @@ let stripping = false
 
 function openFromQuery(): boolean {
   const rawQuery = route.query[SETTINGS_QUERY_PARAM]
-  const callbackResult = route.query.oauth_result
+  const callbackResult = route.query['oauth_result']
   const raw =
     typeof rawQuery === 'string' && rawQuery ? rawQuery : callbackResult ? 'credentials' : null
   if (!raw) return false
@@ -33,27 +33,29 @@ function openFromQuery(): boolean {
     new CustomEvent(OPEN_SETTINGS_EVENT, {
       detail: {
         tab,
-        pluginId: typeof route.query.plugin === 'string' ? route.query.plugin : undefined,
+        pluginId: typeof route.query['plugin'] === 'string' ? route.query['plugin'] : undefined,
         serviceId:
-          typeof route.query.add_credential === 'string' ? route.query.add_credential : undefined,
+          typeof route.query['add_credential'] === 'string'
+            ? route.query['add_credential']
+            : undefined,
         credentialId:
-          typeof route.query.reconnect_credential === 'string'
-            ? route.query.reconnect_credential
+          typeof route.query['reconnect_credential'] === 'string'
+            ? route.query['reconnect_credential']
             : undefined,
         workspaceDraftId:
-          typeof route.query.workspace_draft === 'string'
-            ? route.query.workspace_draft
+          typeof route.query['workspace_draft'] === 'string'
+            ? route.query['workspace_draft']
             : getActiveWorkspaceDraftId(),
       },
     }),
   )
   const nextQuery = { ...route.query }
   delete nextQuery[SETTINGS_QUERY_PARAM]
-  delete nextQuery.return_to
+  delete nextQuery['return_to']
   if (tab === 'credentials') {
-    delete nextQuery.add_credential
-    delete nextQuery.reconnect_credential
-    delete nextQuery.workspace_draft
+    delete nextQuery['add_credential']
+    delete nextQuery['reconnect_credential']
+    delete nextQuery['workspace_draft']
   }
   stripping = true
   void router
@@ -66,7 +68,7 @@ function openFromQuery(): boolean {
 }
 
 watch(
-  () => [route.query[SETTINGS_QUERY_PARAM], route.query.oauth_result],
+  () => [route.query[SETTINGS_QUERY_PARAM], route.query['oauth_result']],
   ([settings, oauthResult]) => {
     if ((typeof settings === 'string' && settings) || oauthResult) {
       openFromQuery()

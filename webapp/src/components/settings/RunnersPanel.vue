@@ -12,7 +12,7 @@ import SettingsSection from './SettingsSection.vue'
 
 import RunnerStorageDetail from '@/components/runners/RunnerStorageDetail.vue'
 const props = defineProps<{
-  runnerId?: string
+  runnerId?: string | undefined
   contextVersion?: number
   runnerActivity?: boolean
 }>()

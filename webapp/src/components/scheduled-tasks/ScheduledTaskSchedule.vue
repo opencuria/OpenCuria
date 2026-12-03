@@ -209,7 +209,9 @@ function removeTime(index: number): void {
           >Every day</Button
         >
       </div>
-      <span v-if="errors.weekdays" class="text-xs text-destructive">{{ errors.weekdays }}</span>
+      <span v-if="errors['weekdays']" class="text-xs text-destructive">{{
+        errors['weekdays']
+      }}</span>
     </div>
 
     <div v-if="schedule.mode === 'once'" class="flex flex-wrap items-end gap-x-3 gap-y-1.5">
@@ -226,7 +228,7 @@ function removeTime(index: number): void {
         ><span class="block text-xs font-medium">Time</span
         ><Input
           type="time"
-          :model-value="schedule.times[0]"
+          :model-value="schedule.times[0] ?? ''"
           class="h-9 w-[9.5rem] rounded-lg"
           data-testid="task-time"
           @update:model-value="setTime(0, String($event))"
@@ -276,7 +278,7 @@ function removeTime(index: number): void {
           ><Plus class="mr-1 size-3.5" />Add time</Button
         >
       </div>
-      <span v-if="errors.times" class="text-xs text-destructive">{{ errors.times }}</span>
+      <span v-if="errors['times']" class="text-xs text-destructive">{{ errors['times'] }}</span>
     </div>
 
     <div v-else-if="schedule.mode === 'interval'" class="flex flex-wrap items-end gap-x-4 gap-y-3">
@@ -411,7 +413,7 @@ function removeTime(index: number): void {
       /><datalist id="scheduled-timezones">
         <option v-for="zone in COMMON_TIME_ZONES" :key="zone" :value="zone" /></datalist
       ><span v-if="timezone && !timezoneValid" class="block text-xs text-destructive">{{
-        errors.timezone_name || 'Enter a valid IANA time zone.'
+        errors['timezone_name'] || 'Enter a valid IANA time zone.'
       }}</span></label
     >
 

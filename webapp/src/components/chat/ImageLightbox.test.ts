@@ -123,7 +123,7 @@ describe('ImageLightbox', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement,
     ) {
-      return this.dataset.slot === 'image-viewport'
+      return this.dataset['slot'] === 'image-viewport'
         ? new DOMRect(
             stageRect.x,
             stageRect.y,

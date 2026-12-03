@@ -544,7 +544,7 @@ const isValid = computed(
             v-model:credential-ids="selectedCredentialIds"
             :active="open"
             @validity-change="pluginSelectionValid = $event"
-            @add-credential="(serviceId) => navigateToCredentials({ serviceId })"
+            @add-credential="(serviceId) => navigateToCredentials(serviceId ? { serviceId } : {})"
             @reconnect-credential="(reconnectId) => navigateToCredentials({ reconnectId })"
           />
           <p v-if="draftError" class="text-xs text-destructive" role="alert">{{ draftError }}</p>

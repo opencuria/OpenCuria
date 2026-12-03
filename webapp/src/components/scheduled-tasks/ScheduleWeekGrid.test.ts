@@ -62,7 +62,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
   ) {
-    const columns = this.dataset.testid?.startsWith('schedule-day-') ? 1 : 7
+    const columns = this.dataset['testid']?.startsWith('schedule-day-') ? 1 : 7
     return { top: 0, left: 0, width: COLUMN_PX * columns, height: 24 * HOUR_PX } as DOMRect
   })
   HTMLElement.prototype.setPointerCapture = vi.fn()

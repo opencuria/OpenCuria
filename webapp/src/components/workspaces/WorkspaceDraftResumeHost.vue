@@ -23,7 +23,7 @@ const editDraftId = ref<string>()
 const editOpen = ref(false)
 const invalidMessage = ref<string | null>(null)
 const resumeId = computed(() =>
-  typeof route.query.resume_workspace === 'string' ? route.query.resume_workspace : null,
+  typeof route.query['resume_workspace'] === 'string' ? route.query['resume_workspace'] : null,
 )
 let resumeGeneration = 0
 let disposed = false
@@ -34,7 +34,7 @@ watch(
     if (!id || !initialized || userId === undefined || !organizationId) return
     const requestId = ++resumeGeneration
     const query = { ...route.query }
-    delete query.resume_workspace
+    delete query['resume_workspace']
     void router.replace({ path: route.path, query }).catch(() => undefined)
     if (createDraftId.value && createDraftId.value !== id) removeWorkspaceDraft(createDraftId.value)
     if (editDraftId.value && editDraftId.value !== id) removeWorkspaceDraft(editDraftId.value)

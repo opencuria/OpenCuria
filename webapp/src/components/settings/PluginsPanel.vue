@@ -49,7 +49,7 @@ import {
   type PluginScope,
 } from '@opencuria/chat-core/plugins'
 
-const props = defineProps<{ initialPluginId?: string; contextVersion?: number }>()
+const props = defineProps<{ initialPluginId?: string | undefined; contextVersion?: number }>()
 const emit = defineEmits<{ 'detail-change': [open: boolean] }>()
 const pluginStore = usePluginStore()
 const authStore = useAuthStore()
@@ -57,7 +57,8 @@ const router = useRouter()
 const route = useRoute()
 const isAdmin = computed(() => authStore.isAdmin)
 const selectedId = ref<string | null>(
-  props.initialPluginId ?? (typeof route.query.plugin === 'string' ? route.query.plugin : null),
+  props.initialPluginId ??
+    (typeof route.query['plugin'] === 'string' ? route.query['plugin'] : null),
 )
 const selectedPlugin = computed(
   () => pluginStore.plugins.find((plugin) => plugin.id === selectedId.value) ?? null,
@@ -108,7 +109,7 @@ watch(
   { immediate: true },
 )
 watch(
-  () => route.query.plugin,
+  () => route.query['plugin'],
   (id) => {
     if (typeof id === 'string') selectedId.value = id
     else if (selectedId.value && !props.initialPluginId) selectedId.value = null
@@ -119,7 +120,7 @@ watch(
   ([id]) => {
     if (id) {
       selectedId.value = id
-      if (route.query.plugin !== id)
+      if (route.query['plugin'] !== id)
         void router
           .replace({ path: route.path, query: { ...route.query, plugin: id } })
           .catch(() => undefined)
@@ -136,7 +137,7 @@ function openPlugin(plugin: Plugin): void {
 function backToList(): void {
   selectedId.value = null
   const query = { ...route.query }
-  delete query.plugin
+  delete query['plugin']
   void router.replace({ path: route.path, query }).catch(() => undefined)
 }
 function addCredential(serviceId: string): void {
