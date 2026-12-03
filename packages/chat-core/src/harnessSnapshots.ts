@@ -115,6 +115,76 @@ export function sortHarnessParts<T extends HarnessPart>(parts: T[]): T[] {
 // --- Busy reconciliation -----------------------------------------------------
 
 /**
+ * The heavy fields of a part whose detail is loaded, to put on a light row
+ * of the same part (input and meta only when the detail carries them).
+ */
+export function loadedDetailFields(
+  part: HarnessPart,
+): Pick<HarnessPart, "input" | "output" | "meta" | "detail_loaded"> {
+  return {
+    ...(part.input === undefined ? {} : { input: part.input }),
+    output: part.output,
+    ...(part.meta === undefined ? {} : { meta: part.meta }),
+    detail_loaded: true,
+  };
+}
+
+/** A light live row lends the server row the tool name it already knows. */
+function keepLiveToolName(
+  serverPart: HarnessPart,
+  livePart: HarnessPart,
+): void {
+  if (livePart.detail_loaded !== false || serverPart.detail_loaded) return;
+  serverPart.detail_loaded = false;
+  const tool = livePart.input?.["tool"];
+  if (tool && !serverPart.input?.["tool"])
+    serverPart.input = { ...serverPart.input, tool };
+}
+
+/**
+ * A lightweight timeline refresh must not discard details fetched while the
+ * same session was idle.
+ */
+function keepLoadedDetail(
+  serverPart: HarnessPart,
+  livePart: HarnessPart,
+): void {
+  if (!livePart.detail_loaded || serverPart.detail_loaded) return;
+  const { input, meta } = livePart;
+  if (input === undefined) delete serverPart.input;
+  else serverPart.input = input;
+  serverPart.output = livePart.output;
+  serverPart.meta = { ...serverPart.meta, ...meta };
+  serverPart.detail_loaded = true;
+}
+
+/** Keep the server position/id; merge any live-only meta keys. */
+function mergeLiveMeta(serverPart: HarnessPart, livePart: HarnessPart): void {
+  for (const [key, value] of Object.entries(livePart.meta ?? {})) {
+    if (serverPart.meta?.[key] === undefined && value !== undefined) {
+      serverPart.meta = { ...serverPart.meta, [key]: value };
+    }
+  }
+}
+
+/**
+ * The same row observed at two times: the longer output wins (a stale
+ * snapshot must not clobber already-streamed data), the state moves forward
+ * (pending → running → completed/error, never backwards).
+ */
+function mergeLivePart(serverPart: HarnessPart, livePart: HarnessPart): void {
+  if (livePart.output.length > serverPart.output.length) {
+    serverPart.output = livePart.output;
+  }
+  serverPart.state = furthestPartState(serverPart.state, livePart.state);
+  if (livePart.display && !serverPart.display)
+    serverPart.display = livePart.display;
+  keepLiveToolName(serverPart, livePart);
+  keepLoadedDetail(serverPart, livePart);
+  mergeLiveMeta(serverPart, livePart);
+}
+
+/**
  * Merge one live assistant turn into its server snapshot row.
  *
  * Messages and parts share their persisted IDs across sockets and REST.
@@ -126,51 +196,13 @@ function mergeAssistantParts(
   server: HarnessMessage,
 ): void {
   const liveById = new Map(live.parts.map((part) => [part.id, part]));
-  const merged = server.parts.map((serverPart) => {
-    const liveSame = liveById.get(serverPart.id);
-    if (liveSame) {
-      // Same row observed at two times: the longer output wins (stale
-      // snapshot must not clobber already-streamed data), state moves
-      // forward (pending → running → completed/error, never backwards).
-      if (liveSame.output.length > serverPart.output.length) {
-        serverPart.output = liveSame.output;
-      }
-      serverPart.state = furthestPartState(serverPart.state, liveSame.state);
-      if (liveSame.display && !serverPart.display)
-        serverPart.display = liveSame.display;
-      if (liveSame.detail_loaded === false && !serverPart.detail_loaded) {
-        serverPart.detail_loaded = false;
-        if (liveSame.input?.["tool"] && !serverPart.input?.["tool"]) {
-          serverPart.input = {
-            ...serverPart.input,
-            tool: liveSame.input["tool"],
-          };
-        }
-      }
-      // A lightweight timeline refresh must not discard details fetched while
-      // the same session was idle.
-      if (liveSame.detail_loaded && !serverPart.detail_loaded) {
-        serverPart.input = liveSame.input;
-        serverPart.output = liveSame.output;
-        serverPart.meta = { ...serverPart.meta, ...liveSame.meta };
-        serverPart.detail_loaded = true;
-      }
-      // Keep server position/id; merge any live-only meta keys.
-      for (const [key, value] of Object.entries(liveSame.meta ?? {})) {
-        if (serverPart.meta?.[key] === undefined && value !== undefined) {
-          serverPart.meta = { ...serverPart.meta, [key]: value };
-        }
-      }
-      return serverPart;
-    }
-    return serverPart;
-  });
-  const serverIds = new Set(server.parts.map((part) => part.id));
-  for (const livePart of live.parts) {
-    if (!serverIds.has(livePart.id)) merged.push(livePart);
+  for (const serverPart of server.parts) {
+    const livePart = liveById.get(serverPart.id);
+    if (livePart) mergeLivePart(serverPart, livePart);
   }
-
-  server.parts = sortHarnessParts(merged);
+  const serverIds = new Set(server.parts.map((part) => part.id));
+  const liveOnly = live.parts.filter((part) => !serverIds.has(part.id));
+  server.parts = sortHarnessParts([...server.parts, ...liveOnly]);
   // Content mirrors the text stream: keep the longest known answer for
   // the same turn (stale snapshot must not truncate it).
   if (live.content.length > server.content.length) {
@@ -214,49 +246,62 @@ export function mergeBusyFetchedMessages(
 ): HarnessMessage[] {
   if (previous.length === 0) return sortHarnessMessages(incoming);
   if (incoming.length === 0) return previous;
-
-  const prevById = new Map(previous.map((m) => [m.id, m]));
-  const incomingIds = new Set(incoming.map((m) => m.id));
-
-  // Same-turn merges (ids match): preserve already-streamed data when the
-  // snapshot is stale.
-  for (const serverMsg of incoming) {
-    const live = prevById.get(serverMsg.id);
-    if (!live) continue;
-    if (live.role !== "assistant" || serverMsg.role !== "assistant") {
-      // User rows: keep the server echo (positions/ids authoritative).
-      continue;
-    }
-    if (live.completed_at != null && serverMsg.completed_at != null) continue;
-    mergeAssistantParts(live, serverMsg);
-  }
-
-  // Keep live turns missing from a stale snapshot.
-  const newest = incoming.reduce<number | undefined>((latest, message) => {
-    const order = messagePosition(message);
-    return order !== undefined && (latest === undefined || order > latest)
-      ? order
-      : latest;
-  }, undefined);
-  const extras: HarnessMessage[] = [];
-  for (const live of previous) {
-    // Optimistic prompts are handed over below.
-    if (incomingIds.has(live.id) || isLocalId(live.id)) continue;
-    if (live.role !== "assistant" && live.role !== "user") continue;
-    // A live shell has no position yet; a positioned row the snapshot has
-    // already passed is gone on the server.
-    const order = messagePosition(live);
-    if (order !== undefined && newest !== undefined && order <= newest)
-      continue;
-    extras.push(live);
-  }
-
-  const combined = sortHarnessMessages([...incoming, ...extras]);
+  mergeSameTurns(previous, incoming);
+  const combined = sortHarnessMessages([
+    ...incoming,
+    ...liveTurnsAfter(previous, incoming),
+  ]);
   // Keep part order deterministic for every message.
   for (const message of combined) {
     message.parts = sortHarnessParts(message.parts);
   }
   return reconcileOptimisticPrompts(previous, combined);
+}
+
+/**
+ * Same-turn merges (ids match): preserve already-streamed data when the
+ * snapshot is stale. User rows keep the server echo (positions and ids are
+ * authoritative), as do turns both sides saw completed.
+ */
+function mergeSameTurns(
+  previous: HarnessMessage[],
+  incoming: HarnessMessage[],
+): void {
+  const prevById = new Map(previous.map((m) => [m.id, m]));
+  for (const serverMsg of incoming) {
+    const live = prevById.get(serverMsg.id);
+    if (live?.role !== "assistant" || serverMsg.role !== "assistant") continue;
+    if (live.completed_at != null && serverMsg.completed_at != null) continue;
+    mergeAssistantParts(live, serverMsg);
+  }
+}
+
+/** The highest persisted position among `messages`. */
+function newestPosition(messages: HarnessMessage[]): number | undefined {
+  return messages.reduce<number | undefined>((latest, message) => {
+    const order = messagePosition(message);
+    return order !== undefined && (latest === undefined || order > latest)
+      ? order
+      : latest;
+  }, undefined);
+}
+
+/**
+ * Live turns missing from a stale snapshot. Optimistic prompts are handed
+ * over separately. A live shell has no position yet; a positioned row the
+ * snapshot has already passed is gone on the server.
+ */
+function liveTurnsAfter(
+  previous: HarnessMessage[],
+  incoming: HarnessMessage[],
+): HarnessMessage[] {
+  const incomingIds = new Set(incoming.map((m) => m.id));
+  const newest = newestPosition(incoming);
+  return previous.filter((live) => {
+    if (incomingIds.has(live.id) || isLocalId(live.id)) return false;
+    const order = messagePosition(live);
+    return order === undefined || newest === undefined || order > newest;
+  });
 }
 
 /** True for a prompt shown before the server stored it (`local-user-*`). */
@@ -277,20 +322,11 @@ export function reconcileOptimisticPrompts(
   previous: HarnessMessage[],
   next: HarnessMessage[],
 ): HarnessMessage[] {
-  const keys = new Map<string, string>();
-  const known = new Set<string>();
-  let lastKnownUser = -1;
-  for (const message of previous) {
-    if (isLocalId(message.id)) continue;
-    known.add(message.id);
-    if (message.client_key) keys.set(message.id, message.client_key);
-    if (message.role === "user")
-      lastKnownUser = Math.max(lastKnownUser, messagePosition(message) ?? -1);
-  }
+  const known = knownRows(previous);
   const prompts = previous.filter(isOptimisticPrompt);
-  if (!keys.size && !prompts.length) return next;
+  if (!known.keys.size && !prompts.length) return next;
   const result = next.map((message) => {
-    const key = keys.get(message.id);
+    const key = known.keys.get(message.id);
     return key && message.client_key !== key
       ? { ...message, client_key: key }
       : message;
@@ -298,30 +334,67 @@ export function reconcileOptimisticPrompts(
   const claimed = new Set<number>();
   const pending: HarnessMessage[] = [];
   for (const prompt of prompts) {
-    // The backend persists prompts stripped; compare the same text.
-    const text = prompt.content.trim();
-    const index = result.findIndex((message, position) => {
-      if (claimed.has(position) || message.role !== "user") return false;
-      if (isLocalId(message.id) || known.has(message.id)) return false;
-      const order = messagePosition(message);
-      return (
-        (order === undefined || order > lastKnownUser) &&
-        message.content.trim() === text
-      );
-    });
-    if (index < 0) {
+    const index = findEcho(result, prompt, known, claimed);
+    const echo = result[index];
+    if (!echo) {
       // A copy: callers stamp snapshot rows, while `previous` may be frozen.
       if (!result.some((message) => message.id === prompt.id))
         pending.push({ ...prompt, parts: prompt.parts.map((p) => ({ ...p })) });
       continue;
     }
     claimed.add(index);
-    result[index] = {
-      ...result[index]!,
-      client_key: prompt.client_key ?? prompt.id,
-    };
+    result[index] = { ...echo, client_key: prompt.client_key ?? prompt.id };
   }
   return pending.length ? sortHarnessMessages([...result, ...pending]) : result;
+}
+
+/** Server rows the client already knew: their keys and the last user turn. */
+interface KnownRows {
+  keys: Map<string, string>;
+  ids: Set<string>;
+  lastUserPosition: number;
+}
+
+function knownRows(previous: HarnessMessage[]): KnownRows {
+  const known: KnownRows = {
+    keys: new Map(),
+    ids: new Set(),
+    lastUserPosition: -1,
+  };
+  for (const message of previous) {
+    if (isLocalId(message.id)) continue;
+    known.ids.add(message.id);
+    if (message.client_key) known.keys.set(message.id, message.client_key);
+    if (message.role === "user")
+      known.lastUserPosition = Math.max(
+        known.lastUserPosition,
+        messagePosition(message) ?? -1,
+      );
+  }
+  return known;
+}
+
+/**
+ * Index of the server echo of an optimistic prompt, or -1: an unclaimed user
+ * row the client did not know, after the last known one, with the same text
+ * (the backend persists prompts stripped).
+ */
+function findEcho(
+  rows: HarnessMessage[],
+  prompt: HarnessMessage,
+  known: KnownRows,
+  claimed: Set<number>,
+): number {
+  const text = prompt.content.trim();
+  return rows.findIndex((message, position) => {
+    if (claimed.has(position) || message.role !== "user") return false;
+    if (isLocalId(message.id) || known.ids.has(message.id)) return false;
+    const order = messagePosition(message);
+    return (
+      (order === undefined || order > known.lastUserPosition) &&
+      message.content.trim() === text
+    );
+  });
 }
 
 const STREAM_PART_TYPES = new Set(["text", "reasoning"]);

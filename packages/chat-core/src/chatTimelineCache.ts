@@ -5,7 +5,7 @@
  * forgets sessions nobody shows or waits on.
  */
 import type { HarnessMessage, HarnessPart, HarnessSession } from "./harness";
-import { clonePart } from "./harnessSnapshots";
+import { clonePart, loadedDetailFields } from "./harnessSnapshots";
 import {
   collectAncestorSessions,
   collectDescendantSessionIds,
@@ -15,6 +15,44 @@ import type {
   ChatTimelineSnapshot,
 } from "./chatTimelineTypes";
 import { hydrateHarnessPart } from "./toolDisplay";
+
+const DETAIL_PART_TYPES = ["tool", "reasoning", "patch", "compaction"];
+
+/** UTF-16 strings, 8 bytes for other scalars, nothing for null/undefined. */
+function scalarBytes(value: unknown): number {
+  if (typeof value === "string") return value.length * 2;
+  return typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint"
+    ? 8
+    : 0;
+}
+
+/** Own overhead of an array (slots) or object (keys), without its values. */
+function containerBytes(raw: object): number {
+  if (Array.isArray(raw)) return 24 + raw.length * 8;
+  return Object.keys(raw).reduce(
+    (total, key) => total + key.length * 2 + 8,
+    32,
+  );
+}
+
+/** The meta a light row keeps: only the step number. */
+function lightMeta(part: HarnessPart): Record<string, unknown> {
+  const step = part.meta?.["step"];
+  return typeof step === "number" ? { step } : {};
+}
+
+/** A part whose heavy detail fields are loaded. */
+function isLoadedDetail(raw: object): boolean {
+  return (
+    !Array.isArray(raw) &&
+    "detail_loaded" in raw &&
+    raw.detail_loaded === true &&
+    "type" in raw &&
+    DETAIL_PART_TYPES.includes(String(raw.type))
+  );
+}
 
 /** A snapshot request in flight; `context` is its navigation identity. */
 export interface Flight {
@@ -94,7 +132,7 @@ export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
     message: HarnessMessage,
     previousParts: Map<string, HarnessPart>,
   ): HarnessMessage {
-    const parts = (message.parts ?? []).map((raw) => {
+    const parts = message.parts.map((raw) => {
       const prior = previousParts.get(raw.id);
       const cached = prior?.detail_loaded
         ? prior
@@ -102,10 +140,7 @@ export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
       const merged = cached
         ? {
             ...raw,
-            input: cached.input,
-            output: cached.output,
-            meta: cached.meta,
-            detail_loaded: true,
+            ...loadedDetailFields(cached),
             ...(cached.display ? { display: cached.display } : {}),
           }
         : raw;
@@ -158,11 +193,7 @@ export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
   }
 
   rememberDetail(sessionId: string, part: HarnessPart): void {
-    if (
-      !part.detail_loaded ||
-      !["tool", "reasoning", "patch", "compaction"].includes(part.type)
-    )
-      return;
+    if (!part.detail_loaded || !DETAIL_PART_TYPES.includes(part.type)) return;
     const key = `${sessionId}:${part.id}`;
     this.details.delete(key);
     this.details.set(key, clonePart({ ...part, session_id: sessionId }));
@@ -193,10 +224,7 @@ export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
                     part.state === "error" && part.output === "Tool failed"
                       ? part.output
                       : "",
-                  meta:
-                    typeof part.meta?.step === "number"
-                      ? { step: part.meta.step }
-                      : {},
+                  meta: lightMeta(part),
                   detail_loaded: false,
                 },
           ),
@@ -211,8 +239,8 @@ export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
         (candidate) =>
           !this.pins.has(candidate) && !this.detailFlights.has(candidate),
       );
-      if (!key) break;
-      const part = this.details.get(key)!;
+      const part = key === undefined ? undefined : this.details.get(key);
+      if (key === undefined || !part) break;
       this.details.delete(key);
       this.lighten(part.session_id, part.id);
     }
@@ -232,55 +260,37 @@ export abstract class ChatTimelineCache<T extends ChatTimelineSnapshot> {
   touch(sessionId: string, recalculate = false): void {
     const messages = this.ports.read(sessionId);
     if (!messages) return;
-    const bytes =
-      recalculate || !this.transcripts.has(sessionId)
-        ? this.estimateBytes(messages)
-        : this.transcripts.get(sessionId)!;
+    const known = recalculate ? undefined : this.transcripts.get(sessionId);
+    const bytes = known ?? this.estimateBytes(messages);
     this.transcripts.delete(sessionId);
     this.transcripts.set(sessionId, bytes);
   }
 
+  /**
+   * Approximate retained size of a transcript. Loaded details count twice
+   * (they are also held in the detail cache); a value reachable twice counts
+   * once, at its highest multiplier.
+   */
   private estimateBytes(messages: HarnessMessage[]): number {
     const stack: { value: unknown; multiplier: number }[] = [
       { value: messages, multiplier: 1 },
     ];
     const visited = new WeakMap<object, number>();
     let bytes = 0;
-    while (stack.length) {
-      const { value, multiplier } = stack.pop()!;
-      if (typeof value === "string") bytes += value.length * 2 * multiplier;
-      else if (
-        typeof value === "number" ||
-        typeof value === "boolean" ||
-        typeof value === "bigint"
-      )
-        bytes += 8 * multiplier;
-      else if (value && typeof value === "object") {
-        const raw = this.ports.unwrap?.(value) ?? value;
-        const previous = visited.get(raw) ?? 0;
-        if (previous >= multiplier) continue;
-        const detailed =
-          !Array.isArray(raw) &&
-          "detail_loaded" in raw &&
-          raw.detail_loaded === true &&
-          "type" in raw &&
-          ["tool", "reasoning", "patch", "compaction"].includes(
-            String(raw.type),
-          );
-        const effective = detailed ? multiplier * 2 : multiplier;
-        visited.set(raw, effective);
-        if (Array.isArray(raw)) {
-          bytes += (24 + raw.length * 8) * (effective - previous);
-          for (const item of raw)
-            stack.push({ value: item, multiplier: effective });
-        } else {
-          bytes += 32 * (effective - previous);
-          for (const [key, item] of Object.entries(raw)) {
-            bytes += (key.length * 2 + 8) * (effective - previous);
-            stack.push({ value: item, multiplier: effective });
-          }
-        }
+    for (let next = stack.pop(); next; next = stack.pop()) {
+      const { value, multiplier } = next;
+      if (typeof value !== "object" || value === null) {
+        bytes += scalarBytes(value) * multiplier;
+        continue;
       }
+      const raw = this.ports.unwrap?.(value) ?? value;
+      const previous = visited.get(raw) ?? 0;
+      if (previous >= multiplier) continue;
+      const effective = isLoadedDetail(raw) ? multiplier * 2 : multiplier;
+      visited.set(raw, effective);
+      bytes += containerBytes(raw) * (effective - previous);
+      for (const item of Object.values(raw))
+        stack.push({ value: item, multiplier: effective });
     }
     return bytes;
   }
