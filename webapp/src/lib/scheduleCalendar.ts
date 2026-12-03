@@ -156,7 +156,8 @@ function plannedOccurrences(task: ScheduledTask, start: Date, end: Date): Date[]
   return cronOccurrencesBetween(
     taskCronExpression(task),
     task.timezone_name,
-    { start, end },
+    start,
+    end,
     // The visible range bounds the search; a fixed cap drops dense schedules.
     Number.POSITIVE_INFINITY,
   )
