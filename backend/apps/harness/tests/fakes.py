@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from PIL import Image
+from typing_extensions import override
 
 from apps.harness.access.base import ExecResult, RunnerAccessorError, WorkspaceAccessor
 from apps.harness.access.file_types import DirEntry, FileContent
@@ -374,16 +375,16 @@ class FakeAccessor(WorkspaceAccessor):
         raise NotImplementedError("FakeAccessor does not support open_tcp")
 
 
-class MediaAccessor:
+class MediaAccessor(FakeAccessor):
     """Small accessor fake that records and bounds explicit reads."""
 
-    workspace_id = "workspace-test"
-
     def __init__(self, files: dict[str, bytes] | None = None) -> None:
+        super().__init__("workspace-test")
         self.files = files or {}
         self.reads: list[tuple[str, int | None]] = []
         self.no_follow_reads: list[tuple[str, int | None]] = []
 
+    @override
     async def read_file_no_follow(
         self, path: str, max_size: int | None = None
     ) -> FileContent:
@@ -391,6 +392,7 @@ class MediaAccessor:
         self.no_follow_reads.append((path, max_size))
         return await self.read_file(path, max_size=max_size)
 
+    @override
     async def read_file(self, path: str, max_size: int | None = None) -> FileContent:
         self.reads.append((path, max_size))
         if path not in self.files:

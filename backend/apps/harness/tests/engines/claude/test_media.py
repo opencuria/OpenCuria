@@ -137,7 +137,7 @@ def test_data_url_block_maps_image_and_pdf_to_anthropic_shapes() -> None:
     ],
 )
 def test_data_url_block_rejects_remote_unsupported_or_invalid_media(value: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="media type|valid base64 data URL"):
         data_url_block(value)
 
 

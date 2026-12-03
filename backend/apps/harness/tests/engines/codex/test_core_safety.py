@@ -269,7 +269,7 @@ def test_checkpoint_rejects_traversal_and_unrelated_artifacts(path):
     session = uuid.uuid4()
     record = snapshot(session)
     record["files"][0]["path"] = path
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unsafe Codex checkpoint path"):
         validate_snapshot(record, home_for(str(session)))
 
 
@@ -278,13 +278,13 @@ def test_checkpoint_rejects_corruption_duplicate_and_wrong_home():
     record = snapshot(session)
     bad = copy.deepcopy(record)
     bad["files"][0]["sha256"] = "wrong"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Corrupt or oversized"):
         validate_snapshot(bad, home_for(str(session)))
     bad = copy.deepcopy(record)
     bad["files"] *= 2
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unsafe Codex checkpoint path"):
         validate_snapshot(bad, home_for(str(session)))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="different managed home"):
         validate_snapshot(record, home_for(str(uuid.uuid4())))
 
 
@@ -395,7 +395,7 @@ async def test_tool_images_use_checked_inline_dynamic_content():
         "type": "inputImage",
         "imageUrl": "data:image/png;base64," + encoded,
     }
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="valid base64 data URL"):
         await dynamic_content(
             [{"type": "image_url", "image_url": {"url": "https://example.test/image"}}]
         )

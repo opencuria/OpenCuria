@@ -342,7 +342,7 @@ async def test_workflow_agents_get_own_general_scope_until_the_run_ends(
         "agent-two": ("aborted", "Workflow stopped"),
     }
     assert "workflow-call" not in engine._workflow_runs
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unknown Claude subagent type"):
         bridge.scope(engine, {"agent_id": "agent-two"})
 
 

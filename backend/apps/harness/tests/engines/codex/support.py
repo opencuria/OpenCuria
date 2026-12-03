@@ -10,7 +10,8 @@ import os
 import shutil
 import signal
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, TypedDict, Unpack
 
@@ -365,10 +366,9 @@ class FixtureOptions(TypedDict, total=False):
     #: Code-mode input instead of JSON arguments.
     code: str
     namespace: str
-    evaluator: PermissionEvaluator
+    evaluator: PermissionEvaluator | None
     resume: bool
     resume_modes: Sequence[tuple[str, str]]
-    cancel_on_native: bool
     fail_checkpoint: bool
     fixture_files: dict[str, bytes]
     skills: Sequence[str]
@@ -380,10 +380,10 @@ class FixtureOptions(TypedDict, total=False):
     request_hook: Callable[[dict[str, Any]], Awaitable[None]]
 
 
-#: result (None when cancelled), events, accessor, model requests, permission
-#: requests and the bound engine state of one fixture run.
+#: result, events, accessor, model requests, permission requests and the bound
+#: engine state of one fixture run.
 FixtureResult = tuple[
-    RunResult | None,
+    RunResult,
     list[dict[str, Any]],
     LocalAccessor,
     list[dict[str, Any]],
@@ -496,6 +496,7 @@ class _FixtureRun:
         self.events: list[dict[str, Any]] = []
         self.permissions: list[dict[str, Any]] = []
         self.external = ""
+        self.cancel_on_native = False
         self.owner: asyncio.Task[RunResult] | None = None
         self.session = str(uuid.uuid4())
         self.auth = CodexAuthConfiguration(
@@ -512,7 +513,7 @@ class _FixtureRun:
     async def emit(self, event: dict[str, Any]) -> None:
         self.events.append(event)
         if (
-            self.options.get("cancel_on_native")
+            self.cancel_on_native
             and event.get("type") == "tool_started"
             and event.get("tool") == "bash"
             and self.owner is not None
@@ -546,27 +547,41 @@ class _FixtureRun:
             history=history,
         )
 
-    async def first(self) -> RunResult | None:
+    def _start(self) -> tuple[CodexEngine, asyncio.Task[RunResult]]:
         options = self.options
         engine = self.engine(options.get("registry") or extension_registry())
         run_options = self.run_options(options.get("history", []))
         run_options.steering = options.get("steering")
-        mode = options.get("mode", "build")
         self.owner = asyncio.create_task(
             engine.run(
                 options.get("prompt", DEFAULT_PROMPT),
                 options.get("agent", "build"),
                 "openrouter/test/model",
-                mode,
+                options.get("mode", "build"),
                 run_options,
             )
         )
-        if not options.get("cancel_on_native"):
-            return await asyncio.wait_for(self.owner, 35)
+        return engine, self.owner
+
+    async def first(self) -> RunResult:
+        _, owner = self._start()
+        return await asyncio.wait_for(owner, 35)
+
+    async def cancelled(self) -> None:
+        """Run until the first native shell call starts, then stop the run."""
+        self.cancel_on_native = True
+        engine, owner = self._start()
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(self.owner, 35)
+            await asyncio.wait_for(owner, 35)
         self._assert_cancelled_checkpoint(engine)
-        return None
+
+    def resumes(self) -> Sequence[tuple[str, str]]:
+        """Return the (agent, mode) of every cold resume after the first run."""
+        if self.options.get("resume"):
+            return [
+                (self.options.get("agent", "build"), self.options.get("mode", "build"))
+            ]
+        return self.options.get("resume_modes", ())
 
     def _assert_cancelled_checkpoint(self, engine: CodexEngine) -> None:
         # The owner lease was released: every Codex process tree is gone.
@@ -604,31 +619,55 @@ DEFAULT_PROMPT = "Local test only."
 RESUME_PROMPT = "Continue the local conversation."
 
 
-async def fixture_run(
-    tmp_path: Path, **options: Unpack[FixtureOptions]
-) -> FixtureResult:
-    """Run the pinned Codex runtime against a local workspace and fake model."""
+@asynccontextmanager
+async def _fixture(
+    tmp_path: Path, options: FixtureOptions
+) -> AsyncGenerator[tuple[_FakeModel, _FixtureRun]]:
+    """Serve the fake model and a local workspace; stop both afterwards."""
     if not await asyncio.to_thread(PINNED.exists):
         pytest.skip("Pinned Codex binary unavailable; set OPENCURIA_TEST_CODEX_BINARY")
     model = _FakeModel(options)
     runner, port = await model.serve()
     accessor = LocalAccessor(tmp_path / "workspace")
-    for path, content in options.get("fixture_files", {}).items():
-        await accessor.write_file("/workspace/" + path, content)
-    run = _FixtureRun(accessor, port, options)
     try:
-        result = await run.first()
-        if result is not None:
-            agent, mode = options.get("agent", "build"), options.get("mode", "build")
-            resumes = [(agent, mode)] if options.get("resume") else []
-            for next_agent, next_mode in resumes or options.get("resume_modes", ()):
-                result = await run.resume(next_agent, next_mode)
-        return result, run.events, accessor, model.requests, run.permissions, run.state
+        for path, content in options.get("fixture_files", {}).items():
+            await accessor.write_file("/workspace/" + path, content)
+        yield model, _FixtureRun(accessor, port, options)
     finally:
         for stream in accessor.streams:
             if stream.process.returncode is None:
                 await stream.aclose()
         await runner.cleanup()
+
+
+async def fixture_run(
+    tmp_path: Path, **options: Unpack[FixtureOptions]
+) -> FixtureResult:
+    """Run the pinned Codex runtime against a local workspace and fake model."""
+    async with _fixture(tmp_path, options) as (model, run):
+        result = await run.first()
+        for agent, mode in run.resumes():
+            result = await run.resume(agent, mode)
+        return (
+            result,
+            run.events,
+            run.accessor,
+            model.requests,
+            run.permissions,
+            run.state,
+        )
+
+
+async def fixture_cancelled_run(
+    tmp_path: Path, **options: Unpack[FixtureOptions]
+) -> tuple[list[dict[str, Any]], LocalAccessor, dict[str, Any]]:
+    """Stop a fixture run once its first native shell call started.
+
+    Returns the events, the accessor and the bound engine state.
+    """
+    async with _fixture(tmp_path, options) as (_model, run):
+        await run.cancelled()
+        return run.events, run.accessor, run.state
 
 
 class QueueStream:

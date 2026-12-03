@@ -51,7 +51,9 @@ def test_pinned_default_and_per_model_ultra_allowlist():
         "openai-compatible/test",
         "chatgpt/invented",
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError, match="Codex model must use|Unsupported Codex ChatGPT model"
+        ):
             normalize_codex_model(model)
 
 
@@ -98,7 +100,10 @@ def test_create_setters_and_direct_run_reject_provider_switch(codex_setup):
         "openai-compatible/test",
         "chatgpt/invented",
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError,
+            match="provider cannot be changed|Codex model must use|Unsupported Codex",
+        ):
             data.service.session_settings.set_model(session.id, invalid)
     # Direct mutation followed by admission cannot bypass immutable state binding.
     session.model = "openrouter/openai/test"

@@ -13,6 +13,7 @@ from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolErro
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tests.engines.codex.support import (
     QueueStream,
+    fixture_cancelled_run,
     fixture_run,
     no_server_requests,
 )
@@ -195,11 +196,10 @@ async def test_real_codex_code_mode_script_failure_is_returned(tmp_path: Path) -
 async def test_real_codex_cancel_interrupts_then_releases_process(
     tmp_path, fail_checkpoint
 ):
-    _, _events, accessor, _, _, state = await fixture_run(
+    _events, accessor, state = await fixture_cancelled_run(
         tmp_path,
         tool="exec_command",
         args={"cmd": "sleep 30", "yield_time_ms": 1000},
-        cancel_on_native=True,
         fail_checkpoint=fail_checkpoint,
     )
     assert "release" in accessor.actions

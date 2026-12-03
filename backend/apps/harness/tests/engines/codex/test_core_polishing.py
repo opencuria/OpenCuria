@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from typing_extensions import override
 
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
@@ -289,7 +290,7 @@ def test_repository_checkpoint_rollback_closing_and_missing_generation(
         async_to_sync(store.load)(external, home_for(str(session.id)))["generation"]
         == generation
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="badly formed hexadecimal UUID string"):
         HarnessEngineRepository.replace_owned_checkpoint(
             session.id,
             run_id=run.id,
@@ -341,23 +342,31 @@ async def test_changed_registry_resumes_with_the_thread_tool_set() -> None:
 
 async def test_pdf_workspace_read_is_authorized_and_no_follow() -> None:
     """Codex PDF references use the same checked workspace loader as images."""
+    from apps.harness.access.file_types import FileContent
     from apps.harness.tests.fakes import MediaAccessor
 
-    accessor = MediaAccessor({"/workspace/local.pdf": pdf_bytes()})
+    class NoFollowOnly(MediaAccessor):
+        """Any accidental ordinary read fails this test."""
+
+        @override
+        async def read_file_no_follow(
+            self, path: str, max_size: int | None = None
+        ) -> FileContent:
+            return await super().read_file(path, max_size)
+
+        @override
+        async def read_file(
+            self, path: str, max_size: int | None = None
+        ) -> FileContent:
+            raise AssertionError("ordinary read must not be used")
+
+    accessor = NoFollowOnly({"/workspace/local.pdf": pdf_bytes()})
     authorized = []
 
     async def authorize(path: str) -> bool:
         authorized.append(path)
         return True
 
-    async def unsafe_read(*args, **kwargs):
-        raise AssertionError("ordinary read must not be used")
-
-    # Existing fake's no-follow delegates to read_file; retain the bound fake
-    # implementation explicitly so any accidental normal read fails this test.
-    checked_read = accessor.read_file
-    accessor.read_file_no_follow = checked_read
-    accessor.read_file = unsafe_read
     content = await media.user_input(
         "Read @file:/workspace/local.pdf",
         accessor=accessor,
@@ -373,8 +382,15 @@ async def test_explore_never_exposes_duplicate_managed_bash() -> None:
     """Even a forced allowed name cannot execute duplicate managed shell tools."""
     from apps.harness.access.base import ExecResult
 
-    class ReadAccessor:
-        async def exec_wait(self, command, **kwargs):
+    class ReadAccessor(FakeAccessor):
+        @override
+        async def exec_wait(
+            self,
+            command: list[str] | str,
+            workdir: str = "/workspace",
+            env: dict[str, str] | None = None,
+            timeout: float | None = None,
+        ) -> ExecResult:
             assert command == "ls /workspace"
             return ExecResult(exit_code=0, stdout="source.py\n", stderr="")
 

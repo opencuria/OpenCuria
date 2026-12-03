@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -11,6 +10,7 @@ from asgiref.sync import sync_to_async
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage
 from apps.harness.tests.engines.codex.support import create_codex_session
+from apps.harness.tests.fakes import FakeAccessor
 from apps.harness.tools.base import ToolContext, ToolError
 from apps.harness.tools.subagents import TaskArgs
 from apps.plugins.services.skills import PluginSkillService
@@ -94,7 +94,7 @@ async def test_managed_task_rejects_provider_switch(
     ctx = ToolContext(
         session_id=str(parent.id),
         workspace_id=str(parent.workspace_id),
-        accessor=SimpleNamespace(),
+        accessor=FakeAccessor(),
         model=parent.model,
         depth=0,
         max_depth=2,
@@ -181,7 +181,7 @@ async def test_managed_task_happy_path_keeps_codex_owner_skills_and_snapshot(
     ctx = ToolContext(
         session_id=str(parent.id),
         workspace_id=str(parent.workspace_id),
-        accessor=SimpleNamespace(),
+        accessor=FakeAccessor(),
         model=parent.model,
         depth=0,
         max_depth=2,
