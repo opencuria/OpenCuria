@@ -11,15 +11,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import * as workspacesApi from '@/services/workspaces.api'
 import { buildDesktopStatus } from '@opencuria/chat-core/desktopViewer.fixtures'
 
-vi.mock('@/services/workspaces.api', () => ({
-  getDesktopStatus: vi.fn(),
-  startDesktop: vi.fn(),
-  stopDesktop: vi.fn(),
-  renewDesktop: vi.fn(),
-  takeDesktopControl: vi.fn(),
-  writeDesktopClipboard: vi.fn(),
-  readDesktopClipboard: vi.fn(),
-}))
+vi.mock('@/services/workspaces.api', () => import('./desktopApi.fixtures'))
 
 vi.mock('@/services/config', () => ({
   getConfig: () => ({ apiBaseUrl: '', wsBaseUrl: '' }),

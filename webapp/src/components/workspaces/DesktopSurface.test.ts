@@ -62,24 +62,8 @@ let sidebarHost: HTMLElement
 let modalHost: HTMLElement
 const wrappers: VueWrapper[] = []
 
-function setHostRect(
-  host: HTMLElement,
-  left: number,
-  top: number,
-  width: number,
-  height: number,
-): void {
-  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue({
-    x: left,
-    y: top,
-    left,
-    top,
-    right: left + width,
-    bottom: top + height,
-    width,
-    height,
-    toJSON: () => ({}),
-  })
+function setHostRect(host: HTMLElement, rect: DOMRect): void {
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(rect)
 }
 
 function mountSurface() {
@@ -123,8 +107,8 @@ describe('DesktopSurface', () => {
     sidebarHost = document.createElement('div')
     modalHost = document.createElement('div')
     document.body.append(sidebarHost, modalHost)
-    setHostRect(sidebarHost, 10, 20, 320, 240)
-    setHostRect(modalHost, 50, 60, 800, 450)
+    setHostRect(sidebarHost, new DOMRect(10, 20, 320, 240))
+    setHostRect(modalHost, new DOMRect(50, 60, 800, 450))
     sidebarDesktopHost.value = sidebarHost
     modalDesktopHost.value = modalHost
 

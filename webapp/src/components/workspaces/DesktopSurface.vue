@@ -10,8 +10,9 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch, toRef, nextTick } from 'vue'
 import type { CSSProperties } from 'vue'
 import { useDesktopStore } from '@/stores/desktop'
-import { useWorkspaceStore } from '@/stores/workspaces'
 import { useDesktopSession } from '@/composables/useDesktopSession'
+import { useFixedOverlayPlacement } from '@/composables/useFixedOverlayPlacement'
+import { useWorkspaceDesktopSize } from '@/composables/useWorkspaceDesktopSize'
 import { bindDesktopClipboard, createDesktopClipboardReader } from '@/lib/desktopClipboard'
 import * as workspacesApi from '@/services/workspaces.api'
 import { getConfig } from '@/services/config'
@@ -20,12 +21,13 @@ import { sidebarDesktopHost, modalDesktopHost } from '@/lib/desktopSurfaceHost'
 import {
   DESKTOP_CONNECTION_TIMEOUT_MS,
   buildDesktopViewerUrl,
-  workspaceDesktopSize,
   createDesktopReconnectBackoff,
   createPausableTimer,
   parseDesktopConnectionStatus,
 } from '@opencuria/chat-core/desktopSurface'
 import { isTrustedDesktopMessage } from '@/lib/desktopSurfaceRecovery'
+import { desktopPixels, fitDesktopScale } from './desktopScale'
+import { viewerScriptError } from './desktopViewerErrors'
 import { Button } from '@/components/ui/button'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { registerPointingDesktop } from '@/services/voicePointing'
@@ -33,7 +35,6 @@ import { registerPointingDesktop } from '@/services/voicePointing'
 const props = defineProps<{ workspaceId: string }>()
 
 const desktopStore = useDesktopStore()
-const workspaceStore = useWorkspaceStore()
 const {
   clipboardBusy,
   startDesktop,
@@ -53,22 +54,16 @@ let unregisterPointingDesktop = registerPointingDesktop(
   props.workspaceId,
   () => desktopIframeRef.value,
 )
-const viewportWidth = ref(0)
-const viewportHeight = ref(0)
 const iframeLoaded = ref(false)
 const viewerStatus = ref<'connecting' | 'connected' | 'disconnected'>('connecting')
 const recoveryError = ref(false)
-const surfaceStyle = ref<CSSProperties>({
-  position: 'fixed',
-  left: '-10000px',
-  top: '0',
-  width: '1px',
-  height: '1px',
+const placement = useFixedOverlayPlacement({
+  activeHost: () => (desktopStore.isOpen ? modalDesktopHost.value : sidebarDesktopHost.value),
+  surface: surfaceRef,
   zIndex: 'var(--z-desktop-surface)',
-  visibility: 'hidden',
-  pointerEvents: 'none',
 })
-let hostResizeObserver: ResizeObserver | null = null
+const { style: surfaceStyle, width: viewportWidth, height: viewportHeight } = placement
+const refreshHostBounds = placement.refresh
 let iframeKeydownCleanup: (() => void) | null = null
 let iframeErrorCleanup: (() => void) | null = null
 let iframeConnectionCleanup: (() => void) | null = null
@@ -78,35 +73,17 @@ const clipboardReader = createDesktopClipboardReader(
   async () => (await workspacesApi.readDesktopClipboard(props.workspaceId)).text,
 )
 
-const desktopSize = computed(() => {
-  const workspace =
-    workspaceStore.workspaces.find((entry) => entry.id === props.workspaceId) ??
-    (workspaceStore.activeWorkspace?.id === props.workspaceId
-      ? workspaceStore.activeWorkspace
-      : null)
-  return workspaceDesktopSize(workspace)
-})
+const desktopSize = useWorkspaceDesktopSize(() => props.workspaceId)
 
-const viewportScale = computed(() => {
-  if (viewportWidth.value <= 0 || viewportHeight.value <= 0) return 1
-  const fitScale = Math.min(
-    viewportWidth.value / Math.max(desktopSize.value.width, 1),
-    viewportHeight.value / Math.max(desktopSize.value.height, 1),
-  )
-  return Math.max(Math.min(fitScale, 1), 0.1)
-})
-
+const viewportScale = computed(() =>
+  fitDesktopScale({ width: viewportWidth.value, height: viewportHeight.value }, desktopSize.value),
+)
 const scaledFrameStyle = computed<CSSProperties>(() => ({
-  width: `${String(desktopSize.value.width)}px`,
-  height: `${String(desktopSize.value.height)}px`,
+  ...desktopPixels(desktopSize.value),
   transform: `scale(${String(viewportScale.value)})`,
   transformOrigin: 'center center',
 }))
-
-const scaledIframeStyle = computed<CSSProperties>(() => ({
-  width: `${String(desktopSize.value.width)}px`,
-  height: `${String(desktopSize.value.height)}px`,
-}))
+const scaledIframeStyle = computed(() => desktopPixels(desktopSize.value))
 
 const viewerKey = computed(
   () => `${String(desktopStore.proxyUrl)}:${String(desktopStore.viewerGeneration)}`,
@@ -163,94 +140,23 @@ function bindDesktopIframeListeners(): void {
       !desktopStore.computerUseActive,
     blocked: () => desktopStore.computerUseActive || clipboardBusy.value,
     copy: (context) => {
-      void copyFromVmClipboard({ context, fallback: 'none', loadText: clipboardReader.read })
+      void copyFromVmClipboard({
+        context,
+        fallback: 'none',
+        loadText: () => clipboardReader.read(),
+      })
     },
     paste: pasteToVmClipboard,
     copySelectionDuringGesture,
   })
 
   const onFrameError = (event: ErrorEvent) => {
-    // Never log the raw message or URL: either may contain the desktop ticket.
-    // Script basename and coordinates identify parser failures without secrets.
-    let script = '[unknown]'
-    try {
-      const pathname = new URL(event.filename).pathname
-      const match = pathname.match(/\/(?:dist|vendor|core|app)\/([\w.~-]+\.js)$/)
-      if (match) script = match[0].slice(1)
-    } catch {
-      // Inline and blob scripts have no safe vendor pathname.
-    }
-    console.error('Desktop viewer script error', {
-      kind: event.error instanceof SyntaxError ? 'SyntaxError' : 'JavaScriptError',
-      script,
-      line: Number.isFinite(event.lineno) ? event.lineno : 0,
-      column: Number.isFinite(event.colno) ? event.colno : 0,
-    })
+    console.error('Desktop viewer script error', viewerScriptError(event))
   }
   win.addEventListener('error', onFrameError)
   iframeErrorCleanup = () => {
     win.removeEventListener('error', onFrameError)
   }
-}
-
-// --- Fixed placement over the active viewport, without moving the iframe ---
-
-function activeHost(): HTMLElement | null {
-  return desktopStore.isOpen ? modalDesktopHost.value : sidebarDesktopHost.value
-}
-
-function refreshHostBounds(): void {
-  hostResizeObserver?.disconnect()
-  hostResizeObserver = null
-  const host = activeHost()
-  if (!host || !surfaceRef.value) {
-    viewportWidth.value = 0
-    viewportHeight.value = 0
-    surfaceStyle.value = {
-      ...surfaceStyle.value,
-      left: '-10000px',
-      visibility: 'hidden',
-      pointerEvents: 'none',
-    }
-    return
-  }
-
-  const update = () => {
-    if (activeHost() !== host || !surfaceRef.value) return
-    const rect = host.getBoundingClientRect()
-    const style = window.getComputedStyle(host)
-    const intersectsViewport =
-      rect.right > 0 &&
-      rect.bottom > 0 &&
-      rect.left < window.innerWidth &&
-      rect.top < window.innerHeight
-    const visible =
-      style.display !== 'none' &&
-      style.visibility !== 'hidden' &&
-      rect.width > 0 &&
-      rect.height > 0 &&
-      intersectsViewport
-    viewportWidth.value = visible ? rect.width : 0
-    viewportHeight.value = visible ? rect.height : 0
-    surfaceStyle.value = {
-      position: 'fixed',
-      left: `${String(rect.left)}px`,
-      top: `${String(rect.top)}px`,
-      width: `${String(rect.width)}px`,
-      height: `${String(rect.height)}px`,
-      zIndex: 'var(--z-desktop-surface)',
-      visibility: visible ? 'visible' : 'hidden',
-      pointerEvents: visible ? 'auto' : 'none',
-    }
-  }
-
-  update()
-  hostResizeObserver = new ResizeObserver(update)
-  hostResizeObserver.observe(host)
-}
-
-function onViewportChange(): void {
-  refreshHostBounds()
 }
 
 // --- KasmVNC status, recovery and page visibility ---
@@ -281,6 +187,10 @@ const reconnectBackoff = createDesktopReconnectBackoff(
   },
 )
 
+function isDisposed(): boolean {
+  return disposed
+}
+
 async function reconnectViewer(): Promise<void> {
   if (disposed || recoveryPending) return
   recoveryPending = true
@@ -289,7 +199,8 @@ async function reconnectViewer(): Promise<void> {
     await handleReconnect()
   } finally {
     recoveryPending = false
-    if (!disposed && viewerStatus.value !== 'connected') startConnectionTimeout()
+    // The surface may unmount while the reconnect is in flight.
+    if (!isDisposed() && viewerStatus.value !== 'connected') startConnectionTimeout()
   }
 }
 
@@ -414,10 +325,8 @@ onMounted(() => {
   setupSocketListeners()
   if (desktopStore.isOpen) void startDesktop()
   window.addEventListener('message', handleWindowMessage)
-  window.addEventListener('resize', onViewportChange)
-  window.addEventListener('scroll', onViewportChange, true)
   document.addEventListener('visibilitychange', onVisibilityChange)
-  refreshHostBounds()
+  placement.start()
 })
 
 onBeforeUnmount(() => {
@@ -426,14 +335,11 @@ onBeforeUnmount(() => {
   clearIframeConnectionObserver()
   void stopDesktopIfActive(props.workspaceId)
   cleanupSocketListeners()
-  hostResizeObserver?.disconnect()
-  hostResizeObserver = null
+  placement.stop()
   clearIframeListeners()
   connectionTimeout.cancel()
   reconnectBackoff.reset()
   window.removeEventListener('message', handleWindowMessage)
-  window.removeEventListener('resize', onViewportChange)
-  window.removeEventListener('scroll', onViewportChange, true)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 

@@ -14,6 +14,7 @@ import { useDesktopSession } from '@/composables/useDesktopSession'
 import { sidebarDesktopHost } from '@/lib/desktopSurfaceHost'
 import { Button } from '@/components/ui/button'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+import DesktopConnectionDot from './DesktopConnectionDot.vue'
 import DesktopTakeControl from './DesktopTakeControl.vue'
 import { Monitor, Maximize2, RefreshCw, Square } from '@lucide/vue'
 
@@ -46,16 +47,7 @@ function setSidebarHost(el: Element | ComponentPublicInstance | null): void {
     <div class="flex shrink-0 items-center justify-between border-b border-border px-3 py-1.5">
       <div class="flex items-center gap-2">
         <span class="text-xs font-medium text-foreground">Live view</span>
-        <span
-          v-if="desktopStore.isConnected"
-          class="inline-block h-1.5 w-1.5 rounded-full bg-success"
-          title="Connected"
-        />
-        <span
-          v-else-if="desktopStore.isConnecting"
-          class="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-warning"
-          title="Connecting…"
-        />
+        <DesktopConnectionDot />
       </div>
       <div class="flex items-center gap-1">
         <DesktopTakeControl :busy="takeControlBusy" @take-control="takeControl" />
