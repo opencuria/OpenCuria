@@ -64,7 +64,7 @@ class ClaudeToolHooks:
         wire = str(hook_input.get("tool_name") or "")
         managed = managed_wire_name(wire)
         source = managed if managed is not None else wire
-        registry_source = engine._wire_to_registry.get(source, source)
+        registry_source = engine.wire_to_registry.get(source, source)
         is_mcp = managed is not None
         policy_source = registry_source if is_mcp else source
         arguments = hook_input.get("tool_input")
@@ -75,7 +75,7 @@ class ClaudeToolHooks:
         except ValueError:
             if call_id:
                 bridge.discard_mcp_call(call_id)
-                await engine._finish_tool_error(
+                await engine.finish_tool_error(
                     call_id,
                     "Unmapped Claude subagent identity",
                     parent_id=None,
@@ -85,12 +85,12 @@ class ClaudeToolHooks:
             return bridge.hook_decision("deny", "Missing OpenCuria tool call id")
         # Keep stream order: text and reasoning streamed before this call
         # must be projected before any of its tool events.
-        await engine._await_tool_projection(call_id, parent)
+        await engine.await_tool_projection(call_id, parent)
         is_task_call = source in {"Task", "Agent"}
         decision, event_tool, _action, title = bridge.decide(
             policy_source, arguments, agent=agent, depth=depth
         )
-        safe_action = redact_action(_action, engine._event_secrets())
+        safe_action = redact_action(_action, engine.event_secrets())
         permission_action = bridge.action_scope(
             policy_source, arguments, display_action=safe_action
         )
@@ -108,7 +108,7 @@ class ClaudeToolHooks:
             decision = DENY
         if not is_mcp and source == "Skill":
             skill = str(arguments.get("skill", "") or "")
-            if agent.name == "explore" or skill not in engine._managed_skill_names:
+            if agent.name == "explore" or skill not in engine.managed_skill_names:
                 decision = DENY
         if not is_mcp and source in {"ExitPlanMode", "AskUserQuestion"}:
             decision = DENY
@@ -118,15 +118,15 @@ class ClaudeToolHooks:
             )
             if gated is not None:
                 decision, _action, title = gated
-                safe_action = redact_action(_action, engine._event_secrets())
+                safe_action = redact_action(_action, engine.event_secrets())
                 permission_action = permission_scope(_action, safe_action)
-        if call_id not in engine._tool_events or call_id in engine._early_queued_calls:
-            early_queued = call_id in engine._early_queued_calls
-            await engine._flush_stream_redactors(parent=parent or "")
+        if call_id not in engine.tool_events or call_id in engine.early_queued_calls:
+            early_queued = call_id in engine.early_queued_calls
+            await engine.flush_stream_redactors(parent=parent or "")
             safe_args = redact_arguments(
-                engine._event_arguments(source, arguments), engine._event_secrets()
+                engine.event_arguments(source, arguments), engine.event_secrets()
             )
-            safe_title = redact_title(title, engine._event_secrets())
+            safe_title = redact_title(title, engine.event_secrets())
             state = {
                 "tool": event_tool,
                 "source_tool": wire,
@@ -135,9 +135,9 @@ class ClaudeToolHooks:
                 "event_arguments": safe_args,
                 "title": safe_title,
                 "step": (
-                    engine._step_states.setdefault(parent or "", StepState()).step
+                    engine.step_states.setdefault(parent or "", StepState()).step
                     if early_queued
-                    else await engine._start_new_step(parent)
+                    else await engine.start_new_step(parent)
                 ),
                 "parent_tool_use_id": parent,
                 "agent_name": agent.name,
@@ -148,12 +148,12 @@ class ClaudeToolHooks:
                 "permission_scope_is_opaque": is_permission_scope(permission_action),
                 "started": False,
             }
-            engine._tool_events[call_id] = state
-            engine._tool_arguments[call_id] = dict(arguments)
+            engine.tool_events[call_id] = state
+            engine.tool_arguments[call_id] = dict(arguments)
             if early_queued:
-                engine._early_queued_calls.discard(call_id)
+                engine.early_queued_calls.discard(call_id)
             if not early_queued:
-                await engine._publish(
+                await engine.publish(
                     {
                         "type": "tool_queued",
                         "step": state["step"],
@@ -169,17 +169,17 @@ class ClaudeToolHooks:
                     parent_tool_use_id=parent,
                 )
         if is_task_call and decision not in {DENY, ASK}:
-            engine._pending_task_tool_ids.add(call_id)
+            engine.pending_task_tool_ids.add(call_id)
         if decision == DENY:
-            engine._pending_task_tool_ids.discard(call_id)
-            engine._clear_native_snapshot(call_id)
+            engine.pending_task_tool_ids.discard(call_id)
+            engine.clear_native_snapshot(call_id)
             reason = (
                 "Read-only explore agents cannot use this tool"
                 if agent.name == "explore"
                 else "Denied by OpenCuria permissions"
             )
             bridge.discard_mcp_call(call_id)
-            await engine._finish_tool_error(call_id, reason, parent_id=parent)
+            await engine.finish_tool_error(call_id, reason, parent_id=parent)
             return bridge.hook_decision("deny", reason)
         if is_mcp and registry_source in bridge.tools:
             bridge.queue_mcp_call(
@@ -194,8 +194,8 @@ class ClaudeToolHooks:
             # allowed action does not become a new user approval prompt.
             return bridge.hook_decision("ask", "OpenCuria permission decision required")
         if not is_mcp and source in {"Write", "Edit"}:
-            await engine._native_pre_tool(call_id, source, arguments=arguments)
-        await engine._start_tool(call_id, parent_id=parent)
+            await engine.native_pre_tool(call_id, source, arguments=arguments)
+        await engine.start_tool(call_id, parent_id=parent)
         return bridge.hook_decision("allow")
 
     async def post_tool_use(
@@ -203,21 +203,21 @@ class ClaudeToolHooks:
     ) -> dict[str, Any]:
         bridge, engine = self.bridge, self.engine
         call_id = str(tool_use_id or hook_input.get("tool_use_id") or "")
-        state = engine._tool_events.get(call_id)
+        state = engine.tool_events.get(call_id)
         if state is None:
             return {}
-        engine._pending_task_tool_ids.discard(call_id)
-        result = engine._tool_results.pop(call_id, None)
+        engine.pending_task_tool_ids.discard(call_id)
+        result = engine.tool_results.pop(call_id, None)
         output = ClaudeEventNormalizer.tool_output(
             result.output if result is not None else hook_input.get("tool_response")
         )
         bridge.discard_mcp_call(call_id)
         if result is not None and result.metadata.get("is_error"):
-            await engine._finish_tool_error(
+            await engine.finish_tool_error(
                 call_id, output, parent_id=state.get("parent_tool_use_id")
             )
             return {}
-        await engine._finish_tool_completed(
+        await engine.finish_tool_completed(
             call_id,
             output,
             parent_id=state.get("parent_tool_use_id"),
@@ -230,7 +230,7 @@ class ClaudeToolHooks:
             ),
         )
         if state.get("tool") == "todowrite":
-            await engine._send_todos(state.get("parent_tool_use_id"))
+            await engine.send_todos(state.get("parent_tool_use_id"))
         return {}
 
     async def post_tool_failure(
@@ -238,16 +238,16 @@ class ClaudeToolHooks:
     ) -> dict[str, Any]:
         bridge, engine = self.bridge, self.engine
         call_id = str(tool_use_id or hook_input.get("tool_use_id") or "")
-        state = engine._tool_events.get(call_id)
+        state = engine.tool_events.get(call_id)
         if state is None:
             return {}
-        engine._pending_task_tool_ids.discard(call_id)
+        engine.pending_task_tool_ids.discard(call_id)
         bridge.discard_mcp_call(call_id)
         error = redact_action(
             str(hook_input.get("error") or "Claude tool failed"),
-            engine._event_secrets(),
+            engine.event_secrets(),
         )
-        await engine._finish_tool_error(
+        await engine.finish_tool_error(
             call_id, error, parent_id=state.get("parent_tool_use_id")
         )
         return {}
@@ -261,21 +261,21 @@ class ClaudeToolHooks:
             # Workflow agents have no Task call; never guess one for them.
             await engine.start_workflow_agent(agent_id)
             return {}
-        parent_tool = str(tool_use_id or engine._agent_parent_tool.get(agent_id) or "")
-        if not parent_tool and len(engine._pending_task_tool_ids) == 1:
-            candidate = next(iter(engine._pending_task_tool_ids))
-            if candidate in engine._tool_events:
+        parent_tool = str(tool_use_id or engine.agent_parent_tool.get(agent_id) or "")
+        if not parent_tool and len(engine.pending_task_tool_ids) == 1:
+            candidate = next(iter(engine.pending_task_tool_ids))
+            if candidate in engine.tool_events:
                 parent_tool = candidate
             else:
-                engine._pending_task_tool_ids.discard(candidate)
-        elif not parent_tool and len(engine._pending_task_tool_ids) > 1:
+                engine.pending_task_tool_ids.discard(candidate)
+        elif not parent_tool and len(engine.pending_task_tool_ids) > 1:
             # Retire every ambiguous task callback without guessing which
             # child belongs to which parent tool invocation.
-            for call_id in tuple(engine._pending_task_tool_ids):
-                engine._pending_task_tool_ids.discard(call_id)
-                state = engine._tool_events.get(call_id)
+            for call_id in tuple(engine.pending_task_tool_ids):
+                engine.pending_task_tool_ids.discard(call_id)
+                state = engine.tool_events.get(call_id)
                 if state is not None:
-                    await engine._finish_tool_error(
+                    await engine.finish_tool_error(
                         call_id,
                         "Subagent task correlation is ambiguous",
                         parent_id=state.get("parent_tool_use_id"),
@@ -296,5 +296,5 @@ class ClaudeToolHooks:
         engine = self.engine
         agent_id = str(hook_input.get("agent_id") or "")
         if agent_id:
-            engine._stopped_subagents.add(agent_id)
+            engine.stopped_subagents.add(agent_id)
         return {}

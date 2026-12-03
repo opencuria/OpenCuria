@@ -65,7 +65,7 @@ async def test_mcp_ask_uses_registry_identity_raw_args_and_exact_concurrent_call
             {"tool_name": wire, "tool_input": arguments}, call_id, None
         )
         assert hook_result["hookSpecificOutput"]["permissionDecision"] == "ask"
-        assert engine._tool_arguments[call_id] == arguments
+        assert engine.tool_arguments[call_id] == arguments
         result = await bridge.can_use_tool(
             engine,
             wire,
@@ -160,7 +160,7 @@ async def test_default_allowed_tools_skip_callbacks_and_registered_mcp_dispatche
             }
         ]
     )[0]
-    engine._wire_to_registry[tool.original_name] = tool.name
+    engine.wire_to_registry[tool.original_name] = tool.name
     hook = pre_hook(bridge, engine)
     allowed = await hook({"tool_name": wire, "tool_input": args}, "default-mcp", None)
     assert allowed["hookSpecificOutput"]["permissionDecision"] == "allow"

@@ -23,9 +23,9 @@ log = structlog.get_logger(__name__)
 class ClaudeStreamProjection:
     """Step, usage and stream-text events of :class:`ClaudeEngine`."""
 
-    async def _start_new_step(self, parent_tool_use_id: str | None = None) -> int:
+    async def start_new_step(self, parent_tool_use_id: str | None = None) -> int:
         scope = parent_tool_use_id or ""
-        state = self._step_states.setdefault(scope, StepState())
+        state = self.step_states.setdefault(scope, StepState())
         if state.started:
             if state.active_calls or not state.awaiting_next_step:
                 return state.step
@@ -37,7 +37,7 @@ class ClaudeStreamProjection:
         state.awaiting_next_step = False
         if not parent_tool_use_id:
             self._steps = max(self._steps, state.step)
-        await self._publish(
+        await self.publish(
             {"type": "step_start", "step": state.step},
             parent_tool_use_id=parent_tool_use_id,
         )
@@ -50,11 +50,11 @@ class ClaudeStreamProjection:
         *,
         flush_redactors: bool = True,
     ) -> None:
-        state = self._step_states.get(scope)
+        state = self.step_states.get(scope)
         if state is None or not state.started:
             return
         if flush_redactors:
-            await self._flush_stream_redactors(parent=scope)
+            await self.flush_stream_redactors(parent=scope)
         if usage is None:
             usage = state.usage_by_message.get(state.current_message_id, Usage())
         finished_step = state.step
@@ -64,7 +64,7 @@ class ClaudeStreamProjection:
         state.started = False
         state.awaiting_next_step = False
         state.finished_usage = state.finished_usage.merge(finished_usage)
-        await self._publish(
+        await self.publish(
             {
                 "type": "step_finish",
                 "step": finished_step,
@@ -99,13 +99,13 @@ class ClaudeStreamProjection:
 
     async def _begin_message_turn(self, parent: str, message_id: str) -> StepState:
         """Give each API message its own step within its root/child scope."""
-        state = self._step_states.setdefault(parent, StepState())
+        state = self.step_states.setdefault(parent, StepState())
         if message_id and state.current_message_id != message_id:
             if state.current_message_id and state.started:
                 await self._finish_step(parent)
             state.current_message_id = message_id
         if not state.started:
-            await self._start_new_step(parent or None)
+            await self.start_new_step(parent or None)
         return state
 
     def _stream_key(
@@ -128,7 +128,7 @@ class ClaudeStreamProjection:
             self._root_text.append(text)
         else:
             self._root_reasoning.append(text)
-        await self._publish(
+        await self.publish(
             {"type": "part_updated", "step": state.step, "delta": {field_name: text}},
             parent_tool_use_id=parent or None,
         )
@@ -139,9 +139,9 @@ class ClaudeStreamProjection:
         if redactor is None:
             return
         parent, _session, _index, field_name = key
-        state = self._step_states.setdefault(parent, StepState())
+        state = self.step_states.setdefault(parent, StepState())
         if not state.started:
-            await self._start_new_step(parent or None)
+            await self.start_new_step(parent or None)
         await self._emit_stream_text(
             parent=parent,
             state=state,
@@ -150,7 +150,7 @@ class ClaudeStreamProjection:
         )
         self._pending_stream_text.pop(key, None)
 
-    async def _flush_stream_redactors(self, *, parent: str | None = None) -> None:
+    async def flush_stream_redactors(self, *, parent: str | None = None) -> None:
         """Flush content-block tails before tools, step finishes, or final output."""
         for key in list(self._stream_redactors):
             key_parent = key[0]
@@ -163,7 +163,7 @@ class ClaudeStreamProjection:
         if not raw:
             return
         parent = message.parent_tool_use_id or ""
-        state = self._step_states.setdefault(parent, StepState())
+        state = self.step_states.setdefault(parent, StepState())
         state.streams_partials = True
         event_type = str(raw.get("type") or "")
 
@@ -175,7 +175,7 @@ class ClaudeStreamProjection:
                 else ""
             )
             if api_message_id and api_message_id != state.current_message_id:
-                await self._flush_stream_redactors(parent=parent)
+                await self.flush_stream_redactors(parent=parent)
                 state = await self._begin_message_turn(parent, api_message_id)
             snapshot = ClaudeEventNormalizer.stream_usage(message)
             if snapshot is not None:
@@ -245,7 +245,7 @@ class ClaudeStreamProjection:
         if not message_id:
             return
         if not state.started:
-            await self._start_new_step(parent or None)
+            await self.start_new_step(parent or None)
         if slot == "text":
             state.current_message_id = message_id
         block_kind = "text" if slot == "text" else "thinking"
@@ -257,7 +257,7 @@ class ClaudeStreamProjection:
         state.streamed[streamed_key] = state.streamed.get(streamed_key, "") + text
         key = self._stream_key(parent, message_id, index, field_name)
         redactor = self._stream_redactors.setdefault(
-            key, StreamingRedactor(self._event_secrets())
+            key, StreamingRedactor(self.event_secrets())
         )
         previous_pending = redactor.pending_text
         previous_combined = self._pending_stream_text.get(key, "")
@@ -277,7 +277,7 @@ class ClaudeStreamProjection:
     async def _emit_assistant(self, message: AssistantMessage) -> None:
         """Emit only content not already streamed for this API message."""
         parent, blocks = message.parent_tool_use_id or "", message.content
-        state = self._step_states.setdefault(parent, StepState())
+        state = self.step_states.setdefault(parent, StepState())
         message_id = message.message_id or message.uuid or ""
         tool_call_ids = [
             str(getattr(block, "id", "") or "")
@@ -291,7 +291,7 @@ class ClaudeStreamProjection:
         if message_id:
             state = await self._begin_message_turn(parent, message_id)
         elif not state.started:
-            await self._start_new_step(parent or None)
+            await self.start_new_step(parent or None)
         state.current_message_id = message_id or state.current_message_id
         self._record_message_usage(state, message_id, message.usage)
         blocks_by_index = dict(enumerate(blocks))
@@ -364,7 +364,7 @@ class ClaudeStreamProjection:
                         parent=parent,
                         state=state,
                         field_name=field_name,
-                        text=redact_text(full_text, self._event_secrets()),
+                        text=redact_text(full_text, self.event_secrets()),
                     )
             state.streamed[streamed_key] = full_text
             if message_id:
@@ -408,12 +408,12 @@ class ClaudeStreamProjection:
 
     async def _flush_open_steps(self, usage: Usage) -> None:
         """Finish open scopes and reconcile cumulative result usage once."""
-        for scope, state in list(self._step_states.items()):
+        for scope, state in list(self.step_states.items()):
             if scope and state.started:
                 await self._finish_step(scope)
-        root = self._step_states.get("")
+        root = self.step_states.get("")
         child_usage = Usage()
-        for scope, state in self._step_states.items():
+        for scope, state in self.step_states.items():
             if scope:
                 child_usage = child_usage.merge(state.finished_usage)
         local_usage = (

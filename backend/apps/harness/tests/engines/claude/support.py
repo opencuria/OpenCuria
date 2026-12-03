@@ -701,7 +701,7 @@ def bridge_case(
     engine._agent = definition
     engine._bridge = bridge
     engine._mode = mode
-    engine._managed_skill_names = {"selected-skill"}
+    engine.managed_skill_names = {"selected-skill"}
     return engine, bridge, options, events
 
 

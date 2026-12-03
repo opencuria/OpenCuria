@@ -25,24 +25,24 @@ TOOL_PROJECTION_TIMEOUT_S = 5.0
 class ClaudeToolProjection:
     """Tool, subtask and todo events of :class:`ClaudeEngine`."""
 
-    async def _start_tool(self, call_id: str, *, parent_id: str | None) -> None:
-        state = self._tool_events.get(call_id)
+    async def start_tool(self, call_id: str, *, parent_id: str | None) -> None:
+        state = self.tool_events.get(call_id)
         if state is None or state.get("started"):
             return
-        await self._flush_stream_redactors(parent=parent_id or "")
+        await self.flush_stream_redactors(parent=parent_id or "")
         state["started"] = True
-        self._step_states.setdefault(parent_id or "", StepState()).active_calls.add(
+        self.step_states.setdefault(parent_id or "", StepState()).active_calls.add(
             call_id
         )
         if state.get("source_tool") == "Workflow" and not parent_id:
             # Authorized and executing: its background agents may be admitted.
             self._workflow_runs[call_id] = WorkflowRun(
                 label=redact_text(
-                    workflow_label(self._tool_arguments.get(call_id, {})),
-                    self._event_secrets(),
+                    workflow_label(self.tool_arguments.get(call_id, {})),
+                    self.event_secrets(),
                 )
             )
-        await self._publish(
+        await self.publish(
             {
                 "type": "tool_started",
                 "step": state["step"],
@@ -54,7 +54,7 @@ class ClaudeToolProjection:
             parent_tool_use_id=parent_id,
         )
 
-    async def _finish_tool_completed(
+    async def finish_tool_completed(
         self,
         call_id: str,
         output: str,
@@ -62,22 +62,22 @@ class ClaudeToolProjection:
         parent_id: str | None,
         attachments: list[dict[str, Any]] | None = None,
     ) -> None:
-        state = self._tool_events.pop(call_id, None)
-        self._early_queued_calls.discard(call_id)
-        self._tool_arguments.pop(call_id, None)
-        tool_result = self._tool_results.pop(call_id, None)
+        state = self.tool_events.pop(call_id, None)
+        self.early_queued_calls.discard(call_id)
+        self.tool_arguments.pop(call_id, None)
+        tool_result = self.tool_results.pop(call_id, None)
         if state is None:
             self._native_file_snapshots.pop(call_id, None)
             return
-        await self._flush_stream_redactors(parent=parent_id or "")
-        output = redact_text(output, self._event_secrets())
+        await self.flush_stream_redactors(parent=parent_id or "")
+        output = redact_text(output, self.event_secrets())
         scope = str(parent_id or state.get("parent_tool_use_id") or "")
-        step = self._step_states.setdefault(scope, StepState())
+        step = self.step_states.setdefault(scope, StepState())
         step.active_calls.discard(call_id)
         if step.started and not step.active_calls:
             step.awaiting_next_step = True
         safe_attachments = sanitize_mcp_attachments(attachments)
-        await self._publish(
+        await self.publish(
             {
                 "type": "tool_completed",
                 "step": state["step"],
@@ -97,7 +97,7 @@ class ClaudeToolProjection:
             patch = metadata.get("unified_diff") if isinstance(metadata, dict) else None
             path = metadata.get("path") if isinstance(metadata, dict) else None
             if isinstance(patch, str) and patch and isinstance(path, str):
-                await self._publish(
+                await self.publish(
                     {
                         "type": "patch",
                         "step": state.get("step"),
@@ -110,29 +110,29 @@ class ClaudeToolProjection:
                     parent_tool_use_id=state.get("parent_tool_use_id"),
                 )
 
-    async def _finish_tool_error(
+    async def finish_tool_error(
         self, call_id: str, error: str, *, parent_id: str | None
     ) -> None:
-        state = self._tool_events.pop(call_id, None)
-        self._early_queued_calls.discard(call_id)
-        self._tool_arguments.pop(call_id, None)
-        self._tool_results.pop(call_id, None)
+        state = self.tool_events.pop(call_id, None)
+        self.early_queued_calls.discard(call_id)
+        self.tool_arguments.pop(call_id, None)
+        self.tool_results.pop(call_id, None)
         run = self._workflow_runs.get(call_id)
         if run is not None and not run.agents:
             # A failed Workflow call launched nothing to admit.
             self._workflow_runs.pop(call_id, None)
         if state is None:
-            self._clear_native_snapshot(call_id)
+            self.clear_native_snapshot(call_id)
             return
-        self._clear_native_snapshot(call_id)
-        await self._flush_stream_redactors(parent=parent_id or "")
-        error = redact_text(error, self._event_secrets())
+        self.clear_native_snapshot(call_id)
+        await self.flush_stream_redactors(parent=parent_id or "")
+        error = redact_text(error, self.event_secrets())
         scope = str(parent_id or state.get("parent_tool_use_id") or "")
-        step = self._step_states.setdefault(scope, StepState())
+        step = self.step_states.setdefault(scope, StepState())
         step.active_calls.discard(call_id)
         if step.started and not step.active_calls:
             step.awaiting_next_step = True
-        await self._publish(
+        await self.publish(
             {
                 "type": "tool_error",
                 "step": state["step"],
@@ -150,7 +150,7 @@ class ClaudeToolProjection:
         if task_id:
             await self.finish_sdk_subtask(task_id, call_id, status, output)
 
-    async def _send_todos(self, parent_tool_use_id: str | None = None) -> None:
+    async def send_todos(self, parent_tool_use_id: str | None = None) -> None:
         try:
             sid = self._options.session_id if self._options else ""
             todos_service = TodoService()
@@ -167,7 +167,7 @@ class ClaudeToolProjection:
         except Exception as exc:
             log.warning("claude_todos_snapshot_failed", error=type(exc).__name__)
             todos = []
-        await self._publish(
+        await self.publish(
             {"type": "todo_updated", "todos": todos},
             parent_tool_use_id=parent_tool_use_id,
         )
@@ -177,7 +177,7 @@ class ClaudeToolProjection:
         if call_id:
             self._projected_tool_calls.setdefault(call_id, asyncio.Event()).set()
 
-    async def _await_tool_projection(self, call_id: str, parent: str | None) -> None:
+    async def await_tool_projection(self, call_id: str, parent: str | None) -> None:
         """Hold a tool hook until the stream projection has reached its call.
 
         The SDK runs hook callbacks as soon as they arrive, while stream
@@ -186,7 +186,7 @@ class ClaudeToolProjection:
         split it mid-sentence. Scopes without partial stream events never
         wait; a stalled projection delays the hook only boundedly.
         """
-        state = self._step_states.get(parent or "")
+        state = self.step_states.get(parent or "")
         if not call_id or state is None or not state.streams_partials:
             return
         projected = self._projected_tool_calls.setdefault(call_id, asyncio.Event())
@@ -201,7 +201,7 @@ class ClaudeToolProjection:
         self, *, parent: str, call_id: str, source_name: str
     ) -> None:
         """Project a known tool at its observed stream position, before policy."""
-        if not call_id or call_id in self._early_queued_calls:
+        if not call_id or call_id in self.early_queued_calls:
             return
         registry_name = ""
         if source_name in NATIVE_TOOL_KEYS:
@@ -215,15 +215,15 @@ class ClaudeToolProjection:
             # native CLI tools are observable here before arguments arrive.
             return
 
-        await self._flush_stream_redactors(parent=parent)
-        state = self._step_states.setdefault(parent, StepState())
+        await self.flush_stream_redactors(parent=parent)
+        state = self.step_states.setdefault(parent, StepState())
         if not state.started:
-            step = await self._start_new_step(parent or None)
+            step = await self.start_new_step(parent or None)
         else:
             state.awaiting_next_step = False
             step = state.step
-        self._early_queued_calls.add(call_id)
-        await self._publish(
+        self.early_queued_calls.add(call_id)
+        await self.publish(
             {
                 "type": "tool_queued",
                 "step": step,
@@ -241,17 +241,17 @@ class ClaudeToolProjection:
 
     async def _finalize_abandoned_tools(self, reason: str) -> None:
         """Close tool events that cannot receive a completion after run failure."""
-        for call_id, state in list(self._tool_events.items()):
-            self._tool_results.pop(call_id, None)
-            self._tool_arguments.pop(call_id, None)
+        for call_id, state in list(self.tool_events.items()):
+            self.tool_results.pop(call_id, None)
+            self.tool_arguments.pop(call_id, None)
             if self._bridge is not None:
                 self._bridge.discard_mcp_call(call_id)
-            await self._finish_tool_error(
+            await self.finish_tool_error(
                 call_id,
                 reason,
                 parent_id=state.get("parent_tool_use_id"),
             )
-            self._pending_task_tool_ids.discard(call_id)
+            self.pending_task_tool_ids.discard(call_id)
             if state.get("source_tool") in {"Task", "Agent"}:
                 task_id = self._subtask_by_tool.get(call_id, "")
                 if task_id:

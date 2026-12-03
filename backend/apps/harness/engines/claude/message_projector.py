@@ -96,7 +96,7 @@ class ClaudeMessageProjection:
 
     def _subtask_tool(self, task: str, tool: str = "") -> str:
         """Resolve only admitted task identities, including late terminal updates."""
-        parent = self._agent_parent_tool.get(task) or next(
+        parent = self.agent_parent_tool.get(task) or next(
             (
                 call
                 for call, task_id in self._subtask_by_tool.items()
@@ -120,7 +120,7 @@ class ClaudeMessageProjection:
         Task lifecycle frames also describe shells and monitors. Classify before
         consuming a pending Agent/Task call, and share admission with SDK hooks.
         """
-        if not task or task in self._finished_subtasks:
+        if not task or task in self.finished_subtasks:
             return
         try:
             canonical_task_type = canonical_subagent_type(task_type)
@@ -134,11 +134,11 @@ class ClaudeMessageProjection:
             # A completely untyped frame cannot identify a pending delegation.
             if not tool and not task_type and agent_type is None:
                 return
-            if not tool and len(self._pending_task_tool_ids) == 1:
-                tool = next(iter(self._pending_task_tool_ids))
+            if not tool and len(self.pending_task_tool_ids) == 1:
+                tool = next(iter(self.pending_task_tool_ids))
         if not tool or (known_tool and known_tool != tool):
             return
-        parent = self._tool_events.get(tool, {})
+        parent = self.tool_events.get(tool, {})
         # The permission key "task" also covers TaskStop/TaskUpdate/etc.; only
         # the original native invocation proves an actual agent delegation.
         if not known_tool and parent.get("source_tool") not in {"Agent", "Task"}:
@@ -149,30 +149,30 @@ class ClaudeMessageProjection:
         )
         if agent_type is not None:
             raw_type = agent_type
-        elif task in self._agent_type_raw:
-            raw_type = self._agent_type_raw[task]
+        elif task in self.agent_type_raw:
+            raw_type = self.agent_type_raw[task]
         else:
             raw_type = canonical_task_type or requested_type or ""
         try:
             canonical_type = canonical_subagent_type(str(raw_type))
         except ValueError:
             if agent_type is not None:
-                self._agent_type_raw[task] = agent_type
+                self.agent_type_raw[task] = agent_type
             return
-        self._pending_task_tool_ids.discard(tool)
+        self.pending_task_tool_ids.discard(tool)
         self._subtask_by_tool[tool] = task
-        self._agent_parent_tool[task] = tool
+        self.agent_parent_tool[task] = tool
         self._agent_kind[task] = canonical_type
-        self._agent_type_raw[task] = canonical_type
-        if task in self._started_subtasks:
+        self.agent_type_raw[task] = canonical_type
+        if task in self.started_subtasks:
             return
-        self._agent_depth[task] = int(parent.get("depth", 0)) + 1
-        state = self._step_states.setdefault(tool, StepState())
+        self.agent_depth[task] = int(parent.get("depth", 0)) + 1
+        state = self.step_states.setdefault(tool, StepState())
         if parent:
             state.step = int(parent["step"])
             state.started = True
             state.active_calls.add(tool)
-        self._started_subtasks.add(task)
+        self.started_subtasks.add(task)
         await self._send(
             {
                 "type": "subtask_started",
@@ -180,7 +180,7 @@ class ClaudeMessageProjection:
                 "child_session_id": "",
                 "agent": canonical_type,
                 "description": redact_text(
-                    description or canonical_type, self._event_secrets()
+                    description or canonical_type, self.event_secrets()
                 )[:500],
                 "model": self._model,
                 "parent_tool_use_id": tool,
@@ -191,21 +191,21 @@ class ClaudeMessageProjection:
         """Finalize tool calls from SDK tool-result messages if hooks lagged."""
         tool_results = ClaudeEventNormalizer.user_tool_results(message)
         for call_id, value, is_error in tool_results:
-            state = self._tool_events.get(call_id)
+            state = self.tool_events.get(call_id)
             if state is None:
                 continue
-            result = self._tool_results.pop(call_id, None)
+            result = self.tool_results.pop(call_id, None)
             output = ClaudeEventNormalizer.tool_output(
                 result.output if result is not None else value
             )
             if is_error or (result is not None and result.metadata.get("is_error")):
-                await self._finish_tool_error(
+                await self.finish_tool_error(
                     call_id,
                     output or "OpenCuria tool execution failed",
                     parent_id=state.get("parent_tool_use_id"),
                 )
                 continue
-            await self._finish_tool_completed(
+            await self.finish_tool_completed(
                 call_id,
                 output,
                 parent_id=state.get("parent_tool_use_id"),
@@ -216,7 +216,7 @@ class ClaudeMessageProjection:
                 ),
             )
             if state.get("tool") == "todowrite":
-                await self._send_todos(state.get("parent_tool_use_id"))
+                await self.send_todos(state.get("parent_tool_use_id"))
 
     async def handle_task_progress(self, message: Any) -> None:
         """Project SDK task progress while its parent task remains active."""
@@ -229,7 +229,7 @@ class ClaudeMessageProjection:
         parent_tool = self._subtask_tool(
             task, str(getattr(message, "tool_use_id", None) or "")
         )
-        if not parent_tool or task in self._finished_subtasks:
+        if not parent_tool or task in self.finished_subtasks:
             return
         await self._send(
             {
@@ -237,10 +237,10 @@ class ClaudeMessageProjection:
                 "subtask_id": task,
                 "agent": self._agent_kind.get(task, "general"),
                 "description": redact_text(
-                    str(message.description or ""), self._event_secrets()
+                    str(message.description or ""), self.event_secrets()
                 )[:500],
                 "last_tool_name": redact_text(
-                    str(message.last_tool_name or ""), self._event_secrets()
+                    str(message.last_tool_name or ""), self.event_secrets()
                 )[:100],
                 "usage": dict(message.usage or {}),
                 "parent_tool_use_id": parent_tool,
@@ -256,7 +256,7 @@ class ClaudeMessageProjection:
             await self.close_workflow(workflow, status, str(message.summary or ""))
             return
         tool = self._subtask_tool(task, str(message.tool_use_id or ""))
-        if not tool or task in self._finished_subtasks:
+        if not tool or task in self.finished_subtasks:
             return
         await self.finish_sdk_subtask(task, tool, status, str(message.summary or ""))
 
@@ -292,7 +292,7 @@ class ClaudeMessageProjection:
         tool = self._subtask_tool(task, str(data.get("tool_use_id") or ""))
         if not tool:
             return
-        if task in self._finished_subtasks:
+        if task in self.finished_subtasks:
             previous = self._subtask_terminal_status.get(task, "")
             if status == "aborted" and previous != "aborted":
                 await self.revise_subtask_terminal_status(task, tool, status)
@@ -335,19 +335,19 @@ class ClaudeMessageProjection:
         """
         if (
             not agent_id
-            or agent_id in self._started_subtasks
-            or agent_id in self._finished_subtasks
+            or agent_id in self.started_subtasks
+            or agent_id in self.finished_subtasks
             or not self._workflow_runs
         ):
             return
         run = self._workflow_runs[next(reversed(self._workflow_runs))]
         run.agents.append(agent_id)
         options = self._options or RunOptions()
-        self._agent_parent_tool[agent_id] = agent_id
+        self.agent_parent_tool[agent_id] = agent_id
         self._agent_kind[agent_id] = "general"
-        self._agent_type_raw[agent_id] = "general"
-        self._agent_depth[agent_id] = options.depth + 1
-        self._started_subtasks.add(agent_id)
+        self.agent_type_raw[agent_id] = "general"
+        self.agent_depth[agent_id] = options.depth + 1
+        self.started_subtasks.add(agent_id)
         await self._send(
             {
                 "type": "subtask_started",
@@ -391,12 +391,12 @@ class ClaudeMessageProjection:
         self, task: str, tool: str, status: str, summary: str
     ) -> None:
         """Emit exactly one terminal subtask event and release its parent step."""
-        if not self._subtask_tool(task, tool) or task in self._finished_subtasks:
+        if not self._subtask_tool(task, tool) or task in self.finished_subtasks:
             return
-        self._finished_subtasks.add(task)
+        self.finished_subtasks.add(task)
         self._subtask_terminal_status[task] = status
         summary = redact_text(
-            summary or self._child_text.get(tool, ""), self._event_secrets()
+            summary or self._child_text.get(tool, ""), self.event_secrets()
         )
         self._subtask_terminal_summary[task] = summary[:500]
         await self._send(
@@ -412,12 +412,12 @@ class ClaudeMessageProjection:
         )
         if tool:
             self._subtask_by_tool.pop(tool, None)
-        self._stopped_subagents.discard(task)
+        self.stopped_subagents.discard(task)
         # Retain identity until run reset to correlate late authoritative aborts.
-        self._agent_parent_tool[task] = tool
-        self._agent_depth.pop(task, None)
-        self._agent_type_raw.pop(task, None)
-        state = self._step_states.get(tool)
+        self.agent_parent_tool[task] = tool
+        self.agent_depth.pop(task, None)
+        self.agent_type_raw.pop(task, None)
+        state = self.step_states.get(tool)
         if state is not None:
             state.active_calls.discard(tool)
             state.awaiting_next_step = not bool(state.active_calls)

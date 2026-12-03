@@ -118,7 +118,7 @@ class ClaudeRunTeardown:
             budget = CANCEL_CLEANUP_TIMEOUT_S
             if client is not None:
                 await bounded(client.interrupt(), reserve=budget * 0.85)
-            await bounded(self._flush_stream_redactors(), reserve=budget * 0.6)
+            await bounded(self.flush_stream_redactors(), reserve=budget * 0.6)
             await bounded(
                 self._finalize_abandoned_tools("Claude run was cancelled"),
                 reserve=budget * 0.4,
@@ -129,7 +129,7 @@ class ClaudeRunTeardown:
                 self._send({"type": "aborted", "reason": "cancelled"}),
                 reserve=budget * 0.2,
             )
-            for scope, state in list(self._step_states.items()):
+            for scope, state in list(self.step_states.items()):
                 if state.started:
                     await bounded(self._finish_step(scope, flush_redactors=False))
 

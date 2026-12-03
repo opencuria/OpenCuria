@@ -118,13 +118,13 @@ async def test_plan_and_child_native_tool_policy_is_applied_at_hook_boundary(
         evaluator=PermissionEvaluator(),
         on_permission=approve_native,
     )
-    engine._agent_parent_tool["explore-child"] = "parent-task-call"
-    engine._agent_type_raw["explore-child"] = "explore"
-    engine._agent_depth["explore-child"] = 1
-    engine._tool_events["parent-task-call"] = {"tool": "task"}
-    engine._agent_parent_tool["max-depth-child"] = "parent-task-call"
-    engine._agent_type_raw["max-depth-child"] = "build"
-    engine._agent_depth["max-depth-child"] = options.max_depth
+    engine.agent_parent_tool["explore-child"] = "parent-task-call"
+    engine.agent_type_raw["explore-child"] = "explore"
+    engine.agent_depth["explore-child"] = 1
+    engine.tool_events["parent-task-call"] = {"tool": "task"}
+    engine.agent_parent_tool["max-depth-child"] = "parent-task-call"
+    engine.agent_type_raw["max-depth-child"] = "build"
+    engine.agent_depth["max-depth-child"] = options.max_depth
     pre_tool = pre_hook(bridge, engine)
 
     read = await pre_tool(
@@ -198,7 +198,7 @@ async def test_plan_and_child_native_tool_policy_is_applied_at_hook_boundary(
         return result["hookSpecificOutput"]["permissionDecision"]
 
     assert decision(read) == "ask"  # Route Plan's native allow to the host callback.
-    assert engine._tool_events["plan-read"]["permission_decision"] == "allow"
+    assert engine.tool_events["plan-read"]["permission_decision"] == "allow"
     native_read_result = await bridge.can_use_tool(
         engine,
         "Read",
@@ -227,7 +227,7 @@ async def test_plan_and_child_native_tool_policy_is_applied_at_hook_boundary(
     ]
     assert decision(bash_read_only) == "ask"
     assert decision(bash_mutation) == "ask"
-    assert engine._tool_events["plan-bash-mutation"]["permission_decision"] == "allow"
+    assert engine.tool_events["plan-bash-mutation"]["permission_decision"] == "allow"
     mutation_result = await bridge.can_use_tool(
         engine,
         "Bash",
@@ -366,7 +366,7 @@ async def test_redacted_native_once_scope_separates_secret_actions(
     for secret in (secret_one, secret_two):
         assert secret not in repr(approvals)
         assert secret not in repr(options.once_approved)
-        assert secret not in repr(engine._tool_events)
+        assert secret not in repr(engine.tool_events)
         assert secret not in repr(events)
 
 
@@ -416,11 +416,11 @@ async def test_permission_wait_cancellation_does_not_approve_or_dispatch(
         await pending
 
     assert callbacks == ["cancelled-write"]
-    assert engine._tool_events["cancelled-write"]["started"] is False
+    assert engine.tool_events["cancelled-write"]["started"] is False
     assert not any(event["type"] == "tool_started" for event in events)
     # The active run's abandonment cleanup owns final state disposal.
     await engine._finalize_abandoned_tools("Run cancelled")
-    assert "cancelled-write" not in engine._tool_events
+    assert "cancelled-write" not in engine.tool_events
     assert any(
         event["type"] == "tool_error" and event["call_id"] == "cancelled-write"
         for event in events

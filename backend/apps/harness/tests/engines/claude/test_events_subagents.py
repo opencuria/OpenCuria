@@ -104,7 +104,7 @@ async def test_task_started_keeps_only_strictly_canonical_child_identity(
     engine, events = engine_events
     call_id = "task-call"
     task_id = "sdk-child-id"
-    engine._tool_events[call_id] = {
+    engine.tool_events[call_id] = {
         "source_tool": "Agent",
         "depth": 2,
         "step": 1,
@@ -112,10 +112,10 @@ async def test_task_started_keeps_only_strictly_canonical_child_identity(
             {"subagent_type": requested_type} if requested_type else {}
         ),
     }
-    engine._pending_task_tool_ids.add(call_id)
+    engine.pending_task_tool_ids.add(call_id)
     if hook_type:
         canonical_hook_type = canonical_subagent_type(hook_type)
-        engine._agent_type_raw[task_id] = canonical_hook_type
+        engine.agent_type_raw[task_id] = canonical_hook_type
         engine._agent_kind[task_id] = canonical_hook_type
     options = RunOptions(session_id="task-started", depth=0, max_depth=5)
     engine._options = options
@@ -145,7 +145,7 @@ async def test_task_started_keeps_only_strictly_canonical_child_identity(
     await engine.handle_message(message)
 
     if expected:
-        assert engine._agent_type_raw[task_id] == expected
+        assert engine.agent_type_raw[task_id] == expected
         assert engine._agent_kind[task_id] == expected
         parent, child, depth = engine._bridge.scope(engine, {"agent_id": task_id})
         assert parent == call_id
@@ -153,11 +153,11 @@ async def test_task_started_keeps_only_strictly_canonical_child_identity(
         assert depth == 3
         assert [event["agent"] for event in events] == [expected]
     else:
-        assert task_id not in engine._agent_type_raw
+        assert task_id not in engine.agent_type_raw
         assert events == []
         assert not engine._subtask_by_tool
-        assert not engine._agent_parent_tool
-        assert call_id in engine._pending_task_tool_ids
+        assert not engine.agent_parent_tool
+        assert call_id in engine.pending_task_tool_ids
         with pytest.raises(ValueError, match="Unknown Claude subagent identity"):
             engine._bridge.scope(engine, {"agent_id": task_id})
 
@@ -221,7 +221,7 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
 
     await (hook() if hook_first else message())
     await (message() if hook_first else hook())
-    await engine._finish_tool_completed("parent-call", "backgrounded", parent_id=None)
+    await engine.finish_tool_completed("parent-call", "backgrounded", parent_id=None)
     await message()
     assert bridge.scope(engine, {"agent_id": "child-task"})[1].name == "explore"
     await engine.handle_message(
@@ -273,7 +273,7 @@ async def test_verified_subagent_lifecycle_is_idempotent_after_parent_completes(
         "completed",
         "aborted",
     ]
-    assert engine._step_states["parent-call"].active_calls == set()
+    assert engine.step_states["parent-call"].active_calls == set()
     assert [event["summary"] for event in subtask_events if "summary" in event] == [
         "done",
         "done",
@@ -285,7 +285,7 @@ async def test_unknown_hook_identity_cannot_fall_back_to_requested_general(
     engine_events, agent_type: str
 ) -> None:
     engine, events = engine_events
-    engine._tool_events["parent-call"] = {
+    engine.tool_events["parent-call"] = {
         "source_tool": "Agent",
         "step": 1,
         "event_arguments": {"subagent_type": "general"},
@@ -297,4 +297,4 @@ async def test_unknown_hook_identity_cannot_fall_back_to_requested_general(
         _task_message("task_started", task_type="local_agent", description="inspect")
     )
     assert events == []
-    assert not engine._agent_parent_tool
+    assert not engine.agent_parent_tool

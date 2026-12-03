@@ -120,7 +120,7 @@ class ClaudeEngine(
             raise TypeError("runtime_artifact_ensurer must be callable")
         self._default_effort = normalize_claude_effort(effort)
         # Set per run: only an ultracode run offers the root Workflow tool.
-        self._ultracode = False
+        self.ultracode = False
         self._options: RunOptions | None = None
         self._image_history: list[LLMMessage] = []
         self._agent: AgentDefinition | None = None
@@ -132,13 +132,13 @@ class ClaudeEngine(
         self._plugin_tools_pending = False
         self._sdk_server_tools: dict[str, dict[str, str]] = {}
         self._model = ""
-        self._cwd = HARNESS_WORKSPACE_ROOT
+        self.cwd = HARNESS_WORKSPACE_ROOT
         self._steps = 0
-        self._step_states: dict[str, StepState] = {"": StepState()}
-        self._tool_events: dict[str, dict[str, Any]] = {}
-        self._wire_to_registry: dict[str, str] = {}
-        self._tool_results: dict[str, ToolResult] = {}
-        self._tool_arguments: dict[str, dict[str, Any]] = {}
+        self.step_states: dict[str, StepState] = {"": StepState()}
+        self.tool_events: dict[str, dict[str, Any]] = {}
+        self.wire_to_registry: dict[str, str] = {}
+        self.tool_results: dict[str, ToolResult] = {}
+        self.tool_arguments: dict[str, dict[str, Any]] = {}
         self._native_file_snapshots: dict[str, FileSnapshot] = {}
         self._managed_root = ""
         self._runtime_state = ClaudeRuntimeState(
@@ -148,39 +148,39 @@ class ClaudeEngine(
             sdk_version=CLAUDE_AGENT_SDK_VERSION,
         )
         self._subtask_by_tool: dict[str, str] = {}
-        self._agent_parent_tool: dict[str, str] = {}
-        self._agent_depth: dict[str, int] = {}
+        self.agent_parent_tool: dict[str, str] = {}
+        self.agent_depth: dict[str, int] = {}
         self._agent_kind: dict[str, str] = {}
-        self._agent_type_raw: dict[str, str] = {}
-        self._started_subtasks: set[str] = set()
-        self._finished_subtasks: set[str] = set()
+        self.agent_type_raw: dict[str, str] = {}
+        self.started_subtasks: set[str] = set()
+        self.finished_subtasks: set[str] = set()
         self._subtask_terminal_status: dict[str, str] = {}
         self._subtask_terminal_summary: dict[str, str] = {}
-        self._stopped_subagents: set[str] = set()
-        self._pending_task_tool_ids: set[str] = set()
+        self.stopped_subagents: set[str] = set()
+        self.pending_task_tool_ids: set[str] = set()
         self._workflow_runs: dict[str, WorkflowRun] = {}
         self._root_text: list[str] = []
         self._root_reasoning: list[str] = []
         self._stream_redactors: dict[tuple[str, str, int, str], StreamingRedactor] = {}
         self._pending_stream_text: dict[tuple[str, str, int, str], str] = {}
-        self._early_queued_calls: set[str] = set()
+        self.early_queued_calls: set[str] = set()
         self._projected_tool_calls: dict[str, asyncio.Event] = {}
         self._child_text: dict[str, str] = {}
         self._bound_session_ids: set[str] = set()
-        self._managed_skill_names: set[str] = set()
+        self.managed_skill_names: set[str] = set()
         self._native_file_change_tracker = NativeFileChangeTracker(accessor)
 
     @staticmethod
     async def _noop_emit(_event: dict[str, Any]) -> None:
         """Discard events when no harness observer is configured."""
 
-    def _event_secrets(self) -> tuple[str, ...]:
+    def event_secrets(self) -> tuple[str, ...]:
         """Return run-local credential values without exposing them to events."""
         return tuple(self.auth_env.values())
 
     def _sanitize_event(self, event: dict[str, Any]) -> dict[str, Any]:
         """Sanitize the complete event again at each root/child sink boundary."""
-        result = redact_value(event, self._event_secrets())
+        result = redact_value(event, self.event_secrets())
         return result if isinstance(result, dict) else {}
 
     async def _send(self, event: dict[str, Any]) -> None:
@@ -202,7 +202,7 @@ class ClaudeEngine(
                 error=type(exc).__name__,
             )
 
-    async def _publish(
+    async def publish(
         self, event: dict[str, Any], *, parent_tool_use_id: str | None = None
     ) -> None:
         """Route nested events to the parent task without losing ownership."""
@@ -254,8 +254,8 @@ class ClaudeEngine(
         self._agent = agent
         self._mode = mode
         self._model = resolve_claude_sdk_model(model)
-        self._cwd = sanitize_exec_workdir(options.cwd or HARNESS_WORKSPACE_ROOT)
-        self._project_key = claude_project_key(self._cwd, guest_of(self.accessor))
+        self.cwd = sanitize_exec_workdir(options.cwd or HARNESS_WORKSPACE_ROOT)
+        self._project_key = claude_project_key(self.cwd, guest_of(self.accessor))
         if not re.fullmatch(r"[A-Za-z0-9-]{1,255}", self._project_key):
             raise ValueError("Claude SDK produced an unsafe project key")
         bind_project_key = getattr(self.session_store, "bind_project_key", None)
@@ -292,14 +292,14 @@ class ClaudeEngine(
         self._sdk_version()
         binary = await self._ensure_cli()
         await self._restore_transcript(
-            external_id=self.external_session_id, cwd=self._cwd, config_dir=config
+            external_id=self.external_session_id, cwd=self.cwd, config_dir=config
         )
         schemas = self._schemas(agent, mode, depth, max_depth)
         sdk_schemas = self._bridge_schemas_for_sdk(schemas)
         skill_names = await self._runtime_state.write_skills_plugin(root, skills)
-        self._managed_skill_names = set(skill_names)
+        self.managed_skill_names = set(skill_names)
         if agent.name == "explore":
-            self._managed_skill_names.clear()
+            self.managed_skill_names.clear()
         composed = ComposedPrompt(
             system=opencuria_context(agent, guest_of(self.accessor))
         )
@@ -314,7 +314,7 @@ class ClaudeEngine(
             or getattr(options, "claude_effort", "")
             or self._default_effort
         )
-        self._ultracode = effort == CLAUDE_ULTRACODE_EFFORT
+        self.ultracode = effort == CLAUDE_ULTRACODE_EFFORT
         settings = self._runtime_state.settings(mode)
         settings_path = f"{root}/settings.json"
         await self._runtime_state.write_managed_file(
@@ -338,14 +338,14 @@ class ClaudeEngine(
                 mode=mode,
                 depth=depth,
                 max_depth=max_depth,
-                selected_skills=list(self._managed_skill_names),
-                ultracode=self._ultracode,
+                selected_skills=list(self.managed_skill_names),
+                ultracode=self.ultracode,
             ),
             external_session_id=self.external_session_id,
             fresh_session_id=transcript,
             has_session_store=self.session_store is not None,
             plugin_dir=(
-                f"{root}/opencuria-skills" if self._managed_skill_names else None
+                f"{root}/opencuria-skills" if self.managed_skill_names else None
             ),
             settings_path=settings_path,
         )
@@ -365,7 +365,7 @@ class ClaudeEngine(
         self._sdk_server.set_tools(self._sdk_tools(sdk_schemas))
         self._sdk_server_tools = {
             SERVER_NAME: {
-                registry: wire for wire, registry in self._wire_to_registry.items()
+                registry: wire for wire, registry in self.wire_to_registry.items()
             }
         }
         native_cli_tools = native_tools_for_claude(
@@ -375,8 +375,8 @@ class ClaudeEngine(
             mode=mode,
             depth=depth,
             max_depth=max_depth,
-            selected_skills=list(self._managed_skill_names),
-            ultracode=self._ultracode,
+            selected_skills=list(self.managed_skill_names),
+            ultracode=self.ultracode,
         )
         self._runtime_state.auth_env = self.auth_env
         mirror_env = self._runtime_state.cli_environment(config)
@@ -384,7 +384,7 @@ class ClaudeEngine(
         if max_turns is not None:
             argv.extend(["--max-turns", str(max_turns)])
         sdk_options = ClaudeAgentOptions(
-            cwd=self._cwd,
+            cwd=self.cwd,
             env=mirror_env,
             can_use_tool=self._can_use_tool,
             hooks=self._permission_hooks(),
@@ -410,7 +410,7 @@ class ClaudeEngine(
             tools=native_cli_tools,
             agents=await self._agent_definitions(),
             skills=(
-                sorted(self._managed_skill_names) if self._managed_skill_names else None
+                sorted(self.managed_skill_names) if self.managed_skill_names else None
             ),
         )
         lease = None
@@ -432,7 +432,7 @@ class ClaudeEngine(
             transport = ClaudeWorkspaceTransport(
                 self.accessor,
                 argv,
-                cwd=self._cwd,
+                cwd=self.cwd,
                 env=self._runtime_state.cli_environment(config),
                 owner=lease.owner,
             )
@@ -470,10 +470,10 @@ class ClaudeEngine(
                     raise
             if terminal is None:
                 raise RuntimeError("Claude Code stream ended without a result message")
-            await self._flush_stream_redactors()
+            await self.flush_stream_redactors()
             if not output:
                 output = "".join(self._root_text)
-            output = redact_text(output, self._event_secrets())
+            output = redact_text(output, self.event_secrets())
             cli_total_cost = usage.cost
             usage = self._per_run_usage(usage)
             await self._flush_open_steps(usage)
@@ -505,19 +505,19 @@ class ClaudeEngine(
             )
         except asyncio.CancelledError as exc:
             for pending_call_id in list(self._native_file_snapshots):
-                self._clear_native_snapshot(pending_call_id)
+                self.clear_native_snapshot(pending_call_id)
             run_error = exc
 
             await self._shield_cancelled_cleanup(client)
             raise
         except Exception as exc:
             for pending_call_id in list(self._native_file_snapshots):
-                self._clear_native_snapshot(pending_call_id)
+                self.clear_native_snapshot(pending_call_id)
             run_error = exc
             await self._finalize_abandoned_tools(
                 "Claude run ended before the tool completed"
             )
-            for scope, state in list(self._step_states.items()):
+            for scope, state in list(self.step_states.items()):
                 if state.started:
                     await self._finish_step(scope)
             raise
@@ -540,26 +540,26 @@ class ClaudeEngine(
         """Start a run with empty projection, tool and subtask state."""
         self._steps = 0
         # Root partial messages are enabled for every run (see SDK options).
-        self._step_states = {"": StepState(streams_partials=True)}
-        self._tool_events.clear()
+        self.step_states = {"": StepState(streams_partials=True)}
+        self.tool_events.clear()
         self._stream_redactors.clear()
         self._pending_stream_text.clear()
-        self._early_queued_calls.clear()
+        self.early_queued_calls.clear()
         self._projected_tool_calls.clear()
-        self._wire_to_registry.clear()
-        self._tool_results.clear()
-        self._tool_arguments.clear()
+        self.wire_to_registry.clear()
+        self.tool_results.clear()
+        self.tool_arguments.clear()
         self._subtask_by_tool.clear()
-        self._agent_parent_tool.clear()
-        self._agent_depth.clear()
+        self.agent_parent_tool.clear()
+        self.agent_depth.clear()
         self._agent_kind.clear()
-        self._agent_type_raw.clear()
-        self._started_subtasks.clear()
-        self._finished_subtasks.clear()
+        self.agent_type_raw.clear()
+        self.started_subtasks.clear()
+        self.finished_subtasks.clear()
         self._subtask_terminal_status.clear()
         self._subtask_terminal_summary.clear()
-        self._stopped_subagents.clear()
-        self._pending_task_tool_ids.clear()
+        self.stopped_subagents.clear()
+        self.pending_task_tool_ids.clear()
         self._workflow_runs.clear()
         self._root_text.clear()
         self._root_reasoning.clear()
@@ -574,8 +574,8 @@ class ClaudeEngine(
         self._bridge = None
         self._client = None
         self._plugin_server = None
-        self._wire_to_registry.clear()
-        self._tool_events.clear()
-        self._tool_results.clear()
-        self._tool_arguments.clear()
-        self._managed_skill_names.clear()
+        self.wire_to_registry.clear()
+        self.tool_events.clear()
+        self.tool_results.clear()
+        self.tool_arguments.clear()
+        self.managed_skill_names.clear()

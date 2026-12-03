@@ -130,7 +130,7 @@ async def test_api_message_ids_dedupe_final_messages_not_sdk_session_ids(
         if event.get("type") == "part_updated" and "text" in event.get("delta", {})
     ]
     assert "".join(text) == "Same output.Same output."
-    assert engine._step_states[""].current_message_id == "api-2"
+    assert engine.step_states[""].current_message_id == "api-2"
     finishes = [event for event in events if event.get("type") == "step_finish"]
     assert [event["step"] for event in finishes] == [1]
     assert finishes[0]["tokens"] == {
@@ -150,7 +150,7 @@ async def test_api_message_ids_dedupe_final_messages_not_sdk_session_ids(
     }
     assert sum(event["tokens"]["total_tokens"] for event in finishes) == 17
     assert sum(event["cost"] for event in finishes) == pytest.approx(0.3)
-    assert engine._step_states[""].finished_usage == Usage(
+    assert engine.step_states[""].finished_usage == Usage(
         prompt_tokens=8, completion_tokens=9, total_tokens=17, cost=0.3
     )
     before = len(finishes)
@@ -211,7 +211,7 @@ async def test_cancel_cleanup_flushes_redactor_and_finishes_inactive_step(
         if event["type"] == "part_updated" and "text" in event["delta"]
     ]
     assert "".join(text) == "A safe cancellation tail."
-    assert not engine._step_states[""].started
+    assert not engine.step_states[""].started
 
 
 async def test_max_turns_result_preserves_partial_answer_and_usage(

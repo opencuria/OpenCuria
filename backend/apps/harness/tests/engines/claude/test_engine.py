@@ -599,7 +599,7 @@ async def test_claude_mcp_child_scope_uses_approved_parent_identity(
     engine._options = RunOptions(session_id="root", workspace_id="workspace")
     engine._agent = get_agent("build")
     engine._bridge = SimpleNamespace(take_mcp_call=AsyncMock(return_value="child-call"))
-    engine._tool_events["child-call"] = {
+    engine.tool_events["child-call"] = {
         "permission_decision": "allow",
         "parent_tool_use_id": "delegate-call",
         "agent_name": "general",

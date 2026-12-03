@@ -252,11 +252,9 @@ async def test_native_write_diff_is_bounded_and_emitted_only_for_successful_chan
         events.append(event)
 
     engine._emit = emit
-    engine._step_states = {"": StepState()}
-    await engine._native_pre_tool(
-        "native-write", "Write", arguments={"file_path": path}
-    )
-    engine._tool_events["native-write"] = {
+    engine.step_states = {"": StepState()}
+    await engine.native_pre_tool("native-write", "Write", arguments={"file_path": path})
+    engine.tool_events["native-write"] = {
         "step": 3,
         "tool": "write",
         "source_tool": "Write",
@@ -264,10 +262,10 @@ async def test_native_write_diff_is_bounded_and_emitted_only_for_successful_chan
         "event_arguments": {"path": path},
         "parent_tool_use_id": None,
     }
-    engine._tool_arguments["native-write"] = {"file_path": path}
-    await engine._start_tool("native-write", parent_id=None)
+    engine.tool_arguments["native-write"] = {"file_path": path}
+    await engine.start_tool("native-write", parent_id=None)
     accessor.files[path] = b"new = 2\n"
-    await engine._finish_tool_completed("native-write", "Wrote file", parent_id=None)
+    await engine.finish_tool_completed("native-write", "Wrote file", parent_id=None)
     patch = next(event for event in events if event.get("type") == "patch")
     assert patch["call_id"] == "native-write"
     assert patch["step"] == 3
@@ -275,8 +273,8 @@ async def test_native_write_diff_is_bounded_and_emitted_only_for_successful_chan
     assert "-old = 1" in patch["unified_diff"]
     assert "+new = 2" in patch["unified_diff"]
 
-    await engine._native_pre_tool("native-noop", "Edit", arguments={"file_path": path})
-    engine._tool_events["native-noop"] = {
+    await engine.native_pre_tool("native-noop", "Edit", arguments={"file_path": path})
+    engine.tool_events["native-noop"] = {
         "step": 4,
         "tool": "edit",
         "source_tool": "Edit",
@@ -284,10 +282,10 @@ async def test_native_write_diff_is_bounded_and_emitted_only_for_successful_chan
         "event_arguments": {"path": path},
         "parent_tool_use_id": None,
     }
-    engine._tool_arguments["native-noop"] = {"file_path": path}
-    await engine._start_tool("native-noop", parent_id=None)
+    engine.tool_arguments["native-noop"] = {"file_path": path}
+    await engine.start_tool("native-noop", parent_id=None)
     patch_count = sum(event.get("type") == "patch" for event in events)
-    await engine._finish_tool_completed("native-noop", "No change", parent_id=None)
+    await engine.finish_tool_completed("native-noop", "No change", parent_id=None)
     assert sum(event.get("type") == "patch" for event in events) == patch_count
 
 
@@ -377,9 +375,9 @@ async def test_mcp_image_result_uses_sdk_image_block_and_pdf_stages_privately(
         run_subagent=None,
     )
     engine._agent = get_agent("build")
-    engine._model, engine._cwd = "sonnet", "/workspace"
-    engine._tool_arguments["approved-pdf-call"] = {"label": "pdf"}
-    engine._tool_events["approved-pdf-call"] = {
+    engine._model, engine.cwd = "sonnet", "/workspace"
+    engine.tool_arguments["approved-pdf-call"] = {"label": "pdf"}
+    engine.tool_events["approved-pdf-call"] = {
         "permission_decision": "allow",
         "agent_name": "build",
         "depth": 0,
@@ -406,7 +404,7 @@ async def test_mcp_image_result_uses_sdk_image_block_and_pdf_stages_privately(
             return preferred_call_id
 
     engine._bridge = _Bridge()
-    engine._wire_to_registry = {pdf_tool.name: pdf_tool.name}
+    engine.wire_to_registry = {pdf_tool.name: pdf_tool.name}
     handler = engine._mcp_handler(pdf_tool.name, pdf_tool.name)
 
     class _ReadyAccessor(MediaAccessor):

@@ -20,5 +20,5 @@ async def engine_events() -> tuple[ClaudeEngine, list[dict[str, Any]]]:
         events.append(event)
 
     engine = ClaudeEngine(tools=ToolRegistry(), accessor=FakeAccessor(), emit=emit)
-    engine._step_states = {"": StepState()}
+    engine.step_states = {"": StepState()}
     return engine, events

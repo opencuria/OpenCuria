@@ -109,7 +109,7 @@ class ClaudeToolSurface:
 
         definitions = []
         wire_schemas = self._bridge_schemas_for_sdk(schemas)
-        self._wire_to_registry = {}
+        self.wire_to_registry = {}
         seen_wire_names: set[str] = set()
         for wire_schema in wire_schemas:
             wire_name = str(wire_schema["name"])
@@ -131,7 +131,7 @@ class ClaudeToolSurface:
             ):
                 raise ValueError("OpenCuria tool names are not unique MCP identifiers")
             seen_wire_names.add(normalized_wire_name)
-            self._wire_to_registry[wire_name] = registry_name
+            self.wire_to_registry[wire_name] = registry_name
             definitions.append(
                 sdk_tool(
                     wire_name,
@@ -227,7 +227,7 @@ class ClaudeToolSurface:
             if definition.name not in fixed
         ]
         self._sdk_server_tools[PLUGIN_SERVER_NAME] = {
-            self._wire_to_registry[definition.name]: definition.name
+            self.wire_to_registry[definition.name]: definition.name
             for definition in definitions
         }
         query = self._client._query
@@ -279,7 +279,7 @@ class ClaudeToolSurface:
                 return
             await asyncio.sleep(0.1)
 
-    async def _native_pre_tool(
+    async def native_pre_tool(
         self,
         call_id: str,
         source_tool: str,
@@ -289,14 +289,14 @@ class ClaudeToolSurface:
         """Record a bounded before-image once before an allowed native edit."""
         if call_id in self._native_file_snapshots:
             return
-        raw_arguments = arguments or self._tool_arguments.get(call_id, {})
+        raw_arguments = arguments or self.tool_arguments.get(call_id, {})
         snapshot = await self._native_file_change_tracker.capture_before(
             source_tool, raw_arguments
         )
         if snapshot is not None:
             self._native_file_snapshots[call_id] = snapshot
 
-    def _clear_native_snapshot(self, call_id: str) -> None:
+    def clear_native_snapshot(self, call_id: str) -> None:
         """Discard a pre-edit snapshot after failure or an abandoned call."""
         self._native_file_snapshots.pop(call_id, None)
 
@@ -314,7 +314,7 @@ class ClaudeToolSurface:
         }
         if not change["unified_diff"]:
             return
-        await self._publish(
+        await self.publish(
             {
                 "type": "patch",
                 "step": state.get("step"),
@@ -372,12 +372,12 @@ class ClaudeToolSurface:
             )
             if not call_id:
                 return self._mcp_error("Tool call was not approved by OpenCuria")
-            state = self._tool_events.get(call_id)
+            state = self.tool_events.get(call_id)
             if state is None:
                 return self._mcp_error("Authorized tool call is no longer active")
             if state.get("permission_decision") != "allow":
                 bridge.discard_mcp_call(call_id)
-                await self._finish_tool_error(
+                await self.finish_tool_error(
                     call_id,
                     "MCP tool permission requires OpenCuria approval",
                     parent_id=state.get("parent_tool_use_id"),
@@ -394,7 +394,7 @@ class ClaudeToolSurface:
                 workspace_id=options.workspace_id or self.accessor.workspace_id,
                 accessor=self.accessor,
                 agent_name=tool_agent.name,
-                directory=self._cwd,
+                directory=self.cwd,
                 depth=int(state.get("depth", options.depth)),
                 max_depth=options.max_depth or DEFAULT_MAX_DEPTH,
                 model=self._model,
@@ -412,9 +412,9 @@ class ClaudeToolSurface:
             try:
                 result = await self.tools.execute(name, arguments, context)
             except asyncio.CancelledError:
-                self._tool_results.pop(call_id, None)
+                self.tool_results.pop(call_id, None)
                 self._bridge.discard_mcp_call(call_id)
-                await self._finish_tool_error(
+                await self.finish_tool_error(
                     call_id,
                     "Tool execution was interrupted",
                     parent_id=state.get("parent_tool_use_id"),
@@ -425,7 +425,7 @@ class ClaudeToolSurface:
                 if isinstance(exc, ToolError) and exc.content is not None:
                     message = str(exc)
                 result = ToolResult(output=message, metadata={"is_error": True})
-                self._tool_results[call_id] = result
+                self.tool_results[call_id] = result
                 return {
                     "content": (
                         mcp_content_blocks(exc.content)
@@ -434,10 +434,10 @@ class ClaudeToolSurface:
                     ),
                     "is_error": True,
                 }
-            self._tool_results[call_id] = result
+            self.tool_results[call_id] = result
             state["tool_result_metadata"] = dict(result.metadata)
             if result.metadata.get("is_error"):
-                self._tool_results[call_id] = result
+                self.tool_results[call_id] = result
                 return {
                     "content": [{"type": "text", "text": result.output[:4000]}],
                     "is_error": True,
@@ -504,7 +504,7 @@ class ClaudeToolSurface:
                 mode=self._mode,
                 depth=depth,
                 max_depth=options.max_depth,
-                selected_skills=sorted(self._managed_skill_names),
+                selected_skills=sorted(self.managed_skill_names),
             )
             schemas = self._bridge_schemas_for_sdk(
                 self._schemas(child, self._mode, depth, options.max_depth)
@@ -529,7 +529,7 @@ class ClaudeToolSurface:
         return ClaudeToolHooks(self._bridge, self).matchers()
 
     @staticmethod
-    def _event_arguments(source_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def event_arguments(source_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Normalize Claude native file arguments for harness events."""
         result = dict(arguments)
         if source_name in {"Read", "Write", "Edit", "NotebookEdit"}:

@@ -47,7 +47,7 @@ def _policy_engine(
         max_depth=2,
         engine=engine,
     )
-    engine._wire_to_registry = {"Read": "read"}
+    engine.wire_to_registry = {"Read": "read"}
     return engine, events
 
 
@@ -93,7 +93,7 @@ async def test_early_tool_queue_is_updated_by_policy_hook_without_duplicate_queu
     assert len(queued) == 1
     assert queued[0]["call_id"] == "early-read"
     assert queued[0]["arguments"] == ""
-    assert engine._tool_events["early-read"]["event_arguments"] == {
+    assert engine.tool_events["early-read"]["event_arguments"] == {
         "path": "/workspace/doc.md"
     }
     assert result["hookSpecificOutput"]["permissionDecision"] == "ask"

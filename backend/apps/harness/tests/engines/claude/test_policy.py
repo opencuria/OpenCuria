@@ -162,13 +162,13 @@ def test_scope_never_escalates_unknown_or_unmapped_child_to_general(
     )
 
     class EngineState:
-        _agent_parent_tool = {"valid": "task-call", "unknown-type": "task-call"}
-        _agent_type_raw = {
+        agent_parent_tool = {"valid": "task-call", "unknown-type": "task-call"}
+        agent_type_raw = {
             "valid": "general-purpose",
             "unknown-type": "researcher",
         }
-        _agent_depth = {"valid": 1, "unknown-type": 1}
-        _tool_events = {"task-call": {"tool": "task"}}
+        agent_depth = {"valid": 1, "unknown-type": 1}
+        tool_events = {"task-call": {"tool": "task"}}
 
     parent, child, depth = bridge.scope(EngineState, {"agent_id": "valid"})
     assert (parent, child.name, depth) == ("task-call", "general", 1)
@@ -180,10 +180,10 @@ def test_scope_never_escalates_unknown_or_unmapped_child_to_general(
         "Orphan",
         (),
         {
-            "_agent_parent_tool": {"orphan": "missing-call"},
-            "_agent_type_raw": {"orphan": "explorer"},
-            "_agent_depth": {},
-            "_tool_events": {},
+            "agent_parent_tool": {"orphan": "missing-call"},
+            "agent_type_raw": {"orphan": "explorer"},
+            "agent_depth": {},
+            "tool_events": {},
         },
     )
     with pytest.raises(ValueError, match="Unmapped Claude subagent identity"):

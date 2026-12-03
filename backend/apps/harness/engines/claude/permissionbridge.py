@@ -174,7 +174,7 @@ class PermissionBridge:
         self, result: tuple[str, str, str, str]
     ) -> tuple[str, str, str, str]:
         """Redact callback-visible action/title while preserving policy."""
-        secrets = self.engine._event_secrets() if self.engine is not None else ()
+        secrets = self.engine.event_secrets() if self.engine is not None else ()
         return (
             result[0],
             result[1],
@@ -192,10 +192,10 @@ class PermissionBridge:
     ) -> tuple[str, str, str, str]:
         """Evaluate effective agent, permission rules and nesting depth."""
         if self.engine is not None and not source_name.startswith("mcp__"):
-            arguments = self.engine._event_arguments(source_name, arguments)
+            arguments = self.engine.event_arguments(source_name, arguments)
         raw_arguments = dict(arguments)
         selected = (
-            sorted(self.engine._managed_skill_names) if self.engine is not None else []
+            sorted(self.engine.managed_skill_names) if self.engine is not None else []
         )
         effective_agent = agent or self.agent
         result = decide_tool(
@@ -208,10 +208,10 @@ class PermissionBridge:
             depth=depth,
             max_depth=self.max_depth,
             selected_skills=selected,
-            cwd=getattr(self.engine, "_cwd", None),
+            cwd=getattr(self.engine, "cwd", None),
             guest=guest_of(getattr(self.engine, "accessor", None)),
             # Workflow is a root-only tool of ultracode runs.
-            ultracode=bool(getattr(self.engine, "_ultracode", False))
+            ultracode=bool(getattr(self.engine, "ultracode", False))
             and depth == self.options.depth,
         )
         if effective_agent.name == "explore":
@@ -276,7 +276,7 @@ class PermissionBridge:
         display_action: str,
     ) -> str:
         """Return a redaction-safe exact identity for this tool action."""
-        cwd = getattr(self.engine, "_cwd", None)
+        cwd = getattr(self.engine, "cwd", None)
         if source_name.startswith("mcp__"):
             _event_tool, _key, raw_action = registry_tool_identity(
                 source_name, arguments, self.tools
@@ -302,24 +302,24 @@ class PermissionBridge:
         agent_id = str(hook_input.get("agent_id") or "")
         if not agent_id:
             return None, self.agent, self.options.depth
-        if agent_id not in engine._agent_parent_tool:
+        if agent_id not in engine.agent_parent_tool:
             raise ValueError("Unknown Claude subagent identity")
-        parent = str(engine._agent_parent_tool.get(agent_id) or "")
-        raw_type = str(engine._agent_type_raw.get(agent_id) or "")
+        parent = str(engine.agent_parent_tool.get(agent_id) or "")
+        raw_type = str(engine.agent_type_raw.get(agent_id) or "")
         try:
             child = get_agent(canonical_subagent_type(raw_type))
         except (KeyError, ValueError) as exc:
             raise ValueError("Unknown Claude subagent type") from exc
-        depth = engine._agent_depth.get(agent_id)
+        depth = engine.agent_depth.get(agent_id)
         if child.name not in {"explore", "general"} or not parent or depth is None:
             raise ValueError("Unmapped Claude subagent identity")
         # Task/Agent's native CLI call may complete before its asynchronous
         # child does. Trust only the SDK-mapped, still-live child, with its
         # original depth; completed or invented children still fail closed.
-        finished_subtasks = getattr(engine, "_finished_subtasks", set())
-        started_subtasks = getattr(engine, "_started_subtasks", set())
+        finished_subtasks = getattr(engine, "finished_subtasks", set())
+        started_subtasks = getattr(engine, "started_subtasks", set())
         if agent_id in finished_subtasks or (
-            parent not in engine._tool_events and agent_id not in started_subtasks
+            parent not in engine.tool_events and agent_id not in started_subtasks
         ):
             raise ValueError("Claude subagent parent call is unavailable")
         return parent, child, depth
@@ -345,7 +345,7 @@ class PermissionBridge:
         arguments = (
             dict(arguments)
             if is_mcp
-            else engine._event_arguments(source_name, arguments)
+            else engine.event_arguments(source_name, arguments)
         )
         call_id = str(
             getattr(context, "tool_use_id", None)
@@ -367,20 +367,20 @@ class PermissionBridge:
                 )
             except (LookupError, AttributeError, TypeError):
                 call_id = ""
-        state = engine._tool_events.get(call_id, {})
+        state = engine.tool_events.get(call_id, {})
         if not is_mcp and not state:
             return PermissionResultDeny(
                 message="Native permission request has no matching OpenCuria hook"
             )
         if not is_mcp:
-            expected = engine._tool_arguments.get(call_id)
+            expected = engine.tool_arguments.get(call_id)
             if (
                 not call_id
                 or not state
                 or expected is None
                 or state.get("source_tool") != source_name
                 or state.get("permission_decision") not in {"ask", "allow"}
-                or engine._event_arguments(source_name, expected) != arguments
+                or engine.event_arguments(source_name, expected) != arguments
             ):
                 return PermissionResultDeny(
                     message="Native permission request has no matching OpenCuria hook"
@@ -388,7 +388,7 @@ class PermissionBridge:
         registry_name = ""
         if is_mcp:
             wire = managed_wire_name(source_name) or source_name
-            registry_name = engine._wire_to_registry.get(wire, wire)
+            registry_name = engine.wire_to_registry.get(wire, wire)
             if not call_id or not state:
                 return PermissionResultDeny(
                     message="MCP permission request has no matching OpenCuria hook"
@@ -413,7 +413,7 @@ class PermissionBridge:
         except ValueError:
             if call_id:
                 self.discard_mcp_call(call_id)
-                await engine._finish_tool_error(
+                await engine.finish_tool_error(
                     call_id,
                     "Unmapped Claude subagent identity",
                     parent_id=None,
@@ -433,7 +433,7 @@ class PermissionBridge:
         decision, tool, action, title = self.decide(
             policy_source, arguments, agent=agent, depth=depth
         )
-        safe_action = redact_action(action, engine._event_secrets())
+        safe_action = redact_action(action, engine.event_secrets())
         permission_action = self.action_scope(
             policy_source, arguments, display_action=safe_action
         )
@@ -455,13 +455,13 @@ class PermissionBridge:
             if gated is not None:
                 decision, action, title = gated
                 permission_action = permission_scope(
-                    action, redact_action(action, engine._event_secrets())
+                    action, redact_action(action, engine.event_secrets())
                 )
         if decision == DENY:
             if not is_mcp:
-                engine._clear_native_snapshot(call_id)
+                engine.clear_native_snapshot(call_id)
             if call_id:
-                await engine._finish_tool_error(
+                await engine.finish_tool_error(
                     call_id, "Denied by OpenCuria permissions", parent_id=parent_id
                 )
             return PermissionResultDeny(message="Denied by OpenCuria permissions")
@@ -476,10 +476,10 @@ class PermissionBridge:
                 )
             if call_id:
                 if source_name in {"Write", "Edit"}:
-                    await engine._native_pre_tool(
+                    await engine.native_pre_tool(
                         call_id, source_name, arguments=arguments
                     )
-                await engine._start_tool(call_id, parent_id=parent_id)
+                await engine.start_tool(call_id, parent_id=parent_id)
             return PermissionResultAllow()
         if not call_id:
             return PermissionResultDeny(message="Permission request has no call id")
@@ -496,8 +496,8 @@ class PermissionBridge:
             try:
                 pending = self.options.on_permission(
                     tool=tool,
-                    action=redact_action(action, engine._event_secrets()),
-                    title=redact_title(title, engine._event_secrets()),
+                    action=redact_action(action, engine.event_secrets()),
+                    title=redact_title(title, engine.event_secrets()),
                     call_id=call_id,
                     key="permission",
                     **(
@@ -525,16 +525,16 @@ class PermissionBridge:
                 self.options.once_approved.add(action_key)
         if not approved:
             if not is_mcp:
-                engine._clear_native_snapshot(call_id)
+                engine.clear_native_snapshot(call_id)
             self.discard_mcp_call(call_id)
-            await engine._finish_tool_error(
+            await engine.finish_tool_error(
                 call_id, "Denied by user", parent_id=parent_id
             )
             return PermissionResultDeny(message="Denied by user")
         if is_mcp:
             if not self.authorize_mcp_call(registry_name, arguments, call_id):
                 self.discard_mcp_call(call_id)
-                await engine._finish_tool_error(
+                await engine.finish_tool_error(
                     call_id,
                     "MCP permission approval did not match the call",
                     parent_id=parent_id,
@@ -544,10 +544,10 @@ class PermissionBridge:
                 )
             state["permission_decision"] = "allow"
         elif source_name in {"Write", "Edit"}:
-            await engine._native_pre_tool(call_id, source_name, arguments=arguments)
+            await engine.native_pre_tool(call_id, source_name, arguments=arguments)
         if not is_mcp and source_name in {"Task", "Agent"}:
-            engine._pending_task_tool_ids.add(call_id)
-        await engine._start_tool(call_id, parent_id=parent_id)
+            engine.pending_task_tool_ids.add(call_id)
+        await engine.start_tool(call_id, parent_id=parent_id)
         return PermissionResultAllow()
 
 
