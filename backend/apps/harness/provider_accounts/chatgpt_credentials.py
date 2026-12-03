@@ -13,13 +13,11 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-import httpx
 from asgiref.sync import sync_to_async
 
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.providers.base import (
     ProviderAuthError,
-    ProviderError,
     ProviderTimeoutError,
 )
 from apps.harness.providers.chatgpt_oauth import OAuthTokens, refresh_tokens
@@ -34,20 +32,6 @@ WAIT_TIMEOUT_SECONDS = 8.0
 POLL_SECONDS = 0.05
 RECONNECT_MESSAGE = (
     "ChatGPT authorization expired. Reconnect ChatGPT in organization settings."
-)
-#: Failures of one refresh exchange: transport errors and timeouts (httpx,
-#: ``OSError`` incl. ``TimeoutError``), rejected or malformed OAuth responses
-#: (``ProviderError``, ``ValueError``, ``TypeError``), a stored account without
-#: a refresh token (``KeyError``) and errors of the HTTP stack itself
-#: (``RuntimeError``, e.g. ``httpx.StreamError`` and ``OAuthError``).
-_EXCHANGE_ERRORS = (
-    httpx.HTTPError,
-    ProviderError,
-    OSError,
-    RuntimeError,
-    ValueError,
-    TypeError,
-    KeyError,
 )
 
 
@@ -204,7 +188,7 @@ class ChatGPTCredentialService:
         budget = min(REFRESH_TIMEOUT_SECONDS, max(0.01, deadline - time.monotonic()))
         try:
             tokens = await _exchange(claim.credentials, budget)
-        except _EXCHANGE_ERRORS:
+        except Exception:  # noqa: BLE001 -- any upstream error may carry tokens; none may surface
             raise ProviderAuthError(RECONNECT_MESSAGE, provider="chatgpt") from None
         if not (tokens.access and tokens.refresh):
             raise ProviderAuthError(RECONNECT_MESSAGE, provider="chatgpt")

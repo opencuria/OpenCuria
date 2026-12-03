@@ -229,11 +229,16 @@ async def test_fresh_preflight_revalidates_acl_and_exact_account(refresh_account
         await _service(refresh_account).get_fresh_credentials()
 
 
-async def test_oauth_error_sanitized_and_lease_released(refresh_account, monkeypatch):
-    """OAuth response body/exception strings must not escape to logs."""
+@pytest.mark.parametrize(
+    "error_type", [RuntimeError, ValueError, AttributeError, IndexError, LookupError]
+)
+async def test_oauth_error_sanitized_and_lease_released(
+    refresh_account, monkeypatch, error_type
+):
+    """No exception of the exchange, of any type, carries its text to callers or logs."""
 
     async def exchange(refresh, client=None):
-        raise RuntimeError("secret-access-and-refresh-in-response")
+        raise error_type("secret-access-and-refresh-in-response")
 
     monkeypatch.setattr(module, "refresh_tokens", exchange)
     with pytest.raises(ProviderAuthError) as caught:
