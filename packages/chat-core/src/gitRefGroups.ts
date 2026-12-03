@@ -73,56 +73,16 @@ export function groupRefTags(
   tags: GitRefTag[],
   knownRemotes: string[],
 ): GitRefGroup[] {
-  const known = new Set(knownRemotes);
-  const groups: GitRefGroup[] = [];
-  const locals = new Map<string, { name: string; current: boolean }>();
-
-  for (const tag of tags) {
-    if (tag.name === "HEAD") {
-      groups.push({
-        key: `head:${tag.name}`,
-        local: { name: tag.name, current: true },
-        remotes: [],
-        isHead: true,
-      });
-      continue;
-    }
-    if (!tag.remote) {
-      const existing = locals.get(tag.name);
-      if (existing) {
-        existing.current = existing.current || tag.current;
-      } else {
-        locals.set(tag.name, { name: tag.name, current: tag.current });
-      }
-    }
-  }
-
-  const grouped = new Map<string, GitRefRemoteChip[]>();
-  const standalone: GitRefRemoteChip[] = [];
-  for (const tag of tags) {
-    if (tag.name === "HEAD" || !tag.remote) continue;
-    const parsed = parseRemoteRef(tag.name, knownRemotes);
-    if (
-      parsed &&
-      parsed.branch !== "" &&
-      known.has(parsed.remote) &&
-      locals.has(parsed.branch)
-    ) {
-      const list = grouped.get(parsed.branch) ?? [];
-      if (!list.some((c) => c.full === tag.name)) {
-        list.push({ full: tag.name, remote: parsed.remote });
-      }
-      grouped.set(parsed.branch, list);
-    } else {
-      if (!standalone.some((c) => c.full === tag.name)) {
-        standalone.push({
-          full: tag.name,
-          remote: parsed?.remote ?? "",
-        });
-      }
-    }
-  }
-
+  const heads: GitRefGroup[] = tags
+    .filter((tag) => tag.name === "HEAD")
+    .map((tag) => ({
+      key: `head:${tag.name}`,
+      local: { name: tag.name, current: true },
+      remotes: [],
+      isHead: true,
+    }));
+  const locals = localBranches(tags);
+  const { grouped, standalone } = remoteChips(tags, knownRemotes, locals);
   const localGroups: GitRefGroup[] = [...locals.values()].map((local) => ({
     key: `local:${local.name}`,
     local,
@@ -139,20 +99,66 @@ export function groupRefTags(
       remotes: [chip],
       isHead: false,
     }));
-
-  const all = [...groups, ...localGroups, ...remoteGroups];
   // Active branch first (vscode-git-graph prepends the checked-out label),
   // then alphabetically for stable rendering.
-  const headGroups = all.filter((g) => g.isHead);
-  const rest = all
-    .filter((g) => !g.isHead)
-    .sort((a, b) => {
-      const aCurrent = a.local?.current === true ? 0 : 1;
-      const bCurrent = b.local?.current === true ? 0 : 1;
-      if (aCurrent !== bCurrent) return aCurrent - bCurrent;
-      const aName = a.local?.name ?? a.remotes[0]?.full ?? a.key;
-      const bName = b.local?.name ?? b.remotes[0]?.full ?? b.key;
-      return aName.localeCompare(bName);
-    });
-  return [...headGroups, ...rest];
+  return [...heads, ...[...localGroups, ...remoteGroups].sort(compareGroups)];
+}
+
+/** Local branches by name; a branch listed twice is current if either is. */
+function localBranches(
+  tags: GitRefTag[],
+): Map<string, { name: string; current: boolean }> {
+  const locals = new Map<string, { name: string; current: boolean }>();
+  for (const tag of tags) {
+    if (tag.name === "HEAD" || tag.remote) continue;
+    const existing = locals.get(tag.name);
+    if (existing) existing.current = existing.current || tag.current;
+    else locals.set(tag.name, { name: tag.name, current: tag.current });
+  }
+  return locals;
+}
+
+/** Remote tags: chips grouped under their local branch, or standalone. */
+function remoteChips(
+  tags: GitRefTag[],
+  knownRemotes: string[],
+  locals: Map<string, unknown>,
+): {
+  grouped: Map<string, GitRefRemoteChip[]>;
+  standalone: GitRefRemoteChip[];
+} {
+  const known = new Set(knownRemotes);
+  const grouped = new Map<string, GitRefRemoteChip[]>();
+  const standalone: GitRefRemoteChip[] = [];
+  for (const tag of tags) {
+    if (tag.name === "HEAD" || !tag.remote) continue;
+    const parsed = parseRemoteRef(tag.name, knownRemotes);
+    const branch = joinedBranch(parsed, known, locals);
+    const list = branch === null ? standalone : (grouped.get(branch) ?? []);
+    if (!list.some((chip) => chip.full === tag.name))
+      list.push({ full: tag.name, remote: parsed?.remote ?? "" });
+    if (branch !== null) grouped.set(branch, list);
+  }
+  return { grouped, standalone };
+}
+
+/** The local branch a remote ref joins: a known remote, the same name. */
+function joinedBranch(
+  parsed: { remote: string; branch: string } | null,
+  known: Set<string>,
+  locals: Map<string, unknown>,
+): string | null {
+  if (!parsed?.branch || !known.has(parsed.remote)) return null;
+  return locals.has(parsed.branch) ? parsed.branch : null;
+}
+
+function compareGroups(a: GitRefGroup, b: GitRefGroup): number {
+  const aCurrent = a.local?.current === true ? 0 : 1;
+  const bCurrent = b.local?.current === true ? 0 : 1;
+  if (aCurrent !== bCurrent) return aCurrent - bCurrent;
+  return groupName(a).localeCompare(groupName(b));
+}
+
+function groupName(group: GitRefGroup): string {
+  return group.local?.name ?? group.remotes[0]?.full ?? group.key;
 }

@@ -70,7 +70,7 @@ export function versionLabel(
   ref: Pick<ImageVersionRefInput, "name" | "version"> | null | undefined,
 ): string | null {
   if (!ref) return null;
-  return ref.version ? `${ref.name} · v${ref.version}` : ref.name;
+  return ref.version ? `${ref.name} · v${String(ref.version)}` : ref.name;
 }
 
 export function retentionLabel(version: ImageVersionInput): string | null {
@@ -119,7 +119,7 @@ export function workspaceRecreateOptions(
       id: current.id,
       kind: "reset",
       version: current.version,
-      label: `Reset to v${current.version ?? "?"} (current)`,
+      label: `Reset to v${String(current.version ?? "?")} (current)`,
     });
   }
   if (current.update_available && current.latest_id) {
@@ -127,7 +127,7 @@ export function workspaceRecreateOptions(
       id: current.latest_id,
       kind: "update",
       version: current.latest_version,
-      label: `Update to v${current.latest_version ?? "?"} (latest)`,
+      label: `Update to v${String(current.latest_version ?? "?")} (latest)`,
     });
   }
   return result;
