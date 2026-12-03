@@ -52,7 +52,7 @@ const voiceCatalogError = ref('')
 const speechCatalog = computed<ProviderModel[]>(() =>
   (voiceSettings.value?.models ?? []).map((model) => ({
     ...model,
-    provider: model.id.split('/')[0] || '',
+    provider: model.id.split('/')[0] ?? '',
     reasoning_efforts: [],
     default_effort: '',
     supports_tools: false,
@@ -89,20 +89,29 @@ function currentContextKey(): string {
 function modelCount(meta: ProviderMeta): number {
   return providerModelCount(meta, [catalog.value, externalCatalog.value])
 }
-const defaultsDirty = computed(
-  () =>
-    smallModel.value.trim() !== (config.value?.small_model ?? '') ||
-    smallEffort.value.trim() !== (config.value?.small_effort ?? '') ||
-    speechModel.value.trim() !== (config.value?.speech_model ?? '') ||
-    voiceCleanupModel.value.trim() !== (config.value?.voice_cleanup_model ?? ''),
+/** The organization defaults as edited, keyed like the saved config. */
+const draftDefaults = computed(() => ({
+  small_model: smallModel.value.trim(),
+  small_effort: smallEffort.value.trim(),
+  speech_model: speechModel.value.trim(),
+  voice_cleanup_model: voiceCleanupModel.value.trim(),
+}))
+const DEFAULT_FIELDS = [
+  'small_model',
+  'small_effort',
+  'speech_model',
+  'voice_cleanup_model',
+] as const
+const defaultsDirty = computed(() =>
+  DEFAULT_FIELDS.some((key) => draftDefaults.value[key] !== (config.value?.[key] ?? '')),
 )
 
 function applyConfig(next: ProviderConfig | null): void {
   config.value = next
-  smallModel.value = next?.small_model || ''
-  smallEffort.value = next?.small_effort || ''
-  speechModel.value = next?.speech_model || ''
-  voiceCleanupModel.value = next?.voice_cleanup_model || ''
+  smallModel.value = next?.small_model ?? ''
+  smallEffort.value = next?.small_effort ?? ''
+  speechModel.value = next?.speech_model ?? ''
+  voiceCleanupModel.value = next?.voice_cleanup_model ?? ''
 }
 
 function isNotFoundError(error: unknown): boolean {

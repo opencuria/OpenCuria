@@ -9,7 +9,7 @@ const props = defineProps<{
   class?: HTMLAttributes['class']
 }>()
 
-const hasHeader = computed(() => Boolean(props.title || props.description))
+const hasHeader = computed(() => Boolean(props.title) || Boolean(props.description))
 </script>
 
 <template>

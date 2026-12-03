@@ -63,7 +63,7 @@ const draftResult = computed(() => {
   )
     return null
   return readWorkspaceDraft(props.workspaceDraftId, {
-    userId: authStore.user?.id,
+    userId: authStore.user.id,
     organizationId: authStore.activeOrganizationId,
   })
 })
@@ -192,7 +192,7 @@ async function reconnect(credentialId: string): Promise<void> {
   if (reconnectingCredential.value === credentialId) return
   if (pendingReconnectId.value === credentialId) pendingReconnectId.value = undefined
   const credential = credentialStore.credentials.find((item) => item.id === credentialId)
-  if (!credential || credential.credential_type !== 'mcp_oauth' || !canManage(credential)) {
+  if (credential?.credential_type !== 'mcp_oauth' || !canManage(credential)) {
     oauthError.value =
       'This OAuth credential is unavailable or you do not have permission to reconnect it.'
     return

@@ -8,7 +8,7 @@
 -->
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ChevronRight, ClipboardPaste, KeyRound, Plus, Trash2 } from '@lucide/vue'
+import { ChevronRight, ClipboardPaste, KeyRound, Plus } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
@@ -20,20 +20,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+import PluginAboutFields from './PluginAboutFields.vue'
+import PluginMcpImport from './PluginMcpImport.vue'
+import PluginSectionHeader from './PluginSectionHeader.vue'
 import PluginMcpServerEditor from './PluginMcpServerEditor.vue'
+import PluginRequirementEditor from './PluginRequirementEditor.vue'
 import type { CredentialOption } from './PluginVariableRow.vue'
 import PluginSkillEditor from './PluginSkillEditor.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -192,18 +184,16 @@ function addRequirement(): void {
   form.requirements.push(emptyRequirementForm())
   advancedOpen.value = true
 }
-function setRequirement(uid: string, serviceId: unknown): void {
+function setRequirement(uid: string, serviceId: string): void {
   const service = services.value.find((entry) => entry.id === serviceId)
   Object.assign(
     form,
     service
       ? setRequirementService(form, uid, service)
-      : updateEntry(form, 'requirements', uid, (req) => ({ ...req, serviceId: String(serviceId) })),
+      : updateEntry(form, 'requirements', uid, (req) => ({ ...req, serviceId })),
   )
 }
-const EACH_WORKSPACE = '__each_workspace__'
-function setRequirementCredential(uid: string, value: unknown): void {
-  const credentialId = value === EACH_WORKSPACE ? '' : String(value ?? '')
+function setRequirementCredential(uid: string, credentialId: string): void {
   Object.assign(
     form,
     updateEntry(form, 'requirements', uid, (req) => ({ ...req, credentialId })),
@@ -214,19 +204,23 @@ function setOpen(value: boolean): void {
   if (!submitting.value) open.value = value
 }
 
+/** Expand the entries that need attention. */
+function revealErrors(): void {
+  for (const [index, skill] of form.skills.entries())
+    if (entryErrors(errors.value, skillLabel(index)).length) setExpanded(skill.uid, true)
+  for (const [index, server] of form.mcps.entries())
+    if (entryErrors(errors.value, mcpLabel(server, index)).length) setExpanded(server.uid, true)
+  if (
+    form.requirements.some((req, i) => entryErrors(errors.value, requirementLabel(req, i)).length)
+  )
+    advancedOpen.value = true
+}
+
 async function save(): Promise<void> {
   if (submitting.value) return
   attempted.value = true
   if (errors.value.length) {
-    // Reveal the entries that need attention.
-    for (const [index, skill] of form.skills.entries())
-      if (entryErrors(errors.value, skillLabel(index)).length) setExpanded(skill.uid, true)
-    for (const [index, server] of form.mcps.entries())
-      if (entryErrors(errors.value, mcpLabel(server, index)).length) setExpanded(server.uid, true)
-    if (
-      form.requirements.some((req, i) => entryErrors(errors.value, requirementLabel(req, i)).length)
-    )
-      advancedOpen.value = true
+    revealErrors()
     return
   }
   submitting.value = true
@@ -269,49 +263,20 @@ async function save(): Promise<void> {
             {{ serverError }}
           </div>
 
-          <section class="space-y-4" aria-label="About">
-            <div class="space-y-2">
-              <Label for="plugin-name">Name</Label>
-              <Input
-                id="plugin-name"
-                v-model="form.name"
-                data-testid="plugin-name"
-                :disabled="submitting"
-              />
-            </div>
-            <div class="space-y-2">
-              <Label for="plugin-description">Description</Label>
-              <Textarea
-                id="plugin-description"
-                v-model="form.description"
-                :rows="2"
-                data-testid="plugin-description"
-                :disabled="submitting"
-              />
-            </div>
-            <div v-if="canShare" class="space-y-2">
-              <Label>Who can use it</Label>
-              <Tabs :model-value="form.scope" @update:model-value="setScope">
-                <TabsList class="grid w-full grid-cols-2 sm:w-80">
-                  <TabsTrigger value="personal" data-testid="plugin-scope-personal"
-                    >Only me</TabsTrigger
-                  >
-                  <TabsTrigger value="organization" data-testid="plugin-scope-organization"
-                    >Organization</TabsTrigger
-                  >
-                </TabsList>
-              </Tabs>
-            </div>
-          </section>
+          <PluginAboutFields
+            v-model:name="form.name"
+            v-model:description="form.description"
+            :scope="form.scope"
+            :can-share="canShare"
+            :disabled="submitting"
+            @scope="setScope"
+          />
 
           <section class="space-y-3" aria-label="Skills">
-            <div class="flex items-end justify-between gap-3">
-              <div class="space-y-0.5">
-                <h3 class="text-sm font-semibold">Skills</h3>
-                <p class="text-xs text-muted-foreground">
-                  Instructions agents load when a task matches.
-                </p>
-              </div>
+            <PluginSectionHeader
+              title="Skills"
+              description="Instructions agents load when a task matches."
+            >
               <Button
                 size="sm"
                 variant="outline"
@@ -321,7 +286,7 @@ async function save(): Promise<void> {
                 @click="addSkill"
                 ><Plus /> Skill</Button
               >
-            </div>
+            </PluginSectionHeader>
             <PluginSkillEditor
               v-for="(skill, index) in form.skills"
               :key="skill.uid"
@@ -336,67 +301,33 @@ async function save(): Promise<void> {
           </section>
 
           <section class="space-y-3" aria-label="MCP servers">
-            <div class="flex items-end justify-between gap-3">
-              <div class="space-y-0.5">
-                <h3 class="text-sm font-semibold">MCP servers</h3>
-                <p class="text-xs text-muted-foreground">Tools agents can call.</p>
-              </div>
-              <div class="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  type="button"
-                  data-testid="plugin-import-mcp"
-                  :disabled="submitting"
-                  @click="importOpen = !importOpen"
-                  ><ClipboardPaste /> Paste</Button
-                >
-                <Button
-                  size="sm"
-                  variant="outline"
-                  type="button"
-                  data-testid="plugin-add-mcp"
-                  :disabled="submitting"
-                  @click="addServer"
-                  ><Plus /> Server</Button
-                >
-              </div>
-            </div>
-            <div
+            <PluginSectionHeader title="MCP servers" description="Tools agents can call.">
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                data-testid="plugin-import-mcp"
+                :disabled="submitting"
+                @click="importOpen = !importOpen"
+                ><ClipboardPaste /> Paste</Button
+              >
+              <Button
+                size="sm"
+                variant="outline"
+                type="button"
+                data-testid="plugin-add-mcp"
+                :disabled="submitting"
+                @click="addServer"
+                ><Plus /> Server</Button
+              >
+            </PluginSectionHeader>
+            <PluginMcpImport
               v-if="importOpen"
-              class="space-y-2 rounded-lg border border-dashed border-border bg-muted/30 p-3"
-              data-testid="plugin-import-panel"
-            >
-              <Label for="plugin-import">Paste a configuration</Label>
-              <Textarea
-                id="plugin-import"
-                v-model="importText"
-                :rows="5"
-                class="font-mono text-xs"
-                spellcheck="false"
-                data-testid="plugin-import-text"
-              />
-              <p class="text-xs text-muted-foreground">
-                The <code>mcpServers</code> JSON from Claude, Cursor or VS Code, a server URL, or a
-                command line.
-              </p>
-              <p v-if="importError" class="text-xs text-destructive" role="alert">
-                {{ importError }}
-              </p>
-              <div class="flex justify-end gap-2">
-                <Button size="sm" variant="ghost" type="button" @click="importOpen = false"
-                  >Cancel</Button
-                >
-                <Button
-                  size="sm"
-                  type="button"
-                  data-testid="plugin-import-apply"
-                  :disabled="!importText.trim()"
-                  @click="importServers"
-                  >Add servers</Button
-                >
-              </div>
-            </div>
+              v-model="importText"
+              :error="importError"
+              @apply="importServers"
+              @cancel="importOpen = false"
+            />
             <PluginMcpServerEditor
               v-for="(server, index) in form.mcps"
               :key="server.uid"
@@ -426,112 +357,35 @@ async function save(): Promise<void> {
               More credentials
               <span class="text-xs font-normal text-muted-foreground">Advanced</span>
             </CollapsibleTrigger>
-            <CollapsibleContent>
-              <div class="mt-3 space-y-3">
-                <p class="text-xs text-muted-foreground">
-                  Credentials the plugin needs besides its secret variables, such as an OAuth
-                  sign-in. Choose one the plugin always uses, or let each workspace add its own. Use
-                  it in a value as <code>{{ PLACEHOLDER_EXAMPLE }}</code
-                  >.
-                </p>
-                <div
-                  v-for="(req, index) in form.requirements"
-                  :key="req.uid"
-                  class="space-y-2 rounded-lg border border-border bg-card p-3"
-                  :data-testid="`plugin-requirement-${index}`"
-                >
-                  <div class="grid gap-2 sm:grid-cols-2">
-                    <Select
-                      :model-value="req.serviceId"
-                      @update:model-value="setRequirement(req.uid, $event)"
-                    >
-                      <SelectTrigger
-                        class="w-full"
-                        :data-testid="`plugin-requirement-service-${index}`"
-                        ><SelectValue placeholder="Credential service"
-                      /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem
-                          v-for="service in services"
-                          :key="service.id"
-                          :value="service.id"
-                          >{{ service.name
-                          }}{{
-                            service.credential_type === 'mcp_oauth' ? ' · OAuth' : ''
-                          }}</SelectItem
-                        >
-                      </SelectContent>
-                    </Select>
-                    <Select
-                      :model-value="req.credentialId || EACH_WORKSPACE"
-                      :disabled="submitting || !req.serviceId"
-                      @update:model-value="setRequirementCredential(req.uid, $event)"
-                    >
-                      <SelectTrigger
-                        class="w-full"
-                        :aria-label="`Credential for ${req.reqKey || 'this service'}`"
-                        :data-testid="`plugin-requirement-credential-${index}`"
-                        ><SelectValue
-                      /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem :value="EACH_WORKSPACE">Each workspace adds its own</SelectItem>
-                        <SelectItem
-                          v-for="credential in credentialsOf(req.serviceId)"
-                          :key="credential.id"
-                          :value="credential.id"
-                          >Always use “{{ credential.name }}”</SelectItem
-                        >
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div class="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-center">
-                    <Input
-                      v-model="req.reqKey"
-                      class="font-mono text-xs"
-                      aria-label="Key"
-                      placeholder="key"
-                      :disabled="submitting"
-                    />
-                    <div class="flex items-center gap-2">
-                      <Switch
-                        v-model="req.required"
-                        :aria-label="`Required: ${req.reqKey || 'credential'}`"
-                        :disabled="submitting || req.credentialType === 'mcp_oauth'"
-                      />
-                      <span class="text-xs text-muted-foreground">Required</span>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        type="button"
-                        class="text-muted-foreground hover:text-destructive"
-                        :aria-label="`Remove ${req.reqKey || 'credential'}`"
-                        @click="form.requirements.splice(index, 1)"
-                        ><Trash2
-                      /></Button>
-                    </div>
-                  </div>
-                  <ul
-                    v-if="entryErrors(shownErrors, requirementLabel(req, index)).length"
-                    class="text-xs text-destructive"
-                  >
-                    <li
-                      v-for="error in entryErrors(shownErrors, requirementLabel(req, index))"
-                      :key="error"
-                    >
-                      {{ error }}
-                    </li>
-                  </ul>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  type="button"
-                  data-testid="plugin-add-requirement"
-                  :disabled="submitting"
-                  @click="addRequirement"
-                  ><KeyRound /> Credential</Button
-                >
-              </div>
+            <CollapsibleContent class="mt-3 space-y-3">
+              <p class="text-xs text-muted-foreground">
+                Credentials the plugin needs besides its secret variables, such as an OAuth sign-in.
+                Choose one the plugin always uses, or let each workspace add its own. Use it in a
+                value as <code>{{ PLACEHOLDER_EXAMPLE }}</code
+                >.
+              </p>
+              <PluginRequirementEditor
+                v-for="(req, index) in form.requirements"
+                :key="req.uid"
+                v-model="form.requirements[index]!"
+                :index="index"
+                :services="services"
+                :credentials="credentialsOf(req.serviceId)"
+                :errors="entryErrors(shownErrors, requirementLabel(req, index))"
+                :disabled="submitting"
+                @service="setRequirement(req.uid, $event)"
+                @credential="setRequirementCredential(req.uid, $event)"
+                @remove="form.requirements.splice(index, 1)"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                type="button"
+                data-testid="plugin-add-requirement"
+                :disabled="submitting"
+                @click="addRequirement"
+                ><KeyRound /> Credential</Button
+              >
             </CollapsibleContent>
           </Collapsible>
 

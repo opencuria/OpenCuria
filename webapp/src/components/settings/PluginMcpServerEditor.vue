@@ -60,7 +60,7 @@ const field = (name: string) => `mcp-${name}-${server.value.uid}`
 /** Runs a shared chat-core form edit on this server alone. */
 function edit(apply: (form: PluginFormModel) => PluginFormModel): void {
   const form = { ...emptyPluginForm(), requirements: props.requirements, mcps: [server.value] }
-  server.value = apply(form).mcps[0]!
+  server.value = apply(form).mcps[0] ?? server.value
 }
 
 function update(patch: Partial<PluginMcpForm>): void {

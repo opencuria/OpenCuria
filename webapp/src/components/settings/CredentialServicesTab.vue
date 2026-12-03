@@ -60,23 +60,20 @@ const valid = computed(() => {
   if (!serviceName.value.trim() || !slugify(serviceName.value)) return false
   if (type.value === 'env') return /^[A-Z_][A-Z0-9_]*$/.test(envVarName.value.trim().toUpperCase())
   if (type.value === 'file') return !!targetPath.value.trim()
-  if (type.value === 'mcp_oauth') {
-    try {
-      const url = new URL(oauthServerUrl.value)
-      return (
-        url.protocol === 'https:' &&
-        !!url.hostname &&
-        !url.username &&
-        !url.password &&
-        !url.search &&
-        !url.hash
-      )
-    } catch {
-      return false
-    }
-  }
+  if (type.value === 'mcp_oauth') return isPlainHttpsUrl(oauthServerUrl.value)
   return true
 })
+/** An https URL without credentials, query or fragment (an OAuth server base). */
+function isPlainHttpsUrl(value: string): boolean {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return false
+  }
+  const extras = [url.username, url.password, url.search, url.hash]
+  return url.protocol === 'https:' && !!url.hostname && extras.every((part) => !part)
+}
 function typeLabel(value: string): string {
   return typeOptions.find((item) => item.value === value)?.label ?? value
 }

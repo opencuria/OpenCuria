@@ -20,43 +20,45 @@ let lastHandled: string | null = null
 /** Läuft gerade das Query-Entfernen (replace)? Dann Watcher-Feuer ignorieren. */
 let stripping = false
 
+function stringQuery(name: string): string | undefined {
+  const value = route.query[name]
+  return typeof value === 'string' ? value : undefined
+}
+
+/** The tab the query asks for; an OAuth callback returns to the credentials tab. */
+function requestedTab(): string | null {
+  const settings = stringQuery(SETTINGS_QUERY_PARAM)
+  if (settings) return settings
+  return route.query['oauth_result'] ? 'credentials' : null
+}
+
+/** Query keys a handled request leaves behind; credential links are consumed too. */
+function handledKeys(tab: string): Set<string> {
+  const keys = [SETTINGS_QUERY_PARAM, 'return_to']
+  if (tab === 'credentials') keys.push('add_credential', 'reconnect_credential', 'workspace_draft')
+  return new Set(keys)
+}
+
 function openFromQuery(): boolean {
-  const rawQuery = route.query[SETTINGS_QUERY_PARAM]
-  const callbackResult = route.query['oauth_result']
-  const raw =
-    typeof rawQuery === 'string' && rawQuery ? rawQuery : callbackResult ? 'credentials' : null
-  if (!raw) return false
-  if (stripping || raw === lastHandled) return false
+  const raw = requestedTab()
+  if (!raw || stripping || raw === lastHandled) return false
   lastHandled = raw
   const tab = resolveSettingsTab(raw)
   window.dispatchEvent(
     new CustomEvent(OPEN_SETTINGS_EVENT, {
       detail: {
         tab,
-        pluginId: typeof route.query['plugin'] === 'string' ? route.query['plugin'] : undefined,
-        serviceId:
-          typeof route.query['add_credential'] === 'string'
-            ? route.query['add_credential']
-            : undefined,
-        credentialId:
-          typeof route.query['reconnect_credential'] === 'string'
-            ? route.query['reconnect_credential']
-            : undefined,
-        workspaceDraftId:
-          typeof route.query['workspace_draft'] === 'string'
-            ? route.query['workspace_draft']
-            : getActiveWorkspaceDraftId(),
+        pluginId: stringQuery('plugin'),
+        serviceId: stringQuery('add_credential'),
+        credentialId: stringQuery('reconnect_credential'),
+        workspaceDraftId: stringQuery('workspace_draft') ?? getActiveWorkspaceDraftId(),
       },
     }),
   )
-  const nextQuery = { ...route.query }
-  delete nextQuery[SETTINGS_QUERY_PARAM]
-  delete nextQuery['return_to']
-  if (tab === 'credentials') {
-    delete nextQuery['add_credential']
-    delete nextQuery['reconnect_credential']
-    delete nextQuery['workspace_draft']
-  }
+  const removed = handledKeys(tab)
+  const nextQuery = Object.fromEntries(
+    Object.entries(route.query).filter(([key]) => !removed.has(key)),
+  )
   stripping = true
   void router
     .replace({ path: route.path, query: nextQuery })

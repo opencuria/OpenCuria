@@ -141,7 +141,9 @@ const depthAutosave = useAutosave({
   valid: () => !depthError.value,
   errorMessage: 'Failed to save agent settings',
   save: async (isCurrent) => {
-    const saved = await saveSubagentConfig({ max_depth: parsedMaxDepth.value! })
+    const maxDepth = parsedMaxDepth.value
+    if (maxDepth === null) return
+    const saved = await saveSubagentConfig({ max_depth: maxDepth })
     if (isCurrent()) loadedMaxDepth.value = saved.max_depth
   },
 })

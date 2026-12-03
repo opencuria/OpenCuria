@@ -240,7 +240,7 @@ function entryName(item: DOMWrapper<Element>): string {
 export function offeredCredentials(wrapper: VueWrapper, index: number): string[] {
   const label = menuOf(wrapper, index).querySelector('[data-stub="dropdown-menu-label"]')
   if (!label) return []
-  expect(label.textContent?.trim()).toBe('Use a credential')
+  expect(label.textContent.trim()).toBe('Use a credential')
   return variableMenu(wrapper, index)
     .filter(
       (item) => label.compareDocumentPosition(item.element) & Node.DOCUMENT_POSITION_FOLLOWING,

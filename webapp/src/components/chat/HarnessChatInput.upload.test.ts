@@ -56,7 +56,7 @@ describe('HarnessChatInput chat upload', () => {
   /** Keep uploads pending until the test settles them. */
   function holdUploads() {
     const pending: {
-      input: { filename: string; signal?: AbortSignal }
+      input: { filename: string; signal?: AbortSignal | undefined }
       resolve: (path: string) => void
     }[] = []
     files.upload.mockImplementation(

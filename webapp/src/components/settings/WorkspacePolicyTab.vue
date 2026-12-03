@@ -68,18 +68,22 @@ const validationError = computed(() => {
 })
 const autosave = useAutosave({
   source: () => [autoStopEnabled.value, autoStopTimeoutMinutes.value, imageVersionsToKeep.value],
-  dirty: () =>
-    policy.value.workspace_auto_stop_timeout_minutes !==
-      organizationSettings.value?.workspace_auto_stop_timeout_minutes ||
-    policy.value.image_versions_to_keep !==
-      (organizationSettings.value?.image_versions_to_keep ?? 2),
+  dirty: () => {
+    const saved = organizationSettings.value
+    if (!saved) return true
+    return (
+      policy.value.workspace_auto_stop_timeout_minutes !==
+        saved.workspace_auto_stop_timeout_minutes ||
+      policy.value.image_versions_to_keep !== saved.image_versions_to_keep
+    )
+  },
   enabled: () => !loading.value && !!organizationSettings.value && !error.value,
   valid: () => !validationError.value,
   errorMessage: 'Failed to update workspace policy',
   save: async (isCurrent) => {
-    const updated = await updateOrganizationWorkspacePolicy(activeOrganizationId.value!, {
-      ...policy.value,
-    })
+    const organizationId = activeOrganizationId.value
+    if (!organizationId) return
+    const updated = await updateOrganizationWorkspacePolicy(organizationId, { ...policy.value })
     if (isCurrent()) organizationSettings.value = updated
   },
 })
@@ -89,19 +93,19 @@ async function loadData(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    if (!activeOrganizationId.value) {
+    if (!organizationId) {
       throw new Error('No active organization selected')
     }
-    const next = await getOrganization(organizationId!)
+    const next = await getOrganization(organizationId)
     if (organizationId !== activeOrganizationId.value) return
     organizationSettings.value = next
     autoStopEnabled.value = organizationSettings.value.workspace_auto_stop_timeout_minutes != null
     autoStopTimeoutMinutes.value =
       organizationSettings.value.workspace_auto_stop_timeout_minutes ?? 240
-    imageVersionsToKeep.value = organizationSettings.value.image_versions_to_keep ?? 2
+    imageVersionsToKeep.value = organizationSettings.value.image_versions_to_keep
   } catch (e: unknown) {
     if (organizationId !== activeOrganizationId.value) return
-    error.value = (e as Error).message || 'Failed to load settings'
+    error.value = e instanceof Error && e.message ? e.message : 'Failed to load settings'
   } finally {
     if (organizationId === activeOrganizationId.value) loading.value = false
   }

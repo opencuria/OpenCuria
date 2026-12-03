@@ -101,6 +101,28 @@ function mountTab() {
   })
 }
 
+type SavedAgentConfig = Parameters<typeof harnessApi.saveAgentConfigs>[0][number]
+type EffortStrategy = AgentConfig['effort_strategy']
+const EFFORT_STRATEGIES: readonly string[] = ['fixed', 'inherit', 'lowest', 'medium', 'highest']
+
+function isEffortStrategy(value: string | undefined): value is EffortStrategy {
+  return value !== undefined && EFFORT_STRATEGIES.includes(value)
+}
+
+/** The configs after saving `payload`, as the API answers. */
+function applySaved(payload: SavedAgentConfig[]): AgentConfig[] {
+  return configs.map((config) => {
+    const saved = payload.find((item) => item.agent === config.agent)
+    if (!saved) return config
+    const { effort_strategy: strategy, ...fields } = saved
+    return {
+      ...config,
+      ...fields,
+      effort_strategy: isEffortStrategy(strategy) ? strategy : config.effort_strategy,
+    }
+  })
+}
+
 describe('AgentConfigTab', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -115,15 +137,7 @@ describe('AgentConfigTab', () => {
       Promise.resolve(payload),
     )
     vi.spyOn(harnessApi, 'saveAgentConfigs').mockImplementation((payload) =>
-      Promise.resolve(
-        configs.map(
-          (config) =>
-            ({
-              ...config,
-              ...payload.find((item) => item.agent === config.agent),
-            }) as AgentConfig,
-        ),
-      ),
+      Promise.resolve(applySaved(payload)),
     )
   })
 
